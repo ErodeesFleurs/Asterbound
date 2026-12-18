@@ -17,6 +17,7 @@ import star.game_types;
 import star.simulation_boundary;
 import star.simulation_batches;
 import star.entity_registry;
+import star.motion_storage;
 import star.strong_typedef;
 import star.bi_map;
 
@@ -60,7 +61,8 @@ public:
     EntityMap& operator=(EntityMap const&) = delete;
 
     using LiveCallback =
-        std::function<std::expected<void, StarException>(EntityHandle, std::shared_ptr<Entity> const&)>;
+        std::function<std::expected<void, StarException>(EntityHandle,
+                                                         std::shared_ptr<Entity> const&)>;
     using SortOrder =
         std::function<bool(std::shared_ptr<Entity> const&, std::shared_ptr<Entity> const&)>;
 
@@ -122,6 +124,7 @@ public:
         float dt;
         SimulationBatches batches;
         WorldGeometry geometry;
+        MotionStorage::Sampler sample{};
     };
     [[nodiscard]] std::expected<void, StarException>
     update_by_type(LiveCallback const& callback, std::optional<MotionUpdate> motion = {});

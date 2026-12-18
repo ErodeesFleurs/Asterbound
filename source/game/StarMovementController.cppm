@@ -29,6 +29,7 @@ import star.net_element_basic_fields;
 import star.net_element_float_fields;
 import star.net_element_group;
 import star.motion_storage;
+import star.simulation_batches;
 
 import star.rect;
 namespace Star {
@@ -312,15 +313,15 @@ private:
     };
 
     static CollisionKind max_or_null_collision_(CollisionKind a, CollisionKind b);
-    static CollisionResult collision_move_(List<CollisionPoly>& collisionPolys, PolyF const& body,
-                                           Vec2F const& movement, bool ignorePlatforms,
-                                           bool enableSurfaceSlopeCorrection,
-                                           float maximumCorrection, float maximumPlatformCorrection,
-                                           Vec2F sortCenter, float dt);
-    static CollisionSeparation collision_separate_(List<CollisionPoly> const& collisionPolys,
-                                                   PolyF const& poly, bool ignorePlatforms,
-                                                   float maximumPlatformCorrection, bool upward,
-                                                   float separationTolerance, PolyF& scratch);
+    [[nodiscard]] static std::expected<CollisionResult, StarException>
+    collision_move_(List<CollisionPoly>& collisionPolys, PolyF const& body, Vec2F const& movement,
+                    bool ignorePlatforms, bool enableSurfaceSlopeCorrection, float maximumCorrection,
+                    float maximumPlatformCorrection, Vec2F sortCenter, float dt,
+                    SimulationBatches const& batches);
+    [[nodiscard]] static std::expected<CollisionSeparation, StarException>
+    collision_separate_(List<CollisionPoly> const& collisionPolys, PolyF const& poly,
+                        bool ignorePlatforms, float maximumPlatformCorrection, bool upward,
+                        float separationTolerance, PolyF& scratch, SimulationBatches const& batches);
 
     [[nodiscard]] static std::expected<void, StarException>
     validate_parameters_(MovementParameters const& parameters);

@@ -129,7 +129,8 @@ extern std::expected<EnumMap<WorldServerFidelity>, StarException> const
                                               {WorldServerFidelity::High, "high"}});
 
 WorldServer::WorldServer(Root& root)
-    : World(root), motionBatches_(root.simulation_batches().shared_world()) {}
+    : World(root),
+      motionBatches_(root.simulation_batches().shared_world()) {}
 
 std::expected<void, StarException> WorldServer::init_universe_settings_(
     std::optional<std::reference_wrapper<UniverseSettings const>> catalogSource) {
@@ -1475,9 +1476,9 @@ std::expected<void, StarException> WorldServer::update(float dt) {
     TickContext tick(worldState_.current_step(), binding.snapshot().publication(), dt);
     auto& toRemove = tick.scratch.removals;
     using P = TickPhase;
-    static constexpr auto graph = world_graph({
-        P::Timers, P::Entities, P::Scripts, P::Damage, P::Environment, P::Blocks,
-        P::Storage, P::Removal, P::Replies, P::Replication, P::Finish});
+    static constexpr auto graph =
+        world_graph({P::Timers, P::Entities, P::Scripts, P::Damage, P::Environment, P::Blocks,
+                     P::Storage, P::Removal, P::Replies, P::Replication, P::Finish});
     return executor_.execute(graph, tick, [&](P phase) -> std::expected<void, StarException> {
         switch (phase) {
             case P::Timers:
@@ -1520,7 +1521,9 @@ std::expected<void, StarException> WorldServer::update(float dt) {
                 {
                     // A dying entity remains visible through storage and its generation callbacks.
                     return EntityCommands::destroy_batch(worldState_.entities->registry(), toRemove,
-                        [&](EntityId id) { return remove_entity(id, true); });
+                                                         [&](EntityId id) {
+                                                             return remove_entity(id, true);
+                                                         });
                 }
             case P::Replies:
                 {
@@ -1603,7 +1606,26 @@ WorldServer::update_entities_(float dt, std::pmr::vector<EntityHandle>& toRemove
             if (std::move(*result161) && entity->entity_mode() == EntityMode::Master)
                 toRemove.push_back(handle);
             return {};
-        }, EntityMap::MotionUpdate{dt, motionBatches_, worldState_.geometry()});
+        },
+        EntityMap::MotionUpdate{dt, motionBatches_, worldState_.geometry(),
+                                [this](Vec2F pos,
+                                       RectF bounds) -> std::optional<MotionStorage::Sample> {
+                                    // Read only resident tiles. Never activate sectors, run scripts
+                                    // or publish an error before the entity's original turn.
+                                    auto gravity = gravity_from_tile_(
+                                        worldState_.tiles->tile(Vec2I::round(pos)));
+                                    if (!gravity)
+                                        return {};
+                                    auto liquid =
+                                        bounds.is_empty()
+                                            ? std::expected<LiquidLevel, StarException>(
+                                                  liquid_level(Vec2I::floor(pos)))
+                                            : world_impl::liquid_level(*worldState_.tiles, bounds);
+                                    if (!liquid)
+                                        return {};
+                                    return MotionStorage::Sample{*gravity, std::clamp(liquid->level,
+                                                                                      0.f, 1.f)};
+                                }});
     if (!result162)
         return std::unexpected(std::move(result162.error()));
 
@@ -1673,7 +1695,10 @@ std::expected<void, StarException> WorldServer::update_environment_(float dt) {
         if (!result171)
             return std::unexpected(std::move(result171.error()));
         if (auto added = EntityCommands::create_batch(pair.second->pull_new_projectiles(),
-                [&](auto const& projectile) { return add_entity(projectile); }); !added)
+                                                      [&](auto const& projectile) {
+                                                          return add_entity(projectile);
+                                                      });
+            !added)
             return added;
     }
 
@@ -1716,8 +1741,8 @@ std::expected<void, StarException> WorldServer::update_environment_(float dt) {
                 return tile.liquid.liquid;
             }
         };
-        auto result175 = liquidEngine_->update_with_activation(
-            ActivationReader{*this, worldState_.geometry()});
+        auto result175 =
+            liquidEngine_->update_with_activation(ActivationReader{*this, worldState_.geometry()});
         if (!result175)
             return std::unexpected(std::move(result175.error()));
     }
@@ -2099,7 +2124,7 @@ WorldServer::replace_tile_(ContentSnapshot const& content, Vec2I pos,
 
     std::optional<TileDamageParameters> combined;
     auto parameters = world_impl::tile_damage_parameters(**materials, target.material(layer),
-                                                        oldMod, tileDamage.type, combined);
+                                                         oldMod, tileDamage.type, combined);
     if (!parameters)
         return std::unexpected(std::move(parameters.error()));
     auto& status =
@@ -2170,7 +2195,10 @@ WorldServer::replace_tile_(ContentSnapshot const& content, Vec2I pos,
     if (auto checked = check_entity_breaks_(RectF::with_size(Vec2F(pos), Vec2F(1, 1))); !checked)
         return std::unexpected(std::move(checked.error()));
     if (auto added = EntityCommands::create_batch(drops,
-            [&](auto const& drop) { return add_entity(drop, NULL_ENTITY_ID); }); !added)
+                                                  [&](auto const& drop) {
+                                                      return add_entity(drop, NULL_ENTITY_ID);
+                                                  });
+        !added)
         return std::unexpected(std::move(added.error()));
     return Replaced;
 }
@@ -2315,8 +2343,10 @@ WorldServer::damage_tiles(List<Vec2I> const& positions, TileLayer layer,
                     return std::unexpected(std::move(materials.error()));
                 std::optional<TileDamageParameters> combined;
                 auto const material = tile->get().material(layer);
-                auto damageParameters = world_impl::tile_damage_parameters(
-                    **materials, material, tile->get().mod(layer), tileDamage.type, combined);
+                auto damageParameters =
+                    world_impl::tile_damage_parameters(**materials, material,
+                                                       tile->get().mod(layer), tileDamage.type,
+                                                       combined);
                 if (!damageParameters)
                     return std::unexpected(std::move(damageParameters.error()));
 
@@ -3714,9 +3744,9 @@ WorldServer::update_damaged_blocks_(ContentSnapshot const& content, float dt) {
     if (!materials)
         return std::unexpected(std::move(materials.error()));
 
-    auto recoverDamage = [&catalog = **materials, dt](MaterialId material, ModId mod,
-                                                      TileDamageStatus& damage)
-        -> std::expected<void, StarException> {
+    auto recoverDamage = [&catalog = **materials,
+                          dt](MaterialId material, ModId mod,
+                              TileDamageStatus& damage) -> std::expected<void, StarException> {
         if (!is_real_material(material)) {
             damage.reset();
             return {};
@@ -3761,14 +3791,14 @@ WorldServer::update_damaged_blocks_(ContentSnapshot const& content, float dt) {
                 if (repairs.empty())
                     repairs.reserve(std::min<std::size_t>(positions.size() - i, 1024));
                 if (source.foregroundDamage.damaged())
-                    repairs.push_back({source.foreground, source.foregroundMod,
-                                       source.foregroundDamage});
+                    repairs.push_back(
+                        {source.foreground, source.foregroundMod, source.foregroundDamage});
                 if (source.backgroundDamage.damaged())
-                    repairs.push_back({source.background, source.backgroundMod,
-                                       source.backgroundDamage});
+                    repairs.push_back(
+                        {source.background, source.backgroundMod, source.backgroundDamage});
             }
-            auto compute = [&](std::size_t begin, std::size_t end, std::size_t)
-                -> std::expected<void, StarException> {
+            auto compute = [&](std::size_t begin, std::size_t end,
+                               std::size_t) -> std::expected<void, StarException> {
                 for (auto j = begin; j < end; ++j) {
                     auto& repair = repairs[j];
                     auto result = recoverDamage(repair.material, repair.mod, *repair.status);
@@ -4314,13 +4344,14 @@ WorldServer::visible_to_players(std::span<RectF const> regions) const {
         return visible;
     SmallList<RectF, 16> windows;
     for (auto const& client : replication_.clients)
-        for (auto const& window : client.second->clientState->monitoring_regions(*worldState_.entities))
+        for (auto const& window :
+             client.second->clientState->monitoring_regions(*worldState_.entities))
             windows.emplace_back(window);
     if (windows.empty())
         return visible;
     auto const geometry = worldState_.geometry();
-    auto compute = [&](std::size_t first, std::size_t last, std::size_t)
-        -> std::expected<void, StarException> {
+    auto compute = [&](std::size_t first, std::size_t last,
+                       std::size_t) -> std::expected<void, StarException> {
         for (auto i = first; i < last; ++i) {
             for (auto const& window : std::as_const(windows)) {
                 auto hit = geometry.rect_intersects_rect(window, regions[i]);
@@ -4334,7 +4365,8 @@ WorldServer::visible_to_players(std::span<RectF const> regions) const {
         }
         return {};
     };
-    if (auto result = root().simulation_batches().shared_world().run(regions.size(), 64, compute); !result)
+    if (auto result = root().simulation_batches().shared_world().run(regions.size(), 64, compute);
+        !result)
         return std::unexpected(std::move(result.error()));
     return visible;
 }

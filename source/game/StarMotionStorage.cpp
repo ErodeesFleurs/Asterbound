@@ -1,3 +1,4 @@
+#include <version>
 import std;
 import star.motion_storage;
 import star.simulation_batches;
@@ -22,7 +23,9 @@ void ProjectileRow::advance_lifetime(float dt) {
 // Stage values only. The owner commits at the original turn, after earlier
 // scripts, hits and removals have had their chance to invalidate a result.
 std::expected<void, StarException> MotionStorage::prepare(float dt, SimulationBatches batches,
-                                                        WorldGeometry const& geometry) {
+                                                          WorldGeometry const& geometry) {
+    passive_.clear();
+    ++planEpoch_;
     reusedPredictions_ = 0;
     acceptedPredictions_ = 0;
     auto const moving = std::exchange(directCommits_, 0);
@@ -38,9 +41,9 @@ std::expected<void, StarException> MotionStorage::prepare(float dt, SimulationBa
     // crossover stop recording dirty bits. Re-enter through a full rebuild
     // so changes during the untracked interval cannot look like cache hits.
     bool const tracked = std::exchange(trackChanges_, moving <= rows_.size() / 4);
-    bool const sameStep = tracked && trackChanges_ && !predictions_.empty() &&
-                          predictionGeometry_ == geometry &&
-                          std::bit_cast<std::uint32_t>(predictionDt_) == std::bit_cast<std::uint32_t>(dt);
+    bool const sameStep =
+        tracked && trackChanges_ && !predictions_.empty() && predictionGeometry_ == geometry &&
+        std::bit_cast<std::uint32_t>(predictionDt_) == std::bit_cast<std::uint32_t>(dt);
     predictions_.resize(rows_.size());
     predictionDt_ = dt;
     predictionGeometry_ = geometry;
@@ -67,7 +70,8 @@ std::expected<void, StarException> MotionStorage::prepare(float dt, SimulationBa
                     auto first = w * 64 + offset;
                     (void)prepare_range_(first, first + length, true);
                     active -= length;
-                    bits = length + offset == 64 ? 0 : bits & (~std::uint64_t{} << (offset + length));
+                    bits =
+                        length + offset == 64 ? 0 : bits & (~std::uint64_t{} << (offset + length));
                 }
             }
             return {};
@@ -76,32 +80,35 @@ std::expected<void, StarException> MotionStorage::prepare(float dt, SimulationBa
     if (trackChanges_)
         for (auto& word : activity_)
             word.changed = 0;
-    // Sample a bounded number of strata, not the entire column. One unusual
-    // projectile must not turn a mostly coasting world into eight jobs.
+    // Exact class counts cost one popcount per 64 rows. Scripted masters
+    // and replicas stay on their original owner paths.
     std::size_t grain = 8192;
     if (rows_.size() >= 2048) {
-        constexpr std::size_t SAMPLES = 32;
-        auto collisions = column<MotionFlag::CollisionEnabled>();
+        Performance::Span timing(Performance::Metric::MotionClassify);
         std::size_t heavy = 0;
-        for (std::size_t i = 0; i < SAMPLES; ++i) {
-            auto const& flight = flights_[((2 * i + 1) * flights_.size()) / (2 * SAMPLES)];
-            heavy += flight.state.acceleration != 0 || collisions[flight.row];
-        }
-        // Interpolate work in units of coasting rows. Round partitions to
-        // whole packets; only scheduling changes, never the integration rule.
-        grain = (8192 * SAMPLES / (SAMPLES + 7 * heavy) + 3) & ~std::size_t{3};
+        for (auto const& word : activity_)
+            heavy += std::popcount(word.accelerated | word.collision);
+        grain = (8192 * flights_.size() / (flights_.size() + 7 * heavy) + 3) & ~std::size_t{3};
     }
     auto result = batches.run(rows_.size(), grain,
-        [&](std::size_t first, std::size_t end, std::size_t) -> std::expected<void, StarException> {
-            (void)prepare_range_(first, end, true);
-            return {};
-        });
+                              [&](std::size_t first, std::size_t end,
+                                  std::size_t) -> std::expected<void, StarException> {
+                                  (void)prepare_range_(first, end, true);
+                                  return {};
+                              });
     if (!result)
         predictions_.clear();
     return result;
 }
 
 namespace {
+#if defined(__cpp_lib_simd) && __cpp_lib_simd >= 202506L
+using Float4 = std::simd::vec<float, 4>;
+
+Float4 load4(std::span<float const> column, std::size_t i) {
+    return Float4([&](auto lane) { return column[i + lane]; });
+}
+#else
 using Float4 = float __attribute__((vector_size(16)));
 
 Float4 load4(std::span<float const> column, std::size_t i) {
@@ -109,6 +116,7 @@ Float4 load4(std::span<float const> column, std::size_t i) {
     std::memcpy(&lanes, column.subspan(i, 4).data(), sizeof(lanes));
     return lanes;
 }
+#endif
 
 // Keep sqrt, division and the boundary decision scalar. An approximate
 // reciprocal in a vector division can add or remove a whole substep.
@@ -138,21 +146,22 @@ std::size_t MotionStorage::prepare_range_(std::size_t first, std::size_t end, bo
     // Four adjacent SoA lanes, never beyond a worker's range. Mixed groups
     // and the tail use the same scalar path as a detached controller.
     auto coast = [&](std::size_t i) {
-        for (auto j = i; j != i + 4; ++j) {
-            auto index = rows_[j].flight;
-            if (index == ABSENT || collisions[j] || flights_[index].state.acceleration != 0)
-                return false;
-        }
         auto u = load4(vx, i);
         auto v = load4(vy, i);
         // Non-finite or overflowing magnitudes need the original normalization
         // and validation at their own turn, not a speculative conversion.
+#if defined(__cpp_lib_simd) && __cpp_lib_simd >= 202506L
+        for (unsigned j = 0; j < 4; ++j)
+            if (!(std::abs(float(u[j])) < 0x1p63f && std::abs(float(v[j])) < 0x1p63f))
+                return false;
+#else
         using Bits = std::uint32_t __attribute__((vector_size(16)));
         auto absU = std::bit_cast<Bits>(u) & 0x7fffffffu;
         auto absV = std::bit_cast<Bits>(v) & 0x7fffffffu;
         constexpr auto TOO_LARGE = std::bit_cast<std::uint32_t>(0x1p63f);
         if (__builtin_reduce_or((absU >= TOO_LARGE) | (absV >= TOO_LARGE)))
             return false;
+#endif
         auto steps = step_count({u[0], v[0]}, dt, limit[i]);
         if (!steps || steps > 64)
             return false;
@@ -172,8 +181,12 @@ std::size_t MotionStorage::prepare_range_(std::size_t first, std::size_t end, bo
             py += dy;
             // Near the seam use the original floor-based modulus, including
             // rounding at the upper edge. The interior needs no division.
-            if (__builtin_reduce_or((px < 0.f) | (px >= width - 1.f) |
-                                    (py < 0.f) | (py >= height))) {
+            auto outside = (px < 0.f) | (px >= width - 1.f) | (py < 0.f) | (py >= height);
+#if defined(__cpp_lib_simd) && __cpp_lib_simd >= 202506L
+            if (std::simd::any_of(outside)) {
+#else
+            if (__builtin_reduce_or(outside)) {
+#endif
                 for (unsigned j = 0; j < 4; ++j) {
                     auto p = geometry.limit({px[j], py[j]});
                     px[j] = p[0];
@@ -185,7 +198,9 @@ std::size_t MotionStorage::prepare_range_(std::size_t first, std::size_t end, bo
         py += dy;
         for (unsigned j = 0; j < 4; ++j) {
             auto k = i + j;
-            predictions_[k] = {handles_[k], revisions_[k].version, {u[j], v[j]},
+            predictions_[k] = {handles_[k],
+                               revisions_[k].version,
+                               {u[j], v[j]},
                                {steps, {dx[j], dy[j]}, Vec2F(px[j], py[j])}};
         }
         return true;
@@ -194,47 +209,96 @@ std::size_t MotionStorage::prepare_range_(std::size_t first, std::size_t end, bo
     std::size_t packedRows = 0;
     packed = packed && dt >= 0 && is_finite(dt);
     for (auto i = first; i < end;) {
-        if (packed && end - i >= 4 && coast(i)) {
-            packedRows += 4;
-            i += 4;
+        auto const& word = activity_[i / 64];
+        auto offset = i % 64;
+        auto lanes = word.flights >> offset;
+        if (!lanes) {
+            auto next = std::min(end, i + 64 - offset);
+            for (; i < next; ++i)
+                predictions_[i].integration.steps = 0;
             continue;
+        }
+        if (!(lanes & 1)) {
+            predictions_[i++].integration.steps = 0;
+            continue;
+        }
+        auto free = lanes & ~((word.accelerated | word.collision) >> offset);
+        if (packed && (free & 15) == 15 && end - i >= 4) {
+            auto stop = i + std::min<std::size_t>(end - i, std::countr_one(free));
+            while (stop - i >= 4 && coast(i)) {
+                packedRows += 4;
+                i += 4;
+            }
+            if (i == stop)
+                continue;
         }
         auto const& row = rows_[i];
         Vec2F velocity(vx[i], vy[i]);
-        if (row.flight != ABSENT) {
-            auto& flight = flights_[row.flight];
-            auto acceleration = flight.state.acceleration;
-            if (acceleration != 0)
-                flight.velocityPending = true;
-            velocity += (velocity.normalized() * acceleration) * dt;
-        }
+        auto acceleration = flights_[row.flight].state.acceleration;
+        velocity += (velocity.normalized() * acceleration) * dt;
         unsigned steps = step_count(velocity, dt, limit[i]);
         if (!steps) {
             predictions_[i++] = {};
             continue;
         }
         auto& prediction = predictions_[i];
-        prediction = {handles_[i], revisions_[i].version, velocity,
+        prediction = {handles_[i],
+                      revisions_[i].version,
+                      velocity,
                       {steps, velocity * (dt / steps), {}}};
         auto& plan = prediction.integration;
-        if (row.flight != ABSENT) {
-            Vec2F position(x[i], y[i]);
-            if (collisions[i] && !row.owner.get().shape_.empty()) {
-                // The worker exclusively owns this row. Translation changes
-                // the sweep, not the shape's rotated local extents.
-                auto region = row.owner.get().local_bounds_(rotation[i])
-                                  .translated(position).padded(correction[i]);
-                region.combine(region.translated(plan.movement));
-                plan.path = region;
-            } else if (steps <= 64) {
-                for (unsigned j = 1; j < steps; ++j)
-                    position = geometry.limit(position + plan.movement);
-                plan.path = position + plan.movement;
-            }
+        Vec2F position(x[i], y[i]);
+        if (collisions[i] && !row.owner.get().shape_.empty()) {
+            auto region = row.owner.get()
+                              .local_bounds_(rotation[i])
+                              .translated(position)
+                              .padded(correction[i]);
+            region.combine(region.translated(plan.movement));
+            plan.path = region;
+        } else if (steps <= 64) {
+            for (unsigned j = 1; j < steps; ++j)
+                position = geometry.limit(position + plan.movement);
+            plan.path = position + plan.movement;
         }
         ++i;
     }
     return packedRows;
+}
+
+void MotionStorage::sample_(Sampler const& sample) {
+    if (!sample || predictions_.empty())
+        return;
+    Performance::Span timing(Performance::Metric::MotionEnvironment);
+    using enum MotionScalar;
+    for (std::size_t w = 0; w < activity_.size(); ++w) {
+        auto const& word = activity_[w];
+        auto lanes = word.passive & ~word.collision;
+        if (lanes && passive_.empty())
+            passive_.resize(rows_.size());
+        for (; lanes; lanes &= lanes - 1) {
+            auto i = w * 64 + std::countr_zero(lanes);
+            auto const& plan = predictions_[i].integration;
+            auto target = std::get_if<Vec2F>(&plan.path);
+            if (!plan.steps || !target || !is_finite((*target)[0]) || !is_finite((*target)[1]))
+                continue;
+            auto pos = predictionGeometry_.limit(*target);
+            auto& row = rows_[i].owner.get();
+            auto bounds = row.shape_.empty()
+                              ? RectF(pos, pos)
+                              : row.local_bounds_(column<Rotation>()[i]).translated(pos);
+            auto input = sample(pos, bounds);
+            if (!input)
+                continue;
+            float wet = input->immersion;
+            float buoyancy =
+                column<LiquidBuoyancy>()[i] * wet + column<AirBuoyancy>()[i] * (1.f - wet);
+            float drag = wet * column<LiquidFriction>()[i] + (1.f - wet) * column<AirFriction>()[i];
+            passive_[i] =
+                Passive{pos, *input,
+                        input->gravity * column<GravityMultiplier>()[i] * (1.f - buoyancy),
+                        std::clamp(drag / column<Mass>()[i] * predictionDt_, 0.f, 1.f)};
+        }
+    }
 }
 
 MotionStorage::~MotionStorage() {
@@ -251,7 +315,8 @@ MotionRow::~MotionRow() {
 }
 
 void MotionStorage::bind_(EntityHandle handle, MotionRow& row,
-                          std::optional<std::reference_wrapper<ProjectileRow>> projectile) {
+                          std::optional<std::reference_wrapper<ProjectileRow>> projectile,
+                          Role role) {
     auto i = static_cast<std::uint32_t>(rows_.size());
     auto index = ABSENT;
     if (projectile) {
@@ -264,7 +329,7 @@ void MotionStorage::bind_(EntityHandle handle, MotionRow& row,
     if (handle.slot >= sparse_.size())
         sparse_.resize(std::size_t(handle.slot) + 1, ABSENT);
     sparse_[handle.slot] = i;
-    rows_.push_back({row, index});
+    rows_.push_back({row, index, role});
     handles_.push_back(handle);
     revisions_.push_back({1, std::to_underlying(MotionChange::All)});
     for (std::size_t j = 0; j < SCALARS; ++j)
@@ -277,11 +342,24 @@ void MotionStorage::bind_(EntityHandle handle, MotionRow& row,
     track_(i);
 }
 
+void MotionStorage::classify_(std::uint32_t i) {
+    if (rows_[i].role != Role::Flight)
+        return;
+    auto& word = activity_[i / 64];
+    auto bit = bit_(i);
+    word.flights |= bit;
+    auto& row = rows_[i].owner.get();
+    bool passive = row.flag_(MotionFlag::GravityEnabled) || row.flag_(MotionFlag::FrictionEnabled);
+    word.passive = (word.passive & ~bit) | (passive ? bit : 0);
+    word.collision = (word.collision & ~bit) | (row.flag_(MotionFlag::CollisionEnabled) ? bit : 0);
+}
+
 void MotionStorage::track_(std::uint32_t i) {
     auto& word = activity_[i / 64];
     auto bit = bit_(i);
     if (trackChanges_)
         word.changed |= bit;
+    classify_(i);
     auto const& row = rows_[i];
     if (row.owner.get().boundsDirty_) {
         word.bounds |= bit;
@@ -331,6 +409,9 @@ void MotionStorage::detach_(std::uint32_t i) {
         word.changed &= keep;
         word.bounds &= keep;
         word.accelerated &= keep;
+        word.flights &= keep;
+        word.collision &= keep;
+        word.passive &= keep;
     };
     forget(rows_.size());
     if (rows_.size() % 64 == 0)

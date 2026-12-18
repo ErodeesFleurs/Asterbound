@@ -7,11 +7,47 @@ using Clock = std::chrono::steady_clock;
 using Ns = std::chrono::nanoseconds;
 
 enum class Metric : std::uint8_t {
-    Tick, Timers, Entities, Scripts, Damage, Environment, Blocks, Storage, Effects, Removal,
-    Replies, Replication, Finish, Queue, Work, Join, WorkerIdle, Wake, Load, Generate, Save, Encode,
-    Compress, BatchSubmit, BatchQueue, BatchCompute, BatchBarrier, MotionPlan, SnapshotBuild,
-    PendingBytes, Allocations, ScratchBytes, BatchHelpers, BatchAssisted, BatchUtilization,
-    SnapshotHit, Count
+    Tick,
+    Timers,
+    Entities,
+    Scripts,
+    Damage,
+    Environment,
+    Blocks,
+    Storage,
+    Effects,
+    Removal,
+    Replies,
+    Replication,
+    Finish,
+    Queue,
+    Work,
+    Join,
+    WorkerIdle,
+    Wake,
+    Load,
+    Generate,
+    Save,
+    Encode,
+    Compress,
+    BatchSubmit,
+    BatchQueue,
+    BatchCompute,
+    BatchBarrier,
+    MotionPlan,
+    SnapshotBuild,
+    MotionClassify,
+    MotionEnvironment,
+    EntityOrder,
+    EntityCommit,
+    PendingBytes,
+    Allocations,
+    ScratchBytes,
+    BatchHelpers,
+    BatchAssisted,
+    BatchUtilization,
+    SnapshotHit,
+    Count
 };
 
 struct Event {
@@ -55,7 +91,9 @@ class Span {
     Metric metric_;
     Clock::time_point start_;
 public:
-    explicit Span(Metric metric) : metric_(metric), start_(enabled ? Clock::now() : Clock::time_point{}) {}
+    explicit Span(Metric metric)
+        : metric_(metric),
+          start_(enabled ? Clock::now() : Clock::time_point{}) {}
     Span(Span const&) = delete;
     ~Span() {
         if (enabled)

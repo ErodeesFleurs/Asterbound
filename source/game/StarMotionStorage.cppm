@@ -13,15 +13,46 @@ namespace Star {
 // The controller operates on the very same scalars as the column reader. Only
 // unregistered controllers (construction, rejection, teardown) use inline values.
 enum class MotionScalar : std::uint8_t {
-    X, Y, Rotation, Vx, Vy, Mass, GravityMultiplier, SpeedLimit, MaxStep,
-    MaxCorrection, Left, Bottom, Right, Top, Count
+    X,
+    Y,
+    Rotation,
+    Vx,
+    Vy,
+    Mass,
+    GravityMultiplier,
+    SpeedLimit,
+    MaxStep,
+    MaxCorrection,
+    AirBuoyancy,
+    LiquidBuoyancy,
+    AirFriction,
+    LiquidFriction,
+    Left,
+    Bottom,
+    Right,
+    Top,
+    Count
 };
 enum class MotionFlag : std::uint8_t {
-    Colliding, Stuck, NullColliding, Grounded, ZeroG, CollisionEnabled, GravityEnabled, Count
+    Colliding,
+    Stuck,
+    NullColliding,
+    Grounded,
+    ZeroG,
+    CollisionEnabled,
+    GravityEnabled,
+    FrictionEnabled,
+    Count
 };
 
 enum class MotionChange : std::uint8_t {
-    Position = 1, Rotation = 2, Velocity = 4, Physics = 8, Contact = 16, Shape = 32, All = 63
+    Position = 1,
+    Rotation = 2,
+    Velocity = 4,
+    Physics = 8,
+    Contact = 16,
+    Shape = 32,
+    All = 63
 };
 
 struct MotionRevision {
@@ -67,6 +98,14 @@ private:
 };
 
 class MotionStorage {
+public:
+    struct Sample {
+        float gravity;
+        float immersion;
+    };
+    using Sampler = std::function<std::optional<Sample>(Vec2F, RectF)>;
+private:
+    friend class MovementController;
     friend class MotionRow;
     friend class ProjectileRow;
     friend class EntityMap;
@@ -76,16 +115,20 @@ class MotionStorage {
     static constexpr auto FLAGS = std::to_underlying(MotionFlag::Count);
     static constexpr auto ABSENT = std::numeric_limits<std::uint32_t>::max();
     // A byte per flag, not vector<bool>: network fields borrow a real bool.
-    struct Flag { bool value = false; };
+    struct Flag {
+        bool value = false;
+    };
     std::array<std::vector<float>, SCALARS> scalars_;
     std::array<std::vector<Flag>, FLAGS> flags_;
     std::vector<MotionRevision> revisions_;
     std::vector<EntityHandle> handles_;
     // The two pools are packed independently. Keep both swap-removal
     // indices here so free flight never chases a pointer into an entity.
+    enum class Role : std::uint8_t { Controller, Script, Replica, Flight };
     struct Row {
         std::reference_wrapper<MotionRow> owner;
         std::uint32_t flight;
+        Role role;
     };
     std::vector<Row> rows_;
     std::vector<std::uint32_t> sparse_;
@@ -94,6 +137,9 @@ class MotionStorage {
     struct Activity {
         std::uint64_t changed = 0;
         std::uint64_t accelerated = 0;
+        std::uint64_t flights = 0;
+        std::uint64_t collision = 0;
+        std::uint64_t passive = 0;
         mutable std::uint64_t bounds = 0;
     };
     std::vector<Activity> activity_;
@@ -102,14 +148,16 @@ class MotionStorage {
         return std::uint64_t{1} << (i % 64);
     }
     void track_(std::uint32_t i);
+    void classify_(std::uint32_t i);
     mutable bool dirtyBounds_ = false;
     struct Flight {
         std::reference_wrapper<ProjectileRow> owner;
         ProjectileRow::State state;
         std::uint32_t row;
-        bool velocityPending = false;
+        std::uint64_t consumedEpoch = 0;
     };
     std::vector<Flight> flights_;
+    std::uint64_t planEpoch_ = 0;
     // Only this value crosses the controller's callback boundary. Never borrow
     // a prediction across a world query that may grow or repack the storage.
     struct Integration {
@@ -127,6 +175,14 @@ class MotionStorage {
     };
     static_assert(sizeof(Prediction) <= 64);
     std::vector<Prediction> predictions_;
+    struct Passive {
+        Vec2F position;
+        Sample input;
+        float gravity;
+        float friction;
+    };
+    std::vector<std::optional<Passive>> passive_;
+    void sample_(Sampler const& sample);
     std::size_t reusedPredictions_ = 0;
     std::size_t acceptedPredictions_ = 0;
     std::size_t directCommits_ = 0;
@@ -139,7 +195,7 @@ class MotionStorage {
 
     [[nodiscard]] std::size_t prepare_range_(std::size_t first, std::size_t end, bool packed);
     void bind_(EntityHandle handle, MotionRow& row,
-               std::optional<std::reference_wrapper<ProjectileRow>> projectile);
+               std::optional<std::reference_wrapper<ProjectileRow>> projectile, Role role);
     void release_(EntityHandle handle);
     void detach_(std::uint32_t index);
     void refresh_bounds_() const;
@@ -148,22 +204,26 @@ public:
     MotionStorage(MotionStorage const&) = delete;
     MotionStorage& operator=(MotionStorage const&) = delete;
     ~MotionStorage();
-    [[nodiscard]] std::expected<void, StarException>
-    prepare(float dt, SimulationBatches batches, WorldGeometry const& geometry);
+    [[nodiscard]] std::expected<void, StarException> prepare(float dt, SimulationBatches batches,
+                                                             WorldGeometry const& geometry);
 
     // These read-only views are owner-thread borrows, invalidated by structural
     // edits. Pose is the physical pose, not the actor's temporary seat override.
-    std::span<EntityHandle const> handles() const& { return handles_; }
-    std::span<MotionRevision const> revisions() const& { return revisions_; }
+    std::span<EntityHandle const> handles() const& {
+        return handles_;
+    }
+    std::span<MotionRevision const> revisions() const& {
+        return revisions_;
+    }
     template <MotionScalar Field>
-    requires (Field < MotionScalar::Count)
+    requires(Field < MotionScalar::Count)
     std::span<float const> column() const& {
         if constexpr (Field >= MotionScalar::Left)
             refresh_bounds_();
         return scalars_[std::to_underlying(Field)];
     }
     template <MotionFlag Field>
-    requires (Field < MotionFlag::Count)
+    requires(Field < MotionFlag::Count)
     auto column() const& {
         return std::span<Flag const>(flags_[std::to_underlying(Field)]) |
                std::views::transform(&Flag::value);
@@ -228,6 +288,8 @@ class MotionRow {
                 row.storage.activity_[row.index / 64].bounds |= MotionStorage::bit_(row.index);
                 row.storage.dirtyBounds_ = true;
             }
+            if (change == MotionChange::Physics)
+                row.storage.classify_(row.index);
             auto& revision = row.storage.revisions_[row.index];
             revision.mask |= std::to_underlying(change);
             ++revision.version;
@@ -266,6 +328,13 @@ class MotionRow {
         return prediction;
     }
 
+    std::optional<MotionStorage::Passive> passive_() const {
+        auto const& [storage, i] = std::get<Bound>(location_);
+        if (i < storage.passive_.size())
+            return storage.passive_[i];
+        return {};
+    }
+
     // The velocity setter only updates controller fields; no callback or
     // structural edit may intervene before accepting its new revision.
     bool apply_flight_velocity_(float dt, auto&& setVelocity) {
@@ -274,9 +343,12 @@ class MotionRow {
             return false;
         auto const& [storage, i] = std::get<Bound>(location_);
         auto flight = storage.rows_[i].flight;
-        if (flight == MotionStorage::ABSENT ||
-            !std::exchange(storage.flights_[flight].velocityPending, false))
+        if (flight == MotionStorage::ABSENT)
             return false;
+        auto& impulse = storage.flights_[flight];
+        if (impulse.state.acceleration == 0 || impulse.consumedEpoch == storage.planEpoch_)
+            return false;
+        impulse.consumedEpoch = storage.planEpoch_;
         auto& prediction = staged->get();
         setVelocity(prediction.velocity);
         prediction.version = storage.revisions_[i].version;
@@ -284,7 +356,7 @@ class MotionRow {
     }
 
     std::optional<MotionStorage::Integration> prediction_(float dt, WorldGeometry const& geometry,
-                                                           Vec2F velocity) {
+                                                          Vec2F velocity) {
         auto staged = staged_(dt);
         if (!staged || std::get<Bound>(location_).storage.predictionGeometry_ != geometry)
             return {};
@@ -299,29 +371,35 @@ public:
     MotionRow(MotionRow const&) = delete;
     MotionRow& operator=(MotionRow const&) = delete;
     ~MotionRow();
-    bool bound() const { return location_.index() == 1; }
+    bool bound() const {
+        return location_.index() == 1;
+    }
 
     template <MotionScalar Field>
     struct Scalar {
         MotionRow& row;
-        float const& get() const { return row.scalar_(Field); }
+        float const& get() const {
+            return row.scalar_(Field);
+        }
         void set(float value) const {
             auto& target = row.scalar_(Field);
             if (std::bit_cast<std::uint32_t>(target) == std::bit_cast<std::uint32_t>(value))
                 return;
             target = value;
             using enum MotionScalar;
-            constexpr auto change = Field == X || Field == Y ? MotionChange::Position
-                                  : Field == Rotation ? MotionChange::Rotation
-                                  : Field == Vx || Field == Vy ? MotionChange::Velocity
-                                  : MotionChange::Physics;
+            constexpr auto change = Field == X || Field == Y     ? MotionChange::Position
+                                    : Field == Rotation          ? MotionChange::Rotation
+                                    : Field == Vx || Field == Vy ? MotionChange::Velocity
+                                                                 : MotionChange::Physics;
             row.changed_(change);
         }
     };
     template <MotionFlag Field>
     struct Flag {
         MotionRow& row;
-        bool const& get() const { return row.flag_(Field); }
+        bool const& get() const {
+            return row.flag_(Field);
+        }
         void set(bool value) const {
             auto& target = row.flag_(Field);
             if (target == value)
@@ -333,7 +411,9 @@ public:
     };
     struct Shape {
         MotionRow& row;
-        PolyF const& get() const { return row.shape_; }
+        PolyF const& get() const {
+            return row.shape_;
+        }
         void set(PolyF value) const {
             row.shape_ = std::move(value);
             row.changed_(MotionChange::Shape);

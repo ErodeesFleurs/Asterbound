@@ -4,13 +4,46 @@ module star.performance;
 
 namespace Star::Performance {
 namespace {
-constexpr std::array names{
-    "tick", "timers", "entities", "scripts", "damage", "environment", "blocks", "storage",
-    "effects", "removal", "replies", "replication", "finish", "task.queue", "task.work",
-    "task.join", "worker.idle", "worker.wake", "sector.load", "sector.generate", "sector.save", "net.encode",
-    "net.compress", "batch.submit", "batch.queue", "batch.compute", "batch.barrier",
-    "motion.plan", "snapshot.build", "net.pending_bytes", "tick.allocations", "tick.scratch_peak_bytes",
-    "batch.helpers", "batch.assisted", "batch.utilization", "snapshot.hit"};
+constexpr std::array names{"tick",
+                           "timers",
+                           "entities",
+                           "scripts",
+                           "damage",
+                           "environment",
+                           "blocks",
+                           "storage",
+                           "effects",
+                           "removal",
+                           "replies",
+                           "replication",
+                           "finish",
+                           "task.queue",
+                           "task.work",
+                           "task.join",
+                           "worker.idle",
+                           "worker.wake",
+                           "sector.load",
+                           "sector.generate",
+                           "sector.save",
+                           "net.encode",
+                           "net.compress",
+                           "batch.submit",
+                           "batch.queue",
+                           "batch.compute",
+                           "batch.barrier",
+                           "motion.plan",
+                           "snapshot.build",
+                           "motion.classify",
+                           "motion.environment",
+                           "entity.order",
+                           "entity.commit",
+                           "net.pending_bytes",
+                           "tick.allocations",
+                           "tick.scratch_peak_bytes",
+                           "batch.helpers",
+                           "batch.assisted",
+                           "batch.utilization",
+                           "snapshot.hit"};
 static_assert(names.size() == std::size_t(Metric::Count));
 
 // Each slot has one writer. Threads that exit leave their history for the final report.
@@ -48,8 +81,9 @@ struct Recorder {
                 out << "{\"pid\":1,\"tid\":" << i + 1 << ",\"name\":\"" << names[index]
                     << "\",\"ts\":" << stamp.count() / 1000;
                 if (event.metric >= Metric::PendingBytes)
-                    out << ",\"ph\":\"C\",\"id\":" << (event.metric == Metric::PendingBytes
-                        ? event.correlation : i + 1) << ",\"args\":{\"value\":" << event.value;
+                    out << ",\"ph\":\"C\",\"id\":"
+                        << (event.metric == Metric::PendingBytes ? event.correlation : i + 1)
+                        << ",\"args\":{\"value\":" << event.value;
                 else
                     out << ",\"ph\":\"X\",\"dur\":" << event.value / 1000.0
                         << ",\"args\":{\"id\":" << event.correlation;
@@ -66,11 +100,13 @@ struct Recorder {
             std::ranges::sort(values);
             if (!std::exchange(first, false))
                 out << ',';
-            out << '"' << names[i] << "\":{\"count\":" << values.size()
-                << ",\"unit\":\"" << (i < std::size_t(Metric::PendingBytes) ? "ns" :
-                    i == std::size_t(Metric::Allocations) ? "allocations" :
-                    i == std::size_t(Metric::BatchUtilization) ? "permille" :
-                    i >= std::size_t(Metric::BatchHelpers) ? "count" : "bytes") << '"';
+            out << '"' << names[i] << "\":{\"count\":" << values.size() << ",\"unit\":\""
+                << (i < std::size_t(Metric::PendingBytes)        ? "ns"
+                    : i == std::size_t(Metric::Allocations)      ? "allocations"
+                    : i == std::size_t(Metric::BatchUtilization) ? "permille"
+                    : i >= std::size_t(Metric::BatchHelpers)     ? "count"
+                                                                 : "bytes")
+                << '"';
             for (auto p : {50u, 95u, 99u})
                 out << ",\"p" << p << "\":" << values[(values.size() * p - 1) / 100];
             out << ",\"max\":" << values.back() << '}';

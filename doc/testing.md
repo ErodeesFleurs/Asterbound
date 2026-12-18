@@ -823,7 +823,7 @@ Use `Stress/World/EntityTickScalar` at the same size to disable only the
 motion prediction batch. Below 1,024 authoritative flights or when flights
 account for less than half of motion rows, both paths are scalar. Worker
 thresholds range from 2,048 rows for collision or acceleration to 16,384
-for coasting, based on a sample of the flight mix. A membership change can
+for coasting, based on the exact flight mix. A membership change can
 overlap planning with rebuilding the spatial snapshot. `startup_max_ms` covers
 the first two updates, including sector activation. `warm_p50_ms` and
 `warm_p99_ms` use nearest ranks over the remaining updates. The trace and
@@ -843,6 +843,13 @@ and `--benchmark_repetitions=5`. `Scalar` and `Packed` use the same motion
 columns. `packed_rows` excludes scalar tails; the 1,027-row case deliberately
 leaves three. Each run checks the plans against scalar results outside the
 timer. Use `EntityTick` rather than these timings for whole-world throughput.
+
+`EntityTick` and `EntityTickScalar` also accept 50000 and 100000. Run one
+scale per process; compare final movement, warm percentiles and startup
+separately. `motion.classify` measures dense dispatch selection;
+`motion.environment` samples non-colliding flights with gravity or drag.
+`entity.order` runs on a snapshot miss and `entity.commit` includes the live
+callbacks and spatial refresh. These spans nest inside `entities`.
 
 Run `^Stress/World/(Stationary|SparseMotion|EntityTick)/10000/` to compare
 0%, 1% and 100% moving projectiles over 100 ticks. `reused` counts staged

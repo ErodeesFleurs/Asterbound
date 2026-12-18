@@ -205,6 +205,30 @@ const GameTestRegistration MOVEMENT_TERRAIN_CONTACT_PRESERVES_POSITION_AND_VELOC
             EXPECT_FALSE(controller->is_null_colliding());
         }
 
+        // Repeat the same sweep after placing terrain inside its broad phase.
+        // Identical start, velocity and query bounds do not imply identical contacts.
+        {
+            auto sweep = parameters;
+            sweep.maxMovementPerStep = 0.125f;
+            auto made = MovementController::create(root, sweep);
+            ASSERT_TRUE(made) << made.error().what();
+            auto body = *made;
+            body->init(*world);
+            auto uninit = make_scope_exit([&] { body->uninit(); });
+            for (bool solid : {false, true}) {
+                if (solid) {
+                    for (int x = 12; x <= 14; ++x)
+                        ASSERT_TRUE(place(origin + Vec2I(x, 4), TileCollisionOverride::Block));
+                }
+                body->set_position(Vec2F(origin) + Vec2F(13.5f, 6));
+                body->set_velocity({0, -60});
+                ASSERT_TRUE(body->tick_master(1.0f / 60.0f));
+                EXPECT_NEAR(body->y_position() - origin[1], solid ? 5.25f : 5.0f, 0.001f);
+                EXPECT_EQ(body->on_ground(), solid);
+                EXPECT_FALSE(body->is_collision_stuck());
+            }
+        }
+
         // At the fifth substep penetration exceeds the half-extent. SAT on
         // either terrain piece alone can choose the joint instead of the face.
         auto projectile = parameters;

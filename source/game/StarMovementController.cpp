@@ -53,6 +53,7 @@ import star.world;
 import star.physics_entity;
 import star.movement_controller;
 import star.motion_storage;
+import star.simulation_batches;
 import star.asset_source;
 import star.assets;
 import star.configuration;
@@ -480,7 +481,8 @@ MovementController::initialize(MovementParameters const& parameters) {
 }
 
 std::expected<std::shared_ptr<MovementController>, StarException>
-MovementController::from_template(Root& root, std::shared_ptr<MovementParameters const> parameters) {
+MovementController::from_template(Root& root,
+                                  std::shared_ptr<MovementParameters const> parameters) {
     if (auto result = validate_parameters_(*parameters); !result)
         return std::unexpected(std::move(result.error()));
     struct MakeShared final : MovementController {
@@ -909,6 +911,10 @@ std::expected<void, StarException> MovementController::tick_master(float dt) {
     auto predicted = !previousSurfaceId && (!resting_ || restTicks_ <= 0)
                          ? motion_.prediction_(dt, geometry, initialVelocity)
                          : std::nullopt;
+    // Snapshot values, never references into a pool which callbacks can
+    // repack. Live gravity and immersion remain authoritative at commit.
+    auto passive = predicted && (!zeroGravity || *parameters().frictionEnabled) ? motion_.passive_()
+                                                                                : std::nullopt;
     zeroG_.set(zeroGravity);
 
     auto commitFreePosition = [&](Vec2F target) {
@@ -996,7 +1002,8 @@ std::expected<void, StarException> MovementController::tick_master(float dt) {
 
         if (!checkCollision) {
             bool integrated = predicted && std::holds_alternative<Vec2F>(predicted->path);
-            commitFreePosition(integrated ? std::get<Vec2F>(predicted->path) : position() + movement);
+            commitFreePosition(integrated ? std::get<Vec2F>(predicted->path)
+                                          : position() + movement);
             if (integrated)
                 break;
         } else {
@@ -1008,9 +1015,11 @@ std::expected<void, StarException> MovementController::tick_master(float dt) {
                 queryBounds = collision_bound_box().padded(maximumCorrection);
                 queryBounds.combine(queryBounds.translated(movement));
             }
+            // No revision covers both terrain and live moving shapes. Reuse geometry
+            // only within this query, even when two substeps have identical bounds.
             if (auto query = query_collisions_(queryBounds); !query)
                 return std::unexpected(std::move(query.error()));
-            CollisionResult result{movement, Vec2F(), {}, false, false, Vec2F(1, 0),
+            CollisionResult result{movement,           Vec2F(), {}, false, false, Vec2F(1, 0),
                                    CollisionKind::None};
             float velocityMagnitude = 0;
             if (!workingCollisions_.empty()) {
@@ -1021,10 +1030,14 @@ std::expected<void, StarException> MovementController::tick_master(float dt) {
                 float maximumPlatformCorrection =
                     *parameters().maximumPlatformCorrection +
                     *parameters().maximumPlatformCorrectionVelocityFactor * velocityMagnitude;
-                result = collision_move_(workingCollisions_, body, movement, ignorePlatforms,
-                                         *parameters().enableSurfaceSlopeCorrection && !zero_g(),
-                                         maximumCorrection, maximumPlatformCorrection,
-                                         body.center(), stepDt);
+                auto resolved =
+                    collision_move_(workingCollisions_, body, movement, ignorePlatforms,
+                                    *parameters().enableSurfaceSlopeCorrection && !zero_g(),
+                                    maximumCorrection, maximumPlatformCorrection, body.center(),
+                                    stepDt, root_.simulation_batches().shared_world());
+                if (!resolved)
+                    return std::unexpected(std::move(resolved.error()));
+                result = *resolved;
             }
 
             set_position(position() + result.movement);
@@ -1052,7 +1065,8 @@ std::expected<void, StarException> MovementController::tick_master(float dt) {
                     // When sticking, cancel all velocity and apply sticky_force in the
                     // opposite of the direction of collision correction.
                     Vec2F normCorrection = vnorm(correction);
-                    relativeVelocity = -normCorrection * *parameters().stickyForce / mass() * stepDt;
+                    relativeVelocity =
+                        -normCorrection * *parameters().stickyForce / mass() * stepDt;
                     stickingDirection_.set(-normCorrection.angle());
                     break;
                 } else {
@@ -1105,8 +1119,8 @@ std::expected<void, StarException> MovementController::tick_master(float dt) {
     // longer use that platform as the frame of reference for ground friction.
     Vec2F newVelocity = relativeVelocity + carriedVelocity;
     auto const finalPos = position();
-    auto const finalBounds = collision_poly().empty() ? RectF(finalPos, finalPos)
-                                                     : collision_bound_box();
+    auto const finalBounds =
+        collision_poly().empty() ? RectF(finalPos, finalPos) : collision_bound_box();
     if (auto result = sample_liquid_(worldRef, finalPos, finalBounds); !result)
         return std::unexpected(std::move(result.error()));
 
@@ -1127,12 +1141,20 @@ std::expected<void, StarException> MovementController::tick_master(float dt) {
     }
     surfaceMovingCollision_.set(currentSurfaceId);
 
+    auto same = [](float a, float b) {
+        return std::bit_cast<std::uint32_t>(a) == std::bit_cast<std::uint32_t>(b);
+    };
+    if (passive &&
+        (passive->position != finalPos || !same(passive->input.immersion, liquidPercentage_)))
+        passive.reset();
     auto calculateFinalGravity = [&]() -> std::expected<float, StarException> {
-        float buoyancy = *parameters().liquidBuoyancy * liquidPercentage_ +
-                         *parameters().airBuoyancy * (1.0f - liquid_percentage());
         auto gravityValue = worldRef.gravity(finalPos);
         if (!gravityValue)
             return std::unexpected(std::move(gravityValue.error()));
+        if (passive && same(passive->input.gravity, *gravityValue))
+            return passive->gravity;
+        float buoyancy = *parameters().liquidBuoyancy * liquidPercentage_ +
+                         *parameters().airBuoyancy * (1.0f - liquid_percentage());
         return *gravityValue * motion_.scalar_(MotionScalar::GravityMultiplier) * (1.0f - buoyancy);
     };
     std::optional<float> finalGravity;
@@ -1175,19 +1197,18 @@ std::expected<void, StarException> MovementController::tick_master(float dt) {
 
     if ((*parameters().frictionEnabled)) {
         Vec2F referenceVelocity;
-        float friction = liquid_percentage() * (*parameters().liquidFriction) +
-                         (1.0f - liquid_percentage()) * (*parameters().airFriction);
-        if (on_ground()) {
-            friction = std::max(friction, (*parameters().groundFriction));
-            referenceVelocity = surfaceVelocity_;
+        float frictionFactor;
+        if (passive && !on_ground()) {
+            frictionFactor = passive->friction;
+        } else {
+            float friction = liquid_percentage() * (*parameters().liquidFriction) +
+                             (1.0f - liquid_percentage()) * (*parameters().airFriction);
+            if (on_ground()) {
+                friction = std::max(friction, (*parameters().groundFriction));
+                referenceVelocity = surfaceVelocity_;
+            }
+            frictionFactor = std::clamp(friction / mass() * dt, 0.0f, 1.0f);
         }
-
-        // The equation for friction here is effectively:
-        // frictionForce = friction * (refVel - velocity)
-        // but it is applied here as a multiplicitave factor from [0, 1] so it does
-        // not induce oscillation at very high friction and so it cannot be
-        // negative.
-        float frictionFactor = std::clamp(friction / mass() * dt, 0.0f, 1.0f);
         newVelocity = lerp(frictionFactor, newVelocity, referenceVelocity);
     }
 
@@ -1225,12 +1246,14 @@ MovementController::for_each_moving_collision(RectF const& region,
     World& worldRef = activeWorld->get();
     auto geometry = worldRef.geometry();
     SmallList<std::shared_ptr<PhysicsEntity>, 8> physicsEntities;
-    auto scanned = worldRef.for_each_physics_candidate(region,
-        [&](std::shared_ptr<Entity> const& candidate) -> std::expected<void, StarException> {
-            if (auto physics = as<PhysicsEntity>(candidate))
-                physicsEntities.push_back(std::move(physics));
-            return {};
-        });
+    auto scanned =
+        worldRef.for_each_physics_candidate(region,
+                                            [&](std::shared_ptr<Entity> const& candidate)
+                                                -> std::expected<void, StarException> {
+                                                if (auto physics = as<PhysicsEntity>(candidate))
+                                                    physicsEntities.push_back(std::move(physics));
+                                                return {};
+                                            });
     if (!scanned)
         return std::unexpected(std::move(scanned.error()));
     static StringSet const emptyCategories;
@@ -1284,9 +1307,8 @@ std::expected<void, StarException> MovementController::update_force_regions() {
     return apply_force_regions_(worldRef, pos, bounds);
 }
 
-std::expected<void, StarException> MovementController::apply_force_regions_(World& worldRef,
-                                                                            Vec2F const& pos,
-                                                                            RectF const& bounds) {
+std::expected<void, StarException>
+MovementController::apply_force_regions_(World& worldRef, Vec2F const& pos, RectF const& bounds) {
     auto const geometry = worldRef.geometry();
     static StringSet const emptyCategories;
     auto const& categories = parameters().physicsEffectCategories
@@ -1377,13 +1399,16 @@ std::expected<void, StarException> MovementController::apply_force_regions_(Worl
     // Keep the snapshot alive across force callbacks, but don't allocate a
     // result vector for the common self-only or sparse query.
     SmallList<std::shared_ptr<PhysicsEntity>, 8> entities;
-    auto scanned = worldRef.for_each_physics_candidate(bounds,
-        [&](std::shared_ptr<Entity> const& entity) -> std::expected<void, StarException> {
-            if (!ignorePhysicsEntities_.contains(entity->entity_id()))
-                if (auto physics = as<PhysicsEntity>(entity))
-                    entities.push_back(std::move(physics));
-            return {};
-        });
+    auto scanned =
+        worldRef.for_each_physics_candidate(bounds,
+                                            [&](std::shared_ptr<Entity> const& entity)
+                                                -> std::expected<void, StarException> {
+                                                if (!ignorePhysicsEntities_.contains(
+                                                        entity->entity_id()))
+                                                    if (auto physics = as<PhysicsEntity>(entity))
+                                                        entities.push_back(std::move(physics));
+                                                return {};
+                                            });
     if (!scanned)
         return std::unexpected(std::move(scanned.error()));
     for (auto const& entity : entities) {
@@ -1453,11 +1478,12 @@ CollisionKind MovementController::max_or_null_collision_(CollisionKind a, Collis
         return std::max(a, b);
 }
 
-MovementController::CollisionResult
+std::expected<MovementController::CollisionResult, StarException>
 MovementController::collision_move_(List<CollisionPoly>& collisionPolys, PolyF const& body,
                                     Vec2F const& movement, bool ignorePlatforms,
                                     bool enableSurfaceSlopeCorrection, float maximumCorrection,
-                                    float maximumPlatformCorrection, Vec2F sortCenter, float dt) {
+                                    float maximumPlatformCorrection, Vec2F sortCenter, float dt,
+                                    SimulationBatches const& batches) {
     constexpr unsigned MAXIMUM_SEPARATION_LOOPS = 3;
     constexpr float SLIDE_ANGLE = std::numbers::pi / 3;
     constexpr float SLIDE_CORRECTION_LIMIT = 0.2f;
@@ -1465,7 +1491,8 @@ MovementController::collision_move_(List<CollisionPoly>& collisionPolys, PolyF c
     maximumPlatformCorrection *= (dt * 60.f);
 
     if (body.empty() || collisionPolys.empty())
-        return {movement, Vec2F(), {}, false, false, Vec2F(1, 0), CollisionKind::None};
+        return CollisionResult{movement,           Vec2F(), {}, false, false, Vec2F(1, 0),
+                               CollisionKind::None};
 
     // The center and candidate positions stay fixed through all separation passes.
     // Cache their distances, but not an unstable sort's permutation of equal keys.
@@ -1482,7 +1509,7 @@ MovementController::collision_move_(List<CollisionPoly>& collisionPolys, PolyF c
     CollisionSeparation separation = {};
     bool firstSeparation = true;
     std::optional<bool> repeatSort;
-    auto separate = [&](bool platformsIgnored, bool upward) {
+    auto separate = [&](bool platformsIgnored, bool upward) -> std::expected<void, StarException> {
         bool sortRequired = std::exchange(firstSeparation, false);
         if (!sortRequired) {
             // Strictly increasing keys have exactly one order. Ties and unordered
@@ -1501,14 +1528,20 @@ MovementController::collision_move_(List<CollisionPoly>& collisionPolys, PolyF c
                           return a.sortDistance < b.sortDistance;
                       });
         }
-        return collision_separate_(collisionPolys, checkBody, platformsIgnored,
-                                   maximumPlatformCorrection, upward, separationTolerance, scratch);
+        auto pass = collision_separate_(collisionPolys, checkBody, platformsIgnored,
+                                        maximumPlatformCorrection, upward, separationTolerance,
+                                        scratch, batches);
+        if (!pass)
+            return std::unexpected(std::move(pass.error()));
+        separation = *pass;
+        return {};
     };
 
     if (enableSurfaceSlopeCorrection) {
         // Try separating upward first. Leave the translated body intact for the
         // normal pass unless the slope correction is accepted.
-        separation = separate(ignorePlatforms, true);
+        if (auto pass = separate(ignorePlatforms, true); !pass)
+            return std::unexpected(std::move(pass.error()));
         totalCorrection += separation.correction;
         maxCollided = max_or_null_collision_(maxCollided, separation.collisionKind);
         surfaceMovingCollisionId = separation.movingCollisionId;
@@ -1531,7 +1564,8 @@ MovementController::collision_move_(List<CollisionPoly>& collisionPolys, PolyF c
     if (!separation.solutionFound) {
         totalCorrection = Vec2F();
         for (std::size_t i = 0; i < MAXIMUM_SEPARATION_LOOPS; ++i) {
-            separation = separate(ignorePlatforms, false);
+            if (auto pass = separate(ignorePlatforms, false); !pass)
+                return std::unexpected(std::move(pass.error()));
             totalCorrection += separation.correction;
             checkBody.translate(separation.correction);
             maxCollided = max_or_null_collision_(maxCollided, separation.collisionKind);
@@ -1551,7 +1585,8 @@ MovementController::collision_move_(List<CollisionPoly>& collisionPolys, PolyF c
         checkBody = body;
         totalCorrection = -movement;
         for (std::size_t i = 0; i < MAXIMUM_SEPARATION_LOOPS; ++i) {
-            separation = separate(true, false);
+            if (auto pass = separate(true, false); !pass)
+                return std::unexpected(std::move(pass.error()));
             totalCorrection += separation.correction;
             checkBody.translate(separation.correction);
             maxCollided = max_or_null_collision_(maxCollided, separation.collisionKind);
@@ -1566,7 +1601,7 @@ MovementController::collision_move_(List<CollisionPoly>& collisionPolys, PolyF c
     }
 
     if (!separation.solutionFound)
-        return {Vec2F(), -movement, {}, true, true, Vec2F(1, 0), maxCollided};
+        return CollisionResult{Vec2F(), -movement, {}, true, true, Vec2F(1, 0), maxCollided};
 
     CollisionResult result;
     result.movement = movement + totalCorrection;
@@ -1612,9 +1647,76 @@ MovementController::collision_move_(List<CollisionPoly>& collisionPolys, PolyF c
     return result;
 }
 
-MovementController::CollisionSeparation MovementController::collision_separate_(
-    List<CollisionPoly> const& collisionPolys, PolyF const& poly, bool ignorePlatforms,
-    float maximumPlatformCorrection, bool upward, float separationTolerance, PolyF& scratch) {
+namespace {
+struct Contact {
+    std::size_t index;
+    Vec2F overlap;
+};
+
+// A correction invalidates *all* later tests, including broad-phase misses.
+// At a fixed pose each partition need only report its first accepted SAT hit.
+template <typename Broad, typename Narrow>
+std::expected<Contact, StarException> first_contact(std::size_t first, std::size_t end,
+                                                    SimulationBatches const& batches,
+                                                    Broad const& broad, Narrow const& narrow) {
+    // Compact and dispatch only when the SAT work amortizes a joined wave.
+    constexpr std::size_t GRAIN = 512;
+    constexpr std::size_t WINDOW = 4 * GRAIN;
+    // Keep the serial reference unstaged. Probe nearby candidates directly
+    // before compacting a large suffix that another correction may invalidate.
+    auto prefix = batches.parallel(end - first, GRAIN) ? first + 4 : end;
+    for (; first < prefix; ++first)
+        if (broad(first))
+            if (auto hit = narrow(first))
+                return Contact{first, *hit};
+
+    while (first < end) {
+        std::array<std::uint16_t, WINDOW> offsets;
+        auto width = std::min(WINDOW, end - first);
+        std::size_t count = 0;
+        for (std::size_t i = 0; i < width; ++i)
+            if (broad(first + i))
+                offsets[count++] = static_cast<std::uint16_t>(i);
+
+        auto search = [&](std::size_t begin, std::size_t limit) {
+            for (auto i = begin; i < limit; ++i) {
+                auto index = first + offsets[i];
+                if (auto hit = narrow(index))
+                    return Contact{index, *hit};
+            }
+            return Contact{end, {}};
+        };
+        if (!batches.parallel(count, GRAIN)) {
+            auto hit = search(0, count);
+            if (hit.index != end)
+                return hit;
+        } else {
+            std::array<Contact, SimulationBatches::MAX_PARTITIONS> contacts;
+            auto ran = batches.run(count, GRAIN,
+                                   [&](std::size_t begin, std::size_t limit,
+                                       std::size_t slot) -> std::expected<void, StarException> {
+                                       contacts[slot] = search(begin, limit);
+                                       return {};
+                                   });
+            if (!ran)
+                return std::unexpected(std::move(ran.error()));
+            for (auto const& hit :
+                 std::span(contacts).first(SimulationBatches::partition_count(count, GRAIN)))
+                if (hit.index != end)
+                    return hit;
+        }
+        first += width;
+    }
+    return Contact{end, {}};
+}
+}  // namespace
+
+std::expected<MovementController::CollisionSeparation, StarException>
+MovementController::collision_separate_(List<CollisionPoly> const& collisionPolys,
+                                        PolyF const& poly, bool ignorePlatforms,
+                                        float maximumPlatformCorrection, bool upward,
+                                        float separationTolerance, PolyF& scratch,
+                                        SimulationBatches const& batches) {
     CollisionSeparation separation = {};
     separation.collisionKind = CollisionKind::None;
     separation.solutionFound = true;
@@ -1671,27 +1773,46 @@ MovementController::CollisionSeparation MovementController::collision_separate_(
             return;
         }
     };
-    for (auto const& cp : collisionPolys) {
-        if ((ignorePlatforms && cp.collisionKind == CollisionKind::Platform) ||
-            !correctedBounds.intersects(cp.polyBounds, false))
-            continue;
-
+    auto findContact = [&](std::size_t first, bool verify) {
         auto const& current = corrected ? scratch : poly;
-        PolyF::IntersectResult hit;
-        if (upward)
-            hit = current.directional_sat_intersection(cp.poly, Vec2F(0, 1), false);
-        else if (cp.collisionKind == CollisionKind::Platform)
-            hit = current.directional_sat_intersection(cp.poly, Vec2F(0, 1), true);
-        else
-            hit = current.sat_intersection(cp.poly);
+        auto broad = [&](std::size_t i) {
+            auto const& cp = collisionPolys[i];
+            return !((verify || ignorePlatforms) && cp.collisionKind == CollisionKind::Platform) &&
+                   correctedBounds.intersects(cp.polyBounds, false);
+        };
+        auto narrow = [&](std::size_t i) -> std::optional<Vec2F> {
+            auto const& cp = collisionPolys[i];
+            PolyF::IntersectResult hit;
+            if (!verify && upward)
+                hit = current.directional_sat_intersection(cp.poly, Vec2F(0, 1), false);
+            else if (cp.collisionKind == CollisionKind::Platform)
+                hit = current.directional_sat_intersection(cp.poly, Vec2F(0, 1), true);
+            else
+                hit = current.sat_intersection(cp.poly);
 
-        if (!hit.intersects ||
-            (cp.collisionKind == CollisionKind::Platform &&
-             (hit.overlap[1] <= 0 || hit.overlap[1] > maximumPlatformCorrection)))
-            continue;
-
+            if (!hit.intersects)
+                return {};
+            if (verify) {
+                if (!(hit.overlap.magnitude_squared() > square(separationTolerance)))
+                    return {};
+            } else if (cp.collisionKind == CollisionKind::Platform &&
+                       (hit.overlap[1] <= 0 || hit.overlap[1] > maximumPlatformCorrection)) {
+                return {};
+            }
+            return hit.overlap;
+        };
+        return first_contact(first, collisionPolys.size(), batches, broad, narrow);
+    };
+    for (std::size_t first = 0; first < collisionPolys.size();) {
+        auto hit = findContact(first, false);
+        if (!hit)
+            return std::unexpected(std::move(hit.error()));
+        if (hit->index == collisionPolys.size())
+            break;
+        auto const& cp = collisionPolys[hit->index];
+        first = hit->index + 1;
         if (!upward && collisionPolys.size() > 1)
-            resolveSeam(cp, current, hit.overlap);
+            resolveSeam(cp, corrected ? scratch : poly, hit->overlap);
 
         // Copy only at the first accepted correction, reusing capacity from any
         // previous pass. The caller moves its body once by the accumulated vector;
@@ -1700,9 +1821,9 @@ MovementController::CollisionSeparation MovementController::collision_separate_(
             scratch = poly;
             corrected = true;
         }
-        scratch.translate(hit.overlap);
+        scratch.translate(hit->overlap);
         correctedBounds = scratch.bounding_box();
-        separation.correction += hit.overlap;
+        separation.correction += hit->overlap;
         if (cp.movingCollisionId)
             separation.movingCollisionId = cp.movingCollisionId;
         separation.collisionKind =
@@ -1710,18 +1831,14 @@ MovementController::CollisionSeparation MovementController::collision_separate_(
     }
 
     if (corrected) {
-        float separationToleranceSquared = square(separationTolerance);
-        for (auto const& cp : collisionPolys) {
-            if (cp.collisionKind == CollisionKind::Platform ||
-                !correctedBounds.intersects(cp.polyBounds, false))
-                continue;
-            auto hit = scratch.sat_intersection(cp.poly);
-            if (hit.intersects && hit.overlap.magnitude_squared() > separationToleranceSquared) {
-                separation.collisionKind =
-                    max_or_null_collision_(separation.collisionKind, cp.collisionKind);
-                separation.solutionFound = false;
-                break;
-            }
+        auto residual = findContact(0, true);
+        if (!residual)
+            return std::unexpected(std::move(residual.error()));
+        if (residual->index != collisionPolys.size()) {
+            separation.collisionKind =
+                max_or_null_collision_(separation.collisionKind,
+                                       collisionPolys[residual->index].collisionKind);
+            separation.solutionFound = false;
         }
     }
     return separation;
@@ -1810,6 +1927,11 @@ void MovementController::update_parameters_(bool refreshInterpolators) {
     MotionRow::Scalar<MotionScalar::MaxStep>{motion_}.set(*params.maxMovementPerStep);
     MotionRow::Scalar<MotionScalar::MaxCorrection>{motion_}.set(*params.maximumCorrection);
     MotionRow::Scalar<MotionScalar::SpeedLimit>{motion_}.set(*params.speedLimit);
+    MotionRow::Scalar<MotionScalar::AirBuoyancy>{motion_}.set(*params.airBuoyancy);
+    MotionRow::Scalar<MotionScalar::LiquidBuoyancy>{motion_}.set(*params.liquidBuoyancy);
+    MotionRow::Scalar<MotionScalar::AirFriction>{motion_}.set(*params.airFriction);
+    MotionRow::Scalar<MotionScalar::LiquidFriction>{motion_}.set(*params.liquidFriction);
+    MotionRow::Flag<MotionFlag::FrictionEnabled>{motion_}.set(*params.frictionEnabled);
     MotionRow::Flag<MotionFlag::CollisionEnabled>{motion_}.set(*params.collisionEnabled);
     MotionRow::Flag<MotionFlag::GravityEnabled>{motion_}.set(*params.gravityEnabled);
     if (refreshInterpolators)
@@ -1823,12 +1945,12 @@ void MovementController::update_position_interpolators_() {
     else
         xPosition_.set_interpolator(
             [limit = parameters().discontinuityThreshold](float const& offset, float const& from,
-                                                         float const& to) {
+                                                          float const& to) {
                 return lerp_with_limit<float, float>(limit, offset, from, to);
             });
     yPosition_.set_interpolator([limit = parameters().discontinuityThreshold](float const& offset,
-                                                                             float const& from,
-                                                                             float const& to) {
+                                                                              float const& from,
+                                                                              float const& to) {
         return lerp_with_limit<float, float>(limit, offset, from, to);
     });
 }

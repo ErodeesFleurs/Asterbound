@@ -54,6 +54,7 @@ constexpr Graph PREPARE{
      SystemThread::Owner, true}};
 static_assert(PREPARE.waves == 3 && PREPARE.offsets[1] == 2 && !PREPARE.worker_wave(2));
 static_assert(!Graph::valid({Stage::Plan, 0, 0, resources<Resource::World>, WORKER}));
+static_assert(!Graph::valid({Stage::Plan, 0, 0, resources<Resource::FlightState>, WORKER}));
 static_assert(!Graph::valid({Stage::Gather, 0, 0, resources<Resource::Entries>, WORKER, true}));
 
 TEST(SimulationDifferential, JoinedWavesPublishOnOwnerAndRecoverAfterFailureAndStop) {
@@ -101,6 +102,68 @@ TEST(SimulationDifferential, JoinedWavesPublishOnOwnerAndRecoverAfterFailureAndS
         ASSERT_TRUE(PREPARE.run(batches, compute));
         EXPECT_EQ(published, 18);
     });
+}
+
+TEST(SimulationDifferential, WorkerWaveStopSkipsUnstartedJobsAndPreservesErrors) {
+    enum class Job { Classify, Bounds, Sample, Contacts, Commit, Count };
+    constexpr SystemGraph<Job> graph{
+        {Job::Classify, 0, resources<Resource::Motion>, resources<Resource::Classification>, WORKER},
+        {Job::Bounds, 0, resources<Resource::Motion>, resources<Resource::LocalBounds>, WORKER},
+        {Job::Sample, 0, resources<Resource::Tiles>, resources<Resource::EnvironmentSamples>, WORKER},
+        {Job::Contacts, 0, resources<Resource::Spatial>, resources<Resource::ContactCandidates>, WORKER},
+        {Job::Commit, 0, resources<Resource::Classification, Resource::LocalBounds,
+                                   Resource::EnvironmentSamples, Resource::ContactCandidates>,
+         resources<Resource::FlightState>}};
+    static_assert(graph.waves == 2 && graph.offsets[1] == 4);
+
+    ExecutionRuntime runtime("wave stop", 1);
+    SimulationBatches batches(runtime);
+    std::array<unsigned, 4> output{};
+    unsigned published = 0;
+    auto const owner = std::this_thread::get_id();
+    for (bool fail : {false, true}) {
+        std::stop_source stop;
+        auto compute = [&](Job job) -> std::expected<void, StarException> {
+            if (job == Job::Commit) {
+                EXPECT_EQ(owner, std::this_thread::get_id());
+                published = std::accumulate(output.begin(), output.end(), 0u);
+                return {};
+            }
+            auto slot = std::size_t(job);
+            output[slot] = slot + 1;
+            if (stop.stop_possible()) {
+                stop.request_stop();
+                if (fail)
+                    return std::unexpected(StarException("worker failure"));
+            }
+            return {};
+        };
+        auto result = graph.run(batches, compute, stop.get_token());
+        ASSERT_FALSE(result);
+        EXPECT_EQ(result.error().what(),
+                  StarException(fail ? "worker failure" : "Simulation wave cancelled").what());
+        // Only the owner and one helper can have entered before stop.
+        EXPECT_NE(output[0] + output[1], 0u);
+        EXPECT_EQ(output[2] + output[3], 0u);
+        EXPECT_EQ(published, 0u);
+        output.fill(0);
+
+        stop = std::stop_source(std::nostopstate);
+        ASSERT_TRUE(graph.run(batches, compute));
+        EXPECT_EQ(published, 10u);
+        published = 0;
+        output.fill(0);
+    }
+    ASSERT_TRUE(runtime.finish());
+
+    // Pre-start stop must not try to acquire the retired pool.
+    std::stop_source stopped;
+    stopped.request_stop();
+    auto cancelled = graph.run(batches, [](Job) -> std::expected<void, StarException> {
+        return std::unexpected(StarException("unexpected wave execution"));
+    }, stopped.get_token());
+    ASSERT_FALSE(cancelled);
+    EXPECT_EQ(cancelled.error().what(), StarException("Simulation wave cancelled").what());
 }
 
 TEST(SimulationDifferential, ConcurrentWorldsDrainNestedWorkWithoutSharingResults) {

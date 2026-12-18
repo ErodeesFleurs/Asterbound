@@ -11,6 +11,8 @@ import star.entity_factory;
 import star.entity_map;
 import star.entity_registry;
 import star.motion_storage;
+import star.execution;
+import star.liquid_types;
 import star.simulation_batches;
 import star.movement_controller_lua_bindings;
 import star.net_element;
@@ -402,7 +404,7 @@ const GameTestRegistration MOTION_COLUMNS(
         }
         for (int pass = 0; pass < 3; ++pass) {
             ASSERT_TRUE(registry.motion().prepare(0.25f, fixture.root().simulation_batches(),
-                                                   setup.world->geometry()));
+                                                  setup.world->geometry()));
             if (pass == 2) {
                 sender.set_velocity({-2, 1});
                 (*scalar)->set_velocity({-2, 1});
@@ -462,20 +464,20 @@ const GameTestRegistration SORTED_SNAPSHOT(
         auto retired = expected.back();
         observed.clear();
         std::vector<EntityHandle> nested;
-        ASSERT_TRUE(map.update_by_type([&](EntityHandle h, auto const&)
-                                          -> std::expected<void, StarException> {
-            observed.push_back(h);
-            if (observed.size() != 1)
-                return {};
-            auto removed = map.remove_entity(retired);
-            if (!removed)
-                return std::unexpected(StarException("Lost pending registration"));
-            if (auto closed = removed->uninit(); !closed)
-                return closed;
-            if (auto added = insert(retired.id); !added)
-                return added;
-            return map.update_by_type(record(nested));
-        }));
+        ASSERT_TRUE(map.update_by_type(
+            [&](EntityHandle h, auto const&) -> std::expected<void, StarException> {
+                observed.push_back(h);
+                if (observed.size() != 1)
+                    return {};
+                auto removed = map.remove_entity(retired);
+                if (!removed)
+                    return std::unexpected(StarException("Lost pending registration"));
+                if (auto closed = removed->uninit(); !closed)
+                    return closed;
+                if (auto added = insert(retired.id); !added)
+                    return added;
+                return map.update_by_type(record(nested));
+            }));
         expected.pop_back();
         EXPECT_EQ(observed, expected);
         observed.clear();
@@ -493,25 +495,33 @@ const GameTestRegistration COASTING_FLIGHTS(
         ASSERT_TRUE(setup.init(fixture.root()));
         auto database = fixture.root().content().get<ProjectileDatabase>();
         ASSERT_TRUE(database);
-        EntityMap map({2048, 2048}, 1, 2048);
-        Json settings = JsonObject{
-            {"scripts", JsonArray{}}, {"periodicActions", JsonArray{}},
-            {"timeToLive", 10}, {"acceleration", 0},
-            {"movementSettings", JsonObject{{"collisionEnabled", false}, {"gravityEnabled", false},
-                                             {"frictionEnabled", false}, {"maxMovementPerStep", 0.25f}}}};
+        EntityMap map({2048, 2048}, 1, 32768);
+        Json settings = JsonObject{{"scripts", JsonArray{}},
+                                   {"periodicActions", JsonArray{}},
+                                   {"timeToLive", 10},
+                                   {"acceleration", 0},
+                                   {"movementSettings", JsonObject{{"collisionEnabled", false},
+                                                                   {"gravityEnabled", false},
+                                                                   {"frictionEnabled", false},
+                                                                   {"maxMovementPerStep", 0.25f}}}};
         struct Lane {
             Vec2F position;
             Vec2F velocity;
         };
         // The first packet crosses both seams and clamps both vertical limits.
         // The second straddles exact step boundaries and includes a stationary row.
-        std::array lanes{
-            Lane{{2047.875f, 800}, {4, 2}}, Lane{{0.125f, 900}, {-4, 2}},
-            Lane{{51, 2047.875f}, {2, 4}}, Lane{{60, 0.125f}, {2, -4}},
-            Lane{{11, 821}, {std::nextafter(2.f, 0.f), 0}}, Lane{{51, 821}, {2, 0}},
-            Lane{{31, 810}, {std::nextafter(2.f, 3.f), 0}}, Lane{{12, 811}, {}},
-            Lane{{11.125f, 400}, {1.5f, -0.75f}}, Lane{{52.375f, 610}, {-1.5f, 0.25f}},
-            Lane{{30, 910}, {-0.25f, -1.125f}}, Lane{{1020, 850}, {0.625f, 1.375f}}};
+        std::array lanes{Lane{{2047.875f, 800}, {4, 2}},
+                         Lane{{0.125f, 900}, {-4, 2}},
+                         Lane{{51, 2047.875f}, {2, 4}},
+                         Lane{{60, 0.125f}, {2, -4}},
+                         Lane{{11, 821}, {std::nextafter(2.f, 0.f), 0}},
+                         Lane{{51, 821}, {2, 0}},
+                         Lane{{31, 810}, {std::nextafter(2.f, 3.f), 0}},
+                         Lane{{12, 811}, {}},
+                         Lane{{11.125f, 400}, {1.5f, -0.75f}},
+                         Lane{{52.375f, 610}, {-1.5f, 0.25f}},
+                         Lane{{30, 910}, {-0.25f, -1.125f}},
+                         Lane{{1020, 850}, {0.625f, 1.375f}}};
         std::vector<std::shared_ptr<Projectile>> shots;
         auto release = make_scope_exit([&] {
             for (auto const& shot : shots) {
@@ -520,9 +530,9 @@ const GameTestRegistration COASTING_FLIGHTS(
                 EXPECT_TRUE(shot->uninit());
             }
         });
-        // An uneven local batch leaves a scalar tail. Detached references
-        // use the same world and controller but cannot consume a staged plan.
-        constexpr std::size_t COUNT = 1027;
+        // Two coasting partitions and an uneven scalar tail. Detached
+        // references use the same world but cannot consume a staged plan.
+        constexpr std::size_t COUNT = 16387;
         for (std::size_t i = 0; i < COUNT + lanes.size(); ++i) {
             auto const& lane = lanes[i % lanes.size()];
             auto shot = (*database)->create_projectile("grenade", settings);
@@ -536,8 +546,8 @@ const GameTestRegistration COASTING_FLIGHTS(
         }
         auto& motion = map.registry().motion();
         unsigned tick = 0;
-        for (auto dt : {0.125f, 1.0f / 60, 0.0f, 0.0f, 0.0f, 0.125f, 0.125f,
-                        0.125f, 0.125f, 0.125f, 0.125f}) {
+        for (auto dt : {0.125f, 1.0f / 60, 0.0f, 0.0f, 0.0f, 0.125f, 0.125f, 0.125f, 0.125f, 0.125f,
+                        0.125f}) {
             ++tick;
             if (tick == 8) {
                 // Stop the dense population during an untracked step.
@@ -549,7 +559,8 @@ const GameTestRegistration COASTING_FLIGHTS(
                 for (std::size_t i = 7; i < shots.size(); i += lanes.size())
                     shots[i]->movement_controller().set_velocity({3, -1});
             }
-            ASSERT_TRUE(motion.prepare(dt, fixture.root().simulation_batches(), setup.world->geometry()));
+            ASSERT_TRUE(
+                motion.prepare(dt, fixture.root().simulation_batches(), setup.world->geometry()));
             if (tick == 2) {
                 for (std::size_t i = 9; i < shots.size(); i += lanes.size())
                     shots[i]->movement_controller().set_velocity({-12.125f, 4});
@@ -578,6 +589,51 @@ const GameTestRegistration COASTING_FLIGHTS(
                 EXPECT_EQ(*retired, *expected) << i;
             }
         }
+        // Keep adjacent coasting lanes around each changed lane. A live
+        // environment change after preparation must win over the sampled
+        // gravity and drag, independent of the worker count.
+        MovementParameters passive;
+        passive.gravityEnabled = true;
+        passive.frictionEnabled = true;
+        passive.airFriction = 2.f;
+        passive.liquidFriction = 10.f;
+        passive.liquidBuoyancy = 0.8f;
+        auto& reference = shots.front()->movement_controller();
+        auto& subject = shots[lanes.size()]->movement_controller();
+        for (auto body : {std::ref(reference), std::ref(subject)}) {
+            ASSERT_TRUE(body.get().apply_parameters(passive));
+            body.get().set_position({400, 850});
+            body.get().set_velocity({4, 1});
+        }
+        for (auto workers : {1u, 2u, 4u}) {
+            ExecutionRuntime runtime("motion parity", workers);
+            unsigned sampled = 0;
+            constexpr float DT = 1.f / 60;
+            auto prepare =
+                EntityMap::MotionUpdate{DT, SimulationBatches(runtime), setup.world->geometry(),
+                                        [&](Vec2F p,
+                                            RectF) -> std::optional<MotionStorage::Sample> {
+                                            ++sampled;
+                                            if (workers == 2)
+                                                return MotionStorage::Sample{999, 1};
+                                            return MotionStorage::Sample{setup.world->gravity(p)
+                                                                             .value(),
+                                                                         0};
+                                        }};
+            ASSERT_TRUE(reference.tick_master(DT));
+            auto updated = map.update_by_type(
+                [&](EntityHandle, auto const& entity) -> std::expected<void, StarException> {
+                    if (entity == shots[lanes.size()])
+                        return subject.tick_master(DT);
+                    return {};
+                },
+                prepare);
+            ASSERT_TRUE(updated) << updated.error().what();
+            EXPECT_EQ(sampled, 1u);
+            EXPECT_EQ(subject.position(), reference.position());
+            EXPECT_EQ(subject.velocity(), reference.velocity());
+            EXPECT_TRUE(runtime.finish());
+        }
         // A queued shape can move across activity words when an earlier
         // entity retires. Do not clear the adjacent word or keep a dead row.
         (void)motion.column<MotionScalar::Right>();
@@ -601,11 +657,14 @@ const GameTestRegistration PROJECTILE_FLIGHT_BATCH(
         auto database = fixture.root().content().get<ProjectileDatabase>();
         ASSERT_TRUE(database);
         EntityMap map({2048, 2048}, 1, 4096);
-        Json settings = JsonObject{
-            {"scripts", JsonArray{}}, {"periodicActions", JsonArray{}},
-            {"timeToLive", 0.75f}, {"acceleration", 4.0f},
-            {"movementSettings", JsonObject{{"collisionEnabled", false}, {"gravityEnabled", false},
-                                             {"frictionEnabled", false}, {"maxMovementPerStep", 0.25f}}}};
+        Json settings = JsonObject{{"scripts", JsonArray{}},
+                                   {"periodicActions", JsonArray{}},
+                                   {"timeToLive", 0.75f},
+                                   {"acceleration", 4.0f},
+                                   {"movementSettings", JsonObject{{"collisionEnabled", false},
+                                                                   {"gravityEnabled", false},
+                                                                   {"frictionEnabled", false},
+                                                                   {"maxMovementPerStep", 0.25f}}}};
         std::vector<std::shared_ptr<Projectile>> shots;
         auto cleanup = make_scope_exit([&] {
             for (auto const& shot : shots) {
@@ -614,8 +673,8 @@ const GameTestRegistration PROJECTILE_FLIGHT_BATCH(
                 EXPECT_TRUE(shot->uninit());
             }
         });
-        auto add = [&](EntityId id, bool indexed, EntityMode mode = EntityMode::Master)
-            -> std::expected<void, StarException> {
+        auto add = [&](EntityId id, bool indexed,
+                       EntityMode mode = EntityMode::Master) -> std::expected<void, StarException> {
             auto shot = (*database)->create_projectile("grenade", settings);
             if (!shot)
                 return std::unexpected(std::move(shot.error()));
@@ -642,7 +701,8 @@ const GameTestRegistration PROJECTILE_FLIGHT_BATCH(
         auto replica = shots.back();
         constexpr float DT = 0.25f;
         for (unsigned tick = 1; tick <= 3; ++tick) {
-            ASSERT_TRUE(motion.prepare(DT, fixture.root().simulation_batches(), setup.world->geometry()));
+            ASSERT_TRUE(
+                motion.prepare(DT, fixture.root().simulation_batches(), setup.world->geometry()));
             if (tick == 2) {
                 for (auto const& shot : {batched, scalar})
                     shot->movement_controller().set_velocity({-5, 1});
@@ -739,21 +799,28 @@ const GameTestRegistration PROJECTILE_REMOTE_COMBAT(
                 EXPECT_TRUE(server.remove_client(id));
         });
         for (auto client : {SHOOTER, VICTIM}) {
-            auto joined = server.add_client(client, SpawnTargetPosition(center), true, false, rules);
+            auto joined =
+                server.add_client(client, SpawnTargetPosition(center), true, false, rules);
             ASSERT_TRUE(joined && *joined);
-            ASSERT_TRUE(server.handle_incoming_packets(
-                client, {std::make_shared<WorldStartAcknowledgePacket>()}));
+            ASSERT_TRUE(
+                server.handle_incoming_packets(client,
+                                               {std::make_shared<WorldStartAcknowledgePacket>()}));
         }
-        auto publish = [&](ConnectionId owner, Entity& entity, ByteArray store)
-            -> std::expected<void, StarException> {
+        auto publish = [&](ConnectionId owner, Entity& entity,
+                           ByteArray store) -> std::expected<void, StarException> {
             auto state = entity.write_net_state(0, rules);
             if (!state)
                 return std::unexpected(std::move(state.error()));
             auto space = connection_entity_space(owner);
             if (!space)
                 return std::unexpected(std::move(space.error()));
-            return server.handle_incoming_packets(owner, {std::make_shared<EntityCreatePacket>(
-                entity.entity_type(), std::move(store), std::move(state->first), space->first)});
+            return server
+                .handle_incoming_packets(owner,
+                                         {std::make_shared<EntityCreatePacket>(entity.entity_type(),
+                                                                               std::move(store),
+                                                                               std::move(
+                                                                                   state->first),
+                                                                               space->first)});
         };
         auto factory = fixture.root().content().get<PlayerFactory>();
         ASSERT_TRUE(factory);
@@ -767,10 +834,15 @@ const GameTestRegistration PROJECTILE_REMOTE_COMBAT(
         ASSERT_TRUE(publish(VICTIM, **player, std::move(*playerStore)));
         auto database = fixture.root().content().get<ProjectileDatabase>();
         ASSERT_TRUE(database);
-        auto shot = (*database)->create_projectile("grenade", JsonObject{
-            {"onlyHitTerrain", false}, {"rayCheckToSource", false},
-            {"damageType", "Damage"}, {"power", 7}, {"powerMultiplier", 3},
-            {"scripts", JsonArray{}}, {"periodicActions", JsonArray{}}, {"timeToLive", 10}});
+        auto shot =
+            (*database)->create_projectile("grenade", JsonObject{{"onlyHitTerrain", false},
+                                                                 {"rayCheckToSource", false},
+                                                                 {"damageType", "Damage"},
+                                                                 {"power", 7},
+                                                                 {"powerMultiplier", 3},
+                                                                 {"scripts", JsonArray{}},
+                                                                 {"periodicActions", JsonArray{}},
+                                                                 {"timeToLive", 10}});
         ASSERT_TRUE(shot) << shot.error().what();
         (*shot)->set_initial_position(center);
         (*shot)->set_initial_velocity({});

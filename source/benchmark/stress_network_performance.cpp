@@ -54,8 +54,8 @@ import star.world_simulation;
 import star.world_template;
 import star.world_tiles;
 
-void benchmark_spatial_trace(benchmark::State& state, std::span<Star::RectF const> trace,
-                             int count, bool hybrid);
+void benchmark_spatial_trace(benchmark::State& state, std::span<Star::RectF const> trace, int count,
+                             bool hybrid);
 
 namespace Star {
 struct WorldServerTestAccess {
@@ -139,20 +139,20 @@ bool is_backpressured(StressNetworkMode mode) {
 
 std::string_view mode_label(StressNetworkMode mode) {
     switch (mode) {
-    case StressNetworkMode::Clients:
-        return "snapshot clients";
-    case StressNetworkMode::Entities:
-        return "visible moving entities";
-    case StressNetworkMode::FastMovement:
-        return "600 tiles/s entities and sweeping windows";
-    case StressNetworkMode::SlowPeer:
-        return "one blocked peer, healthy peers drained";
-    case StressNetworkMode::Congestion:
-        return "all peers blocked behind send watermarks";
-    case StressNetworkMode::Reconnection:
-        return "one disconnect/reconnect per tick";
-    case StressNetworkMode::CpuContention:
-        return "shared CPU scheduler with background world load";
+        case StressNetworkMode::Clients:
+            return "snapshot clients";
+        case StressNetworkMode::Entities:
+            return "visible moving entities";
+        case StressNetworkMode::FastMovement:
+            return "600 tiles/s entities and sweeping windows";
+        case StressNetworkMode::SlowPeer:
+            return "one blocked peer, healthy peers drained";
+        case StressNetworkMode::Congestion:
+            return "all peers blocked behind send watermarks";
+        case StressNetworkMode::Reconnection:
+            return "one disconnect/reconnect per tick";
+        case StressNetworkMode::CpuContention:
+            return "shared CPU scheduler with background world load";
     }
     return "network stress";
 }
@@ -185,8 +185,7 @@ public:
         inner_->close();
     }
 
-    std::expected<void, StarException>
-    send_packets(PacketList packets) override {
+    std::expected<void, StarException> send_packets(PacketList packets) override {
         return inner_->send_packets(std::move(packets));
     }
 
@@ -194,13 +193,12 @@ public:
         return inner_->supports_prepared_send();
     }
 
-    std::expected<PreparedPacketBatch, StarException>
-    prepare_packets(PacketList packets) override {
+    std::expected<PreparedPacketBatch, StarException> prepare_packets(PacketList packets) override {
         return inner_->prepare_packets(std::move(packets));
     }
 
-    std::expected<void, StarException>
-    send_prepared(PreparedPacketBatch const& batch, bool encodeStreamNow = false) override {
+    std::expected<void, StarException> send_prepared(PreparedPacketBatch const& batch,
+                                                     bool encodeStreamNow = false) override {
         return inner_->send_prepared(batch, encodeStreamNow);
     }
 
@@ -248,7 +246,6 @@ public:
     NetCompatibilityRules net_rules() const override {
         return inner_->net_rules();
     }
-
 private:
     std::unique_ptr<PacketSocket> inner_;
     std::shared_ptr<ThrottleControl> control_;
@@ -284,7 +281,8 @@ struct CpuLoad {
                 (void)world->close();
     }
 
-    std::expected<std::shared_ptr<WorldServer>, StarException> make_world(Root& root, unsigned flights) {
+    std::expected<std::shared_ptr<WorldServer>, StarException> make_world(Root& root,
+                                                                          unsigned flights) {
         auto file = File::ephemeral_file(root.random());
         if (!file)
             return std::unexpected(std::move(file.error()));
@@ -334,9 +332,10 @@ struct CpuLoad {
                 (void)(*world)->close();
                 return std::unexpected(std::move(projectile.error()));
             }
-            auto position = flights > 64
-                ? Vec2F(961.0f + float(i % 64) * 0.875f, 961.0f + float(i / 64) * 0.875f)
-                : Vec2F(970.0f + float(i % 8) * 2.0f, 972.0f + float(i / 8) * 2.0f);
+            auto position =
+                flights > 64
+                    ? Vec2F(961.0f + float(i % 64) * 0.875f, 961.0f + float(i / 64) * 0.875f)
+                    : Vec2F(970.0f + float(i % 8) * 2.0f, 972.0f + float(i / 8) * 2.0f);
             (*projectile)->set_initial_position(position);
             (*projectile)->set_initial_velocity(Vec2F(8.0f, 0.0f));
             (*projectile)->set_source_entity(NULL_ENTITY_ID, false);
@@ -469,17 +468,23 @@ RectI stress_window(StressNetworkMode mode, unsigned index, unsigned tick) {
         return RectI::with_size(Vec2I(896, 896), Vec2I(192, 192));
     if (mode == StressNetworkMode::FastMovement) {
         unsigned phase = (tick + index % 4) % 4;
-        return RectI::with_size(Vec2I(960 + static_cast<int>(phase) * 192, 960),
-                                Vec2I(128, 96));
+        return RectI::with_size(Vec2I(960 + static_cast<int>(phase) * 192, 960), Vec2I(128, 96));
     }
     int offset = tick % 2 ? 512 : 0;
-    return RectI::with_size(
-        Vec2I(960 + offset + static_cast<int>(index % 4) * 8, 960), Vec2I(128, 96));
+    return RectI::with_size(Vec2I(960 + offset + static_cast<int>(index % 4) * 8, 960),
+                            Vec2I(128, 96));
 }
 
-RectI stress_region(StressNetworkMode mode) {
-    if (mode == StressNetworkMode::Entities)
-        return RectI(864, 864, 1088, 1088);
+constexpr unsigned ENTITY_TICKS = 100;
+
+RectI stress_region(StressNetworkMode mode, unsigned count) {
+    if (mode == StressNetworkMode::Entities) {
+        // Keep every swept lane inside generated sectors. WorldStorage
+        // retires nonpersistent entities that enter unloaded sectors.
+        int end = 910 + static_cast<int>(grid_size(count));
+        int travel = static_cast<int>(std::ceil(40.f * STRESS_DT * ENTITY_TICKS));
+        return RectI(864, 864, std::max(1088, end + travel + 4), std::max(1088, end + 4));
+    }
     if (mode == StressNetworkMode::FastMovement)
         return RectI(896, 896, 1728, 1152);
     return RectI(896, 896, 1664, 1152);
@@ -498,8 +503,7 @@ Vec2F stress_entity_position(StressNetworkMode mode, unsigned index, unsigned co
     float const spacing = grid <= 8 ? 4.0f : grid <= 16 ? 2.0f : 1.0f;
     float const startX = 1024.0f - float(grid - 1) * spacing * 0.5f;
     float const startY = 1004.0f - float(grid - 1) * spacing * 0.5f;
-    return Vec2F(startX + float(index % grid) * spacing,
-                 startY + float(index / grid) * spacing);
+    return Vec2F(startX + float(index % grid) * spacing, startY + float(index / grid) * spacing);
 }
 
 Vec2F stress_entity_velocity(StressNetworkMode mode) {
@@ -516,8 +520,7 @@ take_incoming(NetworkFixture& fixture, ConnectionId id, std::size_t expected,
     std::unique_lock lock(fixture.incoming->mutex);
     bool ready = fixture.incoming->changed.wait_until(lock, deadline, [&] {
         auto found = fixture.incoming->queues.find(id);
-        return found != fixture.incoming->queues.end() &&
-               found->second.size() >= expected;
+        return found != fixture.incoming->queues.end() && found->second.size() >= expected;
     });
     if (!ready)
         return std::unexpected(
@@ -561,8 +564,8 @@ open_stress_connection(Root& root, NetCompatibilityRules rules,
     auto outgoing = TcpSocket::connect_to((*listener)->local_address());
     if (!outgoing)
         return std::unexpected(std::move(outgoing.error()));
-    auto ready = (*listener)->wait_for_data(
-        false, std::chrono::steady_clock::now() + std::chrono::seconds(5));
+    auto ready = (*listener)->wait_for_data(false, std::chrono::steady_clock::now() +
+                                                       std::chrono::seconds(5));
     if (!ready)
         return std::unexpected(std::move(ready.error()));
     auto incoming = (*listener)->accept(root.logger());
@@ -581,13 +584,12 @@ open_stress_connection(Root& root, NetCompatibilityRules rules,
     (*clientSocket)->set_net_rules(rules);
     std::unique_ptr<PacketSocket> wrapped =
         std::make_unique<ThrottledPacketSocket>(std::move(*serverSocket), std::move(throttle));
-    return ConnectionEnds{
-        std::make_unique<UniverseConnection>(std::move(wrapped)),
-        std::make_unique<UniverseConnection>(std::move(*clientSocket))};
+    return ConnectionEnds{std::make_unique<UniverseConnection>(std::move(wrapped)),
+                          std::make_unique<UniverseConnection>(std::move(*clientSocket))};
 }
 
-std::expected<void, StarException>
-apply_incoming(NetworkFixture& fixture, ConnectionId id, PacketList packets) {
+std::expected<void, StarException> apply_incoming(NetworkFixture& fixture, ConnectionId id,
+                                                  PacketList packets) {
     auto handled = fixture.world->handle_incoming_packets(id, packets);
     if (!handled)
         return std::unexpected(std::move(handled.error()));
@@ -595,8 +597,8 @@ apply_incoming(NetworkFixture& fixture, ConnectionId id, PacketList packets) {
     return {};
 }
 
-std::expected<void, StarException>
-decode_delivered(StressClient& client, NetworkFixture& fixture, PacketList const& packets) {
+std::expected<void, StarException> decode_delivered(StressClient& client, NetworkFixture& fixture,
+                                                    PacketList const& packets) {
     for (auto const& packet : packets) {
         if (client.pendingPackets == 0)
             return std::unexpected(
@@ -611,8 +613,7 @@ decode_delivered(StressClient& client, NetworkFixture& fixture, PacketList const
                                                            client.rules);
             if (!entity)
                 return std::unexpected(std::move(entity.error()));
-            auto read =
-                (*entity)->read_net_state(create->firstNetState, 0.0f, client.rules);
+            auto read = (*entity)->read_net_state(create->firstNetState, 0.0f, client.rules);
             if (!read)
                 return std::unexpected(std::move(read.error()));
             client.entities.emplace(create->entityId, std::move(*entity));
@@ -649,9 +650,8 @@ decode_delivered(StressClient& client, NetworkFixture& fixture, PacketList const
     return {};
 }
 
-std::expected<void, StarException>
-consume_client(StressClient& client, NetworkFixture& fixture,
-               std::chrono::steady_clock::time_point deadline) {
+std::expected<void, StarException> consume_client(StressClient& client, NetworkFixture& fixture,
+                                                  std::chrono::steady_clock::time_point deadline) {
     while (client.pendingPackets != 0) {
         auto received = client.connection->receive();
         if (!received)
@@ -687,9 +687,10 @@ consume_client(StressClient& client, NetworkFixture& fixture,
     return {};
 }
 
-std::expected<StressClient, StarException>
-create_stress_client(NetworkFixture& fixture, Root& root, NetworkStressConfig const& config,
-                     unsigned index, ConnectionId id, RectI initialWindow) {
+std::expected<StressClient, StarException> create_stress_client(NetworkFixture& fixture, Root& root,
+                                                                NetworkStressConfig const& config,
+                                                                unsigned index, ConnectionId id,
+                                                                RectI initialWindow) {
     NetCompatibilityRules rules(index % 2 ? LEGACY_VERSION : OPEN_PROTOCOL_VERSION);
     auto throttle = std::make_shared<ThrottleControl>();
     auto ends = open_stress_connection(root, rules, throttle);
@@ -698,8 +699,8 @@ create_stress_client(NetworkFixture& fixture, Root& root, NetworkStressConfig co
     auto connectionAdded = fixture.connections->add_connection(id, std::move(*ends->server));
     if (!connectionAdded)
         return std::unexpected(std::move(connectionAdded.error()));
-    auto added = fixture.world->add_client(id, SpawnTargetPosition(Vec2F(1024, 1024)), false,
-                                           false, rules);
+    auto added =
+        fixture.world->add_client(id, SpawnTargetPosition(Vec2F(1024, 1024)), false, false, rules);
     if (!added)
         return std::unexpected(std::move(added.error()));
     if (!*added)
@@ -747,8 +748,8 @@ create_stress_client(NetworkFixture& fixture, Root& root, NetworkStressConfig co
     return client;
 }
 
-std::expected<void, StarException>
-prepare_client_states(NetworkFixture& fixture, Root& root, NetworkStressConfig const& config) {
+std::expected<void, StarException> prepare_client_states(NetworkFixture& fixture, Root& root,
+                                                         NetworkStressConfig const& config) {
     for (unsigned i = 0; i < config.clients; ++i) {
         ConnectionId id = MIN_CLIENT_CONNECTION_ID + i;
         auto window = stress_window(config.mode, i, 0);
@@ -760,8 +761,7 @@ prepare_client_states(NetworkFixture& fixture, Root& root, NetworkStressConfig c
     return {};
 }
 
-std::expected<void, StarException>
-push_world_outgoing(NetworkFixture& fixture) {
+std::expected<void, StarException> push_world_outgoing(NetworkFixture& fixture) {
     for (auto& client : fixture.clients) {
         auto outgoing = fixture.world->get_outgoing_packets(client.id);
         if (!outgoing)
@@ -783,15 +783,16 @@ void observe_connections(NetworkFixture& fixture) {
         auto status = fixture.connections->connection_status(client.id);
         if (!status)
             continue;
-        fixture.maxPendingBytes = std::max(fixture.maxPendingBytes,
-                                           static_cast<std::uint64_t>(status->pendingSendBytes));
+        fixture.maxPendingBytes =
+            std::max(fixture.maxPendingBytes, static_cast<std::uint64_t>(status->pendingSendBytes));
         if (status->sendPaused)
             ++fixture.pausedObservations;
     }
 }
 
-std::expected<void, StarException>
-prepare_empty_stress_world(NetworkFixture& fixture, Root& root, StressNetworkMode mode) {
+std::expected<void, StarException> prepare_empty_stress_world(NetworkFixture& fixture, Root& root,
+                                                              StressNetworkMode mode,
+                                                              unsigned count = 0) {
     auto storage = File::ephemeral_file(root.random());
     if (!storage)
         return std::unexpected(std::move(storage.error()));
@@ -816,15 +817,16 @@ prepare_empty_stress_world(NetworkFixture& fixture, Root& root, StressNetworkMod
     auto fidelity = fixture.world->set_fidelity(WorldServerFidelity::High);
     if (!fidelity)
         return std::unexpected(std::move(fidelity.error()));
-    auto generated = fixture.world->generate_region(stress_region(mode));
+    auto generated = fixture.world->generate_region(stress_region(mode, count));
     if (!generated)
         return std::unexpected(std::move(generated.error()));
     return {};
 }
 
-std::expected<void, StarException>
-prepare_stress_world(NetworkFixture& fixture, Root& root, NetworkStressConfig const& config) {
-    if (auto prepared = prepare_empty_stress_world(fixture, root, config.mode); !prepared)
+std::expected<void, StarException> prepare_stress_world(NetworkFixture& fixture, Root& root,
+                                                        NetworkStressConfig const& config) {
+    if (auto prepared = prepare_empty_stress_world(fixture, root, config.mode, config.entities);
+        !prepared)
         return prepared;
     auto projectiles = root.content().get<ProjectileDatabase>();
     if (!projectiles)
@@ -837,10 +839,12 @@ prepare_stress_world(NetworkFixture& fixture, Root& root, NetworkStressConfig co
         auto projectile = (*projectiles)->create_projectile("grenade", *projectileConfig);
         if (!projectile)
             return std::unexpected(std::move(projectile.error()));
-        (*projectile)->set_initial_position(
-            stress_entity_position(config.mode, i, config.entities));
-        (*projectile)->set_initial_velocity(config.movingStride && i % config.movingStride == 0
-            ? stress_entity_velocity(config.mode) : Vec2F{});
+        (*projectile)
+            ->set_initial_position(stress_entity_position(config.mode, i, config.entities));
+        (*projectile)
+            ->set_initial_velocity(config.movingStride && i % config.movingStride == 0
+                                       ? stress_entity_velocity(config.mode)
+                                       : Vec2F{});
         (*projectile)->set_source_entity(NULL_ENTITY_ID, false);
         auto added = fixture.world->add_entity(*projectile);
         if (!added)
@@ -851,8 +855,8 @@ prepare_stress_world(NetworkFixture& fixture, Root& root, NetworkStressConfig co
     return {};
 }
 
-std::expected<void, StarException>
-prepare_network_fixture(NetworkFixture& fixture, Root& root, NetworkStressConfig const& config) {
+std::expected<void, StarException> prepare_network_fixture(NetworkFixture& fixture, Root& root,
+                                                           NetworkStressConfig const& config) {
     if (auto prepared = prepare_stress_world(fixture, root, config); !prepared)
         return prepared;
     auto factory = root.content().get<EntityFactory>();
@@ -872,14 +876,13 @@ prepare_network_fixture(NetworkFixture& fixture, Root& root, NetworkStressConfig
         limits.hardLimitBytes = 16u << 20;
     }
     unsigned const hardware = std::max(1u, std::thread::hardware_concurrency());
-    unsigned const workerCount =
-        config.mode == StressNetworkMode::CpuContention
-            ? std::clamp(hardware, 2u, 8u)
-            : (config.clients >= 64 ? 4u : 2u);
+    unsigned const workerCount = config.mode == StressNetworkMode::CpuContention
+                                     ? std::clamp(hardware, 2u, 8u)
+                                     : (config.clients >= 64 ? 4u : 2u);
     auto connections = UniverseConnectionServer::create(
         root.logger(),
-        [incoming](UniverseConnectionServer&, ConnectionId id, PacketList packets)
-            -> std::expected<void, StarException> {
+        [incoming](UniverseConnectionServer&, ConnectionId id,
+                   PacketList packets) -> std::expected<void, StarException> {
             {
                 std::lock_guard lock(incoming->mutex);
                 auto& queue = incoming->queues[id];
@@ -922,13 +925,12 @@ prepare_network_fixture(NetworkFixture& fixture, Root& root, NetworkStressConfig
     fixture.packets = fixture.delivered = fixture.creates = fixture.destroys = fixture.deltas =
         fixture.sectors = fixture.liquids = fixture.stepPackets = fixture.entityUpdatePackets =
             fixture.tileUpdatePackets = fixture.otherPackets = fixture.clientPackets =
-                fixture.reconnectCount = fixture.maxPendingBytes = fixture.pausedObservations =
-                    0;
+                fixture.reconnectCount = fixture.maxPendingBytes = fixture.pausedObservations = 0;
     return {};
 }
 
-std::expected<void, StarException>
-send_client_state(StressClient& client, StressNetworkMode mode, unsigned tick) {
+std::expected<void, StarException> send_client_state(StressClient& client, StressNetworkMode mode,
+                                                     unsigned tick) {
     client.state->set_window(stress_window(mode, client.index, tick));
     auto delta = client.state->write_delta();
     if (!delta)
@@ -968,9 +970,9 @@ disconnect_stress_client(NetworkFixture& fixture, unsigned index,
     return {};
 }
 
-std::expected<void, StarException>
-perform_network_tick(NetworkFixture& fixture, Root& root, NetworkStressConfig const& config,
-                     unsigned tick) {
+std::expected<void, StarException> perform_network_tick(NetworkFixture& fixture, Root& root,
+                                                        NetworkStressConfig const& config,
+                                                        unsigned tick) {
     auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
     std::optional<unsigned> skipped;
     if (config.mode == StressNetworkMode::Reconnection && !fixture.clients.empty()) {
@@ -1033,8 +1035,7 @@ perform_network_tick(NetworkFixture& fixture, Root& root, NetworkStressConfig co
     return {};
 }
 
-std::expected<void, StarException>
-finish_backpressured_ticks(NetworkFixture& fixture) {
+std::expected<void, StarException> finish_backpressured_ticks(NetworkFixture& fixture) {
     auto waitDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(100);
     while (std::chrono::steady_clock::now() < waitDeadline) {
         observe_connections(fixture);
@@ -1055,31 +1056,30 @@ finish_backpressured_ticks(NetworkFixture& fixture) {
     return {};
 }
 
-std::expected<void, StarException>
-validate_network_fixture(NetworkFixture& fixture, NetworkStressConfig const& config) {
+std::expected<void, StarException> validate_network_fixture(NetworkFixture& fixture,
+                                                            NetworkStressConfig const& config) {
     if (fixture.packets == 0)
         return std::unexpected(StarException("Stress network tick produced no packets"));
     if (fixture.delivered != fixture.packets)
-        return std::unexpected(StarException::format(
-            "Stress network delivered {} of {} packets", fixture.delivered, fixture.packets));
+        return std::unexpected(StarException::format("Stress network delivered {} of {} packets",
+                                                     fixture.delivered, fixture.packets));
     for (auto const& client : fixture.clients)
         if (client.pendingPackets != 0)
-            return std::unexpected(StarException(
-                "Stress network client retained undelivered packet expectations"));
+            return std::unexpected(
+                StarException("Stress network client retained undelivered packet expectations"));
     if (fixture.deltas == 0)
         return std::unexpected(StarException("Stress network tick omitted entity deltas"));
     if (is_backpressured(config.mode)) {
         if (blocked_write_calls(fixture) == 0)
-            return std::unexpected(StarException(
-                "Backpressured stress scenario did not block any socket writes"));
+            return std::unexpected(
+                StarException("Backpressured stress scenario did not block any socket writes"));
         if (fixture.maxPendingBytes == 0)
             return std::unexpected(StarException(
                 "Backpressured stress scenario never accumulated pending send bytes"));
     }
-    if (config.mode == StressNetworkMode::Reconnection &&
-        fixture.reconnectCount != STRESS_TICKS)
-        return std::unexpected(StarException(
-            "Reconnection stress scenario did not reconnect once per tick"));
+    if (config.mode == StressNetworkMode::Reconnection && fixture.reconnectCount != STRESS_TICKS)
+        return std::unexpected(
+            StarException("Reconnection stress scenario did not reconnect once per tick"));
     if (config.mode == StressNetworkMode::CpuContention) {
         if (!fixture.cpuLoad || std::ranges::min(fixture.cpuLoad->completed) == 0)
             return std::unexpected(StarException(
@@ -1147,7 +1147,8 @@ void benchmark_entity_tick(benchmark::State& state, PerformanceBenchmarkSession&
                 session.fail(state, result.error());
                 break;
             }
-            auto [plans, used, committed, cached] = WorldServerTestAccess::motion_counts(*fixture.world);
+            auto [plans, used, committed, cached] =
+                WorldServerTestAccess::motion_counts(*fixture.world);
             reused += cached;
             direct += committed;
             prepared += plans;
@@ -1160,7 +1161,8 @@ void benchmark_entity_tick(benchmark::State& state, PerformanceBenchmarkSession&
                 auto milliseconds = [](auto d) {
                     return std::chrono::duration<double, std::milli>(d).count();
                 };
-                state.counters["startup_max_ms"] = milliseconds(std::max(durations[0], durations[1]));
+                state.counters["startup_max_ms"] =
+                    milliseconds(std::max(durations[0], durations[1]));
                 auto warm = std::span(durations).subspan(2);
                 std::ranges::sort(warm);
                 state.counters["warm_p50_ms"] = milliseconds(warm[(warm.size() - 1) / 2]);
@@ -1177,8 +1179,13 @@ void benchmark_entity_tick(benchmark::State& state, PerformanceBenchmarkSession&
                 auto entity = fixture.world->entity(fixture.presence[i]);
                 auto start = stress_entity_position(config.mode, i, config.entities);
                 bool moving = movingStride && i % movingStride == 0;
-                if (!entity || (moving ? !(entity->position()[0] > start[0]) : entity->position() != start)) {
-                    session.fail(state, "Missing projectile or unexpected movement after ticks");
+                if (!entity ||
+                    (moving ? !(entity->position()[0] > start[0]) : entity->position() != start)) {
+                    session.fail(state,
+                                 StarException(Star::format("Projectile {} from {}: missing or "
+                                                            "unexpected motion after {} ticks",
+                                                            fixture.presence[i], start,
+                                                            state.iterations())));
                     break;
                 }
             }
@@ -1213,9 +1220,11 @@ std::expected<void, StarException> place_projectile_wall(Root& root, WorldServer
         if (!*tile)
             return std::unexpected(StarException("Projectile wall tile unavailable"));
         (*tile)->get().background = STRUCTURE_MATERIAL_ID;
-        auto placed = world.force_modify_tile(
-            position, PlaceMaterial{TileLayer::Foreground, *dirt, MaterialHue(0),
-                                    TileCollisionOverride::Block}, true);
+        auto placed =
+            world.force_modify_tile(position,
+                                    PlaceMaterial{TileLayer::Foreground, *dirt, MaterialHue(0),
+                                                  TileCollisionOverride::Block},
+                                    true);
         if (!placed)
             return std::unexpected(std::move(placed.error()));
         if (!*placed)
@@ -1224,18 +1233,25 @@ std::expected<void, StarException> place_projectile_wall(Root& root, WorldServer
     return {};
 }
 
-std::expected<void, StarException>
-run_projectile_load(benchmark::State& state, Root& root, WorldServer& world, ProjectileLoad load) {
+std::expected<void, StarException> run_projectile_load(benchmark::State& state, Root& root,
+                                                       WorldServer& world, ProjectileLoad load) {
     auto database = root.content().get<ProjectileDatabase>();
     if (!database)
         return std::unexpected(std::move(database.error()));
     auto parameters = [](float lifetime, bool scripted, Json movement) -> Json {
-        return JsonObject{{"timeToLive", lifetime}, {"power", 0}, {"onlyHitTerrain", true},
-                          {"acceleration", 0}, {"bounces", -1}, {"scriptDelta", 1},
+        return JsonObject{{"timeToLive", lifetime},
+                          {"power", 0},
+                          {"onlyHitTerrain", true},
+                          {"acceleration", 0},
+                          {"bounces", -1},
+                          {"scriptDelta", 1},
                           {"scripts", scripted ? JsonArray{"/scripts/util.lua"} : JsonArray{}},
-                          {"periodicActions", JsonArray{}}, {"actionOnCollide", JsonArray{}},
-                          {"actionOnReap", JsonArray{}}, {"actionOnHit", JsonArray{}},
-                          {"actionOnTimeout", JsonArray{}}, {"movementSettings", std::move(movement)}};
+                          {"periodicActions", JsonArray{}},
+                          {"actionOnCollide", JsonArray{}},
+                          {"actionOnReap", JsonArray{}},
+                          {"actionOnHit", JsonArray{}},
+                          {"actionOnTimeout", JsonArray{}},
+                          {"movementSettings", std::move(movement)}};
     };
     auto spawn = [&](Json const& config, Vec2F position, float speed, std::vector<EntityId>& ids,
                      bool scripted = false) -> std::expected<void, StarException> {
@@ -1293,8 +1309,10 @@ run_projectile_load(benchmark::State& state, Root& root, WorldServer& world, Pro
             if (auto added = spawn(config, wallStart(i), 30, terrain); !added)
                 return added;
     }
-    Json freeFlight = JsonObject{{"collisionEnabled", false}, {"gravityEnabled", false},
-                                 {"frictionEnabled", false}, {"maxMovementPerStep", 0}};
+    Json freeFlight = JsonObject{{"collisionEnabled", false},
+                                 {"gravityEnabled", false},
+                                 {"frictionEnabled", false},
+                                 {"maxMovementPerStep", 0}};
     auto lane = [](unsigned i, float y) {
         return Vec2F(928.0f + float(i % 32), y + float(i / 32));
     };
@@ -1317,7 +1335,8 @@ run_projectile_load(benchmark::State& state, Root& root, WorldServer& world, Pro
             return std::unexpected(std::move(updated.error()));
         if (load.spawnedPerTick) {
             state.PauseTiming();
-            bool valid = std::ranges::none_of(previous, [&](auto id) { return bool(world.entity(id)); });
+            bool valid =
+                std::ranges::none_of(previous, [&](auto id) { return bool(world.entity(id)); });
             for (unsigned i = 0; valid && i < current.size(); ++i) {
                 auto shot = world.entity(current[i]);
                 valid = shot && shot->position() == lane(i, 944) + Vec2F(0.25f, 0);
@@ -1326,7 +1345,8 @@ run_projectile_load(benchmark::State& state, Root& root, WorldServer& world, Pro
             current.clear();
             state.ResumeTiming();
             if (!valid)
-                return std::unexpected(StarException("Projectile wave moved or expired off schedule"));
+                return std::unexpected(
+                    StarException("Projectile wave moved or expired off schedule"));
         }
     }
     for (unsigned i = 0; i < terrain.size(); ++i) {
@@ -1334,19 +1354,20 @@ run_projectile_load(benchmark::State& state, Root& root, WorldServer& world, Pro
         if (!shot)
             return std::unexpected(StarException::format("Wall projectile {} was removed", i));
         auto velocity = shot->velocity();
-        if (!(shot->position()[0] < wallStart(i)[0]) ||
-            shot->position()[1] != wallStart(i)[1] || velocity[1] != 0 ||
-            !(std::abs(velocity[0] + 30) <= 0.001f))
-            return std::unexpected(StarException::format(
-                "Wall projectile {} failed to rebound: start {}, end {}, velocity {}",
-                i, wallStart(i), shot->position(), velocity));
+        if (!(shot->position()[0] < wallStart(i)[0]) || shot->position()[1] != wallStart(i)[1] ||
+            velocity[1] != 0 || !(std::abs(velocity[0] + 30) <= 0.001f))
+            return std::unexpected(
+                StarException::
+                    format("Wall projectile {} failed to rebound: start {}, end {}, velocity {}", i,
+                           wallStart(i), shot->position(), velocity));
     }
     // Each Lua update contributes step/16 tiles at 60 Hz.
     float const travel = float(STRESS_TICKS * (STRESS_TICKS + 1)) / 32.0f;
     for (unsigned i = 0; i < scripted.size(); ++i) {
         auto shot = world.entity(scripted[i]);
         if (!shot || shot->position() != lane(i, 928) + Vec2F(travel, 0))
-            return std::unexpected(StarException("Scripted projectile missed a Lua velocity update"));
+            return std::unexpected(
+                StarException("Scripted projectile missed a Lua velocity update"));
     }
     state.counters["terrain"] = load.terrain;
     state.counters["scripted"] = load.scripted;
@@ -1511,9 +1532,11 @@ void benchmark_network_stress(benchmark::State& state, PerformanceBenchmarkSessi
         std::uint64_t const blockedWrites = blocked_write_calls(fixture);
         std::uint64_t const processedCpuUpdates =
             fixture.cpuLoad ? std::accumulate(fixture.cpuLoad->completed.begin(),
-                                               fixture.cpuLoad->completed.end(), std::uint64_t{}) : 0;
+                                              fixture.cpuLoad->completed.end(), std::uint64_t{})
+                            : 0;
         if (fixture.cpuLoad)
-            state.counters["slowest_world_updates"] = double(std::ranges::min(fixture.cpuLoad->completed));
+            state.counters["slowest_world_updates"] =
+                double(std::ranges::min(fixture.cpuLoad->completed));
         auto closed = close_network_fixture(fixture);
         if (!closed && !apiError)
             apiError = std::move(closed.error());
@@ -1546,8 +1569,8 @@ void benchmark_network_stress(benchmark::State& state, PerformanceBenchmarkSessi
     state.counters["clients"] = double(config.clients);
     state.counters["entities"] = double(config.entities);
     state.counters["ticks"] = double(STRESS_TICKS);
-    state.counters["packets"] = benchmark::Counter(double(totalPackets),
-                                                   benchmark::Counter::kAvgIterations);
+    state.counters["packets"] =
+        benchmark::Counter(double(totalPackets), benchmark::Counter::kAvgIterations);
     state.counters["delivered_packets"] =
         benchmark::Counter(double(totalDelivered), benchmark::Counter::kAvgIterations);
     state.counters["client_update_packets"] =
@@ -1587,15 +1610,13 @@ void benchmark_network_stress(benchmark::State& state, PerformanceBenchmarkSessi
 
 std::expected<void, StarException>
 register_stress_network_benchmarks(PerformanceBenchmarkSession& session) {
-    auto registerScenario = [&session](auto name, StressNetworkMode mode,
-                                       unsigned entities,
+    auto registerScenario = [&session](auto name, StressNetworkMode mode, unsigned entities,
                                        std::initializer_list<unsigned> clientCounts) {
-        auto& registered = *benchmark::RegisterBenchmark(
-            name, [&session, mode, entities](benchmark::State& state) {
-                NetworkStressConfig const config{mode,
-                                                 static_cast<unsigned>(state.range(0)), entities};
-                benchmark_network_stress(state, session, config);
-            });
+        auto& registered = *benchmark::RegisterBenchmark(name, [&session, mode,
+                                                                entities](benchmark::State& state) {
+            NetworkStressConfig const config{mode, static_cast<unsigned>(state.range(0)), entities};
+            benchmark_network_stress(state, session, config);
+        });
         for (unsigned clients : clientCounts)
             registered.Arg(static_cast<std::int64_t>(clients));
         registered.Iterations(1)->UseRealTime()->Unit(benchmark::kMillisecond);
@@ -1610,34 +1631,57 @@ register_stress_network_benchmarks(PerformanceBenchmarkSession& session) {
                      {4, 16, 64, 128});
     registerScenario("Stress/Network/CpuContention", StressNetworkMode::CpuContention, 64,
                      {4, 16, 64, 128});
-    benchmark::RegisterBenchmark("Stress/Network/WorldBatches", [&session](benchmark::State& state) {
-        benchmark_network_stress(state, session, {StressNetworkMode::CpuContention, 4, 64, 4096});
-    })->Iterations(1)->UseRealTime()->Unit(benchmark::kMillisecond);
-    auto& entities = *benchmark::RegisterBenchmark(
-        "Stress/Network/Entities", [&session](benchmark::State& state) {
+    benchmark::RegisterBenchmark("Stress/Network/WorldBatches",
+                                 [&session](benchmark::State& state) {
+                                     benchmark_network_stress(state, session,
+                                                              {StressNetworkMode::CpuContention, 4,
+                                                               64, 4096});
+                                 })
+        ->Iterations(1)
+        ->UseRealTime()
+        ->Unit(benchmark::kMillisecond);
+    auto& entities =
+        *benchmark::RegisterBenchmark("Stress/Network/Entities", [&session](
+                                                                     benchmark::State& state) {
             NetworkStressConfig const config{StressNetworkMode::Entities, 4,
                                              static_cast<unsigned>(state.range(0))};
             benchmark_network_stress(state, session, config);
         });
     for (bool hybrid : {false, true})
         benchmark::RegisterBenchmark(hybrid ? "Stress/Spatial/Hybrid" : "Stress/Spatial/Hash",
-            [&session, hybrid](benchmark::State& state) {
-                benchmark_spatial_motion(state, session, hybrid);
-            })->Arg(0)->Arg(1)->Arg(8)->Iterations(8)->Unit(benchmark::kMicrosecond);
+                                     [&session, hybrid](benchmark::State& state) {
+                                         benchmark_spatial_motion(state, session, hybrid);
+                                     })
+            ->Arg(0)
+            ->Arg(1)
+            ->Arg(8)
+            ->Iterations(8)
+            ->Unit(benchmark::kMicrosecond);
     auto registerLoad = [&session](auto name, ProjectileLoad load) {
-        benchmark::RegisterBenchmark(name, [&session, load](benchmark::State& state) {
-            benchmark_projectile_load(state, session, load);
-        })->Iterations(STRESS_TICKS)->UseRealTime()->Unit(benchmark::kMillisecond);
+        benchmark::RegisterBenchmark(name,
+                                     [&session, load](benchmark::State& state) {
+                                         benchmark_projectile_load(state, session, load);
+                                     })
+            ->Iterations(STRESS_TICKS)
+            ->UseRealTime()
+            ->Unit(benchmark::kMillisecond);
     };
     registerLoad("Stress/World/TerrainCollision", {1024, 0, 0});
     registerLoad("Stress/World/LuaProjectile", {0, 128, 0});
     registerLoad("Stress/World/ProjectileChurn", {0, 0, 256});
     registerLoad("Stress/World/MixedProjectiles", {1024, 128, 256});
-    benchmark::RegisterBenchmark("Stress/Particles/Batch", [&session](benchmark::State& state) {
-        benchmark_particle_batch(state, session);
-    })->Arg(2048)->Arg(16384)->Iterations(STRESS_TICKS)->UseRealTime()->Unit(benchmark::kMillisecond);
-    auto& particles = *benchmark::RegisterBenchmark(
-        "Stress/Particles/Grain", [&session](benchmark::State& state) {
+    benchmark::RegisterBenchmark("Stress/Particles/Batch",
+                                 [&session](benchmark::State& state) {
+                                     benchmark_particle_batch(state, session);
+                                 })
+        ->Arg(2048)
+        ->Arg(16384)
+        ->Iterations(STRESS_TICKS)
+        ->UseRealTime()
+        ->Unit(benchmark::kMillisecond);
+    auto& particles =
+        *benchmark::RegisterBenchmark("Stress/Particles/Grain", [&session](
+                                                                    benchmark::State& state) {
             benchmark_particle_batch(state, session, static_cast<std::size_t>(state.range(1)));
         });
     for (int count : {512, 1024, 2048, 4096, 8192, 16384, 32768})
@@ -1646,40 +1690,60 @@ register_stress_network_benchmarks(PerformanceBenchmarkSession& session) {
                 particles.Args({count, grain});
     particles.Iterations(STRESS_TICKS)->UseRealTime()->Unit(benchmark::kMicrosecond);
     for (bool packed : {false, true})
-        benchmark::RegisterBenchmark(packed ? "Stress/MotionPlan/Packed" : "Stress/MotionPlan/Scalar",
-            [&session, packed](benchmark::State& state) {
-                NetworkFixture fixture;
-                NetworkStressConfig config{StressNetworkMode::Entities, 0,
-                                           static_cast<unsigned>(state.range(0))};
-                if (auto result = prepare_stress_world(fixture, session.root, config); !result)
-                    session.fail(state, result.error());
-                else
-                    WorldServerTestAccess::motion_plan(state, session, *fixture.world, STRESS_DT,
-                                                       packed);
-                if (auto closed = close_network_fixture(fixture); !closed)
-                    session.fail(state, closed.error());
-            })->Arg(1027)->Arg(10000)->Iterations(128)->Unit(benchmark::kMicrosecond);
-    for (auto [name, stride] : {std::pair{"Stress/World/Stationary", 0u},
-                                std::pair{"Stress/World/SparseMotion", 100u}})
-        benchmark::RegisterBenchmark(name, [&session, stride](benchmark::State& state) {
-            benchmark_entity_tick(state, session, false, stride);
-        })->Arg(10000)->Iterations(100)->UseRealTime()->Unit(benchmark::kMillisecond);
-    auto& ticks = *benchmark::RegisterBenchmark(
-        "Stress/World/EntityTick", [&session](benchmark::State& state) {
-            benchmark_entity_tick(state, session);
-        });
-    auto& scalar = *benchmark::RegisterBenchmark(
-        "Stress/World/EntityTickScalar", [&session](benchmark::State& state) {
-            benchmark_entity_tick(state, session, true);
-        });
-    scalar.Iterations(100)->UseRealTime()->Unit(benchmark::kMillisecond);
+        benchmark::RegisterBenchmark(packed ? "Stress/MotionPlan/Packed"
+                                            : "Stress/MotionPlan/Scalar",
+                                     [&session, packed](benchmark::State& state) {
+                                         NetworkFixture fixture;
+                                         NetworkStressConfig config{StressNetworkMode::Entities, 0,
+                                                                    static_cast<unsigned>(
+                                                                        state.range(0))};
+                                         if (auto result =
+                                                 prepare_stress_world(fixture, session.root,
+                                                                      config);
+                                             !result)
+                                             session.fail(state, result.error());
+                                         else
+                                             WorldServerTestAccess::motion_plan(state, session,
+                                                                                *fixture.world,
+                                                                                STRESS_DT, packed);
+                                         if (auto closed = close_network_fixture(fixture); !closed)
+                                             session.fail(state, closed.error());
+                                     })
+            ->Arg(1027)
+            ->Arg(10000)
+            ->Iterations(128)
+            ->Unit(benchmark::kMicrosecond);
+    for (auto [name, stride] :
+         {std::pair{"Stress/World/Stationary", 0u}, std::pair{"Stress/World/SparseMotion", 100u}})
+        benchmark::RegisterBenchmark(name,
+                                     [&session, stride](benchmark::State& state) {
+                                         benchmark_entity_tick(state, session, false, stride);
+                                     })
+            ->Arg(10000)
+            ->Iterations(100)
+            ->UseRealTime()
+            ->Unit(benchmark::kMillisecond);
+    auto& ticks = *benchmark::RegisterBenchmark("Stress/World/EntityTick",
+                                                [&session](benchmark::State& state) {
+                                                    benchmark_entity_tick(state, session);
+                                                });
+    auto& scalar = *benchmark::RegisterBenchmark("Stress/World/EntityTickScalar",
+                                                 [&session](benchmark::State& state) {
+                                                     benchmark_entity_tick(state, session, true);
+                                                 });
+    scalar.Iterations(ENTITY_TICKS)->UseRealTime()->Unit(benchmark::kMillisecond);
     for (unsigned count : {100u, 1000u, 10000u}) {
         scalar.Arg(static_cast<std::int64_t>(count));
         entities.Arg(static_cast<std::int64_t>(count));
         ticks.Arg(static_cast<std::int64_t>(count));
     }
+    // Keep the replication fixture independent of the simulation scale sweep.
+    for (unsigned count : {50000u, 100000u}) {
+        ticks.Arg(count);
+        scalar.Arg(count);
+    }
     entities.Iterations(1)->UseRealTime()->Unit(benchmark::kMillisecond);
-    ticks.Iterations(100)->UseRealTime()->Unit(benchmark::kMillisecond);
+    ticks.Iterations(ENTITY_TICKS)->UseRealTime()->Unit(benchmark::kMillisecond);
     return {};
 }
 

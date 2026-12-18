@@ -34,9 +34,15 @@ struct DamageLineBenchmarkAccess {
     class Target final : public Entity {
     public:
         Target(Root& root, Vec2F position) : Entity(root), position_(position) {}
-        EntityType entity_type() const override { return EntityType::Stagehand; }
-        Vec2F position() const override { return position_; }
-        RectF meta_bound_box() const override { return {-0.25f, -0.25f, 0.25f, 0.25f}; }
+        EntityType entity_type() const override {
+            return EntityType::Stagehand;
+        }
+        Vec2F position() const override {
+            return position_;
+        }
+        RectF meta_bound_box() const override {
+            return {-0.25f, -0.25f, 0.25f, 0.25f};
+        }
     private:
         Vec2F position_;
     };
@@ -63,8 +69,8 @@ struct DamageLineBenchmarkAccess {
         Line2F line({1900, 900}, {2048, 1048});
         for (EntityId id = 1; id <= count; ++id) {
             float x = 1908.0f + float(id * 17 % 133);
-            Vec2F position = id % 128 ? Vec2F(x, x - 1000.0f + float(id % 7) - 3.0f)
-                                      : Vec2F(0, 1048);
+            Vec2F position =
+                id % 128 ? Vec2F(x, x - 1000.0f + float(id % 7) - 3.0f) : Vec2F(0, 1048);
             auto target = std::make_shared<Target>(session.root, position);
             if (auto init = target->init(**world, id, EntityMode::Master); !init)
                 return session.fail(state, init.error());
@@ -76,24 +82,26 @@ struct DamageLineBenchmarkAccess {
             return session.fail(state, lines.error());
         DamageManager manager(**world, entities, SERVER_CONNECTION_ID);
         auto& buffer = manager.queryBuffer_;
-        auto collected = entities.for_each_live_in(
-            RectF::bound_box_of(line.min(), line.max()),
-            [&](auto handle, auto const& entity) -> std::expected<void, StarException> {
-                buffer.candidates.emplace_back(std::ref(*entity), handle);
-                return {};
-            });
+        auto collected =
+            entities.for_each_live_in(RectF::bound_box_of(line.min(), line.max()),
+                                      [&](auto handle, auto const& entity)
+                                          -> std::expected<void, StarException> {
+                                          buffer.candidates.emplace_back(std::ref(*entity), handle);
+                                          return {};
+                                      });
         if (!collected)
             return session.fail(state, collected.error());
         std::vector<EntityId> expected;
-        auto reference = entities.for_each_entity_line(
-            line.min(), line.max(), [&](auto const& entity) -> std::expected<void, StarException> {
-                expected.push_back(entity->entity_id());
-                return {};
-            });
+        auto reference = entities.for_each_entity_line(line.min(), line.max(),
+                                                       [&](auto const& entity)
+                                                           -> std::expected<void, StarException> {
+                                                           expected.push_back(entity->entity_id());
+                                                           return {};
+                                                       });
         if (!reference)
             return session.fail(state, reference.error());
-        if (buffer.candidates.size() != static_cast<std::size_t>(count) ||
-            expected.empty() || expected.size() == buffer.candidates.size())
+        if (buffer.candidates.size() != static_cast<std::size_t>(count) || expected.empty() ||
+            expected.size() == buffer.candidates.size())
             return session.fail(state, "Expected both line crossings and misses");
 
         auto batches = scheduled ? session.root.simulation_batches() : SimulationBatches{};
@@ -131,6 +139,7 @@ struct MovementCollisionBenchmarkAccess {
         float maximumCorrection = 8.0f;
         float maximumPlatformCorrection = 2.0f;
         float dt = 1.0f / 60.0f;
+        bool serial = false;
     };
 
     static Candidate candidate(PolyF poly, CollisionKind kind = CollisionKind::Block,
@@ -140,12 +149,13 @@ struct MovementCollisionBenchmarkAccess {
         return {std::move(poly), bounds, center, id, kind, 0.0f};
     }
 
-    static Result move(Fixture const& fixture, List<Candidate>& candidates) {
+    static std::expected<Result, StarException>
+    move(Fixture const& fixture, List<Candidate>& candidates, SimulationBatches const& batches) {
         return MovementController::collision_move_(candidates, fixture.body, fixture.movement,
                                                    fixture.ignorePlatforms, fixture.slopeCorrection,
                                                    fixture.maximumCorrection,
                                                    fixture.maximumPlatformCorrection,
-                                                   fixture.body.center(), fixture.dt);
+                                                   fixture.body.center(), fixture.dt, batches);
     }
 
     static std::string signature(Result const& result) {
@@ -307,6 +317,30 @@ struct MovementCollisionBenchmarkAccess {
         platform.ignorePlatforms = true;
         fixtures.push_back(std::move(platform));
 
+        // Both decks penetrate. The larger case puts them in separate
+        // partitions; landing on the higher one invalidates the second hit.
+        for (unsigned count : {512u, 2048u}) {
+            Fixture dense;
+            dense.name = count == 512 ? "DenseContactsAdaptive" : "DenseContactsAdaptiveLarge";
+            dense.body = PolyF(RectF(-0.25f, 0.25f, 0.25f, 0.75f));
+            dense.movement = Vec2F(0.5f, -0.5f);
+            for (unsigned i = 0; i < count; ++i) {
+                float right = i < count * 300 / 512 ? 2.0f : 7.0f;
+                dense.candidates.push_back(
+                    candidate(PolyF{{0.5f, 2}, {right, -0.125f}, {right, 2}}));
+            }
+            dense.candidates.push_back(candidate(PolyF(RectF(-1, -0.25f, 7, 0)),
+                                                 CollisionKind::Platform,
+                                                 MovingCollisionId(42, 3)));
+            dense.candidates.push_back(candidate(PolyF(RectF(-1, -0.25f, 13, -0.0625f)),
+                                                 CollisionKind::Platform,
+                                                 MovingCollisionId(43, 3)));
+            fixtures.push_back(dense);
+            dense.name = count == 512 ? "DenseContactsSerial" : "DenseContactsSerialLarge";
+            dense.serial = true;
+            fixtures.push_back(std::move(dense));
+        }
+
         Fixture stuck;
         stuck.name = "ZeroMovementStuck";
         stuck.body = PolyF(RectF(-0.25f, -0.25f, 0.25f, 0.25f));
@@ -344,13 +378,19 @@ struct MovementCollisionBenchmarkAccess {
         for (auto& working : candidates)
             working = fixture.candidates;
         auto referenceCandidates = fixture.candidates;
-        auto reference = move(fixture, referenceCandidates);
+        auto scalar = move(fixture, referenceCandidates, {});
+        if (!scalar)
+            return session.fail(state, scalar.error());
+        auto const& reference = *scalar;
+        auto batches =
+            fixture.serial ? SimulationBatches{} : session.root.simulation_batches().shared_world();
         auto expected = signature(reference);
         auto expectedPermutation = permutation(referenceCandidates);
         state.SetLabel(std::format("{};permutation={:016x}", expected, expectedPermutation));
 
         // Simple boundary invariants supplement the recorded complex-fixture oracle.
-        if (fixture.name == "MovingPlatformIdentity" &&
+        if ((fixture.name == "MovingPlatformIdentity" ||
+             fixture.name.starts_with("DenseContacts")) &&
             (!reference.surfaceMovingCollisionId ||
              reference.surfaceMovingCollisionId->physicsEntityId != 42 ||
              reference.surfaceMovingCollisionId->collisionIndex != 3 || !reference.onGround ||
@@ -395,7 +435,10 @@ struct MovementCollisionBenchmarkAccess {
                 working = fixture.candidates;
             state.ResumeTiming();
             for (std::size_t i = 0; i < BATCH_SIZE; ++i) {
-                results[i] = move(fixture, candidates[i]);
+                auto moved = move(fixture, candidates[i], batches);
+                if (!moved)
+                    return session.fail(state, moved.error());
+                results[i] = *moved;
                 benchmark::DoNotOptimize(results[i]);
             }
             state.PauseTiming();
@@ -421,11 +464,12 @@ struct MovementCollisionBenchmarkAccess {
 std::expected<void, StarException>
 register_collision_performance_benchmarks(PerformanceBenchmarkSession& session) {
     for (bool scheduled : {false, true}) {
-        auto bench = benchmark::RegisterBenchmark(
-            scheduled ? "DamageLine/Scheduled" : "DamageLine/Serial",
-            [&session, scheduled](benchmark::State& state) {
-                DamageLineBenchmarkAccess::run(state, session, scheduled);
-            });
+        auto bench =
+            benchmark::RegisterBenchmark(scheduled ? "DamageLine/Scheduled" : "DamageLine/Serial",
+                                         [&session, scheduled](benchmark::State& state) {
+                                             DamageLineBenchmarkAccess::run(state, session,
+                                                                            scheduled);
+                                         });
         for (int count : {512, 1024, 2048, 4096, 8192, 16384}) {
             if (!scheduled) {
                 bench->Arg(count);
@@ -440,23 +484,32 @@ register_collision_performance_benchmarks(PerformanceBenchmarkSession& session) 
     for (bool parallel : {false, true}) {
         benchmark::RegisterBenchmark(parallel ? "CollisionBatch/Adaptive" : "CollisionBatch/Serial",
                                      [&session, parallel](benchmark::State& state) {
-            CollisionGenerator generator;
-            generator.init([](int x, int y) -> std::expected<CollisionKind, StarException> {
-                auto value = (x * 13 + y * 7) & 15;
-                return value < 6 ? CollisionKind::Block :
-                       value < 8 ? CollisionKind::Platform : CollisionKind::None;
-            }, parallel ? session.root.simulation_batches() : SimulationBatches{});
-            int side = static_cast<int>(state.range(0));
-            RectI region(0, 0, side, side);
-            for (auto _ : state) {
-                auto blocks = generator.get_blocks(region);
-                if (!blocks) {
-                    session.fail(state, blocks.error());
-                    break;
-                }
-                benchmark::DoNotOptimize(*blocks);
-            }
-        })->Arg(16)->Arg(32)->Arg(64)->UseRealTime();
+                                         CollisionGenerator generator;
+                                         generator.init(
+                                             [](int x, int y)
+                                                 -> std::expected<CollisionKind, StarException> {
+                                                 auto value = (x * 13 + y * 7) & 15;
+                                                 return value < 6   ? CollisionKind::Block
+                                                        : value < 8 ? CollisionKind::Platform
+                                                                    : CollisionKind::None;
+                                             },
+                                             parallel ? session.root.simulation_batches()
+                                                      : SimulationBatches{});
+                                         int side = static_cast<int>(state.range(0));
+                                         RectI region(0, 0, side, side);
+                                         for (auto _ : state) {
+                                             auto blocks = generator.get_blocks(region);
+                                             if (!blocks) {
+                                                 session.fail(state, blocks.error());
+                                                 break;
+                                             }
+                                             benchmark::DoNotOptimize(*blocks);
+                                         }
+                                     })
+            ->Arg(16)
+            ->Arg(32)
+            ->Arg(64)
+            ->UseRealTime();
     }
     for (bool stop : {false, true}) {
         benchmark::RegisterBenchmark(stop ? "GridRay/FirstCellStop" : "GridRay/EmptyVisitorLong",
@@ -532,10 +585,13 @@ register_collision_performance_benchmarks(PerformanceBenchmarkSession& session) 
     }
     for (auto& fixture : MovementCollisionBenchmarkAccess::fixtures()) {
         auto name = std::format("Collision/{}", fixture.name);
-        benchmark::RegisterBenchmark(name.c_str(), [&session, fixture = std::move(fixture)](
-                                                       benchmark::State& state) {
-            MovementCollisionBenchmarkAccess::run(state, session, fixture);
-        });
+        auto bench =
+            benchmark::RegisterBenchmark(name.c_str(), [&session, fixture = std::move(fixture)](
+                                                           benchmark::State& state) {
+                MovementCollisionBenchmarkAccess::run(state, session, fixture);
+            });
+        if (name.starts_with("Collision/DenseContacts"))
+            bench->UseRealTime();
     }
     return {};
 }
