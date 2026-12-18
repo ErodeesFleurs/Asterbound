@@ -112,14 +112,21 @@ struct BenchmarkSession {
 class ComponentEntity final : public Entity {
 public:
     explicit ComponentEntity(Root& root) : Entity(root) {}
-    EntityType entity_type() const override { return EntityType::Stagehand; }
-    Vec2F position() const override { return {1024, 1024}; }
-    RectF meta_bound_box() const override { return {-1, -1, 1, 1}; }
+    EntityType entity_type() const override {
+        return EntityType::Stagehand;
+    }
+    Vec2F position() const override {
+        return {1024, 1024};
+    }
+    RectF meta_bound_box() const override {
+        return {-1, -1, 1, 1};
+    }
 };
 
-enum class ComponentAccess { TreeScan, DenseScan, TreeLookup, SparseLookup };
+enum class ComponentAccess { TreeScan, DenseScan, TreeLookup, SparseLookup, Join, Churn };
 
-void benchmark_components(benchmark::State& state, BenchmarkSession& session, ComponentAccess access) {
+void benchmark_components(benchmark::State& state, BenchmarkSession& session,
+                          ComponentAccess access) {
     auto storage = File::ephemeral_file(session.root.random());
     if (!storage)
         return session.fail(state, storage.error());
@@ -161,24 +168,61 @@ void benchmark_components(benchmark::State& state, BenchmarkSession& session, Co
     }
     std::mt19937 random(42);
     std::shuffle(handles.begin(), handles.end(), random);
+    struct Epoch {
+        std::uint64_t value;
+    };
+    auto joined = registry.query<Pose, Epoch>();
+    if (access == ComponentAccess::Join || access == ComponentAccess::Churn) {
+        for (auto handle : handles)
+            if (auto row = registry.ensure<Epoch>(handle, Epoch{std::uint64_t(handle.id)}); !row)
+                return session.fail(state, row.error());
+    }
+    if (access == ComponentAccess::Churn) {
+        for (auto _ : state) {
+            for (auto handle : handles) {
+                if (auto erased = registry.erase<Epoch>(handle); !erased)
+                    return session.fail(state, erased.error());
+                if (auto row = registry.ensure<Epoch>(handle, Epoch{std::uint64_t(handle.id)});
+                    !row)
+                    return session.fail(state, row.error());
+            }
+        }
+        std::uint64_t restored = 0;
+        joined([&](EntityHandle, Pose& pose, Epoch const& epoch) {
+            if (pose.epoch == epoch.value)
+                restored += epoch.value;
+        });
+        if (restored != expected)
+            return session.fail(state, "Component migration lost matching rows");
+        state.SetItemsProcessed(state.iterations() * count);
+        return;
+    }
     auto sum = [&] {
         std::uint64_t total = 0;
         switch (access) {
-        case ComponentAccess::TreeScan:
-            for (auto const& entry : tree)
-                total += entry.second.epoch;
-            break;
-        case ComponentAccess::DenseScan:
-            registry.each<Pose>([&](EntityHandle, Pose const& pose) { total += pose.epoch; });
-            break;
-        case ComponentAccess::TreeLookup:
-            for (auto handle : handles)
-                total += tree.find_ref(handle.id)->get().epoch;
-            break;
-        case ComponentAccess::SparseLookup:
-            for (auto handle : handles)
-                total += registry.get<Pose>(handle)->get().epoch;
-            break;
+            case ComponentAccess::Churn:
+                std::unreachable();
+            case ComponentAccess::Join:
+                joined([&](EntityHandle, Pose& pose, Epoch const& epoch) {
+                    if (pose.epoch == epoch.value)
+                        total += epoch.value;
+                });
+                break;
+            case ComponentAccess::TreeScan:
+                for (auto const& entry : tree)
+                    total += entry.second.epoch;
+                break;
+            case ComponentAccess::DenseScan:
+                registry.each<Pose>([&](EntityHandle, Pose const& pose) { total += pose.epoch; });
+                break;
+            case ComponentAccess::TreeLookup:
+                for (auto handle : handles)
+                    total += tree.find_ref(handle.id)->get().epoch;
+                break;
+            case ComponentAccess::SparseLookup:
+                for (auto handle : handles)
+                    total += registry.get<Pose>(handle)->get().epoch;
+                break;
         }
         return total;
     };
@@ -229,7 +273,41 @@ struct MotionFixture {
     }
 };
 
-enum class Layout { AoS, SoA, AoSoA };
+// Time the client speed join without including simulation or rendering.
+void benchmark_speeds(benchmark::State& state, BenchmarkSession& session, MotionFixture& fixture) {
+    constexpr std::size_t COUNT = 10000;
+    if (auto ready = fixture.prepare(session.root, COUNT); !ready)
+        return session.fail(state, ready.error());
+    struct Display {
+        float speed = 0;
+    };
+    auto& registry = WorldServerTestAccess::world_storage(*fixture.world).entity_map()->registry();
+    auto handles = registry.motion().handles();
+    for (auto handle : handles)
+        if (auto attached = registry.ensure<Display>(handle); !attached)
+            return session.fail(state, attached.error());
+    registry.refresh_speeds<Display, &Display::speed>();
+    auto stride = static_cast<std::size_t>(state.range(0));
+    float velocity = 3;
+    for (auto _ : state) {
+        state.PauseTiming();
+        velocity = velocity == 3 ? 5 : 3;
+        for (std::size_t i = 0; i < COUNT; i += stride) {
+            auto shot = fixture.world->get<Projectile>(handles[i].id);
+            if (!shot)
+                return session.fail(state, "Missing speed fixture projectile");
+            shot->movement_controller().set_velocity({velocity, 0});
+        }
+        state.ResumeTiming();
+        registry.refresh_speeds<Display, &Display::speed>();
+        benchmark::ClobberMemory();
+    }
+    for (std::size_t i = 0; i < COUNT; i += stride)
+        if (registry.get<Display>(handles[i])->get().speed != velocity)
+            return session.fail(state, "Stale presentation speed");
+}
+
+enum class Layout { AoS, SoA, AoSoA, Chunk };
 
 void benchmark_motion(benchmark::State& state, BenchmarkSession& session, MotionFixture& fixture,
                       Layout layout) {
@@ -250,11 +328,16 @@ void benchmark_motion(benchmark::State& state, BenchmarkSession& session, Motion
     struct alignas(64) Block {
         std::array<float, LANES> x, y, vx, vy, angle, mass, gravity, limit, step;
     };
+    std::vector<float> flatX(count), flatY(count), flatVx(count), flatVy(count);
     std::vector<Body> bodies(count);
     std::vector<Block> blocks((count + LANES - 1) / LANES);
     std::vector<float> output(count);
     for (std::size_t i = 0; i < count; ++i) {
         bodies[i] = {x[i], y[i], vx[i], vy[i], 0, 0, 0, 0, 0};
+        flatX[i] = x[i];
+        flatY[i] = y[i];
+        flatVx[i] = vx[i];
+        flatVy[i] = vy[i];
         auto& block = blocks[i / LANES];
         block.x[i % LANES] = x[i];
         block.y[i % LANES] = y[i];
@@ -267,23 +350,33 @@ void benchmark_motion(benchmark::State& state, BenchmarkSession& session, Motion
     for (auto _ : state) {
         (void)_;
         switch (layout) {
-        case Layout::AoS:
-            for (std::size_t i = 0; i < count; ++i) {
-                auto const& b = bodies[i];
-                output[i] = project(b.x, b.y, b.vx, b.vy);
-            }
-            break;
-        case Layout::SoA:
-            for (std::size_t i = 0; i < count; ++i)
-                output[i] = project(x[i], y[i], vx[i], vy[i]);
-            break;
-        case Layout::AoSoA:
-            for (std::size_t i = 0; i < count; i += LANES) {
-                auto const& b = blocks[i / LANES];
-                for (std::size_t j = 0; j < std::min(LANES, count - i); ++j)
-                    output[i + j] = project(b.x[j], b.y[j], b.vx[j], b.vy[j]);
-            }
-            break;
+            case Layout::AoS:
+                for (std::size_t i = 0; i < count; ++i) {
+                    auto const& b = bodies[i];
+                    output[i] = project(b.x, b.y, b.vx, b.vy);
+                }
+                break;
+            case Layout::SoA:
+                for (std::size_t i = 0; i < count; ++i)
+                    output[i] = project(flatX[i], flatY[i], flatVx[i], flatVy[i]);
+                break;
+            case Layout::Chunk:
+                motion.each_chunk<MotionScalar::X, MotionScalar::Y, MotionScalar::Vx,
+                                  MotionScalar::Vy>(
+                    [&](std::size_t base, auto px, auto py, auto u, auto v) {
+                        if (base >= count)
+                            return;
+                        for (std::size_t j = 0; j < std::min(px.size(), count - base); ++j)
+                            output[base + j] = project(px[j], py[j], u[j], v[j]);
+                    });
+                break;
+            case Layout::AoSoA:
+                for (std::size_t i = 0; i < count; i += LANES) {
+                    auto const& b = blocks[i / LANES];
+                    for (std::size_t j = 0; j < std::min(LANES, count - i); ++j)
+                        output[i + j] = project(b.x[j], b.y[j], b.vx[j], b.vy[j]);
+                }
+                break;
         }
         benchmark::DoNotOptimize(output.data());
         benchmark::ClobberMemory();
@@ -647,8 +740,8 @@ far_fresh_sector(WorldStorage& storage, List<WorldStorage::Sector> const& occupi
     return best;
 }
 
-std::expected<std::uint64_t, StarException>
-sector_digest(WorldStorage const& storage, WorldStorage::Sector sector) {
+std::expected<std::uint64_t, StarException> sector_digest(WorldStorage const& storage,
+                                                          WorldStorage::Sector sector) {
     auto tiles = storage.tile_array();
     if (!tiles)
         return std::unexpected(StarException("World storage benchmark has no tile array"));
@@ -1725,19 +1818,37 @@ int main(int argc, char** argv) {
     }
     BenchmarkSession session{**root};
     MotionFixture motionFixture;
-    for (auto [name, layout] : {std::pair{"AoS", Layout::AoS}, {"SoA", Layout::SoA},
-                                {"AoSoA", Layout::AoSoA}})
+    MotionFixture presentationFixture;
+    benchmark::RegisterBenchmark("Game/Presentation/ChangedSpeed",
+                                 [&](benchmark::State& state) {
+                                     benchmark_speeds(state, session, presentationFixture);
+                                 })
+        ->Arg(1)
+        ->Arg(100)
+        ->Iterations(32);
+    for (auto [name, layout] : {std::pair{"AoS", Layout::AoS},
+                                {"SoA", Layout::SoA},
+                                {"AoSoA", Layout::AoSoA},
+                                {"Chunk", Layout::Chunk}})
         benchmark::RegisterBenchmark(std::format("Game/Motion/{}", name),
-            [&, layout](benchmark::State& state) {
-                benchmark_motion(state, session, motionFixture, layout);
-            })->Arg(100)->Arg(1000)->Arg(10000);
+                                     [&, layout](benchmark::State& state) {
+                                         benchmark_motion(state, session, motionFixture, layout);
+                                     })
+            ->Arg(100)
+            ->Arg(1000)
+            ->Arg(10000);
     for (auto [name, access] : {std::pair{"TreeScan", ComponentAccess::TreeScan},
                                 {"DenseScan", ComponentAccess::DenseScan},
                                 {"TreeLookup", ComponentAccess::TreeLookup},
-                                {"SparseLookup", ComponentAccess::SparseLookup}})
+                                {"SparseLookup", ComponentAccess::SparseLookup},
+                                {"Join", ComponentAccess::Join},
+                                {"Churn", ComponentAccess::Churn}})
         benchmark::RegisterBenchmark(std::format("Game/Components/{}", name),
-            [&, access](benchmark::State& state) { benchmark_components(state, session, access); })
-            ->Arg(256)->Arg(4096);
+                                     [&, access](benchmark::State& state) {
+                                         benchmark_components(state, session, access);
+                                     })
+            ->Arg(256)
+            ->Arg(4096);
     for (auto [name, probe] :
          {std::pair<std::string_view, CollectionProbe>{"GenericBulk128", CollectionProbe::Generic},
           {"ItemBulk128", CollectionProbe::Item},
@@ -2422,27 +2533,27 @@ int main(int argc, char** argv) {
         ->MinTime(0.1)
         ->UseRealTime()
         ->Unit(benchmark::kMicrosecond);
-    benchmark::RegisterBenchmark(
-        "Game/WorldStorage/GenerateSector",
-        [&](benchmark::State& state) {
-            world_storage_benchmarks::benchmark_generate_sector(state, session);
-        })
+    benchmark::RegisterBenchmark("Game/WorldStorage/GenerateSector",
+                                 [&](benchmark::State& state) {
+                                     world_storage_benchmarks::benchmark_generate_sector(state,
+                                                                                         session);
+                                 })
         ->MinTime(0.1)
         ->UseRealTime()
         ->Unit(benchmark::kMicrosecond);
-    benchmark::RegisterBenchmark(
-        "Game/WorldStorage/LoadSavedSector",
-        [&](benchmark::State& state) {
-            world_storage_benchmarks::benchmark_load_saved_sector(state, session);
-        })
+    benchmark::RegisterBenchmark("Game/WorldStorage/LoadSavedSector",
+                                 [&](benchmark::State& state) {
+                                     world_storage_benchmarks::benchmark_load_saved_sector(state,
+                                                                                           session);
+                                 })
         ->MinTime(0.1)
         ->UseRealTime()
         ->Unit(benchmark::kMicrosecond);
-    benchmark::RegisterBenchmark(
-        "Game/WorldStorage/SaveChangedSector",
-        [&](benchmark::State& state) {
-            world_storage_benchmarks::benchmark_save_changed_sector(state, session);
-        })
+    benchmark::RegisterBenchmark("Game/WorldStorage/SaveChangedSector",
+                                 [&](benchmark::State& state) {
+                                     world_storage_benchmarks::
+                                         benchmark_save_changed_sector(state, session);
+                                 })
         ->MinTime(0.1)
         ->UseRealTime()
         ->Unit(benchmark::kMicrosecond);
@@ -2450,8 +2561,10 @@ int main(int argc, char** argv) {
     auto result = Star::run_registered_benchmarks(true, false);
     // Remove callbacks borrowing session/Root before those owners leave scope.
     benchmark::ClearRegisteredBenchmarks();
-    if (motionFixture.world) {
-        if (auto closed = motionFixture.world->close(); !closed) {
+    for (auto& fixture : {std::ref(motionFixture), std::ref(presentationFixture)}) {
+        if (!fixture.get().world)
+            continue;
+        if (auto closed = fixture.get().world->close(); !closed) {
             (void)Star::print(*stderr, "{}\n", closed.error().what());
             return 1;
         }

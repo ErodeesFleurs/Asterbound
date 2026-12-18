@@ -209,7 +209,25 @@ const GameTestRegistration COMPONENT_BATCH(
         pending.attach(a, 1L);
         ASSERT_TRUE(pending.flush());
         std::vector<EntityId> joined;
-        registry.each<int, long>([&](EntityHandle handle, int& value, long const& input) {
+        auto filtered = registry.query<int, long>(EntityRegistry::Optional<float>{},
+                                                  EntityRegistry::Without<unsigned>{});
+        filtered([&](EntityHandle h, int&, long const&, auto extra) {
+            EXPECT_FALSE(extra);
+            joined.push_back(h.id);
+        });
+        EXPECT_EQ(joined, (std::vector<EntityId>{1, 3}));
+        joined.clear();
+        pending.attach(a, 2u);
+        pending.attach(c, 4.f);
+        ASSERT_TRUE(pending.flush());
+        filtered([&](EntityHandle h, int&, long const&, auto extra) {
+            ASSERT_TRUE(extra);
+            EXPECT_EQ(extra->get(), 4.f);
+            joined.push_back(h.id);
+        });
+        EXPECT_EQ(joined, (std::vector<EntityId>{3}));
+        joined.clear();
+        registry.query<int, long>()([&](EntityHandle handle, int& value, long const& input) {
             EXPECT_EQ(value, input * 10);
             joined.push_back(handle.id);
             pending.erase<long>(handle);

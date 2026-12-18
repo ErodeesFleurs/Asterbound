@@ -106,15 +106,16 @@ namespace {
 #if defined(__cpp_lib_simd) && __cpp_lib_simd >= 202506L
 using Float4 = std::simd::vec<float, 4>;
 
-Float4 load4(std::span<float const> column, std::size_t i) {
+Float4 load4(auto const& column, std::size_t i) {
     return Float4([&](auto lane) { return column[i + lane]; });
 }
 #else
 using Float4 = float __attribute__((vector_size(16)));
 
-Float4 load4(std::span<float const> column, std::size_t i) {
+Float4 load4(auto const& column, std::size_t i) {
     Float4 lanes;
-    std::memcpy(&lanes, column.subspan(i, 4).data(), sizeof(lanes));
+    // The four bits selected by prepare_range_ belong to one activity word.
+    std::memcpy(&lanes, std::addressof(column[i]), sizeof(lanes));
     return lanes;
 }
 #endif
@@ -147,8 +148,13 @@ std::size_t MotionStorage::prepare_range_(std::size_t first, std::size_t end, bo
     // Four adjacent SoA lanes, never beyond a worker's range. Mixed groups
     // and the tail use the same scalar path as a detached controller.
     auto coast = [&](std::size_t i) {
-        auto u = load4(vx, i);
-        auto v = load4(vy, i);
+        auto const& columns = tile_(i).scalars;
+        auto lane = i % 64;
+        auto load = [&](MotionScalar field) {
+            return load4(columns[std::to_underlying(field)], lane);
+        };
+        auto u = load(MotionScalar::Vx);
+        auto v = load(MotionScalar::Vy);
         // Non-finite or overflowing magnitudes need the original normalization
         // and validation at their own turn, not a speculative conversion.
 #if defined(__cpp_lib_simd) && __cpp_lib_simd >= 202506L
@@ -176,7 +182,7 @@ std::size_t MotionStorage::prepare_range_(std::size_t first, std::size_t end, bo
 
         float stepDt = dt / steps;
         Float4 dx = u * stepDt, dy = v * stepDt;
-        Float4 px = load4(x, i), py = load4(y, i);
+        Float4 px = load(MotionScalar::X), py = load(MotionScalar::Y);
         auto width = static_cast<float>(geometry.width());
         auto height = static_cast<float>(geometry.height());
         // Limit the final four positions here too. Both sampling and owner
@@ -336,10 +342,13 @@ void MotionStorage::bind_(EntityHandle handle, MotionRow& row,
     rows_.push_back({row, index, role});
     handles_.push_back(handle);
     revisions_.push_back({1, std::to_underlying(MotionChange::All)});
+    if (i % 256 == 0)
+        pages_.push_back(std::make_unique_for_overwrite<Page>());
+    auto& tile = tile_(i);
     for (std::size_t j = 0; j < SCALARS; ++j)
-        scalars_[j].push_back(local.scalars[j]);
+        tile.scalars[j][i % 64] = local.scalars[j];
     for (std::size_t j = 0; j < FLAGS; ++j)
-        flags_[j].push_back(local.flags[j]);
+        tile.flags[j][i % 64] = local.flags[j];
     row.location_.emplace<MotionRow::Bound>(*this, i);
     if (i % 64 == 0)
         activity_.emplace_back();
@@ -404,10 +413,19 @@ void MotionStorage::detach_(std::uint32_t i) {
         column.pop_back();
         return value;
     };
-    for (std::size_t j = 0; j < SCALARS; ++j)
-        local.scalars[j] = pop(scalars_[j]);
-    for (std::size_t j = 0; j < FLAGS; ++j)
-        local.flags[j] = pop(flags_[j]);
+    auto last = rows_.size() - 1;
+    auto& dest = tile_(i);
+    auto const& source = tile_(last);
+    for (std::size_t j = 0; j < SCALARS; ++j) {
+        local.scalars[j] = dest.scalars[j][i % 64];
+        dest.scalars[j][i % 64] = source.scalars[j][last % 64];
+    }
+    for (std::size_t j = 0; j < FLAGS; ++j) {
+        local.flags[j] = dest.flags[j][i % 64];
+        dest.flags[j][i % 64] = source.flags[j][last % 64];
+    }
+    if (last % 256 == 0)
+        pages_.pop_back();
     sparse_[pop(handles_).slot] = ABSENT;
     pop(revisions_);
     pop(rows_);

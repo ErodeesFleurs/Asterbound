@@ -131,6 +131,7 @@ struct NetworkStressConfig {
     unsigned entities = 64;
     unsigned backgroundFlights = 64;
     unsigned movingStride = 1;
+    unsigned sweepTicks = 100;
 };
 
 bool is_backpressured(StressNetworkMode mode) {
@@ -477,12 +478,12 @@ RectI stress_window(StressNetworkMode mode, unsigned index, unsigned tick) {
 
 constexpr unsigned ENTITY_TICKS = 100;
 
-RectI stress_region(StressNetworkMode mode, unsigned count) {
+RectI stress_region(StressNetworkMode mode, unsigned count, unsigned sweepTicks) {
     if (mode == StressNetworkMode::Entities) {
         // Keep every swept lane inside generated sectors. WorldStorage
         // retires nonpersistent entities that enter unloaded sectors.
         int end = 910 + static_cast<int>(grid_size(count));
-        int travel = static_cast<int>(std::ceil(40.f * STRESS_DT * ENTITY_TICKS));
+        int travel = static_cast<int>(std::ceil(40.f * STRESS_DT * sweepTicks));
         return RectI(864, 864, std::max(1088, end + travel + 4), std::max(1088, end + 4));
     }
     if (mode == StressNetworkMode::FastMovement)
@@ -792,7 +793,8 @@ void observe_connections(NetworkFixture& fixture) {
 
 std::expected<void, StarException> prepare_empty_stress_world(NetworkFixture& fixture, Root& root,
                                                               StressNetworkMode mode,
-                                                              unsigned count = 0) {
+                                                              unsigned count = 0,
+                                                              unsigned sweepTicks = ENTITY_TICKS) {
     auto storage = File::ephemeral_file(root.random());
     if (!storage)
         return std::unexpected(std::move(storage.error()));
@@ -817,7 +819,7 @@ std::expected<void, StarException> prepare_empty_stress_world(NetworkFixture& fi
     auto fidelity = fixture.world->set_fidelity(WorldServerFidelity::High);
     if (!fidelity)
         return std::unexpected(std::move(fidelity.error()));
-    auto generated = fixture.world->generate_region(stress_region(mode, count));
+    auto generated = fixture.world->generate_region(stress_region(mode, count, sweepTicks));
     if (!generated)
         return std::unexpected(std::move(generated.error()));
     return {};
@@ -825,7 +827,8 @@ std::expected<void, StarException> prepare_empty_stress_world(NetworkFixture& fi
 
 std::expected<void, StarException> prepare_stress_world(NetworkFixture& fixture, Root& root,
                                                         NetworkStressConfig const& config) {
-    if (auto prepared = prepare_empty_stress_world(fixture, root, config.mode, config.entities);
+    if (auto prepared = prepare_empty_stress_world(fixture, root, config.mode, config.entities,
+                                                   config.sweepTicks);
         !prepared)
         return prepared;
     auto projectiles = root.content().get<ProjectileDatabase>();
@@ -1128,6 +1131,7 @@ void benchmark_entity_tick(benchmark::State& state, PerformanceBenchmarkSession&
     NetworkStressConfig config{StressNetworkMode::Entities, 0,
                                static_cast<unsigned>(state.range(0))};
     config.movingStride = movingStride;
+    config.sweepTicks = static_cast<unsigned>(state.max_iterations);
     NetworkFixture fixture;
     fixture.presence.reserve(config.entities);
     auto result = prepare_stress_world(fixture, session.root, config);
@@ -1723,6 +1727,14 @@ register_stress_network_benchmarks(PerformanceBenchmarkSession& session) {
             ->Iterations(100)
             ->UseRealTime()
             ->Unit(benchmark::kMillisecond);
+    benchmark::RegisterBenchmark("Stress/World/LongEntityTick",
+                                 [&session](benchmark::State& state) {
+                                     benchmark_entity_tick(state, session);
+                                 })
+        ->Arg(10000)
+        ->Iterations(502)
+        ->UseRealTime()
+        ->Unit(benchmark::kMillisecond);
     auto& ticks = *benchmark::RegisterBenchmark("Stress/World/EntityTick",
                                                 [&session](benchmark::State& state) {
                                                     benchmark_entity_tick(state, session);

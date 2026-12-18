@@ -118,8 +118,20 @@ private:
     struct Flag {
         bool value = false;
     };
-    std::array<std::vector<float>, SCALARS> scalars_;
-    std::array<std::vector<Flag>, FLAGS> flags_;
+    // One tile per activity word. Appending a page never relocates existing
+    // network fields. Dense indices, unlike page addresses, can still move.
+    struct alignas(64) Tile {
+        std::array<std::array<float, 64>, SCALARS> scalars;
+        std::array<std::array<Flag, 64>, FLAGS> flags;
+    };
+    using Page = std::array<Tile, 4>;
+    std::vector<std::unique_ptr<Page>> pages_;
+    Tile& tile_(std::size_t i) {
+        return (*pages_[i / 256])[i / 64 % 4];
+    }
+    Tile const& tile_(std::size_t i) const {
+        return (*pages_[i / 256])[i / 64 % 4];
+    }
     std::vector<MotionRevision> revisions_;
     std::vector<EntityHandle> handles_;
     // The two pools are packed independently. Keep both swap-removal
@@ -221,16 +233,33 @@ public:
     }
     template <MotionScalar Field>
     requires(Field < MotionScalar::Count)
-    std::span<float const> column() const& {
+    auto column() const& {
         if constexpr (Field >= MotionScalar::Left)
             refresh_bounds_();
-        return scalars_[std::to_underlying(Field)];
+        return std::views::iota(std::size_t{}, rows_.size()) |
+               std::views::transform([this](std::size_t i) -> float const& {
+                   return tile_(i).scalars[std::to_underlying(Field)][i % 64];
+               });
     }
     template <MotionFlag Field>
     requires(Field < MotionFlag::Count)
     auto column() const& {
-        return std::span<Flag const>(flags_[std::to_underlying(Field)]) |
-               std::views::transform(&Flag::value);
+        return std::views::iota(std::size_t{}, rows_.size()) |
+               std::views::transform([this](std::size_t i) {
+                   return tile_(i).flags[std::to_underlying(Field)][i % 64].value;
+               });
+    }
+
+    template <MotionScalar... Fields, typename Visit>
+    requires(sizeof...(Fields) > 0 && ((Fields < MotionScalar::Count) && ...))
+    void each_chunk(Visit&& visit) const& {
+        if constexpr (((Fields >= MotionScalar::Left) || ...))
+            refresh_bounds_();
+        for (std::size_t i = 0; i < rows_.size(); i += 64) {
+            auto const& tile = tile_(i);
+            auto n = std::min<std::size_t>(64, rows_.size() - i);
+            std::invoke(visit, i, std::span(tile.scalars[std::to_underlying(Fields)]).first(n)...);
+        }
     }
 
     std::optional<std::uint32_t> index(EntityHandle handle) const {
@@ -309,14 +338,14 @@ class MotionRow {
         if (location_.index() == 0)
             return std::get<Local>(location_).scalars[i];
         auto& row = std::get<Bound>(location_);
-        return row.storage.scalars_[i][row.index];
+        return row.storage.tile_(row.index).scalars[i][row.index % 64];
     }
     bool& flag_(MotionFlag field) {
         auto i = std::to_underlying(field);
         if (location_.index() == 0)
             return std::get<Local>(location_).flags[i].value;
         auto& row = std::get<Bound>(location_);
-        return row.storage.flags_[i][row.index].value;
+        return row.storage.tile_(row.index).flags[i][row.index % 64].value;
     }
 
     RectF local_bounds_(float angle);

@@ -177,38 +177,76 @@ public:
         if (!found)
             return;
         auto& pool = found->get();
-        auto vx = motion_.column<MotionScalar::Vx>();
-        auto vy = motion_.column<MotionScalar::Vy>();
-        for (std::size_t w = 0; w < motion_.activity_.size(); ++w) {
-            auto& pending = motion_.activity_[w].velocity;
-            for (auto bits = pending; bits; bits &= bits - 1) {
-                auto row = w * 64 + std::countr_zero(bits);
-                auto index = pool.index(motion_.handles_[row]);
-                if (index == NONE)
-                    continue;
-                pool.values[index].*Speed = Vec2F(vx[row], vy[row]).magnitude();
-                motion_.revisions_[row].mask &= ~std::to_underlying(MotionChange::Velocity);
-                pending &= ~MotionStorage::bit_(row);
-            }
-        }
+        motion_.each_chunk<MotionScalar::Vx, MotionScalar::Vy>(
+            [&](std::size_t base, auto vx, auto vy) {
+                auto& pending = motion_.activity_[base / 64].velocity;
+                for (auto bits = pending; bits; bits &= bits - 1) {
+                    auto lane = std::countr_zero(bits);
+                    auto row = base + lane;
+                    auto index = pool.index(motion_.handles_[row]);
+                    if (index == NONE)
+                        continue;
+                    pool.values[index].*Speed = Vec2F(vx[lane], vy[lane]).magnitude();
+                    motion_.revisions_[row].mask &= ~std::to_underlying(MotionChange::Velocity);
+                    pending &= ~MotionStorage::bit_(row);
+                }
+            });
     }
 
-    // Drive an inner join in the writable pool's dense order. Resolve the
-    // read-only pool once and retain the same borrow/command boundary as each.
-    template <entity_component Write, entity_component Read, typename Visit>
-    requires(!std::same_as<Write, Read>)
-    auto each(Visit&& visit) -> std::invoke_result_t<Visit&, EntityHandle, Write&, Read const&> {
-        using Result = std::invoke_result_t<Visit&, EntityHandle, Write&, Read const&>;
-        auto source = std::as_const(*this).template pool_<Read>();
-        if (!source)
-            return Result();
-        auto const& pool = source->get();
-        return each<Write>([&](EntityHandle handle, Write& dest) -> Result {
-            auto index = pool.index(handle);
-            if (index == NONE)
-                return Result();
-            return std::invoke(visit, handle, dest, pool.values[index]);
-        });
+    template <entity_component... T>
+    struct Optional {};
+    template <entity_component... T>
+    struct Without {};
+
+    // A query borrows its registry. Pools are heap-stable, but absent pools
+    // may appear after playback. Never cache row indices across swap removal.
+    template <entity_component Write, entity_component... Read, entity_component... Maybe,
+              entity_component... Excluded>
+    requires((!std::same_as<Write, Read> && ...) && (!std::same_as<Write, Maybe> && ...))
+    auto query(Optional<Maybe...> = {}, Without<Excluded...> = {}) & {
+        auto resolve = [this] {
+            auto const& r = *this;
+            return std::tuple{std::make_tuple(r.template pool_<Read>()...),
+                              std::make_tuple(r.template pool_<Maybe>()...),
+                              std::make_tuple(r.template pool_<Excluded>()...)};
+        };
+        return [this, resolve, count = pools_.size(), plan = resolve()](auto&& visit) mutable {
+            if (count != pools_.size()) {
+                plan = resolve();
+                count = pools_.size();
+            }
+            using Result =
+                std::invoke_result_t<decltype(visit)&, EntityHandle, Write&, Read const&...,
+                                     std::optional<std::reference_wrapper<Maybe const>>...>;
+            return each<Write>([&](EntityHandle handle, Write& dest) -> Result {
+                auto lookup =
+                    [&]<typename T>(std::optional<std::reference_wrapper<Pool<T> const>> p)
+                    -> std::optional<std::reference_wrapper<T const>> {
+                    if (p) {
+                        auto i = p->get().index(handle);
+                        if (i != NONE)
+                            return std::cref(p->get().values[i]);
+                    }
+                    return {};
+                };
+                if (std::apply([&](auto... p) { return (lookup(p).has_value() || ...); },
+                               std::get<2>(plan)))
+                    return Result();
+                return std::apply(
+                    [&](auto... source) -> Result {
+                        if (!(source && ...))
+                            return Result();
+                        return std::apply(
+                            [&](auto... extra) -> Result {
+                                return std::invoke(visit, handle, dest, source->get()...,
+                                                   lookup(extra)...);
+                            },
+                            std::get<1>(plan));
+                    },
+                    std::apply([&](auto... p) { return std::make_tuple(lookup(p)...); },
+                               std::get<0>(plan)));
+            });
+        };
     }
 
     // Dense order is not simulation order. Use for independent per-row work;
