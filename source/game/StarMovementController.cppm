@@ -282,6 +282,7 @@ private:
     // The collision benchmark invokes the production solver without a substitute world.
     friend struct MovementCollisionBenchmarkAccess;
     friend class Projectile;
+    void publish_position_(Vec2F position);
     void accelerate_projectile_(float acceleration);
     friend class EntityMap;
     [[nodiscard]] std::expected<void, StarException> initialize_net_fields_();
@@ -315,13 +316,14 @@ private:
     static CollisionKind max_or_null_collision_(CollisionKind a, CollisionKind b);
     [[nodiscard]] static std::expected<CollisionResult, StarException>
     collision_move_(List<CollisionPoly>& collisionPolys, PolyF const& body, Vec2F const& movement,
-                    bool ignorePlatforms, bool enableSurfaceSlopeCorrection, float maximumCorrection,
-                    float maximumPlatformCorrection, Vec2F sortCenter, float dt,
-                    SimulationBatches const& batches);
+                    bool ignorePlatforms, bool enableSurfaceSlopeCorrection,
+                    float maximumCorrection, float maximumPlatformCorrection, Vec2F sortCenter,
+                    float dt, SimulationBatches const& batches);
     [[nodiscard]] static std::expected<CollisionSeparation, StarException>
     collision_separate_(List<CollisionPoly> const& collisionPolys, PolyF const& poly,
                         bool ignorePlatforms, float maximumPlatformCorrection, bool upward,
-                        float separationTolerance, PolyF& scratch, SimulationBatches const& batches);
+                        float separationTolerance, PolyF& scratch,
+                        SimulationBatches const& batches);
 
     [[nodiscard]] static std::expected<void, StarException>
     validate_parameters_(MovementParameters const& parameters);
@@ -359,7 +361,8 @@ private:
 
     Flag<MotionFlag::Colliding> colliding_{MotionRow::Flag<MotionFlag::Colliding>{motion_}};
     Flag<MotionFlag::Stuck> collisionStuck_{MotionRow::Flag<MotionFlag::Stuck>{motion_}};
-    Flag<MotionFlag::NullColliding> nullColliding_{MotionRow::Flag<MotionFlag::NullColliding>{motion_}};
+    Flag<MotionFlag::NullColliding> nullColliding_{
+        MotionRow::Flag<MotionFlag::NullColliding>{motion_}};
     NetElementData<std::optional<float>> stickingDirection_;
     Flag<MotionFlag::Grounded> onGround_{MotionRow::Flag<MotionFlag::Grounded>{motion_}};
     Flag<MotionFlag::ZeroG> zeroG_{MotionRow::Flag<MotionFlag::ZeroG>{motion_}};

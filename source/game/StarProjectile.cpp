@@ -588,24 +588,31 @@ std::expected<void, StarException> Projectile::update(float dt, std::uint64_t) {
             movementController_->accelerate_projectile_(acceleration);
         }
 
+        auto advance = [&]<bool Trace>() -> std::expected<void, StarException> {
+            auto integrate = [&] { return movementController_->tick_master(dt); };
+            if constexpr (Trace) {
+                Performance::Span timing(Performance::Metric::FlightMotion);
+                if (auto result = integrate(); !result)
+                    return result;
+            } else if (auto result = integrate(); !result) {
+                return result;
+            }
+            travelLine_.min() = travelLine_.max();
+            travelLine_.max() = movementController_->position();
+            if constexpr (Trace) {
+                Performance::Span timing(Performance::Metric::FlightShared);
+                return tick_shared_<true>(dt);
+            } else {
+                return tick_shared_(dt);
+            }
+        };
         static thread_local std::uint32_t sequence = 0;
-        bool trace = Performance::enabled && sequence++ % 2053 == 0;
-        using Performance::Clock;
-        auto start = trace ? Clock::now() : Clock::time_point{};
-        if (auto result = movementController_->tick_master(dt); !result)
+        if (Performance::enabled && sequence++ % 2053 == 0) [[unlikely]] {
+            if (auto result = advance.template operator()<true>(); !result)
+                return result;
+        } else if (auto result = advance.template operator()<false>(); !result) {
             return result;
-        if (trace) {
-            auto now = Clock::now();
-            Performance::duration(Performance::Metric::FlightMotion, start, now);
-            start = now;
         }
-        travelLine_.min() = travelLine_.max();
-        travelLine_.max() = movementController_->position();
-
-        if (auto result = tick_shared_(dt, trace); !result)
-            return result;
-        if (trace)
-            Performance::duration(Performance::Metric::FlightShared, start, Clock::now());
 
         if (trackSourceEntity_) {
             auto currentWorld = world();
@@ -2001,7 +2008,8 @@ Projectile::process_action_(Json const& action, ActionProgress& progress, Action
     return {};
 }
 
-std::expected<void, StarException> Projectile::tick_shared_(float dt, bool trace) {
+template <bool Trace>
+std::expected<void, StarException> Projectile::tick_shared_(float dt) {
     if (!orientationLocked_ && !movementController_->sticking_direction()) {
         auto apparentVelocity =
             movementController_->velocity() - referenceVelocity_.value_or(Vec2F{});
@@ -2016,7 +2024,7 @@ std::expected<void, StarException> Projectile::tick_shared_(float dt, bool trace
     }
 
     using Performance::Clock;
-    auto start = trace ? Clock::now() : Clock::time_point{};
+    auto start = Trace ? Clock::now() : Clock::time_point{};
     if (hasEmitters_ || !is_master()) {
         effectEmitter_->set_source_position("normal", position());
         effectEmitter_->set_direction(get_angle_side(movementController_->rotation(), true).second);
@@ -2025,7 +2033,7 @@ std::expected<void, StarException> Projectile::tick_shared_(float dt, bool trace
     if (!result719)
         return std::unexpected(std::move(result719.error()));
 
-    if (trace)
+    if constexpr (Trace)
         Performance::duration(Performance::Metric::FlightEffects, start, Clock::now());
     // Preserve wire coalescing within a tick, but not across failed dispatches.
     if (collisionEvent_.pull_occurred())

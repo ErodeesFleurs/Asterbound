@@ -720,6 +720,10 @@ void MovementController::set_position(Vec2F position) {
     if (world_)
         position = world_->get().geometry().limit(position);
 
+    publish_position_(position);
+}
+
+void MovementController::publish_position_(Vec2F position) {
     bool xChanged = position[0] != xPosition_.get();
     bool yChanged = position[1] != yPosition_.get();
     if (!xChanged && !yChanged)
@@ -923,18 +927,13 @@ std::expected<void, StarException> MovementController::tick_master(float dt) {
                                                                                 : std::nullopt;
     zeroG_.set(zeroGravity);
 
-    auto commitFreePosition = [&](Vec2F target) {
-        set_position(target);
-        if (colliding_.get())
-            colliding_.push(false);
-        if (collisionStuck_.get())
-            collisionStuck_.push(false);
-        if (nullColliding_.get())
-            nullColliding_.push(false);
-        if (stickingDirection_.get())
-            stickingDirection_.push({});
-        if (onGround_.get())
-            onGround_.push(false);
+    auto commitFreePosition = [&](Vec2F limited) {
+        publish_position_(limited);
+        colliding_.set(false);
+        collisionStuck_.set(false);
+        nullColliding_.set(false);
+        stickingDirection_.set({});
+        onGround_.set(false);
     };
 
     auto effectiveGravity = [&](float gravity) {
@@ -952,17 +951,17 @@ std::expected<void, StarException> MovementController::tick_master(float dt) {
     // A staged free trajectory already includes all substeps. Only the owner
     // may publish fields and sample the world at the resulting position.
     auto commitFlight = [&](Vec2F target) -> std::expected<void, StarException> {
-        motion_.record_direct_commit_();
+        motion_.record_direct_commit_(initialVelocity != Vec2F{});
         resting_ = false;
         collisionCorrection_ = {};
         surfaceSlope_ = Vec2F(1, 0);
         static thread_local std::uint32_t sequence = 0;
-        bool trace = Performance::enabled && sequence++ % 2053 == 0;
-        using Performance::Clock;
-        auto start = trace ? Clock::now() : Clock::time_point{};
-        commitFreePosition(target);
-        if (trace)
-            Performance::duration(Performance::Metric::FlightPublish, start, Clock::now());
+        if (Performance::enabled && sequence++ % 2053 == 0) [[unlikely]] {
+            Performance::Span timing(Performance::Metric::FlightPublish);
+            commitFreePosition(target);
+        } else {
+            commitFreePosition(target);
+        }
         auto pos = position();
         auto bounds = collision_poly().empty() ? RectF(pos, pos) : collision_bound_box();
         if (auto result = sample_liquid_(worldRef, pos, bounds); !result)
@@ -1042,7 +1041,7 @@ std::expected<void, StarException> MovementController::tick_master(float dt) {
         if (!checkCollision) {
             bool integrated = predicted && std::holds_alternative<Vec2F>(predicted->path);
             commitFreePosition(integrated ? std::get<Vec2F>(predicted->path)
-                                          : position() + movement);
+                                          : geometry.limit(position() + movement));
             if (integrated)
                 break;
         } else {

@@ -163,7 +163,7 @@ private:
     struct Integration {
         unsigned steps;
         Vec2F movement;
-        // A free path stores the last unwrapped target; collision paths
+        // A free path stores the final world-limited target; collision paths
         // store the first swept broad-phase region. Never cache world hits.
         std::variant<std::monostate, Vec2F, RectF> path;
     };
@@ -186,6 +186,7 @@ private:
     std::size_t reusedPredictions_ = 0;
     std::size_t acceptedPredictions_ = 0;
     std::size_t directCommits_ = 0;
+    std::size_t movingCommits_ = 0;
     bool worth_staging_() const {
         // Each plan touches a whole motion row, even if it has no flight.
         return flights_.size() >= 1024 && flights_.size() * 2 >= rows_.size();
@@ -312,8 +313,10 @@ class MotionRow {
     }
 
     RectF local_bounds_(float angle);
-    void record_direct_commit_() {
-        ++std::get<Bound>(location_).storage.directCommits_;
+    void record_direct_commit_(bool moving) {
+        auto& storage = std::get<Bound>(location_).storage;
+        ++storage.directCommits_;
+        storage.movingCommits_ += moving;
     }
     std::optional<std::reference_wrapper<MotionStorage::Prediction>> staged_(float dt) {
         if (!bound())

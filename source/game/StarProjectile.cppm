@@ -189,7 +189,8 @@ private:
     int frame_at_(float animationTime, float timeToLive) const;
     AssetPath const& drawable_frame_path_(int frame);
 
-    [[nodiscard]] std::expected<void, StarException> tick_shared_(float dt, bool trace = false);
+    template <bool Trace = false>
+    [[nodiscard]] std::expected<void, StarException> tick_shared_(float dt);
 
     [[nodiscard]] std::expected<void, StarException> setup_();
 

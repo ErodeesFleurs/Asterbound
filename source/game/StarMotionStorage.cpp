@@ -28,7 +28,8 @@ std::expected<void, StarException> MotionStorage::prepare(float dt, SimulationBa
     ++planEpoch_;
     reusedPredictions_ = 0;
     acceptedPredictions_ = 0;
-    auto const moving = std::exchange(directCommits_, 0);
+    directCommits_ = 0;
+    auto const moving = std::exchange(movingCommits_, 0);
     // Avoid staging a world of non-projectile controllers just to compute
     // their step counts. An empty executor explicitly selects scalar motion.
     if (!worth_staging_() || !batches.parallel(flights_.size(), 512)) {
@@ -178,9 +179,9 @@ std::size_t MotionStorage::prepare_range_(std::size_t first, std::size_t end, bo
         Float4 px = load4(x, i), py = load4(y, i);
         auto width = static_cast<float>(geometry.width());
         auto height = static_cast<float>(geometry.height());
-        // Preserve every intermediate world limit and leave the final limit
-        // to the position setter, just as for the scalar integration.
-        for (unsigned step = 1; step < steps; ++step) {
+        // Limit the final four positions here too. Both sampling and owner
+        // publication consume the same result after geometry validation.
+        for (unsigned step = 0; step < steps; ++step) {
             px += dx;
             py += dy;
             // Near the seam use the original floor-based modulus, including
@@ -198,8 +199,6 @@ std::size_t MotionStorage::prepare_range_(std::size_t first, std::size_t end, bo
                 }
             }
         }
-        px += dx;
-        py += dy;
         for (unsigned j = 0; j < 4; ++j) {
             auto k = i + j;
             predictions_[k] = {handles_[k],
@@ -260,9 +259,9 @@ std::size_t MotionStorage::prepare_range_(std::size_t first, std::size_t end, bo
             region.combine(region.translated(plan.movement));
             plan.path = region;
         } else if (steps <= 64) {
-            for (unsigned j = 1; j < steps; ++j)
+            for (unsigned j = 0; j < steps; ++j)
                 position = geometry.limit(position + plan.movement);
-            plan.path = position + plan.movement;
+            plan.path = position;
         }
         ++i;
     }
@@ -285,7 +284,7 @@ void MotionStorage::sample_(Sampler const& sample) {
             auto target = std::get_if<Vec2F>(&plan.path);
             if (!plan.steps || !target || !is_finite((*target)[0]) || !is_finite((*target)[1]))
                 continue;
-            auto pos = predictionGeometry_.limit(*target);
+            auto pos = *target;
             auto& row = rows_[i].owner.get();
             auto bounds = row.shape_.empty()
                               ? RectF(pos, pos)
