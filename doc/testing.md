@@ -65,6 +65,12 @@ process exit without the fixture's completion marker does not count as a pass.
 
 ### Entity snapshot export
 
+`Game/Lua/ScalarPositions` and `Game/Lua/BatchPositions` compare the same
+ordered position checksum from Lua over 8 or 128 live projectiles. World
+setup and script compilation are outside the timer. Use `ASTERBOUND_TRACE`
+in a separate run for `lua.call`, `lua.callback`, `lua.gc_step`, `lua.gc_full`,
+`lua.allocations` and `lua.growth_bytes`. Growth is not live heap size.
+
 `EntitySnapshot.*` exercises the production `world.entitySnapshot` binding:
 missing entities, versioned persistent-entity round trips, a player replica
 received through the real entity-create packet path, and projectile/plant-drop

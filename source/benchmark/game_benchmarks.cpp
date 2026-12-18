@@ -74,6 +74,7 @@ import star.rect;
 import star.tile_modification;
 import star.vector;
 import star.world_server;
+import star.world_lua_bindings;
 import star.world_tiles;
 import star.collection_database;
 import star.codex;
@@ -300,6 +301,60 @@ struct MotionFixture {
         return WorldServerTestAccess::world_storage(*world).entity_map()->registry().motion();
     }
 };
+
+void benchmark_lua_positions(benchmark::State& state, BenchmarkSession& session,
+                             MotionFixture& fixture, bool batch) {
+    auto count = static_cast<std::size_t>(state.range(0));
+    if (auto ready = fixture.prepare(session.root, count); !ready)
+        return session.fail(state, ready.error());
+    auto lua = LuaRoot::create(session.root);
+    if (!lua)
+        return session.fail(state, lua.error());
+    auto context = (*lua)->create_context(StringList{});
+    if (!context)
+        return session.fail(state, context.error());
+    auto callbacks = lua_bindings::make_world_callbacks(session.root.spatial_logger(), *fixture.world);
+    if (!callbacks)
+        return session.fail(state, callbacks.error());
+    if (auto installed = context->set_callbacks("world", *callbacks); !installed)
+        return session.fail(state, installed.error());
+    List<EntityId> ids;
+    ids.reserve(count);
+    auto handles = fixture.storage().handles();
+    int expected = 0;
+    for (std::size_t i = 0; i < count; ++i) {
+        ids.push_back(handles[i].id);
+        expected += static_cast<int>((i + 1) * (500 + i % 128) + 500 + i / 128);
+    }
+    if (auto set = context->set_path("ids", ids); !set)
+        return session.fail(state, set.error());
+    if (auto set = context->set_path("batch", batch); !set)
+        return session.fail(state, set.error());
+    auto run = context->eval<LuaFunction>(R"LUA(
+        local position, positions = world.entityPosition, world.entityPositions
+        local ids, batch = ids, batch
+        return function()
+          local total = 0
+          local points = batch and positions(ids)
+          for i = 1, #ids do
+            local p
+            if batch then p = points[i] else p = position(ids[i]) end
+            total = total + i * p[1] + p[2]
+          end
+          return total
+        end
+    )LUA");
+    if (!run)
+        return session.fail(state, run.error());
+    for (auto _ : state) {
+        auto sum = run->invoke<int>();
+        if (!sum)
+            return session.fail(state, sum.error());
+        if (*sum != expected)
+            return session.fail(state, "Lua position checksum mismatch");
+    }
+    state.SetItemsProcessed(state.iterations() * count);
+}
 
 // Time the client speed join without including simulation or rendering.
 void benchmark_speeds(benchmark::State& state, BenchmarkSession& session, MotionFixture& fixture,
@@ -1934,6 +1989,16 @@ int main(int argc, char** argv) {
     MotionFixture motionFixture;
     MotionFixture presentationFixture;
     MotionFixture largePresentationFixture;
+    MotionFixture luaFixture;
+    for (bool batch : {false, true})
+        benchmark::RegisterBenchmark(batch ? "Game/Lua/BatchPositions" : "Game/Lua/ScalarPositions",
+                                     [&, batch](benchmark::State& state) {
+                                         benchmark_lua_positions(state, session, luaFixture, batch);
+                                     })
+            ->Arg(8)
+            ->Arg(128)
+            ->MinTime(0.05)
+            ->UseRealTime();
     for (bool parallel : {false, true})
         benchmark::RegisterBenchmark(parallel ? "Game/Presentation/ChangedSpeed"
                                               : "Game/Presentation/SerialSpeed",
@@ -2696,7 +2761,7 @@ int main(int argc, char** argv) {
     // Remove callbacks borrowing session/Root before those owners leave scope.
     benchmark::ClearRegisteredBenchmarks();
     for (auto& fixture : {std::ref(motionFixture), std::ref(presentationFixture),
-                          std::ref(largePresentationFixture)}) {
+                          std::ref(largePresentationFixture), std::ref(luaFixture)}) {
         if (!fixture.get().world)
             continue;
         if (auto closed = fixture.get().world->close(); !closed) {

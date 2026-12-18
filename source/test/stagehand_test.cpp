@@ -518,6 +518,25 @@ const GameTestRegistration WORLD_QUERY_CALL_SCRIPT(
     local types = {"stagehand"}
     local allIds = world.entities({includedTypes = types})
     assert(#allIds == 3)
+    local samples = world.entityPositions({12, 2147483647, 11, 12})
+    assert(#samples == 4 and samples[2] == false)
+    for i, id in pairs({[1]=12, [3]=11, [4]=12}) do
+      local p = world.entityPosition(id)
+      assert(samples[i][1] == p[1] and samples[i][2] == p[2])
+    end
+    samples[1][1] = -999
+    assert(samples[4][1] == world.entityPosition(12)[1])
+    local points = {samples[3], samples[4]}
+    local gravity = world.gravitySamples(points)
+    assert(#gravity == 2 and gravity[1] == world.gravity(points[1])
+      and gravity[2] == world.gravity(points[2]))
+    assert(#world.entityPositions({}) == 0 and #world.gravitySamples({}) == 0)
+    assert(not pcall(world.gravitySamples, {points[1], false}))
+    local ids = {}
+    for i = 1, 4096 do ids[i] = 2147483647 end
+    assert(#world.entityPositions(ids) == 4096)
+    ids[4097] = 12
+    assert(not pcall(world.entityPositions, ids))
     checkIds(world.entities({includedTypes = types, callScript = "queryProbe"}), allIds)
     checkTrace(allIds, 0)
     local filtered = {}

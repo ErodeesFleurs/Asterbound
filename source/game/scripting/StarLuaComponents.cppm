@@ -236,6 +236,12 @@ private:
         LuaVariadic<Json> args;
         RpcPromiseKeeper<Json> promise;
     };
+    struct Completion {
+        RpcPromise<Json> promise;
+        LuaFunction callback;
+    };
+    std::list<Completion> completions_;
+    [[nodiscard]] std::expected<void, StarException> drain_completions_();
     [[nodiscard]] std::expected<void, StarException> drain_thread_messages_();
     [[nodiscard]] MessageResponseResult handle_thread_message_(ThreadMessage const& message);
     LuaBaseComponent& host_;
@@ -409,6 +415,12 @@ LuaScriptUpdate::update_(V&&... args) {
         [&]() -> std::expected<std::optional<Ret>, StarException> {
             if (auto drained = drain_thread_messages_(); !drained)
                 return std::unexpected(std::move(drained.error()));
+            if (!completions_.empty() && host_.activeCalls_ == 1) {
+                if (auto drained = drain_completions_(); !drained)
+                    return std::unexpected(std::move(drained.error()));
+                if (host_.pendingUninit_ || host_.initPending_ || host_.shutdownPending_)
+                    return std::optional<Ret>{};
+            }
             if (!updatePeriodic_.tick())
                 return std::optional<Ret>{};
             if (auto cleaned = host_.clean_threads(); !cleaned)

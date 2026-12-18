@@ -55,6 +55,22 @@ geometry does not cross Lua or recompute cropped bounds. Tokens belong to this
 world callback group: reset a cached known token on script init/service rebind.
 The service does not choose fitting, translation, clipping or health-bar state.
 
+#### `List<Vec2F | false>` world.entityPositions(`List<EntityId>` ids)
+
+Samples local positions in input order. Missing entities yield `false` rather
+than holes. Repeated IDs get independent position copies. For example, pass
+the result of `world.entityQuery` to avoid a Lua call per entity.
+
+#### `List<float>` world.gravitySamples(`List<Vec2F>` positions)
+
+Returns `world.gravity` for each position, in order. Both batch APIs accept
+a dense array of up to 4096 inputs (raw array length and indexing). They
+return detached values, not live views: editing the array cannot change the
+world, and later updates do not refresh it. A conversion or world error
+fails the call without returning a partial array.
+
+---
+
 #### `Maybe<Json>` world.entitySnapshot(`EntityId` id)
 
 Synchronously serializes an entity currently present in this world. Returns

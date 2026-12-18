@@ -2397,6 +2397,17 @@ std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& call
                            });
         !result)
         return std::unexpected(std::move(result.error()));
+    if (auto result = callbacks.register_callback(
+            "entityPositions", [&world](LuaTable const& ids) {
+                return ids.map_array<EntityId>(4096, [&world](EntityId id)
+                    -> std::expected<std::variant<Vec2F, bool>, StarException> {
+                    if (auto entity = world.entity(id))
+                        return entity->position();
+                    return false;
+                });
+            });
+        !result)
+        return std::unexpected(std::move(result.error()));
     if (auto result = callbacks.register_callback_with_signature<
                       std::optional<Vec2F>,
                       int>("entityPosition",
@@ -3236,6 +3247,13 @@ std::expected<void, StarException> add_world_environment_callbacks(LuaCallbacks&
                                                       return world_environment_callbacks::
                                                           liquid_at(world, std::move(bound));
                                                   });
+        !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = callbacks.register_callback(
+            "gravitySamples", [&world](LuaTable const& positions) {
+                return positions.map_array<Vec2F>(
+                    4096, [&world](Vec2F position) { return world.gravity(position); });
+            });
         !result)
         return std::unexpected(std::move(result.error()));
     if (auto result = callbacks.register_callback_with_signature<

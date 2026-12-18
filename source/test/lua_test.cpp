@@ -1496,6 +1496,35 @@ TEST(LuaTest, MetaTable) {
     EXPECT_EQ((*metatable2)->get<String>("test"), "hello");
 }
 
+TEST(LuaTest, NumericCallbackPreservesIntegerPrecisionAndCheckedCoercion) {
+    auto engine = LuaEngine::create();
+    ASSERT_TRUE(engine);
+    auto context = (*engine)->create_context();
+    ASSERT_TRUE(context);
+    LuaCallbacks callbacks;
+    int calls = 0;
+    ASSERT_TRUE(callbacks.register_callback("convert", [&](int n, float value) {
+        ++calls;
+        return n == 7 ? value : -1.0f;
+    }));
+    ASSERT_TRUE(context->set_callbacks("native", callbacks));
+
+    // Just above the midpoint between adjacent floats, but below a double ULP.
+    constexpr LuaInt large = (LuaInt{1} << 54) + (LuaInt{1} << 30) + 1;
+    auto rounded = context->eval<float>("native.convert(7, 0x40000040000001)");
+    ASSERT_TRUE(rounded);
+    EXPECT_EQ(*rounded, static_cast<float>(large));
+    auto coerced = context->eval<float>("native.convert(7.9, '2.5')");
+    ASSERT_TRUE(coerced);
+    EXPECT_EQ(*coerced, 2.5f);
+    EXPECT_FALSE(context->eval<float>("native.convert(1e99, 3)"));
+    EXPECT_FALSE(context->eval<float>("native.convert(7)"));
+    EXPECT_EQ(calls, 2);
+    auto recovered = context->eval<float>("native.convert('7', 1.25)");
+    ASSERT_TRUE(recovered);
+    EXPECT_EQ(*recovered, 1.25f);
+}
+
 TEST(LuaTest, Integers) {
     auto luaEngineResult = LuaEngine::create();
     ASSERT_TRUE(luaEngineResult);

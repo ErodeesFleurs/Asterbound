@@ -55,6 +55,10 @@ enum class Metric : std::uint8_t {
     NavigationSearch,
     MonsterAI,
     NpcAI,
+    LuaCall,
+    LuaCallback,
+    LuaGCStep,
+    LuaGCFull,
     PendingBytes,
     Allocations,
     ScratchBytes,
@@ -73,6 +77,8 @@ enum class Metric : std::uint8_t {
     NavigationNodes,
     NavigationCacheHit,
     NavigationDeferred,
+    LuaAllocations,
+    LuaGrowthBytes,
     Count
 };
 

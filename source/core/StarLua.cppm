@@ -8,6 +8,7 @@ import star.json;
 
 import std;
 import star.type_identity;
+import star.performance;
 
 import star.lexical_cast;
 import star.string;
@@ -411,6 +412,9 @@ public:
     [[nodiscard]] std::expected<void, StarException> raw_set(std::string_view key, T&& t) const;
 
     [[nodiscard]] std::expected<LuaInt, StarException> raw_length() const;
+
+    template <typename Input, typename Sample>
+    [[nodiscard]] std::expected<LuaTable, StarException> map_array(int limit, Sample sample) const;
 };
 
 class LuaFunction : public LuaReference {
@@ -888,10 +892,18 @@ private:
         if (invocationDepth_++ == 0 && executionHost_)
             executionHost_->begin_invocation_();
         return make_scope_exit([this] {
-            if (--invocationDepth_ == 0 && executionHost_)
-                executionHost_->end_invocation_();
+            if (--invocationDepth_ == 0) {
+                if (Performance::enabled)
+                    flush_allocations_();
+                if (executionHost_)
+                    executionHost_->end_invocation_();
+            }
         });
     }
+
+    void flush_allocations_();
+    std::int64_t allocationCount_ = 0;
+    std::int64_t growthBytes_ = 0;
 
     // Recover the required engine capability from Lua's native extraspace.
     static LuaEngine& lua_engine_(lua_State& state);
@@ -1649,7 +1661,20 @@ requires std::invocable<Function, Args...>
 template <typename T>
 struct ArgGet {
     [[nodiscard]] static std::expected<T, StarException> get(LuaStack stack, std::size_t index) {
-        return stack.read<T>(static_cast<int>(index) + 1);
+        int slot = static_cast<int>(index) + 1;
+        // Exact scalar matches need neither a userdata probe nor the optional
+        // conversion pipeline. Keep coercion and mismatches on the checked path.
+        if constexpr (std::derived_from<LuaConverter<T>, LuaIntConverter<T>>) {
+            if (lua_isinteger(&stack.state(), slot))
+                return static_cast<T>(lua_tointeger(&stack.state(), slot));
+        } else if constexpr (std::derived_from<LuaConverter<T>, LuaFloatConverter<T>>) {
+            // An intermediate double can round a large integer twice for float.
+            if (lua_isinteger(&stack.state(), slot))
+                return static_cast<T>(lua_tointeger(&stack.state(), slot));
+            if (lua_type(&stack.state(), slot) == LUA_TNUMBER)
+                return static_cast<T>(lua_tonumber(&stack.state(), slot));
+        }
+        return stack.read<T>(slot);
     }
 };
 template <typename T>
@@ -2383,6 +2408,40 @@ LuaTable::iterate_with_signature(Function&& function) const {
                                                                             std::forward<Function>(
                                                                                 function)));
 }
+template <typename Input, typename Sample>
+std::expected<LuaTable, StarException> LuaTable::map_array(int limit, Sample sample) const {
+    auto& eng = engine();
+    auto& state = *eng.state_;
+    lua_detail::LuaStackRestore restore(state);
+    if (!lua_checkstack(&state, 4))
+        return std::unexpected(LuaException("Exhausted the Lua stack while mapping an array"));
+    eng.push_handle_(state, handle_index());
+    LuaStack stack(eng, state);
+    int source = stack.top();
+    auto count = lua_rawlen(&state, source);
+    if (std::cmp_greater(count, limit))
+        return std::unexpected(LuaException::format("Lua array exceeds {} entries", limit));
+    auto output = stack.create_table(static_cast<int>(count), 0);
+    if (!output)
+        return std::unexpected(std::move(output.error()));
+    for (LuaInt i = 1; i <= static_cast<LuaInt>(count); ++i) {
+        lua_rawgeti(&state, source, i);
+        auto input = stack.read<Input>(-1);
+        if (!input)
+            return std::unexpected(std::move(input.error()));
+        stack.pop();
+        auto value = sample(*input);
+        if (!value)
+            return std::unexpected(std::move(value.error()));
+        if (auto pushed = stack.push(*value); !pushed)
+            return std::unexpected(std::move(pushed.error()));
+        // The private result has all these array slots preallocated. This
+        // raw write cannot grow it or run a metamethod; pushes stay protected.
+        lua_rawseti(&state, output->index(), i);
+    }
+    return output->to<LuaTable>();
+}
+
 template <typename T, typename K>
 [[nodiscard]] std::expected<T, StarException> LuaTable::raw_get(K const& key) const {
     auto& eng = engine();
@@ -2786,6 +2845,7 @@ template <typename Ret>
             LuaException("Exhausted the Lua stack while reserving return values"));
     if (auto entered = increment_recursion_level_(); !entered)
         return std::unexpected(std::move(entered.error()));
+    Performance::Span call(Performance::Metric::LuaCall);
     int result = pcall_with_traceback_(state, nargs, lua_detail::LuaReturn<Ret>::COUNT);
     decrement_recursion_level_();
     if (auto called = handle_error_(state, result); !called)
@@ -2815,6 +2875,7 @@ LuaEngine::resume_thread_(int handleIndex, Args const&... args) {
     release_handles_(state);
     begin_diagnostic_scope_();
     int results = 0;
+    Performance::Span call(Performance::Metric::LuaCall);
     int result = lua_resume(&state, state_.get(), static_cast<int>(*count), &results);
     release_handles_(state);
     decrement_recursion_level_();

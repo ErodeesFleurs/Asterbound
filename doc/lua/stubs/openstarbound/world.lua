@@ -14,6 +14,16 @@ function world.isClient() end
 ---@return string?
 function world.name() end
 
+--- Local copies in input order; false for missing entities. Maximum 4096 IDs.
+---@param ids EntityId[]
+---@return (Vec2F|false)[]
+function world.entityPositions(ids) end
+
+--- Gravity in input order. Maximum 4096 positions.
+---@param positions Vec2F[]
+---@return number[]
+function world.gravitySamples(positions) end
+
 ---@class DamageBarDiscovery
 ---@field id EntityId
 ---@field type string

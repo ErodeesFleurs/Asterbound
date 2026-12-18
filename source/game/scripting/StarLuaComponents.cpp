@@ -658,6 +658,12 @@ void LuaScriptUpdate::destroy() {
                                                       });
             !result)
             return std::unexpected(std::move(result.error()));
+        if (auto result = callbacks.register_callback(
+                "onCompletion", [&self = *this](RpcPromise<Json> promise, LuaFunction callback) {
+                    self.completions_.push_back({std::move(promise), std::move(callback)});
+                });
+            !result)
+            return std::unexpected(std::move(result.error()));
         return host_.add_callbacks("script", std::move(callbacks));
     }
     return {};
@@ -692,6 +698,29 @@ RpcPromise<Json> LuaScriptUpdate::thread_pass_message(String const& thread, Stri
     threadMessages_.push_back(
         {.originThread = thread, .message = message, .args = args, .promise = pair.second});
     return pair.first;
+}
+
+std::expected<void, StarException> LuaScriptUpdate::drain_completions_() {
+    // Poll only the original registrations. Both lazy RPC evaluation and Lua callbacks
+    // can reenter the owner and append more work or request session retirement.
+    auto retiring = [&] {
+        return host_.pendingUninit_ || host_.initPending_ || host_.shutdownPending_;
+    };
+    auto entry = completions_.begin();
+    for (auto remaining = completions_.size(); remaining && !retiring(); --remaining) {
+        auto finished = entry->promise.finished();
+        if (!finished)
+            return std::unexpected(std::move(finished.error()));
+        if (!*finished || retiring()) {
+            ++entry;
+            continue;
+        }
+        auto ready = std::move(*entry);
+        entry = completions_.erase(entry);
+        if (auto invoked = host_.invoke_callback(ready.callback, ready.promise); !invoked)
+            return std::unexpected(std::move(invoked.error()));
+    }
+    return {};
 }
 
 std::expected<void, StarException> LuaScriptUpdate::drain_thread_messages_() {
@@ -786,6 +815,7 @@ LuaScriptUpdate::add_threads_callbacks(LuaCallbacks& callbacks) {
                                                      "Earlier Lua shutdown failure");
         }
     }
+    completions_.clear();
     threadMessageHandlers_.clear();
     if (error)
         return std::unexpected(std::move(*error));

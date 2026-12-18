@@ -52,6 +52,10 @@ constexpr std::array names{"tick",
                            "navigation.search",
                            "monster.ai",
                            "npc.ai",
+                           "lua.call",
+                           "lua.callback",
+                           "lua.gc_step",
+                           "lua.gc_full",
                            "net.pending_bytes",
                            "tick.allocations",
                            "tick.scratch_peak_bytes",
@@ -69,7 +73,9 @@ constexpr std::array names{"tick",
                            "world.resident_entities",
                            "navigation.nodes",
                            "navigation.cache_hit",
-                           "navigation.deferred"};
+                           "navigation.deferred",
+                           "lua.allocations",
+                           "lua.growth_bytes"};
 static_assert(names.size() == std::size_t(Metric::Count));
 
 constexpr std::string_view unit(Metric metric) {
@@ -79,8 +85,10 @@ constexpr std::string_view unit(Metric metric) {
     case Metric::ResidentTileBytes:
     case Metric::PendingTileSaveBytes:
     case Metric::PrefetchReservedBytes:
+    case Metric::LuaGrowthBytes:
         return "bytes";
     case Metric::Allocations:
+    case Metric::LuaAllocations:
         return "allocations";
     case Metric::BatchUtilization:
         return "permille";
