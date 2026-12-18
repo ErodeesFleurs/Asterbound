@@ -36,7 +36,7 @@ local function held(rule)
 end
 
 local function verified(source, rule)
-  return AsterCompat.verified(source, rule.path, rule.size, rule.hash, rule.binary and "raw" or nil)
+  return AsterCompat.verified(source, rule.path, rule.size, rule.hash, rule.binary and "raw" or nil, rule.variants)
 end
 
 local function matchesGuard(source, rule)
@@ -71,7 +71,7 @@ local function repair(rule, id, source)
     end
     if not matched then return end
   end
-  local normalized, original = verified(source, rule)
+  local normalized, original, variant = verified(source, rule)
   if not normalized then return end
 
   if rule.kind == "orphanPatch" then
@@ -98,7 +98,7 @@ local function repair(rule, id, source)
     -- and binary pins intact. Do not publish a partially matched repair.
     local bytes = original
     local crlf = normalized ~= original
-    for _, edit in ipairs(rule.edits) do
+    for _, edit in ipairs((variant or rule).edits) do
       local before, after = edit.before, edit.after
       if crlf then
         before = before:gsub("\n", "\r\n")

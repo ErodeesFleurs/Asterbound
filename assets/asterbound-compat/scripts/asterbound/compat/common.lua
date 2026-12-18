@@ -43,12 +43,19 @@ local function matches(bytes, size, expected, mode)
   return hash == expected
 end
 
-function AsterCompat.verified(source, path, size, expected, mode)
+function AsterCompat.verified(source, path, size, expected, mode, variants)
   local ok, raw = pcall(assets.sourceBytes, source, path)
   if not ok then return end
   local bytes = raw
   if not mode and raw:find("\r\n", 1, true) then bytes = raw:gsub("\r\n", "\n") end
   if matches(bytes, size, expected, mode) then return bytes, raw end
+  -- Some Workshop and collection builds share a metadata version. Never mix
+  -- one build's replacement counts with another build's fingerprint.
+  if variants then
+    for _, variant in ipairs(variants) do
+      if matches(bytes, variant.size, variant.hash, mode) then return bytes, raw, variant end
+    end
+  end
   sb.logWarn("[Asterbound Compatibility] Source changed; left intact: %s (%s)", path, source)
 end
 

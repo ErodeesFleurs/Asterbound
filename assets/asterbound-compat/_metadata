@@ -53,7 +53,7 @@
     "Tougher Mobs with Better Loot!", "Meteora-Train-System", "rl_belterdungeons",
     "[oSB]StarTechUltimateUpgrade", "StarTech", "antr_armorImplants",
     "Weapon Fusion Station", "DSBots", "SpawnableItemPack", "FrackinInterface",
-    "RUS_FU", "RUS_Starbound_MrHimera", "Traducao_PTBR", "ak_crew",
+    "RUS_FU", "RUS_RPG_Growth", "RUS_Starbound_MrHimera", "Traducao_PTBR", "ak_crew",
     "mechdetailedstats", "open_ui", "pat_throwablenpcs", "Русификатор SBT сообщества",
     "xs_crumex", "Cyberpunk 77 UI and HUD", "Floran's_ArcanaAddon",
     "Futara's Dragon Race", "Gokento's Hedgehog Race Mod", "Inventory Interface Redone", "ArcanaXBk3k",
@@ -73,6 +73,7 @@
     "postLoad" : [
       "/scripts/asterbound/compat/common.lua",
       "/scripts/asterbound/compat/arcana.lua",
+      "/scripts/asterbound/compat/futara.lua",
       "/scripts/asterbound/compat/gic_materials.lua",
       "/scripts/asterbound/compat/inventory_trays.lua",
       "/scripts/asterbound/compat/material_layers.lua",

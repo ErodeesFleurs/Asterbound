@@ -9,7 +9,8 @@ local function repair(name, version, path, length, hash, change)
   if not sources then return end
   for _, source in ipairs(sources) do
     if AsterCompat.metadata[source].version == version then
-      local bytes = AsterCompat.verified(source, path, length, hash, "fnv32")
+      -- Numeric legacy pins cover raw bytes. New hex strings use normalized FNV64.
+      local bytes = AsterCompat.verified(source, path, length, hash, type(hash) == "number" and "fnv32" or nil)
       if bytes and assets.exists(path:sub(1, -7)) then
         local patch = sb.parseJson((bytes:gsub("^\239\187\191", "")))
         local replacement, replacementTarget = change(patch, path:sub(1, -7))
@@ -40,8 +41,7 @@ end)
 -- tooltipFieldsOverride. Translate the latter instead of the discarded old
 -- tooltipFields; all descriptions, names, abilities and other overrides remain.
 -- Workshop 2431875552 + 2957520130, items/buildscripts/starforge-builduniqueweapon.lua:151.
-local function starforgeTooltip(patch, target)
-  if not provider(target, "The Starforge v1.0", "V.1.2") then return end
+local function starforgeTooltip(patch)
   for _, operation in ipairs(patch) do
     if operation.path == "/tooltipFields/subtitle" then
       operation.path = "/tooltipFieldsOverride/subtitle"
@@ -50,44 +50,74 @@ local function starforgeTooltip(patch, target)
   return patch
 end
 
+-- 1.1 reserialized the patches but still targets the old fields. Each row
+-- pins the 1.0 patch, the 1.1 patch and the latter's V.1.2 target, in order.
+local function repairStarforge(entry, change)
+  if not AsterCompat.sources.StarforgeSchinese then return end
+  local path = entry[1]
+  repair("StarforgeSchinese", "1.0", path, entry[2], entry[3], function(patch, target)
+    if provider(target, "The Starforge v1.0", "V.1.2") then return change(patch) end
+  end)
+  repair("StarforgeSchinese", "1.1", path, entry[4], entry[5], function(patch, target)
+    local source = provider(target, "The Starforge v1.0", "V.1.2")
+    if source and AsterCompat.verified(source, target, entry[6], entry[7]) then return change(patch) end
+  end)
+end
+
 for _, entry in ipairs({
-  {"/items/active/weapons/ranged/unique/behemoth/starforge-behemoth.activeitem.patch", 365, 3994709025},
-  {"/items/active/weapons/ranged/legendary/frenzy/starforge-frenzy.activeitem.patch", 319, 2750621681},
-  {"/items/active/weapons/ranged/unique/tidewalker/starforge-tidewalker.activeitem.patch", 289, 3449553169},
-  {"/items/active/weapons/ranged/unique/lightofsorrow/starforge-lightofsorrow.activeitem.patch", 334, 1576409617},
-  {"/items/active/weapons/ranged/unbound/unboundburstshotgun/unboundburstshotgun.activeitem.patch", 422, 419022840},
-  {"/items/active/weapons/ranged/unbound/raventoxin/starforge-raventoxin.activeitem.patch", 352, 3332459597},
-  {"/items/active/weapons/ranged/unique/bloodveil/bloodveil.activeitem.patch", 334, 839366318},
-  {"/items/active/weapons/ranged/legendary/fever/starforge-fever.activeitem.patch", 319, 2496212815},
-  {"/items/active/weapons/melee/broadsword/thalasso/gravediggershovel/gravediggershovel.activeitem.patch", 325, 2566325906},
-  {"/items/active/weapons/ranged/legendary/ferment/starforge-ferment.activeitem.patch", 310, 136676372},
-  {"/items/active/weapons/ranged/unique/tearoftheguidinglight/starforge-tearoftheguidinglight.activeitem.patch", 497, 1722336138}
+  {"/items/active/weapons/ranged/unique/behemoth/starforge-behemoth.activeitem.patch", 365, 3994709025, 352, "59b33b026b02bab8", 2682, "8ec0ac2674ec07ae"},
+  {"/items/active/weapons/ranged/legendary/frenzy/starforge-frenzy.activeitem.patch", 319, 2750621681, 306, "f77116860ed28dac", 3113, "f2b8f4a104c6d777"},
+  {"/items/active/weapons/ranged/unique/tidewalker/starforge-tidewalker.activeitem.patch", 289, 3449553169, 276, "3428e3694de6a728", 3363, "001923bb430d8f13"},
+  {"/items/active/weapons/ranged/unique/lightofsorrow/starforge-lightofsorrow.activeitem.patch", 334, 1576409617, 321, "79c7f7b139375ee0", 3281, "0c8535517eea6d6d"},
+  {"/items/active/weapons/ranged/unbound/unboundburstshotgun/unboundburstshotgun.activeitem.patch", 422, 419022840, 409, "f8893ddefc904b53", 4290, "8d5090ea448a2cab"},
+  {"/items/active/weapons/ranged/unbound/raventoxin/starforge-raventoxin.activeitem.patch", 352, 3332459597, 339, "797ba25d24f12d42", 4677, "fceda994a8e55d1e"},
+  {"/items/active/weapons/ranged/unique/bloodveil/bloodveil.activeitem.patch", 334, 839366318, 321, "c8148233f5fa13c5", 5470, "dcbd77a4fcd50326"},
+  {"/items/active/weapons/ranged/legendary/fever/starforge-fever.activeitem.patch", 319, 2496212815, 306, "6ec8ebafd5862a60", 3078, "382584d30166c1b3"},
+  {"/items/active/weapons/melee/broadsword/thalasso/gravediggershovel/gravediggershovel.activeitem.patch", 325, 2566325906, 312, "74af561367cf23a5", 1033, "207268d28e6aa2c8"},
+  {"/items/active/weapons/ranged/legendary/ferment/starforge-ferment.activeitem.patch", 310, 136676372, 297, "f7605ceff6c2995f", 3905, "37ab2cb438953ce2"},
+  {"/items/active/weapons/ranged/unique/tearoftheguidinglight/starforge-tearoftheguidinglight.activeitem.patch", 497, 1722336138, 479, "175283707247cfb0", 5497, "86c3ad4b7be91e41"}
 }) do
-  repair("StarforgeSchinese", "1.0", entry[1], entry[2], entry[3], starforgeTooltip)
+  repairStarforge(entry, starforgeTooltip)
 end
 
 -- These object descriptions are optional inspection overrides. Add the actual
 -- published translations even when the English object relies on /description.
-repair("StarforgeSchinese", "1.0", "/objects/dungeons/katahelruins/katahelthrone/katahelthrone.object.patch", 406, 1274783404, function(patch, target)
-  if not provider(target, "The Starforge v1.0", "V.1.2") then return end
+repairStarforge({"/objects/dungeons/katahelruins/katahelthrone/katahelthrone.object.patch",
+  406, 1274783404, 393, "55357d81427989a9", 568, "b3bd3f9cc6809225"}, function(patch)
   patch[3].op = "add"
   return patch
 end)
 
-repair("StarforgeSchinese", "1.0", "/objects/yukai/other/yukaitidetuner/effigies/cephaloworm/cephalowormeffigy.object.patch", 1310, 3530218408, function(patch, target)
-  if not provider(target, "The Starforge v1.0", "V.1.2") then return end
+repairStarforge({"/objects/yukai/other/yukaitidetuner/effigies/cephaloworm/cephalowormeffigy.object.patch",
+  1310, 3530218408, 1267, "3c093f0c52fe7f83", 1749, "88ceb7a0bc4f548d"}, function(patch)
   for i = 3, 9 do patch[i].op = "add" end
   return patch
 end)
 
 -- The forgemaster hut is no longer advertised by Starforge's cockpit patch.
 -- Guard only that obsolete entry, retaining the two translations after it.
-repair("StarforgeSchinese", "1.0", "/interface/cockpit/cockpit.config.patch", 1154, 2043294281, function(patch)
+local cockpitPatch = "/interface/cockpit/cockpit.config.patch"
+local function starforgeCockpit(patch)
   patch[4] = {
     {op = "test", path = "/displayDungeons/starforge-yukaiforgemasterhut"},
     patch[4]
   }
   return patch
+end
+repair("StarforgeSchinese", "1.0", cockpitPatch, 1154, 2043294281, starforgeCockpit)
+repair("StarforgeSchinese", "1.1", cockpitPatch, 1126, "5a635fb54d1d84d8", function(patch)
+  -- Starforge itself adds the dungeon records only with More Planet Info.
+  -- Check its own patch slot, not the globally visible Chinese patch.
+  local sources = AsterCompat.sources["The Starforge v1.0"]
+  if not sources then return end
+  for _, source in ipairs(sources) do
+    if AsterCompat.metadata[source].version == "V.1.2"
+        and AsterCompat.verified(source, cockpitPatch, 6237, "f47672af4e85fac2") then
+      starforgeCockpit(patch)
+      table.insert(patch, 1, {op = "test", path = "/displayDungeons"})
+      return {patch}
+    end
+  end
 end)
 
 -- Spardan 1.2.4a supplies the ability definition through altAbilityType; the
@@ -315,6 +345,16 @@ repair("IWUniWardrobe", "0.2.1.4", "/npcs/marine.npctype.patch", 8759, 225982165
   return patch
 end)
 
+-- Wardrobe 0.2.2 fixed the marine but the rebel chest group starts with
+-- a valueless add. Test the existing choices like the head and legs groups
+-- before appending the published ambusher chest, rather than replacing them.
+repair("IWUniWardrobe", "0.2.2", "/npcs/threats/r-outlawrebel.npctype.patch", 2324, "afe11e344b1fc01d", function(patch, target)
+  local source = provider(target, "Project Redemption", "12.5")
+  if not source or not AsterCompat.verified(source, target, 2521, "f08982e7fa137ed9") then return end
+  patch[3][1].op = "test"
+  return patch
+end)
+
 -- Halloween swaps vanilla's part names: lights -> chassis (fullbright), and
 -- chassis -> chassislit (ordinary body). Put Project45's existing images on
 -- their corresponding real parts, preserving both mods' complete animation.
@@ -349,7 +389,7 @@ end)
 -- The outing now refers to a base/FOB, and the Felin employer line now says
 -- "like me": translate those revised source lines faithfully. The removed
 -- generic pay/AI/ultraviolet chatter is not restored as a fabricated fallback.
-repair("The_Black_Armory_SChinese", "1.4。1", "/npcs/tenants/black_lightinfantry.npctype.patch", 1411, 2911619682, function(patch, target)
+local function blackArmoryDialog(patch, target)
   if not knownJson(target, "The Black Armory", "4.2.5", 5606, 2839322470) then return end
   local human = {
     patch[1].value,
@@ -376,7 +416,11 @@ repair("The_Black_Armory_SChinese", "1.4。1", "/npcs/tenants/black_lightinfantr
     end
   end
   return result
-end)
+end
+
+local infantryPatch = "/npcs/tenants/black_lightinfantry.npctype.patch"
+repair("The_Black_Armory_SChinese", "1.4。1", infantryPatch, 1411, 2911619682, blackArmoryDialog)
+repair("The_Black_Armory_SChinese", "1.4", infantryPatch, 1411, "2d61df54731c4e42", blackArmoryDialog)
 
 if installed > 0 then
   sb.logInfo("[Asterbound Compatibility] Repaired %s source-owned translation/UI patches", installed)

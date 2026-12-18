@@ -1,11 +1,14 @@
--- OpenUI 1.1.2 predates the owned-path migration and the unified control editor.
--- Its old patches have no registered slots on these panes. Attach to the actual
+-- OpenUI 1.1.2 and 1.1.3 predate the owned-path migration and the unified control editor.
+-- Their old patches have no registered slots on these panes. Attach to the actual
 -- controls, using the installed mod's art; never publish an old engine namespace.
 local old, live = "/interface/opensb/", "/interface/asterbound/"
 local private = "/scripts/asterbound/compat/openui/"
 local options = "/interface/optionsmenu/"
-local source = AsterCompat.provider(old .. "bindings/bindings.config.patch", "open_ui", "1.1.2")
-if not source then return end
+local source = assets.origin(old .. "bindings/bindings.config.patch")
+local meta = AsterCompat.metadata[source]
+if not meta or meta.name ~= "open_ui" then return end
+local v113 = meta.version == "1.1.3"
+if not v113 and meta.version ~= "1.1.2" then return end
 local base = assets.origin(live .. "bindings/bindings.config")
 local baseMeta = AsterCompat.metadata[base]
 if not baseMeta or baseMeta.name ~= "asterbound_base" then return end
@@ -15,9 +18,15 @@ local function bytes(owner, path, size, expected, held)
   return AsterCompat.verified(owner, path, size, expected, path:sub(-4) == ".png" and "raw" or nil)
 end
 
+-- A second fingerprint is exclusive to 1.1.3, never a fallback on mismatch.
+local function themeBytes(path, size, hash, size113, hash113, held)
+  if v113 and size113 then size, hash = size113, hash113 end
+  return bytes(source, path, size, hash, held)
+end
+
 local function images(dir, manifest)
   for _, entry in ipairs(manifest) do
-    if not bytes(source, dir .. entry[1] .. ".png", entry[2], entry[3]) then return false end
+    if not themeBytes(dir .. entry[1] .. ".png", entry[2], entry[3], entry[4], entry[5]) then return false end
   end
   return true
 end
@@ -67,15 +76,26 @@ local function categoryList(ops, name, image)
   add(ops, schema .. "listTemplate/label/position", {65,8})
 end
 
+local resetIcon = old .. "bindings/reset.png"
+local hasResetIcon = themeBytes(resetIcon, 157, "f8942e192b8bb2c4", 144, "6a1c287be2564219") ~= nil
+
+local function iconButton(ops, path, image)
+  add(ops, path .. "base", image)
+  add(ops, path .. "hover", image .. "?multiply=faa")
+  add(ops, path .. "pressed", image .. "?multiply=f00")
+end
+
 local function bindings()
   local dir, target = old .. "bindings/", live .. "bindings/bindings.config"
   local layout = bytes(base, target, 8773, "6cd62f728b78566d")
   local original = bytes(source, dir .. "bindings.config.patch", 1941, "09cafc31ae86ef51")
-  if not layout or not original or not bytes(source, dir .. "bindings.lua", 10281, "5b0a8704b5a8af5d")
+  if not layout or not original or not hasResetIcon
+      or not themeBytes(dir .. "bindings.lua", 10281, "5b0a8704b5a8af5d", 10400, "3d228bb6e917c6b9")
+      or (v113 and not bytes(source, dir .. "bind.png", 140, "09d532f6817a6028"))
       or not bytes(base, live .. "bindings/bindings.lua", 11627, "10bb49dbe6baa438")
       or not images(dir, {{"header",475,"d05973f856d6e33e"},{"body",2861,"12f3c942479d0adb"},{"footer",525,"b612e8c398263d0f"},
-          {"bindname",201,"d973dab9eca4a030"},{"categoryback",201,"6f64a5872c0b9a40"},{"groupname",209,"60b40a1c0988f23e"},
-          {"reset",157,"f8942e192b8bb2c4"}}) then return end
+          {"bindname",201,"d973dab9eca4a030"},{"categoryback",201,"6f64a5872c0b9a40",155,"3e8bec1af3bd34d1"},
+          {"groupname",209,"60b40a1c0988f23e",138,"c2f69a5fcadb110a"}}) then return end
   local ops = jarray()
   local parsed = sb.parseJson(original)
   ---@cast parsed any[]
@@ -102,13 +122,16 @@ local function bindings()
   add(ops, "/gui/savePolicy/position", {217,17})
   categoryList(ops, "categories", dir .. "categoryback.png")
   add(ops, "/groupRow/file", dir .. "groupname.png")
+  if v113 then add(ops, "/groupRow/children/label/color", "gray") end
   add(ops, "/actionRow/children/background/file", dir .. "bindname.png")
-  for _, state in ipairs({"base","hover","pressed"}) do
-    local shade = state == "base" and "" or (state == "hover" and "?multiply=faa" or "?multiply=f00")
-    add(ops, "/actionRow/children/reset/" .. state, dir .. "reset.png" .. shade)
-    add(ops, "/actionRow/children/erase/" .. state, live .. "bindings/garbage.png" .. shade)
-    add(ops, "/actionRow/children/apply/" .. state, live .. "bindings/bind.png" .. (state == "base" and "" or "?brightness=35"))
-  end
+  local bind = v113 and dir .. "bind.png" or live .. "bindings/bind.png"
+  local hover = v113 and "?fade=fff;0.025" or "?brightness=35"
+  local pressed = v113 and "?fade=fff;0.05?multiply=0f0" or "?brightness=35"
+  add(ops, "/actionRow/children/apply/base", bind)
+  add(ops, "/actionRow/children/apply/hover", bind .. hover)
+  add(ops, "/actionRow/children/apply/pressed", bind .. pressed)
+  iconButton(ops, "/actionRow/children/reset/", resetIcon)
+  iconButton(ops, "/actionRow/children/erase/", live .. "bindings/garbage.png")
   for name, x in pairs({apply=109,erase=210,reset=226}) do add(ops, "/actionRow/children/" .. name .. "/position", {x,3}) end
   attach("bindings", target, sb.parseJson(layout), ops)
 end
@@ -117,11 +140,12 @@ local function shaders()
   local dir, target = old .. "shaders/", live .. "shaders/shaders.config"
   local layout = bytes(base, target, 5905, "d5f6a084d328dc94")
   local script = live .. "shaders/shaders.lua"
-  local original = bytes(source, dir .. "shaders.config.patch", 1915, "1e139e999fb1bc6c")
-  if not layout or not original or not bytes(source, dir .. "shaders.lua", 10389, "7f63d39437ba6328")
+  local original = themeBytes(dir .. "shaders.config.patch", 1915, "1e139e999fb1bc6c", 2233, "fdc35eefc14a70da")
+  if not layout or not original or not themeBytes(dir .. "shaders.lua", 10389, "7f63d39437ba6328", 10966, "10b43dc8e12588f8")
       or not bytes(base, script, 10132, "1c280bb9d49bc153")
       or not images(dir, {{"header",475,"d05973f856d6e33e"},{"body",2861,"12f3c942479d0adb"},{"footer",525,"b612e8c398263d0f"},
-        {"groupback",201,"6f64a5872c0b9a40"},{"optionname",201,"d973dab9eca4a030"},{"select",156,"0a584134133ea219"}}) then return end
+        {"groupback",201,"6f64a5872c0b9a40"},{"optionname",201,"d973dab9eca4a030"},
+        {"select",156,"0a584134133ea219",135,"cbbcdaf39af08054"}}) then return end
   local ops = jarray()
   local title = {type="label", hAnchor="mid", fontSize=16}
   local parsed = sb.parseJson(original)
@@ -147,8 +171,8 @@ local function voice()
   local locale = bytes(base, dest .. "locale.json", 341, "ed47bbbd5ecf94f1")
   local original = bytes(source, dir .. "voicechat.config.patch", 5411, "e59ba790f3c974ee")
   local words = bytes(source, dir .. "locale.json.patch", 790, "f5675bb5dfa7015b")
-  local script = bytes(source, dir .. "voicechat.lua", 8175, "1983e0c2c05fdce7")
-  if not layout or not current or not locale or not original or not words or not script
+  local script = themeBytes(dir .. "voicechat.lua", 8175, "1983e0c2c05fdce7", 8175, "2e56c1ffa800a049")
+  if not layout or not current or not locale or not original or not words or not script or (v113 and not hasResetIcon)
       or not images(dir, {{"header",366,"4b63adb4676dde85"},{"body",886,"947ef2197ac086d4"},{"footer",333,"92abb2e48d029919"},
         {"device",153,"6b4ebeb373f8c8f7"},{"deviceback",160,"1c79ec33ba7b71f1"}}) then return end
   -- Keep the theme's 125px meters and the live editor's reset controls.
@@ -183,8 +207,21 @@ local function voice()
   end
   chrome(ops, dir)
   add(ops, "/gui/close/pressed", options .. "bigbuttonlonghover.png")
+  -- The meters end at the painted edge. Fit 1.1.3's 9px reset icons
+  -- inside the label cells instead of extending outside the panel.
+  local labels = {"inputVolumeLabel", "voiceVolumeLabel", "thresholdLevel"}
   for i, name in ipairs({"resetInput", "resetOutput", "resetThreshold"}) do
-    add(ops, "/gui/" .. name .. "/position", {211, 148 - (i - 1) * 15})
+    local key = "/gui/" .. name .. "/"
+    if v113 then
+      local y = 155 - (i - 1) * 14
+      local label = "/gui/" .. labels[i] .. "/"
+      add(ops, label .. "fontSize", 7)
+      add(ops, label .. "position", {25, y})
+      add(ops, key .. "position", {71, y - 4})
+      iconButton(ops, key, resetIcon)
+    else
+      add(ops, key .. "position", {211, 148 - (i - 1) * 15})
+    end
   end
   local background = dir .. "deviceback.png?multiply=222"
   add(ops, schema .. "unselectedBG", background)
@@ -209,8 +246,8 @@ end
 
 local function vanilla(path, size, hash)
   local owner = assets.origin(path)
-  local meta = AsterCompat.metadata[owner]
-  return meta and meta.name == "base" and bytes(owner, path, size, hash)
+  local ownerMeta = AsterCompat.metadata[owner]
+  return ownerMeta and ownerMeta.name == "base" and bytes(owner, path, size, hash)
 end
 
 local function replaceMenu(target, name, ops)
@@ -221,7 +258,7 @@ end
 
 local function optionsMenu()
   local target = options .. "optionsmenu.config"
-  local original = bytes(source, target .. ".patch", 8141, "b76180c5e960c14f", true)
+  local original = themeBytes(target .. ".patch", 8141, "b76180c5e960c14f", 8139, "7f271f716740ccd2", true)
   if not original or not vanilla(target, 4854, "ca72b750ee033b9c")
       or not bytes(base, target .. ".patch", 2447, "9ccd60e0a68514a0", true) then return end
   local ops, retired, widened = jarray(), 0, 0
@@ -244,7 +281,7 @@ end
 
 local function graphicsMenu()
   local target = "/interface/windowconfig/graphicsmenu.config"
-  local original = bytes(source, target .. ".patch", 8402, "0c342d67b125951e", true)
+  local original = themeBytes(target .. ".patch", 8402, "0c342d67b125951e", 8414, "541d847dce697c23", true)
   if not original or not vanilla(target, 6730, "2d2955a2eed5bf53")
       or not bytes(base, target .. ".patch.lua", 4199, "ac6b4c0d4d796a89", true)
       or not images("/interface/graphicsmenu/", {{"body_improved_ui",1246,"95596d84f55a2fcf"},
@@ -287,6 +324,7 @@ local function graphicsMenu()
     add(ops, "/paneLayout/" .. toggle .. "Label/position", {x+12,67})
   end
   add(ops, "/paneLayout/renderOutputStatusLabel/position", {354,52})
+  if v113 then add(ops, "/paneLayout/renderOutputStatusLabel/wrapWidth", 188) end
   assets.add(private .. "graphics-body.png", wide)
   replaceMenu(target, "graphics", ops)
 end
