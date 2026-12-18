@@ -49,6 +49,7 @@ import star.tile_sector_array;
 import star.warping;
 import star.wire_processor;
 import star.world;
+import star.platformer_astar;
 import star.world_geometry;
 import star.world_scripts;
 import star.world_simulation;
@@ -222,6 +223,12 @@ public:
     ConnectionId connection() const override;
     WorldGeometry geometry() const override;
     std::uint64_t current_step() const override;
+    std::optional<std::reference_wrapper<platformer_a_star::NavigationQueue>>
+    navigation_queue() override {
+        if (navigation_)
+            return std::ref(*navigation_);
+        return {};
+    }
     TickTrace last_tick() const noexcept {
         return executor_.last_tick();
     }
@@ -851,6 +858,7 @@ private:
 
     WorldSimulation simulation_;
     SimulationBatches motionBatches_;
+    std::optional<platformer_a_star::NavigationQueue> navigation_;
     SimulationExecutor executor_;
 
     bool needsGlobalBreakCheck_ = false;

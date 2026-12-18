@@ -49,6 +49,9 @@ constexpr std::array names{"tick",
                            "thread.diagnostic",
                            "sector.decode",
                            "sector.activation",
+                           "navigation.search",
+                           "monster.ai",
+                           "npc.ai",
                            "net.pending_bytes",
                            "tick.allocations",
                            "tick.scratch_peak_bytes",
@@ -63,7 +66,10 @@ constexpr std::array names{"tick",
                            "world.resident_tile_bytes",
                            "world.pending_tile_save_bytes",
                            "prefetch.reserved_bytes",
-                           "world.resident_entities"};
+                           "world.resident_entities",
+                           "navigation.nodes",
+                           "navigation.cache_hit",
+                           "navigation.deferred"};
 static_assert(names.size() == std::size_t(Metric::Count));
 
 constexpr std::string_view unit(Metric metric) {

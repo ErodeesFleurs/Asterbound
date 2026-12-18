@@ -243,16 +243,20 @@ private:
     visit_region_(RectF const& bounds, Filter const& filter, Capability required) const;
     // Owner only. Cache ordered registrations, never selector results or live geometry.
     static constexpr std::size_t NEIGHBORHOOD_LIMIT = 32;
+    static constexpr std::size_t NEIGHBORHOOD_COUNT = 8;
     using RegionHits = SmallList<SlotRef, NEIGHBORHOOD_LIMIT>;
     struct Neighborhood {
         RectF bounds;
         StaticList<RectF, 2> pieces;
         Capability required;
+        std::uint64_t lastUse;
         RegionHits hits;
     };
-    mutable std::optional<Neighborhood> neighborhood_;
+    mutable SmallList<Neighborhood, NEIGHBORHOOD_COUNT> neighborhoods_;
+    mutable std::uint64_t neighborhoodClock_ = 0;
     SpatialMap::Entry const& indexed_entry_(SlotRef slot) const;
-    void change_neighborhood_(SlotRef slot, bool entering);
+    unsigned neighborhood_mask_(std::uint8_t capabilities, auto const& indexed) const;
+    void change_neighborhoods_(SlotRef slot, unsigned previous, unsigned current);
     [[nodiscard]] std::expected<void, StarException>
     collect_region_(RectF const& bounds, Capability required, RegionHits& hits) const;
     // Last successfully indexed, untranslated-by-wrap box for each registry slot.

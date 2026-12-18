@@ -23,6 +23,7 @@ import star.platformer_astar_types;
 import star.poly;
 import star.rect;
 import star.root;
+import star.simulation_batches;
 import star.tile_modification;
 import star.vector;
 import star.world_lua_bindings;
@@ -252,6 +253,65 @@ void expect_simulated_landing(WorldServer& world, platformer_a_star::Path const&
     EXPECT_TRUE(hasArc);
     EXPECT_TRUE(hasLand);
 }
+
+const GameTestRegistration NAVIGATION_QUEUE(
+    "PlatformerAStar", "QueuedFlightCoalescesSleepsWakesAndDrainsInOrder", [](GameTest& fixture) {
+        with_platform_world(fixture, [&](WorldServer& world, Vec2F origin,
+                                         ActorMovementParameters parameters) {
+            using namespace platformer_a_star;
+            parameters.gravityEnabled = false;
+            auto start = origin + Vec2F(-10, 7.25f);
+            auto make = [&](float distance) {
+                return PathFinder::create(world, start, start + Vec2F(distance, 0), parameters);
+            };
+            NavigationQueue queue(32);
+            auto first = make(16);
+            auto same = make(16);
+            auto second = make(12);
+            auto cancelled = make(14);
+            ASSERT_TRUE(first && same && second && cancelled);
+            auto submit = [&](auto& finder) {
+                auto status = queue.poll(*finder, 32);
+                ASSERT_TRUE(status);
+                EXPECT_FALSE(status->has_value());
+            };
+            submit(cancelled);
+            cancelled->reset();
+            submit(first);
+            submit(same);
+            submit(second);
+            EXPECT_EQ(*first, *same);
+            EXPECT_NE(*first, *second);
+            auto batches = fixture.root().simulation_batches();
+            std::array remote{RectF(10, 10, 20, 20)};
+            queue.advance(batches, remote);
+            EXPECT_FALSE((*first)->result());
+            std::array near{RectF::with_center(start, Vec2F(4, 4))};
+            queue.advance(batches, near);
+            ASSERT_TRUE((*first)->result());
+            EXPECT_EQ((*same)->result()->back().target.position, start + Vec2F(16, 0));
+            EXPECT_FALSE((*second)->result());
+            queue.advance(batches, remote);
+            queue.advance(batches, remote);
+            ASSERT_TRUE((*second)->result());
+            EXPECT_EQ((*second)->result()->back().target.position, start + Vec2F(12, 0));
+            EXPECT_FALSE(queue.pending());
+
+            NavigationQueue wave(1024);
+            std::vector<std::shared_ptr<PathFinder>> searches;
+            for (unsigned i = 0; i < 16; ++i) {
+                auto finder = make(8 + i);
+                ASSERT_TRUE(finder);
+                searches.push_back(std::move(*finder));
+                ASSERT_TRUE(wave.poll(searches.back(), 32));
+            }
+            wave.advance(batches);
+            for (unsigned i = 0; i < searches.size(); ++i) {
+                ASSERT_TRUE(searches[i]->result());
+                EXPECT_EQ(searches[i]->result()->back().target.position, start + Vec2F(8 + i, 0));
+            }
+        });
+    });
 
 const GameTestRegistration PLATFORM_SIMULATED_LANDINGS(
     "PlatformerAStar", "FallingAndPlatformDropProduceArcLandTransitions", [](GameTest& fixture) {

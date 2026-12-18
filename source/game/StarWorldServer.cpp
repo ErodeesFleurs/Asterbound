@@ -94,6 +94,7 @@ import star.wire_entity;
 import star.wire_processor;
 import star.wiring;
 import star.world;
+import star.platformer_astar;
 import star.world_client_state;
 import star.world_generation;
 import star.world_geometry;
@@ -1562,6 +1563,14 @@ std::expected<void, StarException> WorldServer::update(float dt) {
 
 std::expected<void, StarException>
 WorldServer::update_entities_(float dt, std::pmr::vector<EntityHandle>& toRemove) {
+    if (navigation_ && navigation_->pending()) {
+        SmallList<RectF, 16> windows;
+        for (auto const& client : replication_.clients)
+            for (auto const& region :
+                 client.second->clientState->monitoring_regions(*worldState_.entities))
+                windows.emplace_back(region);
+        navigation_->advance(motionBatches_, windows);
+    }
     auto result154 = spawner_->update(dt);
     if (!result154)
         return std::unexpected(std::move(result154.error()));
@@ -2867,6 +2876,15 @@ std::expected<void, StarException> WorldServer::init_(ContentSnapshot const& con
     if (!result304)
         return std::unexpected(std::move(result304.error()));
     serverConfig_ = std::move(*result304);
+    auto navigationBudget = serverConfig_.get_int("navigationNodesPerTick", 0);
+    if (!navigationBudget)
+        return std::unexpected(std::move(navigationBudget.error()));
+    if (!std::in_range<unsigned>(*navigationBudget))
+        return std::unexpected(WorldServerException("Invalid navigationNodesPerTick"));
+    if (*navigationBudget)
+        navigation_.emplace(static_cast<unsigned>(*navigationBudget));
+    else
+        navigation_.reset();
     auto result305 = set_fidelity(WorldServerFidelity::Medium);
     if (!result305)
         return std::unexpected(std::move(result305.error()));

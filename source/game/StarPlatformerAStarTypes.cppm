@@ -9,6 +9,7 @@ import star.a_star;
 namespace Star { namespace platformer_a_star {
 
 class PathFinder;
+class NavigationQueue;
 
 struct Node {
     friend bool operator==(Node const& a, Node const& b) = default;
@@ -109,4 +110,5 @@ using ::Star::platformer_a_star::Node;
 using ::Star::platformer_a_star::Parameters;
 using ::Star::platformer_a_star::Path;
 using ::Star::platformer_a_star::PathFinder;
+using ::Star::platformer_a_star::NavigationQueue;
 }  // namespace Star::platformer_a_star

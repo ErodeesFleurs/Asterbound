@@ -50,6 +50,8 @@ import star.lua_converters;
 import star.lua_root;
 import star.native_runtime;
 import star.benchmark_runner;
+import star.npc;
+import star.npc_database;
 import star.object_database;
 import star.projectile_database;
 import star.root;
@@ -629,8 +631,90 @@ std::expected<void, StarException> run_search(Fixture const& fixture, bool check
         StarException("Platformer benchmark exceeded its bounded exploration calls"));
 }
 
+void benchmark_npc_wave(benchmark::State& state, BenchmarkSession& session, Fixture& fixture,
+                        unsigned count) {
+    auto database = session.root.content().get<NpcDatabase>();
+    if (!database)
+        return session.fail(state, database.error());
+    struct Request {
+        std::shared_ptr<Npc> npc;
+        PathController path;
+        Vec2F target;
+    };
+    std::vector<Request> requests;
+    requests.reserve(count);
+    ActorMovementParameters movement;
+    movement.gravityEnabled = false;
+    movement.pathExploreRate = fixture.budget;
+    for (unsigned i = 0; i < count; ++i) {
+        auto variant = (*database)->generate_npc_variant("human", "villager", 1.0f, 1234 + i,
+                                                          JsonObject{});
+        if (!variant)
+            return session.fail(state, variant.error());
+        variant->scripts.clear();
+        auto npc = (*database)->create_npc(std::move(*variant));
+        if (!npc)
+            return session.fail(state, npc.error());
+        auto start = fixture.start + Vec2F(float(i % 8), 3.0f);
+        (*npc)->set_position(start);
+        if (auto added = fixture.world->add_entity(*npc); !added)
+            return session.fail(state, added.error());
+        if (auto applied = (*npc)->movement_controller().update_base_parameters(movement); !applied)
+            return session.fail(state, applied.error());
+        auto& request = requests.emplace_back(std::move(*npc), PathController(*fixture.world),
+                                               start + Vec2F(float(fixture.steps), 0.0f));
+        request.path.set_parameters(fixture.parameters);
+    }
+
+    // One wave starts together. Advance each active NPC once per round on the world owner,
+    // without timing unrelated AI, physics or entity registration.
+    auto wave = [&]() -> std::expected<unsigned, StarException> {
+        for (auto& request : requests)
+            request.path.reset();
+        unsigned remaining = count;
+        for (unsigned round = 1; round <= 514; ++round) {
+            for (auto& request : requests) {
+                if (!request.path.pathfinding())
+                    continue;
+                auto result = request.path.find_path(request.npc->movement_controller(),
+                                                     request.target);
+                if (!result)
+                    return std::unexpected(std::move(result.error()));
+                if (result->has_value())
+                    return std::unexpected(StarException("NPC failed to acquire a nonempty path"));
+                if (!request.path.pathfinding()) {
+                    if (request.path.current_action() != platformer_a_star::Action::Fly ||
+                        request.path.target_position() != request.target)
+                        return std::unexpected(StarException("NPC acquired an unexpected route"));
+                    --remaining;
+                }
+            }
+            if (!remaining)
+                return round;
+        }
+        return std::unexpected(StarException("NPC search wave failed to finish"));
+    };
+    auto rounds = wave();
+    if (!rounds)
+        return session.fail(state, rounds.error());
+    if (*rounds < 2)
+        return session.fail(state, "NPC searches did not overlap across rounds");
+    state.SetLabel(std::format("WorldServer NPCs; fly{}; budget={}; rounds={}", fixture.steps,
+                               fixture.budget, *rounds));
+    for (auto _ : state) {
+        auto completed = wave();
+        if (!completed)
+            return session.fail(state, completed.error());
+        if (*completed != *rounds)
+            return session.fail(state, "NPC search round count changed");
+    }
+    state.SetItemsProcessed(state.iterations() * count);
+    if (auto checked = validate_world(fixture); !checked)
+        session.fail(state, checked.error());
+}
+
 void benchmark_platformer(benchmark::State& state, BenchmarkSession& session, bool flying,
-                          unsigned steps, unsigned budget) {
+                          unsigned steps, unsigned budget, unsigned npcs = 0) {
     auto storage = File::ephemeral_file(session.root.random());
     if (!storage) {
         session.fail(state, storage.error());
@@ -655,6 +739,8 @@ void benchmark_platformer(benchmark::State& state, BenchmarkSession& session, bo
         session.fail(state, terrain.error());
         return;
     }
+    if (npcs)
+        return benchmark_npc_wave(state, session, *fixture, npcs);
     auto input = input_fingerprint(*fixture);
     std::uint64_t output = 14695981039346656037ULL;
     if (auto checked = run_search(*fixture, true, output); !checked) {
@@ -2568,6 +2654,16 @@ int main(int argc, char** argv) {
                                      platformer_benchmarks::benchmark_platformer(state, session,
                                                                                  true, 32, 4);
                                  })
+        ->MinTime(0.1)
+        ->UseRealTime()
+        ->Unit(benchmark::kMicrosecond);
+    benchmark::RegisterBenchmark("Game/AStar/NpcWave",
+                                 [&](benchmark::State& state) {
+                                     platformer_benchmarks::benchmark_platformer(
+                                         state, session, true, 32, 4, unsigned(state.range(0)));
+                                 })
+        ->Arg(8)
+        ->Arg(32)
         ->MinTime(0.1)
         ->UseRealTime()
         ->Unit(benchmark::kMicrosecond);

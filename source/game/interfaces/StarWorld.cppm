@@ -12,6 +12,7 @@ import star.vector;
 import star.data_stream;
 import star.game_types;
 import star.simulation_boundary;
+import star.platformer_astar_types;
 import star.world_services;
 import star.liquid_types;
 import star.material_types;
@@ -82,6 +83,10 @@ public:
     // updated, not the *last* frame, so during the first call to update(), this
     // would return 1
     virtual std::uint64_t current_step() const = 0;
+    virtual std::optional<std::reference_wrapper<platformer_a_star::NavigationQueue>>
+    navigation_queue() {
+        return {};
+    }
 
     [[nodiscard]] virtual WorldSnapshot snapshot() const {
         return {connection(), geometry(), current_step()};

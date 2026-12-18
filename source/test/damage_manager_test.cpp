@@ -714,6 +714,72 @@ const GameTestRegistration MOVING_PERCEPTION(
         EXPECT_NE(std::ranges::find(*line, actors[4]), line->end());
     });
 
+const GameTestRegistration SHARED_PERCEPTION(
+    "EntityMap", "PerceptionWindowsPublishSimultaneousEntryExitAndOverflow", [](GameTest& fixture) {
+        auto world = damage_world(fixture.root());
+        ASSERT_TRUE(world) << world.error().what();
+        auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
+        EntityMap map({2048, 2048}, 1, 34);
+        auto cleanup = make_scope_exit([&] {
+            for (auto id : map.entity_ids())
+                EXPECT_TRUE(map.remove_entity(id)->uninit());
+        });
+        auto mover = std::make_shared<MotionSource>(fixture.root(), 40, true);
+        for (EntityId id = 1; id <= 34; ++id) {
+            float x = id <= 31 ? 2 : id == 32 ? 2047 : 90;
+            auto actor = id == 33
+                             ? mover
+                             : std::make_shared<MotionSource>(fixture.root(), x, id % 2 == 0);
+            ASSERT_TRUE(actor->init(**world, id, EntityMode::Master));
+            ASSERT_TRUE(map.add_entity(actor));
+        }
+        // The full scan is too dense to cache. Filter its primary order by known membership.
+        auto all = map.entity_query(RectF(0, 1023, 2048, 1025));
+        ASSERT_TRUE(all);
+        ASSERT_EQ(all->size(), 34u);
+        using Capability = EntityMap::Capability;
+        auto check = [&](RectF bounds, auto include, Capability required = Capability::Any) {
+            std::vector<EntityId> expected, visited;
+            for (auto const& actor : *all)
+                if (include(actor->entity_id()))
+                    expected.push_back(actor->entity_id());
+            auto result = map.for_each_entity(
+                bounds,
+                [&](auto const& actor) -> std::expected<void, StarException> {
+                    visited.push_back(actor->entity_id());
+                    return {};
+                },
+                required);
+            ASSERT_TRUE(result) << result.error().what();
+            EXPECT_EQ(visited, expected);
+        };
+        RectF west(-2, 1023, 3, 1025), east(0, 1023, 3, 1025);
+        RectF edge(1, 1024, 1, 1024), remote(39, 1023, 41, 1025);
+        auto probe = [&](bool moved) {
+            auto seam = [&](EntityId id) { return id <= 32 || (moved && id == 33); };
+            check(west, seam);
+            check(edge, [&](EntityId id) { return id <= 31 || (moved && id == 33); });
+            check(east, seam);
+            check(remote, [&](EntityId id) { return !moved && id == 33; });
+            check(east, [&](EntityId id) { return seam(id) && (id % 2 == 0 || id == 33); },
+                  Capability::Physics);
+        };
+        // West overlaps the first window, not the most recent one. Entities on
+        // the closed strip boundary occur in both the retained and exposed sets.
+        check(RectF(2, 1023, 41, 1025), [](EntityId id) { return id <= 31 || id == 33; });
+        check(remote, [](EntityId id) { return id == 33; });
+        probe(false);
+        mover->center[0] = 0;
+        ASSERT_TRUE(map.update_by_type({}));
+        probe(true);
+        mover->center[1] = 0x1p40f;
+        EXPECT_FALSE(map.update_by_type({}));
+        probe(true);
+        mover->center = {40, 1024};
+        ASSERT_TRUE(map.update_by_type({}));
+        probe(false);
+    });
+
 const GameTestRegistration NESTED_PERCEPTION(
     "EntityMap", "PerceptionEditsKeepOuterSnapshotAndNestedErrorPrefix", [](GameTest& fixture) {
         auto world = damage_world(fixture.root());
@@ -754,13 +820,22 @@ const GameTestRegistration NESTED_PERCEPTION(
                                          return done;
                                      if (auto added = add(retired.id); !added)
                                          return added;
-                                     return map.for_each_live_in(region,
-                                                                 [&](EntityHandle h, auto const&)
-                                                                     -> std::expected<
-                                                                         void, StarException> {
-                                                                     nested.push_back(h);
-                                                                     return {};
-                                                                 });
+                                     auto collected = map.for_each_live_in(
+                                         region, [&](EntityHandle h, auto const&)
+                                                     -> std::expected<void, StarException> {
+                                             nested.push_back(h);
+                                             return {};
+                                         });
+                                     if (!collected)
+                                         return collected;
+                                     // Displace the active window while its snapshot is borrowed.
+                                     for (float x = 0; x < 256; x += 16) {
+                                         auto empty = map.entity_query(RectF(x, 0, x, 1));
+                                         if (!empty)
+                                             return std::unexpected(std::move(empty.error()));
+                                         EXPECT_TRUE(empty->empty());
+                                     }
+                                     return {};
                                  });
         ASSERT_TRUE(result) << result.error().what();
         ASSERT_EQ(outer.size(), 2u);

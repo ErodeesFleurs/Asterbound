@@ -6,12 +6,14 @@ import star.list;
 import star.vector;
 import star.rect;
 import star.world;
+import star.simulation_batches;
 import star.platformer_astar_types;
 import star.actor_movement_controller;
 
 namespace Star { namespace platformer_a_star {
 
 class PathFinder {
+    friend class NavigationQueue;
     class ConstructionKey {
         friend class PathFinder;
         ConstructionKey() = default;
@@ -104,6 +106,17 @@ private:
     [[nodiscard]] std::expected<Vec2F, StarException> round_to_node_(Vec2F pos) const;
     float distance_(Vec2F a, Vec2F b) const;
 
+    struct Probe {
+        RectI bounds;
+        bool blocked;
+    };
+    mutable std::array<std::optional<Probe>, 16> solid_;
+    mutable unsigned expanded_ = 0;
+    bool submitted_ = false;
+    bool started_ = false;
+    std::expected<std::optional<bool>, StarException> scheduled_{std::nullopt};
+    bool equivalent_(PathFinder const& other) const;
+    std::optional<Path> corridor_;
     std::reference_wrapper<World> world_;
     Vec2F searchFrom_;
     Vec2F searchTo_;
@@ -113,10 +126,32 @@ private:
     std::optional<LocalBounds> localBounds_;
     mutable std::optional<RectF> standingBounds_;
 };
+
+// Controllers own searches. Resetting the last controller cancels a request
+// without an unregister callback into a world that may already be closing.
+class NavigationQueue {
+public:
+    explicit NavigationQueue(unsigned budget) : budget_(budget) {}
+    [[nodiscard]] std::expected<std::optional<bool>, StarException>
+    poll(std::shared_ptr<PathFinder>& finder, unsigned rate);
+    bool pending() const { return !pending_.empty(); }
+    void advance(SimulationBatches batches, std::span<RectF const> windows = {});
+private:
+    struct Request {
+        std::weak_ptr<PathFinder> finder;
+        unsigned rate;
+        bool fresh;
+        unsigned sleeps = 0;
+    };
+    std::deque<Request> pending_;
+    unsigned budget_;
+    unsigned turn_ = 0;
+};
 }}  // namespace Star::platformer_a_star
 
 export module star.platformer_astar;
 
 export namespace Star::platformer_a_star {
 using ::Star::platformer_a_star::PathFinder;
+using ::Star::platformer_a_star::NavigationQueue;
 }

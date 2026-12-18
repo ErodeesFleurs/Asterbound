@@ -269,6 +269,18 @@ std::expected<EntityId, StarException> EntityMap::reserve_entity_id(EntityId ent
     return reserve_entity_id();
 }
 
+unsigned EntityMap::neighborhood_mask_(std::uint8_t capabilities, auto const& indexed) const {
+    static_assert(NEIGHBORHOOD_COUNT < std::numeric_limits<unsigned>::digits);
+    unsigned mask = 0;
+    for (std::size_t i = 0; i < neighborhoods_.size(); ++i) {
+        auto const& region = neighborhoods_[i];
+        if (matches_capability(capabilities, region.required) &&
+            intersects_region(region.pieces, indexed))
+            mask |= 1u << i;
+    }
+    return mask;
+}
+
 std::expected<void, StarException> EntityMap::add_entity(std::shared_ptr<Entity> entity) {
     auto position = entity->position();
     auto boundBox = entity->meta_bound_box();
@@ -340,9 +352,7 @@ std::expected<void, StarException> EntityMap::add_entity(std::shared_ptr<Entity>
         rawBounds_.resize(std::size_t(index) + 1);
     rawBounds_[index] = raw;
     slot->get().capabilities = mask;
-    if (neighborhood_ && matches_capability(mask, neighborhood_->required) &&
-        intersects_region(neighborhood_->pieces, *rects))
-        change_neighborhood_(*slot, true);
+    change_neighborhoods_(*slot, 0, neighborhood_mask_(mask, *rects));
     if (motion) {
         std::optional<std::reference_wrapper<ProjectileRow>> flight;
         auto role = MotionStorage::Role::Controller;
@@ -391,8 +401,8 @@ std::shared_ptr<Entity> EntityMap::remove_entity(EntityId entityId) {
     uniqueMap_.erase_right(entityId);
     ++membershipRevision_;
     ++spatialRevision_;
-    if (neighborhood_)
-        change_neighborhood_(*removed, false);
+    // The node is gone; erase its registration from every cached window before reuse.
+    change_neighborhoods_(*removed, (1u << neighborhoods_.size()) - 1, 0);
     return registry_.retire_(removed->get());
 }
 
@@ -471,9 +481,7 @@ EntityMap::update_entries_(LiveCallback const& callback, SortOrder const& sortOr
             auto const& previous = entry.indexed.get().rects;
             if (!std::ranges::equal(*rects, previous)) {
                 ++spatialRevision_;
-                bool track =
-                    neighborhood_ && matches_capability(slot.capabilities, neighborhood_->required);
-                bool wasInside = track && intersects_region(neighborhood_->pieces, previous);
+                auto before = neighborhood_mask_(slot.capabilities, previous);
                 auto refreshed = entry.indexed.set(*rects);
                 if (!refreshed)
                     return std::unexpected(std::move(refreshed.error()));
@@ -483,8 +491,9 @@ EntityMap::update_entries_(LiveCallback const& callback, SortOrder const& sortOr
                     if (auto moved = physicsMap_.set(entityId, *rects); !moved)
                         return std::unexpected(std::move(moved.error()));
                 }
-                if (track && wasInside != intersects_region(neighborhood_->pieces, *rects))
-                    change_neighborhood_(entry.slot, !wasInside);
+                auto after = neighborhood_mask_(slot.capabilities, *rects);
+                if (before != after)
+                    change_neighborhoods_(entry.slot, before, after);
             }
             rawBounds_[index] = raw;
         }
@@ -826,35 +835,42 @@ EntityMap::SpatialMap::Entry const& EntityMap::indexed_entry_(SlotRef slot) cons
     return spatialMap_.entries().find(slot.get().handle.id)->second;
 }
 
-void EntityMap::change_neighborhood_(SlotRef slot, bool entering) {
-    auto& hits = neighborhood_->hits;
-    if (!entering) {
-        // The spatial node may already have been erased. The slot is still borrowed.
-        auto found = std::ranges::find_if(hits, [&](SlotRef other) {
-            return std::addressof(other.get()) == std::addressof(slot.get());
-        });
-        if (found != hits.end())
-            hits.erase(found);
-    } else if (hits.size() == NEIGHBORHOOD_LIMIT) {
-        neighborhood_.reset();
-    } else {
-        // SpatialHash2D orders by stable entry address, not entity ID or slot.
-        auto where =
-            std::lower_bound(hits.begin(), hits.end(), indexed_entry_(slot),
-                             [&](SlotRef other, SpatialMap::Entry const& node) {
-                                 return std::less<>{}(std::addressof(indexed_entry_(other)),
-                                                      std::addressof(node));
-                             });
-        hits.insert(where, slot);
+void EntityMap::change_neighborhoods_(SlotRef slot, unsigned previous, unsigned current) {
+    // Descend so dropping a now-dense window never shifts a pending mask bit.
+    for (auto changes = previous ^ current; changes;) {
+        auto i = std::bit_width(changes) - 1;
+        auto bit = 1u << i;
+        changes ^= bit;
+        auto& hits = neighborhoods_[i].hits;
+        if (!(current & bit)) {
+            auto found = std::ranges::find_if(hits, [&](SlotRef other) {
+                return std::addressof(other.get()) == std::addressof(slot.get());
+            });
+            if (found != hits.end())
+                hits.erase(found);
+        } else if (hits.size() == NEIGHBORHOOD_LIMIT) {
+            neighborhoods_.erase(neighborhoods_.begin() + i);
+        } else {
+            // SpatialHash2D orders by stable entry address, not entity ID or slot.
+            auto where =
+                std::lower_bound(hits.begin(), hits.end(), indexed_entry_(slot),
+                                 [&](SlotRef other, SpatialMap::Entry const& node) {
+                                     return std::less<>{}(std::addressof(indexed_entry_(other)),
+                                                          std::addressof(node));
+                                 });
+            hits.insert(where, slot);
+        }
     }
 }
 
 std::expected<void, StarException>
 EntityMap::collect_region_(RectF const& bounds, Capability required, RegionHits& hits) const {
-    bool compatible = neighborhood_ && neighborhood_->required == required;
-    if (compatible && same_bounds(neighborhood_->bounds, bounds)) {
-        hits = neighborhood_->hits;
-        return {};
+    for (auto& region : neighborhoods_) {
+        if (region.required == required && same_bounds(region.bounds, bounds)) {
+            region.lastUse = ++neighborhoodClock_;
+            hits = region.hits;
+            return {};
+        }
     }
 
     auto rects = closed_query_bounds(bounds);
@@ -864,25 +880,47 @@ EntityMap::collect_region_(RectF const& bounds, Capability required, RegionHits&
     // Moving perception windows: retain the overlap, querying only exposed strips.
     // Work in closed canonical pieces so crossing the seam never loses an endpoint.
     SmallList<RectF, 8> exposed;
-    bool reuse = false;
-    if (compatible && required == Capability::Any) {
-        for (auto const& piece : *rects) {
-            bool covered = false;
-            for (auto const& old : neighborhood_->pieces) {
-                if (old.contains(piece)) {
-                    covered = true;
-                } else if (old.intersects(piece, false)) {
-                    for (auto const& strip : piece.subtract(old))
-                        exposed.emplace_back(strip);
-                    covered = true;
+    auto source = neighborhoods_.end();
+    bool covered = false;
+    if (required == Capability::Any) {
+        // Prefer a covering window (no hash query), then the last overlapping one.
+        for (auto it = neighborhoods_.begin(); it != neighborhoods_.end(); ++it) {
+            if (it->required != required)
+                continue;
+            bool overlap = false;
+            bool contains = true;
+            for (auto const& piece : *rects) {
+                bool inside = false;
+                for (auto const& old : it->pieces) {
+                    if (old.contains(piece)) {
+                        inside = true;
+                        break;
+                    }
+                    overlap = overlap || old.intersects(piece, false);
                 }
-                if (covered)
-                    break;
+                contains = contains && inside;
+                overlap = overlap || inside;
             }
-            if (covered)
-                reuse = true;
-            else
+            if (contains) {
+                source = it;
+                covered = true;
+                break;
+            }
+            if (overlap && (source == neighborhoods_.end() || it->lastUse > source->lastUse))
+                source = it;
+        }
+    }
+    bool reuse = source != neighborhoods_.end();
+    if (reuse && !covered) {
+        for (auto const& piece : *rects) {
+            auto old = std::ranges::find_if(source->pieces, [&](auto const& previous) {
+                return previous.contains(piece) || previous.intersects(piece, false);
+            });
+            if (old == source->pieces.end())
                 exposed.emplace_back(piece);
+            else if (!old->contains(piece))
+                for (auto const& strip : piece.subtract(*old))
+                    exposed.emplace_back(strip);
         }
     }
 
@@ -897,9 +935,13 @@ EntityMap::collect_region_(RectF const& bounds, Capability required, RegionHits&
         std::ranges::sort(retained, std::less<>{},
                           [](EntryRef node) { return std::addressof(node.get()); });
     } else if (reuse) {
-        for (auto slot : neighborhood_->hits) {
+        for (auto slot : source->hits) {
             auto const& indexed = indexed_entry_(slot);
-            if (intersects_region(*rects, indexed.rects))
+            if (!intersects_region(*rects, indexed.rects))
+                continue;
+            if (exposed.empty())
+                hits.emplace_back(slot);
+            else
                 retained.emplace_back(indexed);
         }
     }
@@ -928,8 +970,17 @@ EntityMap::collect_region_(RectF const& bounds, Capability required, RegionHits&
     }
     for (; next != retained.end(); ++next)
         hits.emplace_back(next->get().value);
-    if (hits.size() <= NEIGHBORHOOD_LIMIT)
-        neighborhood_.emplace(bounds, std::move(*rects), required, hits);
+    if (hits.size() <= NEIGHBORHOOD_LIMIT) {
+        // Recycle only after collecting both streams: the victim may be the source.
+        auto& region = neighborhoods_.size() < NEIGHBORHOOD_COUNT
+                           ? neighborhoods_.emplace_back()
+                           : *std::ranges::min_element(neighborhoods_, {}, &Neighborhood::lastUse);
+        region.bounds = bounds;
+        region.pieces = std::move(*rects);
+        region.required = required;
+        region.lastUse = ++neighborhoodClock_;
+        region.hits = hits;
+    }
     return {};
 }
 

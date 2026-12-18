@@ -52,6 +52,9 @@ enum class Metric : std::uint8_t {
     ThreadDiagnostic,
     SectorDecode,
     SectorActivation,
+    NavigationSearch,
+    MonsterAI,
+    NpcAI,
     PendingBytes,
     Allocations,
     ScratchBytes,
@@ -67,6 +70,9 @@ enum class Metric : std::uint8_t {
     PendingTileSaveBytes,
     PrefetchReservedBytes,
     ResidentEntities,
+    NavigationNodes,
+    NavigationCacheHit,
+    NavigationDeferred,
     Count
 };
 

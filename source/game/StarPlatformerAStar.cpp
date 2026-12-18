@@ -1,5 +1,7 @@
 import std;
 import star.format;
+import star.performance;
+import star.simulation_batches;
 import star.a_star;
 import star.list;
 import star.vector;
@@ -88,14 +90,25 @@ PathFinder::create(World& world, Vec2F searchFrom, Vec2F searchTo,
 
 std::expected<std::optional<bool>, StarException>
 PathFinder::explore(std::optional<unsigned> maxExploreNodes) {
-    return (*astar_).explore(maxExploreNodes);
+    Performance::Span timing(Performance::Metric::NavigationSearch);
+    // No callbacks into scripts during a slice. Between slices, even in the
+    // same tick, terrain may have been edited or a sector replaced.
+    for (auto& entry : solid_)
+        entry.reset();
+    expanded_ = 0;
+    auto outcome = astar_->explore(maxExploreNodes);
+    if (Performance::enabled)
+        Performance::counter(Performance::Metric::NavigationNodes, expanded_);
+    return outcome;
 }
 
 std::optional<Path> const& PathFinder::result() const {
-    return (*astar_).result();
+    return corridor_ ? corridor_ : astar_->result();
 }
 
 std::optional<Path> PathFinder::extract_result() {
+    if (corridor_)
+        return std::exchange(corridor_, {});
     return astar_->extract_result();
 }
 
@@ -117,6 +130,7 @@ std::expected<void, StarException> PathFinder::init_a_star_() {
     };
     auto neighborsFn = [&self = *this](Node const& node,
                                        List<Edge>& result) -> std::expected<void, StarException> {
+        ++self.expanded_;
         auto generated = self.neighbors_(node, result);
         if (!generated)
             return std::unexpected(std::move(generated.error()));
@@ -678,9 +692,17 @@ std::expected<bool, StarException> PathFinder::valid_position_(Vec2F pos,
 }
 
 std::expected<bool, StarException> PathFinder::valid_position_(RectI const& tileBounds) const {
+    auto hash = unsigned(tileBounds.x_min()) * 5u + unsigned(tileBounds.y_min());
+    auto& probe = solid_[hash % solid_.size()];
+    if (probe && probe->bounds == tileBounds) {
+        if (Performance::enabled)
+            Performance::counter(Performance::Metric::NavigationCacheHit, 1);
+        return !probe->blocked;
+    }
     auto collision = world_.get().rect_tile_collision(tileBounds, COLLISION_SOLID);
     if (!collision)
         return std::unexpected(std::move(collision.error()));
+    probe = Probe{tileBounds, *collision};
     return !*collision;
 }
 
@@ -768,6 +790,200 @@ std::expected<Vec2F, StarException> PathFinder::round_to_node_(Vec2F pos) const 
     float const y =
         std::round((pos[1] + footOffset) / NODE_GRANULARITY) * NODE_GRANULARITY - footOffset;
     return Vec2F(x, y);
+}
+
+bool PathFinder::equivalent_(PathFinder const& other) const {
+    if (std::addressof(world_.get()) != std::addressof(other.world_.get()) ||
+        searchFrom_ != other.searchFrom_ || searchTo_ != other.searchTo_ ||
+        searchParams_ != other.searchParams_)
+        return false;
+    auto const& a = movementParams_;
+    auto const& b = other.movementParams_;
+    return a.gravityEnabled == b.gravityEnabled && a.gravityMultiplier == b.gravityMultiplier &&
+           a.mass == b.mass && a.airBuoyancy == b.airBuoyancy &&
+           a.walkSpeed == b.walkSpeed && a.runSpeed == b.runSpeed &&
+           a.airJumpProfile.jumpSpeed == b.airJumpProfile.jumpSpeed &&
+           a.minimumLiquidPercentage == b.minimumLiquidPercentage &&
+           a.standingPoly.has_value() == b.standingPoly.has_value() &&
+           (!a.standingPoly || standing_bounds_() == other.standing_bounds_());
+}
+
+std::expected<std::optional<bool>, StarException>
+NavigationQueue::poll(std::shared_ptr<PathFinder>& finder, unsigned rate) {
+    if (!finder->scheduled_ || finder->scheduled_->has_value())
+        return finder->scheduled_;
+    if (!rate || finder->submitted_)
+        return std::nullopt;
+    // Only merge unstarted requests. Different search histories may have
+    // observed different terrain. Bound the lookback for unrelated crowds.
+    if (!finder->started_) {
+        unsigned remaining = 32;
+        for (auto i = pending_.rbegin(); i != pending_.rend() && remaining; ++i, --remaining) {
+            if (i->fresh && i->rate == rate)
+                if (auto shared = i->finder.lock(); shared && shared->equivalent_(*finder)) {
+                    finder = std::move(shared);
+                    if (Performance::enabled)
+                        Performance::counter(Performance::Metric::NavigationCacheHit, 1);
+                    return std::nullopt;
+                }
+        }
+    }
+    finder->submitted_ = true;
+    pending_.push_back({finder, rate, !finder->started_});
+    return std::nullopt;
+}
+
+namespace {
+// A dry flight corridor consists of three lanes, with a portal every eight
+// columns. Full centre spans require no local search. For an obstructed span
+// retain all reachable exits, not just the one nearest the goal.
+struct FlightCorridor {
+    Vec2F start;
+    float direction;
+    unsigned length;
+    std::array<unsigned char, 65> open{};
+    std::array<int, 65> route{};
+
+    bool solve() {
+        std::array<unsigned, 65> reachable{};
+        reachable[0] = 2;
+        for (unsigned first = 1; first <= length; first += 8) {
+            unsigned end = std::min(length, first + 7);
+            unsigned common = reachable[first - 1];
+            for (unsigned i = first; i <= end; ++i)
+                common &= open[i];
+            if (common & 2) {
+                // From the centre every open lane is reachable in one step.
+                for (unsigned i = first; i <= end; ++i)
+                    reachable[i] = open[i];
+            } else {
+                for (unsigned i = first; i <= end; ++i) {
+                    auto lanes = reachable[i - 1];
+                    reachable[i] = open[i] & (lanes | lanes << 1 | lanes >> 1);
+                    if (!reachable[i])
+                        return false;
+                }
+            }
+        }
+        if (!(reachable[length] & 2))
+            return false;
+        for (unsigned i = length; i; --i) {
+            auto lanes = reachable[i - 1];
+            route[i - 1] = lanes & 2 ? 0 : (route[i] <= 0 && (lanes & 1) ? -1 : 1);
+        }
+        return true;
+    }
+};
+} // namespace
+
+void NavigationQueue::advance(SimulationBatches batches, std::span<RectF const> windows) {
+    if (pending_.empty())
+        return;
+    struct Job {
+        std::shared_ptr<PathFinder> finder;
+        unsigned allowance;
+        std::optional<std::size_t> corridor;
+    };
+    std::vector<Job> jobs;
+    std::vector<FlightCorridor> corridors;
+    unsigned left = budget_;
+    auto waiting = pending_.size();
+    ++turn_;
+    while (left && waiting) {
+        --waiting;
+        auto request = pending_.front();
+        pending_.pop_front();
+        auto finder = request.finder.lock();
+        if (!finder)
+            continue;
+        // Defer remote intent, never the actor's physics, script or messages.
+        // A visible endpoint wakes immediately. Limit consecutive deferrals
+        // per request so a busy foreground cannot starve a remote search.
+        if (!windows.empty() && request.sleeps < 3 && turn_ % 4) {
+            auto geometry = finder->world_.get().geometry();
+            auto visible = [&](RectF const& window) {
+                for (auto pos : {finder->searchFrom_, finder->searchTo_}) {
+                    auto hit = geometry.rect_intersects_rect(window, RectF::with_center(pos, {2, 2}));
+                    if (!hit || *hit)
+                        return true;
+                }
+                return false;
+            };
+            if (!std::ranges::any_of(windows, visible)) {
+                ++request.sleeps;
+                pending_.push_back(request);
+                continue;
+            }
+        }
+        unsigned allowance = std::min({left, request.rate, 256u});
+        left -= allowance;
+        auto& job = jobs.emplace_back(Job{finder, allowance, {}});
+        auto& f = *finder;
+        auto const& p = f.searchParams_;
+        // Only accelerate unconstrained horizontal flight. Walk, swim, jump,
+        // seam crossings and limited searches retain the exact A* policy.
+        if (!request.fresh || f.movementParams_.gravityEnabled.value_or(true) ||
+            p.mustEndOnGround || p.maxNodesToSearch || p.maxFScore)
+            continue;
+        auto start = f.round_to_node_(f.searchFrom_);
+        if (!start || *start != f.searchFrom_ || (*start)[1] != f.searchTo_[1])
+            continue;
+        float dx = f.searchTo_[0] - (*start)[0];
+        float n = std::abs(dx);
+        if (!(n >= 8 && n <= 64 && n == std::floor(n) && n + 1 <= allowance &&
+              n <= p.maxDistance.value_or(DEFAULT_MAX_DISTANCE)) ||
+            f.distance_(*start, f.searchTo_) != n)
+            continue;
+        FlightCorridor grid{*start, std::copysign(1.f, dx), static_cast<unsigned>(n)};
+        auto dry = [&](Vec2F position) {
+            auto wet = f.in_liquid_(position);
+            return wet && !*wet && f.acceleration_(position).has_value();
+        };
+        if (!dry(*start))
+            continue;
+        for (auto& entry : f.solid_)
+            entry.reset();
+        for (unsigned i = 1; i <= grid.length; ++i) {
+            for (int lane = -1; lane <= 1; ++lane) {
+                Vec2F pos = grid.start + Vec2F(grid.direction * i, float(lane));
+                auto valid = f.valid_position_(pos, PathFinder::BoundBoxKind::Full);
+                if (valid && *valid && dry(pos))
+                    grid.open[i] |= 1u << (lane + 1);
+            }
+        }
+        job.corridor = corridors.size();
+        corridors.push_back(grid);
+    }
+    if (Performance::enabled && !pending_.empty())
+        Performance::counter(Performance::Metric::NavigationDeferred, pending_.size());
+    // Workers touch only detached lane masks. Publish in FIFO order after join.
+    auto solve = [&](std::size_t first, std::size_t end, std::size_t)
+        -> std::expected<void, StarException> {
+        for (auto i = first; i < end; ++i)
+            if (!corridors[i].solve())
+                corridors[i].length = 0;
+        return {};
+    };
+    if (!corridors.empty() && !batches.run(corridors.size(), 8, solve))
+        (void)solve(0, corridors.size(), 0);
+    for (auto& job : jobs) {
+        auto& f = *job.finder;
+        f.submitted_ = false;
+        f.started_ = true;
+        if (job.corridor && corridors[*job.corridor].length) {
+            auto const& grid = corridors[*job.corridor];
+            auto& path = f.corridor_.emplace();
+            Node previous{grid.start, {}};
+            for (unsigned i = 1; i <= grid.length; ++i) {
+                Node next{grid.start + Vec2F(grid.direction * i, float(grid.route[i])), {}};
+                path.push_back(f.default_cost_edge_(Action::Fly, previous, next));
+                previous = next;
+            }
+            f.scheduled_ = true;
+        } else {
+            f.scheduled_ = f.explore(job.allowance);
+        }
+    }
 }
 
 float PathFinder::distance_(Vec2F a, Vec2F b) const {

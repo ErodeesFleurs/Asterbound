@@ -51,8 +51,37 @@ public:
           maxFScore_(maxFScore),
           maxNodesToSearch_(maxNodesToSearch) {}
 
-    Search(Search const&) = default;
-    Search& operator=(Search const&) = default;
+    Search(Search const& other)
+        : heuristicCost_(other.heuristicCost_),
+          getAdjacent_(other.getAdjacent_),
+          goalReached_(other.goalReached_),
+          returnBestIfFailed_(other.returnBestIfFailed_),
+          validateEnd_(other.validateEnd_),
+          maxFScore_(other.maxFScore_),
+          maxNodesToSearch_(other.maxNodesToSearch_),
+          goal_(other.goal_),
+          nodes_(other.nodes_, NodeAllocator{}),
+          openHeap_(other.openHeap_),
+          closedCount_(other.closedCount_),
+          earlyExploration_(other.earlyExploration_),
+          outcome_(other.outcome_),
+          result_(other.result_) {
+        // A copy owns a separate pool. Rebind even stale candidates in place:
+        // rebuilding the heap could change the order of equal scores.
+        auto rebind = [this](ScoredNode& candidate) {
+            candidate.entry = std::ref(*nodes_.find(candidate.entry.get().first));
+        };
+        for (auto& candidate : openHeap_)
+            rebind(candidate);
+        if (earlyExploration_)
+            rebind(*earlyExploration_);
+    }
+
+    Search& operator=(Search const& other) {
+        if (this != &other)
+            *this = Search(other);
+        return *this;
+    }
     Search(Search&& other)
         : heuristicCost_(std::move(other.heuristicCost_)),
           getAdjacent_(std::move(other.getAdjacent_)),
@@ -91,15 +120,18 @@ public:
         return *this;
     }
 
-    // Callbacks run synchronously and must not reenter this search. start resets
-    // paths and sticky callback failures while retaining owned scratch capacity.
+    // A nested call cannot invalidate the active callback's node or neighbors.
+    // Only errors propagated by the callback become sticky for the outer search.
     [[nodiscard]] std::expected<void, StarException> start(Node startNode, Node goalNode) {
+        if (active_)
+            return std::unexpected(StarException("Cannot restart an active AStar search"));
+        CallScope scope(active_);
         goal_ = std::move(goalNode);
-        nodes_.clear();
         openHeap_.clear();
+        earlyExploration_.reset();
+        nodes_.clear();
         neighbors_.clear();
         closedCount_ = 0;
-        earlyExploration_.reset();
         outcome_ = std::optional<bool>{};
         result_.reset();
         if (!heuristicCost_)
@@ -107,9 +139,9 @@ public:
         auto heuristic = heuristicCost_(startNode, *goal_);
         if (!heuristic)
             return fail_(std::move(heuristic.error()));
-        auto position = nodes_.try_emplace(startNode).first;
+        auto position = nodes_.try_emplace(std::move(startNode)).first;
         position->second = NodeMeta{Score{0, *heuristic, *heuristic}, {}, 1, NodeState::Open};
-        enqueue_(ScoredNode{*heuristic, 1, std::move(startNode)});
+        earlyExploration_ = ScoredNode{*heuristic, 1, std::ref(*position)};
         return {};
     }
 
@@ -119,8 +151,11 @@ public:
     // stale entries; the legacy total limit remains closedCount_ > *maxNodesToSearch_.
     [[nodiscard]] std::expected<std::optional<bool>, StarException>
     explore(std::optional<unsigned> maxExploreNodes = {}) {
+        if (active_)
+            return std::unexpected(StarException("Cannot reenter an active AStar search"));
         if (!outcome_ || outcome_->has_value())
             return outcome_;
+        CallScope scope(active_);
         while (true) {
             if ((maxNodesToSearch_ && closedCount_ > *maxNodesToSearch_) ||
                 (openHeap_.empty() && !earlyExploration_))
@@ -131,17 +166,19 @@ public:
                 --*maxExploreNodes;
             }
             auto current = pop_next_();
-            auto& currentMeta = nodes_.find(current.node)->second;
+            auto& [key, currentMeta] = current.entry.get();
             if (currentMeta.state != NodeState::Open || currentMeta.revision != current.revision)
                 continue;
-            auto currentScore = currentMeta.score;
+            // Equivalent ordered keys need not have identical payloads. Expand
+            // the winning edge's target, not the first key inserted in the map.
+            auto const& node = currentMeta.cameFrom ? target_node_(*currentMeta.cameFrom) : key;
             if (!goalReached_)
                 return fail_(StarException("AStar search requires a goal callback"));
-            auto reached = goalReached_(current.node);
+            auto reached = goalReached_(node);
             if (!reached)
                 return fail_(std::move(reached.error()));
             if (*reached) {
-                result_ = reconstruct_path_(current.node);
+                result_ = reconstruct_path_(currentMeta);
                 outcome_ = true;
                 return true;
             }
@@ -150,15 +187,15 @@ public:
             neighbors_.clear();
             if (!getAdjacent_)
                 return fail_(StarException("AStar search requires a neighbor callback"));
-            auto generated = getAdjacent_(current.node, neighbors_);
+            auto generated = getAdjacent_(node, neighbors_);
             if (!generated)
                 return fail_(std::move(generated.error()));
-            for (auto const& edge : neighbors_) {
+            for (auto& edge : neighbors_) {
                 auto [position, inserted] = nodes_.try_emplace(edge.target);
                 auto& target = position->second;
                 if (target.state == NodeState::Closed)
                     continue;
-                double gScore = currentScore.gScore + edge.cost;
+                double gScore = currentMeta.score.gScore + edge.cost;
                 if (!inserted && !(gScore < target.score.gScore))
                     continue;
                 if (!heuristicCost_)
@@ -167,14 +204,14 @@ public:
                 if (!heuristic)
                     return fail_(std::move(heuristic.error()));
                 target.score = Score{gScore, *heuristic, gScore + *heuristic};
-                target.cameFrom = edge;
+                target.cameFrom = std::move(edge);
                 ++target.revision;
                 target.state = NodeState::Pruned;
                 if (maxFScore_ && target.score.fScore > *maxFScore_)
                     continue;
                 target.state = NodeState::Open;
-                ScoredNode next{target.score.fScore, target.revision, edge.target};
-                if (next.fScore <= currentScore.fScore) {
+                ScoredNode next{target.score.fScore, target.revision, std::ref(*position)};
+                if (next.fScore <= current.fScore) {
                     if (!earlyExploration_) {
                         earlyExploration_ = std::move(next);
                         continue;
@@ -209,21 +246,44 @@ public:
         return std::cref(result_);
     }
 private:
-    enum class NodeState { Pruned, Open, Closed };
-    struct ScoredNode {
-        bool operator<(ScoredNode const& other) const {
-            return fScore > other.fScore;
+    struct CallScope {
+        explicit CallScope(bool& flag) : active(flag) {
+            active = true;
         }
-        double fScore;
-        std::size_t revision;
-        Node node;
+        ~CallScope() {
+            active = false;
+        }
+        bool& active;
     };
+
+    enum class NodeState { Pruned, Open, Closed };
     struct NodeMeta {
         Score score;
         std::optional<Edge> cameFrom;
         std::size_t revision = 0;
         NodeState state = NodeState::Pruned;
     };
+    using NodeEntry = std::pair<Node const, NodeMeta>;
+    // A short search should not retain a thousand full predecessor records.
+    using NodeAllocator = BlockAllocator<NodeEntry, 64>;
+
+    struct ScoredNode {
+        bool operator<(ScoredNode const& other) const {
+            return fScore > other.fScore;
+        }
+        double fScore;
+        std::size_t revision;
+        // Ordered map insertions preserve entries, and NodeAllocator propagates
+        // on move assignment. Only the score and revision are snapshots.
+        std::reference_wrapper<NodeEntry> entry;
+    };
+
+    static decltype(auto) target_node_(Edge const& edge) {
+        if constexpr (std::same_as<std::remove_cvref_t<decltype(edge.target)>, Node>)
+            return (edge.target);
+        else
+            return Node(edge.target);
+    }
 
     std::unexpected<StarException> fail_(StarException error) {
         outcome_ = std::unexpected(std::move(error));
@@ -250,8 +310,8 @@ private:
     std::expected<std::optional<bool>, StarException> finish_partial_() {
         if (returnBestIfFailed_) {
             double bestScore = std::numeric_limits<double>::max();
-            std::optional<std::reference_wrapper<Node const>> bestNode;
-            for (auto const& [node, metadata] : nodes_) {
+            std::optional<std::reference_wrapper<NodeMeta>> bestNode;
+            for (auto& [node, metadata] : nodes_) {
                 if (metadata.state != NodeState::Closed)
                     continue;
                 if (validateEnd_ && metadata.cameFrom) {
@@ -266,7 +326,7 @@ private:
                 }
                 if (metadata.score.hScore < bestScore) {
                     bestScore = metadata.score.hScore;
-                    bestNode = std::cref(node);
+                    bestNode = std::ref(metadata);
                 }
             }
             if (bestNode)
@@ -276,13 +336,17 @@ private:
         return false;
     }
 
-    Path<Edge> reconstruct_path_(Node const& node) const {
+    Path<Edge> reconstruct_path_(NodeMeta& last) {
         Path<Edge> path;
-        auto position = nodes_.find(node);
-        while (position != nodes_.end() && position->second.cameFrom) {
-            auto const& edge = *position->second.cameFrom;
-            path.push_back(edge);
-            position = nodes_.find(edge.source);
+        auto current = std::ref(last);
+        while (auto& edge = current.get().cameFrom) {
+            // A landing edge may start at a contact emitted in the same batch,
+            // not at the expanded node. Follow the explicit source at finish.
+            auto source = nodes_.find(edge->source);
+            path.push_back(std::move(*edge));
+            if (source == nodes_.end())
+                break;
+            current = std::ref(source->second);
         }
         std::reverse(path.begin(), path.end());
         return path;
@@ -292,12 +356,12 @@ private:
     NeighborFunction getAdjacent_;
     GoalFunction goalReached_;
     bool returnBestIfFailed_;
+    bool active_ = false;
     std::optional<ValidateEndFunction> validateEnd_;
     std::optional<double> maxFScore_;
     std::optional<unsigned> maxNodesToSearch_;
     std::optional<Node> goal_;
-    Map<Node, NodeMeta, std::less<Node>, BlockAllocator<std::pair<Node const, NodeMeta>, 1024>>
-        nodes_;
+    Map<Node, NodeMeta, std::less<Node>, NodeAllocator> nodes_;
     std::vector<ScoredNode> openHeap_;
     List<Edge> neighbors_;
     std::size_t closedCount_ = 0;

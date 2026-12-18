@@ -1,4 +1,5 @@
 import star.output_proxy;
+import star.performance;
 import star.json;
 import star.json_extra;
 import star.id_map;
@@ -1126,12 +1127,18 @@ std::expected<void, StarException> Monster::update(float dt, std::uint64_t) {
         if (knockedOut_) {
             knockoutTimer_ -= dt;
         } else {
-            if (scriptComponent_.update_ready())
-                physicsForces_.set({});
-            auto script =
-                recover_lua_script_error(scriptComponent_.update(scriptComponent_.update_dt(dt)));
-            if (!script)
-                return std::unexpected(std::move(script.error()));
+            {
+                std::optional<Performance::Span> ai;
+                if (scriptComponent_.update_ready()) {
+                    physicsForces_.set({});
+                    if (Performance::enabled)
+                        ai.emplace(Performance::Metric::MonsterAI);
+                }
+                auto script = recover_lua_script_error(
+                    scriptComponent_.update(scriptComponent_.update_dt(dt)));
+                if (!script)
+                    return std::unexpected(std::move(script.error()));
+            }
             auto dying = should_die();
             if (!dying)
                 return std::unexpected(std::move(dying.error()));

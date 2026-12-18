@@ -11,8 +11,9 @@ namespace {
 // Ordered metadata needs strict ordering, not all six relational operators or
 // a default-constructed sentinel node.
 struct Node {
-    explicit Node(int value) : id(value) {}
+    explicit Node(int value, int tag = 0) : id(value), payload(tag) {}
     int id;
+    int payload;
     bool operator==(Node const&) const = default;
     bool operator<(Node const& other) const {
         return id < other.id;
@@ -401,6 +402,70 @@ TEST(AStar, ActiveCopiesOwnIndependentFrontiersAndPredecessors) {
     EXPECT_FALSE(original.result());
     expect_path(assigned, {2, 1, 9}, 3);
     expect_path(copied, {1, 9}, 2);
+}
+
+TEST(AStar, CopiedCandidatesKeepWinningPayloadAndStaleBudgetAcrossGrowth) {
+    auto graph = std::make_shared<Graph>();
+    graph->heuristic[0] = 2;
+    graph->edges = {{3, Node(0), Node(1, 10)},
+                    {1, Node(0), Node(1, 20)},
+                    {4, Node(1, 20), Node(9)}};
+    for (int i = 10; i < 200; ++i)
+        graph->edges.push_back({double(i), Node(0), Node(i)});
+
+    auto assigned = make_search(std::make_shared<Graph>());
+    {
+        auto original = make_search(graph);
+        ASSERT_TRUE(original.start(Node(0), Node(9)));
+        expect_status(original, std::nullopt, 1);
+        auto copied = original;
+        ASSERT_TRUE(original.start(Node(1), Node(9)));
+        assigned = copied;
+    }
+    expect_status(assigned, std::nullopt, 1);  // improved early candidate
+    auto calls = graph->callbackCalls;
+    expect_status(assigned, std::nullopt, 1);  // stale first payload
+    EXPECT_EQ(graph->callbackCalls, calls);
+    expect_status(assigned, true, 1);
+    expect_path(assigned, {1, 9}, 5);
+    ASSERT_TRUE(assigned.result());
+    ASSERT_EQ(assigned.result()->size(), 2u);
+    EXPECT_EQ(assigned.result()->front().target, Node(1, 20));
+    EXPECT_EQ(graph->expanded, (std::vector<int>{0, 1}));
+}
+
+TEST(AStar, LandingPathFollowsExplicitSourceEvenWhenContactWasPruned) {
+    Search search(
+        [](Node const& node, Node const&) { return node.id == 1 ? 100.0 : 0.0; },
+        [](Node const&, List<Edge>& edges) -> std::expected<void, StarException> {
+            edges.push_back({2, Node(0), Node(1)});
+            edges.push_back({0, Node(1), Node(9)});
+            return {};
+        },
+        [](Node const& node) { return node.id == 9; }, false, {}, 10.0);
+    ASSERT_TRUE(search.start(Node(0), Node(9)));
+    expect_status(search, true, 2);
+    expect_path(search, {1, 9}, 2);
+}
+
+TEST(AStar, NestedRestartAndExploreCannotInvalidateActiveNeighbors) {
+    auto owner = std::make_shared<std::optional<Search>>();
+    auto adjacent = [weak = std::weak_ptr(owner)](
+                        Node const& node, List<Edge>& edges) -> std::expected<void, StarException> {
+        auto active = weak.lock();
+        edges.push_back({2, node, Node(9)});
+        EXPECT_FALSE((*active)->start(Node(3), Node(4)));
+        EXPECT_FALSE((*active)->explore(1));
+        return {};
+    };
+    auto& search = owner->emplace([](Node const&, Node const&) { return 0.0; }, adjacent,
+                                  [](Node const& node) { return node.id == 9; });
+    ASSERT_TRUE(search.start(Node(0), Node(9)));
+    expect_status(search, true);
+    expect_path(search, {9}, 2);
+    ASSERT_TRUE(search.start(Node(9), Node(9)));
+    expect_status(search, true);
+    expect_path(search, {}, 0);
 }
 
 TEST(AStar, ActiveMovesAndSelfMoveKeepEarlyAndQueuedStateUsable) {

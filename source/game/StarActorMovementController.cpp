@@ -1747,8 +1747,10 @@ PathController::find_path(ActorMovementController& movementController,
         return true;  // Reached goal
 
     if (pathFinder_) {
-        auto exploration = pathFinder_->explore(
-            movementController.base_parameters().pathExploreRate.value_or(100.0));
+        auto rate = movementController.base_parameters().pathExploreRate.value_or(100.0f);
+        auto queue = world_.get().navigation_queue();
+        auto exploration = queue ? queue->get().poll(pathFinder_, rate)
+                                 : pathFinder_->explore(rate);
         if (!exploration)
             return std::unexpected(std::move(exploration.error()));
         auto explored = *exploration;
@@ -1756,7 +1758,8 @@ PathController::find_path(ActorMovementController& movementController,
             auto pathfinder = std::move(pathFinder_);
 
             if (*explored) {
-                auto pathResult = pathfinder->extract_result();
+                auto pathResult = pathfinder.use_count() == 1 ? pathfinder->extract_result()
+                                                              : pathfinder->result();
                 if (!pathResult)
                     return std::unexpected(
                         ActorMovementControllerException("Successful path search has no path"));

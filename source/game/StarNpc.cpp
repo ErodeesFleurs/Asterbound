@@ -1,4 +1,5 @@
 import star.inventory_types;
+import star.performance;
 import star.json_extra;
 import star.json;
 import star.random;
@@ -1011,10 +1012,15 @@ std::expected<void, StarException> Npc::update(float dt, std::uint64_t) {
     movementController_->set_timestep(dt);
 
     if (is_master()) {
-        if (auto updated =
-                recover_lua_script_error(scriptComponent_.update(scriptComponent_.update_dt(dt)));
-            !updated)
-            return std::unexpected(std::move(updated.error()));
+        {
+            std::optional<Performance::Span> ai;
+            if (Performance::enabled && scriptComponent_.update_ready())
+                ai.emplace(Performance::Metric::NpcAI);
+            auto updated = recover_lua_script_error(
+                scriptComponent_.update(scriptComponent_.update_dt(dt)));
+            if (!updated)
+                return std::unexpected(std::move(updated.error()));
+        }
 
         auto conflict = in_conflicting_lounge_anchor();
         if (!conflict)

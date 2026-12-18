@@ -1045,6 +1045,16 @@ These are algorithm/compatibility guarantees, not measured runtime speedups.
 
 ### Path search
 
+For a concurrent NPC workload use `game_benchmarks --benchmark_filter='^Game/AStar/NpcWave/'`.
+It measures interleaved searches, not a full simulation tick. To opt into server
+movement scheduling, set `/worldserver.config:navigationNodesPerTick` to a positive
+integer (default 0 keeps immediate processing). This budgets primary controller
+search slices, not synchronous Lua searches, bridge checks or elapsed time.
+Pending requests resume on a later tick. Outside player windows navigation can
+wait three additional rounds; script cadence and physics do not change.
+Unconstrained dry horizontal flight may use a different valid route.
+Run `PlatformerAStar.*` for queue, cancellation and flight coverage.
+
 - `core_tests --gtest_filter='AStar.*'` covers cheaper open/pruned rediscovery,
   stale heap/early candidates, incremental/zero budgets, ordered validated
   fallback, stable partial failure, restart/extraction, active copies/moves and
