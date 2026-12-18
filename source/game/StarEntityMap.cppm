@@ -35,6 +35,7 @@ namespace Star {
 template <typename T>
 concept entity_query_target = std::is_class_v<T> && capability_castable<T, Entity>;
 class InteractiveEntity;
+class Projectile;
 
 struct EntityMapExceptionTag {
     static constexpr std::string_view name() {
@@ -125,6 +126,10 @@ public:
         SimulationBatches batches;
         WorldGeometry geometry;
         MotionStorage::Sampler sample{};
+        // Server only: native projectile runs own their update and enqueue
+        // destruction in traversal order. Other callers retain every callback.
+        std::optional<std::reference_wrapper<std::pmr::vector<EntityHandle>>> removals{};
+        std::uint64_t step = 0;
     };
     [[nodiscard]] std::expected<void, StarException>
     update_by_type(LiveCallback const& callback, std::optional<MotionUpdate> motion = {});
@@ -229,6 +234,7 @@ private:
     struct UpdateEntry {
         SlotRef slot;
         SpatialMap::BoundsEdit indexed;
+        std::optional<std::reference_wrapper<Projectile>> flight{};
     };
 
     template <typename Filter>

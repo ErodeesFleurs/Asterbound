@@ -66,7 +66,6 @@ import star.motion_storage;
 import star.simulation_graph;
 import star.performance;
 import star.simulation_batches;
-import star.projectile;
 
 import star.math_common;
 import star.algorithm;
@@ -418,14 +417,20 @@ std::expected<void, StarException> EntityMap::update_by_type(LiveCallback const&
 std::expected<void, StarException>
 EntityMap::update_entries_(LiveCallback const& callback, SortOrder const& sortOrder, bool byType,
                            std::optional<MotionUpdate> const& motion) {
-    auto updateEntityInfo = [&](UpdateEntry const& entry) -> std::expected<void, StarException> {
+    auto updateEntityInfo = [&](UpdateEntry const& entry,
+                                auto const& object) -> std::expected<void, StarException> {
         auto const& slot = entry.slot.get();
         auto const entityId = slot.handle.id;
         auto const index = slot.handle.slot;
         auto const& entity = slot.owner;
 
-        auto position = entity->position();
-        auto boundBox = entity->meta_bound_box();
+        auto [position, boundBox] = [&] {
+            if constexpr (std::same_as<std::remove_cvref_t<decltype(object)>, Projectile>)
+                return std::pair{object.Projectile::position(),
+                                 object.Projectile::meta_bound_box()};
+            else
+                return std::pair{object.position(), object.meta_bound_box()};
+        }();
 
         if (boundBox.is_negative() || boundBox.width() > MAXIMUM_ENTITY_BOUND_BOX ||
             boundBox.height() > MAXIMUM_ENTITY_BOUND_BOX) {
@@ -471,9 +476,10 @@ EntityMap::update_entries_(LiveCallback const& callback, SortOrder const& sortOr
             }
             rawBounds_[index] = raw;
         }
-        if (!uniqueId)
-            uniqueMap_.erase_right(entityId);
-        else if (!existing)
+        if (!uniqueId) {
+            if (!uniqueMap_.empty())
+                uniqueMap_.erase_right(entityId);
+        } else if (!existing)
             uniqueMap_.overwrite(std::move(*uniqueId), entityId);
         return {};
     };
@@ -513,6 +519,13 @@ EntityMap::update_entries_(LiveCallback const& callback, SortOrder const& sortOr
             entries.sort([](UpdateEntry const& a, UpdateEntry const& b) {
                 return a.slot.get().owner->entity_type() < b.slot.get().owner->entity_type();
             });
+            // Resolve once on the owner, never in the parallel collection wave.
+            // The registration borrow pins the concrete object through retirement.
+            for (auto& entry : entries) {
+                auto shot = as_ref<Projectile>(*entry.slot.get().owner);
+                if (shot && !shot->get().scriptComponent_ && shot->get().is_master())
+                    entry.flight = shot;
+            }
             sorted = true;
         } else if (sortOrder) {
             entries.sort([&sortOrder](UpdateEntry const& a, UpdateEntry const& b) {
@@ -521,20 +534,72 @@ EntityMap::update_entries_(LiveCallback const& callback, SortOrder const& sortOr
         }
     };
     auto commit = [&]() -> std::expected<void, StarException> {
-        Performance::Span timing(Performance::Metric::EntityCommit);
-        for (auto const& entry : entries) {
+        using Performance::Clock;
+        using Performance::Metric;
+        using Performance::enabled;
+        Performance::Span timing(Metric::EntityCommit);
+        // Accumulate per traversal, not one ring event per entity. Keep the
+        // clock completely out of non-traced updates.
+        auto start = enabled ? Clock::now() : Clock::time_point{};
+        Clock::duration native{}, callbacks{}, refresh{};
+        auto mark = [&](Clock::duration& total) {
+            if (enabled) {
+                auto now = Clock::now();
+                total += now - std::exchange(start, now);
+            }
+        };
+        auto report = make_scope_exit([&] {
+            if (enabled) {
+                auto end = Clock::now();
+                Performance::duration(Metric::EntityNative, end - native, end);
+                Performance::duration(Metric::EntityCallback, end - callbacks, end);
+                Performance::duration(Metric::EntityRefresh, end - refresh, end);
+            }
+        });
+        auto remaining = std::span(entries.data(), entries.size());
+        while (!remaining.empty()) {
+            if (motion && motion->removals && remaining.front().flight) {
+                // Stream consecutive native registrations, interleaving spatial
+                // publication: even the next force query may observe this move.
+                do {
+                    auto const& entry = remaining.front();
+                    remaining = remaining.subspan(1);
+                    auto const& slot = entry.slot.get();
+                    if (!slot.handle.generation)
+                        continue;
+                    auto& shot = entry.flight->get();
+                    if (auto result = shot.Projectile::update(motion->dt, motion->step); !result)
+                        return result;
+                    if (!slot.handle.generation)
+                        continue;
+                    auto dead = shot.Projectile::should_destroy();
+                    if (!dead)
+                        return std::unexpected(std::move(dead.error()));
+                    if (*dead && shot.is_master())
+                        motion->removals->get().push_back(slot.handle);
+                    mark(native);
+                    if (auto result = updateEntityInfo(entry, shot); !result)
+                        return result;
+                    mark(refresh);
+                } while (!remaining.empty() && remaining.front().flight);
+                continue;
+            }
+            auto const& entry = remaining.front();
+            remaining = remaining.subspan(1);
             auto const& slot = entry.slot.get();
             if (!slot.handle.generation)
                 continue;
             if (callback) {
                 auto result = callback(slot.handle, slot.owner);
+                mark(callbacks);
                 if (!result)
                     return std::unexpected(std::move(result.error()));
                 if (!slot.handle.generation)
                     continue;
             }
-            if (auto result = updateEntityInfo(entry); !result)
+            if (auto result = updateEntityInfo(entry, *slot.owner); !result)
                 return result;
+            mark(refresh);
         }
         return {};
     };

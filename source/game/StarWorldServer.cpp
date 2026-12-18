@@ -1569,6 +1569,13 @@ WorldServer::update_entities_(float dt, std::pmr::vector<EntityHandle>& toRemove
     bool const doBreakChecks =
         tileEntityBreakCheckTimer_.wrap_tick(dt) && std::exchange(needsGlobalBreakCheck_, false);
 
+    // Only the read-only planning pass shares samples. Live controller reads
+    // must observe any world mutation by the preceding entity.
+    struct PointSample {
+        std::optional<MotionStorage::Sample> value;
+        Vec2I gravityTile;
+        Vec2I liquidTile;
+    } point;
     auto result162 = worldState_.entities->update_by_type(
         [&, &world = *this](EntityHandle handle, std::shared_ptr<Entity> const& entity)
             -> std::expected<void, StarException> {
@@ -1608,24 +1615,39 @@ WorldServer::update_entities_(float dt, std::pmr::vector<EntityHandle>& toRemove
             return {};
         },
         EntityMap::MotionUpdate{dt, motionBatches_, worldState_.geometry(),
-                                [this](Vec2F pos,
-                                       RectF bounds) -> std::optional<MotionStorage::Sample> {
+                                [this, &point](Vec2F pos, RectF bounds)
+                                    -> std::optional<MotionStorage::Sample> {
+                                    auto& [lastSample, gravityTile, liquidTile] = point;
                                     // Read only resident tiles. Never activate sectors, run scripts
                                     // or publish an error before the entity's original turn.
-                                    auto gravity = gravity_from_tile_(
-                                        worldState_.tiles->tile(Vec2I::round(pos)));
+                                    auto rounded = Vec2I::round(pos);
+                                    if (bounds.is_empty()) {
+                                        auto tile = Vec2I::floor(pos);
+                                        if (lastSample && rounded == gravityTile &&
+                                            tile == liquidTile)
+                                            return lastSample;
+                                        lastSample.reset();
+                                        gravityTile = rounded;
+                                        liquidTile = tile;
+                                    }
+                                    auto gravity =
+                                        gravity_from_tile_(worldState_.tiles->tile(rounded));
                                     if (!gravity)
                                         return {};
                                     auto liquid =
                                         bounds.is_empty()
                                             ? std::expected<LiquidLevel, StarException>(
-                                                  liquid_level(Vec2I::floor(pos)))
+                                                  liquid_level(liquidTile))
                                             : world_impl::liquid_level(*worldState_.tiles, bounds);
                                     if (!liquid)
                                         return {};
-                                    return MotionStorage::Sample{*gravity, std::clamp(liquid->level,
-                                                                                      0.f, 1.f)};
-                                }});
+                                    MotionStorage::Sample value{*gravity, std::clamp(liquid->level,
+                                                                                     0.f, 1.f)};
+                                    if (bounds.is_empty())
+                                        lastSample = value;
+                                    return value;
+                                },
+                                std::ref(toRemove), worldState_.current_step()});
     if (!result162)
         return std::unexpected(std::move(result162.error()));
 

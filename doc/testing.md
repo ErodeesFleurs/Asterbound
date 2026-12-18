@@ -824,7 +824,12 @@ motion prediction batch. Below 1,024 authoritative flights or when flights
 account for less than half of motion rows, both paths are scalar. Worker
 thresholds range from 2,048 rows for collision or acceleration to 16,384
 for coasting, based on the exact flight mix. A membership change can
-overlap planning with rebuilding the spatial snapshot. `startup_max_ms` covers
+overlap planning with rebuilding the spatial snapshot. Within `entity.commit`,
+`entity.native`, `entity.callback` and `entity.refresh` report accumulated time
+per traversal for native server flights, other callbacks and index publication.
+These are totals, not contiguous timeline intervals. Use untraced runs for
+throughput comparisons: attribution reads the clock between entities.
+`startup_max_ms` covers
 the first two updates, including sector activation. `warm_p50_ms` and
 `warm_p99_ms` use nearest ranks over the remaining updates. The trace and
 overall benchmark still include startup.
