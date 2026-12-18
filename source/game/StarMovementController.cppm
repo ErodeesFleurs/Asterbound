@@ -313,6 +313,21 @@ private:
         float sortDistance;
     };
 
+    // A singleton terrain island has no shared dynamic member. Its solution
+    // is speculative until the owner repeats the live candidate query.
+    struct TerrainIsland {
+        PolyF body;
+        CollisionPoly terrain;
+        Vec2F movement;
+        float dt;
+        float correction;
+        std::optional<CollisionResult> result;
+    };
+    std::unique_ptr<TerrainIsland> island_;
+    void solve_island_(Vec2F movement, float dt);
+    std::optional<CollisionResult> take_island_(PolyF const& body, Vec2F movement, float dt,
+                                                float correction);
+
     static CollisionKind max_or_null_collision_(CollisionKind a, CollisionKind b);
     [[nodiscard]] static std::expected<CollisionResult, StarException>
     collision_move_(List<CollisionPoly>& collisionPolys, PolyF const& body, Vec2F const& movement,

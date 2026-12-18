@@ -231,6 +231,7 @@ public:
 private:
     using SlotRef = std::reference_wrapper<EntityRegistry::Slot>;
     using SpatialMap = SpatialHash2D<EntityId, float, SlotRef>;
+    using EntryRef = std::reference_wrapper<SpatialMap::Entry const>;
     struct UpdateEntry {
         SlotRef slot;
         SpatialMap::BoundsEdit indexed;
@@ -257,13 +258,16 @@ private:
     // Last successfully indexed, untranslated-by-wrap box for each registry slot.
     std::vector<RectF> rawBounds_;
     std::uint64_t spatialRevision_ = 0;
-    std::size_t physicsSources_ = 0;
 
     EntityRegistry registry_;
 
     WorldGeometry geometry_;
 
-    SpatialMap spatialMap_;
+    static constexpr std::integral_constant<int, 16> SECTOR_SIZE{};
+    SpatialMap spatialMap_{SECTOR_SIZE};
+    // Dynamic force and moving-collision sources only. Borrow the primary
+    // nodes for ordering; terrain belongs to the world's collision cache.
+    SpatialHash2D<EntityId, float, EntryRef> physicsMap_{SECTOR_SIZE};
     BiHashMap<String, EntityId> uniqueMap_;
 
     EntityId nextId_;

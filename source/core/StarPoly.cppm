@@ -540,6 +540,24 @@ bool visit_sat_projections(std::span<Vector<T, 2> const> left,
     using Axis = Vector<Scalar, 2>;
     Axis firstAxis;
     bool spansPlane = false;
+    // Quadrilaterals dominate terrain contacts. Project their four vertices
+    // together but reduce in vertex order; ties still select the first axis.
+    auto extreme = [](auto vertices, Axis const& axis, Scalar initial, auto reduce) {
+        if constexpr (std::same_as<T, float>) {
+            if (vertices.size() == 4) {
+                using Four = float __attribute__((vector_size(16)));
+                Four x{vertices[0][0], vertices[1][0], vertices[2][0], vertices[3][0]};
+                Four y{vertices[0][1], vertices[1][1], vertices[2][1], vertices[3][1]};
+                Four values = x * axis[0] + y * axis[1];
+                for (unsigned i = 0; i < 4; ++i)
+                    initial = reduce(initial, values[i]);
+                return initial;
+            }
+        }
+        for (auto const& v : vertices)
+            initial = reduce(initial, axis[0] * v[0] + axis[1] * v[1]);
+        return initial;
+    };
     auto visitEdges = [&](auto polygon, bool reverse) {
         Axis previous(polygon.back());
         for (auto const& vertex : polygon) {
@@ -564,12 +582,10 @@ bool visit_sat_projections(std::span<Vector<T, 2> const> left,
             if (reverse)
                 axis = -axis;
 
-            Scalar low = std::numeric_limits<Scalar>::max();
-            Scalar high = std::numeric_limits<Scalar>::lowest();
-            for (auto const& v : left)
-                low = std::min(low, axis[0] * v[0] + axis[1] * v[1]);
-            for (auto const& v : right)
-                high = std::max(high, axis[0] * v[0] + axis[1] * v[1]);
+            auto low = extreme(left, axis, std::numeric_limits<Scalar>::max(),
+                               [](Scalar a, Scalar b) { return std::min(a, b); });
+            auto high = extreme(right, axis, std::numeric_limits<Scalar>::lowest(),
+                                [](Scalar a, Scalar b) { return std::max(a, b); });
             if (!visit(axis, high - low))
                 return false;
         }

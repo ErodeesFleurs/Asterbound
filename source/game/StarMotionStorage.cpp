@@ -28,6 +28,7 @@ std::expected<void, StarException> MotionStorage::prepare(float dt, SimulationBa
     ++planEpoch_;
     reusedPredictions_ = 0;
     acceptedPredictions_ = 0;
+    acceptedIslands_ = 0;
     directCommits_ = 0;
     auto const moving = std::exchange(movingCommits_, 0);
     // Avoid staging a world of non-projectile controllers just to compute
@@ -147,7 +148,7 @@ std::size_t MotionStorage::prepare_range_(std::size_t first, std::size_t end, bo
 
     // Four adjacent SoA lanes, never beyond a worker's range. Mixed groups
     // and the tail use the same scalar path as a detached controller.
-    auto coast = [&](std::size_t i) {
+    auto coast = [&](std::size_t i, bool sweep) {
         auto const& columns = tile_(i).scalars;
         auto lane = i % 64;
         auto load = [&](MotionScalar field) {
@@ -183,6 +184,36 @@ std::size_t MotionStorage::prepare_range_(std::size_t first, std::size_t end, bo
         float stepDt = dt / steps;
         Float4 dx = u * stepDt, dy = v * stepDt;
         Float4 px = load(MotionScalar::X), py = load(MotionScalar::Y);
+        if (sweep) {
+            // The first sweep of each independent body is pure geometry. Do
+            // not speculate about terrain, platform state or later corrections.
+            for (unsigned j = 0; j < 4; ++j) {
+                auto& row = rows_[i + j].owner.get();
+                if (row.shape_.empty() || !std::isfinite(rotation[i + j]))
+                    return false;
+                if (row.boundsDirty_)
+                    (void)row.local_bounds_(rotation[i + j]);
+            }
+            auto pad = load(MotionScalar::MaxCorrection);
+            Float4 left = (load(MotionScalar::Left) + px) - pad;
+            Float4 right = (load(MotionScalar::Right) + px) + pad;
+            Float4 bottom = (load(MotionScalar::Bottom) + py) - pad;
+            Float4 top = (load(MotionScalar::Top) + py) + pad;
+            Float4 endLeft = left + dx, endRight = right + dx;
+            Float4 endBottom = bottom + dy, endTop = top + dy;
+            for (unsigned j = 0; j < 4; ++j) {
+                auto k = i + j;
+                RectF bounds(std::min(float(endLeft[j]), float(left[j])),
+                             std::min(float(endBottom[j]), float(bottom[j])),
+                             std::max(float(endRight[j]), float(right[j])),
+                             std::max(float(endTop[j]), float(top[j])));
+                predictions_[k] = {handles_[k],
+                                   revisions_[k].version,
+                                   {u[j], v[j]},
+                                   {steps, {dx[j], dy[j]}, bounds}};
+            }
+            return true;
+        }
         auto width = static_cast<float>(geometry.width());
         auto height = static_cast<float>(geometry.height());
         // Limit the final four positions here too. Both sampling and owner
@@ -231,10 +262,12 @@ std::size_t MotionStorage::prepare_range_(std::size_t first, std::size_t end, bo
             predictions_[i++].integration.steps = 0;
             continue;
         }
-        auto free = lanes & ~((word.accelerated | word.collision) >> offset);
-        if (packed && (free & 15) == 15 && end - i >= 4) {
-            auto stop = i + std::min<std::size_t>(end - i, std::countr_one(free));
-            while (stop - i >= 4 && coast(i)) {
+        auto collision = word.collision >> offset;
+        bool sweep = collision & 1;
+        auto coherent = lanes & ~(word.accelerated >> offset) & (sweep ? collision : ~collision);
+        if (packed && (coherent & 15) == 15 && end - i >= 4) {
+            auto stop = i + std::min<std::size_t>(end - i, std::countr_one(coherent));
+            while (stop - i >= 4 && coast(i, sweep)) {
                 packedRows += 4;
                 i += 4;
             }

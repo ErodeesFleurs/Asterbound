@@ -202,6 +202,7 @@ private:
     std::size_t acceptedPredictions_ = 0;
     std::size_t directCommits_ = 0;
     std::size_t movingCommits_ = 0;
+    std::size_t acceptedIslands_ = 0;
     bool worth_staging_() const {
         // Each plan touches a whole motion row, even if it has no flight.
         return flights_.size() >= 1024 && flights_.size() * 2 >= rows_.size();

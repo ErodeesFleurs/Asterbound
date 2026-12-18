@@ -25,6 +25,7 @@ import star.logging;
 import star.mixer;
 import star.net_packets;
 import star.particle;
+import star.physics_entity;
 import star.poly;
 import star.rect;
 import star.root;
@@ -471,6 +472,165 @@ const GameTestRegistration ORDERED_BOUNDS_REFRESH(
         ASSERT_TRUE(map.update_by_type({}));
         probe(2047, false);
         probe(16, true);
+    });
+
+class MotionSource final : public PhysicsEntity {
+public:
+    MotionSource(Root& root, float x, bool source)
+        : Entity(root), center(x, 1024), source_(source) {}
+
+    EntityType entity_type() const override { return EntityType::Stagehand; }
+    Vec2F position() const override { return center; }
+    RectF meta_bound_box() const override { return {-1, -1, 1, 1}; }
+    bool can_affect_motion() const override { return source_; }
+
+    Vec2F center;
+private:
+    bool source_;
+};
+
+const GameTestRegistration PHYSICS_REFRESH(
+    "EntityMap", "PhysicsSourcesPublishClosedSeamBeforeNextTurnAndKeepLastValidBounds",
+    [](GameTest& fixture) {
+        auto world = damage_world(fixture.root());
+        ASSERT_TRUE(world) << world.error().what();
+        auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
+        EntityMap map({2048, 2048}, 1, 3);
+        auto cleanup = make_scope_exit([&] {
+            for (auto id : map.entity_ids())
+                EXPECT_TRUE(map.remove_entity(id)->uninit());
+        });
+        auto mover = std::make_shared<MotionSource>(fixture.root(), 15, true);
+        auto edge = std::make_shared<MotionSource>(fixture.root(), 2047, true);
+        auto inert = std::make_shared<MotionSource>(fixture.root(), 0, false);
+        EntityId id = 1;
+        for (auto const& actor : {mover, edge, inert}) {
+            ASSERT_TRUE(actor->init(**world, id++, EntityMode::Master));
+            ASSERT_TRUE(map.add_entity(actor));
+        }
+        auto probe = [&](float x, std::vector<EntityId> expected) {
+            std::vector<EntityId> hits;
+            auto result = map.for_each_entity(
+                RectF(x, 1024, x, 1024),
+                [&](auto const& actor) -> std::expected<void, StarException> {
+                    hits.push_back(actor->entity_id());
+                    return {};
+                },
+                EntityMap::Capability::Physics);
+            ASSERT_TRUE(result) << result.error().what();
+            std::ranges::sort(hits);
+            EXPECT_EQ(hits, expected);
+        };
+        probe(16, {1});
+        probe(0, {2});
+        auto moved = map.update_all_entities(
+            [&](EntityHandle handle, auto const&) -> std::expected<void, StarException> {
+                if (handle.id == 1)
+                    mover->center[0] = 0;
+                if (handle.id == 2) {
+                    probe(0, {1, 2});  // Warm neighborhood updated before this callback.
+                    probe(16, {});
+                    probe(2047, {1, 2});
+                }
+                return {};
+            },
+            [](auto const& a, auto const& b) { return a->entity_id() < b->entity_id(); });
+        ASSERT_TRUE(moved) << moved.error().what();
+        mover->center[1] = 0x1p40f;
+        auto failed = map.update_by_type({});
+        ASSERT_FALSE(failed);
+        EXPECT_TRUE(std::string_view(failed.error().what()).contains("sector coordinate range"));
+        probe(1, {1});
+        auto invalid = map.for_each_entity(
+            RectF(1, 0x1p40f, 2, 0x1p40f),
+            [](auto const&) -> std::expected<void, StarException> {
+                return std::unexpected(StarException("unexpected callback"));
+            },
+            EntityMap::Capability::Physics);
+        ASSERT_FALSE(invalid);
+        EXPECT_TRUE(std::string_view(invalid.error().what()).contains("sector coordinate range"));
+        mover->center = {15, 1024};
+        ASSERT_TRUE(map.update_by_type({}));
+        probe(1, {});
+        probe(16, {1});
+        ASSERT_TRUE(map.remove_entity(1)->uninit());
+        ASSERT_TRUE(map.remove_entity(2)->uninit());
+        probe(0, {});
+    });
+
+const GameTestRegistration PHYSICS_REENTRANCY(
+    "EntityMap", "PhysicsSourcesKeepPrimaryOrderAndErrorPrefixAcrossNestedIdReuse",
+    [](GameTest& fixture) {
+        auto world = damage_world(fixture.root());
+        ASSERT_TRUE(world) << world.error().what();
+        auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
+        EntityMap map({2048, 2048}, 1, 82);
+        auto cleanup = make_scope_exit([&] {
+            for (auto id : map.entity_ids())
+                EXPECT_TRUE(map.remove_entity(id)->uninit());
+        });
+        auto insert = [&](EntityId id) -> std::expected<void, StarException> {
+            auto actor = std::make_shared<MotionSource>(fixture.root(), 0, id % 2 == 0);
+            if (auto init = actor->init(**world, id, EntityMode::Master); !init)
+                return init;
+            return map.add_entity(actor);
+        };
+        for (EntityId id = 1; id <= 80; ++id)
+            ASSERT_TRUE(insert(id));
+        // Reuse a primary node that never belonged to the physics index.
+        ASSERT_TRUE(map.remove_entity(1)->uninit());
+        ASSERT_TRUE(insert(82));
+        RectF window(-1, 1023, 1, 1025);
+        auto reference = [&] {
+            std::vector<EntityHandle> result;
+            EXPECT_TRUE(map.for_each_live_in(
+                window, [&](EntityHandle h, auto const&) -> std::expected<void, StarException> {
+                    if (h.id % 2 == 0)
+                        result.push_back(h);
+                    return {};
+                }));
+            return result;
+        };
+        auto expected = reference();
+        ASSERT_EQ(expected.size(), 41u);
+        auto retired = expected.back();
+        expected.pop_back();
+        std::vector<EntityHandle> outer, nested;
+        auto visit = [&](EntityCallback const& callback) {
+            return map.for_each_entity(window, callback, EntityMap::Capability::Physics);
+        };
+        auto result = visit([&](auto const& actor) -> std::expected<void, StarException> {
+            outer.push_back(map.handle(actor->entity_id()));
+            if (outer.size() != 1)
+                return {};
+            auto removed = map.remove_entity(retired);
+            if (!removed)
+                return std::unexpected(StarException("Missing pending source"));
+            if (auto done = removed->uninit(); !done)
+                return done;
+            if (auto added = insert(retired.id); !added)
+                return added;
+            return visit([&](auto const& current) -> std::expected<void, StarException> {
+                nested.push_back(map.handle(current->entity_id()));
+                return {};
+            });
+        });
+        ASSERT_TRUE(result) << result.error().what();
+        EXPECT_EQ(outer, expected);
+        EXPECT_NE(map.handle(retired.id), retired);
+        auto current = reference();
+        ASSERT_EQ(current.size(), 41u);
+        EXPECT_EQ(nested, current);
+        std::vector<EntityHandle> prefix;
+        auto failed = visit([&](auto const& actor) -> std::expected<void, StarException> {
+            prefix.push_back(map.handle(actor->entity_id()));
+            if (prefix.size() == 2)
+                return std::unexpected(StarException("force evaluation failed"));
+            return {};
+        });
+        ASSERT_FALSE(failed);
+        EXPECT_TRUE(std::string_view(failed.error().what()).contains("force evaluation failed"));
+        EXPECT_EQ(prefix, (std::vector<EntityHandle>{current[0], current[1]}));
     });
 
 const GameTestRegistration MOVING_PERCEPTION(

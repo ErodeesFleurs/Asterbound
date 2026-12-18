@@ -1890,16 +1890,18 @@ const GameTestRegistration
             return tiles.tile({x, y}).get_collision();
         });
 
-        auto expectFlat = [&](int x) {
-            auto const& cache = tiles.tile({x, 1}).collisionCache;
-            ASSERT_EQ(cache.size(), 1u);
-            auto const& block = cache.front();
+        auto expectBlock = [&](CollisionBlock const& block, int x) {
             EXPECT_EQ(block.kind, CollisionKind::Platform);
             EXPECT_EQ(block.space, Vec2I(x, 1));
             ASSERT_EQ(block.poly.sides(), 2u);
             EXPECT_EQ(block.poly.vertices()[0], Vec2F(x, 2));
             EXPECT_EQ(block.poly.vertices()[1], Vec2F(x + 1, 2));
             EXPECT_EQ(block.polyBounds, block.poly.bounding_box());
+        };
+        auto expectFlat = [&](int x) {
+            auto const& cache = tiles.tile({x, 1}).collisionCache;
+            ASSERT_EQ(cache.size(), 1u);
+            expectBlock(cache.front(), x);
         };
         ASSERT_TRUE(world_impl::refresh_collision_cache(tiles, {-1, 1, 1, 2}, generator));
         expectFlat(-1);
@@ -1918,6 +1920,19 @@ const GameTestRegistration
 
         samples = 0;
         ASSERT_TRUE(world_impl::refresh_collision_cache(tiles, multiWrap, generator));
+        EXPECT_EQ(samples, 0);
+        for (int start : {-1, 11}) {
+            int x = start;
+            auto scanned = world_impl::collision_blocks_satisfy(
+                tiles, {start, 1, start + 2, 2}, generator,
+                [](Vec2I const&, ServerTile const& tile) { return tile.get_collision(); },
+                [&](CollisionBlock const& block) -> std::expected<bool, StarException> {
+                    expectBlock(block, x++);
+                    return false;
+                });
+            ASSERT_TRUE(scanned);
+            EXPECT_EQ(x, start + 2);
+        }
         EXPECT_EQ(samples, 0);
         tiles.modify_tile({0, 1})->get().collisionCacheDirty = true;
         tiles.modify_tile({11, 1})->get().collisionCacheDirty = true;
@@ -1949,6 +1964,52 @@ const GameTestRegistration
                                                        std::numeric_limits<int>::max(),
                                                        std::numeric_limits<int>::max()});
         EXPECT_TRUE(tiles.tile({9, 1}).collisionCacheDirty);
+    });
+
+const GameTestRegistration SPARSE_CACHE_REBUILD(
+    "TileSectorArrayTest", "SparseCollisionEditsRetryWithoutSamplingCleanGaps", [](GameTest&) {
+        TileSectorArray<ServerTile, 32> tiles({32, 32});
+        tiles.load_default_sector({0, 0});
+        RectI const region(0, 0, 32, 32);
+        ASSERT_TRUE(tiles.tile_eval(region, [](Vec2I const& pos, ServerTile& tile)
+                                                -> std::expected<void, StarException> {
+            tile.update_collision(deterministic_collision_kind(pos[0], pos[1]));
+            return {};
+        }));
+        auto kind = [&](int x, int y) { return tiles.tile({x, y}).get_collision(); };
+        CollisionGenerator generator;
+        generator.init(kind);
+        ASSERT_TRUE(world_impl::refresh_collision_cache(tiles, region, generator));
+        for (Vec2I pos : {Vec2I(4, 4), Vec2I(4, 26), Vec2I(26, 4)}) {
+            auto& tile = tiles.modify_tile(pos)->get();
+            tile.update_collision(tile.get_collision() == CollisionKind::Block
+                                      ? CollisionKind::None
+                                      : CollisionKind::Block);
+            world_impl::invalidate_collision_cache(tiles, RectI::with_size(pos, {1, 1}));
+        }
+        auto expected = generator.get_blocks(region);
+        ASSERT_TRUE(expected);
+        bool fail = true;
+        generator.init([&](int x, int y) -> std::expected<CollisionKind, StarException> {
+            if (x == 16 || y == 16)
+                return std::unexpected(StarException("Unrelated terrain was sampled"));
+            if (fail && x == 4 && y == 26)
+                return std::unexpected(StarException("Interrupted terrain read"));
+            return kind(x, y);
+        });
+        EXPECT_FALSE(world_impl::refresh_collision_cache(tiles, region, generator));
+        EXPECT_TRUE(tiles.tile({4, 26}).collisionCacheDirty);
+        fail = false;
+        List<CollisionBlock> observed;
+        auto scanned = world_impl::collision_blocks_satisfy(
+            tiles, region, generator,
+            [](Vec2I const&, ServerTile const& tile) { return tile.get_collision(); },
+            [&](CollisionBlock const& block) -> std::expected<bool, StarException> {
+                observed.push_back(block);
+                return false;
+            });
+        ASSERT_TRUE(scanned) << scanned.error().what();
+        expect_same_collision_blocks_by_space(observed, *expected);
     });
 
 // Use real fixed-capacity storage with a smaller limit to force publication

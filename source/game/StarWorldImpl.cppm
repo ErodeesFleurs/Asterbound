@@ -142,48 +142,93 @@ void invalidate_collision_cache(Tiles& tiles, RectI const& changed) {
     });
 }
 
+// Split only across gaps wide enough to keep the input halos disjoint.
+// Dense windows retain a single generation batch; no tile is sampled just
+// to bridge distant edits in the same sector.
+template <world_tile_array Tiles, typename Rebuild>
+[[nodiscard]] std::expected<void, StarException>
+rebuild_dirty_windows(typename Tiles::Array const& sector, RectI const& window, Rebuild&& rebuild) {
+    constexpr int GAP = 2 * CollisionGenerator::BLOCK_INFLUENCE_RADIUS;
+    struct Row {
+        int first;
+        int end;
+    };
+    std::array<Row, Tiles::SECTOR_SIZE> rows;
+    std::bitset<Tiles::SECTOR_SIZE> occupied;
+    int columnEnd = 0;
+    auto flush = [&]() -> std::expected<void, StarException> {
+        RectI dirty = RectI::null();
+        for (int y = window.y_min(); y < window.y_max(); ++y) {
+            if (!occupied[y])
+                continue;
+            if (!dirty.is_null() && y - dirty.y_max() >= GAP) {
+                if (auto result = rebuild(dirty); !result)
+                    return result;
+                dirty = RectI::null();
+            }
+            dirty.combine(RectI(rows[y].first, y, rows[y].end, y + 1));
+        }
+        return rebuild(dirty);
+    };
+
+    for (int x = window.x_min(); x < window.x_max(); ++x) {
+        if (columnEnd && x - columnEnd >= GAP) {
+            if (auto result = flush(); !result)
+                return result;
+            occupied.reset();
+            columnEnd = 0;
+        }
+        for (int y = window.y_min(); y < window.y_max(); ++y) {
+            if (!sector(x, y).collisionCacheDirty)
+                continue;
+            if (!occupied[y]) {
+                occupied.set(y);
+                rows[y].first = x;
+            }
+            rows[y].end = x + 1;
+            columnEnd = x + 1;
+        }
+    }
+    if (columnEnd)
+        return flush();
+    return {};
+}
+
 template <world_tile_array Tiles>
 [[nodiscard]] std::expected<void, StarException>
 refresh_collision_cache(Tiles& tiles, RectI const& region, CollisionGenerator const& generator) {
-    return tiles
-        .visit_loaded_sectors(region,
-                              [&](typename Tiles::Array& sector, RectI const& window,
-                                  Vec2I const& sourceMin) -> std::expected<void, StarException> {
-                                  RectI dirty = RectI::null();
-                                  for (int x = window.x_min(); x < window.x_max(); ++x)
-                                      for (int y = window.y_min(); y < window.y_max(); ++y)
-                                          if (sector(x, y).collisionCacheDirty)
-                                              dirty.combine(RectI(x, y, x + 1, y + 1));
-                                  if (dirty.is_null())
-                                      return {};
+    return tiles.visit_loaded_sectors(
+        region, [&](typename Tiles::Array& sector, RectI const& window, Vec2I const& sourceMin) {
+            auto rebuild = [&](RectI const& dirty) -> std::expected<void, StarException> {
+                auto blocks = generator.get_blocks(
+                    RectI::with_size(sourceMin + (dirty.min() - window.min()), dirty.size()));
+                if (!blocks)
+                    return std::unexpected(std::move(blocks.error()));
 
-                                  // Only output is clipped to the window. The generator still samples its
-                                  // complete halo, including adjacent sectors and wrapped coordinates.
-                                  auto blocks = generator.get_blocks(
-                                      RectI::with_size(sourceMin + (dirty.min() - window.min()),
-                                                       dirty.size()));
-                                  if (!blocks)
-                                      return std::unexpected(std::move(blocks.error()));
-                                  for (int x = dirty.x_min(); x < dirty.x_max(); ++x) {
-                                      for (int y = dirty.y_min(); y < dirty.y_max(); ++y) {
-                                          auto& tile = sector(x, y);
-                                          tile.collisionCache.clear();
-                                          tile.collisionCacheDirty = true;
-                                      }
-                                  }
-                                  for (auto& block : *blocks) {
-                                      auto local = (block.space - sourceMin) + window.min();
-                                      auto appended =
-                                          sector(local[0], local[1])
-                                              .collisionCache.push_back(std::move(block));
-                                      if (!appended)
-                                          return std::unexpected(std::move(appended.error()));
-                                  }
-                                  for (int x = dirty.x_min(); x < dirty.x_max(); ++x)
-                                      for (int y = dirty.y_min(); y < dirty.y_max(); ++y)
-                                          sector(x, y).collisionCacheDirty = false;
-                                  return {};
-                              });
+                // No callbacks during publication. Only a failed refill needs
+                // another pass to mark the entire output window for retry.
+                for (int x = dirty.x_min(); x < dirty.x_max(); ++x) {
+                    for (int y = dirty.y_min(); y < dirty.y_max(); ++y) {
+                        auto& tile = sector(x, y);
+                        tile.collisionCache.clear();
+                        tile.collisionCacheDirty = false;
+                    }
+                }
+                for (auto& block : *blocks) {
+                    auto local = (block.space - sourceMin) + window.min();
+                    auto appended = sector(local[0], local[1]).collisionCache.push_back(
+                        std::move(block));
+                    if (!appended) {
+                        for (int x = dirty.x_min(); x < dirty.x_max(); ++x)
+                            for (int y = dirty.y_min(); y < dirty.y_max(); ++y)
+                                sector(x, y).collisionCacheDirty = true;
+                        return std::unexpected(std::move(appended.error()));
+                    }
+                }
+                return {};
+            };
+            return rebuild_dirty_windows<Tiles>(sector, window, rebuild);
+        });
 }
 
 template <world_tile_array Tiles, typename KindFor>
@@ -197,6 +242,19 @@ requires std::invocable<KindFor&, Vec2I const&, typename Tiles::Tile const&> &&
         return std::unexpected(StarException("Empty collision block predicate"));
     if (auto refreshed = refresh_collision_cache(tiles, region, generator); !refreshed)
         return std::unexpected(std::move(refreshed.error()));
+    // A physical tile may have been warmed in another image of the world.
+    // Keep the cached block stable across nested queries from the predicate.
+    CollisionBlock projected;
+    auto visit = [&](Vec2I const& pos, CollisionBlock const& block) {
+        if (block.space == pos)
+            return predicate(block);
+        Vec2F const offset = Vec2F(pos) - Vec2F(block.space);
+        projected = block;
+        projected.space = pos;
+        projected.poly.translate(offset);
+        projected.polyBounds.translate(offset);
+        return predicate(projected);
+    };
     return tiles.tile_satisfies(region,
                                 [&](Vec2I const& pos, typename Tiles::Tile const& tile)
                                     -> std::expected<bool, StarException> {
@@ -205,7 +263,7 @@ requires std::invocable<KindFor&, Vec2I const&, typename Tiles::Tile const&> &&
                                     if constexpr (Star::DEBUG_ENABLED)
                                         Star::star_assert_failed(!tile.collisionCacheDirty);
                                     for (auto const& block : tile.collisionCache) {
-                                        auto matched = predicate(block);
+                                        auto matched = visit(pos, block);
                                         if (!matched || *matched)
                                             return matched;
                                     }

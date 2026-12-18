@@ -623,7 +623,10 @@ PolyF const& MovementController::collision_poly() const {
 }
 
 void MovementController::set_collision_poly(PolyF const& poly) {
-    collisionPoly_.set(poly);
+    if (collisionPoly_.get() != poly) {
+        resting_ = false;
+        collisionPoly_.push(poly);
+    }
 }
 
 Vec2F MovementController::position() const {
@@ -950,6 +953,9 @@ std::expected<void, StarException> MovementController::tick_master(float dt) {
 
     // A staged free trajectory already includes all substeps. Only the owner
     // may publish fields and sample the world at the resulting position.
+    auto environmentBounds = [&](Vec2F pos) {
+        return collision_poly().empty() ? RectF(pos, pos) : local_bound_box().translated(pos);
+    };
     auto commitFlight = [&](Vec2F target) -> std::expected<void, StarException> {
         motion_.record_direct_commit_(initialVelocity != Vec2F{});
         resting_ = false;
@@ -963,7 +969,7 @@ std::expected<void, StarException> MovementController::tick_master(float dt) {
             commitFreePosition(target);
         }
         auto pos = position();
-        auto bounds = collision_poly().empty() ? RectF(pos, pos) : collision_bound_box();
+        auto bounds = environmentBounds(pos);
         if (auto result = sample_liquid_(worldRef, pos, bounds); !result)
             return result;
         surfaceMovingCollisionPosition_ = {};
@@ -1068,14 +1074,23 @@ std::expected<void, StarException> MovementController::tick_master(float dt) {
                 float maximumPlatformCorrection =
                     *parameters().maximumPlatformCorrection +
                     *parameters().maximumPlatformCorrectionVelocityFactor * velocityMagnitude;
-                auto resolved =
-                    collision_move_(workingCollisions_, body, movement, ignorePlatforms,
-                                    *parameters().enableSurfaceSlopeCorrection && !zero_g(),
-                                    maximumCorrection, maximumPlatformCorrection, body.center(),
-                                    stepDt, root_.simulation_batches().shared_world());
-                if (!resolved)
-                    return std::unexpected(std::move(resolved.error()));
-                result = *resolved;
+                bool slope = *parameters().enableSurfaceSlopeCorrection && !zero_g();
+                auto staged = i == 0 && !slope && island_
+                                  ? take_island_(body, movement, stepDt, maximumCorrection)
+                                  : std::nullopt;
+                if (staged) {
+                    result = *staged;
+                    if (motion_.bound())
+                        ++std::get<MotionRow::Bound>(motion_.location_).storage.acceptedIslands_;
+                } else {
+                    auto resolved =
+                        collision_move_(workingCollisions_, body, movement, ignorePlatforms, slope,
+                                        maximumCorrection, maximumPlatformCorrection, body.center(),
+                                        stepDt, root_.simulation_batches().shared_world());
+                    if (!resolved)
+                        return std::unexpected(std::move(resolved.error()));
+                    result = *resolved;
+                }
             }
 
             set_position(position() + result.movement);
@@ -1157,8 +1172,7 @@ std::expected<void, StarException> MovementController::tick_master(float dt) {
     // longer use that platform as the frame of reference for ground friction.
     Vec2F newVelocity = relativeVelocity + carriedVelocity;
     auto const finalPos = position();
-    auto const finalBounds =
-        collision_poly().empty() ? RectF(finalPos, finalPos) : collision_bound_box();
+    auto const finalBounds = environmentBounds(finalPos);
     if (auto result = sample_liquid_(worldRef, finalPos, finalBounds); !result)
         return std::unexpected(std::move(result.error()));
 
@@ -1341,19 +1355,17 @@ std::expected<void, StarException> MovementController::update_force_regions() {
 
 std::expected<void, StarException>
 MovementController::apply_force_regions_(World& worldRef, Vec2F const& pos, RectF const& bounds) {
-    auto const geometry = worldRef.geometry();
     static StringSet const emptyCategories;
-    auto const& categories = parameters().physicsEffectCategories
-                                 ? *parameters().physicsEffectCategories
-                                 : emptyCategories;
     std::optional<PolyF> body;
     float bodyArea = 0;
     appliedForceRegion_ = false;
 
     auto applyForce = [&]<physics_force_region Region>(
                           Region const& region) -> std::expected<bool, StarException> {
-        if (!region.categoryFilter.check(categories))
+        auto const& configured = parameters().physicsEffectCategories;
+        if (!region.categoryFilter.check(configured ? *configured : emptyCategories))
             return false;
+        auto const& geometry = worldRef.geometry();
         auto hit = geometry.rect_intersects_rect(bounds, region.bounding_box());
         if (!hit || !*hit)
             return hit;
@@ -1501,6 +1513,50 @@ std::expected<std::reference_wrapper<World>, StarException> MovementController::
     if (!world_)
         return std::unexpected(MovementControllerException("MovementController not initialized!"));
     return *world_;
+}
+
+void MovementController::solve_island_(Vec2F movement, float dt) {
+    // Called only for independent native projectile controllers, before
+    // callbacks. No world reads, virtual pose overrides or network writes.
+    if (workingCollisions_.size() != 1 || resting_)
+        return;
+    auto const& terrain = workingCollisions_.front();
+    if (terrain.movingCollisionId || terrain.collisionKind != CollisionKind::Block)
+        return;
+    auto rotation = MovementController::rotation();
+    auto position = MovementController::position();
+    auto bounds = motion_.local_bounds_(rotation).translated(position);
+    if (!bounds.translated(movement).intersects(terrain.polyBounds, false))
+        return;
+    if (!island_)
+        island_ = std::make_unique<TerrainIsland>();
+    auto& plan = *island_;
+    plan.body = collision_poly();
+    plan.body.rotate(rotation);
+    plan.body.translate(position);
+    plan.movement = movement;
+    plan.dt = dt;
+    plan.correction = *parameters().maximumCorrection;
+    // A single non-platform block makes both platform parameters irrelevant.
+    auto solved = collision_move_(workingCollisions_, plan.body, movement, false, false,
+                                  plan.correction, 0, plan.body.center(), dt, {});
+    plan.terrain = terrain;
+    plan.result = solved ? std::optional{*solved} : std::nullopt;
+}
+
+std::optional<MovementController::CollisionResult>
+MovementController::take_island_(PolyF const& body, Vec2F movement, float dt, float correction) {
+    auto& plan = *island_;
+    auto solved = std::exchange(plan.result, std::nullopt);
+    if (!solved || workingCollisions_.size() != 1 || plan.movement != movement || plan.dt != dt ||
+        plan.correction != correction || plan.body != body)
+        return {};
+    auto const& live = workingCollisions_.front();
+    if (live.movingCollisionId || live.collisionKind != CollisionKind::Block ||
+        live.polyBounds != plan.terrain.polyBounds ||
+        live.sortPosition != plan.terrain.sortPosition || live.poly != plan.terrain.poly)
+        return {};
+    return solved;
 }
 
 CollisionKind MovementController::max_or_null_collision_(CollisionKind a, CollisionKind b) {
@@ -1953,7 +2009,11 @@ void MovementController::update_parameters_(bool refreshInterpolators) {
     // Live network fields can diverge from their configured values. Restore
     // them even for a patch that omits collision_poly and mass.
     auto const& params = parameters();
-    collisionPoly_.set(*params.collisionPoly);
+    if (motion_.flag_(MotionFlag::CollisionEnabled) != *params.collisionEnabled ||
+        motion_.flag_(MotionFlag::GravityEnabled) != *params.gravityEnabled ||
+        motion_.scalar_(MotionScalar::GravityMultiplier) != *params.gravityMultiplier)
+        resting_ = false;
+    set_collision_poly(*params.collisionPoly);
     mass_.set(*params.mass);
     MotionRow::Scalar<MotionScalar::GravityMultiplier>{motion_}.set(*params.gravityMultiplier);
     MotionRow::Scalar<MotionScalar::MaxStep>{motion_}.set(*params.maxMovementPerStep);

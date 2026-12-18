@@ -229,7 +229,6 @@ int const EntityMap::MAXIMUM_ENTITY_BOUND_BOX = 10000;
 
 EntityMap::EntityMap(Vec2U const& worldSize, EntityId beginIdSpace, EntityId endIdSpace)
     : geometry_(worldSize),
-      spatialMap_(std::integral_constant<int, 16>{}),
       nextId_(beginIdSpace),
       beginIdSpace_(beginIdSpace),
       endIdSpace_(endIdSpace) {}
@@ -326,6 +325,14 @@ std::expected<void, StarException> EntityMap::add_entity(std::shared_ptr<Entity>
         registry_.retire_(slot->get());
         return std::unexpected(std::move(indexed.error()));
     }
+    if (source) {
+        auto added = physicsMap_.set(entityId, *rects, std::cref(indexed_entry_(*slot)));
+        if (!added) {
+            spatialMap_.remove(entityId);
+            registry_.retire_(slot->get());
+            return std::unexpected(std::move(added.error()));
+        }
+    }
     ++membershipRevision_;
     ++spatialRevision_;
     auto index = slot->get().handle.slot;
@@ -336,7 +343,6 @@ std::expected<void, StarException> EntityMap::add_entity(std::shared_ptr<Entity>
     if (neighborhood_ && matches_capability(mask, neighborhood_->required) &&
         intersects_region(neighborhood_->pieces, *rects))
         change_neighborhood_(*slot, true);
-    physicsSources_ += source;
     if (motion) {
         std::optional<std::reference_wrapper<ProjectileRow>> flight;
         auto role = MotionStorage::Role::Controller;
@@ -377,6 +383,8 @@ std::shared_ptr<Entity> EntityMap::resolve(EntityHandle handle) const {
 }
 
 std::shared_ptr<Entity> EntityMap::remove_entity(EntityId entityId) {
+    if (physicsMap_.size())
+        physicsMap_.remove(entityId);
     auto removed = spatialMap_.remove(entityId);
     if (!removed)
         return {};
@@ -385,8 +393,6 @@ std::shared_ptr<Entity> EntityMap::remove_entity(EntityId entityId) {
     ++spatialRevision_;
     if (neighborhood_)
         change_neighborhood_(*removed, false);
-    if (removed->get().capabilities & std::to_underlying(Capability::Physics))
-        --physicsSources_;
     return registry_.retire_(removed->get());
 }
 
@@ -471,6 +477,12 @@ EntityMap::update_entries_(LiveCallback const& callback, SortOrder const& sortOr
                 auto refreshed = entry.indexed.set(*rects);
                 if (!refreshed)
                     return std::unexpected(std::move(refreshed.error()));
+                // Both indices use the same sector scale. Publish the same
+                // validated pieces before the next entity can query them.
+                if (matches_capability(slot.capabilities, Capability::Physics)) {
+                    if (auto moved = physicsMap_.set(entityId, *rects); !moved)
+                        return std::unexpected(std::move(moved.error()));
+                }
                 if (track && wasInside != intersects_region(neighborhood_->pieces, *rects))
                     change_neighborhood_(entry.slot, !wasInside);
             }
@@ -630,29 +642,76 @@ EntityMap::update_entries_(LiveCallback const& callback, SortOrder const& sortOr
     auto& storage = registry_.motion();
     bool overlap = !sorted && storage.worth_staging_() &&
                    motion->batches.parallel(storage.handles().size(), 1024);
-    return pipeline.run(overlap ? motion->batches : SimulationBatches{},
-                        [&](Job job) -> std::expected<void, StarException> {
-                            switch (job) {
-                                case Job::Collect:
-                                    if (!sorted)
-                                        collect();
-                                    break;
-                                case Job::Integrate:
-                                    return storage.prepare(motion->dt, motion->batches,
-                                                           motion->geometry);
-                                case Job::Sample:
-                                    storage.sample_(motion->sample);
-                                    break;
-                                case Job::Order:
-                                    order();
-                                    break;
-                                case Job::Commit:
-                                    return commit();
-                                case Job::Count:
-                                    std::abort();
-                            }
-                            return {};
-                        });
+    return pipeline
+        .run(overlap ? motion->batches : SimulationBatches{},
+             [&](Job job) -> std::expected<void, StarException> {
+                 switch (job) {
+                     case Job::Collect:
+                         if (!sorted)
+                             collect();
+                         break;
+                     case Job::Integrate:
+                         return storage.prepare(motion->dt, motion->batches, motion->geometry);
+                     case Job::Sample:
+                         {
+                             storage.sample_(motion->sample);
+                             // Preparing contacts is legal only for native master rows.
+                             // Resolve the owner on this thread; workers touch separate
+                             // private buffers, never entity maps or live terrain.
+                             constexpr std::size_t GRAIN = 64;
+                             if (!motion->removals || storage.predictions_.empty() ||
+                                 !motion->batches.parallel(storage.rows_.size(), GRAIN))
+                                 break;
+                             struct Island {
+                                 std::reference_wrapper<MovementController> controller;
+                                 Vec2F movement;
+                                 float dt;
+                             };
+                             SmallList<Island, 16> islands;
+                             for (std::size_t w = 0; w < storage.activity_.size(); ++w) {
+                                 auto bits = storage.activity_[w].collision;
+                                 for (; bits; bits &= bits - 1) {
+                                     auto i = w * 64 + std::countr_zero(bits);
+                                     if (i >= storage.predictions_.size() ||
+                                         storage.predictions_[i].handle != storage.handles_[i])
+                                         continue;
+                                     auto const& plan = storage.predictions_[i].integration;
+                                     if (!plan.steps || !std::holds_alternative<RectF>(plan.path))
+                                         continue;
+                                     auto& slot = registry_.slots_[storage.handles_[i].slot];
+                                     auto shot = as_ref<Projectile>(*slot.owner);
+                                     if (!shot)
+                                         continue;
+                                     auto& body = *shot->get().movementController_;
+                                     if (body.workingCollisions_.size() == 1)
+                                         islands.emplace_back(
+                                             Island{body, plan.movement, motion->dt / plan.steps});
+                                 }
+                             }
+                             if (!motion->batches.parallel(islands.size(), GRAIN))
+                                 break;
+                             return motion->batches
+                                 .run(islands.size(), GRAIN,
+                                      [&](std::size_t first, std::size_t end,
+                                          std::size_t) -> std::expected<void, StarException> {
+                                          for (auto i = first; i < end; ++i) {
+                                              auto const& job = islands[i];
+                                              job.controller.get().solve_island_(job.movement,
+                                                                                 job.dt);
+                                          }
+                                          return {};
+                                      });
+                         }
+                     case Job::Order:
+                         order();
+                         break;
+                     case Job::Commit:
+                         return commit();
+                     case Job::Count:
+                         std::abort();
+                 }
+                 return {};
+             });
 }
 
 EntityId EntityMap::unique_entity_id(String const& uniqueId) const {
@@ -827,9 +886,17 @@ EntityMap::collect_region_(RectF const& bounds, Capability required, RegionHits&
         }
     }
 
-    using EntryRef = std::reference_wrapper<SpatialMap::Entry const>;
     SmallList<EntryRef, NEIGHBORHOOD_LIMIT> retained;
-    if (reuse) {
+    if (required == Capability::Physics) {
+        auto result =
+            physicsMap_.for_each(*rects, [&](EntryRef node) { retained.push_back(node); });
+        if (!result)
+            return std::unexpected(std::move(result.error()));
+        // The secondary hash deduplicates closed pieces in its own node order.
+        // Restore primary order before snapshotting slots for reentrant callbacks.
+        std::ranges::sort(retained, std::less<>{},
+                          [](EntryRef node) { return std::addressof(node.get()); });
+    } else if (reuse) {
         for (auto slot : neighborhood_->hits) {
             auto const& indexed = indexed_entry_(slot);
             if (intersects_region(*rects, indexed.rects))
@@ -853,7 +920,7 @@ EntityMap::collect_region_(RectF const& bounds, Capability required, RegionHits&
         }
         hits.emplace_back(slot);
     };
-    if (!reuse || !exposed.empty()) {
+    if (required != Capability::Physics && (!reuse || !exposed.empty())) {
         auto result =
             reuse ? spatialMap_.for_each(exposed, append) : spatialMap_.for_each(*rects, append);
         if (!result)
@@ -871,7 +938,7 @@ std::expected<bool, StarException>
 EntityMap::visit_region_(RectF const& bounds, Filter const& filter, Capability required) const {
     if (bounds.is_null())
         return false;
-    if (required == Capability::Physics && !physicsSources_) {
+    if (required == Capability::Physics && !physicsMap_.size()) {
         // Preserve query errors even when no spatial scan is necessary.
         if (!valid_spatial_bounds(bounds))
             return std::unexpected(EntityMapException("Invalid spatial bounds"));

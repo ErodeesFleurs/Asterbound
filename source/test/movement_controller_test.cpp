@@ -284,6 +284,25 @@ const GameTestRegistration MOVEMENT_TERRAIN_CONTACT_PRESERVES_POSITION_AND_VELOC
         EXPECT_FALSE(controller->is_collision_stuck());
         EXPECT_FALSE(controller->is_null_colliding());
 
+        // A sleeping point has no contacts. Giving it a body must wake it
+        // immediately, even with no position or velocity change.
+        {
+            auto sleeping = parameters;
+            sleeping.restDuration = 30;
+            sleeping.gravityEnabled = false;
+            sleeping.collisionPoly = PolyF{};
+            auto madePoint = MovementController::create(root, sleeping);
+            ASSERT_TRUE(madePoint);
+            auto body = *madePoint;
+            body->init(*world);
+            auto release = make_scope_exit([&] { body->uninit(); });
+            body->set_position(Vec2F(origin) + Vec2F(4, 1.125f));
+            ASSERT_TRUE(body->tick_master(1.f / 60));
+            body->set_collision_poly(*parameters.collisionPoly);
+            ASSERT_TRUE(body->tick_master(1.f / 60));
+            EXPECT_NEAR(body->y_position() - origin[1], 1.25f, 0.001f);
+        }
+
         // A scalar patch must restore the configured shape after a live override.
         controller->set_collision_poly(PolyF{});
         MovementParameters scalar;

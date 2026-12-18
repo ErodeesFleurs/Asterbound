@@ -1732,7 +1732,6 @@ struct FinalizedTilePatch {
     MaterialHue backgroundModHueShift = {};
     MaterialColorVariant backgroundColorVariant = DEFAULT_MATERIAL_COLOR_VARIANT;
     CollisionKind collision = CollisionKind::Null;
-    bool collisionCacheDirty = true;
     LiquidStore liquid;
 };
 
@@ -1863,7 +1862,6 @@ finalized_tile_patch(WorldTemplate const& worldTemplate, MaterialDatabase const&
                      TileNeighborFields const& above, TileNeighborFields const& below,
                      bool adjust_liquid_and_color) {
     ServerTile computed = source;
-    computed.collisionCacheDirty = source.collisionCacheDirty;
     if (adjust_liquid_and_color) {
         if (computed.liquid.source) {
             auto blockInfoResult = worldTemplate.block_info(position[0], position[1]);
@@ -1899,12 +1897,11 @@ finalized_tile_patch(WorldTemplate const& worldTemplate, MaterialDatabase const&
     patch.backgroundModHueShift = computed.backgroundModHueShift;
     patch.backgroundColorVariant = computed.backgroundColorVariant;
     patch.collision = computed.collision;
-    patch.collisionCacheDirty = computed.collisionCacheDirty;
     patch.liquid = computed.liquid;
     return patch;
 }
 
-void commit_finalized_tile(ServerTile& tile, FinalizedTilePatch const& patch) {
+bool commit_finalized_tile(ServerTile& tile, FinalizedTilePatch const& patch) {
     tile.foreground = patch.foreground;
     tile.foregroundHueShift = patch.foregroundHueShift;
     tile.foregroundMod = patch.foregroundMod;
@@ -1915,9 +1912,8 @@ void commit_finalized_tile(ServerTile& tile, FinalizedTilePatch const& patch) {
     tile.backgroundMod = patch.backgroundMod;
     tile.backgroundModHueShift = patch.backgroundModHueShift;
     tile.backgroundColorVariant = patch.backgroundColorVariant;
-    tile.collision = patch.collision;
-    tile.collisionCacheDirty = patch.collisionCacheDirty;
     tile.liquid = patch.liquid;
+    return tile.update_collision(patch.collision);
 }
 
 std::expected<void, StarException>
@@ -1975,6 +1971,7 @@ finalize_sector_tiles(WorldTemplate const& worldTemplate, MaterialDatabase const
     if (!ran)
         return std::unexpected(std::move(ran.error()));
 
+    RectI changed = RectI::null();
     for (std::size_t slot = 0; slot < slotCount; ++slot) {
         for (auto const& patch : partitions[slot]) {
             auto tile = tiles.modify_tile(patch.position);
@@ -1983,10 +1980,11 @@ finalize_sector_tiles(WorldTemplate const& worldTemplate, MaterialDatabase const
             }
             if (!tile)
                 continue;
-            commit_finalized_tile(tile->get(), patch);
+            if (commit_finalized_tile(tile->get(), patch))
+                changed.combine(RectI::with_size(patch.position, {1, 1}));
         }
     }
-    world_impl::invalidate_collision_cache(tiles, sectorTiles);
+    world_impl::invalidate_collision_cache(tiles, changed);
     return {};
 }
 

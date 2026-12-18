@@ -59,6 +59,9 @@ void benchmark_spatial_trace(benchmark::State& state, std::span<Star::RectF cons
 
 namespace Star {
 struct WorldServerTestAccess {
+    static std::size_t accepted_islands(WorldServer const& world) {
+        return WorldReplayAccess::entities(world).registry().motion().acceptedIslands_;
+    }
     static void serial_motion(WorldServer& world) {
         world.motionBatches_ = {};
     }
@@ -1205,6 +1208,7 @@ struct ProjectileLoad {
     unsigned terrain;
     unsigned scripted;
     unsigned spawnedPerTick;
+    bool islands = false;
 };
 
 std::expected<void, StarException> place_projectile_wall(Root& root, WorldServer& world) {
@@ -1292,7 +1296,11 @@ std::expected<void, StarException> run_projectile_load(benchmark::State& state, 
     scripted.reserve(load.scripted);
     current.reserve(load.spawnedPerTick);
     previous.reserve(load.spawnedPerTick);
-    auto wallStart = [](unsigned i) {
+    auto wallStart = [&](unsigned i) {
+        // Marching squares span half-tile to half-tile. Use their centers
+        // for singleton islands; the original workload straddles two cells.
+        if (load.islands)
+            return Vec2F(999.5f, 961.f + float(i % 32));
         return Vec2F(999.625f - float(i / 32) * 0.05f, 960.5f + float(i % 32));
     };
     if (load.terrain) {
@@ -1308,9 +1316,20 @@ std::expected<void, StarException> run_projectile_load(benchmark::State& state, 
         })");
         if (!movement)
             return std::unexpected(std::move(movement.error()));
+        if (load.islands) {
+            movement = movement->set("enableSurfaceSlopeCorrection", Json(false));
+            if (!movement)
+                return std::unexpected(std::move(movement.error()));
+            movement = movement->set("maximumCorrection", Json(0.2f));
+            if (!movement)
+                return std::unexpected(std::move(movement.error()));
+            movement = movement->set("maxMovementPerStep", Json(0.f));
+            if (!movement)
+                return std::unexpected(std::move(movement.error()));
+        }
         auto config = parameters(10, false, std::move(*movement));
         for (unsigned i = 0; i < load.terrain; ++i)
-            if (auto added = spawn(config, wallStart(i), 30, terrain); !added)
+            if (auto added = spawn(config, wallStart(i), load.islands ? 15 : 30, terrain); !added)
                 return added;
     }
     Json freeFlight = JsonObject{{"collisionEnabled", false},
@@ -1330,6 +1349,7 @@ std::expected<void, StarException> run_projectile_load(benchmark::State& state, 
     // A wave must move on its first tick and be reaped on its second. Keep IDs,
     // not owning references that would defer destruction beyond the measured tick.
     auto shortLived = parameters(1.5f * STRESS_DT, false, std::move(freeFlight));
+    std::size_t accepted = 0;
     for (auto _ : state) {
         (void)_;
         for (unsigned i = 0; i < load.spawnedPerTick; ++i)
@@ -1337,6 +1357,8 @@ std::expected<void, StarException> run_projectile_load(benchmark::State& state, 
                 return added;
         if (auto updated = world.update(STRESS_DT); !updated)
             return std::unexpected(std::move(updated.error()));
+        if (load.islands)
+            accepted += WorldServerTestAccess::accepted_islands(world);
         if (load.spawnedPerTick) {
             state.PauseTiming();
             bool valid =
@@ -1359,7 +1381,7 @@ std::expected<void, StarException> run_projectile_load(benchmark::State& state, 
             return std::unexpected(StarException::format("Wall projectile {} was removed", i));
         auto velocity = shot->velocity();
         if (!(shot->position()[0] < wallStart(i)[0]) || shot->position()[1] != wallStart(i)[1] ||
-            velocity[1] != 0 || !(std::abs(velocity[0] + 30) <= 0.001f))
+            velocity[1] != 0 || !(std::abs(velocity[0] + (load.islands ? 15 : 30)) <= 0.001f))
             return std::unexpected(
                 StarException::
                     format("Wall projectile {} failed to rebound: start {}, end {}, velocity {}", i,
@@ -1372,6 +1394,13 @@ std::expected<void, StarException> run_projectile_load(benchmark::State& state, 
         if (!shot || shot->position() != lane(i, 928) + Vec2F(travel, 0))
             return std::unexpected(
                 StarException("Scripted projectile missed a Lua velocity update"));
+    }
+    if (load.islands) {
+        state.counters["accepted_islands"] = double(accepted);
+        if (accepted != load.terrain)
+            return std::unexpected(
+                StarException::format("Expected one validated terrain solve per shot, got {}",
+                                      accepted));
     }
     state.counters["terrain"] = load.terrain;
     state.counters["scripted"] = load.scripted;
@@ -1671,6 +1700,7 @@ register_stress_network_benchmarks(PerformanceBenchmarkSession& session) {
             ->Unit(benchmark::kMillisecond);
     };
     registerLoad("Stress/World/TerrainCollision", {1024, 0, 0});
+    registerLoad("Stress/World/TerrainIslands", {1024, 0, 0, true});
     registerLoad("Stress/World/LuaProjectile", {0, 128, 0});
     registerLoad("Stress/World/ProjectileChurn", {0, 0, 256});
     registerLoad("Stress/World/MixedProjectiles", {1024, 128, 256});
