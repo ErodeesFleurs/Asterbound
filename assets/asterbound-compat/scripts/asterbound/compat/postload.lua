@@ -21,6 +21,11 @@ for _, metadata in pairs(AsterCompat.metadata) do
 end
 if AsterCompat.bundledOnly then return end
 
+-- A mod can introduce flicker through a patch on a stock object.
+for _, path in ipairs(assets.scan(".object")) do
+  assets.patch(path, "/scripts/asterbound/compat/object_flicker.patch.lua")
+end
+
 -- Image aliases are a mod-only convention, unlike the general migrations.
 local function patchImages(paths)
   for _, path in ipairs(paths) do

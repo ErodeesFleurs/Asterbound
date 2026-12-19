@@ -55,27 +55,93 @@ def fixtures(tmp):
         wrapper, kept = f'/{name}.config', f'/{name}-original.config'
         put(base, wrapper, {})
         target = pin(kept, put(base, kept, {}))
-        raw = put(mod, wrapper + '.patch', {'fromSource': 1})
-        put(mod, kept + '.patch', raw if name == 'equal' else {'fromSource': 2})
-        put(overlay, wrapper + '.patch', {'later': True})
-        rules.append(dict(kind='patch', name='source', target=wrapper,
-                          suppressDuplicatePatch=kept + '.patch', guards=[dict(name='targets', **target)],
-                          **pin(wrapper + '.patch', raw)))
-    put(compat, f'{COMPAT}/collection.config', [dict(group='smoke', providers=['source'],
-                                                     guardSets={'shared': [guard]})])
-    put(compat, f'{COMPAT}/collection_smoke.config', rules)
-    probe = tmp / 'probe'
-    put(probe, '_metadata', dict(name='probe', priority=1900000000, requires=['asterbound_compat'],
-                                 scripts={'postLoad': ['/probe.lua']}))
-    put(probe, '/probe.lua', r'''
+        raw = put(mod, wrapper + ".patch", {"fromSource": 1})
+        put(mod, kept + ".patch", raw if name == "equal" else {"fromSource": 2})
+        put(overlay, wrapper + ".patch", {"later": True})
+        rules.append(
+            dict(
+                kind="patch",
+                name="source",
+                target=wrapper,
+                suppressDuplicatePatch=kept + ".patch",
+                guards=[dict(name="targets", **target)],
+                **pin(wrapper + ".patch", raw),
+            )
+        )
+    put(
+        compat,
+        f"{COMPAT}/collection.config",
+        [{"group": "smoke", "providers": ["source"], "guardSets": {"shared": [guard]}}],
+    )
+    put(compat, f"{COMPAT}/collection_smoke.config", rules)
+    # Check the merged object, including a period introduced by another provider.
+    put(base, "/steady.object", {"lightColor": [10, 20, 30], "lightType": "Point"})
+    put(
+        overlay,
+        "/steady.object.patch",
+        {"flickerPeriod": 0, "flickerIntensityVariance": -2},
+    )
+    put(mod, "/negative.object", {"flickerPeriod": -1, "pointLight": True})
+    put(
+        mod,
+        "/clamp.object",
+        {
+            "flickerPeriod": 1,
+            "flickerPeriodVariance": -0.5,
+            "flickerIntensityVariance": -1,
+            "flickerMinIntensity": 0.8,
+        },
+    )
+    put(
+        mod,
+        "/valid.object",
+        {
+            "flickerPeriod": 1,
+            "flickerPeriodVariance": 2,
+            "flickerMinIntensity": 1,
+            "flickerMaxIntensity": 0,
+        },
+    )
+    put(
+        mod,
+        "/inactive.object",
+        {"flickerPeriodVariance": -1, "scriptConfig": {"flickerPeriod": 0}},
+    )
+    put(
+        mod, "/malformed.object", {"flickerPeriod": "0", "flickerIntensityVariance": -1}
+    )
+    probe = tmp / "probe"
+    put(
+        probe,
+        "_metadata",
+        {
+            "name": "probe",
+            "priority": 1900000000,
+            "requires": ["asterbound_compat"],
+            "scripts": {"postLoad": ["/probe.lua"]},
+        },
+    )
+    put(
+        probe,
+        "/probe.lua",
+        r"""
 assert(assets.bytes('/first.txt') == 'done\r\n' and assets.bytes('/last.txt') == 'done\r\n')
 assert(assets.bytes('/changed.txt') == 'other\r\n' and assets.bytes('/raw.txt') == 'input\r\n')
 assert(sb.jsonEqual(assets.json('/equal.config'), {later=true}))
 assert(sb.jsonEqual(assets.json('/equal-original.config'), {fromSource=1}))
 assert(sb.jsonEqual(assets.json('/different.config'), {fromSource=1,later=true}))
 assert(sb.jsonEqual(assets.json('/different-original.config'), {fromSource=2}))
+assert(sb.jsonEqual(assets.json('/steady.object'), {lightColor={10,20,30},lightType='Point',flickerIntensityVariance=-2}))
+assert(sb.jsonEqual(assets.json('/negative.object'), {pointLight=true}))
+assert(sb.jsonEqual(assets.json('/clamp.object'), {
+  flickerPeriod=1,flickerPeriodVariance=0,flickerIntensityVariance=0,flickerMinIntensity=0.8}))
+assert(sb.jsonEqual(assets.json('/valid.object'), {
+  flickerPeriod=1,flickerPeriodVariance=2,flickerMinIntensity=1,flickerMaxIntensity=0}))
+assert(sb.jsonEqual(assets.json('/inactive.object'), {flickerPeriodVariance=-1,scriptConfig={flickerPeriod=0}}))
+assert(sb.jsonEqual(assets.json('/malformed.object'), {flickerPeriod='0',flickerIntensityVariance=-1}))
 sb.logInfo('Compatibility fixtures passed')
-''')
+""",
+    )
     return [base, mod, overlay, compat, probe]
 
 

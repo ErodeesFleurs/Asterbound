@@ -129,6 +129,7 @@ These rules apply to matching formats, including new mod versions. They change l
 - **Help:** `/help` headings accept a single legacy `%s` instead of `<commands>`. Escaped, multiple or already migrated placeholders and individual command descriptions are left alone.
 - **Damage teams:** Monster `baseParameters.damageTeam`, NPC `damageTeam` and unambiguous monster, NPC and supported monster-spawner parameters in Tiled dungeon maps accept legacy numbers. Values truncate toward zero, then wrap into `0–255` (`666 → 154`). Script payloads, unrelated objects and shared map defaults are not rewritten.
 - **Images:** Mod projectiles can use a PNG path in `frames` when `image` is absent. Material items can use the misspelling `inventoryIcom` when `inventoryIcon` is absent. The referenced PNG must exist; frame counts and explicit destination fields are preserved.
+- **Object lights:** In `.object` files, a zero or negative `flickerPeriod` disables flicker without removing the light. With a positive period, negative `flickerPeriodVariance` and `flickerIntensityVariance` values become zero. Reversed intensity endpoints and positive variances larger than the period are valid and remain unchanged.
 
 ### Guarded repairs
 
