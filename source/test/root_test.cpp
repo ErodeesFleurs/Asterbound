@@ -10103,6 +10103,8 @@ const GameTestRegistration INVENTORY_NETWORK_RETRY(
         auto written = write_isolation_modules(
             overlay,
             {{"preload.config", "[]"},
+             {"metamaterials.config", "[]"},
+             {"client.config", R"({"defaultFootstepSound":"/fixture.ogg"})"},
              {"codex.config", "{}"},
              {"items/defaultParameters.config",
               R"({"defaultMaxStack":10,"missingIcon":[],"defaultPrice":0,"defaultTimeToLive":10,"pickupSounds":[]})"},
@@ -10126,13 +10128,14 @@ const GameTestRegistration INVENTORY_NETWORK_RETRY(
         if (!GameTest::check(root.has_value(), "create the isolated root"))
             return;
         auto config = (*root)->configuration();
+        ASSERT_TRUE(config) << config.error().what();
         auto database = (*root)->content().get<ItemDatabase>();
+        ASSERT_TRUE(database) << database.error().what();
         auto sender = inventory_transaction_probe(**root);
+        ASSERT_TRUE(sender) << sender.error().what();
         auto receiver = inventory_transaction_probe(**root);
-        if (!GameTest::check(config && database && sender && receiver &&
-                                 (*config)->set("inventoryNetRetryBlocked", false),
-                             "create send and receive inventories using the fixture item catalog"))
-            return;
+        ASSERT_TRUE(receiver) << receiver.error().what();
+        ASSERT_TRUE((*config)->set("inventoryNetRetryBlocked", false));
 
         constexpr auto TOOL = EssentialItem::WireTool;
         auto original = (*database)->from_json("inventory-net-retry");

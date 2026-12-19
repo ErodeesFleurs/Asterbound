@@ -15575,6 +15575,13 @@ const GameTestRegistration PANE_LAYER_DISMISS(
 const GameTestRegistration PANE_LOOP_LIFETIME(
     "PaneAudio", "DismissStopsInfiniteLoopsButLeavesOneShots", [](GameTest& fixture) {
         auto& root = fixture.root();
+        auto config = root.configuration();
+        ASSERT_TRUE(config) << config.error().what();
+        auto bindingsBefore = (*config)->get("bindings");
+        ASSERT_TRUE(bindingsBefore) << bindingsBefore.error().what();
+        ASSERT_TRUE((*config)->set("bindings", JsonObject{}));
+        auto restore =
+            make_scope_exit([&] { EXPECT_TRUE((*config)->set("bindings", *bindingsBefore)); });
         auto mixer = std::make_shared<Mixer>(root.logger(), 44100, 2);
         auto gui = GuiContext::create(root, mixer, {});
         ASSERT_TRUE(gui) << gui.error().what();
