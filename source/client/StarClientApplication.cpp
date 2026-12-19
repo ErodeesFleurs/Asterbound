@@ -1100,9 +1100,13 @@ std::expected<void, StarException> ClientApplication::render() {
             auto& camera = worldPainter_->camera();
             auto playerEpoch = player_ ? player_->presentation_epoch() : 0;
             auto renderEpoch = presentation.epoch();
-            if (presentedWorld_.lock() != worldClient || presentedPlayer_.lock() != player_ ||
-                presentedPlayerEpoch_ != playerEpoch || presentedRenderEpoch_ != renderEpoch) {
+            bool const viewChanged = presentedWorld_.lock() != worldClient ||
+                                     presentedPlayer_.lock() != player_ ||
+                                     presentedPlayerEpoch_ != playerEpoch;
+            // Dropped ticks invalidate interpolation, not the last world-space lightmap.
+            if (viewChanged)
                 frames_.reset();
+            if (viewChanged || presentedRenderEpoch_ != renderEpoch) {
                 worldClient->reset_presentation();
                 camera.reset_presentation();
                 presentedWorld_ = worldClient;

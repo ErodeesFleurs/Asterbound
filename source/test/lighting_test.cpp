@@ -1599,9 +1599,23 @@ const GameTestRegistration CLIENT_LIGHTING_FRAME_HANDOFF(
         ASSERT_EQ(take(), true);
 
         world.set_async_lighting(true);
+        // The client takes exactly once before painting. A late first result must
+        // not expose the unlit tiles, even when the recycled display has old pixels.
+        auto firstLitFrame = [&](RectI window) {
+            ASSERT_TRUE(render(window));
+            ASSERT_EQ(take(), true);
+            ASSERT_TRUE(display.lightMapRevision);
+            EXPECT_EQ(display.lightMinPosition, window.padded(1).min());
+            EXPECT_EQ(display.lightMap.size(), Vec2U(window.padded(1).size()));
+        };
         RectI const first(48, 52, 60, 66);
+        ASSERT_NO_FATAL_FAILURE(firstLitFrame(wide));
+        auto const wideRevision = display.lightMapRevision;
+        world.reset_presentation();
+        ASSERT_EQ(take(), false);
+        EXPECT_EQ(display.lightMapRevision, wideRevision);
         ASSERT_TRUE(render(first));
-        ASSERT_NO_FATAL_FAILURE(awaitOrigin(first, false));  // No second render to kick the worker.
+        ASSERT_NO_FATAL_FAILURE(awaitOrigin(first, false));
         ASSERT_EQ(take(), false);
 
         ASSERT_TRUE(render(wide));
@@ -1645,11 +1659,9 @@ const GameTestRegistration CLIENT_LIGHTING_FRAME_HANDOFF(
         EXPECT_EQ(take(), false);
         EXPECT_FALSE(display.lightMapRevision);
         RectI const next(18, 23, 31, 39);
-        ASSERT_TRUE(render(next));
+        ASSERT_NO_FATAL_FAILURE(firstLitFrame(next));
         EXPECT_TRUE(display.backgroundOverlays.empty());
-        ASSERT_NO_FATAL_FAILURE(awaitOrigin(next, false));
         EXPECT_EQ(take(), false);
-        ASSERT_TRUE(display.lightMapRevision);
         EXPECT_NE(display.lightMapRevision->generation, stoppedGeneration);
         auto nextStructure = emptyStructure->set("foregroundOverlays", JsonArray{overlay});
         ASSERT_TRUE(nextStructure);
@@ -1667,9 +1679,8 @@ const GameTestRegistration CLIENT_LIGHTING_FRAME_HANDOFF(
         EXPECT_EQ(take(), false);
         world.set_full_bright(false);
         EXPECT_EQ(take(), false);  // No lighting may reappear before a new submission.
-        ASSERT_TRUE(render(next));
+        ASSERT_NO_FATAL_FAILURE(firstLitFrame(next));
         EXPECT_FALSE(display.isFullbright);
-        ASSERT_NO_FATAL_FAILURE(awaitOrigin(next, false));
 
         // Retire async work on a mode change and publish synchronously again.
         ASSERT_TRUE(render(wide));
@@ -1698,9 +1709,7 @@ const GameTestRegistration CLIENT_LIGHTING_FRAME_HANDOFF(
         // it nor the last displayed revision may survive into the new frame.
         EXPECT_EQ(take(), false);
         EXPECT_FALSE(display.lightMapRevision);
-        ASSERT_TRUE(render(first));
-        ASSERT_NO_FATAL_FAILURE(awaitOrigin(first, false));
-        ASSERT_TRUE(display.lightMapRevision);
+        ASSERT_NO_FATAL_FAILURE(firstLitFrame(first));
         EXPECT_NE(display.lightMapRevision->generation, previous);
         auto const oldClientGeneration = display.lightMapRevision->generation;
         ASSERT_TRUE(world.close());

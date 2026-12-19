@@ -448,6 +448,8 @@ public:
     collect_liquid(List<Vec2I> const& tilePositions, LiquidId liquidId,
                    std::optional<EntityId> collector = {});
 
+    // Poll when the display has a valid map. Otherwise wait only for work already
+    // submitted for this generation, never for a future render to submit it.
     [[nodiscard]] std::expected<bool, StarException> wait_for_lighting(
         std::optional<std::reference_wrapper<WorldRenderData>> renderData = std::nullopt);
 
@@ -606,6 +608,8 @@ private:
 
         std::mutex mutex_;
         std::condition_variable ready_;
+        std::condition_variable published_;
+        std::optional<std::uint64_t> calculatingGeneration_;
         bool pendingReady_ = false;
         bool stopping_ = false;
         std::uint64_t generation_ = 0;

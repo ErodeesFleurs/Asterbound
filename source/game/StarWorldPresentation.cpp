@@ -1827,13 +1827,23 @@ void WorldClient::LightingPipeline::validate_display(WorldRenderData& renderData
 
 std::expected<bool, StarException> WorldClient::LightingPipeline::take(
     std::optional<std::reference_wrapper<WorldRenderData>> renderData) {
-    std::lock_guard lock(mutex_);
+    std::unique_lock lock(mutex_);
+    if (renderData) {
+        validate_display(renderData->get());
+        // A missing revision would draw the entire terrain unlit. Only the owner
+        // can submit, reset or stop; the worker may still be finishing a retired job.
+        if (!renderData->get().lightMapRevision) {
+            published_.wait(lock, [&] {
+                return completed_.ready || error_ ||
+                       (!pendingReady_ && calculatingGeneration_ != generation_);
+            });
+        }
+    }
     if (auto error = std::exchange(error_, {}))
         return std::unexpected(std::move(*error));
     if (!renderData)
         return false;
     auto& display = renderData->get();
-    validate_display(display);
     if (!completed_.take(display.lightMap, display.lightMinPosition))
         return false;
     display.lightMapRevision = LightmapRevision{generation_, ++publication_};
@@ -1900,6 +1910,7 @@ std::expected<void, StarException> WorldClient::LightingPipeline::run_(LogMap& l
             return {};
 
         auto const generation = generation_;
+        calculatingGeneration_ = generation;
         std::swap(frame, pending_);
         pendingReady_ = false;
         lock.unlock();
@@ -1910,8 +1921,10 @@ std::expected<void, StarException> WorldClient::LightingPipeline::run_(LogMap& l
             log_lighting_time(log, "client_render_world_async_light_calc",
                               LightingClock::now() - start);
         lock.lock();
+        calculatingGeneration_.reset();
         if (!calculated && generation == generation_ && !error_)
             error_.emplace(std::move(calculated.error()));
+        published_.notify_one();
     }
 }
 
