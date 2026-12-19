@@ -260,6 +260,8 @@ function init()
   end
   table.sort(groups, byName)
 
+  -- The pane keeps its widgets across Lua sessions.
+  widget.removeChild(OPTIONS, "rows")
   widget.clearListItems(GROUP_LIST)
   local first
   for _, group in ipairs(groups) do
