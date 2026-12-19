@@ -170,6 +170,21 @@ import star.shaders_menu;
 
 namespace Star {
 
+namespace {
+struct SurfaceToggle {
+    std::string_view checkbox;
+    std::string_view key;
+    bool requiresOptics;
+};
+
+constexpr SurfaceToggle SURFACE_TOGGLES[] = {
+    {"enhancedLightingCheckbox", "enhancedLighting", false},
+    {"waterEffectsCheckbox", "waterEffects", false},
+    {"terrainShadowsCheckbox", "terrainShadows", true},
+    {"terrainBounceCheckbox", "terrainBounce", true},
+    {"materialReflectionCheckbox", "materialReflection", true}};
+}  // namespace
+
 GraphicsMenu::GraphicsMenu(GuiContext& guiContext, PaneManager& manager)
     : Pane(guiContext),
       paneManager_(std::ref(manager)) {}
@@ -345,15 +360,7 @@ std::expected<void, StarException> GraphicsMenu::init_(std::shared_ptr<UniverseC
                                  return sync_gui_();
                              });
     // Texture, surface optics and presentation timing remain staged until Apply.
-    for (auto const& [callback, key] :
-         {std::pair{std::string_view("textureLimitCheckbox"),
-                    std::string_view("limitTextureAtlasSize")},
-          std::pair{std::string_view("multiTextureCheckbox"),
-                    std::string_view("useMultiTexturing")},
-          std::pair{std::string_view("vsyncCheckbox"), std::string_view("vsync")},
-          std::pair{std::string_view("enhancedLightingCheckbox"),
-                    std::string_view("enhancedLighting")},
-          std::pair{std::string_view("waterEffectsCheckbox"), std::string_view("waterEffects")}}) {
+    auto stageCheckbox = [&](std::string_view callback, std::string_view key) {
         reader.register_callback(callback,
                                  [this, callback,
                                   key](Widget&) -> std::expected<void, StarException> {
@@ -363,7 +370,12 @@ std::expected<void, StarException> GraphicsMenu::init_(std::shared_ptr<UniverseC
                                      localChanges_.set(key, (*button)->is_checked());
                                      return sync_gui_();
                                  });
-    }
+    };
+    stageCheckbox("textureLimitCheckbox", "limitTextureAtlasSize");
+    stageCheckbox("multiTextureCheckbox", "useMultiTexturing");
+    stageCheckbox("vsyncCheckbox", "vsync");
+    for (auto const& toggle : SURFACE_TOGGLES)
+        stageCheckbox(toggle.checkbox, toggle.key);
     reader.register_callback("hardwareCursorCheckbox",
                              [this](Widget&) -> std::expected<void, StarException> {
                                  auto button =
@@ -525,8 +537,6 @@ StringList const GraphicsMenu::CONFIG_KEYS = {"fullscreenResolution",
                                               "monochromeLighting",
                                               "newLighting",
                                               "hdr",
-                                              "enhancedLighting",
-                                              "waterEffects",
                                               "renderOutput",
                                               "renderExposure",
                                               "hdrPaperWhite",
@@ -563,11 +573,12 @@ std::expected<void, StarException> GraphicsMenu::init_config_() {
     localChanges_.set("renderExposure", preferences.output.exposure);
     localChanges_.set("hdrPaperWhite", preferences.output.paperWhiteNits);
     localChanges_.set("hdrPeakLuminance", preferences.output.peakNits);
-    for (auto const& key : std::array<String, 2>{"enhancedLighting", "waterEffects"}) {
-        auto value = settings.get_bool(key, false);
+    // Older configurations enabled every material effect with the master switch.
+    for (auto const& toggle : SURFACE_TOGGLES) {
+        auto value = settings.get_bool(toggle.key, toggle.requiresOptics);
         if (!value)
             return std::unexpected(std::move(value.error()));
-        localChanges_.set(key, *value);
+        localChanges_.set(toggle.key, *value);
     }
     auto rate = preferences.fpsLimit;
     localChanges_.set("renderFpsLimit", rate);
@@ -769,9 +780,6 @@ std::expected<void, StarException> GraphicsMenu::sync_gui_() {
           std::pair{std::string_view("fullscreenCheckbox"), std::string_view("fullscreen")},
           std::pair{std::string_view("borderlessCheckbox"), std::string_view("borderless")},
           std::pair{std::string_view("vsyncCheckbox"), std::string_view("vsync")},
-          std::pair{std::string_view("enhancedLightingCheckbox"),
-                    std::string_view("enhancedLighting")},
-          std::pair{std::string_view("waterEffectsCheckbox"), std::string_view("waterEffects")},
           std::pair{std::string_view("textureLimitCheckbox"),
                     std::string_view("limitTextureAtlasSize")},
           std::pair{std::string_view("antiAliasingCheckbox"), std::string_view("antiAliasing")},
@@ -788,6 +796,20 @@ std::expected<void, StarException> GraphicsMenu::sync_gui_() {
         if (!checked)
             return std::unexpected(std::move(checked.error()));
         (*button)->set_checked(*checked);
+    }
+    auto optics = localConfig.get_bool("enhancedLighting");
+    if (!optics)
+        return std::unexpected(std::move(optics.error()));
+    for (auto const& toggle : SURFACE_TOGGLES) {
+        auto button = require_child<ButtonWidget>(toggle.checkbox);
+        if (!button)
+            return std::unexpected(std::move(button.error()));
+        auto checked = localConfig.get_bool(toggle.key);
+        if (!checked)
+            return std::unexpected(std::move(checked.error()));
+        (*button)->set_checked(*checked);
+        if (toggle.requiresOptics)
+            (*button)->set_enabled(*optics);
     }
     for (auto const& [name, key] :
          {std::pair{std::string_view("multiTextureCheckbox"),

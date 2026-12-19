@@ -12,6 +12,9 @@ The equivalent keys in the client's persistent configuration are:
 ```json
 {
   "enhancedLighting": true,
+  "terrainShadows": true,
+  "terrainBounce": true,
+  "materialReflection": true,
   "waterEffects": true,
   "waterReflectionStrength": 1.0,
   "waterRefractionStrength": 1.0,
@@ -28,6 +31,19 @@ disable `waterEffects` to restore the entire original liquid rendering path.
 
 ## Material optics
 
+**MATERIAL OPTICS** remembers three independent choices when switched off.
+For a busy city, try disabling **DYNAMIC SHADOWS** first, then **INDIRECT LIGHT**.
+**MATERIAL REFLECTION** controls surface tint and sheen. These switches do not
+disable ordinary world lighting or water effects. Shadows are filtered at terrain
+boundaries and may look softer on fine details.
+
+With `/debug` and the debug HUD visible, `gpu_surface_ms` shows time spent on
+indirect light, terrain shadows and sprite coverage. `gpu_frame_ms` shows the
+frame total and remaining groups (world, reflection, water and other). Times
+come from a completed frame and can lag the display. Unsupported devices or
+pending frames have no GPU reading. Compare the same camera and zoom with
+one option changed at a time; do not add these times to CPU submission times.
+
 The normal `world` effect reads per-tile optical data from the visible world
 snapshot, separately for background and foreground terrain. Only materials with
 `renderParameters.opticalProperties` apply the optical tint and sheen. Entity,
@@ -39,7 +55,7 @@ to nearby terrain. The spatial filter is tied to world coordinates and respects
 solid boundaries; it does not accumulate past frames. See [material fields](material-optical-properties.md).
 This is a rendering effect, not a change to the CPU light solver or gameplay.
 
-Foreground terrain and background walls receive shadows from the same sun and
+With **DYNAMIC SHADOWS**, foreground terrain and background walls receive shadows from the same sun and
 local lights as optical water. For example, moving a torch to the opposite side
 of a character moves its shadow across a bank and onto the water. A wall seen
 through optically clear water receives that shadow once, not once per layer.

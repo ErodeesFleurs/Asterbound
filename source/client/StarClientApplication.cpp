@@ -300,6 +300,9 @@ constexpr char ADDITIONAL_DEFAULT_CONFIGURATION[] = R"JSON(
       "hdrPaperWhite" : 203,
       "hdrPeakLuminance" : 1000,
       "enhancedLighting" : false,
+      "terrainShadows" : true,
+      "terrainBounce" : true,
+      "materialReflection" : true,
       "waterEffects" : false,
       "strictShaderCompatibility" : false,
       "waterReflectionStrength" : 1.0,
@@ -1266,7 +1269,16 @@ ClientApplication::surface_effects_(Json const& settings) {
     auto enhanced = settings.get_bool("enhancedLighting", false);
     if (!enhanced)
         return std::unexpected(std::move(enhanced.error()));
-    return SurfaceEffects{.water = *water, .spriteMask = *water || *enhanced};
+    auto shadows = settings.get_bool("terrainShadows", true);
+    if (!shadows)
+        return std::unexpected(std::move(shadows.error()));
+    auto bounce = settings.get_bool("terrainBounce", true);
+    if (!bounce)
+        return std::unexpected(std::move(bounce.error()));
+    return SurfaceEffects{.water = *water,
+                          .spriteMask = *water || (*enhanced && *shadows),
+                          .shadows = *enhanced && *shadows,
+                          .bounce = *enhanced && *bounce};
 }
 
 std::expected<void, StarException> ClientApplication::render_reload_() {
@@ -1292,21 +1304,39 @@ std::expected<void, StarException> ClientApplication::render_reload_() {
     auto surfaceEffects = surface_effects_(settings);
     if (!surfaceEffects)
         return std::unexpected(std::move(surfaceEffects.error()));
-    if (surfaceEffects->spriteMask) {
-        auto waterTargets = assets->json("/rendering/water.config:frameBuffers");
-        if (!waterTargets)
-            return std::unexpected(std::move(waterTargets.error()));
-        auto targets = renderConfig->get("frameBuffers").and_then([&](Json value) {
-            if (surfaceEffects->water) {
-                return waterTargets->to_object().and_then(
-                    [&](JsonObject buffers) { return value.set_all(std::move(buffers)); });
-            }
-            return waterTargets->get("waterSpriteOcclusion").and_then([&](Json mask) {
-                return value.set("waterSpriteOcclusion", std::move(mask));
-            });
-        });
+    if (surfaceEffects->spriteMask || surfaceEffects->bounce) {
+        auto surfaces = assets->json("/rendering/water.config");
+        if (!surfaces)
+            return std::unexpected(std::move(surfaces.error()));
+        auto targets = renderConfig->get("frameBuffers");
         if (!targets)
             return std::unexpected(std::move(targets.error()));
+        if (surfaceEffects->water) {
+            auto buffers = surfaces->get_object("frameBuffers");
+            if (!buffers)
+                return std::unexpected(std::move(buffers.error()));
+            targets = targets->set_all(std::move(*buffers));
+        } else if (surfaceEffects->spriteMask) {
+            auto mask = surfaces->get("frameBuffers").and_then(
+                [](Json const& buffers) { return buffers.get("waterSpriteOcclusion"); });
+            if (!mask)
+                return std::unexpected(std::move(mask.error()));
+            targets = targets->set("waterSpriteOcclusion", std::move(*mask));
+        }
+        if (!targets)
+            return std::unexpected(std::move(targets.error()));
+        for (auto const& [name, active] :
+             {std::pair{"terrainBounce", surfaceEffects->bounce},
+              std::pair{"terrainShadow", surfaceEffects->shadows}}) {
+            if (!active)
+                continue;
+            auto target = surfaces->get(String(std::string_view(name)));
+            if (!target)
+                return std::unexpected(std::move(target.error()));
+            targets = targets->set(String(std::string_view(name)), std::move(*target));
+            if (!targets)
+                return std::unexpected(std::move(targets.error()));
+        }
         renderConfig = renderConfig->set("frameBuffers", std::move(*targets));
         if (!renderConfig)
             return std::unexpected(std::move(renderConfig.error()));
@@ -1326,6 +1356,12 @@ std::expected<void, StarException> ClientApplication::render_reload_() {
         if (auto mask = loader.load_core("waterSpriteMask"); !mask)
             return mask;
     }
+    if (surfaceEffects->bounce)
+        if (auto pass = loader.load_core("terrainBounce"); !pass)
+            return pass;
+    if (surfaceEffects->shadows)
+        if (auto pass = loader.load_core("terrainShadow"); !pass)
+            return pass;
     if (surfaceEffects->water) {
         if (auto reflection = loader.load_core("worldReflection", "world", "waterReflection", true);
             !reflection)
@@ -1532,6 +1568,7 @@ std::expected<void, StarException> ClientApplication::teardown_transition_(MainA
         }
     };
     if (oldState > MainAppState::Title && newState <= MainAppState::Title) {
+        set_gpu_timing_enabled(false);
         if (universeClient_)
             remember(universeClient_->disconnect());
         if (universeServer_) {
@@ -2729,8 +2766,22 @@ std::expected<void, StarException> ClientApplication::update_running_(float dt) 
     logMap.set_value("client_render_rate",
                      Star::format("{:4.2f} FPS ({:4.2f}ms)", fps, (1.0f / fps) * 1000.0f));
     logMap.set_value("client_update_rate", Star::format("{:4.2f}Hz", app->update_rate()));
+    set_gpu_timing_enabled(mainInterface_->is_debug_displayed());
     if (mainInterface_->is_debug_displayed()) {
         auto const& frame = frame_timings();
+        if (frame.gpu) {
+            auto const& gpu = *frame.gpu;
+            logMap.set_value("gpu_surface_ms",
+                             Star::format("bounce={:.3f} shadow={:.3f} mask={:.3f}",
+                                          gpu.terrainBounce, gpu.terrainShadow, gpu.waterSpriteMask));
+            logMap.set_value("gpu_frame_ms",
+                             Star::format("{:.3f} world={:.3f} reflection={:.3f} water={:.3f} "
+                                          "other={:.3f}",
+                                          gpu.total, gpu.world, gpu.worldReflection, gpu.water,
+                                          gpu.other));
+        } else {
+            logMap.set_value("gpu_frame_ms", "pending or unsupported");
+        }
         logMap.set_value("client_frame_previous",
                          Star::format("{}us; events={}us; updates={}us/{}; throttle={}us",
                                       frame.total, frame.events, frame.updates, frame.updateCount,

@@ -50,10 +50,6 @@ vec3 sampleLight(vec2 coord) {
 }
 
 const int BOUNCE_RADIUS = 3;
-const int BOUNCE_LIGHT_LIMIT = 4;
-const int BOUNCE_VISIBILITY_STEPS = 20;
-const ivec2 BOUNCE_DIRECTIONS[4] = ivec2[4](ivec2(1, 0), ivec2(-1, 0),
-                                            ivec2(0, 1), ivec2(0, -1));
 
 bool inMaterialMap(ivec2 tile, ivec2 bounds) {
   return all(greaterThanEqual(tile, ivec2(0))) && all(lessThan(tile, bounds));
@@ -65,60 +61,8 @@ vec4 foregroundAt(ivec2 tile, ivec2 bounds) {
                                       : vec4(0.0, 0.0, 0.0, -3.0);
 }
 
-// Trace donor face -> explicit emitter, including both cells at grid corners.
-// Sampling at fixed distances instead can jump over a one-tile cave partition.
-bool bounceLightVisible(vec2 start, vec2 end, ivec2 bounds) {
-  ivec2 cell = ivec2(floor(start));
-  ivec2 last = ivec2(floor(end));
-  vec2 delta = end - start;
-  ivec2 stepCell = ivec2(sign(delta));
-  vec2 stride = 1.0 / max(abs(delta), vec2(1e-6));
-  vec2 next = mix(fract(start), 1.0 - fract(start), greaterThan(delta, vec2(0.0))) * stride;
-  // An axis with no motion must not advance even if start lies on a grid line.
-  next = mix(next, vec2(1e6), equal(stepCell, ivec2(0)));
-  for (int i = 0; i < BOUNCE_VISIBILITY_STEPS; ++i) {
-    if (all(equal(cell, last))) return true;
-    if (abs(next.x - next.y) <= 1e-6) {
-      if (!foregroundOpen(foregroundAt(cell + ivec2(stepCell.x, 0), bounds).a) ||
-          !foregroundOpen(foregroundAt(cell + ivec2(0, stepCell.y), bounds).a))
-        return false;
-      cell += stepCell;
-      next += stride;
-    } else if (next.x < next.y) {
-      cell.x += stepCell.x;
-      next.x += stride.x;
-    } else {
-      cell.y += stepCell.y;
-      next.y += stride.y;
-    }
-    if (!foregroundOpen(foregroundAt(cell, bounds).a)) return false;
-  }
-  return false;
-}
-
-vec3 bounceDonorLight(vec2 face, vec2 normal, ivec2 bounds) {
-  vec3 direct = vec3(0.0);
-  int count = min(waterEmitterCount, BOUNCE_LIGHT_LIMIT);
-  for (int i = 0; i < count; ++i) {
-    vec4 placement = texelFetch(waterEmitters, ivec2(0, i), 0);
-    vec2 delta = emitterDelta(placement.xy, face);
-    float front = dot(normal, delta);
-    float range = min(placement.z, 12.0);
-    float distanceSquared = dot(delta, delta);
-    if (front <= 0.0 || range <= 0.0 || distanceSquared >= range * range) continue;
-    float distanceToLight = sqrt(distanceSquared);
-    vec4 emission = texelFetch(waterEmitters, ivec2(1, i), 0);
-    vec3 beam = texelFetch(waterEmitters, ivec2(2, i), 0).xyz;
-    float angular = 1.0 - (1.0 - beam.z) *
-        clamp(emission.a * (1.0 + dot(delta / distanceToLight, beam.xy)), 0.0, 1.0);
-    if (angular <= 0.0 || !bounceLightVisible(face, face + delta, bounds)) continue;
-    float falloff = 1.0 - distanceToLight / range;
-    direct += emission.rgb * (angular * falloff * falloff * front / distanceToLight);
-  }
-  return direct;
-}
-
-vec3 bounceAlong(ivec2 receiver, ivec2 direction, float along, int firstStep, ivec2 bounds) {
+vec3 bounceAlong(ivec2 receiver, int lane, float along, int firstStep, ivec2 bounds, int mask) {
+  ivec2 direction = BOUNCE_DIRECTIONS[lane];
   // The first foreground wall terminates the ray. It can donate only from its
   // visible face, never from the side facing a lamp in an adjacent chamber.
   for (int distanceToWall = firstStep; distanceToWall <= BOUNCE_RADIUS; ++distanceToWall) {
@@ -127,23 +71,23 @@ vec3 bounceAlong(ivec2 receiver, ivec2 direction, float along, int firstStep, iv
     if (foregroundOpen(material.a)) continue;
     if (material.a < -2.5) break;
 
-    vec2 normal = -vec2(direction);
-    vec2 face = vec2(donor) + vec2(0.5) + normal * 0.501;
-    vec3 direct = bounceDonorLight(face, normal, bounds);
-    if (!any(greaterThan(direct, vec3(0.0)))) break;
-
-    // Untagged blocks remain neutral diffuse donors. Optical coefficients
-    // tint the lobe but never replace the receiver's painted base color.
-    vec3 diffuse = vec3(0.4);
-    if (material.a >= 2.0) {
-      float reflectivity = texelFetch(materialResponse, donor, 0).g;
-      float diffuseFraction = 1.0 - 0.75 * (material.a - 2.0);
-      diffuse = reflectivity * diffuseFraction *
-          mix(vec3(1.0), exp(-max(material.rgb, vec3(0.0))), 0.35);
+    vec3 irradiance = vec3(0.0);
+    for (int i = 0; i < 4; ++i) {
+      if ((mask & (1 << i)) == 0) continue;
+      vec2 source = texelFetch(waterEmitters, ivec2(0, i), 0).xy;
+      ivec2 origin = bounceOrigin(source, bounds);
+      ivec2 tile = donor - origin;
+      if (surfaceWorldWidth > 0.0)
+        tile.x -= int(surfaceWorldWidth * floor((float(tile.x) - BOUNCE_PATCH / 4.0) /
+                                                surfaceWorldWidth + 0.5));
+      if (any(lessThan(tile, ivec2(0))) || any(greaterThanEqual(tile, ivec2(BOUNCE_PATCH / 2))))
+        continue;
+      ivec2 address = tile * 2 + ivec2(lane & 1, (lane >> 1) + BOUNCE_PATCH * i);
+      irradiance += texelFetch(bounceMap, address, 0).rgb;
     }
     float travel = float(distanceToWall) - 0.5 - along;
     float spread = (1.0 - smoothstep(2.0, float(BOUNCE_RADIUS), travel)) / (1.0 + 0.45 * travel);
-    return direct * diffuse * spread;
+    return irradiance * spread;
   }
   return vec3(0.0);
 }
@@ -153,14 +97,8 @@ vec3 terrainBounce(vec2 mapCoord, ivec2 receiver, float receiverGeometry, ivec2 
   if (receiverGeometry < -2.5 || (solid && materialLayer != 2)) return vec3(0.0);
   // Outside every emitter's range plus the three-tile donor search and
   // adjacent filter lane, no light path can reach this fragment.
-  bool reachable = false;
-  for (int i = 0; i < min(waterEmitterCount, BOUNCE_LIGHT_LIMIT); ++i) {
-    vec4 source = texelFetch(waterEmitters, ivec2(0, i), 0);
-    vec2 delta = emitterDelta(source.xy, mapCoord);
-    float limit = min(source.z, 12.0) + 4.5;
-    if (dot(delta, delta) <= limit * limit) { reachable = true; break; }
-  }
-  if (!reachable) return vec3(0.0);
+  int mask = localLightMask(mapCoord, 4.5);
+  if (mask == 0) return vec3(0.0);
   vec2 local = mapCoord - vec2(receiver) - vec2(0.5);
   vec3 result = vec3(0.0);
   for (int i = 0; i < 4; ++i) {
@@ -172,7 +110,7 @@ vec3 terrainBounce(vec2 mapCoord, ivec2 receiver, float receiverGeometry, ivec2 
     if (facing <= 0.0) continue;
     if (solid && !foregroundOpen(foregroundAt(receiver + direction, bounds).a)) continue;
     int firstStep = solid ? 2 : 1;
-    vec3 lane = bounceAlong(receiver, direction, along, firstStep, bounds);
+    vec3 lane = bounceAlong(receiver, i, along, firstStep, bounds, mask);
     ivec2 tangent = ivec2(-direction.y, direction.x);
     float across = dot(local, vec2(tangent));
     ivec2 neighbor = receiver + (across < 0.0 ? -tangent : tangent);
@@ -181,7 +119,7 @@ vec3 terrainBounce(vec2 mapCoord, ivec2 receiver, float receiverGeometry, ivec2 
     // across an occupancy edge, including holes in the retained snapshot.
     if (geometry >= -2.5 && foregroundOpen(geometry) != solid &&
         (!solid || foregroundOpen(foregroundAt(neighbor + direction, bounds).a)))
-      lane = mix(lane, bounceAlong(neighbor, direction, along, firstStep, bounds), abs(across));
+      lane = mix(lane, bounceAlong(neighbor, i, along, firstStep, bounds, mask), abs(across));
     result += facing * lane;
   }
   // Real direct lights seed the single bounce; the legacy (ambient-inclusive)
@@ -250,24 +188,19 @@ void main() {
         vec4 material = materialLayer == 1 ? texelFetch(materialBackground, texel, 0)
                                             : texelFetch(materialForeground, texel, 0);
         vec3 bounce = vec3(0.0);
-        if (lit && waterEmitterCount > 0) {
+        if (lit && terrainBounceEnabled && waterEmitterCount > 0) {
           float geometry = materialLayer == 2 ? material.a : foregroundAt(texel, bounds).a;
           bounce = min(terrainBounce(mapCoord, texel, geometry, bounds) * finalLightMapMultiplier,
                        vec3(0.24));
         }
         bool foreground = materialLayer == 2 && !materialMidground;
-        if (lit && waterShadowStrength > 0.0 && (waterDaylight > 0.0 || waterEmitterCount > 0) &&
+        if (lit && terrainShadowEnabled &&
+            (waterDaylight > 0.0 || localLightMask(mapCoord, 3.0 / min(surfaceMapScale.x, surfaceMapScale.y)) != 0) &&
             !terrainDefersToWater(mapCoord, texel, foreground)) {
-          float daylight = receiverDaylightVisibility(materialForeground, true, foreground,
-                                                       mapCoord, receiverDaylightDirection(), 0.0);
-          vec3 visibility = vec3(daylight);
-          if (waterEmitterCount > 0)
-            visibility = receiverLocalVisibility(materialForeground, true, foreground, mapCoord,
-                                                 daylight, lighting, finalLightMapMultiplier);
-          lighting *= visibility;
+          lighting *= filteredShadow(shadowMap, materialForeground, true, fragmentScreenCoordinate, texel);
         }
         finalColor.rgb *= lighting + bounce;
-        if (material.a >= 0.0)
+        if (materialReflectionEnabled && material.a >= 0.0)
           applyOpticalShading(finalColor, texColor, lighting, lit, texel, material);
       } else {
         finalColor.rgb *= lighting;

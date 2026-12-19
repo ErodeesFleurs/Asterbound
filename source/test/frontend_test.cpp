@@ -1379,41 +1379,108 @@ void exercise_surface_optics_options(GameTest& fixture, Application const& appli
     ASSERT_TRUE(displayed) << displayed.error().what();
     auto material = (*menu)->require_child<ButtonWidget>("enhancedLightingCheckbox");
     auto water = (*menu)->require_child<ButtonWidget>("waterEffectsCheckbox");
-    ASSERT_TRUE(material && water);
-    auto press = [&](String const& name) -> std::expected<void, StarException> {
-        auto button = (*menu)->require_child<ButtonWidget>(name);
-        if (!button)
-            return std::unexpected(std::move(button.error()));
-        if (auto result = (*button)->set_pressed(true); !result)
-            return result;
-        return (*button)->set_pressed(false);
+    auto shadows = (*menu)->require_child<ButtonWidget>("terrainShadowsCheckbox");
+    auto bounce = (*menu)->require_child<ButtonWidget>("terrainBounceCheckbox");
+    auto reflection = (*menu)->require_child<ButtonWidget>("materialReflectionCheckbox");
+    ASSERT_TRUE(material && water && shadows && bounce && reflection);
+    auto const panel = (*menu)->screen_bound_rect();
+    ASSERT_TRUE((*menu)->render(panel));
+    // Measure the actual text and hit boxes, including their nearest output controls.
+    constexpr std::array names{"hdrPeakSlider.grid", "renderOutputStatusLabel",
+                               "enhancedLightingCheckbox", "enhancedLightingLabel",
+                               "waterEffectsCheckbox", "waterEffectsLabel",
+                               "terrainShadowsCheckbox", "terrainShadowsLabel",
+                               "terrainBounceCheckbox", "terrainBounceLabel",
+                               "materialReflectionCheckbox", "materialReflectionLabel"};
+    std::array<RectI, names.size()> bounds;
+    for (std::size_t i = 0; i < names.size(); ++i) {
+        auto child = (*menu)->require_child(String(std::string_view(names[i])));
+        ASSERT_TRUE(child) << names[i];
+        bounds[i] = (*child)->screen_bound_rect();
+        // Slider containers have no size. The thumb can extend beyond the track.
+        if (i == 0) {
+            auto thumb = (*menu)->require_child("hdrPeakSlider.jog");
+            ASSERT_TRUE(thumb);
+            bounds[i].combine((*thumb)->screen_bound_rect());
+        }
+        EXPECT_FALSE(bounds[i].is_empty()) << names[i];
+        EXPECT_TRUE(panel.contains(bounds[i])) << names[i];
+        for (std::size_t j = 0; j < i; ++j)
+            EXPECT_FALSE(bounds[i].intersects(bounds[j], false)) << names[i] << " / " << names[j];
+    }
+
+    auto press = [&](std::string_view name) {
+        auto button = (*menu)->require_child<ButtonWidget>(String(name));
+        ASSERT_TRUE(button) << name;
+        auto pixel = Vec2F((*button)->screen_bound_rect().center()) * (*context)->interface_scale();
+        ASSERT_TRUE((*menu)->send_event(MouseButtonDownEvent{MouseButton::Left, pixel})) << name;
+        ASSERT_TRUE((*menu)->send_event(MouseButtonUpEvent{MouseButton::Left, pixel})) << name;
     };
-    std::array<String, 2> const controls{"enhancedLightingCheckbox", "waterEffectsCheckbox"};
-    for (auto const& control : controls)
-        ASSERT_TRUE(press(control));
+    auto backAndReopen = [&] {
+        press("cancel");
+        ASSERT_TRUE((*manager)->update(0));
+        ASSERT_FALSE((*manager)->is_displayed(*menu));
+        ASSERT_TRUE((*manager)->display_pane(PaneLayer::Window, *menu, {}));
+        ASSERT_TRUE((*menu)->render((*menu)->screen_bound_rect()));
+    };
+
+    // An old config has no individual preferences. Off gates input, not stored choices.
+    EXPECT_FALSE((*material)->is_checked());
+    press("terrainShadowsCheckbox");
+    EXPECT_TRUE((*shadows)->is_checked());
+    EXPECT_TRUE((*bounce)->is_checked());
+    EXPECT_TRUE((*reflection)->is_checked());
+    press("enhancedLightingCheckbox");
+    press("waterEffectsCheckbox");
+    press("terrainShadowsCheckbox");
+    press("terrainBounceCheckbox");
+    press("materialReflectionCheckbox");
     EXPECT_TRUE((*material)->is_checked());
     EXPECT_TRUE((*water)->is_checked());
-    // Changes remain staged; cancelling and reopening must restore both controls.
+    EXPECT_FALSE((*shadows)->is_checked());
+    EXPECT_FALSE((*bounce)->is_checked());
+    EXPECT_FALSE((*reflection)->is_checked());
     EXPECT_EQ((*configuration)->get("enhancedLighting", false), Json(false));
     EXPECT_EQ((*configuration)->get("waterEffects", false), Json(false));
-    ASSERT_TRUE(press("cancel"));
-    ASSERT_TRUE((*menu)->show());
+    backAndReopen();
     EXPECT_FALSE((*material)->is_checked());
     EXPECT_FALSE((*water)->is_checked());
-    for (auto const& control : controls)
-        ASSERT_TRUE(press(control));
-    ASSERT_TRUE(press("accept"));
+    EXPECT_TRUE((*shadows)->is_checked());
+    EXPECT_TRUE((*bounce)->is_checked());
+    EXPECT_TRUE((*reflection)->is_checked());
+
+    press("enhancedLightingCheckbox");
+    press("terrainShadowsCheckbox");
+    press("materialReflectionCheckbox");
+    press("accept");
     EXPECT_EQ((*configuration)->get("enhancedLighting"), Json(true));
-    EXPECT_EQ((*configuration)->get("waterEffects"), Json(true));
-    ASSERT_TRUE((*menu)->show());
-    EXPECT_TRUE((*material)->is_checked());
-    EXPECT_TRUE((*water)->is_checked());
-    ASSERT_TRUE((*menu)->render((*menu)->screen_bound_rect()));
-    // Disable through the same controls, rather than only checking a JSON write.
-    for (auto const& control : controls)
-        ASSERT_TRUE(press(control));
-    ASSERT_TRUE(press("accept"));
+    EXPECT_EQ((*configuration)->get("terrainShadows"), Json(false));
+    EXPECT_EQ((*configuration)->get("terrainBounce"), Json(true));
+    EXPECT_EQ((*configuration)->get("materialReflection"), Json(false));
+
+    // Water remains independently selectable while the master is off.
+    press("enhancedLightingCheckbox");
+    press("waterEffectsCheckbox");
+    press("accept");
+    ASSERT_TRUE(root.reload());
+    configuration = root.configuration();
+    ASSERT_TRUE(configuration);
     EXPECT_EQ((*configuration)->get("enhancedLighting"), Json(false));
+    EXPECT_EQ((*configuration)->get("waterEffects"), Json(true));
+    backAndReopen();
+    EXPECT_FALSE((*material)->is_checked());
+    EXPECT_TRUE((*water)->is_checked());
+    press("enhancedLightingCheckbox");
+    EXPECT_FALSE((*shadows)->is_checked());
+    EXPECT_TRUE((*bounce)->is_checked());
+    EXPECT_FALSE((*reflection)->is_checked());
+    press("terrainShadowsCheckbox");
+    press("terrainBounceCheckbox");
+    press("waterEffectsCheckbox");
+    press("accept");
+    EXPECT_EQ((*configuration)->get("terrainShadows"), Json(true));
+    EXPECT_EQ((*configuration)->get("terrainBounce"), Json(false));
+    EXPECT_EQ((*configuration)->get("materialReflection"), Json(false));
     EXPECT_EQ((*configuration)->get("waterEffects"), Json(false));
 }
 

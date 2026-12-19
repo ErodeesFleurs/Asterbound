@@ -2,6 +2,7 @@ module;
 struct SDL_Window;
 struct ImDrawData;
 import std;
+import star.application;
 import star.format;
 import star.renderer;
 import star.resource_budget;
@@ -25,6 +26,11 @@ public:
     std::expected<void, StarException> initialize_gui();
     void new_gui_frame();
     std::expected<bool, StarException> present(ImDrawData&);
+    // Opt in before start_frame(). Polling never waits for GPU work; an empty
+    // sample means disabled, unavailable or no timed submission completed yet.
+    bool gpu_timing_supported() const;
+    void set_gpu_timing_enabled(bool enabled);
+    std::optional<GpuTimings> const& gpu_timings() const;
     // Presents a finished frame and reads the lower-left RGBA8 region of the
     // game's presentation source, before compositing the ImGui overlay.
     [[nodiscard]] std::expected<Image, StarException> capture_frame(ImDrawData&, Vec2U);

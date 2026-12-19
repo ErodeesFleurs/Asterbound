@@ -9,6 +9,7 @@
 #include <vk_mem_alloc.h>
 
 import std;
+import star.application;
 import star.renderer_vulkan;
 import star.vulkan_output_shader;
 import star.renderer;
@@ -102,6 +103,7 @@ struct Device {
     VkDevice logical = VK_NULL_HANDLE;
     VkQueue queue = VK_NULL_HANDLE;
     std::uint32_t family = 0;
+    std::uint64_t timestampMask = 0;
     VkPhysicalDeviceProperties properties{};
     VmaAllocator allocator = VK_NULL_HANDLE;
     bool sampleShading = false;
@@ -737,8 +739,10 @@ struct PipelineKey {
     bool worldEmission = false;
     auto operator<=>(PipelineKey const&) const = default;
 };
+using TimingGroup = double GpuTimings::*;
 struct Effect {
     std::shared_ptr<Device> device;
+    TimingGroup timingGroup = &GpuTimings::other;
     Json config;
     VkShaderModule vertex = VK_NULL_HANDLE, fragment = VK_NULL_HANDLE;
     VkDescriptorSetLayout descriptors = VK_NULL_HANDLE;
@@ -800,6 +804,10 @@ struct Frame {
     VkFence fence = VK_NULL_HANDLE;
     VkSemaphore acquired = VK_NULL_HANDLE;
     bool submitted = false;
+    static constexpr std::uint32_t MAX_TIMESTAMPS = 128;
+    VkQueryPool timestampPool = VK_NULL_HANDLE;
+    std::array<TimingGroup, MAX_TIMESTAMPS> timingGroups;
+    std::uint32_t timestampCount = 0;
     std::vector<VkDescriptorPool> descriptors;
     std::size_t descriptorPool = 0;
     std::vector<RingChunk> ring;
@@ -811,6 +819,8 @@ struct Frame {
     ~Frame() {
         if (submitted)
             vkWaitForFences(device->logical, 1, &fence, VK_TRUE, UINT64_MAX);
+        if (timestampPool)
+            vkDestroyQueryPool(device->logical, timestampPool, nullptr);
         for (auto descriptor : descriptors)
             vkDestroyDescriptorPool(device->logical, descriptor, nullptr);
         if (acquired)
@@ -820,9 +830,60 @@ struct Frame {
         if (pool)
             vkDestroyCommandPool(device->logical, pool, nullptr);
     }
-    Result<void> reset() {
-        if (submitted)
+    Result<void> begin_timing() {
+        if (!timestampPool) {
+            VkQueryPoolCreateInfo info{};
+            info.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
+            info.queryType = VK_QUERY_TYPE_TIMESTAMP;
+            info.queryCount = MAX_TIMESTAMPS;
+            VkQueryPool queries;
+            VK_REQUIRE(vkCreateQueryPool(device->logical, &info, nullptr, &queries));
+            timestampPool = queries;
+        }
+        vkCmdResetQueryPool(command, timestampPool, 0, MAX_TIMESTAMPS);
+        vkCmdWriteTimestamp(command, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, timestampPool, 0);
+        timingGroups[0] = &GpuTimings::other;
+        timestampCount = 1;
+        return {};
+    }
+    // Each boundary closes the previous interval and begins the next. Use
+    // completion timestamps throughout, not one query per draw or batch.
+    void time_group(TimingGroup next) {
+        if (!timestampCount || timingGroups[timestampCount - 1] == next ||
+            timestampCount == MAX_TIMESTAMPS)
+            return;
+        vkCmdWriteTimestamp(command, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, timestampPool,
+                            timestampCount);
+        timingGroups[timestampCount++] = next;
+    }
+    void collect_timings(std::optional<GpuTimings>& latest) {
+        auto count = std::exchange(timestampCount, 0);
+        if (!count)
+            return;
+        // Only read after this slot's fence. If a mod exceeded the query
+        // budget the closing marker is absent; never publish a partial frame.
+        std::array<std::uint64_t, MAX_TIMESTAMPS> ticks;
+        if (timingGroups[count - 1] ||
+            vkGetQueryPoolResults(device->logical, timestampPool, 0, count, sizeof(ticks),
+                                  ticks.data(), sizeof(ticks[0]), VK_QUERY_RESULT_64_BIT) !=
+                VK_SUCCESS) {
+            latest.reset();
+            return;
+        }
+        auto& sample = latest.emplace();
+        double msPerTick = device->properties.limits.timestampPeriod * 1e-6;
+        for (std::uint32_t i = 1; i < count; ++i) {
+            auto elapsed = (ticks[i] - ticks[i - 1]) & device->timestampMask;
+            double ms = elapsed * msPerTick;
+            sample.*timingGroups[i - 1] += ms;
+            sample.total += ms;
+        }
+    }
+    Result<void> reset(std::optional<GpuTimings>& latest) {
+        if (submitted) {
             VK_REQUIRE(vkWaitForFences(device->logical, 1, &fence, VK_TRUE, UINT64_MAX));
+            collect_timings(latest);
+        }
         submitted = false;
         VK_REQUIRE(vkResetCommandPool(device->logical, pool, 0));
         for (auto descriptor : descriptors)
@@ -970,6 +1031,8 @@ struct VulkanRenderer::State {
     std::vector<VkSemaphore> presentSemaphores;
     std::vector<VkImageLayout> swapLayouts;
     std::array<std::unique_ptr<Frame>, 2> frames;
+    bool gpuTimingEnabled = false;
+    std::optional<GpuTimings> gpuTimings;
     std::size_t frameIndex = 0;
     std::uint32_t imageIndex = 0;
     std::optional<std::reference_wrapper<Frame>> active;
@@ -1150,6 +1213,12 @@ Result<void> VulkanRenderer::State::initialize() {
                 bestScore = score;
                 device->physical = physical;
                 device->family = family;
+                // timestampComputeAndGraphics need not be true if this
+                // particular graphics queue family supports timestamps.
+                auto bits = queues[family].timestampValidBits;
+                device->timestampMask = bits && properties.limits.timestampPeriod > 0
+                                            ? ~std::uint64_t{0} >> (64 - bits)
+                                            : 0;
                 device->properties = properties;
                 device->sampleShading = features.features.sampleRateShading;
                 device->portability = has("VK_KHR_portability_subset");
@@ -1753,6 +1822,18 @@ Result<void> VulkanRenderer::State::load_effect(String const& name, Json const& 
                                        name));
     auto effect = std::make_shared<Effect>();
     effect->device = device;
+    if (name == "terrainShadow")
+        effect->timingGroup = &GpuTimings::terrainShadow;
+    else if (name == "terrainBounce")
+        effect->timingGroup = &GpuTimings::terrainBounce;
+    else if (name == "world")
+        effect->timingGroup = &GpuTimings::world;
+    else if (name == "worldReflection")
+        effect->timingGroup = &GpuTimings::worldReflection;
+    else if (name == "waterSpriteMask")
+        effect->timingGroup = &GpuTimings::waterSpriteMask;
+    else if (name == "water")
+        effect->timingGroup = &GpuTimings::water;
     effect->config = definition;
     JSON_REQUIRE(include, definition.get_bool("includeVBTextures", true));
     effect->includeTextures = *include;
@@ -2319,6 +2400,8 @@ Result<void> VulkanRenderer::State::draw(std::shared_ptr<Geometry> const& geomet
     auto destination = target();
     if (!destination)
         return std::unexpected(std::move(destination.error()));
+    auto& frame = active->get();
+    frame.time_group(effect->timingGroup);
     auto& target = destination->get();
     bool alpha = !target.resolve->opaque;
     bool writeEmission = effect->emissionWriter && effect->emissionWriter->enabled;
@@ -2338,7 +2421,6 @@ Result<void> VulkanRenderer::State::draw(std::shared_ptr<Geometry> const& geomet
                                                !copying, writeEmission});
     if (!selectedPipeline)
         return std::unexpected(std::move(selectedPipeline.error()));
-    auto& frame = active->get();
     RingSlice vertices;
     auto bytes = std::span(geometry->vertices).size_bytes();
     if (retained) {
@@ -2589,6 +2671,10 @@ Result<void> VulkanRenderer::State::choose_effect(String const& name) {
                                       *effect->blit));
     RENDER_REQUIRE(flush());
     end_rendering();
+    // Attribution begins at the first real draw, not a selection that can
+    // turn out to be empty. Charge inter-pass setup and copies to other.
+    if (active)
+        active->get().time_group(&GpuTimings::other);
     if (destination && effect->pingPong) {
         auto& framebuffer = destination->get();
         if (!framebuffer.doubleBuffered) {
@@ -2655,6 +2741,36 @@ Result<std::shared_ptr<VulkanRenderer>> VulkanRenderer::create(Logger& logger, S
 }
 Vec2U VulkanRenderer::screen_size() const {
     return state_->size;
+}
+bool VulkanRenderer::gpu_timing_supported() const {
+    return state_->device->timestampMask != 0;
+}
+void VulkanRenderer::set_gpu_timing_enabled(bool enabled) {
+    enabled = enabled && gpu_timing_supported();
+    if (state_->gpuTimingEnabled == enabled)
+        return;
+    state_->gpuTimingEnabled = enabled;
+    if (!enabled) {
+        state_->gpuTimings.reset();
+        for (auto& frame : state_->frames)
+            frame->timestampCount = 0;
+    }
+}
+std::optional<GpuTimings> const& VulkanRenderer::gpu_timings() const {
+    auto& state = *state_;
+    if (state.gpuTimingEnabled) {
+        // Oldest first, so a newly completed frame cannot be overwritten by
+        // an older one on slot reuse. A busy slot is collected during reset.
+        for (std::size_t i = 0; i < state.frames.size(); ++i) {
+            auto& frame = *state.frames[(state.frameIndex + i) % state.frames.size()];
+            if (!frame.submitted || !frame.timestampCount)
+                continue;
+            if (vkGetFenceStatus(state.device->logical, frame.fence) != VK_SUCCESS)
+                break;
+            frame.collect_timings(state.gpuTimings);
+        }
+    }
+    return state.gpuTimings;
 }
 Result<void> VulkanRenderer::initialize_gui() {
     return state_->initialize_gui();
@@ -3059,7 +3175,7 @@ Result<void> VulkanRenderer::start_frame() {
     state.output.reset();
     state.worldEmissionReady = false;
     auto& frame = *state.frames[state.frameIndex];
-    RENDER_REQUIRE(frame.reset());
+    RENDER_REQUIRE(frame.reset(state.gpuTimings));
     auto& device = *state.device;
     auto bytes = device.ledger ? device.ledger->usage().textureBytes : device.textureBytes;
     if (bytes > device.budget.textureBytes) {
@@ -3095,6 +3211,14 @@ Result<void> VulkanRenderer::start_frame() {
     begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     VK_REQUIRE(vkBeginCommandBuffer(frame.command, &begin));
     state.active = std::ref(frame);
+    if (state.gpuTimingEnabled) {
+        if (auto timed = frame.begin_timing(); !timed) {
+            device.timestampMask = 0;
+            set_gpu_timing_enabled(false);
+            RENDER_REQUIRE(state.logger.warn("Vulkan GPU timings unavailable: {}",
+                                             timed.error().what()));
+        }
+    }
     RENDER_REQUIRE(state.clear(state.screen, true));
     for (auto& [name, framebuffer] : state.framebuffers) {
         for (unsigned i = 0; i < (framebuffer.doubleBuffered ? 2u : 1u); ++i)
@@ -3162,6 +3286,7 @@ VulkanRenderer::present_(ImDrawData& drawData,
         return false;
     auto& frame = state.active->get();
     state.end_rendering();
+    frame.time_group(&GpuTimings::other);
     bool hdrOutput = state.outputSettings.mode == RenderOutputMode::Hdr10;
     if (hdrOutput) {
         // Flip the game's bottom-left image exactly once before top-left ImGui.
@@ -3250,6 +3375,7 @@ VulkanRenderer::present_(ImDrawData& drawData,
     if (gGuiResult != VK_SUCCESS)
         return vkError("ImGui rendering", gGuiResult);
     swapBarrier(VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, 0);
+    frame.time_group(nullptr);
     VK_REQUIRE(vkEndCommandBuffer(frame.command));
     VK_REQUIRE(vkResetFences(state.device->logical, 1, &frame.fence));
     VkPipelineStageFlags waitStage = VK_PIPELINE_STAGE_TRANSFER_BIT;

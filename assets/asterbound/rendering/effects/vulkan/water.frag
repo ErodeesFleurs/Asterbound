@@ -214,21 +214,24 @@ void main() {
 
   vec2 lightDirection = receiverDaylightDirection();
   float visibility = 1.0;
-  if (waterShadowStrength > 0.0) {
+  if (waterShadowStrength > 0.0 && (!terrainReceiversEnabled || waterSpecularStrength > 0.0)) {
     // In unified mode the real geometry already casts onto either receiver.
     // Keep the artistic shore term only in the legacy water-only path.
     float contact = terrainReceiversEnabled ? 0.0 : 0.30 * (1.0 - smoothstep(0.0, 2.0, shore));
     visibility = receiverDaylightVisibility(occlusionMap, false, false, regionCoordinate,
                                             lightDirection, contact);
   }
-  bool localEnabled = lightMapEnabled && waterEmitterCount > 0 && waterShadowStrength > 0.0;
+  bool localEnabled = !terrainReceiversEnabled && lightMapEnabled && waterEmitterCount > 0 &&
+                      waterShadowStrength > 0.0;
   bool specularEnabled = waterSpecularStrength > 0.0 && surfaceValid && occluder < 0.5;
   vec3 lightColor = vec3(1.0);
   if (lightMapEnabled && (localEnabled || specularEnabled))
     lightColor = sampleLight((gl_FragCoord.xy - lightMapOffset) /
                              max(lightMapScale, vec2(1.0e-4))) * lightMapMultiplier;
   vec3 directVisibility = vec3(visibility);
-  if (localEnabled)
+  if (terrainReceiversEnabled)
+    directVisibility = filteredShadow(shadowMap, occlusionMap, false, gl_FragCoord.xy, tile);
+  else if (localEnabled)
     directVisibility = receiverLocalVisibility(occlusionMap, false, false, regionCoordinate,
                                                visibility, lightColor, lightMapMultiplier);
   refracted *= directVisibility;

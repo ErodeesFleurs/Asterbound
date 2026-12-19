@@ -573,7 +573,7 @@ protected:
         auto readStage = [&](String const& stage) {
             auto name = checked(shaders.get_string(stage));
             auto text = bundled_shader(name);
-            if (stage == "fragment" && (name == "vulkan/world.frag" || name == "vulkan/water.frag"))
+            if (stage == "fragment" && text.utf8().contains("#include \"surface_receiver.glsl\""))
                 text = checked(text.replace("#include \"surface_receiver.glsl\"",
                                             bundled_shader("vulkan/surface_receiver.glsl")));
             return text;
@@ -592,22 +592,35 @@ protected:
 
     void load_water_surface_effects() {
         auto world = checked(bundled_effect_config("world").set("frameBufferTextures", json(R"([
-            {"framebuffer":"waterSpriteOcclusion","texture":"spriteOcclusionMap"}
+            {"framebuffer":"waterSpriteOcclusion","texture":"spriteOcclusionMap"},
+            {"framebuffer":"terrainBounce","texture":"bounceMap"},
+            {"framebuffer":"terrainShadow","texture":"shadowMap"}
         ])")));
+        bundled_effect("terrainBounce", bundled_effect_config("terrainBounce"));
+        bundled_effect("terrainShadow", bundled_effect_config("terrainShadow"));
         bundled_effect("world", world);
         bundled_effect("worldReflection", checked(world.set("frameBuffer", "waterReflection")));
         for (auto const& target :
              std::array<String, 3>{"waterScene", "waterSurface", "waterReflection"})
             bundled_effect_as(target + "Copy", "surface_copy", target);
         bundled_effect("waterSpriteMask", bundled_effect_config("waterSpriteMask"));
-        bundled_effect("water", bundled_effect_config("water"));
+        load_water_effect();
         bundled_effect("interface", bundled_effect_config("interface"));
+    }
+
+    void load_water_effect() {
+        auto water = bundled_effect_config("water");
+        auto inputs = checked(water.get_array("frameBufferTextures"));
+        inputs.push_back(JsonObject{{"framebuffer", "terrainShadow"}, {"texture", "shadowMap"}});
+        bundled_effect("water", checked(water.set("frameBufferTextures", std::move(inputs))));
     }
 
     void load_water_surface_config() {
         checked(renderer->load_config(json(R"({
           "frameBuffers": {
             "main": {"hdr": "FromSetting"},
+            "terrainBounce": {"size": [56,224], "multisample": 0, "hdr": "Enabled", "clear": false},
+            "terrainShadow": {"sizeDiv": 2, "multisample": 0, "clear": false},
             "waterSpriteOcclusion": {"multisample": 0, "clear": true, "textureFiltering": "nearest"},
             "waterScene": {"hdr": "FromSetting", "multisample": 0, "clear": false,
                            "textureFiltering": "linear"},
@@ -4684,7 +4697,7 @@ TEST_F(VulkanRendererRegression, WorldWaterSurfacePreservesForegroundAndNonOpted
     expectMask(covered, OVERLAY_SPRITE_POSITION, {1, 1}, OPEN);
     expectMask(covered, NON_CASTER_POSITION, {1, 1}, OPEN);
     auto shadowOn = paint();
-    bundled_effect("water", bundled_effect_config("water"));
+    load_water_effect();
     EXPECT_EQ(paint(), shadowOn);
     caster.castsWaterSpriteShadow = false;
     expectMask(paintMask(), CASTER_POSITION, {1, 1}, OPEN);
@@ -4752,6 +4765,8 @@ TEST_F(VulkanRendererRegression, WorldWaterSurfacePreservesForegroundAndNonOpted
             }
         return std::pair{delta, std::move(cast)};
     };
+    auto& native = static_cast<VulkanRenderer&>(*renderer);
+    native.set_gpu_timing_enabled(true);
     auto [leftLamp, wetBacking] = casterDelta(7);
     EXPECT_GT(leftLamp[1], leftLamp[0]);
     auto [rightLamp, landAndWater] = casterDelta(11);
@@ -4759,6 +4774,46 @@ TEST_F(VulkanRendererRegression, WorldWaterSurfacePreservesForegroundAndNonOpted
     checked(configuration->set("waterEffects", false));
     auto [dryDelta, dryBacking] = casterDelta(7);
     EXPECT_GT(dryDelta[1], 0);
+    if (native.gpu_timing_supported()) {
+        auto timing = native.gpu_timings();
+        ASSERT_TRUE(timing);
+        EXPECT_TRUE(std::isfinite(timing->total));
+        EXPECT_GE(timing->total, 0.0);
+        EXPECT_EQ(timing->water, 0.0);
+        EXPECT_EQ(timing->worldReflection, 0.0);
+        EXPECT_NEAR(timing->total, timing->terrainShadow + timing->terrainBounce +
+                                       timing->waterSpriteMask + timing->world + timing->other,
+                    1.0e-5);
+        RecordProperty("gpu_surface_ms", std::format("bounce={} shadow={} mask={} total={}",
+                                                     timing->terrainBounce, timing->terrainShadow,
+                                                     timing->waterSpriteMask, timing->total));
+    }
+    checked(configuration->set("terrainShadows", false));
+    auto noShadow = casterDelta(7);
+    EXPECT_EQ(noShadow.first[0], 0);
+    EXPECT_EQ(noShadow.first[1], 0);
+    if (native.gpu_timing_supported()) {
+        auto timing = native.gpu_timings();
+        ASSERT_TRUE(timing);
+        EXPECT_EQ(timing->terrainShadow, 0.0);
+        EXPECT_EQ(timing->waterSpriteMask, 0.0);
+    }
+    checked(configuration->set("terrainBounce", false));
+    checked(configuration->set("materialReflection", false));
+    auto opticsDisabled = paint();
+    if (native.gpu_timing_supported()) {
+        auto timing = native.gpu_timings();
+        ASSERT_TRUE(timing);
+        EXPECT_EQ(timing->terrainBounce, 0.0);
+        EXPECT_EQ(timing->terrainShadow, 0.0);
+    }
+    checked(configuration->set("enhancedLighting", false));
+    EXPECT_EQ(paint(), opticsDisabled);
+    checked(configuration->set("enhancedLighting", true));
+    checked(configuration->set("terrainShadows", true));
+    checked(configuration->set("terrainBounce", true));
+    checked(configuration->set("materialReflection", true));
+    native.set_gpu_timing_enabled(false);
     // Compare the submerged back wall to the same wall without a water pass,
     // away from the bank (including pixels underneath the actor's shadow).
     for (int y = 0; y < 8; ++y)
@@ -4784,10 +4839,48 @@ TEST_F(VulkanRendererRegression, WorldWaterSurfacePreservesForegroundAndNonOpted
         }
     }
 }
+
+TEST_F(VulkanRendererRegression, ShadowUpsamplingRejectsSamplesAcrossSolidEdges) {
+    // A half-size target at an odd resolution straddles this exact tile edge.
+    constexpr Vec2U ODD{95, 63};
+    resize(ODD);
+    load_water_surface_config();
+    load_water_surface_effects();
+    effect("shadowStep", json(R"({"includeVBTextures":false,"frameBuffer":"terrainShadow"})"),
+           "outColor = vec4(vec3(gl_FragCoord.x < 23.0 ? 0.0 : 1.0), 1.0);");
+    constexpr Vec2U SIZE{12, 8};
+    std::vector<RgbaF> geometry(SIZE.x() * SIZE.y(), RgbaF{0, 0, 0, -1});
+    for (unsigned y = 0; y < SIZE.y(); ++y)
+        for (unsigned x = 0; x < 6; ++x)
+            geometry[y * SIZE.x() + x][3] = -2;
+    auto map = float_image(SIZE, std::span<RgbaF const>(geometry));
+    auto light = Image::filled({1, 1}, Vec4B::filled(255), PixelFormat::RGB24);
+    checked(renderer->start_frame());
+    select("shadowStep");
+    quad(ODD.x() / 2, ODD.y() / 2);
+    select("world");
+    for (String const& name : std::array<String, 3>{"materialForeground", "materialBackground",
+                                                     "materialResponse"})
+        checked(renderer->set_effect_texture(name, ImageView(map)));
+    checked(renderer->set_effect_texture("lightMap", ImageView(light)));
+    checked(renderer->set_effect_parameter("surfaceMapScale", Vec2F(8, 8)));
+    checked(renderer->set_effect_parameter("surfaceMapOffset", Vec2F(-1, 0)));
+    checked(renderer->set_effect_parameter("lightMapEnabled", true));
+    checked(renderer->set_effect_parameter("terrainShadowEnabled", true));
+    checked(renderer->set_effect_parameter("enhancedLightingEnabled", true));
+    checked(renderer->set_effect_parameter("waterDaylight", 1.0f));
+    checked(renderer->set_effect_parameter("materialLayer", 2));
+    renderer->render(RenderQuad(RectF(0, 0, ODD.x(), ODD.y()), Vec4B::filled(255), 1.0f));
+    select("interface");
+    auto frame = pixels(ODD.x(), ODD.y());
+    expect_pixel(frame, ODD.x(), 46, 20, {0, 0, 0, 255}, 0);
+    expect_pixel(frame, ODD.x(), 47, 20, {255, 255, 255, 255}, 0);
+    expect_pixel(frame, ODD.x(), 94, 62, {255, 255, 255, 255}, 0);
+}
+
 TEST_F(VulkanRendererRegression, TerrainBounceUsesDirectEmittersAndRespectsCaveWalls) {
-    checked(renderer->load_config(json(R"({"frameBuffers":{"main":{"hdr":"Disabled"}}})")));
-    bundled_effect("world", bundled_effect_config("world"));
-    bundled_effect("interface", bundled_effect_config("interface"));
+    load_water_surface_config();
+    load_water_surface_effects();
 
     constexpr Vec2U MAP_SIZE{12, 8};
     constexpr RgbaF AIR{0.0f, 0.0f, 0.0f, -1.0f};
@@ -4812,7 +4905,16 @@ TEST_F(VulkanRendererRegression, TerrainBounceUsesDirectEmittersAndRespectsCaveW
         }
         auto foregroundImage = float_image(MAP_SIZE, std::span<RgbaF const>(foreground));
         checked(renderer->start_frame());
+        if (enhanced && emitterCount) {
+            select("terrainBounce");
+            checked(renderer->set_effect_texture("materialForeground", ImageView(foregroundImage)));
+            checked(renderer->set_effect_texture("materialResponse", ImageView(responseImage)));
+            checked(renderer->set_effect_texture("waterEmitters", ImageView(emitterImage)));
+            checked(renderer->set_effect_parameter("waterEmitterCount", emitterCount));
+            quad(56, 56);
+        }
         select("world");
+        checked(renderer->set_effect_parameter("terrainBounceEnabled", true));
         checked(renderer->set_effect_texture("materialBackground", ImageView(backImage)));
         checked(renderer->set_effect_texture("materialForeground", ImageView(foregroundImage)));
         checked(renderer->set_effect_texture("materialResponse", ImageView(responseImage)));

@@ -82,11 +82,11 @@ Status check_legacy(Assets const& assets, String const& path, Json const& config
     return {};
 }
 
-Status bind_sprite_mask(Json& config) {
+Status bind_surface_input(Json& config, String const& name, String const& target) {
     auto textures = config.get_object("effectTextures", {});
     if (!textures)
         return std::unexpected(std::move(textures.error()));
-    if (!textures->find_ref("spriteOcclusionMap"))
+    if (!textures->find_ref(name))
         return {};
     auto inputs = config.get_array("frameBufferTextures", {});
     if (!inputs)
@@ -95,11 +95,10 @@ Status bind_sprite_mask(Json& config) {
         auto texture = input.opt_string("texture");
         if (!texture)
             return std::unexpected(std::move(texture.error()));
-        if (*texture && **texture == "spriteOcclusionMap")
+        if (*texture && **texture == name)
             return {};
     }
-    inputs->push_back(
-        JsonObject{{"framebuffer", "waterSpriteOcclusion"}, {"texture", "spriteOcclusionMap"}});
+    inputs->push_back(JsonObject{{"framebuffer", target}, {"texture", name}});
     auto updated = config.set("frameBufferTextures", std::move(*inputs));
     if (!updated)
         return std::unexpected(std::move(updated.error()));
@@ -142,8 +141,21 @@ Status EffectLoader::load_(String const& name, String const& path, Json config,
         config = std::move(*changed);
     }
     if (bindSpriteMask) {
-        if (auto bound = bind_sprite_mask(config); !bound)
+        if (auto bound = bind_surface_input(config, "spriteOcclusionMap", "waterSpriteOcclusion");
+            !bound)
             return bound;
+    }
+    if (name == "world" || name == "worldReflection" || name == "water") {
+        for (auto const& [texture, buffer] :
+             {std::pair<String, String>{"shadowMap", "terrainShadow"},
+              std::pair<String, String>{"bounceMap", "terrainBounce"}}) {
+            auto present = targets_.contains(buffer);
+            if (!present)
+                return std::unexpected(std::move(present.error()));
+            if (*present)
+                if (auto bound = bind_surface_input(config, texture, buffer); !bound)
+                    return bound;
+        }
     }
 
     StringList sources;

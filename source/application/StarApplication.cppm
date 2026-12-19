@@ -21,6 +21,19 @@ using ApplicationException = StarError<ApplicationExceptionTag, StarException>;
 
 enum class WindowMode { Normal, Maximized, Fullscreen, Borderless };
 
+// Elapsed GPU milliseconds for one completed frame. A pass may run more
+// than once; other includes clears, copies, remaining effects and presentation.
+struct GpuTimings {
+    double total = 0;
+    double terrainShadow = 0;
+    double terrainBounce = 0;
+    double world = 0;
+    double worldReflection = 0;
+    double waterSpriteMask = 0;
+    double water = 0;
+    double other = 0;
+};
+
 // Lifecycle, input, simulation and presentation preparation have one application
 // owner (ClientLogic), separate from the SDL/Vulkan main thread. Audio callbacks
 // are the explicit exception below. Never share live UI/Lua/world state with
@@ -37,6 +50,8 @@ public:
         std::int64_t throttle = 0;
         std::int64_t total = 0;
         unsigned updateCount = 0;
+        // Latest completed sample, not necessarily from this CPU iteration.
+        std::optional<GpuTimings> gpu = {};
     };
 
     virtual ~Application() = default;
@@ -92,14 +107,19 @@ public:
 
     std::shared_ptr<ApplicationController> const& app_controller() const;
     std::shared_ptr<Renderer> const& renderer() const;
-    // Previous completed pipeline iteration, in wall-clock microseconds.
-    // Accessed on the application owner only. CPU preparation, backend submission
-    // and waiting may overlap; these are not GPU execution timers.
+    // Application owner only. CPU fields are wall-clock microseconds for the
+    // previous iteration; preparation, submission and waiting may overlap.
     FrameTimings const& frame_timings() const {
         return frameTimings_;
     }
     void record_frame_timings(FrameTimings timings) {
         frameTimings_ = timings;
+    }
+    void set_gpu_timing_enabled(bool enabled) {
+        gpuTimingEnabled_ = enabled;
+    }
+    bool gpu_timing_enabled() const {
+        return gpuTimingEnabled_;
     }
 protected:
     [[nodiscard]] virtual std::expected<void, StarException> application_init_();
@@ -109,6 +129,7 @@ private:
     std::shared_ptr<ApplicationController> appController_;
     std::shared_ptr<Renderer> renderer_;
     FrameTimings frameTimings_;
+    bool gpuTimingEnabled_ = false;
 };
 
 inline std::shared_ptr<ApplicationController> const& Application::app_controller() const {
@@ -127,6 +148,7 @@ export namespace Star {
 using ::Star::ApplicationController;
 using ::Star::Renderer;
 using ::Star::Application;
+using ::Star::GpuTimings;
 using ::Star::ApplicationExceptionTag;
 using ::Star::ApplicationException;
 using ::Star::WindowMode;

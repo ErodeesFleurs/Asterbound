@@ -786,6 +786,28 @@ std::expected<void, StarException> TilePainter::bind_submerged_receiver_maps() {
     return renderer_->set_effect_texture("occlusionMap", occlusionMap_);
 }
 
+std::expected<void, StarException> TilePainter::bind_terrain_pass(bool bounce) {
+    if (auto result = renderer_->set_effect_texture("materialForeground", materialForeground_);
+        !result)
+        return result;
+    if (bounce) {
+        if (auto result = renderer_->set_effect_texture("materialResponse", materialResponse_);
+            !result)
+            return result;
+    } else {
+        if (auto result = renderer_->set_effect_parameter("surfaceMapOffset", surfaceMapOffset_);
+            !result)
+            return result;
+        if (auto result = renderer_->set_effect_parameter("surfaceMapScale", surfaceMapScale_);
+            !result)
+            return result;
+    }
+    if (auto result = renderer_->set_effect_parameter("surfaceWorldWidth", surfaceWorldWidth_);
+        !result)
+        return result;
+    return bind_surface_lights();
+}
+
 std::expected<void, StarException> TilePainter::bind_surface_lights() {
     if (auto set = renderer_->set_effect_parameter("waterEmitterCount",
                                                    static_cast<int>(surfaceEmitterCount_));

@@ -1767,7 +1767,17 @@ std::expected<void, StarException> WorldClient::WorldPresentation::prepare_light
         auto enhanced = settings.get_bool("enhancedLighting", false);
         if (!enhanced)
             return std::unexpected(std::move(enhanced.error()));
-        if (*water || *enhanced) {
+        bool collect = *water;
+        if (*enhanced && !collect) {
+            auto shadows = settings.get_bool("terrainShadows", true);
+            if (!shadows)
+                return std::unexpected(std::move(shadows.error()));
+            auto bounce = settings.get_bool("terrainBounce", true);
+            if (!bounce)
+                return std::unexpected(std::move(bounce.error()));
+            collect = *shadows || *bounce;
+        }
+        if (collect) {
             auto spreadReach = rawConfig->get_float("spreadMaxAir");
             if (!spreadReach)
                 return std::unexpected(std::move(spreadReach.error()));

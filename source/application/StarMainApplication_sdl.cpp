@@ -1174,6 +1174,7 @@ private:
         bool captureKeyboard = false;
         bool captureText = false;
         bool captureMouse = false;
+        bool gpuTimingEnabled = false;
     };
 
     void consume_pending_frame_() {
@@ -1187,6 +1188,7 @@ private:
         }
         auto finishStart = std::chrono::time_point_cast<std::chrono::microseconds>(
             std::chrono::steady_clock::now() + std::chrono::nanoseconds(500));
+        vulkanRenderer_->set_gpu_timing_enabled(frame->gpuTimingEnabled);
         auto result = renderer_->consume_frame(frame->ticket);
         auto presentStart = std::chrono::time_point_cast<std::chrono::microseconds>(
             std::chrono::steady_clock::now() + std::chrono::nanoseconds(500));
@@ -1208,6 +1210,8 @@ private:
         frame->timings.finish += (presentStart - finishStart).count();
         frame->timings.present = (presentEnd - presentStart).count();
         frame->timings.total = (presentEnd - frame->started).count();
+        if (frame->gpuTimingEnabled)
+            frame->timings.gpu = vulkanRenderer_->gpu_timings();
         float rate = presented ? renderTicker_.tick() : completedRenderRate_;
         {
             std::lock_guard lock(pipelineMutex_);
@@ -1351,7 +1355,8 @@ private:
                                          frameStart,
                                          io.WantCaptureKeyboard,
                                          io.WantTextInput,
-                                         io.WantCaptureMouse};
+                                         io.WantCaptureMouse,
+                                         application_->gpu_timing_enabled()};
                     {
                         std::lock_guard lock(pipelineMutex_);
                         pendingFrame_.emplace(std::move(frame));
@@ -1378,7 +1383,8 @@ private:
                     application_->record_frame_timings({(updateStart - frameStart).count(),
                                                         (renderStart - updateStart).count(), 0, 0,
                                                         0, 0, (end - throttleStart).count(),
-                                                        (end - frameStart).count(), updateCount});
+                                                        (end - frameStart).count(), updateCount,
+                                                        application_->frame_timings().gpu});
                 }
             }
             return {};

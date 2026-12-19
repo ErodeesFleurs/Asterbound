@@ -23,10 +23,65 @@ vec2 emitterDelta(vec2 source, vec2 receiver) {
 
 bool foregroundOpen(float code) { return code >= -1.0 && code < 2.0; }
 
+// A twelve-tile emitter plus one cell on each side for exposed wall faces.
+// Patches are stacked in emitter order, independent of screen resolution.
+const int BOUNCE_PATCH = 56;
+const ivec2 BOUNCE_DIRECTIONS[4] = ivec2[4](ivec2(1, 0), ivec2(-1, 0),
+                                            ivec2(0, 1), ivec2(0, -1));
+ivec2 bounceOrigin(vec2 source, ivec2 size) {
+  vec2 center = vec2(size) * 0.5;
+  return ivec2(floor(center + emitterDelta(source, center))) - BOUNCE_PATCH / 4;
+}
+
+int localLightMask(vec2 position, float margin) {
+  int mask = 0;
+  for (int i = 0; i < min(waterEmitterCount, 4); ++i) {
+    vec4 source = texelFetch(waterEmitters, ivec2(0, i), 0);
+    vec2 delta = emitterDelta(source.xy, position);
+    float limit = min(source.z, 12.0) + margin;
+    if (dot(delta, delta) <= limit * limit) mask |= 1 << i;
+  }
+  return mask;
+}
+
+#ifndef STAR_BOUNCE_PREPASS
+// Reconstruct visibility only from samples on the same side of a geometry edge.
+// The dry and submerged receivers use the same four taps at the shoreline.
+vec3 filteredShadow(sampler2D shadowMap, sampler2D geometryMap, bool materialGeometry,
+                    vec2 pixel, ivec2 cell) {
+  ivec2 dims = textureSize(shadowMap, 0);
+  vec2 stepSize = screenSize / vec2(dims);
+  vec2 grid = pixel / stepSize - 0.5;
+  ivec2 base = ivec2(floor(grid));
+  vec2 f = fract(grid);
+  bool open = materialGeometry ? foregroundOpen(texelFetch(geometryMap, cell, 0).a)
+                               : texelFetch(geometryMap, cell, 0).r < 0.5;
+  vec3 sum = vec3(0.0);
+  float weight = 0.0;
+  for (int y = 0; y < 2; ++y) {
+    for (int x = 0; x < 2; ++x) {
+      ivec2 tap = clamp(base + ivec2(x, y), ivec2(0), dims - 1);
+      ivec2 other = ivec2(floor(((vec2(tap) + 0.5) * stepSize - surfaceMapOffset) / surfaceMapScale));
+      if (any(notEqual(other, cell))) {
+        if (any(lessThan(other, ivec2(0))) ||
+            any(greaterThanEqual(other, textureSize(geometryMap, 0)))) continue;
+        bool tapOpen = materialGeometry ? foregroundOpen(texelFetch(geometryMap, other, 0).a)
+                                       : texelFetch(geometryMap, other, 0).r < 0.5;
+        if (tapOpen != open || all(notEqual(other, cell))) continue;
+      }
+      float w = (x == 0 ? 1.0 - f.x : f.x) * (y == 0 ? 1.0 - f.y : f.y);
+      sum += texelFetch(shadowMap, tap, 0).rgb * w;
+      weight += w;
+    }
+  }
+  return weight > 0.0 ? sum / weight : vec3(1.0);
+}
+
 float spriteCoverage(vec2 regionPosition) {
   vec2 pixel = surfaceMapOffset + regionPosition * surfaceMapScale;
-  if (any(lessThan(pixel, vec2(0))) || any(greaterThanEqual(pixel, screenSize))) return 0.0;
-  return textureLod(spriteOcclusionMap, pixel / screenSize, 0.0).r;
+  vec2 maskSize = vec2(textureSize(spriteOcclusionMap, 0));
+  if (any(lessThan(pixel, vec2(0))) || any(greaterThanEqual(pixel, maskSize))) return 0.0;
+  return textureLod(spriteOcclusionMap, pixel / maskSize, 0.0).r;
 }
 
 // Traverse exact tile intervals so even a subpixel grazing hit varies
@@ -135,3 +190,4 @@ vec3 receiverLocalVisibility(sampler2D geometryMap, bool materialGeometry, bool 
   vec3 share = clamp(incident / max(existing, vec3(1.0)), vec3(0.0), vec3(1.0));
   return mix(vec3(daylightVisibility), visible / max(incident, vec3(1e-5)), share);
 }
+#endif

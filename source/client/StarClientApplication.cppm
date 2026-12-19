@@ -123,6 +123,8 @@ private:
     struct SurfaceEffects {
         bool water;
         bool spriteMask;
+        bool shadows;
+        bool bounce;
         bool operator==(SurfaceEffects const&) const = default;
     };
     [[nodiscard]] static std::expected<SurfaceEffects, StarException>

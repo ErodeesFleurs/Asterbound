@@ -283,7 +283,7 @@ local function graphicsMenu()
   local target = "/interface/windowconfig/graphicsmenu.config"
   local original = themeBytes(target .. ".patch", 8402, "0c342d67b125951e", 8414, "541d847dce697c23", true)
   if not original or not vanilla(target, 6730, "2d2955a2eed5bf53")
-      or not bytes(base, target .. ".patch.lua", 4199, "ac6b4c0d4d796a89", true)
+      or not bytes(base, target .. ".patch.lua", 4626, "35afb6625fbba49c", true)
       or not images("/interface/graphicsmenu/", {{"body_improved_ui",1246,"95596d84f55a2fcf"},
           {"header",366,"4b63adb4676dde85"},{"footer",333,"92abb2e48d029919"}}) then return end
   -- The native output column has no equivalent in the old skin. Keep the
@@ -313,16 +313,17 @@ local function graphicsMenu()
     add(ops, "/paneLayout/" .. row .. "Slider/position", {266,y-4})
     add(ops, "/paneLayout/" .. row .. "ValueLabel/position", {420,y-4})
   end
-  -- Use the free cell beside Hardware Cursor for VSync. The two surface
-  -- toggles share the row between the lowest output slider and its status.
+  -- Use the free cell beside Hardware Cursor for VSync. Keep the surface
+  -- controls between the lowest output slider and its status.
   add(ops, "/paneLayout/vsyncCheckbox/position", {119,68})
   add(ops, "/paneLayout/vsyncLabel/position", {131,68})
-  for i, toggle in ipairs({"enhancedLighting", "waterEffects"}) do
-    local x = 262 + (i - 1) * 98
-    add(ops, "/paneLayout/" .. toggle .. "Checkbox/position", {x,67})
-    add(ops, "/paneLayout/" .. toggle .. "Label/position", {x+12,67})
+  for i, toggle in ipairs({"enhancedLighting", "waterEffects", "terrainShadows", "terrainBounce", "materialReflection"}) do
+    local x = 262 + ((i - 1) % 2) * 98
+    local y = 67 - ((i - 1) // 2) * 11
+    add(ops, "/paneLayout/" .. toggle .. "Checkbox/position", {x,y})
+    add(ops, "/paneLayout/" .. toggle .. "Label/position", {x+12,y})
   end
-  add(ops, "/paneLayout/renderOutputStatusLabel/position", {354,52})
+  add(ops, "/paneLayout/renderOutputStatusLabel/position", {354,41})
   if v113 then add(ops, "/paneLayout/renderOutputStatusLabel/wrapWidth", 188) end
   assets.add(private .. "graphics-body.png", wide)
   replaceMenu(target, "graphics", ops)

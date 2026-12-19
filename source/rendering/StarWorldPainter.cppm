@@ -121,6 +121,10 @@ private:
         std::optional<Vec2F> offset;
         bool neutralBound = false;
         std::optional<bool> enhancedLighting;
+        std::optional<bool> terrainShadows;
+        std::optional<bool> terrainBounce;
+        std::optional<bool> materialReflection;
+        std::optional<Vec2F> screenSize;
         std::optional<bool> spriteOcclusion;
         std::optional<float> daylight;
         std::optional<float> shadowStrength;
@@ -190,9 +194,15 @@ private:
     LightTextureState worldLight_;
     LightTextureState reflectionLight_;
     LightTextureState waterLight_;
+    LightTextureState shadowLight_;
     WaterParameters waterParameters_;
     std::optional<std::uint64_t> surfaceConfigRevision_;
     bool enhancedLighting_ = false;
+    bool terrainShadows_ = false;
+    bool terrainBounce_ = false;
+    bool materialReflection_ = false;
+    bool shadowReady_ = false;
+    bool bounceReady_ = false;
     bool waterEffects_ = false;
     float waterReflectionStrength_ = 1.0f;
     float waterRefractionStrength_ = 1.0f;

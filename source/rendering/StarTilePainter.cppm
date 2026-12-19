@@ -186,6 +186,7 @@ public:
     // the water composite; the exact fill also handles partial liquid tiles.
     [[nodiscard]] std::expected<void, StarException> bind_submerged_receiver_maps();
     [[nodiscard]] std::expected<void, StarException> bind_surface_lights();
+    [[nodiscard]] std::expected<void, StarException> bind_terrain_pass(bool bounce);
     [[nodiscard]] bool has_surface_water() const;
     [[nodiscard]] bool has_surface_reflection() const {
         return hasSurfaceReflection_;

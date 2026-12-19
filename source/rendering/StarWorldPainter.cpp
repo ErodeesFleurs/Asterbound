@@ -310,7 +310,7 @@ WorldPainter::render(WorldRenderData const& renderData,
     bool spriteMask = false;
     bool const lightingEnabled =
         !renderData.isFullbright && renderData.lightMapRevision.has_value();
-    bool const terrainReceives = enhancedLighting_ && lightingEnabled;
+    bool const terrainReceives = enhancedLighting_ && lightingEnabled && !renderData.tiles.empty();
     bool const surfaceWater = waterEffects_ && tilePainter_->has_surface_water();
     bool const cullPasses = renderer_->can_cull_surface_passes(surfaceWater);
     bool const reflectWater =
@@ -318,7 +318,10 @@ WorldPainter::render(WorldRenderData const& renderData,
                                          tilePainter_->has_surface_reflection()));
     bool const shadowSource = !cullPasses || renderData.skyRenderData.dayLevel > 0.0f ||
                               (lightingEnabled && renderData.surfaceLightEmitterCount != 0);
-    if (waterShadowStrength_ > 0.0f && shadowSource && (terrainReceives || surfaceWater)) {
+    shadowReady_ = terrainReceives && terrainShadows_ && waterShadowStrength_ > 0.0f &&
+                   (renderData.skyRenderData.dayLevel > 0.0f || renderData.surfaceLightEmitterCount);
+    bounceReady_ = terrainReceives && terrainBounce_ && renderData.surfaceLightEmitterCount != 0;
+    if (shadowReady_ || (surfaceWater && waterShadowStrength_ > 0.0f && shadowSource)) {
         auto captured = render_surface_sprite_mask_(renderData.entityDrawables);
         if (!captured)
             return std::unexpected(std::move(captured.error()));
@@ -355,9 +358,40 @@ WorldPainter::render(WorldRenderData const& renderData,
     auto const world = plan(worldLight_, true);
     auto const reflection = plan(reflectionLight_, reflectWater);
     auto const water = plan(waterLight_, surfaceWater);
+    auto const shadow = plan(shadowLight_, shadowReady_);
+    if (bounceReady_) {
+        if (auto result = select_effect_("terrainBounce"); !result)
+            return result;
+        if (auto result = tilePainter_->bind_terrain_pass(true); !result)
+            return result;
+        // Only draw the active patches of the fixed four-emitter atlas.
+        auto height = 56.0f * static_cast<float>(renderData.surfaceLightEmitterCount);
+        renderer_->render(render_flat_rect(RectF(0, 0, 56, height), Vec4B::filled(255)));
+    }
+    if (shadowReady_) {
+        if (auto result = select_effect_("terrainShadow"); !result)
+            return result;
+        if (auto result = setup_lighting_(shadow); !result)
+            return result;
+        if (auto result = setup_receiver_visibility_(shadow, spriteMask); !result)
+            return result;
+        if (auto result = tilePainter_->bind_terrain_pass(false); !result)
+            return result;
+        if (auto result = set_parameter_("surfaceScreenSize", Vec2F(camera_.screen_size()),
+                                         shadowLight_.screenSize);
+            !result)
+            return result;
+        auto const size = camera_.screen_size();
+        renderer_->render(render_flat_rect(RectF(0, 0, std::max(1u, size.x() / 2),
+                                                   std::max(1u, size.y() / 2)),
+                                           Vec4B::filled(255)));
+    }
+    if (bounceReady_ || shadowReady_)
+        if (auto result = select_effect_("world"); !result)
+            return result;
     if (auto result = setup_world_surface_(world, spriteMask); !result)
         return result;
-    if (terrainReceives && waterShadowStrength_ > 0.0f) {
+    if (shadowReady_) {
         if (auto result = tilePainter_->bind_submerged_receiver_maps(); !result)
             return result;
     }
@@ -489,6 +523,7 @@ void WorldPainter::invalidate_lighting_texture() {
     worldLight_ = {};
     reflectionLight_ = {};
     waterLight_ = {};
+    shadowLight_ = {};
     waterParameters_ = {};
     surfaceConfigRevision_.reset();
 }
@@ -595,7 +630,19 @@ std::expected<void, StarException> WorldPainter::update_surface_settings_() {
         std::max(std::abs(direction->x()), std::abs(direction->y())) > 1.0f)
         return std::unexpected(RendererException(
             "waterShadowDirection must be a nonzero finite vector with components in [-1,1]"));
-    enhancedLighting_ = *enhanced;
+    auto terrainShadows = settings.get_bool("terrainShadows", true);
+    if (!terrainShadows)
+        return std::unexpected(std::move(terrainShadows.error()));
+    auto terrainBounce = settings.get_bool("terrainBounce", true);
+    if (!terrainBounce)
+        return std::unexpected(std::move(terrainBounce.error()));
+    auto materialReflection = settings.get_bool("materialReflection", true);
+    if (!materialReflection)
+        return std::unexpected(std::move(materialReflection.error()));
+    terrainShadows_ = *terrainShadows;
+    terrainBounce_ = *terrainBounce;
+    materialReflection_ = *materialReflection;
+    enhancedLighting_ = *enhanced && (terrainShadows_ || terrainBounce_ || materialReflection_);
     waterEffects_ = *water;
     waterReflectionStrength_ = *reflection;
     waterRefractionStrength_ = *refraction;
@@ -625,6 +672,18 @@ std::expected<void, StarException> WorldPainter::setup_world_surface_(LightingPa
         !result)
         return result;
     if (enhancedLighting_) {
+        if (auto result =
+                set_parameter_("terrainShadowEnabled", shadowReady_, pass.state.terrainShadows);
+            !result)
+            return result;
+        if (auto result =
+                set_parameter_("terrainBounceEnabled", bounceReady_, pass.state.terrainBounce);
+            !result)
+            return result;
+        if (auto result = set_parameter_("materialReflectionEnabled", materialReflection_,
+                                         pass.state.materialReflection);
+            !result)
+            return result;
         if (auto result = tilePainter_->bind_material_maps(); !result)
             return result;
         if (auto result = tilePainter_->bind_surface_lights(); !result)
@@ -713,7 +772,7 @@ WorldPainter::render_liquid_surface_(LightingPass const& reflection, LightingPas
         return result;
     if (auto result = setup_receiver_visibility_(water, spriteMask); !result)
         return result;
-    if (auto result = set_parameter_("terrainReceiversEnabled", enhancedLighting_ && water.enabled,
+    if (auto result = set_parameter_("terrainReceiversEnabled", shadowReady_,
                                      waterParameters_.terrainReceiversEnabled);
         !result)
         return result;

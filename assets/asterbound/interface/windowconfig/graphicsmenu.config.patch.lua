@@ -25,7 +25,10 @@ local toggles = {
   {"hdr", "FLOAT SCENE BUFFER", 0, 0, -22},
   {"vsync", "VSYNC", 98, 99, -22},
   {"enhancedLighting", "MATERIAL OPTICS", 236, 236, 22},
-  {"waterEffects", "WATER EFFECTS", 334, 335, 22}
+  {"waterEffects", "WATER EFFECTS", 334, 335, 22},
+  {"terrainShadows", "DYNAMIC SHADOWS", 236, 236, 11},
+  {"terrainBounce", "INDIRECT LIGHT", 334, 335, 11},
+  {"materialReflection", "MATERIAL REFLECTION", 236, 236, 0}
 }
 
 function patch(config)
@@ -77,6 +80,10 @@ function patch(config)
     shift(clone(layout, "multiTextureCheckbox", name .. "Checkbox"), checkboxX, y)
   end
 
+  -- The longer reflection label has the last row to itself.
+  layout.materialReflectionLabel.hAnchor = "left"
+  layout.materialReflectionLabel.position[1] = layout.materialReflectionCheckbox.position[1] + 12
+
   -- Create shader menu button
   shift(moveto(clone(layout, "accept", "showShadersMenu"), layout.interfaceScaleSlider), 112, -2).caption = "Shaders"
 
@@ -92,7 +99,7 @@ function patch(config)
     shift(clone(layout, "renderFpsValueLabel", row[1] .. "ValueLabel"), 236, row[3])
   end
   layout.renderOutputStatusLabel = {
-    type = "label", position = {354, 58}, hAnchor = "mid", vAnchor = "top",
+    type = "label", position = {354, layout.materialReflectionCheckbox.position[2] - 4}, hAnchor = "mid", vAnchor = "top",
     wrapWidth = 212, fontSize = 7, mouseTransparent = true, value = ""
   }
 
