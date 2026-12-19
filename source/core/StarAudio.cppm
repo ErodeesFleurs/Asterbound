@@ -19,6 +19,7 @@ float amplitude_to_perceptual(float amp, float normalizedMax = 1.f,
 
 class CompressedAudioImpl;
 class UncompressedAudioImpl;
+struct AudioPromotion;
 
 enum class AudioReadMode { Buffered, Stream };
 
@@ -71,6 +72,7 @@ public:
     // Allocated backing bytes for buffered PCM, including unused capacity.
     // Compressed and streaming sources have no buffered PCM allocation.
     std::optional<std::size_t> pcm_storage_bytes() const;
+    [[nodiscard]] bool shares_pcm_storage() const noexcept;
     // Resident decoder and buffered audio storage. Streaming input belongs
     // to the device, not to the decoder's buffered byte allocation.
     [[nodiscard]] std::size_t storage_bytes() const noexcept;
@@ -115,8 +117,18 @@ public:
     resample(unsigned destinationChannels, unsigned destinationSampleRate,
              std::span<std::int16_t> destinationBuffer, double velocity = 1.0);
 
+    // Like resample from a frame boundary, but advances only the caller's logical
+    // frame. Both destinationSize and the returned count are scalar samples.
+    [[nodiscard]] std::expected<std::size_t, StarException>
+    advance_silent(std::uint64_t& frame, unsigned destinationChannels,
+                   unsigned destinationSampleRate, std::size_t destinationSize,
+                   double velocity) const;
+
     String const& name() const;
     void set_name(String name);
+
+    // Shared by a compressed asset and its playback cursors, never by the published PCM.
+    std::shared_ptr<AudioPromotion> promotion;
 private:
     Audio();
     // If audio is uncompressed, this will be null.
@@ -128,6 +140,28 @@ private:
     String name_;
 };
 
+struct AudioPromotion {
+    // libc++ supports atomic shared_ptr operations through the free functions.
+    class PcmPublication {
+    public:
+        PcmPublication() = default;
+        PcmPublication(PcmPublication const&) = delete;
+        PcmPublication& operator=(PcmPublication const&) = delete;
+
+        [[nodiscard]] std::shared_ptr<Audio const> load() const noexcept {
+            return std::atomic_load(&audio_);
+        }
+
+        void store(std::shared_ptr<Audio const> audio) noexcept {
+            std::atomic_store(&audio_, std::move(audio));
+        }
+    private:
+        std::shared_ptr<Audio const> audio_;
+    };
+
+    PcmPublication pcm;
+};
+
 }  // namespace Star
 
 export module star.audio;
@@ -137,6 +171,7 @@ using ::Star::amplitude_to_perceptual;
 using ::Star::Audio;
 using ::Star::AudioException;
 using ::Star::AudioExceptionTag;
+using ::Star::AudioPromotion;
 using ::Star::AudioReadMode;
 using ::Star::DEFAULT_PERCEPTUAL_BOOST_RANGE_DB;
 using ::Star::DEFAULT_PERCEPTUAL_RANGE_DB;

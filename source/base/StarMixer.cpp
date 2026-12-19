@@ -35,11 +35,19 @@ AudioInstance::create(Audio const& audio) {
     auto copy = audio.clone();
     if (!copy)
         return std::unexpected(std::move(copy.error()));
-    return std::make_shared<AudioInstance>(ConstructionKey{}, std::move(*copy));
+    auto frame = copy->current_sample();
+    if (!frame)
+        return std::unexpected(std::move(frame.error()));
+    auto instance = std::make_shared<AudioInstance>(ConstructionKey{}, std::move(*copy));
+    instance->frame_ = *frame;
+    return instance;
 }
 
 AudioInstance::AudioInstance(ConstructionKey, Audio audio)
     : audio_(std::move(audio)),
+      sampleRate_(audio_.sample_rate()),
+      totalFrames_(*audio_.total_samples()),
+      duration_(*audio_.total_time()),
       mixerGroup_(MixerGroup::Effects),
       volume_{.value = 1.0f, .target = 1.0f, .velocity = 0.0f},
       pitchMultiplier_{.value = 1.0f, .target = 1.0f, .velocity = 0.0f},
@@ -113,21 +121,26 @@ int AudioInstance::loops() const {
 void AudioInstance::set_loops(int loops) {
     std::lock_guard locker(mutex_);
     loops_ = loops;
+    ++loopRevision_;
 }
 
 std::expected<double, StarException> AudioInstance::current_time() const {
     std::lock_guard locker(mutex_);
-    return audio_.current_time();
+    return static_cast<double>(frame_) / sampleRate_;
 }
 
 std::expected<double, StarException> AudioInstance::total_time() const {
-    std::lock_guard locker(mutex_);
-    return audio_.total_time();
+    return duration_;
 }
 
 std::expected<void, StarException> AudioInstance::seek_time(double time) {
     std::lock_guard locker(mutex_);
-    return audio_.seek_time(time);
+    if (!is_finite(time) || time < 0 || time > duration_)
+        return std::unexpected(AudioException("Invalid audio instance seek time"));
+    auto frame = static_cast<long double>(time) * sampleRate_;
+    frame_ = frame >= totalFrames_ ? totalFrames_ : static_cast<std::uint64_t>(frame);
+    seekPending_ = true;
+    return {};
 }
 
 MixerGroup AudioInstance::mixer_group() const {
@@ -266,6 +279,7 @@ std::expected<void, StarException> Mixer::read(std::span<std::int16_t> outBuffer
     auto const bufferSize = frameCount * channels_;
     outBuffer = outBuffer.first(bufferSize);
     mixBuffer_.resize(bufferSize);
+    readChannelVolumes_.resize(channels_);
     float const time = static_cast<float>(frameCount) / sampleRate_;
     float const speed = speed_;
     float beginVolume;
@@ -301,7 +315,8 @@ std::expected<void, StarException> Mixer::read(std::span<std::int16_t> outBuffer
     // Preserve the map's voice order and saturate after every voice, not once at the end.
     for (auto const& audioState : readAudios_) {
         auto const& audioInstance = audioState->audio;
-        std::lock_guard audioLocker(audioInstance->mutex_);
+        std::lock_guard reader(audioInstance->readerMutex_);
+        std::unique_lock audioLocker(audioInstance->mutex_);
         if (audioInstance->finished_)
             continue;
         if (audioInstance->clockStart_ && *audioInstance->clockStart_ > sampleEndTime)
@@ -323,7 +338,8 @@ std::expected<void, StarException> Mixer::read(std::span<std::int16_t> outBuffer
             audioInstance->mixerGroup_ == MixerGroup::Instruments)
             pitchMultiplier *= speed;
 
-        bool finished = audioVolumeEnd == 0.0f && audioInstance->stopping_;
+        bool const stopped = audioVolumeEnd == 0.0f && audioInstance->stopping_;
+        bool finished = stopped;
         bool const clockFinished =
             audioInstance->clockStop_ && *audioInstance->clockStop_ < sampleEndTime &&
             sampleEndTime > static_cast<long double>(*audioInstance->clockStop_) +
@@ -336,60 +352,100 @@ std::expected<void, StarException> Mixer::read(std::span<std::int16_t> outBuffer
             continue;
         }
 
+        auto frameCursor = audioInstance->frame_;
+        auto loops = audioInstance->loops_;
+        auto loopRevision = audioInstance->loopRevision_;
+        auto clockStart = audioInstance->clockStart_;
+        auto clockStop = audioInstance->clockStop_;
+        auto fadeOut = audioInstance->clockStopFadeOut_;
+        std::ranges::copy(audioState->positionalChannelVolumes, readChannelVolumes_.begin());
+        if (std::exchange(audioInstance->seekPending_, false))
+            audioInstance->decoderBehind_ = true;
+        audioLocker.unlock();
+
+        float const firstGain = beginVolume * groupVolume * audioVolumeBegin;
+        float const lastGain = endVolume * groupEndVolume * audioVolumeEnd;
+        bool const silent = (firstGain == 0 && lastGain == 0) ||
+                            std::ranges::all_of(readChannelVolumes_, [](float v) { return v == 0; });
+        auto& audio = audioInstance->audio_;
+        auto& behind = audioInstance->decoderBehind_;
         std::size_t readAmount = 0;
-        if (audioInstance->clockStart_ && *audioInstance->clockStart_ > sampleStartTime) {
+        if (clockStart && *clockStart > sampleStartTime) {
             auto const silentFrames = static_cast<std::size_t>(
                 std::min(static_cast<long double>(frameCount),
-                         (static_cast<long double>(*audioInstance->clockStart_) - sampleStartTime) *
+                         (static_cast<long double>(*clockStart) - sampleStartTime) *
                              sampleRate_ / 1000));
             readAmount = silentFrames * channels_;
-            std::fill_n(mixBuffer_.begin(), readAmount, 0);
+            if (!silent)
+                std::fill_n(mixBuffer_.begin(), readAmount, 0);
         }
         auto mixed = [&]() -> std::expected<void, StarException> {
-            if (readAmount < bufferSize) {
-                auto resampled =
-                    audioInstance->audio_.resample(channels_, sampleRate_,
-                                                   std::span(mixBuffer_).subspan(readAmount),
-                                                   pitchMultiplier);
-                if (!resampled)
-                    return std::unexpected(std::move(resampled.error()));
-                readAmount += *resampled;
-                while (readAmount < bufferSize && !finished) {
-                    if (audioInstance->loops_ == 0) {
-                        finished = true;
-                        break;
-                    }
-                    auto sought = audioInstance->audio_.seek_sample(0);
-                    if (!sought)
-                        return std::unexpected(std::move(sought.error()));
-                    auto loopSamples =
-                        audioInstance->audio_.resample(channels_, sampleRate_,
-                                                       std::span(mixBuffer_).subspan(readAmount),
-                                                       pitchMultiplier);
-                    if (!loopSamples)
-                        return std::unexpected(std::move(loopSamples.error()));
-                    if (audioInstance->loops_ > 0)
-                        --audioInstance->loops_;
-                    if (*loopSamples == 0) {
-                        // An empty clip cannot make progress, even when looping forever.
-                        finished = true;
-                        break;
-                    }
-                    readAmount += *loopSamples;
+            if (audio.promotion) {
+                if (auto pcm = audio.promotion->pcm.load()) {
+                    auto copy = pcm->clone();
+                    if (!copy)
+                        return std::unexpected(std::move(copy.error()));
+                    audio = std::move(*copy);
+                    behind = true;
                 }
             }
+            auto consume = [&]() -> std::expected<std::size_t, StarException> {
+                if (silent) {
+                    behind = true;
+                    return audio.advance_silent(frameCursor, channels_, sampleRate_,
+                                                bufferSize - readAmount, pitchMultiplier);
+                }
+                if (behind) {
+                    if (auto sought = audio.seek_sample(frameCursor); !sought)
+                        return std::unexpected(std::move(sought.error()));
+                    behind = false;
+                }
+                return audio.resample(channels_, sampleRate_,
+                                      std::span(mixBuffer_).subspan(readAmount), pitchMultiplier);
+            };
+            if (readAmount < bufferSize) {
+                auto count = consume();
+                if (!count)
+                    return std::unexpected(std::move(count.error()));
+                readAmount += *count;
+                while (readAmount < bufferSize && !finished) {
+                    if (loops == 0) {
+                        finished = true;
+                        break;
+                    }
+                    frameCursor = 0;
+                    behind = true;
+                    count = consume();
+                    if (!count)
+                        return std::unexpected(std::move(count.error()));
+                    if (loops > 0)
+                        --loops;
+                    if (*count == 0) {
+                        finished = true;
+                        break;
+                    }
+                    readAmount += *count;
+                }
+                if (!silent) {
+                    auto current = audio.current_sample();
+                    if (!current)
+                        return std::unexpected(std::move(current.error()));
+                    frameCursor = *current;
+                }
+            }
+            if (silent)
+                return {};
 
-            if (audioInstance->clockStop_ && *audioInstance->clockStop_ < sampleEndTime) {
+            if (clockStop && *clockStop < sampleEndTime) {
                 for (std::size_t frame = 0; frame < readAmount / channels_; ++frame) {
                     long double const sampleTime =
                         sampleStartTime +
                         std::floor(static_cast<long double>(frame) * 1000 / sampleRate_);
-                    if (sampleTime > *audioInstance->clockStop_) {
+                    if (sampleTime > *clockStop) {
                         float volume = 0.0f;
-                        if (audioInstance->clockStopFadeOut_ > 0)
-                            volume =
-                                1.0f - static_cast<float>(sampleTime - *audioInstance->clockStop_) /
-                                           static_cast<float>(audioInstance->clockStopFadeOut_);
+                        if (fadeOut > 0)
+                            volume = 1.0f - static_cast<float>(sampleTime - *clockStop) /
+                                                static_cast<float>(fadeOut);
                         for (std::size_t channel = 0; channel < channels_; ++channel) {
                             auto& sample = mixBuffer_[frame * channels_ + channel];
                             sample = volume <= 0.0f ? 0 : sample * volume;
@@ -398,12 +454,10 @@ std::expected<void, StarException> Mixer::read(std::span<std::int16_t> outBuffer
                 }
             }
 
-            float const firstGain = beginVolume * groupVolume * audioVolumeBegin;
-            float const lastGain = endVolume * groupEndVolume * audioVolumeEnd;
             auto mixFrame = [&](std::size_t frame, float volume) {
                 for (std::size_t channel = 0; channel < channels_; ++channel) {
                     float const sample = mixBuffer_[frame * channels_ + channel] * volume *
-                                         audioState->positionalChannelVolumes[channel];
+                                         readChannelVolumes_[channel];
                     auto& outSample = outBuffer[frame * channels_ + channel];
                     outSample = std::clamp(sample + outSample, -32767.0f, 32767.0f);
                 }
@@ -423,13 +477,24 @@ std::expected<void, StarException> Mixer::read(std::span<std::int16_t> outBuffer
             if (!mixed.error().is<AudioException>())
                 return std::unexpected(std::move(mixed.error()));
             finished = true;
-            audioInstance->finished_ = true;
+            {
+                std::lock_guard lock(audioInstance->mutex_);
+                audioInstance->finished_ = true;
+            }
             auto logged = logger_.error("Error reading audio '{}': {}",
                                         audioInstance->audio_.name(), mixed.error().what());
             if (!logged)
                 return std::unexpected(std::move(logged.error()));
         }
-        audioInstance->finished_ = finished || clockFinished;
+        audioLocker.lock();
+        if (!audioInstance->seekPending_)
+            audioInstance->frame_ = frameCursor;
+        if (loopRevision == audioInstance->loopRevision_)
+            audioInstance->loops_ = loops;
+        else if (audioInstance->loops_ != 0)
+            finished = false;
+        audioInstance->finished_ = !mixed || stopped || clockFinished ||
+                                   (finished && !audioInstance->seekPending_);
     }
     readAudios_.clear();
 

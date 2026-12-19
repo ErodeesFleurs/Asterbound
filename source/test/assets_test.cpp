@@ -5856,6 +5856,11 @@ const GameTestRegistration RELOAD_DURING_AUDIO_POST(
         EXPECT_FALSE((*decoded)->compressed());
         EXPECT_TRUE((*original)->compressed());
         EXPECT_TRUE((*replacement)->compressed());
+        ASSERT_TRUE((*original)->promotion);
+        ASSERT_TRUE((*replacement)->promotion);
+        EXPECT_FALSE((*original)->promotion->pcm.load());
+        EXPECT_EQ((*replacement)->promotion->pcm.load(), *decoded);
+        EXPECT_FALSE((*decoded)->promotion);
         EXPECT_FALSE(AssetWorkerTestAccess::take_worker_task(assets));
 
         assets.hot_reload();
@@ -5877,6 +5882,75 @@ const GameTestRegistration RELOAD_DURING_AUDIO_POST(
         EXPECT_EQ(*fallback, *compressed);
         EXPECT_TRUE((*fallback)->compressed());
         EXPECT_FALSE(AssetWorkerTestAccess::take_worker_task(assets));
+    });
+
+const GameTestRegistration HOT_AUDIO_PROMOTION(
+    "AssetsTest", "ConcurrentCompressedClonesShareBudgetedPcm", [](GameTest& fixture) {
+        auto source = fixture.root().assets();
+        ASSERT_TRUE(source);
+        auto ogg = (*source)->bytes("/sfx/interface/voice_on.ogg");
+        ASSERT_TRUE(ogg) << ogg.error().what();
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        ASSERT_TRUE(
+            File::write_file(String("[]"), File::relative_to(*directory, "preload.config")));
+        ASSERT_TRUE(File::write_file(**ogg, File::relative_to(*directory, "loop.ogg")));
+
+        for (bool allowPcm : {false, true}) {
+            Assets::Settings settings{};
+            settings.workerPoolSize = 2;
+            settings.audioDecompressLimit = 0;  // Exercise the long-clip path with a small fixture.
+            if (!allowPcm)
+                settings.budget.audioBytes = 0;
+            auto service = Assets::create(fixture.root().logger(), fixture.root().random(),
+                                          fixture.root().log_map(), settings, {*directory});
+            ASSERT_TRUE(service) << service.error().what();
+            auto& assets = **service;
+            std::optional<Audio> playing;
+            std::weak_ptr<Audio const> promoted;
+            {
+                auto original = assets.audio("/loop.ogg");
+                ASSERT_TRUE(original) << original.error().what();
+                ASSERT_TRUE((*original)->compressed());
+                auto first = (*original)->clone();
+                ASSERT_TRUE(first);
+                ASSERT_TRUE(first->promotion);
+                std::weak_ptr<Audio const> cached = *original;
+                original->reset();
+                assets.clear_cache();
+                assets.cleanup();
+                ASSERT_TRUE(AssetWorkerTestAccess::drain(assets));
+                ASSERT_FALSE(cached.expired());
+                EXPECT_FALSE(first->promotion->pcm.load());
+
+                auto second = first->clone();
+                ASSERT_TRUE(second);
+                assets.cleanup();
+                ASSERT_TRUE(AssetWorkerTestAccess::drain(assets));
+                auto pcm = first->promotion->pcm.load();
+                if (!allowPcm) {
+                    EXPECT_FALSE(pcm);
+                    EXPECT_EQ(assets.audio("/loop.ogg"), cached.lock());
+                    continue;
+                }
+                ASSERT_TRUE(pcm);
+                EXPECT_FALSE(pcm->compressed());
+                EXPECT_EQ(second->promotion->pcm.load(), pcm);
+                EXPECT_EQ(assets.audio("/loop.ogg"), pcm);
+                EXPECT_EQ(assets.cache_usage().audioBytes, pcm->storage_bytes());
+                auto cursor = pcm->clone();
+                ASSERT_TRUE(cursor);
+                playing.emplace(std::move(*cursor));
+                promoted = pcm;
+            }
+            assets.clear_cache();
+            EXPECT_FALSE(promoted.expired());
+            playing.reset();
+            assets.clear_cache();
+            EXPECT_TRUE(promoted.expired());
+            EXPECT_EQ(assets.cache_usage().audioBytes, 0u);
+        }
     });
 
 const GameTestRegistration ASSETS_CLEANUP_BOUNDARIES(

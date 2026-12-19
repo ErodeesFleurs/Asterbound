@@ -288,10 +288,10 @@ public:
         return {};
     }
 
+    // Vorbis tell operations read decoder metadata without calling the device.
+    // Leave callback state untouched when cloning an immutable asset concurrently.
     [[nodiscard]] std::expected<double, StarException> current_time() const {
         double time = ov_time_tell(&file_);
-        if (auto error = callbacks_->take_error())
-            return std::unexpected(std::move(*error));
         if (time < 0)
             return std::unexpected(
                 AudioException::format("Cannot determine ogg stream time ({})", time));
@@ -300,8 +300,6 @@ public:
 
     [[nodiscard]] std::expected<std::uint64_t, StarException> current_sample() const {
         ogg_int64_t sample = ov_pcm_tell(&file_);
-        if (auto error = callbacks_->take_error())
-            return std::unexpected(std::move(*error));
         if (sample < 0)
             return std::unexpected(
                 AudioException::format("Cannot determine ogg stream sample ({})", sample));
@@ -386,7 +384,7 @@ private:
         ExternalBuffer cursor;
     };
     std::variant<std::unique_ptr<IODevice>, BufferedInput> source_;
-    mutable std::optional<IODeviceCallbacks> callbacks_;
+    std::optional<IODeviceCallbacks> callbacks_;
     mutable OggVorbis_File file_{};
     bool open_ = false;
     unsigned channels_ = 0;
@@ -474,6 +472,11 @@ public:
         if (auto memory = std::get_if<MemoryPcm>(&data_.source))
             return memory->bytes->capacity();
         return std::nullopt;
+    }
+
+    bool shares_pcm_storage() const noexcept {
+        auto memory = std::get_if<MemoryPcm>(&data_.source);
+        return memory && memory->bytes.use_count() > 1;
     }
 
     [[nodiscard]] std::expected<void, StarException> seek_time(double time) {
@@ -619,6 +622,7 @@ std::expected<Audio, StarException> Audio::clone() const {
         if (!cloned)
             return std::unexpected(std::move(cloned.error()));
         audio.compressed_ = std::move(*cloned);
+        audio.promotion = promotion;
     }
     return audio;
 }
@@ -645,6 +649,10 @@ bool Audio::compressed() const {
 
 std::optional<std::size_t> Audio::pcm_storage_bytes() const {
     return uncompressed_ ? uncompressed_->storage_bytes() : std::nullopt;
+}
+
+bool Audio::shares_pcm_storage() const noexcept {
+    return uncompressed_ && uncompressed_->shares_pcm_storage();
 }
 
 std::size_t Audio::storage_bytes() const noexcept {
@@ -675,6 +683,7 @@ std::expected<void, StarException> Audio::uncompress() {
             return std::unexpected(std::move(uncompressed.error()));
         uncompressed_ = std::move(*uncompressed);
         compressed_.reset();
+        promotion.reset();
     }
     return {};
 }
@@ -714,24 +723,44 @@ std::expected<std::size_t, StarException> Audio::read(std::span<std::int16_t> bu
     return total;
 }
 
-std::expected<std::size_t, StarException> Audio::resample(unsigned destinationChannels,
-                                                          unsigned destinationSampleRate,
-                                                          std::span<std::int16_t> destinationBuffer,
-                                                          double velocity) {
+namespace {
+constexpr unsigned SUPER_SAMPLE_FACTOR = 8;
+
+struct ResamplePlan {
+    unsigned sourceChannels;
+    unsigned sourceSamples;
+    unsigned destinationSamples;
+    bool sameRate;
+
+    unsigned output_frames(unsigned readSamples) const {
+        if (sourceSamples == destinationSamples)
+            return readSamples;
+        if (readSamples == sourceSamples)
+            return destinationSamples;
+        // A frame contributes iff its first supersample is available:
+        // floor(frame * sourceSamples / destinationSamples) < readSamples.
+        return static_cast<unsigned>(
+            (std::uint64_t(readSamples) * destinationSamples + sourceSamples - 1) / sourceSamples);
+    }
+};
+
+[[nodiscard]] std::expected<ResamplePlan, StarException>
+plan_resample(Audio const& audio, unsigned destinationChannels, unsigned destinationSampleRate,
+              std::size_t destinationSize, double velocity) {
     if (destinationChannels == 0 || destinationSampleRate == 0 || !is_finite(velocity) ||
         velocity <= 0)
         return std::unexpected(
             AudioException("Invalid audio resampling channels, rate, or velocity"));
-    if (destinationBuffer.size() > std::numeric_limits<unsigned>::max() ||
-        destinationBuffer.size() / destinationChannels > std::numeric_limits<unsigned>::max() / 8)
+    if (destinationSize > std::numeric_limits<unsigned>::max() ||
+        destinationSize / destinationChannels >
+            std::numeric_limits<unsigned>::max() / SUPER_SAMPLE_FACTOR)
         return std::unexpected(AudioException("Audio resampling buffer is too large"));
-    unsigned destinationSamples =
-        static_cast<unsigned>(destinationBuffer.size() / destinationChannels);
+    unsigned destinationSamples = static_cast<unsigned>(destinationSize / destinationChannels);
     if (destinationSamples == 0)
-        return 0;
+        return ResamplePlan{};
 
-    unsigned sourceChannels = channels();
-    unsigned sourceSampleRate = sample_rate();
+    unsigned sourceChannels = audio.channels();
+    unsigned sourceSampleRate = audio.sample_rate();
     if (velocity != 1.0) {
         double effectiveRate = sourceSampleRate * velocity;
         if (!is_finite(effectiveRate) || effectiveRate < 1 ||
@@ -740,9 +769,6 @@ std::expected<std::size_t, StarException> Audio::resample(unsigned destinationCh
                 AudioException("Audio resampling velocity produces an invalid sample rate"));
         sourceSampleRate = static_cast<unsigned>(effectiveRate);
     }
-
-    if (destinationChannels == sourceChannels && destinationSampleRate == sourceSampleRate)
-        return read(destinationBuffer);
 
     // Preserve the per-call ceiling and consumption of the complete source chunk.
     std::uint64_t sourceSamplesWide = destinationSamples;
@@ -754,7 +780,50 @@ std::expected<std::size_t, StarException> Audio::resample(unsigned destinationCh
         sourceSamplesWide * sourceChannels >
             std::numeric_limits<std::size_t>::max() / sizeof(std::int16_t))
         return std::unexpected(AudioException("Audio resampling source buffer is too large"));
-    unsigned sourceSamples = static_cast<unsigned>(sourceSamplesWide);
+    return ResamplePlan{sourceChannels, static_cast<unsigned>(sourceSamplesWide),
+                        destinationSamples, destinationSampleRate == sourceSampleRate};
+}
+}  // namespace
+
+std::expected<std::size_t, StarException>
+Audio::advance_silent(std::uint64_t& frame, unsigned destinationChannels,
+                      unsigned destinationSampleRate, std::size_t destinationSize,
+                      double velocity) const {
+    auto plan = plan_resample(*this, destinationChannels, destinationSampleRate, destinationSize,
+                              velocity);
+    if (!plan)
+        return std::unexpected(std::move(plan.error()));
+    if (!plan->destinationSamples)
+        return 0;
+    auto total = total_samples();
+    if (!total)
+        return std::unexpected(std::move(total.error()));
+    if (frame > *total)
+        return std::unexpected(AudioException("Cannot advance audio from past end of stream"));
+    auto consumed =
+        static_cast<unsigned>(std::min<std::uint64_t>(plan->sourceSamples, *total - frame));
+    frame += consumed;
+    // A direct PCM read can also return part of the next interleaved frame.
+    if (plan->sameRate && destinationChannels == plan->sourceChannels && !compressed() &&
+        frame < *total)
+        return destinationSize;
+    return plan->output_frames(consumed) * destinationChannels;
+}
+
+std::expected<std::size_t, StarException> Audio::resample(unsigned destinationChannels,
+                                                          unsigned destinationSampleRate,
+                                                          std::span<std::int16_t> destinationBuffer,
+                                                          double velocity) {
+    auto plan = plan_resample(*this, destinationChannels, destinationSampleRate,
+                              destinationBuffer.size(), velocity);
+    if (!plan)
+        return std::unexpected(std::move(plan.error()));
+    auto const& [sourceChannels, sourceSamples, destinationSamples, sameRate] = *plan;
+    if (destinationSamples == 0)
+        return 0;
+    if (destinationChannels == sourceChannels && sameRate)
+        return read(destinationBuffer);
+
     unsigned sourceBufferSize = sourceSamples * sourceChannels;
     if (sourceBufferSize > workingCapacity_) {
         constexpr std::size_t MAX_CAPACITY =
@@ -774,7 +843,7 @@ std::expected<std::size_t, StarException> Audio::resample(unsigned destinationCh
     unsigned readSamples = static_cast<unsigned>(*count / sourceChannels);
     unsigned convertedChannels = std::min(sourceChannels, destinationChannels);
 
-    if (destinationSampleRate == sourceSampleRate) {
+    if (sameRate) {
         auto sourcePosition = sourceBuffer.first(std::size_t(readSamples) * sourceChannels).begin();
         auto destinationPosition =
             destinationBuffer.first(std::size_t(readSamples) * destinationChannels).begin();
@@ -786,11 +855,8 @@ std::expected<std::size_t, StarException> Audio::resample(unsigned destinationCh
         return readSamples * destinationChannels;
     }
 
-    if (readSamples == 0)
-        return 0;
-
-    constexpr unsigned SUPER_SAMPLE_FACTOR = 8;
-    for (unsigned destinationSample = 0; destinationSample < destinationSamples;
+    unsigned outputFrames = plan->output_frames(readSamples);
+    for (unsigned destinationSample = 0; destinationSample < outputFrames;
          ++destinationSample) {
         std::array<unsigned, SUPER_SAMPLE_FACTOR> sourceIndices;
         unsigned sampleCount = 0;
@@ -807,8 +873,6 @@ std::expected<std::size_t, StarException> Audio::resample(unsigned destinationCh
                 ++sampleCount;
             }
         }
-        if (sampleCount == 0)
-            return destinationSample * destinationChannels;
 
         auto destinationFrame =
             destinationBuffer.subspan(destinationSample * destinationChannels, destinationChannels);
@@ -829,7 +893,7 @@ std::expected<std::size_t, StarException> Audio::resample(unsigned destinationCh
             std::ranges::fill(destinationFrame.subspan(convertedChannels),
                               destinationFrame[convertedChannels - 1]);
     }
-    return destinationSamples * destinationChannels;
+    return outputFrames * destinationChannels;
 }
 
 String const& Audio::name() const {

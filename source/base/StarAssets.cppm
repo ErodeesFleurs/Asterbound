@@ -210,6 +210,8 @@ public:
         bool should_persist() const override;
 
         std::shared_ptr<Audio const> audio;
+        // Nonzero only for compressed clips eligible for on-demand promotion.
+        std::uint64_t promotionBytes = 0;
     };
 
     struct FontData final : AssetData {
@@ -548,6 +550,7 @@ private:
         AssetId id;
         std::optional<PostTask> post;
     };
+    void queue_hot_audio_(AssetId const& id, AudioData const& data) const;
     [[nodiscard]] std::optional<WorkerTask> next_worker_task_() const;
     [[nodiscard]] std::expected<bool, StarException>
     publish_post_(AssetId const& id, PostTask task,
@@ -596,6 +599,8 @@ private:
 
     mutable std::condition_variable assetsDone_;
     mutable ResourceUsage cacheUsage_;
+    // Estimated net growth of queued and in-flight hot decodes, not resident bytes.
+    mutable std::uint64_t pendingAudioBytes_ = 0;
     mutable std::uint64_t accessOrder_ = 0;
     mutable HashMap<AssetId, std::shared_ptr<AssetData>, AssetIdHash> assetsCache_;
     struct AssetFailure {

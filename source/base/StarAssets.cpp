@@ -2461,6 +2461,9 @@ void Assets::cleanup() {
     for (auto it = assetsCache_.begin(); it != assetsCache_.end();) {
         auto const& [id, asset] = *it;
         if (asset) {
+            // A caller may clone a single lookup many times without another cache hit.
+            if (id.type == AssetType::Audio)
+                queue_hot_audio_(id, cached_data_ref<AudioData>(*asset)->get());
             auto timeToLive =
                 std::chrono::duration<float>(asset->extendedTtl ? settings_.referenceImageTimeToLive
                                                                 : settings_.assetTimeToLive);
@@ -2550,7 +2553,8 @@ bool Assets::ImageData::should_persist() const {
 }
 
 bool Assets::AudioData::should_persist() const {
-    return forcePersist || audio.use_count() != 1;
+    return forcePersist || audio.use_count() != 1 || audio->promotion.use_count() > 1 ||
+           audio->shares_pcm_storage();
 }
 
 bool Assets::FontData::should_persist() const {
@@ -2757,6 +2761,8 @@ Assets::try_asset_(AssetId const& id) const {
         if (cached->get()) {
             ++cacheUsage_.hits;
             freshen_(cached->get());
+            if (id.type == AssetType::Audio)
+                queue_hot_audio_(id, cached_data_ref<AudioData>(*cached->get())->get());
             AssetReadScope::replay(cached->get()->reads);
         }
         return cached->get();
@@ -2793,6 +2799,8 @@ Assets::get_asset_(AssetId const& id, bool persist) const {
                 if (persist)
                     cached->get()->forcePersist = true;
                 freshen_(cached->get());
+                if (id.type == AssetType::Audio)
+                    queue_hot_audio_(id, cached_data_ref<AudioData>(*cached->get())->get());
                 return cached->get();
             }
             return std::unexpected(AssetException::format("Error loading asset {}", id.path));
@@ -2804,6 +2812,28 @@ Assets::get_asset_(AssetId const& id, bool persist) const {
             return std::unexpected(std::move(worked.error()));
         if (!*worked && !workerStopSource_.stop_requested())
             assetsDone_.wait(assetsLocker);
+    }
+}
+
+static std::uint64_t promotion_growth(Assets::AudioData const& data) {
+    return data.promotionBytes - std::min(data.promotionBytes, data.storageBytes);
+}
+
+void Assets::queue_hot_audio_(AssetId const& id, AudioData const& data) const {
+    // The cached decoder owns one handle; each independent compressed cursor owns another.
+    if (!data.promotionBytes || data.audio->promotion.use_count() < 3 ||
+        !settings_.workerPoolSize || workerStopSource_.stop_requested())
+        return;
+
+    auto limit = settings_.budget.audioBytes;
+    auto other = cacheUsage_.audioBytes - data.storageBytes;
+    if (other > limit || pendingAudioBytes_ > limit - other ||
+        data.promotionBytes > limit - other - pendingAudioBytes_)
+        return;
+
+    if (queue_.try_emplace(id, QueuePriority::PostProcess).second) {
+        pendingAudioBytes_ += promotion_growth(data);
+        assetsQueued_.notify_one();
     }
 }
 
@@ -2938,6 +2968,7 @@ void Assets::clear_asset_data_cache_() const {
     assetErrors_.clear();
     cacheUsage_.rawBytes = cacheUsage_.jsonBytes = cacheUsage_.imageBytes = 0;
     cacheUsage_.audioBytes = cacheUsage_.fontBytes = 0;
+    pendingAudioBytes_ = 0;
 }
 
 void Assets::clear_frame_catalog_cache_() const {
@@ -3456,21 +3487,33 @@ std::expected<bool, StarException> Assets::do_load_(AssetId const& id) const {
 std::expected<bool, StarException>
 Assets::publish_post_(AssetId const& id, PostTask task,
                       std::expected<std::shared_ptr<AssetData>, StarException> processed) const {
-    if (task.epoch != loadEpoch_)
+    if (task.epoch != loadEpoch_ || workerStopSource_.stop_requested())
         return true;
 
+    auto& source = cached_data_ref<AudioData>(*task.original)->get();
+    pendingAudioBytes_ -= promotion_growth(source);
     // Optional decompression failure retains the readable compressed original.
     std::expected<void, StarException> logged;
     if (!processed) {
+        source.promotionBytes = 0;
         auto error = resource_failure(std::move(processed.error()), id.path.basePath);
         logged = logger_.error_exception(Star::format("Error post-processing asset: {}", id.path),
                                          ExceptionDiagnostic(error));
-    } else {
-        cacheUsage_.audioBytes -= task.original->storageBytes;
-        cacheUsage_.audioBytes += (*processed)->storageBytes;
-        (*processed)->forcePersist = task.original->forcePersist;
-        (*processed)->reads = task.original->reads;
-        task.original = std::move(*processed);
+    } else if (*processed != task.original) {
+        auto other = cacheUsage_.audioBytes - source.storageBytes;
+        auto limit = settings_.budget.audioBytes;
+        auto& pcm = cached_data_ref<AudioData>(**processed)->get();
+        // Decoder capacity can exceed the frame estimate and other loads can race the
+        // decode. Remember the actual cost so a rejected clip won't thrash the workers.
+        if (source.promotionBytes && (other > limit || pcm.storageBytes > limit - other)) {
+            source.promotionBytes = pcm.storageBytes;
+        } else {
+            cacheUsage_.audioBytes = other + pcm.storageBytes;
+            pcm.forcePersist = source.forcePersist;
+            pcm.reads = source.reads;
+            source.audio->promotion->pcm.store(pcm.audio);
+            task.original = std::move(*processed);
+        }
     }
     task.original->needsPostProcessing = false;
     freshen_(task.original);
@@ -3819,9 +3862,23 @@ Assets::load_audio_(AssetPath const& path) const {
         if (!audio)
             return std::unexpected(std::move(audio.error()));
         auto data = std::make_shared<AudioData>();
+        if (audio->compressed()) {
+            audio->promotion = std::make_shared<AudioPromotion>();
+            auto duration = audio->total_time();
+            if (!duration)
+                return std::unexpected(std::move(duration.error()));
+            data->needsPostProcessing = *duration < settings_.audioDecompressLimit;
+            if (!data->needsPostProcessing) {
+                auto frames = audio->total_samples();
+                if (!frames)
+                    return std::unexpected(std::move(frames.error()));
+                auto frameBytes = std::uint64_t(audio->channels()) * sizeof(std::int16_t);
+                if (*frames <= settings_.budget.audioBytes / frameBytes)
+                    data->promotionBytes = *frames * frameBytes;
+            }
+        }
         data->audio = std::make_shared<Audio>(std::move(*audio));
         data->storageBytes = data->audio->storage_bytes();
-        data->needsPostProcessing = data->audio->compressed();
         return data;
     });
 }
@@ -3871,10 +3928,8 @@ Assets::post_process_audio_(PostTask const& task) const {
     auto audioData = cached_data_ref<AudioData>(*task.original);
     if (!audioData)
         return std::unexpected(AssetException("Expected cached audio for post-processing"));
-    auto duration = audioData->get().audio->total_time();
-    if (!duration)
-        return std::unexpected(std::move(duration.error()));
-    if (*duration >= settings_.audioDecompressLimit)
+    // A burst can finish while the task is queued behind regular asset loads.
+    if (audioData->get().promotionBytes && audioData->get().audio->promotion.use_count() < 3)
         return task.original;
     auto audio = audioData->get().audio->uncompressed_copy();
     if (!audio)

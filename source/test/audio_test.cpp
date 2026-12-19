@@ -319,6 +319,118 @@ TEST(MixerTest, BatchedPositionAttenuationControlsEachChannel) {
     EXPECT_EQ(output, (std::array<std::int16_t, 4>{1000, 1000, 1000, 1000}));
 }
 
+TEST(AudioTest, SilentAdvanceMatchesPartialResamplingAtEnd) {
+    constexpr std::array<std::int16_t, 7> INPUT{11, 22, 33, 44, 55, 66, 77};
+    auto source = make_audio(INPUT);
+    ASSERT_TRUE(source);
+    std::array<std::int16_t, 10> output{};
+    for (unsigned rate : {3u, 8u, 13u, 32u}) {
+        for (std::uint64_t start = 0; start <= INPUT.size(); ++start) {
+            ASSERT_TRUE(source->seek_sample(start));
+            auto frame = start;
+            auto advanced = source->advance_silent(frame, 2, rate, output.size(), 1.0);
+            ASSERT_TRUE(advanced);
+            EXPECT_EQ(source->current_sample(), start);
+            EXPECT_EQ(source->resample(2, rate, output), *advanced);
+            EXPECT_EQ(source->current_sample(), frame);
+        }
+    }
+}
+
+TEST(MixerTest, VirtualLoopSkipsDeviceAndAcceptsControlsDuringRead) {
+    struct ObservedBuffer : Buffer {
+        using Buffer::Buffer;
+        std::function<void()>* onRead = nullptr;
+        std::expected<std::unique_ptr<IODevice>, StarException> clone() override {
+            return std::make_unique<ObservedBuffer>(*this);
+        }
+        std::expected<std::size_t, StarException> read(std::span<char> bytes) override {
+            if (*onRead)
+                (*onRead)();
+            return Buffer::read(bytes);
+        }
+    };
+    constexpr std::array<std::int16_t, 4> INPUT{11, 22, 33, 44};
+    std::function<void()> onRead;
+    auto device = std::make_unique<ObservedBuffer>(make_wav(INPUT, 1, 8));
+    device->onRead = &onRead;
+    auto audio = Audio::create(std::move(device), "loop.wav", AudioReadMode::Stream);
+    ASSERT_TRUE(audio);
+    auto voice = AudioInstance::create(*audio);
+    ASSERT_TRUE(voice);
+    (*voice)->set_loops(1);
+    (*voice)->set_position(Vec2F(1, 1));
+    Logger logger;
+    Mixer mixer(logger, 8, 1);
+    ASSERT_TRUE(mixer.play(*voice));
+    ASSERT_TRUE(mixer.update(0, [](Vec2F, float, std::span<float> attenuation)
+                                   -> std::expected<void, StarException> {
+        attenuation.front() = 1;
+        return {};
+    }));
+    onRead = [] { ADD_FAILURE() << "silent voice read the stream"; };
+    std::array<std::int16_t, 5> silent{};
+    ASSERT_TRUE(mixer.read(silent, 5));
+    EXPECT_EQ(silent, (std::array<std::int16_t, 5>{}));
+    EXPECT_EQ((*voice)->loops(), 0);
+    EXPECT_EQ((*voice)->current_time(), 0.125);
+    ASSERT_TRUE(mixer.update(0));
+    std::binary_semaphore entered(0), changed(0);
+    onRead = [&] {
+        entered.release();
+        EXPECT_TRUE(changed.try_acquire_for(std::chrono::seconds(2)));
+    };
+    std::jthread controls([&] {
+        if (entered.try_acquire_for(std::chrono::seconds(2))) {
+            EXPECT_TRUE((*voice)->seek_time(0.25));
+            changed.release();
+        }
+    });
+    std::array<std::int16_t, 2> output{};
+    ASSERT_TRUE(mixer.read(output, 2));
+    controls.join();
+    EXPECT_EQ(output, (std::array<std::int16_t, 2>{22, 33}));
+    EXPECT_EQ((*voice)->current_time(), 0.25);
+    onRead = {};
+    ASSERT_TRUE(mixer.read(output, 2));
+    EXPECT_EQ(output, (std::array<std::int16_t, 2>{33, 44}));
+    ASSERT_TRUE(mixer.read(output, 2));
+    EXPECT_TRUE((*voice)->finished());
+}
+
+TEST(MixerTest, PromotedVorbisResumesAtVirtualResampledFrame) {
+    auto file = File::open(STAR_TEST_STEREO_OGG, IOMode::Read);
+    ASSERT_TRUE(file);
+    auto audio = Audio::create(std::move(*file));
+    ASSERT_TRUE(audio);
+    audio->promotion = std::make_shared<AudioPromotion>();
+    auto voice = AudioInstance::create(*audio);
+    ASSERT_TRUE(voice);
+    auto pcm = audio->uncompressed_copy();
+    ASSERT_TRUE(pcm);
+    Logger logger;
+    auto rate = audio->sample_rate() * 2;
+    Mixer mixer(logger, rate, 2);
+    ASSERT_TRUE(mixer.play(*voice));
+    (*voice)->set_volume(0);
+    std::array<std::int16_t, 62> output{}, expected{};
+    ASSERT_TRUE(mixer.read(output, 31));
+    ASSERT_EQ(pcm->resample(2, rate, expected), expected.size());
+    ASSERT_TRUE(pcm->current_time());
+    EXPECT_EQ((*voice)->current_time(), *pcm->current_time());
+    auto reference = pcm->clone();
+    ASSERT_TRUE(reference);
+    ASSERT_TRUE(pcm->seek_sample(0));
+    audio->promotion->pcm.store(std::make_shared<Audio>(std::move(*pcm)));
+    (*voice)->set_volume(1);
+    ASSERT_TRUE(mixer.read(output, 31));
+    ASSERT_EQ(reference->resample(2, rate, expected), expected.size());
+    EXPECT_EQ(output, expected);
+    ASSERT_TRUE(reference->current_time());
+    EXPECT_EQ((*voice)->current_time(), *reference->current_time());
+    EXPECT_EQ(audio->promotion.use_count(), 1);
+}
+
 TEST(MixerTest, FiltersPreserveHistoryAcrossBlockBoundaries) {
     constexpr unsigned CHANNELS = 2;
     constexpr std::size_t FRAMES = 24;

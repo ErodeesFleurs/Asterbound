@@ -78,7 +78,16 @@ private:
 
     mutable std::mutex mutex_;
 
+    // Only readers serialize on the decoder. Controls never wait for I/O.
+    std::mutex readerMutex_;
     Audio audio_;
+    unsigned sampleRate_;
+    std::uint64_t totalFrames_;
+    double duration_;
+    std::uint64_t frame_ = 0;
+    bool seekPending_ = false;
+    bool decoderBehind_ = false;
+    std::uint64_t loopRevision_ = 0;
 
     MixerGroup mixerGroup_;
 
@@ -179,6 +188,7 @@ private:
     StringMap<std::shared_ptr<EffectInfo>> effects_;
 
     List<std::int16_t> mixBuffer_;
+    std::vector<float> readChannelVolumes_;
     // Single-reader scratch: retain capacity and owning states, never borrowed map slots.
     std::vector<std::shared_ptr<AudioState>> readAudios_;
     std::vector<std::shared_ptr<EffectInfo>> readEffects_;
