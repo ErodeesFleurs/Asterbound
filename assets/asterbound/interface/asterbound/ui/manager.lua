@@ -240,6 +240,14 @@ function UiManager:input(event)
   for _, engineAction in ipairs(event.actions) do
     for _, id in ipairs(self:ordered()) do
       local definition = self.definitions[id]
+      -- Hidden displays are not native input targets. Only an explicit wake
+      -- binding may reach one, after the same barriers as global operations.
+      local wake = definition.hiddenActions and definition.hiddenActions[engineAction]
+      if wake and self.state.open[id] and interface.paneDisplayed(id) and not interface.paneVisible(id)
+          and interface.callPane(id, "onAction", {wake, true, event}) then
+        self.pressed[key] = {id = id, action = wake}
+        return true
+      end
       local operation = definition.globalActions and definition.globalActions[engineAction]
       if operation then
         assert(operation == "open" or operation == "toggle", "Invalid global UI operation")

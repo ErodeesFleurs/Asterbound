@@ -115,6 +115,10 @@ Object lighting honors an explicit `lightType`. The bundled `PointAsSpread` conv
 
 To style the managed [chat pane](lua/openstarbound/chat.md#presentation-and-storage), patch its `chatColors` instead of copying the script. For the shader editor, set `optionBackground` in `/interface/asterbound/shaders/shaders.config` to an image path to change both the option rows and the banner. The default is `/interface/asterbound/shaders/tab.png`.
 
+The compatibility pack connects Star Custom Chat 2.3.0 (Workshop 3208917628)
+to the managed chat pane. It uses the mod's layout, plugins and text editor;
+no old OpenStarbound asset pack or server-side installation is needed.
+
 ### Legacy material sort keys
 
 During `postLoad` the compatibility pack checks indexed `.material` and `.matmod` assets, including their inline or referenced render templates. If the effective `zLevel` is a negative signed 32-bit integer, it sets only that consumer's `renderParameters.zLevel` to its unsigned equivalent. For example, Extended Story's `supervoidblock` keeps the old sort order of `-1` as `4294967295`. A local override wins over the template. Shared templates, unrelated negative fields, fractional values and out-of-range integers are left alone. Assets introduced or changed by a later `postLoad` script are not rescanned.

@@ -57,7 +57,7 @@
     "mechdetailedstats", "open_ui", "pat_throwablenpcs", "Русификатор SBT сообщества",
     "xs_crumex", "Cyberpunk 77 UI and HUD", "Floran's_ArcanaAddon",
     "Futara's Dragon Race", "Gokento's Hedgehog Race Mod", "Inventory Interface Redone", "ArcanaXBk3k",
-    "NpcSpawnerPlus", "Stalagmitefixes", "mpguns"
+    "NpcSpawnerPlus", "Stalagmitefixes", "mpguns", "starcustomchat"
   ],
   "scripts" : {
     "onLoad" : [
@@ -85,7 +85,8 @@
       "/scripts/asterbound/compat/inventory_trays.lua",
       "/scripts/asterbound/compat/material_layers.lua",
       "/scripts/asterbound/compat/monster_team.lua",
-      "/scripts/asterbound/compat/ui_fonts.lua"
+      "/scripts/asterbound/compat/ui_fonts.lua",
+      "/scripts/asterbound/compat/starcustomchat.lua"
     ]
   }
 }

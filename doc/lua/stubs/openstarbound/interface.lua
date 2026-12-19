@@ -141,7 +141,7 @@ function interface.session() end
 ui = {}
 
 ---@param id string
----@param definition {config:Json|string, layer?:string, scope?:string, open?:boolean, retain?:boolean, order?:number, actions?:table<string,string>, globalActions?:table<string,string>, events?:table<string,string>}
+---@param definition {config:Json|string, layer?:string, scope?:string, open?:boolean, retain?:boolean, order?:number, actions?:table<string,string>, hiddenActions?:table<string,string>, globalActions?:table<string,string>, events?:table<string,string>}
 function ui.register(id, definition) end
 
 ---@param id string

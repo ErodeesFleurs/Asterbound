@@ -353,6 +353,11 @@ presses with `event.cancelled = true`. Native TextBox routing remains available
 for unconsumed editing events. Event mappings invoke the named function with
 one payload; unmapped events invoke `onEvent(name, payload)`.
 
+`hiddenActions` maps engine actions to `onAction` names for a displayed
+but hidden pane, for example `{"ChatBegin": "begin"}`. These bindings run
+only after normal input routing, without keyboard capture or a modal window.
+They never create a pane. The handler decides whether to show it.
+
 `globalActions` maps engine action names to manager operations `"open"` or
 `"toggle"`, for example `{"InterfaceCodex": "toggle"}`. Unlike local `actions`,
 it can create an unopened instance and does not invoke `onAction`. Native
