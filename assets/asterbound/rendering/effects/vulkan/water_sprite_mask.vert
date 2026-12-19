@@ -1,4 +1,5 @@
 #version 450
+// @asterbound:terrain-cache-v1
 layout(location = 0) in vec2 vertexPosition;
 layout(location = 1) in vec2 vertexTextureCoordinate;
 layout(location = 2) in vec4 vertexColor;

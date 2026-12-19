@@ -23,14 +23,15 @@ vec2 emitterDelta(vec2 source, vec2 receiver) {
 
 bool foregroundOpen(float code) { return code >= -1.0 && code < 2.0; }
 
-// A twelve-tile emitter plus one cell on each side for exposed wall faces.
-// Patches are stacked in emitter order, independent of screen resolution.
-const int BOUNCE_PATCH = 56;
-const ivec2 BOUNCE_DIRECTIONS[4] = ivec2[4](ivec2(1, 0), ivec2(-1, 0),
-                                            ivec2(0, 1), ivec2(0, -1));
-ivec2 bounceOrigin(vec2 source, ivec2 size) {
-  vec2 center = vec2(size) * 0.5;
-  return ivec2(floor(center + emitterDelta(source, center))) - BOUNCE_PATCH / 4;
+// Each emitter owns nine planes: the center, edge midpoints and corners of
+// every receiver tile. Coincident samples on opposite sides of a wall remain
+// distinct. The farthest donor face is 2.499 tiles along and one lane across.
+const int BOUNCE_TILES = 32;
+const int BOUNCE_PATCH = 3 * BOUNCE_TILES;
+
+bool bounceInRange(vec2 centerDelta, float range) {
+  float reach = min(range, 12.0) + 3.0;
+  return dot(centerDelta, centerDelta) <= reach * reach;
 }
 
 int localLightMask(vec2 position, float margin) {

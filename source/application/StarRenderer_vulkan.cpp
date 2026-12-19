@@ -754,6 +754,7 @@ struct Effect {
     std::vector<std::pair<String, String>> inputs;
     std::uint32_t uniformSize = 128;
     bool includeTextures = true, pingPong = false;
+    bool cacheableOutput = false;
     std::uint32_t outputOffset = 0;
     struct EmissionWriter {
         String vertexSource;
@@ -1050,6 +1051,7 @@ struct VulkanRenderer::State {
     Json config = JsonObject();
     std::map<String, std::shared_ptr<Effect>> effects;
     std::map<String, Framebuffer> framebuffers;
+    std::uint64_t surfaceRevision = 0;
     String currentEffect = "internal";
     std::optional<String> output;
     Target screen;
@@ -1084,6 +1086,7 @@ struct VulkanRenderer::State {
     Result<void> begin_rendering(Target const&, bool alpha,
                                  std::optional<std::reference_wrapper<Target const>> emission = {});
     Result<void> clear(Target const&, bool alpha);
+    Result<void> clear_targets();
     Result<void> blit(Target const&, Target const&, bool flip = false);
     Result<void> transform(Target const&, Target const&, Vec4F const&, bool flip = false);
     Result<void> draw(std::shared_ptr<Geometry> const&, Mat3F const&, bool retained);
@@ -2104,6 +2107,7 @@ void VulkanRenderer::State::install_targets(Json const& definition,
                                             std::map<String, Framebuffer> replacements) {
     end_rendering();
     framebuffers = std::move(replacements);
+    ++surfaceRevision;
     worldEmission = {};
     worldEmissionReady = false;
     // Inputs hold concrete image generations; refresh them on the next effect
@@ -2121,6 +2125,10 @@ Result<void> VulkanRenderer::State::rebuild_targets(Json const& definition) {
     if (!replacements)
         return std::unexpected(std::move(replacements.error()));
     install_targets(definition, std::move(*replacements));
+    // A reload or MSAA/HDR change can follow start_frame. Even disabled
+    // producers can have their output bound as a sampled image before a draw.
+    if (active)
+        return clear_targets();
     return {};
 }
 
@@ -2265,6 +2273,17 @@ Result<void> VulkanRenderer::State::clear(Target const& target, bool alpha) {
     active->get().imagePins.push_back(target.color);
     active->get().imagePins.push_back(target.resolve);
     (void)alpha;  // Clear color alpha matches the existing renderer for both modes.
+    return {};
+}
+
+Result<void> VulkanRenderer::State::clear_targets() {
+    for (auto& [name, framebuffer] : framebuffers) {
+        for (unsigned i = 0; i < (framebuffer.doubleBuffered ? 2u : 1u); ++i) {
+            auto const& target = framebuffer.targets[i];
+            if (framebuffer.clear || target.color->layout == VK_IMAGE_LAYOUT_UNDEFINED)
+                RENDER_REQUIRE(clear(target, framebuffer.alpha));
+        }
+    }
     return {};
 }
 
@@ -2742,6 +2761,9 @@ Result<std::shared_ptr<VulkanRenderer>> VulkanRenderer::create(Logger& logger, S
 Vec2U VulkanRenderer::screen_size() const {
     return state_->size;
 }
+std::uint64_t VulkanRenderer::surface_effect_revision() const {
+    return state_->surfaceRevision;
+}
 bool VulkanRenderer::gpu_timing_supported() const {
     return state_->device->timestampMask != 0;
 }
@@ -2826,6 +2848,7 @@ Result<void> VulkanRenderer::load_config(Json const& config) {
     RENDER_REQUIRE(state_->flush());
     RENDER_REQUIRE(state_->rebuild_targets(config));
     // Unlike a resize, an asset reload replaces the entire set of effects.
+    surfaceCulling = {};
     std::erase_if(state_->effects, [](auto const& entry) {
         return entry.first != "internal" && entry.first != "internalCopy" &&
                entry.first != "internalOutput";
@@ -2834,24 +2857,69 @@ Result<void> VulkanRenderer::load_config(Json const& config) {
 }
 Result<void> VulkanRenderer::load_effect_config(String const& name, Json const& config,
                                                 StringMap<String> const& shaders) {
-    auto loaded = state_->load_effect(name, config, shaders);
-    if (loaded && (name == "world" || name == "worldReflection" || name == "water")) {
-        // Inspect the expanded stages, not paths: mods can replace one shader
-        // or its shared receiver library without touching the effect config.
-        auto const& vertex = shaders.find_ref("vertex")->get().utf8();
-        auto const& fragment = shaders.find_ref("fragment")->get().utf8();
+    RENDER_REQUIRE(state_->load_effect(name, config, shaders));
+    ++state_->surfaceRevision;
+    // Inspect expanded stages: mods can replace one shader or its shared
+    // receiver library without touching the effect config.
+    auto const& vertex = shaders.find_ref("vertex")->get().utf8();
+    auto const& fragment = shaders.find_ref("fragment")->get().utf8();
+    constexpr std::string_view RECEIVER = "// @asterbound:surface-receiver-culling-v1";
+    if (name == "world" || name == "worldReflection" || name == "water") {
         constexpr std::string_view STAGE = "// @asterbound:surface-pass-culling-v1";
         bool const opted = vertex.contains(STAGE) && fragment.contains(STAGE) &&
-                           fragment.contains("// @asterbound:surface-receiver-culling-v1");
+                           fragment.contains(RECEIVER);
         if (name == "world")
             surfaceCulling.world = opted;
         else if (name == "worldReflection")
             surfaceCulling.reflection = opted;
         else
             surfaceCulling.water = opted;
-        ++surfaceCulling.revision;
     }
-    return loaded;
+
+    auto& effect = *state_->effects.at(name);
+    bool const mask = name == "waterSpriteMask";
+    bool const shadow = name == "terrainShadow";
+    if (mask || shadow || name == "terrainBounce") {
+        constexpr std::string_view CACHE = "// @asterbound:terrain-cache-v1";
+        bool const expectedInputs =
+            shadow ? effect.inputs.size() == 1 &&
+                         effect.inputs.front().first == "spriteOcclusionMap" &&
+                         effect.inputs.front().second == "waterSpriteOcclusion"
+                   : effect.inputs.empty();
+        effect.cacheableOutput =
+            vertex.contains(CACHE) && fragment.contains(CACHE) &&
+            (mask || fragment.contains(RECEIVER)) && expectedInputs && !effect.blit &&
+            !effect.emissionReader && effect.includeTextures == mask &&
+            std::ranges::none_of(effect.parameters,
+                                 [](auto const& item) { return item.second.scriptable; });
+    }
+
+    // A postprocess effect may also write a core target. Retain it only if
+    // there is a single writer and no ping-pong, clears or extra inputs.
+    auto cacheable = [&](String const& target, String const& writer, bool sprite) {
+        auto found = state_->framebuffers.find(target);
+        if (found == state_->framebuffers.end())
+            return false;
+        auto const& buffer = found->second;
+        if (buffer.clear != sprite || buffer.doubleBuffered)
+            return false;
+        if (sprite && (buffer.fixedSize || buffer.divisor != 1 ||
+                       buffer.targets[0].resolve->filtering != TextureFiltering::Nearest))
+            return false;
+        bool opted = false;
+        for (auto const& [key, candidate] : state_->effects) {
+            if (candidate->output != target)
+                continue;
+            if (key != writer)
+                return false;
+            opted = candidate->cacheableOutput;
+        }
+        return opted;
+    };
+    surfaceCulling.mask = cacheable("waterSpriteOcclusion", "waterSpriteMask", true);
+    surfaceCulling.shadow = cacheable("terrainShadow", "terrainShadow", false);
+    surfaceCulling.bounce = cacheable("terrainBounce", "terrainBounce", false);
+    return {};
 }
 Result<void> VulkanRenderer::set_effect_parameter(String const& name,
                                                   RenderEffectParameter const& value) {
@@ -3220,17 +3288,15 @@ Result<void> VulkanRenderer::start_frame() {
         }
     }
     RENDER_REQUIRE(state.clear(state.screen, true));
-    for (auto& [name, framebuffer] : state.framebuffers) {
-        for (unsigned i = 0; i < (framebuffer.doubleBuffered ? 2u : 1u); ++i)
-            if (framebuffer.clear ||
-                framebuffer.targets[i].color->layout == VK_IMAGE_LAYOUT_UNDEFINED)
-                RENDER_REQUIRE(state.clear(framebuffer.targets[i], framebuffer.alpha));
-    }
-    return {};
+    return state.clear_targets();
 }
 Result<void> VulkanRenderer::finish_frame() {
     RENDER_REQUIRE(state_->flush());
     state_->end_rendering();
+    // A minimized or out-of-date surface accepted the frontend commands,
+    // but did not record their draws. Publish that loss with the frame ticket.
+    if (state_->frameOpen && !state_->active)
+        ++state_->surfaceRevision;
     return {};
 }
 Result<bool> VulkanRenderer::present(ImDrawData& drawData) {

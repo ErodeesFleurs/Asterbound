@@ -615,11 +615,11 @@ protected:
         bundled_effect("water", checked(water.set("frameBufferTextures", std::move(inputs))));
     }
 
-    void load_water_surface_config() {
-        checked(renderer->load_config(json(R"({
+    void load_water_surface_config(unsigned shadowDivisor = 2) {
+        auto config = json(R"({
           "frameBuffers": {
             "main": {"hdr": "FromSetting"},
-            "terrainBounce": {"size": [56,224], "multisample": 0, "hdr": "Enabled", "clear": false},
+            "terrainBounce": {"size": [96,384], "multisample": 0, "hdr": "Enabled", "clear": false},
             "terrainShadow": {"sizeDiv": 2, "multisample": 0, "clear": false},
             "waterSpriteOcclusion": {"multisample": 0, "clear": true, "textureFiltering": "nearest"},
             "waterScene": {"hdr": "FromSetting", "multisample": 0, "clear": false,
@@ -629,7 +629,9 @@ protected:
             "waterReflection": {"hdr": "FromSetting", "multisample": 0, "clear": false,
                                 "textureFiltering": "linear"}
           }
-        })")));
+        })");
+        checked(renderer->load_config(
+            checked(config.set_path("frameBuffers.terrainShadow.sizeDiv", shadowDivisor))));
     }
 
     void solid(char const* name, char const* config) {
@@ -4714,6 +4716,12 @@ TEST_F(VulkanRendererRegression, WorldWaterSurfacePreservesForegroundAndNonOpted
         }
     EXPECT_GT(darkened, 0u);
 
+    // The seed effect above is a second writer, so its mask cannot be
+    // retained. Start a normal single-writer generation for the cache cases.
+    EXPECT_FALSE(renderer->can_cache_terrain_pass(false));
+    load_water_surface_config();
+    load_water_surface_effects();
+
     // A lamp crossing one silhouette moves its shadow to the opposite side.
     // A transparent, optically neutral liquid lets us observe whether the back
     // wall accidentally receives the shadow a second time during composition.
@@ -4788,6 +4796,23 @@ TEST_F(VulkanRendererRegression, WorldWaterSurfacePreservesForegroundAndNonOpted
                                                      timing->terrainBounce, timing->terrainShadow,
                                                      timing->waterSpriteMask, timing->total));
     }
+    ASSERT_TRUE(renderer->can_cache_terrain_pass(false));
+    ASSERT_TRUE(renderer->can_cache_terrain_pass(true));
+    // The mask clears every frame. Neither it nor the expensive terrain passes
+    // should run for the same inputs, even after an identical light publication.
+    frame.lightMapRevision = LightmapRevision{2, 2};
+    EXPECT_EQ(paint(), dryBacking);
+    if (native.gpu_timing_supported()) {
+        auto timing = native.gpu_timings();
+        ASSERT_TRUE(timing);
+        EXPECT_EQ(timing->terrainShadow, 0.0);
+        EXPECT_EQ(timing->terrainBounce, 0.0);
+        EXPECT_EQ(timing->waterSpriteMask, 0.0);
+    }
+    // Replacing targets without changing the window size loses both cached images.
+    load_water_surface_config();
+    load_water_surface_effects();
+    EXPECT_EQ(paint(), dryBacking);
     checked(configuration->set("terrainShadows", false));
     auto noShadow = casterDelta(7);
     EXPECT_EQ(noShadow.first[0], 0);
@@ -4838,6 +4863,72 @@ TEST_F(VulkanRendererRegression, WorldWaterSurfacePreservesForegroundAndNonOpted
             EXPECT_GT(delta[1], delta[0]);
         }
     }
+
+    checked(configuration->set("waterEffects", false));
+    constexpr Vec2U ODD{95, 63};
+    resize(ODD);
+    painter->camera().set_screen_size(ODD);
+    painter->set_camera_position(frame.geometry, CENTER);
+    // Check both ends of each move against an uncached render, including
+    // removal, light-map clamping, a second atlas patch and a terrain edit.
+    auto compareFull = [&] {
+        auto partial = paint();
+        painter->invalidate_lighting_texture();
+        EXPECT_EQ(paint(), partial);
+        return partial;
+    };
+    for (int quality : {0, 2, 1}) {
+        checked(configuration->set("terrainShadowQuality", quality));
+        load_water_surface_config(4u >> quality);
+        load_water_surface_effects();
+        sky.dayLevel = 0.75f;
+        frame.surfaceLightEmitterCount = 2;
+        frame.surfaceLightEmitters[1] = torch;
+        frame.surfaceLightEmitters[1].position = {12, 11};
+        torch.position = {7, 13};
+        placeActor(8.5f);
+        auto before = paint();
+        placeActor(9.5f);
+        EXPECT_NE(compareFull(), before);
+        caster.castsWaterSpriteShadow = false;
+        compareFull();
+        caster.castsWaterSpriteShadow = true;
+        torch.position = {11, 12};
+        compareFull();
+        frame.surfaceLightEmitterCount = 1;
+        compareFull();
+        auto& wall = tileAt({10, 11});
+        wall.foreground = 4;
+        compareFull();
+        wall.foreground = EMPTY_MATERIAL_ID;
+        compareFull();
+        checked(frame.lightMap.set(3, 3, Vec3F::filled(1.6f)));
+        frame.lightMapRevision = LightmapRevision{3, 1};
+        compareFull();
+        checked(frame.lightMap.set(3, 3, Vec3F::filled(1.0f)));
+        frame.lightMapRevision = LightmapRevision{3, 2};
+        compareFull();
+    }
+    effect("terrainShadow", bundled_effect_config("terrainShadow"), "outColor = vec4(1.0);");
+    EXPECT_FALSE(renderer->can_cache_terrain_pass(false));
+}
+
+TEST_F(VulkanRendererRegression, SkippedThreadedFrameInvalidatesSurfaceHistory) {
+    load_water_surface_config();
+    load_water_surface_effects();
+    MainThreadDispatcher dispatcher;
+    ThreadedRenderer frontend(renderer, dispatcher);
+    checked(renderer->set_screen_size({0, 0}));
+    checked(frontend.start_frame());
+    checked(frontend.set_main_hdr(true));
+    auto before = frontend.surface_effect_revision();
+    checked(frontend.finish_frame());
+    auto ticket = frontend.frame_ticket();
+    checked(frontend.consume_frame(ticket));
+    ImDrawData empty;
+    EXPECT_FALSE(checked(static_cast<VulkanRenderer&>(*renderer).present(empty)));
+    checked(frontend.retire(ticket));
+    EXPECT_NE(frontend.surface_effect_revision(), before);
 }
 
 TEST_F(VulkanRendererRegression, ShadowUpsamplingRejectsSamplesAcrossSolidEdges) {
@@ -4911,7 +5002,7 @@ TEST_F(VulkanRendererRegression, TerrainBounceUsesDirectEmittersAndRespectsCaveW
             checked(renderer->set_effect_texture("materialResponse", ImageView(responseImage)));
             checked(renderer->set_effect_texture("waterEmitters", ImageView(emitterImage)));
             checked(renderer->set_effect_parameter("waterEmitterCount", emitterCount));
-            quad(56, 56);
+            quad(96, 96);
         }
         select("world");
         checked(renderer->set_effect_parameter("terrainBounceEnabled", true));

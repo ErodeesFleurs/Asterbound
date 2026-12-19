@@ -155,8 +155,36 @@ private:
     [[nodiscard]] std::expected<void, StarException>
     render_liquid_surface_(LightingPass const& reflection, LightingPass const& water,
                            Mat3F const& transformation, bool spriteMask);
-    [[nodiscard]] std::expected<bool, StarException>
-    render_surface_sprite_mask_(List<EntityDrawables> const& entities);
+    struct ShadowCaster {
+        Drawable drawable;
+        Vec2F position;
+        RectF bounds;
+    };
+    struct TerrainCache {
+        bool shadows = false;
+        bool bounce = false;
+        Vec2F center;
+        Vec2U size;
+        float scale = 0;
+        unsigned worldWidth = 0;
+        std::uint64_t assetEpoch = 0;
+        unsigned divisor = 0;
+        std::array<SurfaceLightEmitter, 4> lights{};
+        std::size_t lightCount = 0;
+        Vec2U lightSize{};
+        std::vector<float> lightPixels;
+        std::vector<ShadowCaster> casters;
+    };
+    struct TerrainDamage {
+        RectF shadow = RectF::null();
+        unsigned bounceMask = 0;
+    };
+    [[nodiscard]] std::expected<RectF, StarException>
+    update_casters_(List<EntityDrawables> const& entities);
+    [[nodiscard]] std::expected<void, StarException> render_surface_sprite_mask_();
+    [[nodiscard]] RectF light_changes_(LightingPass const& world, bool reuse);
+    [[nodiscard]] TerrainDamage terrain_damage_(LightingPass const& world, RectF const& casters,
+                                                 bool reuseShadows, bool reuseBounce);
 
     struct ParticleDrawState {
         RectF renderWindow;
@@ -195,6 +223,8 @@ private:
     LightTextureState reflectionLight_;
     LightTextureState waterLight_;
     LightTextureState shadowLight_;
+    TerrainCache terrainCache_;
+    unsigned shadowDivisor_ = 2;
     WaterParameters waterParameters_;
     std::optional<std::uint64_t> surfaceConfigRevision_;
     bool enhancedLighting_ = false;

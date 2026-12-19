@@ -49,82 +49,36 @@ vec3 sampleLight(vec2 coord) {
   return min(rgb, 2.0 - 1.0 / max(rgb, 1.0));
 }
 
-const int BOUNCE_RADIUS = 3;
-
 bool inMaterialMap(ivec2 tile, ivec2 bounds) {
   return all(greaterThanEqual(tile, ivec2(0))) && all(lessThan(tile, bounds));
 }
 
-vec4 foregroundAt(ivec2 tile, ivec2 bounds) {
-  // Unloaded tiles and points outside the snapshot are closed, not air.
-  return inMaterialMap(tile, bounds) ? texelFetch(materialForeground, tile, 0)
-                                      : vec4(0.0, 0.0, 0.0, -3.0);
-}
+vec3 terrainBounce(vec2 mapCoord, ivec2 receiver, float geometry) {
+  if (geometry < -2.5 || (materialLayer != 2 && !foregroundOpen(geometry))) return vec3(0.0);
 
-vec3 bounceAlong(ivec2 receiver, int lane, float along, int firstStep, ivec2 bounds, int mask) {
-  ivec2 direction = BOUNCE_DIRECTIONS[lane];
-  // The first foreground wall terminates the ray. It can donate only from its
-  // visible face, never from the side facing a lamp in an adjacent chamber.
-  for (int distanceToWall = firstStep; distanceToWall <= BOUNCE_RADIUS; ++distanceToWall) {
-    ivec2 donor = receiver + direction * distanceToWall;
-    vec4 material = foregroundAt(donor, bounds);
-    if (foregroundOpen(material.a)) continue;
-    if (material.a < -2.5) break;
-
-    vec3 irradiance = vec3(0.0);
-    for (int i = 0; i < 4; ++i) {
-      if ((mask & (1 << i)) == 0) continue;
-      vec2 source = texelFetch(waterEmitters, ivec2(0, i), 0).xy;
-      ivec2 origin = bounceOrigin(source, bounds);
-      ivec2 tile = donor - origin;
-      if (surfaceWorldWidth > 0.0)
-        tile.x -= int(surfaceWorldWidth * floor((float(tile.x) - BOUNCE_PATCH / 4.0) /
-                                                surfaceWorldWidth + 0.5));
-      if (any(lessThan(tile, ivec2(0))) || any(greaterThanEqual(tile, ivec2(BOUNCE_PATCH / 2))))
-        continue;
-      ivec2 address = tile * 2 + ivec2(lane & 1, (lane >> 1) + BOUNCE_PATCH * i);
-      irradiance += texelFetch(bounceMap, address, 0).rgb;
-    }
-    float travel = float(distanceToWall) - 0.5 - along;
-    float spread = (1.0 - smoothstep(2.0, float(BOUNCE_RADIUS), travel)) / (1.0 + 0.45 * travel);
-    return irradiance * spread;
-  }
-  return vec3(0.0);
-}
-
-vec3 terrainBounce(vec2 mapCoord, ivec2 receiver, float receiverGeometry, ivec2 bounds) {
-  bool solid = !foregroundOpen(receiverGeometry);
-  if (receiverGeometry < -2.5 || (solid && materialLayer != 2)) return vec3(0.0);
-  // Outside every emitter's range plus the three-tile donor search and
-  // adjacent filter lane, no light path can reach this fragment.
-  int mask = localLightMask(mapCoord, 4.5);
-  if (mask == 0) return vec3(0.0);
-  vec2 local = mapCoord - vec2(receiver) - vec2(0.5);
+  // Interpolate inside this tile only. The center line separates opposing
+  // lobes on solids; edge nodes already include the geometry-aware lane tent.
+  vec2 center = vec2(receiver) + 0.5;
+  vec2 local = (mapCoord - center) * 2.0;
+  ivec2 stride = ivec2(sign(local)) * BOUNCE_TILES;
+  vec2 weight = abs(local);
   vec3 result = vec3(0.0);
-  for (int i = 0; i < 4; ++i) {
-    ivec2 direction = BOUNCE_DIRECTIONS[i];
-    float along = dot(local, vec2(direction));
-    // Front-facing parts of an exposed solid receive the lobe; the buried
-    // half cannot carry it to a different room behind a one-tile partition.
-    float facing = solid ? smoothstep(0.0, 0.40, along) : 1.0;
-    if (facing <= 0.0) continue;
-    if (solid && !foregroundOpen(foregroundAt(receiver + direction, bounds).a)) continue;
-    int firstStep = solid ? 2 : 1;
-    vec3 lane = bounceAlong(receiver, i, along, firstStep, bounds, mask);
-    ivec2 tangent = ivec2(-direction.y, direction.x);
-    float across = dot(local, vec2(tangent));
-    ivec2 neighbor = receiver + (across < 0.0 ? -tangent : tangent);
-    float geometry = foregroundAt(neighbor, bounds).a;
-    // World-aligned two-tap tent denoising. Do not blend a neighboring lane
-    // across an occupancy edge, including holes in the retained snapshot.
-    if (geometry >= -2.5 && foregroundOpen(geometry) != solid &&
-        (!solid || foregroundOpen(foregroundAt(neighbor + direction, bounds).a)))
-      lane = mix(lane, bounceAlong(neighbor, i, along, firstStep, bounds, mask), abs(across));
-    result += facing * lane;
+  for (int i = 0; i < min(waterEmitterCount, 4); ++i) {
+    vec4 source = texelFetch(waterEmitters, ivec2(0, i), 0);
+    vec2 delta = emitterDelta(center, source.xy);
+    if (!bounceInRange(delta, source.z)) continue;
+    // The range check bounds both integer offsets to [-15, 15]. The grid
+    // follows world tiles, not the fractional position of a moving light.
+    ivec2 offset = ivec2(round(delta + fract(source.xy) - 0.5));
+    ivec2 p = offset + ivec2(BOUNCE_TILES + BOUNCE_TILES / 2);
+    p.y += i * BOUNCE_PATCH;
+    vec3 middle = texelFetch(bounceMap, p, 0).rgb;
+    vec3 sideX = texelFetch(bounceMap, p + ivec2(stride.x, 0), 0).rgb;
+    vec3 sideY = texelFetch(bounceMap, p + ivec2(0, stride.y), 0).rgb;
+    vec3 corner = texelFetch(bounceMap, p + stride, 0).rgb;
+    result += mix(mix(middle, sideX, weight.x), mix(sideY, corner, weight.x), weight.y);
   }
-  // Real direct lights seed the single bounce; the legacy (ambient-inclusive)
-  // lightMap is never sampled as a source or propagated a second time.
-  return result * 0.35;
+  return result;
 }
 
 // Optical metadata is a render-side approximation: absorption tints the local
@@ -189,13 +143,14 @@ void main() {
                                             : texelFetch(materialForeground, texel, 0);
         vec3 bounce = vec3(0.0);
         if (lit && terrainBounceEnabled && waterEmitterCount > 0) {
-          float geometry = materialLayer == 2 ? material.a : foregroundAt(texel, bounds).a;
-          bounce = min(terrainBounce(mapCoord, texel, geometry, bounds) * finalLightMapMultiplier,
+          float geometry = materialLayer == 2 ? material.a : texelFetch(materialForeground, texel, 0).a;
+          bounce = min(terrainBounce(mapCoord, texel, geometry) * finalLightMapMultiplier,
                        vec3(0.24));
         }
         bool foreground = materialLayer == 2 && !materialMidground;
         if (lit && terrainShadowEnabled &&
-            (waterDaylight > 0.0 || localLightMask(mapCoord, 3.0 / min(surfaceMapScale.x, surfaceMapScale.y)) != 0) &&
+            (waterDaylight > 0.0 || localLightMask(mapCoord,
+                length(screenSize / vec2(textureSize(shadowMap, 0)) / surfaceMapScale)) != 0) &&
             !terrainDefersToWater(mapCoord, texel, foreground)) {
           lighting *= filteredShadow(shadowMap, materialForeground, true, fragmentScreenCoordinate, texel);
         }

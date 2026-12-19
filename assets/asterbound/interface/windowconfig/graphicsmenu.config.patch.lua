@@ -80,9 +80,20 @@ function patch(config)
     shift(clone(layout, "multiTextureCheckbox", name .. "Checkbox"), checkboxX, y)
   end
 
-  -- The longer reflection label has the last row to itself.
+  -- Leave room for the longer reflection label before the quality selector.
   layout.materialReflectionLabel.hAnchor = "left"
-  layout.materialReflectionLabel.position[1] = layout.materialReflectionCheckbox.position[1] + 12
+  local row = layout.materialReflectionCheckbox.position
+  row[1] = 262
+  layout.materialReflectionLabel.position[1] = row[1] + 12
+  local arrow = "/interface/asterbound/shaders/right_"
+  layout.terrainShadowQuality = {
+    type = "button", position = {row[1] + 108, row[2]},
+    base = arrow .. "off.png", hover = arrow .. "stay.png", pressed = arrow .. "on.png"
+  }
+  layout.terrainShadowQualityLabel = {
+    type = "label", position = {row[1] + 120, row[2]}, hAnchor = "left",
+    fontSize = 7, value = "SHADOW: MED"
+  }
 
   -- Create shader menu button
   shift(moveto(clone(layout, "accept", "showShadersMenu"), layout.interfaceScaleSlider), 112, -2).caption = "Shaders"

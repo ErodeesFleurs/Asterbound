@@ -168,7 +168,8 @@ struct ThreadedRendererState : std::enable_shared_from_this<ThreadedRendererStat
         : dispatcher(main),
           backend(std::move(renderer)),
           screen(backend->screen_size()),
-          scissor(backend->scissor_rect()) {
+          scissor(backend->scissor_rect()),
+          surfaceRevision(backend->surface_effect_revision()) {
         knownEffects["internal"] = true;
     }
 
@@ -189,6 +190,8 @@ struct ThreadedRendererState : std::enable_shared_from_this<ThreadedRendererStat
     std::atomic<bool> active{true};
     Vec2U screen;
     std::optional<RectI> scissor;
+    bool beginPending = false;
+    std::atomic<std::uint64_t> surfaceRevision;
     StringMap<bool> knownEffects;
     List<RenderPrimitive> immediate;
     mutable std::mutex errorMutex;
@@ -275,6 +278,7 @@ struct ThreadedRendererState : std::enable_shared_from_this<ThreadedRendererStat
     std::expected<void, StarException> flush_synchronous_commands() {
         auto result = execute(writing());
         writing().reset();
+        beginPending = false;
         return result;
     }
     std::expected<void, StarException> synchronize() {
@@ -605,6 +609,7 @@ std::expected<void, StarException> ThreadedRendererState::execute(CommandSlot& s
                 fail(std::move(result.error()));
         }
     }
+    surfaceRevision.store(backend->surface_effect_revision(), std::memory_order_relaxed);
     if (synchronousError)
         return std::unexpected(std::move(*synchronousError));
     return status();
@@ -616,6 +621,21 @@ ThreadedRenderer::ThreadedRenderer(std::shared_ptr<NativeRenderer> backend,
 ThreadedRenderer::~ThreadedRenderer() = default;
 Vec2U ThreadedRenderer::screen_size() const {
     return state_->screen;
+}
+std::uint64_t ThreadedRenderer::surface_effect_revision() const {
+    if (state_->failed.load(std::memory_order_acquire) ||
+        !state_->active.load(std::memory_order_acquire))
+        return 0;
+    // Begin can recreate targets even without a resize (e.g. a suboptimal
+    // swapchain). The desktop's ordered MSAA/HDR setters already consume it.
+    // Other producers must reach the same boundary before reusing any pixels.
+    if (state_->beginPending && (can_cache_terrain_pass(false) || can_cache_terrain_pass(true))) {
+        if (auto ordered = state_->barrier(); !ordered) {
+            state_->fail(std::move(ordered.error()));
+            return 0;
+        }
+    }
+    return state_->surfaceRevision.load(std::memory_order_relaxed);
 }
 std::optional<RectI> ThreadedRenderer::scissor_rect() const {
     return state_->scissor;
@@ -634,6 +654,7 @@ std::expected<void, StarException> ThreadedRenderer::start_frame() {
     if (!command)
         return std::unexpected(std::move(command.error()));
     state_->preparing = true;
+    state_->beginPending = true;
     return {};
 }
 std::expected<void, StarException> ThreadedRenderer::finish_frame() {
@@ -648,6 +669,7 @@ std::expected<void, StarException> ThreadedRenderer::finish_frame() {
     slot.status.store(SlotStatus::Sealed, std::memory_order_release);
     state_->producer ^= 1;
     state_->preparing = false;
+    state_->beginPending = false;
     return {};
 }
 ThreadedRenderer::FrameTicket ThreadedRenderer::frame_ticket() const {
@@ -747,6 +769,7 @@ std::expected<void, StarException> ThreadedRenderer::load_config(Json const& con
     // Config reload is an ordered, quiescent boundary for stale effect-upload
     // caches. Do not shrink streaming storage during ordinary frames.
     if (result) {
+        surfaceCulling = {};
         state_->knownEffects.clear();
         state_->knownEffects["internal"] = true;
         for (auto& slot : state_->slots)
@@ -766,8 +789,11 @@ ThreadedRenderer::load_effect_config(String const& name, Json const& config,
         if (auto ordered = state_->synchronize(); !ordered)
             return ordered;
         auto loaded = state_->backend->load_effect_config(name, config, shaders);
-        if (loaded)
+        if (loaded) {
             inherit_surface_culling(*state_->backend);
+            state_->surfaceRevision.store(state_->backend->surface_effect_revision(),
+                                          std::memory_order_relaxed);
+        }
         return loaded;
     });
     if (result)

@@ -283,7 +283,7 @@ local function graphicsMenu()
   local target = "/interface/windowconfig/graphicsmenu.config"
   local original = themeBytes(target .. ".patch", 8402, "0c342d67b125951e", 8414, "541d847dce697c23", true)
   if not original or not vanilla(target, 6730, "2d2955a2eed5bf53")
-      or not bytes(base, target .. ".patch.lua", 4626, "35afb6625fbba49c", true)
+      or not bytes(base, target .. ".patch.lua", 5068, "619baf422d179d94", true)
       or not images("/interface/graphicsmenu/", {{"body_improved_ui",1246,"95596d84f55a2fcf"},
           {"header",366,"4b63adb4676dde85"},{"footer",333,"92abb2e48d029919"}}) then return end
   -- The native output column has no equivalent in the old skin. Keep the
@@ -323,6 +323,8 @@ local function graphicsMenu()
     add(ops, "/paneLayout/" .. toggle .. "Checkbox/position", {x,y})
     add(ops, "/paneLayout/" .. toggle .. "Label/position", {x+12,y})
   end
+  add(ops, "/paneLayout/terrainShadowQuality/position", {370,45})
+  add(ops, "/paneLayout/terrainShadowQualityLabel/position", {382,45})
   add(ops, "/paneLayout/renderOutputStatusLabel/position", {354,41})
   if v113 then add(ops, "/paneLayout/renderOutputStatusLabel/wrapWidth", 188) end
   assets.add(private .. "graphics-body.png", wide)

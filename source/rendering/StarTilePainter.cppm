@@ -187,6 +187,8 @@ public:
     [[nodiscard]] std::expected<void, StarException> bind_submerged_receiver_maps();
     [[nodiscard]] std::expected<void, StarException> bind_surface_lights();
     [[nodiscard]] std::expected<void, StarException> bind_terrain_pass(bool bounce);
+    // Screen bounds of changed foreground geometry or bounce response, including the halo.
+    [[nodiscard]] RectF terrain_changes() const;
     [[nodiscard]] bool has_surface_water() const;
     [[nodiscard]] bool has_surface_reflection() const {
         return hasSurfaceReflection_;
@@ -361,6 +363,7 @@ private:
     // feature is disabled without discarding the larger retained storage.
     Image materialBackground_;
     Image materialForeground_;
+    RectI changedTerrain_ = RectI::null();
     Image materialResponse_;
     Image liquidMap_;
     Image liquidOptics_;

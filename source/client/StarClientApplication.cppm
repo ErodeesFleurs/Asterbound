@@ -123,7 +123,7 @@ private:
     struct SurfaceEffects {
         bool water;
         bool spriteMask;
-        bool shadows;
+        unsigned shadowDivisor;
         bool bounce;
         bool operator==(SurfaceEffects const&) const = default;
     };

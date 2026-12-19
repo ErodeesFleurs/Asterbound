@@ -376,6 +376,17 @@ std::expected<void, StarException> GraphicsMenu::init_(std::shared_ptr<UniverseC
     stageCheckbox("vsyncCheckbox", "vsync");
     for (auto const& toggle : SURFACE_TOGGLES)
         stageCheckbox(toggle.checkbox, toggle.key);
+    reader.register_callback("terrainShadowQuality",
+                             [this](Widget&) -> std::expected<void, StarException> {
+                                 auto quality = localChanges_.get("terrainShadowQuality");
+                                 if (!quality)
+                                     return std::unexpected(std::move(quality.error()));
+                                 auto level = quality->get().to_int();
+                                 if (!level)
+                                     return std::unexpected(std::move(level.error()));
+                                 localChanges_.set("terrainShadowQuality", (*level + 1) % 3);
+                                 return sync_gui_();
+                             });
     reader.register_callback("hardwareCursorCheckbox",
                              [this](Widget&) -> std::expected<void, StarException> {
                                  auto button =
@@ -580,6 +591,10 @@ std::expected<void, StarException> GraphicsMenu::init_config_() {
             return std::unexpected(std::move(value.error()));
         localChanges_.set(toggle.key, *value);
     }
+    auto quality = settings.get_int("terrainShadowQuality", 1);
+    if (!quality)
+        return std::unexpected(std::move(quality.error()));
+    localChanges_.set("terrainShadowQuality", std::clamp<std::int64_t>(*quality, 0, 2));
     auto rate = preferences.fpsLimit;
     localChanges_.set("renderFpsLimit", rate);
     // Include the exact configured value, rather than rounding custom limits to a preset.
@@ -811,6 +826,20 @@ std::expected<void, StarException> GraphicsMenu::sync_gui_() {
         if (toggle.requiresOptics)
             (*button)->set_enabled(*optics);
     }
+    auto qualityButton = require_child<ButtonWidget>("terrainShadowQuality");
+    if (!qualityButton)
+        return std::unexpected(std::move(qualityButton.error()));
+    auto shadows = localConfig.get_bool("terrainShadows");
+    if (!shadows)
+        return std::unexpected(std::move(shadows.error()));
+    (*qualityButton)->set_enabled(*optics && *shadows);
+    auto quality = localConfig.get_int("terrainShadowQuality");
+    if (!quality)
+        return std::unexpected(std::move(quality.error()));
+    constexpr std::array<std::string_view, 3> LABELS{"SHADOW: LOW", "SHADOW: MED", "SHADOW: HIGH"};
+    if (auto result = setRequiredLabel("terrainShadowQualityLabel", String(LABELS.at(*quality)));
+        !result)
+        return std::unexpected(std::move(result.error()));
     for (auto const& [name, key] :
          {std::pair{std::string_view("multiTextureCheckbox"),
                     std::string_view("useMultiTexturing")},

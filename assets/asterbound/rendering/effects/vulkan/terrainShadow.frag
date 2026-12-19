@@ -1,4 +1,5 @@
 #version 450
+// @asterbound:terrain-cache-v1
 layout(location = 0) out vec4 outColor;
 #include "surface_receiver.glsl"
 

@@ -301,6 +301,7 @@ constexpr char ADDITIONAL_DEFAULT_CONFIGURATION[] = R"JSON(
       "hdrPeakLuminance" : 1000,
       "enhancedLighting" : false,
       "terrainShadows" : true,
+      "terrainShadowQuality" : 1,
       "terrainBounce" : true,
       "materialReflection" : true,
       "waterEffects" : false,
@@ -1275,9 +1276,17 @@ ClientApplication::surface_effects_(Json const& settings) {
     auto bounce = settings.get_bool("terrainBounce", true);
     if (!bounce)
         return std::unexpected(std::move(bounce.error()));
+    // Only the active target participates in reload decisions.
+    unsigned shadowDivisor = 0;
+    if (*enhanced && *shadows) {
+        auto quality = settings.get_int("terrainShadowQuality", 1);
+        if (!quality)
+            return std::unexpected(std::move(quality.error()));
+        shadowDivisor = 4u >> std::clamp<std::int64_t>(*quality, 0, 2);
+    }
     return SurfaceEffects{.water = *water,
-                          .spriteMask = *water || (*enhanced && *shadows),
-                          .shadows = *enhanced && *shadows,
+                          .spriteMask = *water || shadowDivisor != 0,
+                          .shadowDivisor = shadowDivisor,
                           .bounce = *enhanced && *bounce};
 }
 
@@ -1325,15 +1334,21 @@ std::expected<void, StarException> ClientApplication::render_reload_() {
         }
         if (!targets)
             return std::unexpected(std::move(targets.error()));
-        for (auto const& [name, active] :
-             {std::pair{"terrainBounce", surfaceEffects->bounce},
-              std::pair{"terrainShadow", surfaceEffects->shadows}}) {
-            if (!active)
-                continue;
-            auto target = surfaces->get(String(std::string_view(name)));
+        if (surfaceEffects->bounce) {
+            auto target = surfaces->get("terrainBounce");
             if (!target)
                 return std::unexpected(std::move(target.error()));
-            targets = targets->set(String(std::string_view(name)), std::move(*target));
+            targets = targets->set("terrainBounce", std::move(*target));
+            if (!targets)
+                return std::unexpected(std::move(targets.error()));
+        }
+        if (surfaceEffects->shadowDivisor) {
+            auto target = surfaces->get("terrainShadow").and_then([&](Json const& buffer) {
+                return buffer.set("sizeDiv", surfaceEffects->shadowDivisor);
+            });
+            if (!target)
+                return std::unexpected(std::move(target.error()));
+            targets = targets->set("terrainShadow", std::move(*target));
             if (!targets)
                 return std::unexpected(std::move(targets.error()));
         }
@@ -1359,7 +1374,7 @@ std::expected<void, StarException> ClientApplication::render_reload_() {
     if (surfaceEffects->bounce)
         if (auto pass = loader.load_core("terrainBounce"); !pass)
             return pass;
-    if (surfaceEffects->shadows)
+    if (surfaceEffects->shadowDivisor)
         if (auto pass = loader.load_core("terrainShadow"); !pass)
             return pass;
     if (surfaceEffects->water) {

@@ -13,6 +13,7 @@ The equivalent keys in the client's persistent configuration are:
 {
   "enhancedLighting": true,
   "terrainShadows": true,
+  "terrainShadowQuality": 1,
   "terrainBounce": true,
   "materialReflection": true,
   "waterEffects": true,
@@ -32,7 +33,10 @@ disable `waterEffects` to restore the entire original liquid rendering path.
 ## Material optics
 
 **MATERIAL OPTICS** remembers three independent choices when switched off.
-For a busy city, try disabling **DYNAMIC SHADOWS** first, then **INDIRECT LIGHT**.
+With **DYNAMIC SHADOWS** enabled, cycle the shadow quality before applying:
+**LOW** (0) uses quarter resolution on each axis, **MEDIUM** (1, default)
+uses half resolution, and **HIGH** (2) uses full resolution. Try **LOW** in
+busy cities before turning off shadows or **INDIRECT LIGHT**.
 **MATERIAL REFLECTION** controls surface tint and sheen. These switches do not
 disable ordinary world lighting or water effects. Shadows are filtered at terrain
 boundaries and may look softer on fine details.
@@ -43,6 +47,9 @@ frame total and remaining groups (world, reflection, water and other). Times
 come from a completed frame and can lag the display. Unsupported devices or
 pending frames have no GPU reading. Compare the same camera and zoom with
 one option changed at a time; do not add these times to CPU submission times.
+Unchanged shadows and indirect light can be reused. A zero time for a pass
+does not necessarily mean the effect is disabled. Compare both a stationary
+view and a moving camera.
 
 The normal `world` effect reads per-tile optical data from the visible world
 snapshot, separately for background and foreground terrain. Only materials with

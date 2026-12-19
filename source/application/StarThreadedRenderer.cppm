@@ -55,6 +55,7 @@ public:
     [[nodiscard]] std::expected<void, StarException> set_screen_size(Vec2U size);
 
     Vec2U screen_size() const override;
+    std::uint64_t surface_effect_revision() const override;
     [[nodiscard]] std::expected<void, StarException>
     set_resource_budget(ResourceBudget const& budget,
                         std::shared_ptr<ResourceLedger> ledger) override;

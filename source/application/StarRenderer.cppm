@@ -281,8 +281,10 @@ public:
 
     virtual Vec2U screen_size() const = 0;
 
-    [[nodiscard]] std::uint64_t surface_effect_revision() const {
-        return surfaceCulling.revision;
+    // Sample before planning a surface pass. A replacement effect, a new set
+    // of framebuffer images or a skipped recording invalidates prior results.
+    [[nodiscard]] virtual std::uint64_t surface_effect_revision() const {
+        return 0;
     }
 
     // Skipping captures is safe only if all their consumers opt into the same
@@ -290,6 +292,13 @@ public:
     [[nodiscard]] bool can_cull_surface_passes(bool water) const {
         return surfaceCulling.world &&
                (!water || (surfaceCulling.reflection && surfaceCulling.water));
+    }
+
+    // In addition to the active consumers' culling contract, a partial draw
+    // needs an opted-in producer and exclusive, persistent target storage.
+    [[nodiscard]] bool can_cache_terrain_pass(bool bounce) const {
+        return surfaceCulling.world &&
+               (bounce ? surfaceCulling.bounce : surfaceCulling.shadow && surfaceCulling.mask);
     }
 
     [[nodiscard]] virtual std::expected<void, StarException>
@@ -352,10 +361,12 @@ public:
     flush(Mat3F const& transformation = Mat3F::identity()) = 0;
 protected:
     struct SurfaceCulling {
-        std::uint64_t revision = 0;
         bool world = false;
         bool reflection = false;
         bool water = false;
+        bool shadow = false;
+        bool bounce = false;
+        bool mask = false;
     };
     SurfaceCulling surfaceCulling;
 

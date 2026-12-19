@@ -38,6 +38,7 @@ public:
     void shutdown_gui();
 
     Vec2U screen_size() const override;
+    std::uint64_t surface_effect_revision() const override;
     std::expected<void, StarException>
     set_resource_budget(ResourceBudget const&, std::shared_ptr<ResourceLedger>) override;
     std::expected<void, StarException> load_config(Json const&) override;

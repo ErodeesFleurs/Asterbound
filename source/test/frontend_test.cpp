@@ -1383,6 +1383,8 @@ void exercise_surface_optics_options(GameTest& fixture, Application const& appli
     auto bounce = (*menu)->require_child<ButtonWidget>("terrainBounceCheckbox");
     auto reflection = (*menu)->require_child<ButtonWidget>("materialReflectionCheckbox");
     ASSERT_TRUE(material && water && shadows && bounce && reflection);
+    auto quality = (*menu)->require_child<LabelWidget>("terrainShadowQualityLabel");
+    ASSERT_TRUE(quality);
     auto const panel = (*menu)->screen_bound_rect();
     ASSERT_TRUE((*menu)->render(panel));
     // Measure the actual text and hit boxes, including their nearest output controls.
@@ -1391,7 +1393,8 @@ void exercise_surface_optics_options(GameTest& fixture, Application const& appli
                                "waterEffectsCheckbox", "waterEffectsLabel",
                                "terrainShadowsCheckbox", "terrainShadowsLabel",
                                "terrainBounceCheckbox", "terrainBounceLabel",
-                               "materialReflectionCheckbox", "materialReflectionLabel"};
+                               "materialReflectionCheckbox", "materialReflectionLabel",
+                               "terrainShadowQuality", "terrainShadowQualityLabel"};
     std::array<RectI, names.size()> bounds;
     for (std::size_t i = 0; i < names.size(); ++i) {
         auto child = (*menu)->require_child(String(std::string_view(names[i])));
@@ -1404,7 +1407,10 @@ void exercise_surface_optics_options(GameTest& fixture, Application const& appli
             bounds[i].combine((*thumb)->screen_bound_rect());
         }
         EXPECT_FALSE(bounds[i].is_empty()) << names[i];
-        EXPECT_TRUE(panel.contains(bounds[i])) << names[i];
+        EXPECT_TRUE(panel.contains(bounds[i]))
+            << names[i] << " at " << (bounds[i].min() - panel.min()).x() << ","
+            << (bounds[i].min() - panel.min()).y() << " size " << bounds[i].size().x() << "x"
+            << bounds[i].size().y() << " in " << panel.size().x() << "x" << panel.size().y();
         for (std::size_t j = 0; j < i; ++j)
             EXPECT_FALSE(bounds[i].intersects(bounds[j], false)) << names[i] << " / " << names[j];
     }
@@ -1426,13 +1432,22 @@ void exercise_surface_optics_options(GameTest& fixture, Application const& appli
 
     // An old config has no individual preferences. Off gates input, not stored choices.
     EXPECT_FALSE((*material)->is_checked());
+    press("terrainShadowQuality");
+    EXPECT_EQ((*quality)->text(), "SHADOW: MED");
     press("terrainShadowsCheckbox");
     EXPECT_TRUE((*shadows)->is_checked());
     EXPECT_TRUE((*bounce)->is_checked());
     EXPECT_TRUE((*reflection)->is_checked());
     press("enhancedLightingCheckbox");
+    press("terrainShadowQuality");
+    EXPECT_EQ((*quality)->text(), "SHADOW: HIGH");
+    press("terrainShadowQuality");
+    EXPECT_EQ((*quality)->text(), "SHADOW: LOW");
+    EXPECT_EQ((*configuration)->get("terrainShadowQuality", 1), Json(1));
     press("waterEffectsCheckbox");
     press("terrainShadowsCheckbox");
+    press("terrainShadowQuality");
+    EXPECT_EQ((*quality)->text(), "SHADOW: LOW");
     press("terrainBounceCheckbox");
     press("materialReflectionCheckbox");
     EXPECT_TRUE((*material)->is_checked());
@@ -1449,10 +1464,13 @@ void exercise_surface_optics_options(GameTest& fixture, Application const& appli
     EXPECT_TRUE((*bounce)->is_checked());
     EXPECT_TRUE((*reflection)->is_checked());
 
+    EXPECT_EQ((*quality)->text(), "SHADOW: MED");
     press("enhancedLightingCheckbox");
+    press("terrainShadowQuality");
     press("terrainShadowsCheckbox");
     press("materialReflectionCheckbox");
     press("accept");
+    EXPECT_EQ((*configuration)->get("terrainShadowQuality"), Json(2));
     EXPECT_EQ((*configuration)->get("enhancedLighting"), Json(true));
     EXPECT_EQ((*configuration)->get("terrainShadows"), Json(false));
     EXPECT_EQ((*configuration)->get("terrainBounce"), Json(true));
@@ -1468,6 +1486,8 @@ void exercise_surface_optics_options(GameTest& fixture, Application const& appli
     EXPECT_EQ((*configuration)->get("enhancedLighting"), Json(false));
     EXPECT_EQ((*configuration)->get("waterEffects"), Json(true));
     backAndReopen();
+    EXPECT_EQ((*configuration)->get("terrainShadowQuality"), Json(2));
+    EXPECT_EQ((*quality)->text(), "SHADOW: HIGH");
     EXPECT_FALSE((*material)->is_checked());
     EXPECT_TRUE((*water)->is_checked());
     press("enhancedLightingCheckbox");
@@ -1475,13 +1495,21 @@ void exercise_surface_optics_options(GameTest& fixture, Application const& appli
     EXPECT_TRUE((*bounce)->is_checked());
     EXPECT_FALSE((*reflection)->is_checked());
     press("terrainShadowsCheckbox");
+    press("terrainShadowQuality");
     press("terrainBounceCheckbox");
     press("waterEffectsCheckbox");
     press("accept");
+    EXPECT_EQ((*configuration)->get("terrainShadowQuality"), Json(0));
     EXPECT_EQ((*configuration)->get("terrainShadows"), Json(true));
     EXPECT_EQ((*configuration)->get("terrainBounce"), Json(false));
     EXPECT_EQ((*configuration)->get("materialReflection"), Json(false));
     EXPECT_EQ((*configuration)->get("waterEffects"), Json(false));
+    ASSERT_TRUE((*configuration)->set("terrainShadowQuality", -1));
+    backAndReopen();
+    EXPECT_EQ((*quality)->text(), "SHADOW: LOW");
+    ASSERT_TRUE((*configuration)->set("terrainShadowQuality", 3));
+    backAndReopen();
+    EXPECT_EQ((*quality)->text(), "SHADOW: HIGH");
 }
 
 const GameTestRegistration SURFACE_OPTICS_OPTIONS(

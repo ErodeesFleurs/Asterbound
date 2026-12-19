@@ -467,6 +467,7 @@ TilePainter::prepare_surface_maps(WorldCamera const& camera, WorldRenderData con
     hasSurfaceWater_ = false;
     hasSurfaceReflection_ = false;
     surfaceEmitterCount_ = 0;
+    changedTerrain_ = RectI::null();
 
     if (renderData.tiles.empty())
         return {};
@@ -621,6 +622,14 @@ TilePainter::sample_surface_tiles_(WorldRenderData const& renderData, Vec2I cons
                     }
                 }
             }
+            // Compare the old packed map before overwriting it. The shadow and bounce
+            // passes read only foreground RGBA and the foreground reflectivity.
+            auto const index = (y * width + x) * 4 * sizeof(float);
+            if (std::memcmp(materialForeground_.span().data() + index, foreground.data(),
+                            4 * sizeof(float)) ||
+                std::memcmp(materialResponse_.span().data() + index + sizeof(float),
+                            &response[1], sizeof(float)))
+                changedTerrain_.combine(texel);
             write_float_pixel(materialBackground_, texel, background);
             write_float_pixel(materialForeground_, texel, foreground);
             write_float_pixel(materialResponse_, texel, response);
@@ -784,6 +793,15 @@ std::expected<void, StarException> TilePainter::bind_submerged_receiver_maps() {
     if (auto bound = renderer_->set_effect_texture("liquidMap", liquidMap_); !bound)
         return bound;
     return renderer_->set_effect_texture("occlusionMap", occlusionMap_);
+}
+
+RectF TilePainter::terrain_changes() const {
+    if (changedTerrain_.is_null())
+        return RectF::null();
+    auto pixel = [&](Vec2I tile) {
+        return surfaceMapOffset_ + Vec2F(tile).piecewise_multiply(surfaceMapScale_);
+    };
+    return {pixel(changedTerrain_.min()), pixel(changedTerrain_.max() + Vec2I::filled(1))};
 }
 
 std::expected<void, StarException> TilePainter::bind_terrain_pass(bool bounce) {

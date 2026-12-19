@@ -302,6 +302,11 @@ WorldPainter::render(WorldRenderData const& renderData,
     }
     if (auto result = update_surface_settings_(); !result)
         return result;
+    // All retained inputs below are updated in place. A failed frame must never
+    // leave the next frame comparing them against an older framebuffer.
+    auto& cache = terrainCache_;
+    bool const hadShadows = std::exchange(cache.shadows, false);
+    bool const hadBounce = std::exchange(cache.bounce, false);
     if (auto result = tilePainter_->prepare_surface_maps(camera_, renderData, enhancedLighting_,
                                                          waterEffects_);
         !result)
@@ -321,15 +326,17 @@ WorldPainter::render(WorldRenderData const& renderData,
     shadowReady_ = terrainReceives && terrainShadows_ && waterShadowStrength_ > 0.0f &&
                    (renderData.skyRenderData.dayLevel > 0.0f || renderData.surfaceLightEmitterCount);
     bounceReady_ = terrainReceives && terrainBounce_ && renderData.surfaceLightEmitterCount != 0;
-    if (shadowReady_ || (surfaceWater && waterShadowStrength_ > 0.0f && shadowSource)) {
-        auto captured = render_surface_sprite_mask_(renderData.entityDrawables);
-        if (!captured)
-            return std::unexpected(std::move(captured.error()));
-        spriteMask = *captured;
-        if (spriteMask) {
-            if (auto result = select_effect_("world"); !result)
-                return result;
-        }
+    bool const cacheShadows = shadowReady_ && cullPasses && renderer_->can_cache_terrain_pass(false);
+    bool const cacheBounce = bounceReady_ && cullPasses && renderer_->can_cache_terrain_pass(true);
+    bool const waterMask = surfaceWater && waterShadowStrength_ > 0.0f && shadowSource;
+    RectF casterChanges = RectF::null();
+    if (shadowReady_ || waterMask) {
+        auto changes = update_casters_(renderData.entityDrawables);
+        if (!changes)
+            return std::unexpected(std::move(changes.error()));
+        casterChanges = *changes;
+    } else {
+        cache.casters.clear();
     }
     // Each effect owns its binding. Plan all active uploads against the same publication,
     // but only commit a binding's revision after its own texture upload succeeds.
@@ -358,17 +365,42 @@ WorldPainter::render(WorldRenderData const& renderData,
     auto const world = plan(worldLight_, true);
     auto const reflection = plan(reflectionLight_, reflectWater);
     auto const water = plan(waterLight_, surfaceWater);
-    auto const shadow = plan(shadowLight_, shadowReady_);
-    if (bounceReady_) {
+    auto const size = camera_.screen_size();
+    auto const center = camera_.center_world_position();
+    auto const width = renderData.geometry.width();
+    auto const epoch = assets_->reload_epoch();
+    bool const sameView = (hadShadows || hadBounce) && cache.size == size &&
+                          cache.center == center && cache.scale == worldScale_ &&
+                          cache.worldWidth == width && cache.assetEpoch == epoch;
+    TerrainDamage dirty;
+    if (shadowReady_ || bounceReady_) {
+        dirty = terrain_damage_(world, casterChanges,
+                                cacheShadows && hadShadows && sameView &&
+                                    cache.divisor == shadowDivisor_,
+                                cacheBounce && hadBounce && sameView);
+    }
+    bool const drawShadow = !dirty.shadow.is_empty();
+    auto const shadow = plan(shadowLight_, drawShadow);
+    // The sprite target clears each frame. Rebuild it only for consumers
+    // tracing new rays (water also uses it for specular highlights).
+    spriteMask = (drawShadow || waterMask) && !cache.casters.empty();
+    if (spriteMask) {
+        if (auto result = render_surface_sprite_mask_(); !result)
+            return result;
+    }
+    if (dirty.bounceMask) {
         if (auto result = select_effect_("terrainBounce"); !result)
             return result;
         if (auto result = tilePainter_->bind_terrain_pass(true); !result)
             return result;
-        // Only draw the active patches of the fixed four-emitter atlas.
-        auto height = 56.0f * static_cast<float>(renderData.surfaceLightEmitterCount);
-        renderer_->render(render_flat_rect(RectF(0, 0, 56, height), Vec4B::filled(255)));
+        // Each emitter owns one independent receiver patch.
+        constexpr float PATCH = 96;
+        for (unsigned i = 0; i < renderData.surfaceLightEmitterCount; ++i)
+            if (dirty.bounceMask & (1u << i))
+                renderer_->render(render_flat_rect(RectF(0, PATCH * i, PATCH, PATCH * (i + 1)),
+                                                   Vec4B::filled(255)));
     }
-    if (shadowReady_) {
+    if (drawShadow) {
         if (auto result = select_effect_("terrainShadow"); !result)
             return result;
         if (auto result = setup_lighting_(shadow); !result)
@@ -381,12 +413,16 @@ WorldPainter::render(WorldRenderData const& renderData,
                                          shadowLight_.screenSize);
             !result)
             return result;
-        auto const size = camera_.screen_size();
-        renderer_->render(render_flat_rect(RectF(0, 0, std::max(1u, size.x() / 2),
-                                                   std::max(1u, size.y() / 2)),
-                                           Vec4B::filled(255)));
+        // Vulkan rounds the target down on odd extents. Round damage out in
+        // that actual grid, not in an idealized 1/divisor screen.
+        Vec2F const target(std::max(1u, size.x() / shadowDivisor_),
+                           std::max(1u, size.y() / shadowDivisor_));
+        auto const ratio = target.piecewise_divide(Vec2F(size));
+        auto const area = RectF(dirty.shadow.min().piecewise_multiply(ratio).floor(),
+                                dirty.shadow.max().piecewise_multiply(ratio).ceil());
+        renderer_->render(render_flat_rect(area, Vec4B::filled(255)));
     }
-    if (bounceReady_ || shadowReady_)
+    if (spriteMask || dirty.bounceMask || drawShadow)
         if (auto result = select_effect_("world"); !result)
             return result;
     if (auto result = setup_world_surface_(world, spriteMask); !result)
@@ -396,7 +432,20 @@ WorldPainter::render(WorldRenderData const& renderData,
             return result;
     }
 
-    return render_layers_(renderData, reflection, water, spriteMask, surfaceWater);
+    if (auto result = render_layers_(renderData, reflection, water, spriteMask, surfaceWater);
+        !result)
+        return result;
+    if (cacheShadows || cacheBounce) {
+        cache.center = center;
+        cache.size = size;
+        cache.scale = worldScale_;
+        cache.worldWidth = width;
+        cache.assetEpoch = epoch;
+        cache.divisor = shadowDivisor_;
+        cache.shadows = cacheShadows;
+        cache.bounce = cacheBounce;
+    }
+    return {};
 }
 
 std::expected<void, StarException> WorldPainter::flush_pending_() {
@@ -524,6 +573,8 @@ void WorldPainter::invalidate_lighting_texture() {
     reflectionLight_ = {};
     waterLight_ = {};
     shadowLight_ = {};
+    terrainCache_.shadows = false;
+    terrainCache_.bounce = false;
     waterParameters_ = {};
     surfaceConfigRevision_.reset();
 }
@@ -639,6 +690,10 @@ std::expected<void, StarException> WorldPainter::update_surface_settings_() {
     auto materialReflection = settings.get_bool("materialReflection", true);
     if (!materialReflection)
         return std::unexpected(std::move(materialReflection.error()));
+    auto quality = settings.get_int("terrainShadowQuality", 1);
+    if (!quality)
+        return std::unexpected(std::move(quality.error()));
+    shadowDivisor_ = 4u >> std::clamp<std::int64_t>(*quality, 0, 2);
     terrainShadows_ = *terrainShadows;
     terrainBounce_ = *terrainBounce;
     materialReflection_ = *materialReflection;
@@ -709,9 +764,147 @@ WorldPainter::setup_receiver_visibility_(LightingPass const& pass, bool spriteMa
     return set_parameter_("waterShadowDirection", waterShadowDirection_, state.shadowDirection);
 }
 
-std::expected<bool, StarException>
-WorldPainter::render_surface_sprite_mask_(List<EntityDrawables> const& entities) {
-    bool selected = false;
+RectF WorldPainter::light_changes_(LightingPass const& world, bool reuse) {
+    auto& cache = terrainCache_;
+    auto const& frame = world.uploads.renderData;
+    auto const size = frame.lightMap.size();
+    if (!shadowReady_ || !frame.surfaceLightEmitterCount) {
+        cache.lightSize = {};
+        return RectF::null();
+    }
+    auto pixels = frame.lightMap.span();
+    if (!reuse || cache.lightSize != size) {
+        cache.lightPixels.assign(pixels.begin(), pixels.end());
+        cache.lightSize = size;
+        return viewport_;
+    }
+    bool const remapped = world.offset != world.state.offset || world.previewsChanged ||
+                          world.state.liquidRevision != world.uploads.liquidRevision;
+    if (!world.upload)
+        return remapped ? viewport_ : RectF::null();
+
+    // A new async publication need not have changed any lighting. Compare
+    // only on publication, before the world binding adopts its new revision.
+    RectI changed = RectI::null();
+    for (std::size_t i = 0; i < pixels.size(); i += 3) {
+        auto old = cache.lightPixels.data() + i;
+        if (std::memcmp(old, pixels.data() + i, 3 * sizeof(float)) == 0)
+            continue;
+        std::memcpy(old, pixels.data() + i, 3 * sizeof(float));
+        auto index = i / 3;
+        changed.combine(Vec2I(index % size.x(), index / size.x()));
+    }
+    if (remapped)
+        return viewport_;
+    if (changed.is_null())
+        return RectF::null();
+
+    // Linear sampling extends half a texel past the cell. Clamped edge
+    // texels can also contribute outside the published window.
+    RectF area(world.offset + (Vec2F(changed.min()) - Vec2F::filled(0.5f)) * worldScale_,
+               world.offset + (Vec2F(changed.max()) + Vec2F::filled(1.5f)) * worldScale_);
+    for (unsigned axis = 0; axis < 2; ++axis) {
+        if (changed.min()[axis] == 0)
+            area.min()[axis] = viewport_.min()[axis];
+        if (unsigned(changed.max()[axis] + 1) == size[axis])
+            area.max()[axis] = viewport_.max()[axis];
+    }
+    return area;
+}
+
+WorldPainter::TerrainDamage WorldPainter::terrain_damage_(LightingPass const& world,
+                                                          RectF const& casters,
+                                                          bool reuseShadows, bool reuseBounce) {
+    auto& cache = terrainCache_;
+    auto const& frame = world.uploads.renderData;
+    auto const terrain = tilePainter_->terrain_changes();
+    auto const lightChanges = light_changes_(world, reuseShadows);
+    auto const daylight = std::clamp(frame.skyRenderData.dayLevel, 0.0f, 1.0f);
+    bool const full = !reuseShadows || shadowLight_.daylight != daylight ||
+                      shadowLight_.shadowStrength != waterShadowStrength_ ||
+                      shadowLight_.shadowDirection != waterShadowDirection_;
+    TerrainDamage damage;
+    if (shadowReady_ && full)
+        damage.shadow = viewport_;
+
+    auto const blockers = terrain.combined(casters);
+    if (shadowReady_ && !full && daylight > 0 && !blockers.is_null()) {
+        // The five sun rays span four tiles along the axis and at most
+        // 1.4 tiles on either side. Include the caster's original footprint.
+        auto offset = -waterShadowDirection_.normalized() * (4.0f * worldScale_);
+        damage.shadow = blockers.combined(blockers.translated(offset)).padded(1.4f * worldScale_);
+    }
+
+    auto footprint = [&](SurfaceLightEmitter const& light, float radius) {
+        auto center = camera_.world_to_screen(light.position);
+        auto area = RectF::with_center(center, Vec2F::filled(2 * radius * worldScale_));
+        // In a narrow world more than one copy can illuminate the view.
+        // Include the padded terrain snapshot when testing bounce dependencies.
+        if (frame.geometry.width() * worldScale_ <= viewport_.size().x() +
+                (2 * radius + 2 * TilePainter::BORDER_TILE_SIZE + 4) * worldScale_) {
+            area.min()[0] = std::numeric_limits<float>::lowest();
+            area.max()[0] = std::numeric_limits<float>::max();
+        }
+        return area;
+    };
+    auto sameLight = [](SurfaceLightEmitter const& a, SurfaceLightEmitter const& b) {
+        return a.position == b.position && a.color == b.color && a.range == b.range &&
+               a.radius == b.radius && a.beamDirection == b.beamDirection &&
+               a.pointBeam == b.pointBeam && a.beamAmbience == b.beamAmbience;
+    };
+
+    auto count = frame.surfaceLightEmitterCount;
+    for (std::size_t i = 0; i < std::max(count, cache.lightCount); ++i) {
+        auto& previous = cache.lights[i];
+        auto const& light = frame.surfaceLightEmitters[i];
+        bool const moved = i >= count || i >= cache.lightCount || !sameLight(previous, light);
+        if (shadowReady_ && !full && moved && i < cache.lightCount)
+            damage.shadow.combine(footprint(previous, previous.range));
+        if (i >= count)
+            continue;
+        if (bounceReady_ && (!reuseBounce || moved ||
+                             (!terrain.is_null() && footprint(light, 17).intersects(terrain))))
+            damage.bounceMask |= 1u << i;
+        if (shadowReady_ && !full) {
+            auto const area = footprint(light, light.range);
+            if (moved) {
+                damage.shadow.combine(area);
+            } else {
+                auto dirty = lightChanges.limited(area);
+                if (!dirty.is_empty())
+                    damage.shadow.combine(dirty);
+                // Only receivers behind the changed blocker can be affected.
+                // Pad the light endpoint for the finite-width ray bundle.
+                float const span = std::min(2.0f, light.radius) * worldScale_ + 1;
+                if (!blockers.is_null() && area.padded(span).intersects(blockers)) {
+                    auto const center = camera_.world_to_screen(light.position);
+                    auto affected = area;
+                    for (unsigned axis = 0; axis < 2; ++axis) {
+                        if (area.min()[axis] == std::numeric_limits<float>::lowest())
+                            continue;
+                        if (blockers.min()[axis] > center[axis] + span)
+                            affected.min()[axis] = blockers.min()[axis];
+                        if (blockers.max()[axis] < center[axis] - span)
+                            affected.max()[axis] = blockers.max()[axis];
+                    }
+                    if (!affected.is_empty())
+                        damage.shadow.combine(affected);
+                }
+            }
+        }
+        previous = light;
+    }
+    cache.lightCount = count;
+    if (!damage.shadow.is_empty())
+        damage.shadow = damage.shadow.padded(2.0f).limited(viewport_);
+    return damage;
+}
+
+std::expected<RectF, StarException>
+WorldPainter::update_casters_(List<EntityDrawables> const& entities) {
+    auto& previous = terrainCache_.casters;
+    std::size_t count = 0;
+    RectF changed = RectF::null();
     for (auto const& entity : entities) {
         if (!entity.castsWaterSpriteShadow)
             continue;
@@ -727,20 +920,39 @@ WorldPainter::render_surface_sprite_mask_(List<EntityDrawables> const& entities)
                     return std::unexpected(std::move(bounds.error()));
                 if (!viewport_.intersects(*bounds, false))
                     continue;
-                if (!selected) {
-                    if (auto result = select_effect_("waterSpriteMask"); !result)
-                        return std::unexpected(std::move(result.error()));
-                    selected = true;
+                if (count == previous.size()) {
+                    previous.push_back({drawable, position, *bounds});
+                    changed.combine(*bounds);
+                } else {
+                    auto& old = previous[count];
+                    // Include both ends of a move. Frame/directive changes can
+                    // change coverage without moving the bounding box at all.
+                    if (old.position != position || old.bounds != *bounds ||
+                        old.drawable != drawable) {
+                        changed.combine(old.bounds);
+                        changed.combine(*bounds);
+                        old = {drawable, position, *bounds};
+                    }
                 }
-                if (auto result =
-                        drawablePainter_->draw_drawable_projected(drawable, position, worldScale_,
-                                                                  camera_.pixel_ratio());
-                    !result)
-                    return std::unexpected(std::move(result.error()));
+                ++count;
             }
         }
     }
-    return selected;
+    for (auto const& removed : std::span(previous).subspan(count))
+        changed.combine(removed.bounds);
+    previous.resize(count);
+    return changed;
+}
+
+std::expected<void, StarException> WorldPainter::render_surface_sprite_mask_() {
+    if (auto result = select_effect_("waterSpriteMask"); !result)
+        return result;
+    for (auto const& caster : terrainCache_.casters)
+        if (auto result = drawablePainter_->draw_drawable_projected(
+                caster.drawable, caster.position, worldScale_, camera_.pixel_ratio());
+            !result)
+            return result;
+    return {};
 }
 
 std::expected<void, StarException>
