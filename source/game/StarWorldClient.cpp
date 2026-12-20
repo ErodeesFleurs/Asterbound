@@ -1202,15 +1202,13 @@ WorldClient::update_entities_(float dt, std::pmr::vector<EntityHandle>& toRemove
                         issue = e.what();
                     }
 
-                    if (!ENTITY_TYPE_NAMES)
-                        return std::unexpected(ENTITY_TYPE_NAMES.error());
-                    auto result156 = ENTITY_TYPE_NAMES->get_right(entity->entity_type());
-                    if (!result156)
-                        return std::unexpected(std::move(result156.error()));
+                    auto typeName = enum_name<ENTITY_TYPE_NAMES>(entity->entity_type());
+                    if (!typeName)
+                        return std::unexpected(std::move(typeName.error()));
                     auto result157 =
                         self.services()
                             .logger.error("WorldClient: Exception caught in {}::update ({}): {}",
-                                          result156->get(), entity->entity_id(), issue);
+                                          *typeName, entity->entity_id(), issue);
                     if (!result157)
                         return std::unexpected(std::move(result157.error()));
                 }

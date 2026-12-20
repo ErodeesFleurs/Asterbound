@@ -53,7 +53,12 @@ enum class ClientEntityMode {
     // presence.
     ClientPresenceMaster
 };
-extern std::expected<EnumMap<ClientEntityMode>, StarException> const CLIENT_ENTITY_MODE_NAMES;
+inline constexpr auto CLIENT_ENTITY_MODE_NAMES =
+    sorted_enum_names(std::to_array<std::pair<ClientEntityMode, std::string_view>>({
+        {ClientEntityMode::ClientSlaveOnly, "ClientSlaveOnly"},
+        {ClientEntityMode::ClientMasterAllowed, "ClientMasterAllowed"},
+        {ClientEntityMode::ClientPresenceMaster, "ClientPresenceMaster"},
+    }));
 
 // The top-level entity type.  The enum order is intended to be in the order in
 // which entities should be updated every tick
@@ -69,7 +74,19 @@ enum class EntityType : std::uint8_t {
     Npc,
     Player
 };
-extern std::expected<EnumMap<EntityType>, StarException> const ENTITY_TYPE_NAMES;
+inline constexpr auto ENTITY_TYPE_NAMES =
+    sorted_enum_names(std::to_array<std::pair<EntityType, std::string_view>>({
+        {EntityType::Plant, "plant"},
+        {EntityType::Object, "object"},
+        {EntityType::Vehicle, "vehicle"},
+        {EntityType::ItemDrop, "itemDrop"},
+        {EntityType::PlantDrop, "plantDrop"},
+        {EntityType::Projectile, "projectile"},
+        {EntityType::Stagehand, "stagehand"},
+        {EntityType::Monster, "monster"},
+        {EntityType::Npc, "npc"},
+        {EntityType::Player, "player"},
+    }));
 
 class Entity {
 public:

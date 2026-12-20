@@ -52,13 +52,6 @@ import star.world;
 
 namespace Star {
 
-extern std::expected<EnumMap<QuestState>, StarException> const QUEST_STATE_NAMES =
-    EnumMap<QuestState>::create({{QuestState::New, "New"},
-                                 {QuestState::Offer, "Offer"},
-                                 {QuestState::Active, "Active"},
-                                 {QuestState::Complete, "Complete"},
-                                 {QuestState::Failed, "Failed"}});
-
 namespace {
 std::uint64_t next_quest_presentation_revision() {
     // Replacing a quest with the same stable ID must invalidate its consumers,
@@ -282,12 +275,10 @@ Quest::disk_load_(Root& root, Json const& record,
     auto stateName = store->get_string("state");
     if (!stateName)
         return std::unexpected(std::move(stateName.error()));
-    if (!QUEST_STATE_NAMES)
-        return std::unexpected(QUEST_STATE_NAMES.error());
-    auto state = QUEST_STATE_NAMES->get_left(*stateName);
+    auto state = enum_value<QUEST_STATE_NAMES>(*stateName);
     if (!state)
         return std::unexpected(std::move(state.error()));
-    quest->state_ = state->get();
+    quest->state_ = *state;
     if (inspectedArc) {
         // The second pass followed indicator/state validation and supplied the
         // final implicit seeds, while explicit seeds still consumed a draw.
@@ -529,9 +520,7 @@ std::expected<Json, StarException> Quest::disk_store() const {
     auto versions = root_.content().get<VersioningDatabase>();
     if (!versions)
         return std::unexpected(std::move(versions.error()));
-    if (!QUEST_STATE_NAMES)
-        return std::unexpected(QUEST_STATE_NAMES.error());
-    auto state = QUEST_STATE_NAMES->get_right(state_);
+    auto state = enum_name<QUEST_STATE_NAMES>(state_);
     if (!state)
         return std::unexpected(std::move(state.error()));
     auto arc = arc_->disk_store(root_);
@@ -540,7 +529,7 @@ std::expected<Json, StarException> Quest::disk_store() const {
     auto parameters = quest_params_disk_store(root_, parameters_);
     if (!parameters)
         return std::unexpected(std::move(parameters.error()));
-    JsonObject result{{"state", state->get()},
+    JsonObject result{{"state", *state},
                       {"arc", *arc},
                       {"arcPos", arcPos_},
                       {"parameters", *parameters},
@@ -1263,12 +1252,10 @@ std::expected<LuaCallbacks, StarException> Quest::make_quest_callbacks_(Player& 
     if (auto r =
             callbacks.register_callback("state",
                                         [&quest = *this]() -> std::expected<String, StarException> {
-                                            if (!QUEST_STATE_NAMES)
-                                                return std::unexpected(QUEST_STATE_NAMES.error());
-                                            auto name = QUEST_STATE_NAMES->get_right(quest.state());
+                                            auto name = enum_name<QUEST_STATE_NAMES>(quest.state());
                                             if (!name)
                                                 return std::unexpected(std::move(name.error()));
-                                            return name->get();
+                                            return String(*name);
                                         });
         !r)
         return std::unexpected(std::move(r.error()));

@@ -140,8 +140,13 @@ private:
     std::shared_ptr<QuestList const> quest_snapshot_();
     std::shared_ptr<QuestList const> snapshot_;
     enum class DialogKind { Preview, Failed, Complete, Offer };
-    static constexpr std::array<std::string_view, 4> DIALOG_KIND_NAMES{"preview", "failed",
-                                                                       "complete", "offer"};
+    static constexpr auto DIALOG_KIND_NAMES =
+        std::to_array<std::pair<DialogKind, std::string_view>>({
+            {DialogKind::Preview, "preview"},
+            {DialogKind::Failed, "failed"},
+            {DialogKind::Complete, "complete"},
+            {DialogKind::Offer, "offer"},
+        });
     static std::optional<DialogKind> parse_dialog_kind_(std::string_view kind);
     struct DialogLease {
         std::shared_ptr<Quest> quest;

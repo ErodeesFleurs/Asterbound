@@ -9,6 +9,7 @@
 
 import std;
 import star.bi_map;
+import star.input_event;
 import star.hash;
 import star.json;
 import star.list;
@@ -1433,6 +1434,72 @@ void bm_perlin_dynamic_construct_destroy(benchmark::State& state) {
     }
     state.SetItemsProcessed(state.iterations());
 }
+
+namespace key_name_benchmarks {
+using Star::Key;
+using Star::KEY_NAMES;
+using Keys = Star::PerfectEnumMap<KEY_NAMES>;
+
+// Keep the sorted-index baseline independent of the checked enum lookup API.
+constexpr int compare_ascii(std::string_view a, std::string_view b) {
+    auto fold = [](unsigned char c) { return c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c; };
+    for (std::size_t i = 0; i < std::min(a.size(), b.size()); ++i) {
+        if (int difference = fold(a[i]) - fold(b[i]))
+            return difference;
+    }
+    return (a.size() > b.size()) - (a.size() < b.size());
+}
+
+std::optional<Key> binary_value(std::string_view text) {
+    static constexpr auto INDICES = [] {
+        std::array<std::size_t, KEY_NAMES.size()> indices{};
+        std::iota(indices.begin(), indices.end(), 0);
+        std::sort(indices.begin(), indices.end(), [](auto a, auto b) {
+            return compare_ascii(KEY_NAMES[a].second, KEY_NAMES[b].second) < 0;
+        });
+        return indices;
+    }();
+    auto found = std::lower_bound(INDICES.begin(), INDICES.end(), text, [](auto index, auto query) {
+        return compare_ascii(KEY_NAMES[index].second, query) < 0;
+    });
+    if (found == INDICES.end() || compare_ascii(KEY_NAMES[*found].second, text) != 0)
+        return std::nullopt;
+    return KEY_NAMES[*found].first;
+}
+
+template <bool perfect, bool hit>
+void reverse_lookup(benchmark::State& state) {
+    std::array<std::string, KEY_NAMES.size()> queries;
+    for (std::size_t i = 0; i < queries.size(); ++i) {
+        auto const& [key, spelling] = KEY_NAMES[i];
+        auto& query = queries[i];
+        query = spelling;
+        for (char& c : query)
+            if (c >= 'A' && c <= 'Z')
+                c += 'a' - 'A';
+        if constexpr (!hit)
+            query += '~';
+        auto expected = hit ? std::optional{key} : std::nullopt;
+        if (Keys::find_value(query) != expected || binary_value(query) != expected) {
+            state.SkipWithError("Unexpected key name lookup result");
+            return;
+        }
+    }
+    for (auto _ : state) {
+        for (std::string_view query : queries) {
+            benchmark::DoNotOptimize(query);
+            auto result = perfect ? Keys::find_value(query) : binary_value(query);
+            benchmark::DoNotOptimize(result);
+        }
+    }
+    state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(queries.size()));
+}
+
+BENCHMARK_TEMPLATE(reverse_lookup, true, true)->Name("Core/EnumMap/Key/Reverse/Perfect/Hit");
+BENCHMARK_TEMPLATE(reverse_lookup, false, true)->Name("Core/EnumMap/Key/Reverse/Binary/Hit");
+BENCHMARK_TEMPLATE(reverse_lookup, true, false)->Name("Core/EnumMap/Key/Reverse/Perfect/Miss");
+BENCHMARK_TEMPLATE(reverse_lookup, false, false)->Name("Core/EnumMap/Key/Reverse/Binary/Miss");
+}  // namespace key_name_benchmarks
 
 void measure_bimap_move(benchmark::State& state) {
     Star::BiMap<int, int> table;

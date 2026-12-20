@@ -753,6 +753,58 @@ TEST(StringTest, DynamicEnumMapKeepsCanonicalSpellingAndValidatedReverseMutation
     EXPECT_TRUE(names.empty());
 }
 
+namespace {
+enum class SparseCode : int { Empty = -256, Short = 0, Long = 256, Binary = 512, Liquid = 768 };
+
+constexpr auto SPARSE_NAMES =
+    sorted_enum_names(std::to_array<std::pair<SparseCode, std::string_view>>({
+        {SparseCode::Short, "Ab"},
+        {SparseCode::Long, "AbC"},
+        {SparseCode::Binary, std::string_view("Ab\0C", 4)},
+        {SparseCode::Empty, ""},
+        {SparseCode::Liquid, "Liquid"},
+    }));
+using SparseMap = PerfectEnumMap<SPARSE_NAMES>;
+
+static_assert(SparseMap::find_name(SparseCode::Empty) == std::string_view{});
+static_assert(SparseMap::find_value("") == SparseCode::Empty);
+static_assert(SparseMap::find_name(SparseCode::Long) == "AbC");
+static_assert(SparseMap::find_value("aBc") == SparseCode::Long);
+static_assert(SparseMap::find_value(std::string_view("ABc", 2)) == SparseCode::Short);
+static_assert(SparseMap::find_value(std::string_view("aB\0c", 4)) == SparseCode::Binary);
+static_assert(!SparseMap::find_value(std::string_view("aB\0d", 4)));
+static_assert(!SparseMap::find_name(static_cast<SparseCode>(-1)));
+static_assert(!SparseMap::find_name(static_cast<SparseCode>(1024)));
+// These two spellings collide under 32-bit FNV-1a after ASCII folding.
+static_assert(SparseMap::find_value("liquid") == SparseCode::Liquid);
+static_assert(!SparseMap::find_value("costarring"));
+}  // namespace
+
+TEST(StringTest, PerfectEnumMapRejectsCollidingNonMembers) {
+    using Keys = PerfectEnumMap<KEY_NAMES>;
+    // Exhaust the single-byte domain, including punctuation that differs by
+    // the ASCII case bit but must not fold, and bytes outside ASCII.
+    for (unsigned byte = 0; byte < 256; ++byte) {
+        char query = static_cast<char>(byte);
+        char canonical = query >= 'a' && query <= 'z' ? query - 'a' + 'A' : query;
+        std::optional<Key> expected;
+        for (auto const& [key, name] : KEY_NAMES) {
+            if (name.size() == 1 && name.front() == canonical)
+                expected = key;
+        }
+        EXPECT_EQ(Keys::find_value(std::string_view(&query, 1)), expected) << byte;
+    }
+    for (auto const& [key, name] : KEY_NAMES) {
+        EXPECT_EQ(Keys::find_name(key), name);
+        EXPECT_EQ(Keys::find_value(name), key);
+        std::string extended(name);
+        extended.push_back('\0');
+        EXPECT_FALSE(Keys::find_value(extended)) << name;
+    }
+    EXPECT_FALSE(Keys::find_value("K"));
+    EXPECT_FALSE(Keys::find_value("Keypad Enter\xff"));
+}
+
 TEST(StringTest, FixedEnumNamesPreserveCaseInsensitiveLookupAndCanonicalNames) {
     auto roundTrip = []<auto const & names>() {
         for (auto const& [value, spelling] : names) {

@@ -40,7 +40,13 @@ namespace Star {
 class World;
 
 enum class LoungeOrientation { None, Sit, Lay, Stand };
-extern std::expected<EnumMap<LoungeOrientation>, StarException> const LOUNGE_ORIENTATION_NAMES;
+inline constexpr auto LOUNGE_ORIENTATION_NAMES =
+    sorted_enum_names(std::to_array<std::pair<LoungeOrientation, std::string_view>>({
+        {LoungeOrientation::None, "none"},
+        {LoungeOrientation::Sit, "sit"},
+        {LoungeOrientation::Lay, "lay"},
+        {LoungeOrientation::Stand, "stand"},
+    }));
 
 enum class LoungeControl {
     Left,
@@ -55,7 +61,20 @@ enum class LoungeControl {
     Special3,
     Walk
 };
-extern std::expected<EnumMap<LoungeControl>, StarException> const LOUNGE_CONTROL_NAMES;
+inline constexpr auto LOUNGE_CONTROL_NAMES =
+    sorted_enum_names(std::to_array<std::pair<LoungeControl, std::string_view>>({
+        {LoungeControl::Left, "Left"},
+        {LoungeControl::Right, "Right"},
+        {LoungeControl::Down, "Down"},
+        {LoungeControl::Up, "Up"},
+        {LoungeControl::Jump, "Jump"},
+        {LoungeControl::PrimaryFire, "PrimaryFire"},
+        {LoungeControl::AltFire, "AltFire"},
+        {LoungeControl::Special1, "Special1"},
+        {LoungeControl::Special2, "Special2"},
+        {LoungeControl::Special3, "Special3"},
+        {LoungeControl::Walk, "Walk"},
+    }));
 
 struct LoungeAnchor : EntityAnchor {
     void query_type(TypeQuery& query) const noexcept override {

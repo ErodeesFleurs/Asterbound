@@ -1074,11 +1074,7 @@ std::expected<void, StarException> EntityMap::for_all_entities(
         [&](EntityHandle, auto const& entity) -> std::expected<void, StarException> {
             auto result = callback(entity);
             if (!result) {
-                if (!ENTITY_TYPE_NAMES)
-                    return std::unexpected(
-                        result.error().with_related(ENTITY_TYPE_NAMES.error(),
-                                                    "Naming the failing entity type"));
-                auto type = ENTITY_TYPE_NAMES->get_right(entity->entity_type());
+                auto type = enum_name<ENTITY_TYPE_NAMES>(entity->entity_type());
                 if (!type)
                     return std::unexpected(
                         result.error().with_related(type.error(),
@@ -1091,7 +1087,7 @@ std::expected<void, StarException> EntityMap::for_all_entities(
                                   .logger()
                                   .error("[EntityMap] Exception caught running for_all_entities "
                                          "callback for {} entity {} (named \"{}\")",
-                                         type->get(), entity->entity_id(), *name);
+                                         *type, entity->entity_id(), *name);
                 if (!logged)
                     return std::unexpected(
                         result.error().with_related(logged.error(),

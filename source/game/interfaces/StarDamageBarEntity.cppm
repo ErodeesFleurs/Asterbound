@@ -35,7 +35,12 @@ import star.portrait_entity;
 namespace Star {
 
 enum class DamageBarType : std::uint8_t { Default, None, Special };
-extern std::expected<EnumMap<DamageBarType>, StarException> const DAMAGE_BAR_TYPE_NAMES;
+inline constexpr auto DAMAGE_BAR_TYPE_NAMES =
+    sorted_enum_names(std::to_array<std::pair<DamageBarType, std::string_view>>({
+        {DamageBarType::Default, "Default"},
+        {DamageBarType::None, "None"},
+        {DamageBarType::Special, "Special"},
+    }));
 
 class DamageBarEntity : public virtual PortraitEntity {
 public:

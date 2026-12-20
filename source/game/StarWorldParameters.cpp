@@ -49,23 +49,13 @@ import star.byte_array;
 import star.static_random;
 namespace Star {
 
-extern std::expected<EnumMap<WorldParametersType>, StarException> const
-    WORLD_PARAMETERS_TYPE_NAMES = EnumMap<WorldParametersType>::create(
-        {{WorldParametersType::TerrestrialWorldParameters, "TerrestrialWorldParameters"},
-         {WorldParametersType::AsteroidsWorldParameters, "AsteroidsWorldParameters"},
-         {WorldParametersType::FloatingDungeonWorldParameters, "FloatingDungeonWorldParameters"}});
-
-extern std::expected<EnumMap<BeamUpRule>, StarException> const BEAM_UP_RULE_NAMES =
-    EnumMap<BeamUpRule>::create({{BeamUpRule::Nowhere, "Nowhere"},
-                                 {BeamUpRule::Surface, "Surface"},
-                                 {BeamUpRule::Anywhere, "Anywhere"},
-                                 {BeamUpRule::AnywhereWithWarning, "AnywhereWithWarning"}});
-
-static auto const WORLD_EDGE_FORCE_REGION_TYPE_NAMES = EnumMap<WorldEdgeForceRegionType>::create(
-    {{WorldEdgeForceRegionType::None, "None"},
-     {WorldEdgeForceRegionType::Top, "Top"},
-     {WorldEdgeForceRegionType::Bottom, "Bottom"},
-     {WorldEdgeForceRegionType::TopAndBottom, "TopAndBottom"}});
+inline constexpr auto WORLD_EDGE_FORCE_REGION_TYPE_NAMES =
+    sorted_enum_names(std::to_array<std::pair<WorldEdgeForceRegionType, std::string_view>>({
+        {WorldEdgeForceRegionType::None, "None"},
+        {WorldEdgeForceRegionType::Top, "Top"},
+        {WorldEdgeForceRegionType::Bottom, "Bottom"},
+        {WorldEdgeForceRegionType::TopAndBottom, "TopAndBottom"},
+    }));
 
 namespace {
 
@@ -191,12 +181,10 @@ std::expected<void, StarException> VisitableWorldParameters::load(Json const& st
     auto beamUpRuleValue1 = store.get_string("beamUpRule", "Surface");
     if (!beamUpRuleValue1)
         return std::unexpected(std::move(beamUpRuleValue1.error()));
-    if (!BEAM_UP_RULE_NAMES)
-        return std::unexpected(BEAM_UP_RULE_NAMES.error());
-    auto beamUpRuleValue2 = BEAM_UP_RULE_NAMES->get_left((*beamUpRuleValue1));
+    auto beamUpRuleValue2 = enum_value<BEAM_UP_RULE_NAMES>(*beamUpRuleValue1);
     if (!beamUpRuleValue2)
         return std::unexpected(std::move(beamUpRuleValue2.error()));
-    beamUpRule = beamUpRuleValue2->get();
+    beamUpRule = *beamUpRuleValue2;
     auto disableDeathDropsValue1 = store.get_bool("disableDeathDrops", false);
     if (!disableDeathDropsValue1)
         return std::unexpected(std::move(disableDeathDropsValue1.error()));
@@ -208,12 +196,10 @@ std::expected<void, StarException> VisitableWorldParameters::load(Json const& st
     auto edgeName = store.get_string("worldEdgeForceRegions", "None");
     if (!edgeName)
         return std::unexpected(std::move(edgeName.error()));
-    if (!WORLD_EDGE_FORCE_REGION_TYPE_NAMES)
-        return std::unexpected(WORLD_EDGE_FORCE_REGION_TYPE_NAMES.error());
-    auto edgeType = WORLD_EDGE_FORCE_REGION_TYPE_NAMES->get_left(*edgeName);
+    auto edgeType = enum_value<WORLD_EDGE_FORCE_REGION_TYPE_NAMES>(*edgeName);
     if (!edgeType)
         return std::unexpected(std::move(edgeType.error()));
-    worldEdgeForceRegions = edgeType->get();
+    worldEdgeForceRegions = *edgeType;
     return {};
 }
 
@@ -221,14 +207,10 @@ std::expected<Json, StarException> VisitableWorldParameters::store() const {
     auto weather = json_from_weighted_pool<String>(weatherPool);
     if (!weather)
         return std::unexpected(std::move(weather.error()));
-    if (!BEAM_UP_RULE_NAMES)
-        return std::unexpected(BEAM_UP_RULE_NAMES.error());
-    auto beam = BEAM_UP_RULE_NAMES->get_right(beamUpRule);
+    auto beam = enum_name<BEAM_UP_RULE_NAMES>(beamUpRule);
     if (!beam)
         return std::unexpected(std::move(beam.error()));
-    if (!WORLD_EDGE_FORCE_REGION_TYPE_NAMES)
-        return std::unexpected(WORLD_EDGE_FORCE_REGION_TYPE_NAMES.error());
-    auto edge = WORLD_EDGE_FORCE_REGION_TYPE_NAMES->get_right(worldEdgeForceRegions);
+    auto edge = enum_name<WORLD_EDGE_FORCE_REGION_TYPE_NAMES>(worldEdgeForceRegions);
     if (!edge)
         return std::unexpected(std::move(edge.error()));
     return JsonObject{{"typeName", typeName},
@@ -242,10 +224,10 @@ std::expected<Json, StarException> VisitableWorldParameters::store() const {
                        json_from_optional(overrideTech.transform(&json_from_string_list))},
                       {"globalDirectives",
                        json_from_optional(globalDirectives.transform(&json_from_directives_list))},
-                      {"beamUpRule", beam->get()},
+                      {"beamUpRule", *beam},
                       {"disableDeathDrops", disableDeathDrops},
                       {"terraformed", terraformed},
-                      {"worldEdgeForceRegions", edge->get()}};
+                      {"worldEdgeForceRegions", *edge}};
 }
 
 std::expected<void, StarException> VisitableWorldParameters::read(DataStream& ds) {
@@ -791,12 +773,10 @@ std::expected<Json, StarException> disk_store_visitable_world_parameters(
     auto stored = parameters->store();
     if (!stored)
         return std::unexpected(std::move(stored.error()));
-    if (!WORLD_PARAMETERS_TYPE_NAMES)
-        return std::unexpected(WORLD_PARAMETERS_TYPE_NAMES.error());
-    auto type = WORLD_PARAMETERS_TYPE_NAMES->get_right(parameters->type());
+    auto type = enum_name<WORLD_PARAMETERS_TYPE_NAMES>(parameters->type());
     if (!type)
         return std::unexpected(std::move(type.error()));
-    return stored->set_all({{"type", type->get()}});
+    return stored->set_all({{"type", *type}});
 }
 
 std::expected<std::shared_ptr<VisitableWorldParameters>, StarException>
@@ -807,12 +787,10 @@ disk_load_visitable_world_parameters(Json const& store) {
     auto typeName = store.get_string("type");
     if (!typeName)
         return std::unexpected(std::move(typeName.error()));
-    if (!WORLD_PARAMETERS_TYPE_NAMES)
-        return std::unexpected(WORLD_PARAMETERS_TYPE_NAMES.error());
-    auto parsedType = WORLD_PARAMETERS_TYPE_NAMES->get_left(*typeName);
+    auto parsedType = enum_value<WORLD_PARAMETERS_TYPE_NAMES>(*typeName);
     if (!parsedType)
         return std::unexpected(std::move(parsedType.error()));
-    auto type = parsedType->get();
+    auto type = *parsedType;
     if (type == WorldParametersType::TerrestrialWorldParameters)
         return TerrestrialWorldParameters::create(store).transform(
             [](auto parameters) -> std::shared_ptr<VisitableWorldParameters> {
@@ -940,12 +918,10 @@ std::expected<void, StarException> read_generation_rules(Json const& config,
     auto beamName = config.get_string("beamUpRule", "Surface");
     if (!beamName)
         return std::unexpected(std::move(beamName.error()));
-    if (!BEAM_UP_RULE_NAMES)
-        return std::unexpected(BEAM_UP_RULE_NAMES.error());
-    auto beam = BEAM_UP_RULE_NAMES->get_left(*beamName);
+    auto beam = enum_value<BEAM_UP_RULE_NAMES>(*beamName);
     if (!beam)
         return std::unexpected(std::move(beam.error()));
-    parameters.beamUpRule = beam->get();
+    parameters.beamUpRule = *beam;
     auto deathDrops = config.get_bool("disableDeathDrops", false);
     if (!deathDrops)
         return std::unexpected(std::move(deathDrops.error()));
@@ -953,12 +929,10 @@ std::expected<void, StarException> read_generation_rules(Json const& config,
     auto edgeName = config.get_string("worldEdgeForceRegions", defaultEdgeRegion);
     if (!edgeName)
         return std::unexpected(std::move(edgeName.error()));
-    if (!WORLD_EDGE_FORCE_REGION_TYPE_NAMES)
-        return std::unexpected(WORLD_EDGE_FORCE_REGION_TYPE_NAMES.error());
-    auto edge = WORLD_EDGE_FORCE_REGION_TYPE_NAMES->get_left(*edgeName);
+    auto edge = enum_value<WORLD_EDGE_FORCE_REGION_TYPE_NAMES>(*edgeName);
     if (!edge)
         return std::unexpected(std::move(edge.error()));
-    parameters.worldEdgeForceRegions = edge->get();
+    parameters.worldEdgeForceRegions = *edge;
     return {};
 }
 

@@ -275,19 +275,6 @@ apply_lounge_cosmetic_overrides(Root& root, JsonObject const& overrides, ArmorWe
 
 }  // namespace
 
-std::expected<EnumMap<Player::State>, StarException> const Player::STATE_NAMES =
-    EnumMap<State>::create({{Player::State::Idle, "idle"},
-                            {Player::State::Walk, "walk"},
-                            {Player::State::Run, "run"},
-                            {Player::State::Jump, "jump"},
-                            {Player::State::Fall, "fall"},
-                            {Player::State::Swim, "swim"},
-                            {Player::State::SwimIdle, "swimIdle"},
-                            {Player::State::TeleportIn, "teleportIn"},
-                            {Player::State::TeleportOut, "teleportOut"},
-                            {Player::State::Crouch, "crouch"},
-                            {Player::State::Lounge, "lounge"}});
-
 std::expected<std::shared_ptr<Player>, StarException>
 Player::create(Root& root, std::shared_ptr<PlayerConfig const> config,
                std::optional<std::reference_wrapper<StringMap<String> const>> scriptContexts) {
@@ -4074,13 +4061,10 @@ std::expected<void, StarException> Player::get_net_states_(bool initial) {
         pendingChatActions_.push_back(
             SayChatAction{entity_id(), chatMessage_, movementController_->position()});
     }
-    if (!HUMANOID_EMOTE_NAMES)
-        return std::unexpected(HUMANOID_EMOTE_NAMES.error());
-    auto emoteResult = HUMANOID_EMOTE_NAMES->get_left(emoteNetState_.get());
-    if (!emoteResult)
-        return std::unexpected(std::move(emoteResult.error()));
-    auto const& emote = emoteResult->get();
-    emoteState_ = emote;
+    auto emote = enum_value<HUMANOID_EMOTE_NAMES>(emoteNetState_.get());
+    if (!emote)
+        return std::unexpected(std::move(emote.error()));
+    emoteState_ = *emote;
     dance_.name = humanoidDanceNetState_.get();
     return apply_net_armor_secrets_();
 }
@@ -4134,13 +4118,11 @@ std::expected<void, StarException> Player::set_net_states_() {
         chatMessageNetState_.push(chatMessage_);
         newChatMessageNetState_.trigger();
     }
-    if (!HUMANOID_EMOTE_NAMES)
-        return std::unexpected(HUMANOID_EMOTE_NAMES.error());
-    auto emoteResult = HUMANOID_EMOTE_NAMES->get_right(emoteState_);
-    if (!emoteResult)
-        return std::unexpected(std::move(emoteResult.error()));
-    auto const& emote = emoteResult->get();
-    emoteNetState_.set(emote);
+    auto emote = enum_name<HUMANOID_EMOTE_NAMES>(emoteState_);
+    if (!emote)
+        return std::unexpected(std::move(emote.error()));
+    if (emoteNetState_.get() != *emote)
+        emoteNetState_.push(String(*emote));
     humanoidDanceNetState_.set(dance_.name);
     return {};
 }
@@ -4752,12 +4734,10 @@ std::expected<void, StarException> Player::add_effect_emitters(StringSet const& 
 }
 
 std::expected<void, StarException> Player::request_emote(String const& emote) {
-    if (!HUMANOID_EMOTE_NAMES)
-        return std::unexpected(HUMANOID_EMOTE_NAMES.error());
-    auto stateResult = HUMANOID_EMOTE_NAMES->get_left(emote);
+    auto stateResult = enum_value<HUMANOID_EMOTE_NAMES>(emote);
     if (!stateResult)
         return std::unexpected(std::move(stateResult.error()));
-    auto const& state = stateResult->get();
+    auto state = *stateResult;
     if (state != HumanoidEmote::Idle &&
         (emoteState_ == state || emoteState_ == HumanoidEmote::Idle ||
          emoteState_ == HumanoidEmote::Blink))

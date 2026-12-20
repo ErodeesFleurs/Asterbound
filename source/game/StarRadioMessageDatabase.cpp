@@ -11,12 +11,13 @@ namespace Star {
 
 namespace {
 
-auto const RADIO_MESSAGE_TYPE_NAMES = EnumMap<RadioMessageType>::create({
-    {RadioMessageType::Generic, "generic"},
-    {RadioMessageType::Mission, "mission"},
-    {RadioMessageType::Quest, "quest"},
-    {RadioMessageType::Tutorial, "tutorial"},
-});
+inline constexpr auto RADIO_MESSAGE_TYPE_NAMES =
+    sorted_enum_names(std::to_array<std::pair<RadioMessageType, std::string_view>>({
+        {RadioMessageType::Generic, "generic"},
+        {RadioMessageType::Mission, "mission"},
+        {RadioMessageType::Quest, "quest"},
+        {RadioMessageType::Tutorial, "tutorial"},
+    }));
 
 String const SPECIES_AI_KEY = "speciesAiMessage";
 String const SPECIES_KEY = "speciesMessage";
@@ -93,8 +94,6 @@ RadioMessageDatabase::RadioMessageDatabase(Json defaults)
 
 std::expected<std::shared_ptr<RadioMessageDatabase>, StarException>
 RadioMessageDatabase::create(Assets const& assets) {
-    if (!RADIO_MESSAGE_TYPE_NAMES)
-        return std::unexpected(RADIO_MESSAGE_TYPE_NAMES.error());
     auto defaults = assets.json("/radiomessages.config:messageDefaults");
     if (!defaults)
         return std::unexpected(assets.with_asset_context(std::move(defaults.error()),
@@ -196,13 +195,13 @@ std::expected<void, StarException> RadioMessageDatabase::parse_radio_message_(
     auto typeName = mergedConfig.get_string("type");
     if (!typeName)
         return std::unexpected(std::move(typeName.error()));
-    auto type = RADIO_MESSAGE_TYPE_NAMES->find_left_ref(*typeName);
+    auto type = maybe_enum_value<RADIO_MESSAGE_TYPE_NAMES>(*typeName);
     if (!type)
         return std::unexpected(std::move(type.error()));
     if (!*type)
         return std::unexpected(RadioMessageDatabaseException(
             Star::format("Unknown radio message type '{}'", *typeName)));
-    auto messageType = (*type)->get();
+    auto messageType = **type;
     // Mission messages may repeat when the mission is replayed.
     auto unique = messageType == RadioMessageType::Mission ? config.get_bool("unique", false)
                                                            : mergedConfig.get_bool("unique");

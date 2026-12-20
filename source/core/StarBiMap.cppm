@@ -7,6 +7,7 @@ import star.algorithm;
 import star.map;
 import star.list;
 import star.hash;
+import star.perfect_hash;
 import star.format;
 
 import star.output_proxy;
@@ -446,15 +447,27 @@ using BiHashMap = BiMap<Left, Right, StableHashMap<Left, BiMapLink<Right>, LeftH
 
 // Fixed ASCII enum spellings share the same Unicode-aware comparison and UTF-8
 // error boundary as StringView. Storage and reverse indices are constant data.
-constexpr int compare_enum_name_bytes(std::string_view a, std::string_view b) {
-    auto lower = [](unsigned char c) { return c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c; };
-    for (std::size_t i = 0; i < std::min(a.size(), b.size()); ++i) {
-        auto left = lower(static_cast<unsigned char>(a[i]));
-        auto right = lower(static_cast<unsigned char>(b[i]));
-        if (left != right)
-            return left < right ? -1 : 1;
+constexpr unsigned char enum_lower(unsigned char c) noexcept {
+    return c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c;
+}
+
+constexpr bool equal_enum_names(std::string_view a, std::string_view b) noexcept {
+    if (a.size() != b.size())
+        return false;
+    for (std::size_t i = 0; i < a.size(); ++i)
+        if (enum_lower(a[i]) != enum_lower(b[i]))
+            return false;
+    return true;
+}
+
+constexpr std::optional<std::uint64_t> enum_fingerprint(std::string_view text) noexcept {
+    std::uint64_t hash = 14695981039346656037ULL;
+    for (unsigned char c : text) {
+        if (c >= 0x80)
+            return std::nullopt;
+        hash = (hash ^ enum_lower(c)) * 1099511628211ULL;
     }
-    return a.size() < b.size() ? -1 : a.size() > b.size() ? 1 : 0;
+    return hash;
 }
 
 template <typename Key>
@@ -480,32 +493,110 @@ consteval auto sorted_enum_names(std::array<std::pair<Enum, std::string_view>, s
 template <auto const& names>
 requires fixed_name_table<std::remove_cvref_t<decltype(names)>>
 consteval bool valid_enum_names() {
+    std::array<std::uint64_t, names.size()> keys{};
     for (std::size_t i = 0; i < names.size(); ++i) {
-        for (unsigned char c : names[i].second)
-            if (c >= 0x80)
-                return false;
         if (i && !(names[i - 1].first < names[i].first))
             return false;
-        for (std::size_t j = 0; j < i; ++j)
-            if (compare_enum_name_bytes(names[i].second, names[j].second) == 0)
-                return false;
+        auto key = enum_fingerprint(names[i].second);
+        if (!key)
+            return false;
+        keys[i] = *key;
     }
-    return true;
+    std::sort(keys.begin(), keys.end());
+    return std::adjacent_find(keys.begin(), keys.end()) == keys.end();
 }
+
+template <auto const& names>
+requires fixed_name_table<std::remove_cvref_t<decltype(names)>>
+class PerfectEnumMap {
+public:
+    using Enum = typename std::remove_cvref_t<decltype(names)>::value_type::first_type;
+private:
+    static constexpr auto SIZE = names.size();
+    static_assert(valid_enum_names<names>(),
+                  "Expected ordered unique keys and ASCII names with distinct folded hashes");
+
+    static constexpr std::uint64_t number_(Enum value) noexcept {
+        if constexpr (std::is_enum_v<Enum>)
+            return static_cast<std::uint64_t>(std::to_underlying(value));
+        else
+            return static_cast<std::uint64_t>(value);
+    }
+
+    template <bool reverse>
+    static consteval auto make_index_() {
+        std::array<std::uint64_t, SIZE> keys{};
+        for (std::size_t i = 0; i < SIZE; ++i) {
+            if constexpr (reverse)
+                keys[i] = *enum_fingerprint(names[i].second);
+            else
+                keys[i] = number_(names[i].first);
+        }
+        return PerfectHashIndex<SIZE>::build(keys);
+    }
+
+    static constexpr auto SPAN =
+        SIZE ? number_(names[SIZE - 1].first) - number_(names[0].first) : 0;
+
+    static constexpr std::size_t forward_(Enum value) noexcept {
+        // Unsigned subtraction also covers signed domains spanning zero.
+        auto offset = number_(value) - number_(names[0].first);
+        if constexpr (SPAN == SIZE - 1) {
+            return offset < SIZE ? offset : SIZE;
+        } else if constexpr (SPAN < 2 * SIZE) {
+            static constexpr auto INDEX = [] {
+                std::array<PerfectSlot<SIZE>, SPAN + 1> index{};
+                index.fill(SIZE);
+                for (std::size_t i = 0; i < SIZE; ++i)
+                    index[number_(names[i].first) - number_(names[0].first)] =
+                        static_cast<PerfectSlot<SIZE>>(i);
+                return index;
+            }();
+            return offset <= SPAN ? INDEX[offset] : SIZE;
+        } else {
+            static constexpr auto INDEX = make_index_<false>();
+            static_assert(INDEX.has_value(), "Cannot place sparse enum keys");
+            auto i = INDEX->lookup(number_(value));
+            return i != SIZE && names[i].first == value ? i : SIZE;
+        }
+    }
+public:
+    [[nodiscard]] static constexpr std::optional<std::string_view> find_name(Enum value) noexcept {
+        if constexpr (SIZE != 0) {
+            auto i = forward_(value);
+            if (i != SIZE)
+                return names[i].second;
+        }
+        return std::nullopt;
+    }
+
+    [[nodiscard]] static constexpr std::optional<Enum>
+    find_value(std::string_view text, std::uint64_t fingerprint) noexcept {
+        if constexpr (SIZE != 0) {
+            static constexpr auto INDEX = make_index_<true>();
+            static_assert(INDEX.has_value(), "Cannot place enum name fingerprints");
+            auto i = INDEX->lookup(fingerprint);
+            if (i != SIZE && equal_enum_names(names[i].second, text))
+                return names[i].first;
+        }
+        return std::nullopt;
+    }
+
+    [[nodiscard]] static constexpr std::optional<Enum> find_value(std::string_view text) noexcept {
+        auto key = enum_fingerprint(text);
+        return key ? find_value(text, *key) : std::nullopt;
+    }
+};
 
 template <auto const& names>
 requires fixed_name_table<std::remove_cvref_t<decltype(names)>>
 [[nodiscard]] std::expected<std::string_view, StarException>
 enum_name(typename std::remove_cvref_t<decltype(names)>::value_type::first_type value) {
-    static_assert(valid_enum_names<names>(),
-                  "Fixed enum names must be unique ASCII spellings in enum order");
-    auto position = std::lower_bound(names.begin(), names.end(), value,
-                                     [](auto const& pair, auto key) { return pair.first < key; });
-    if (position == names.end() || value < position->first)
-        return std::unexpected(
-            map_diagnostic_error("Key '{}' not found in Map::get()",
-                                 "enum_name: key not found while rendering its diagnostic", value));
-    return position->second;
+    if (auto name = PerfectEnumMap<names>::find_name(value))
+        return *name;
+    return std::unexpected(
+        map_diagnostic_error("Key '{}' not found in Map::get()",
+                             "enum_name: key not found while rendering its diagnostic", value));
 }
 
 template <auto const& names>
@@ -513,33 +604,14 @@ requires fixed_name_table<std::remove_cvref_t<decltype(names)>>
 [[nodiscard]] auto maybe_enum_value(StringView name) -> std::expected<
     std::optional<typename std::remove_cvref_t<decltype(names)>::value_type::first_type>,
     StarException> {
-    static_assert(valid_enum_names<names>(),
-                  "Fixed enum names must be unique ASCII spellings in enum order");
     auto bytes = name.utf8();
-    if (!std::ranges::all_of(bytes, [](unsigned char c) { return c < 0x80; })) {
-        // String::to_lower only folds ASCII, so non-ASCII cannot match this table.
-        // Still validate the whole input: a malformed suffix must remain an error.
-        auto length = name.size();
-        if (!length)
-            return std::unexpected(std::move(length.error()));
-        return std::nullopt;
-    }
-    static constexpr auto INDICES = [] {
-        std::array<std::size_t, names.size()> result{};
-        for (std::size_t i = 0; i < result.size(); ++i)
-            result[i] = i;
-        std::sort(result.begin(), result.end(), [](auto a, auto b) {
-            return compare_enum_name_bytes(names[a].second, names[b].second) < 0;
-        });
-        return result;
-    }();
-    auto position = std::ranges::lower_bound(
-        INDICES, bytes,
-        [](std::string_view a, std::string_view b) { return compare_enum_name_bytes(a, b) < 0; },
-        [](std::size_t index) { return names[index].second; });
-    if (position == INDICES.end() || compare_enum_name_bytes(names[*position].second, bytes) != 0)
-        return std::nullopt;
-    return names[*position].first;
+    if (auto key = enum_fingerprint(bytes))
+        return PerfectEnumMap<names>::find_value(bytes, *key);
+    // Even a known miss must report a malformed UTF-8 suffix.
+    auto length = name.size();
+    if (!length)
+        return std::unexpected(std::move(length.error()));
+    return std::nullopt;
 }
 
 template <auto const& names>
@@ -834,6 +906,7 @@ using ::Star::bimap_pair_iterator;
 using ::Star::bimap_pair_range;
 using ::Star::BiHashMap;
 using ::Star::EnumMap;
+using ::Star::PerfectEnumMap;
 using ::Star::sorted_enum_names;
 using ::Star::valid_enum_names;
 using ::Star::enum_name;

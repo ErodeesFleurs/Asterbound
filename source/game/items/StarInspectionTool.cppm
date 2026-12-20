@@ -320,23 +320,21 @@ InspectionTool::create(Root& root, Json const& config, String const& directory,
     if (!filter)
         return std::unexpected(std::move(filter.error()));
     if (filter->is_type(Json::Type::Array)) {
-        auto values = filter->to_array();
+        auto values = filter->array_ref();
         if (!values)
             return std::unexpected(std::move(values.error()));
         item->inspectableTypeFilter_.emplace();
-        for (auto const& value : *values) {
+        for (auto const& value : values->get()) {
             if (!value.is_type(Json::Type::String))
                 continue;
-            auto name = value.to_string();
+            auto name = value.string_ref();
             if (!name)
                 return std::unexpected(std::move(name.error()));
-            if (!ENTITY_TYPE_NAMES)
-                return std::unexpected(ENTITY_TYPE_NAMES.error());
-            auto type = ENTITY_TYPE_NAMES->find_left_ref(*name);
+            auto type = maybe_enum_value<ENTITY_TYPE_NAMES>(name->get());
             if (!type)
                 return std::unexpected(std::move(type.error()));
             if (*type)
-                item->inspectableTypeFilter_->add((*type)->get());
+                item->inspectableTypeFilter_->add(**type);
         }
     }
     return item;

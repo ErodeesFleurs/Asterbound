@@ -453,28 +453,22 @@ lua_bindings::make_celestial_callbacks(Root& root, Universe& universe) {
         if (auto registration =
                 callbacks.register_callback("skyFlyingType",
                                             [client]() -> std::expected<String, StarException> {
-                                                if (!FLYING_TYPE_NAMES)
-                                                    return std::unexpected(
-                                                        FLYING_TYPE_NAMES.error());
-                                                auto name = FLYING_TYPE_NAMES->get_right(
+                                                auto name = enum_name<FLYING_TYPE_NAMES>(
                                                     client->get().current_sky()->flying_type());
                                                 if (!name)
                                                     return std::unexpected(std::move(name.error()));
-                                                return name->get();
+                                                return String(*name);
                                             });
             !registration)
             return std::unexpected(std::move(registration.error()));
         if (auto registration =
                 callbacks.register_callback("skyWarpPhase",
                                             [client]() -> std::expected<String, StarException> {
-                                                if (!WARP_PHASE_NAMES)
-                                                    return std::unexpected(
-                                                        WARP_PHASE_NAMES.error());
-                                                auto name = WARP_PHASE_NAMES->get_right(
+                                                auto name = enum_name<WARP_PHASE_NAMES>(
                                                     client->get().current_sky()->warp_phase());
                                                 if (!name)
                                                     return std::unexpected(std::move(name.error()));
-                                                return name->get();
+                                                return String(*name);
                                             });
             !registration)
             return std::unexpected(std::move(registration.error()));

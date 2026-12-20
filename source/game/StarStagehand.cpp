@@ -296,12 +296,10 @@ std::expected<void, StarException> Stagehand::read_config_() {
         auto name = (**mode).get().string_ref();
         if (!name)
             return std::unexpected(std::move(name.error()));
-        if (!CLIENT_ENTITY_MODE_NAMES)
-            return std::unexpected(CLIENT_ENTITY_MODE_NAMES.error());
-        auto clientMode = CLIENT_ENTITY_MODE_NAMES->get_left(name->get());
+        auto clientMode = enum_value<CLIENT_ENTITY_MODE_NAMES>(name->get());
         if (!clientMode)
             return std::unexpected(std::move(clientMode.error()));
-        clientEntityMode_ = clientMode->get();
+        clientEntityMode_ = *clientMode;
     } else {
         clientEntityMode_ = ClientEntityMode::ClientSlaveOnly;
     }

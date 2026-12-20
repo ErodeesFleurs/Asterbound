@@ -1211,10 +1211,7 @@ std::expected<LuaCallbacks, StarException> ActiveItem::make_active_item_callback
             callbacks.register_callback("emote",
                                         [this](String const& name)
                                             -> std::expected<void, StarException> {
-                                            if (!HUMANOID_EMOTE_NAMES)
-                                                return std::unexpected(
-                                                    HUMANOID_EMOTE_NAMES.error());
-                                            auto emote = HUMANOID_EMOTE_NAMES->get_left(name);
+                                            auto emote = enum_value<HUMANOID_EMOTE_NAMES>(name);
                                             if (!emote)
                                                 return std::unexpected(std::move(emote.error()));
                                             auto itemOwner = owner();
@@ -1222,7 +1219,7 @@ std::expected<LuaCallbacks, StarException> ActiveItem::make_active_item_callback
                                                 return std::unexpected(
                                                     std::move(itemOwner.error()));
                                             if (auto entity = as_ref<EmoteEntity>(itemOwner->get()))
-                                                return entity->get().play_emote(emote->get());
+                                                return entity->get().play_emote(*emote);
                                             return {};
                                         });
         !added)

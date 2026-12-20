@@ -1551,13 +1551,11 @@ std::expected<LuaCallbacks, StarException> Monster::make_monster_callbacks_() {
         callbacks.register_callback("setDamageBar",
                                     [this](String const& damageBarType)
                                         -> std::expected<void, StarException> {
-                                        if (!DAMAGE_BAR_TYPE_NAMES)
-                                            return std::unexpected(DAMAGE_BAR_TYPE_NAMES.error());
-                                        auto result206 =
-                                            DAMAGE_BAR_TYPE_NAMES->get_left(damageBarType);
-                                        if (!result206)
-                                            return std::unexpected(std::move(result206.error()));
-                                        damageBar_.set(result206->get());
+                                        auto type =
+                                            enum_value<DAMAGE_BAR_TYPE_NAMES>(damageBarType);
+                                        if (!type)
+                                            return std::unexpected(std::move(type.error()));
+                                        damageBar_.set(*type);
                                         return {};
                                     });
     if (!result207)

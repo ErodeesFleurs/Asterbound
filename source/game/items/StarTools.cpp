@@ -327,12 +327,10 @@ std::expected<void, StarException> MiningTool::fire(FireMode mode, bool shifting
                 });
             if (!damageTypeName)
                 return std::unexpected(std::move(damageTypeName.error()));
-            if (!TILE_DAMAGE_TYPE_NAMES)
-                return std::unexpected(TILE_DAMAGE_TYPE_NAMES.error());
-            auto damageType = TILE_DAMAGE_TYPE_NAMES->get_left(*damageTypeName);
+            auto damageType = enum_value<TILE_DAMAGE_TYPE_NAMES>(*damageTypeName);
             if (!damageType)
                 return std::unexpected(std::move(damageType.error()));
-            damage.type = damageType->get();
+            damage.type = *damageType;
             auto status = durability_status();
             if (!status)
                 return std::unexpected(std::move(status.error()));

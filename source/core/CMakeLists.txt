@@ -63,6 +63,7 @@ target_sources(
         StarString.cppm
         StarStringView.cppm
         StarThread.cppm
+        StarPerfectHash.cppm
         StarBiMap.cppm
         StarUniqueFunction.cppm
         StarIODevice.cppm

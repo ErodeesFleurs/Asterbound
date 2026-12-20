@@ -423,18 +423,13 @@ std::expected<void, StarException> Object::initialize(std::shared_ptr<ObjectConf
     auto modeConfigResult = config_value("clientEntityMode", "ClientSlaveOnly");
     if (!modeConfigResult)
         return std::unexpected(std::move(modeConfigResult.error()));
-    auto modeConfig = std::move(*modeConfigResult);
-    auto modeNameResult = modeConfig.to_string();
-    if (!modeNameResult)
-        return std::unexpected(std::move(modeNameResult.error()));
-    auto modeName = std::move(*modeNameResult);
-    if (!CLIENT_ENTITY_MODE_NAMES)
-        return std::unexpected(CLIENT_ENTITY_MODE_NAMES.error());
-    auto modeResult = CLIENT_ENTITY_MODE_NAMES->get_left(modeName);
-    if (!modeResult)
-        return std::unexpected(std::move(modeResult.error()));
-    auto mode = std::move(*modeResult);
-    clientEntityMode_ = mode.get();
+    auto modeName = modeConfigResult->string_ref();
+    if (!modeName)
+        return std::unexpected(std::move(modeName.error()));
+    auto mode = enum_value<CLIENT_ENTITY_MODE_NAMES>(modeName->get());
+    if (!mode)
+        return std::unexpected(std::move(mode.error()));
+    clientEntityMode_ = *mode;
     return {};
 }
 

@@ -266,10 +266,6 @@ std::expected<PacketType, StarException> packet_type_from_name(StringView name) 
     return enum_value<PACKET_REGISTRATIONS>(name);
 }
 
-extern std::expected<EnumMap<NetCompressionMode>, StarException> const NET_COMPRESSION_MODE_NAMES =
-    EnumMap<NetCompressionMode>::create(
-        {{NetCompressionMode::None, "None"}, {NetCompressionMode::Zstd, "Zstd"}});
-
 Packet::~Packet() = default;
 
 std::expected<void, StarException> Packet::read(DataStream&) {

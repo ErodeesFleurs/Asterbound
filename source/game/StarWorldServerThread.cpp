@@ -449,14 +449,12 @@ std::expected<void, StarException> WorldServerThread::run_loop_() {
     auto automatic = serverFidelityMode->equals_ignore_case("automatic");
     if (!automatic)
         return std::unexpected(std::move(automatic.error()));
-    if (!WORLD_SERVER_FIDELITY_NAMES)
-        return std::unexpected(WORLD_SERVER_FIDELITY_NAMES.error());
     std::optional<WorldServerFidelity> lockedFidelity;
     if (!*automatic) {
-        auto fidelity = WORLD_SERVER_FIDELITY_NAMES->get_left(*serverFidelityMode);
+        auto fidelity = enum_value<WORLD_SERVER_FIDELITY_NAMES>(*serverFidelityMode);
         if (!fidelity)
             return std::unexpected(std::move(fidelity.error()));
-        lockedFidelity = fidelity->get();
+        lockedFidelity = *fidelity;
     }
     auto storageIntervalConfig = config.get_double("worldStorageInterval");
     if (!storageIntervalConfig)
@@ -471,18 +469,18 @@ std::expected<void, StarException> WorldServerThread::run_loop_() {
     auto const fidelityKey = Star::format("server_{}_fidelity", worldName_);
     auto const rateKey = Star::format("server_{}_update", worldName_);
     auto fidelity = lockedFidelity.value_or(automaticFidelity);
-    auto fidelityName = WORLD_SERVER_FIDELITY_NAMES->get_right(fidelity);
+    auto fidelityName = enum_name<WORLD_SERVER_FIDELITY_NAMES>(fidelity);
     if (!fidelityName)
         return std::unexpected(std::move(fidelityName.error()));
 
     auto update = [&]() -> std::expected<void, StarException> {
         if (!lockedFidelity && fidelity != automaticFidelity) {
             fidelity = automaticFidelity;
-            fidelityName = WORLD_SERVER_FIDELITY_NAMES->get_right(fidelity);
+            fidelityName = enum_name<WORLD_SERVER_FIDELITY_NAMES>(fidelity);
             if (!fidelityName)
                 return std::unexpected(std::move(fidelityName.error()));
         }
-        services.logMap.set_value(fidelityKey, fidelityName->get());
+        services.logMap.set_value(fidelityKey, *fidelityName);
         services.logMap.set_value(rateKey, Star::format("{:4.2f}Hz", rate->rate()));
         return update_(fidelity);
     };

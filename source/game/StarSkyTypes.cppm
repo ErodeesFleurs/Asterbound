@@ -20,13 +20,32 @@ struct SkyExceptionTag {
 using SkyException = StarError<SkyExceptionTag, StarException>;
 
 enum class SkyType : std::uint8_t { Barren, Atmospheric, Atmosphereless, Orbital, Warp, Space };
-extern std::expected<EnumMap<SkyType>, StarException> const SKY_TYPE_NAMES;
+inline constexpr auto SKY_TYPE_NAMES =
+    sorted_enum_names(std::to_array<std::pair<SkyType, std::string_view>>({
+        {SkyType::Barren, "barren"},
+        {SkyType::Atmospheric, "atmospheric"},
+        {SkyType::Atmosphereless, "atmosphereless"},
+        {SkyType::Orbital, "orbital"},
+        {SkyType::Warp, "warp"},
+        {SkyType::Space, "space"},
+    }));
 
 enum class FlyingType : std::uint8_t { None, Disembarking, Warp, Arriving };
-extern std::expected<EnumMap<FlyingType>, StarException> const FLYING_TYPE_NAMES;
+inline constexpr auto FLYING_TYPE_NAMES =
+    sorted_enum_names(std::to_array<std::pair<FlyingType, std::string_view>>({
+        {FlyingType::None, "none"},
+        {FlyingType::Disembarking, "disembarking"},
+        {FlyingType::Warp, "warp"},
+        {FlyingType::Arriving, "arriving"},
+    }));
 
 enum class WarpPhase : std::int8_t { SlowingDown = -1, Maintain = 0, SpeedingUp = 1 };
-extern std::expected<EnumMap<WarpPhase>, StarException> const WARP_PHASE_NAMES;
+inline constexpr auto WARP_PHASE_NAMES =
+    sorted_enum_names(std::to_array<std::pair<WarpPhase, std::string_view>>({
+        {WarpPhase::SlowingDown, "slowingdown"},
+        {WarpPhase::Maintain, "maintain"},
+        {WarpPhase::SpeedingUp, "speedingup"},
+    }));
 
 struct SkyColoring {
     friend std::expected<std::reference_wrapper<DataStream>, StarException>

@@ -922,12 +922,10 @@ MonsterDatabase::read_common_parameters_(MonsterVariant& variant) {
     auto clientModeName = parameters.get_string("clientEntityMode", "ClientSlaveOnly");
     if (!clientModeName)
         return std::unexpected(std::move(clientModeName.error()));
-    if (!CLIENT_ENTITY_MODE_NAMES)
-        return std::unexpected(CLIENT_ENTITY_MODE_NAMES.error());
-    auto clientMode = CLIENT_ENTITY_MODE_NAMES->get_left(*clientModeName);
+    auto clientMode = enum_value<CLIENT_ENTITY_MODE_NAMES>(*clientModeName);
     if (!clientMode)
         return std::unexpected(std::move(clientMode.error()));
-    variant.clientEntityMode = clientMode->get();
+    variant.clientEntityMode = *clientMode;
     auto persistent = parameters.get_bool("persistent", false);
     if (!persistent)
         return std::unexpected(std::move(persistent.error()));

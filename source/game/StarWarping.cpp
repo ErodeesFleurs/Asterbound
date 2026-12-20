@@ -11,19 +11,12 @@ import star.data_stream;
 import star.uuid;
 import star.vector;
 import star.celestial_coordinate;
-import star.bi_map;
 import star.game_types;
 import star.warping;
 import star.data_stream_extra;
 import star.lexical_cast;
 
 namespace Star {
-
-extern std::expected<EnumMap<WarpMode>, StarException> const WARP_MODE_NAMES =
-    EnumMap<WarpMode>::create({{WarpMode::None, "None"},
-                               {WarpMode::BeamOnly, "BeamOnly"},
-                               {WarpMode::DeployOnly, "DeployOnly"},
-                               {WarpMode::BeamOrDeploy, "BeamOrDeploy"}});
 
 template <>
 [[nodiscard]] std::expected<ClientShipWorldId, StarException>

@@ -98,26 +98,6 @@ import star.math_common;
 import star.algorithm;
 namespace Star {
 
-namespace {
-using EmoteMap = EnumMap<HumanoidEmote>;
-
-std::expected<EmoteMap, StarException> make_emote_map(bool frameNames) {
-    EmoteMap result;
-    for (auto const& description : EMOTE_DESCRIPTIONS) {
-        auto added = result.add(
-            {description.state, String(frameNames ? description.frame : description.name)});
-        if (!added)
-            return std::unexpected(std::move(added.error()));
-    }
-    return result;
-}
-
-auto const EMOTE_FRAME_NAMES = make_emote_map(true);
-}  // namespace
-
-extern std::expected<EnumMap<HumanoidEmote>, StarException> const HUMANOID_EMOTE_NAMES =
-    make_emote_map(false);
-
 std::expected<Personality, StarException> parse_personality_array(Json const& config) {
     {
         auto checked1 = config.get_string(0);
@@ -739,20 +719,6 @@ int Humanoid::HumanoidTiming::generic_seq(float timer, float cycle, unsigned fra
     return std::min(static_cast<int>(frame), last - 1) + 1;
 }
 
-std::expected<EnumMap<Humanoid::State>, StarException> const Humanoid::STATE_NAMES =
-    EnumMap<Humanoid::State>::create({
-        {Humanoid::State::Idle, "idle"},
-        {Humanoid::State::Walk, "walk"},
-        {Humanoid::State::Run, "run"},
-        {Humanoid::State::Jump, "jump"},
-        {Humanoid::State::Fall, "fall"},
-        {Humanoid::State::Swim, "swim"},
-        {Humanoid::State::SwimIdle, "swimIdle"},
-        {Humanoid::State::Duck, "duck"},
-        {Humanoid::State::Sit, "sit"},
-        {Humanoid::State::Lay, "lay"},
-    });
-
 Humanoid::Humanoid(Root& root) : root_(root) {
     fashion_ = std::make_shared<Fashion>();
 
@@ -1233,12 +1199,10 @@ std::expected<void, StarException> Humanoid::load_animation() {
                                                     std::move(*checked213)});
                     }
                 }
-                if (!STATE_NAMES)
-                    return std::unexpected(STATE_NAMES.error());
-                auto checked214 = STATE_NAMES->get_left(pair.first);
-                if (!checked214)
-                    return std::unexpected(std::move(checked214.error()));
-                animationStates_.set(checked214->get(), animations);
+                auto state = enum_value<STATE_NAMES>(pair.first);
+                if (!state)
+                    return std::unexpected(std::move(state.error()));
+                animationStates_.set(*state, std::move(animations));
             }
         }
         {
@@ -1278,12 +1242,10 @@ std::expected<void, StarException> Humanoid::load_animation() {
                                                     std::move(*checked223)});
                     }
                 }
-                if (!STATE_NAMES)
-                    return std::unexpected(STATE_NAMES.error());
-                auto checked224 = STATE_NAMES->get_left(pair.first);
-                if (!checked224)
-                    return std::unexpected(std::move(checked224.error()));
-                animationStatesBackwards_.set(checked224->get(), animations);
+                auto state = enum_value<STATE_NAMES>(pair.first);
+                if (!state)
+                    return std::unexpected(std::move(state.error()));
+                animationStatesBackwards_.set(*state, std::move(animations));
             }
         }
         {
@@ -1323,12 +1285,10 @@ std::expected<void, StarException> Humanoid::load_animation() {
                                                     std::move(*checked233)});
                     }
                 }
-                if (!EMOTE_FRAME_NAMES)
-                    return std::unexpected(EMOTE_FRAME_NAMES.error());
-                auto emote = EMOTE_FRAME_NAMES->get_left(pair.first);
+                auto emote = enum_value<EMOTE_FRAME_NAMES>(pair.first);
                 if (!emote)
                     return std::unexpected(std::move(emote.error()));
-                emoteAnimationStates_.set(emote->get(), std::move(animations));
+                emoteAnimationStates_.set(*emote, std::move(animations));
             }
         }
         {
@@ -2399,7 +2359,7 @@ Humanoid::render(NetworkedAnimator::Sample& sample, bool withItems, bool withRot
     auto bob = bob_for_body_frame_(bodyFrame);
     if (!bob)
         return std::unexpected(std::move(bob.error()));
-    auto group = frame_base_(state_);
+    auto group = enum_name<STATE_NAMES>(state_);
     if (!group)
         return std::unexpected(std::move(group.error()));
 
@@ -3158,42 +3118,6 @@ Humanoid::HandDrawingInfo const& Humanoid::get_hand_(ToolHand hand) const {
     return hand == ToolHand::Primary ? primaryHand_ : altHand_;
 }
 
-std::expected<std::string_view, StarException> Humanoid::frame_base_(State state) const {
-    switch (state) {
-        case State::Idle:
-            return "idle";
-        case State::Walk:
-            return "walk";
-        case State::Run:
-            return "run";
-        case State::Jump:
-            return "jump";
-        case State::Swim:
-            return "swim";
-        case State::SwimIdle:
-            return "swimIdle";
-        case State::Duck:
-            return "duck";
-        case State::Fall:
-            return "fall";
-        case State::Sit:
-            return "sit";
-        case State::Lay:
-            return "lay";
-
-        default:
-            if (!STATE_NAMES)
-                return std::unexpected(STATE_NAMES.error());
-            {
-                auto name = STATE_NAMES->get_right(state);
-                if (!name)
-                    return std::unexpected(std::move(name.error()));
-                return std::unexpected(
-                    StarException(Star::format("No such state '{}'", name->get())));
-            }
-    }
-}
-
 String Humanoid::get_head_from_identity() const {
     return Star::format("/humanoid/{}/{}head.png",
                         identity_.imagePath ? *identity_.imagePath : identity_.species,
@@ -3340,13 +3264,12 @@ Humanoid::dance_step_at_(float timer) const {
         return std::unexpected(std::move(resolved.error()));
     if (!*resolved)
         return std::nullopt;
-    if (!STATE_NAMES)
-        return std::unexpected(STATE_NAMES.error());
-    auto stateName = STATE_NAMES->get_right(state_);
+    auto stateName = enum_name<STATE_NAMES>(state_);
     if (!stateName)
         return std::unexpected(std::move(stateName.error()));
     auto const& dance = (*resolved)->get();
-    if (!dance.states.contains(stateName->get()))
+    if (std::ranges::none_of(dance.states,
+                             [&](String const& state) { return state == *stateName; }))
         return std::nullopt;
     return dance.step_at(timer);
 }

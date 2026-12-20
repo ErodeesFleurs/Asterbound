@@ -92,9 +92,7 @@ GuiReader::pane_feature_handler(String const&, Json const& config) {
     auto anchorName = config.get_string("anchor", "None");
     if (!anchorName)
         return std::unexpected(std::move(anchorName.error()));
-    if (!PANE_ANCHOR_NAMES)
-        return std::unexpected(PANE_ANCHOR_NAMES.error());
-    auto anchor = PANE_ANCHOR_NAMES->get_left(*anchorName);
+    auto anchor = enum_value<PANE_ANCHOR_NAMES>(*anchorName);
     if (!anchor)
         return std::unexpected(std::move(anchor.error()));
     std::optional<Vec2I> anchorOffset;
@@ -113,7 +111,7 @@ GuiReader::pane_feature_handler(String const&, Json const& config) {
     auto positionLocked = config.get_bool("positionLocked", false);
     if (!positionLocked)
         return std::unexpected(std::move(positionLocked.error()));
-    pane->set_anchor(anchor->get());
+    pane->set_anchor(*anchor);
     if (anchorOffset)
         pane->set_anchor_offset(*anchorOffset);
     if (*positionLocked)

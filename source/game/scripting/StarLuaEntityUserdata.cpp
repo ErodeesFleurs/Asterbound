@@ -195,13 +195,11 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
             methods.register_method("type",
                                     [&](std::shared_ptr<Entity> const& entity, LuaEngine& engine)
                                         -> std::expected<LuaString, StarException> {
-                                        if (!ENTITY_TYPE_NAMES)
-                                            return std::unexpected(ENTITY_TYPE_NAMES.error());
                                         auto name =
-                                            ENTITY_TYPE_NAMES->get_right(entity->entity_type());
+                                            enum_name<ENTITY_TYPE_NAMES>(entity->entity_type());
                                         if (!name)
                                             return std::unexpected(std::move(name.error()));
-                                        return engine.create_string(name->get());
+                                        return engine.create_string(*name);
                                     });
         !registration)
         return std::unexpected(std::move(registration.error()));

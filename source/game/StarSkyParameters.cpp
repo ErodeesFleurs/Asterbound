@@ -248,12 +248,10 @@ std::expected<SkyParameters, StarException> SkyParameters::create(Json const& co
     auto typeName = config.get_string("skyType", "barren");
     if (!typeName)
         return std::unexpected(std::move(typeName.error()));
-    if (!SKY_TYPE_NAMES)
-        return std::unexpected(SKY_TYPE_NAMES.error());
-    auto type = SKY_TYPE_NAMES->get_left(*typeName);
+    auto type = enum_value<SKY_TYPE_NAMES>(*typeName);
     if (!type)
         return std::unexpected(std::move(type.error()));
-    sky.skyType = type->get();
+    sky.skyType = *type;
     auto colors = config.opt("skyColoring");
     if (!colors)
         return std::unexpected(std::move(colors.error()));
@@ -293,9 +291,7 @@ std::expected<SkyParameters, StarException> SkyParameters::create(Json const& co
 }
 
 std::expected<Json, StarException> SkyParameters::to_json() const {
-    if (!SKY_TYPE_NAMES)
-        return std::unexpected(SKY_TYPE_NAMES.error());
-    auto typeName = SKY_TYPE_NAMES->get_right(skyType);
+    auto typeName = enum_name<SKY_TYPE_NAMES>(skyType);
     if (!typeName)
         return std::unexpected(std::move(typeName.error()));
     auto bodyJson = [](SkyBody const& body) -> Json {
@@ -328,7 +324,7 @@ std::expected<Json, StarException> SkyParameters::to_json() const {
                       {"satellites", std::move(satellites)},
                       {"horizonImages", std::move(horizons)},
                       {"horizonClouds", horizonClouds},
-                      {"skyType", typeName->get()},
+                      {"skyType", *typeName},
                       {"skyColoring", std::move(coloring)},
                       {"ambientLightLevel", std::move(light)},
                       {"spaceLevel", json_from_optional<float>(spaceLevel)},

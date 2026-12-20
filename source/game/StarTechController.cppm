@@ -58,7 +58,19 @@ class ActorMovementController;
 class TechController : public NetElementGroup {
 public:
     enum class ParentState { Stand, Fly, Fall, Sit, Lay, Duck, Walk, Run, Swim, SwimIdle };
-    static std::expected<EnumMap<ParentState>, StarException> const PARENT_STATE_NAMES;
+    inline static constexpr auto PARENT_STATE_NAMES =
+        sorted_enum_names(std::to_array<std::pair<ParentState, std::string_view>>({
+            {ParentState::Stand, "Stand"},
+            {ParentState::Fly, "Fly"},
+            {ParentState::Fall, "Fall"},
+            {ParentState::Sit, "Sit"},
+            {ParentState::Lay, "Lay"},
+            {ParentState::Duck, "Duck"},
+            {ParentState::Walk, "Walk"},
+            {ParentState::Run, "Run"},
+            {ParentState::Swim, "Swim"},
+            {ParentState::SwimIdle, "SwimIdle"},
+        }));
 
     [[nodiscard]] static std::expected<std::shared_ptr<TechController>, StarException>
     create(Root& root);

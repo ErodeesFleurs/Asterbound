@@ -4311,19 +4311,17 @@ UniverseServer::accept_connection_(ContentSnapshot const& content, UniverseConne
             auto name = settings->get_string("compression", "None");
             if (!name)
                 return std::unexpected(std::move(name.error()));
-            if (!NET_COMPRESSION_MODE_NAMES)
-                return std::unexpected(NET_COMPRESSION_MODE_NAMES.error());
-            auto modeResult = NET_COMPRESSION_MODE_NAMES->maybe_left(*name);
+            auto modeResult = maybe_enum_value<NET_COMPRESSION_MODE_NAMES>(*name);
             if (!modeResult)
                 return std::unexpected(std::move(modeResult.error()));
             auto mode = modeResult->value_or(NetCompressionMode::None);
             compressionStream = mode == NetCompressionMode::Zstd;
-            auto modeName = NET_COMPRESSION_MODE_NAMES->get_right(mode);
+            auto modeName = enum_name<NET_COMPRESSION_MODE_NAMES>(mode);
             if (!modeName)
                 return std::unexpected(std::move(modeName.error()));
             offerMainWorldBatch = as_ref<LocalPacketSocket>(socket->get()) ||
                                   (compressionStream && as_ref<TcpPacketSocket>(socket->get()));
-            JsonObject info{{"compression", modeName->get()},
+            JsonObject info{{"compression", *modeName},
                             {"openProtocolVersion", OPEN_PROTOCOL_VERSION},
                             {STATUS_EFFECT_NAMES_CAPABILITY, true},
                             {SUB_WORLD_RETIREMENT_CAPABILITY, true}};
@@ -5592,12 +5590,10 @@ UniverseServer::instance_world_promise_(InstanceWorldId const& id) {
             auto beam = config->get_string("beamUpRule");
             if (!beam)
                 return std::unexpected(std::move(beam.error()));
-            if (!BEAM_UP_RULE_NAMES)
-                return std::unexpected(BEAM_UP_RULE_NAMES.error());
-            auto rule = BEAM_UP_RULE_NAMES->get_left(*beam);
+            auto rule = enum_value<BEAM_UP_RULE_NAMES>(*beam);
             if (!rule)
                 return std::unexpected(std::move(rule.error()));
-            parameters->beamUpRule = rule->get();
+            parameters->beamUpRule = *rule;
         }
         auto deathDrops = config->get_bool("disableDeathDrops", false);
         if (!deathDrops)

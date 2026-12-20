@@ -38,17 +38,6 @@ constexpr auto RULE_KIND_NAMES = std::to_array<std::pair<RuleKind, std::string_v
     {RuleKind::PropertyEquals, "PropertyEquals"},
 });
 
-std::expected<std::optional<RuleKind>, StarException> find_rule_kind(StringView name) {
-    for (auto const& [kind, spelling] : RULE_KIND_NAMES) {
-        auto matches = name.equals_ignore_case(spelling);
-        if (!matches)
-            return std::unexpected(std::move(matches.error()));
-        if (*matches)
-            return kind;
-    }
-    return std::nullopt;
-}
-
 std::expected<Vec2F, StarException> parse_stride(Json const& config, String const& field) {
     auto value = config.find(field);
     if (!value)
@@ -133,7 +122,7 @@ std::expected<MaterialRule, StarException> parse_rule(Json const& config) {
         auto name = entryConfig.get_string("type");
         if (!name)
             return std::unexpected(std::move(name.error()));
-        auto kind = find_rule_kind(*name);
+        auto kind = maybe_enum_value<RULE_KIND_NAMES>(*name);
         if (!kind)
             return std::unexpected(std::move(kind.error()));
         // Empty and other unrecognized rule spellings have never emitted an entry.

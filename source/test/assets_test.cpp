@@ -6270,9 +6270,9 @@ const GameTestRegistration
                         ASSERT_TRUE(length);
                         float score = *position + static_cast<float>(*length) * 0.01f;
                         if (score > best) {
-                            auto emote = HUMANOID_EMOTE_NAMES->get_left(name);
+                            auto emote = enum_value<HUMANOID_EMOTE_NAMES>(name);
                             ASSERT_TRUE(emote);
-                            expected = emote->get();
+                            expected = *emote;
                             best = score;
                         }
                     }

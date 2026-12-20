@@ -10,7 +10,6 @@ import star.game_types;
 import star.message_types;
 import star.poly;
 import star.strong_typedef;
-import star.bi_map;
 import star.net_compatibility;
 import star.damage_types;
 import star.world_geometry;
@@ -24,24 +23,6 @@ import star.rect;
 namespace Star {
 
 class Root;
-
-extern std::expected<EnumMap<ClientEntityMode>, StarException> const CLIENT_ENTITY_MODE_NAMES =
-    EnumMap<ClientEntityMode>::create(
-        {{ClientEntityMode::ClientSlaveOnly, "ClientSlaveOnly"},
-         {ClientEntityMode::ClientMasterAllowed, "ClientMasterAllowed"},
-         {ClientEntityMode::ClientPresenceMaster, "ClientPresenceMaster"}});
-
-extern std::expected<EnumMap<EntityType>, StarException> const ENTITY_TYPE_NAMES =
-    EnumMap<EntityType>::create({{EntityType::Plant, "plant"},
-                                 {EntityType::Object, "object"},
-                                 {EntityType::Vehicle, "vehicle"},
-                                 {EntityType::ItemDrop, "itemDrop"},
-                                 {EntityType::PlantDrop, "plantDrop"},
-                                 {EntityType::Projectile, "projectile"},
-                                 {EntityType::Stagehand, "stagehand"},
-                                 {EntityType::Monster, "monster"},
-                                 {EntityType::Npc, "npc"},
-                                 {EntityType::Player, "player"}});
 
 Entity::~Entity() = default;
 

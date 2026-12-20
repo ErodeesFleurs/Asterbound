@@ -122,13 +122,6 @@ bool WorldReplayAccess::spawning_enabled(WorldServer const& world) {
     return world.spawner_ && world.spawner_->active();
 }
 
-extern std::expected<EnumMap<WorldServerFidelity>, StarException> const
-    WORLD_SERVER_FIDELITY_NAMES =
-        EnumMap<WorldServerFidelity>::create({{WorldServerFidelity::Minimum, "minimum"},
-                                              {WorldServerFidelity::Low, "low"},
-                                              {WorldServerFidelity::Medium, "medium"},
-                                              {WorldServerFidelity::High, "high"}});
-
 WorldServer::WorldServer(Root& root)
     : World(root),
       motionBatches_(root.simulation_batches().shared_world()) {}
@@ -1399,12 +1392,10 @@ std::expected<void, StarException> WorldServer::set_fidelity(WorldServerFidelity
     auto result150 = serverConfig_.get("fidelitySettings");
     if (!result150)
         return std::unexpected(std::move(result150.error()));
-    if (!WORLD_SERVER_FIDELITY_NAMES)
-        return std::unexpected(WORLD_SERVER_FIDELITY_NAMES.error());
-    auto result151 = (*WORLD_SERVER_FIDELITY_NAMES).get_right(fidelity_);
+    auto result151 = enum_name<WORLD_SERVER_FIDELITY_NAMES>(fidelity_);
     if (!result151)
         return std::unexpected(std::move(result151.error()));
-    auto result152 = std::move(*result150).get(result151->get());
+    auto result152 = std::move(*result150).get(*result151);
     if (!result152)
         return std::unexpected(std::move(result152.error()));
     std::optional<std::reference_wrapper<JsonObject const>> identity;
@@ -2332,15 +2323,13 @@ WorldServer::damage_tiles(List<Vec2I> const& positions, TileLayer layer,
                                     return std::unexpected(std::move(result239.error()));
                                 name = std::move(*result239);
                             }
-                            if (!ENTITY_TYPE_NAMES)
-                                return std::unexpected(ENTITY_TYPE_NAMES.error());
-                            auto result240 = (*ENTITY_TYPE_NAMES).get_right(entity->entity_type());
-                            if (!result240)
-                                return std::unexpected(std::move(result240.error()));
+                            auto typeName = enum_name<ENTITY_TYPE_NAMES>(entity->entity_type());
+                            if (!typeName)
+                                return std::unexpected(std::move(typeName.error()));
                             auto result241 = send_entity_message(*sourceEntity, "tileEntityBroken",
                                                                  {
                                                                      json_from_vec2i(pos),
-                                                                     result240->get(),
+                                                                     *typeName,
                                                                      json_from_optional(name),
                                                                  });
                             if (!result241)

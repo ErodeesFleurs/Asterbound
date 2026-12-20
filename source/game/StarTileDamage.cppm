@@ -50,7 +50,16 @@ enum class TileDamageType : std::uint8_t {
     // Can "till" certain materials into others
     Tilling
 };
-extern std::expected<EnumMap<TileDamageType>, StarException> const TILE_DAMAGE_TYPE_NAMES;
+inline constexpr auto TILE_DAMAGE_TYPE_NAMES =
+    sorted_enum_names(std::to_array<std::pair<TileDamageType, std::string_view>>({
+        {TileDamageType::Protected, "protected"},
+        {TileDamageType::Plantish, "plantish"},
+        {TileDamageType::Blockish, "blockish"},
+        {TileDamageType::Beamish, "beamish"},
+        {TileDamageType::Explosive, "explosive"},
+        {TileDamageType::Fire, "fire"},
+        {TileDamageType::Tilling, "tilling"},
+    }));
 
 bool tile_damage_is_penetrating(TileDamageType damageType);
 

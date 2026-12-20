@@ -76,15 +76,6 @@ List<Vec2I> tile_area_brush(float range, Vec2F const& centerOffset, bool squareM
     return result;
 }
 
-extern std::expected<EnumMap<TileDamageType>, StarException> const TILE_DAMAGE_TYPE_NAMES =
-    EnumMap<TileDamageType>::create({{TileDamageType::Protected, "protected"},
-                                     {TileDamageType::Plantish, "plantish"},
-                                     {TileDamageType::Blockish, "blockish"},
-                                     {TileDamageType::Beamish, "beamish"},
-                                     {TileDamageType::Explosive, "explosive"},
-                                     {TileDamageType::Fire, "fire"},
-                                     {TileDamageType::Tilling, "tilling"}});
-
 bool tile_damage_is_penetrating(TileDamageType damageType) {
     return damageType == TileDamageType::Explosive;
 }
@@ -160,21 +151,19 @@ std::expected<TileDamageParameters, StarException>
 TileDamageParameters::parse_config_(Json const& config, std::optional<float> healthOverride,
                                     std::optional<unsigned> harvestLevelOverride) {
     TileDamageParameters result;
-    if (!TILE_DAMAGE_TYPE_NAMES)
-        return std::unexpected(TILE_DAMAGE_TYPE_NAMES.error());
     auto factors = config.get("damageFactors").and_then([](Json const& value) {
         return value.iterate_object();
     });
     if (!factors)
         return std::unexpected(std::move(factors.error()));
     for (auto const& pair : *factors) {
-        auto type = TILE_DAMAGE_TYPE_NAMES->get_left(pair.first);
+        auto type = enum_value<TILE_DAMAGE_TYPE_NAMES>(pair.first);
         if (!type)
             return std::unexpected(std::move(type.error()));
         auto amount = pair.second.to_float();
         if (!amount)
             return std::unexpected(std::move(amount.error()));
-        result.damages_.insert({type->get(), *amount}).first->second = *amount;
+        result.damages_.insert({*type, *amount}).first->second = *amount;
     }
     auto recovery = config.get_float("damageRecovery");
     if (!recovery)
@@ -267,14 +256,12 @@ TileDamageParameters::sum(this TileDamageParameters result, TileDamageParameters
 }
 
 std::expected<Json, StarException> TileDamageParameters::to_json() const {
-    if (!TILE_DAMAGE_TYPE_NAMES)
-        return std::unexpected(TILE_DAMAGE_TYPE_NAMES.error());
     JsonObject factors;
     for (auto const& pair : damages_) {
-        auto name = TILE_DAMAGE_TYPE_NAMES->get_right(pair.first);
+        auto name = enum_name<TILE_DAMAGE_TYPE_NAMES>(pair.first);
         if (!name)
             return std::unexpected(std::move(name.error()));
-        factors.emplace(name->get(), pair.second);
+        factors.emplace(*name, pair.second);
     }
     return JsonObject{{"damageFactors", std::move(factors)},
                       {"damageRecovery", damageRecoveryPerSecond_},

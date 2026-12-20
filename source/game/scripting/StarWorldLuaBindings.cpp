@@ -576,10 +576,12 @@ namespace Star { namespace lua_bindings {
 
 enum class EntityBoundMode { MetaBoundBox, CollisionArea, Position };
 
-auto const ENTITY_BOUND_MODE_NAMES =
-    EnumMap<EntityBoundMode>::create({{EntityBoundMode::MetaBoundBox, "MetaBoundBox"},
-                                      {EntityBoundMode::CollisionArea, "CollisionArea"},
-                                      {EntityBoundMode::Position, "Position"}});
+inline constexpr auto ENTITY_BOUND_MODE_NAMES =
+    sorted_enum_names(std::to_array<std::pair<EntityBoundMode, std::string_view>>({
+        {EntityBoundMode::MetaBoundBox, "MetaBoundBox"},
+        {EntityBoundMode::CollisionArea, "CollisionArea"},
+        {EntityBoundMode::Position, "Position"},
+    }));
 
 template <typename EntityT>
 using Selector = std::function<std::expected<bool, StarException>(std::shared_ptr<EntityT> const&)>;
@@ -625,13 +627,10 @@ entity_query_impl(World& world, LuaEngine& engine, LuaTable const& options,
                     includedTypes->add(EntityType::Monster);
                     includedTypes->add(EntityType::Npc);
                 } else {
-                    if (!ENTITY_TYPE_NAMES)
-                        return std::unexpected(ENTITY_TYPE_NAMES.error());
-                    auto entityTypeResult = ENTITY_TYPE_NAMES->get_left(type.to_string());
-                    if (!entityTypeResult)
-                        return std::unexpected(std::move(entityTypeResult.error()));
-                    auto entityType = std::move(*entityTypeResult);
-                    includedTypes->add(entityType.get());
+                    auto entityType = enum_value<ENTITY_TYPE_NAMES>(type.view());
+                    if (!entityType)
+                        return std::unexpected(std::move(entityType.error()));
+                    includedTypes->add(*entityType);
                 }
                 return {};
             });
@@ -684,15 +683,13 @@ entity_query_impl(World& world, LuaEngine& engine, LuaTable const& options,
     auto boundModeNameResult = options.get<std::optional<String>>("boundMode");
     if (!boundModeNameResult)
         return std::unexpected(std::move(boundModeNameResult.error()));
-    auto boundModeName = std::move(*boundModeNameResult);
-    if (!ENTITY_BOUND_MODE_NAMES)
-        return std::unexpected(ENTITY_BOUND_MODE_NAMES.error());
-    auto boundModePointerResult =
-        ENTITY_BOUND_MODE_NAMES->get_left(boundModeName.value_or("CollisionArea"));
-    if (!boundModePointerResult)
-        return std::unexpected(std::move(boundModePointerResult.error()));
-    auto boundModePointer = std::move(*boundModePointerResult);
-    auto boundMode = boundModePointer.get();
+    auto boundMode = EntityBoundMode::CollisionArea;
+    if (*boundModeNameResult) {
+        auto parsed = enum_value<ENTITY_BOUND_MODE_NAMES>(**boundModeNameResult);
+        if (!parsed)
+            return std::unexpected(std::move(parsed.error()));
+        boundMode = *parsed;
+    }
     auto orderResult = options.get<std::optional<LuaString>>("order");
     if (!orderResult)
         return std::unexpected(std::move(orderResult.error()));
@@ -1758,37 +1755,27 @@ make_world_callbacks(World& world, LuaCallbacks callbacks) {
             return std::unexpected(std::move(result.error()));
 
         if (auto result =
-                callbacks
-                    .register_callback("flyingType",
-                                       [serverWorld]() -> std::expected<String, StarException> {
-                                           if (!FLYING_TYPE_NAMES)
-                                               return std::unexpected(FLYING_TYPE_NAMES.error());
-                                           auto namePointerResult = FLYING_TYPE_NAMES->get_right(
-                                               serverWorld->get().sky()->flying_type());
-                                           if (!namePointerResult)
-                                               return std::unexpected(
-                                                   std::move(namePointerResult.error()));
-                                           auto namePointer = std::move(*namePointerResult);
-                                           auto const& name = namePointer.get();
-                                           return name;
-                                       });
+                callbacks.register_callback("flyingType",
+                                            [serverWorld]()
+                                                -> std::expected<String, StarException> {
+                                                auto name = enum_name<FLYING_TYPE_NAMES>(
+                                                    serverWorld->get().sky()->flying_type());
+                                                if (!name)
+                                                    return std::unexpected(std::move(name.error()));
+                                                return String(*name);
+                                            });
             !result)
             return std::unexpected(std::move(result.error()));
         if (auto result =
-                callbacks
-                    .register_callback("warpPhase",
-                                       [serverWorld]() -> std::expected<String, StarException> {
-                                           if (!WARP_PHASE_NAMES)
-                                               return std::unexpected(WARP_PHASE_NAMES.error());
-                                           auto namePointerResult = WARP_PHASE_NAMES->get_right(
-                                               serverWorld->get().sky()->warp_phase());
-                                           if (!namePointerResult)
-                                               return std::unexpected(
-                                                   std::move(namePointerResult.error()));
-                                           auto namePointer = std::move(*namePointerResult);
-                                           auto const& name = namePointer.get();
-                                           return name;
-                                       });
+                callbacks.register_callback("warpPhase",
+                                            [serverWorld]()
+                                                -> std::expected<String, StarException> {
+                                                auto name = enum_name<WARP_PHASE_NAMES>(
+                                                    serverWorld->get().sky()->warp_phase());
+                                                if (!name)
+                                                    return std::unexpected(std::move(name.error()));
+                                                return String(*name);
+                                            });
             !result)
             return std::unexpected(std::move(result.error()));
         if (auto result = callbacks.register_callback("setUniverseFlag",
@@ -2032,15 +2019,13 @@ std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& call
     // interpolation belong to the caller, not to the world service.
     auto damageBarView = [](DamageBarEntity const& entity,
                             bool details) -> std::expected<Json, StarException> {
-        if (!DAMAGE_BAR_TYPE_NAMES)
-            return std::unexpected(DAMAGE_BAR_TYPE_NAMES.error());
-        auto type = DAMAGE_BAR_TYPE_NAMES->get_right(entity.damage_bar());
+        auto type = enum_name<DAMAGE_BAR_TYPE_NAMES>(entity.damage_bar());
         if (!type)
             return std::unexpected(std::move(type.error()));
         JsonObject view;
         view.reserve(details ? 7 : 4);
         view.set("id", entity.entity_id());
-        view.set("type", type->get());
+        view.set("type", *type);
         view.set("position", json_from_vec2f(entity.position()));
         auto team = entity.get_team().to_json();
         if (!team)
@@ -2077,13 +2062,11 @@ std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& call
                                        -> std::expected<Json, StarException> {
                                        std::optional<DamageBarType> type;
                                        if (typeName) {
-                                           if (!DAMAGE_BAR_TYPE_NAMES)
-                                               return std::unexpected(
-                                                   DAMAGE_BAR_TYPE_NAMES.error());
-                                           auto parsed = DAMAGE_BAR_TYPE_NAMES->get_left(*typeName);
+                                           auto parsed =
+                                               enum_value<DAMAGE_BAR_TYPE_NAMES>(*typeName);
                                            if (!parsed)
                                                return std::unexpected(std::move(parsed.error()));
-                                           type = parsed->get();
+                                           type = *parsed;
                                        }
                                        JsonArray views;
                                        auto append = [&](std::shared_ptr<Entity> const& value)
@@ -4251,15 +4234,11 @@ server_world_callbacks::set_unique_id(WorldServer& world, EntityId entityId,
     else if (auto stagehand = as_ref<Stagehand>(*entity))
         stagehand->get().set_unique_id(uniqueId);
     else {
-        if (!ENTITY_TYPE_NAMES)
-            return std::unexpected(ENTITY_TYPE_NAMES.error());
-        auto typePointerResult = ENTITY_TYPE_NAMES->get_right(entity->entity_type());
-        if (!typePointerResult)
-            return std::unexpected(std::move(typePointerResult.error()));
-        auto typePointer = std::move(*typePointerResult);
-        auto const& type = typePointer.get();
+        auto type = enum_name<ENTITY_TYPE_NAMES>(entity->entity_type());
+        if (!type)
+            return std::unexpected(std::move(type.error()));
         return std::unexpected(
-            StarException::format("Cannot set unique id on entity of type {}", type));
+            StarException::format("Cannot set unique id on entity of type {}", *type));
     }
     return {};
 }
@@ -4290,14 +4269,10 @@ std::expected<List<EntityId>, StarException> server_world_callbacks::players(Wor
 
 std::expected<LuaString, StarException> server_world_callbacks::fidelity(WorldServer& world,
                                                                          LuaEngine& engine) {
-    if (!WORLD_SERVER_FIDELITY_NAMES)
-        return std::unexpected(WORLD_SERVER_FIDELITY_NAMES.error());
-    auto namePointerResult = WORLD_SERVER_FIDELITY_NAMES->get_right(world.fidelity());
-    if (!namePointerResult)
-        return std::unexpected(std::move(namePointerResult.error()));
-    auto namePointer = std::move(*namePointerResult);
-    auto const& name = namePointer.get();
-    return engine.create_string(name);
+    auto name = enum_name<WORLD_SERVER_FIDELITY_NAMES>(world.fidelity());
+    if (!name)
+        return std::unexpected(std::move(name.error()));
+    return engine.create_string(*name);
 }
 
 std::expected<std::optional<LuaValue>, StarException>
@@ -4502,9 +4477,7 @@ world_entity_callbacks::entity_snapshot(World& world, EntityId entityId) {
     auto entity = world.entity(entityId);
     if (!entity)
         return {};
-    if (!ENTITY_TYPE_NAMES)
-        return std::unexpected(ENTITY_TYPE_NAMES.error());
-    auto type = ENTITY_TYPE_NAMES->get_right(entity->entity_type());
+    auto type = enum_name<ENTITY_TYPE_NAMES>(entity->entity_type());
     if (!type)
         return std::unexpected(std::move(type.error()));
     auto binding = world.services().content.pin();
@@ -4517,7 +4490,7 @@ world_entity_callbacks::entity_snapshot(World& world, EntityId entityId) {
                      entity->entity_type() == EntityType::PlantDrop;
     JsonObject snapshot{{"schema", "asterbound.entitySnapshot"},
                         {"schemaVersion", 1},
-                        {"type", type->get()},
+                        {"type", *type},
                         {"entityId", entityId},
                         {"position", json_from_vec2f(entity->position())},
                         {"authority", std::string_view(master ? "master" : "replica")},
@@ -4604,14 +4577,10 @@ std::expected<bool, StarException> world_entity_callbacks::entity_aggressive(Wor
 std::expected<std::optional<LuaString>, StarException>
 world_entity_callbacks::entity_type(World& world, LuaEngine& engine, EntityId entityId) {
     if (auto entity = world.entity(entityId)) {
-        if (!ENTITY_TYPE_NAMES)
-            return std::unexpected(ENTITY_TYPE_NAMES.error());
-        auto namePointerResult = ENTITY_TYPE_NAMES->get_right(entity->entity_type());
-        if (!namePointerResult)
-            return std::unexpected(std::move(namePointerResult.error()));
-        auto namePointer = std::move(*namePointerResult);
-        auto const& name = namePointer.get();
-        return engine.create_string(name);
+        auto name = enum_name<ENTITY_TYPE_NAMES>(entity->entity_type());
+        if (!name)
+            return std::unexpected(std::move(name.error()));
+        return engine.create_string(*name);
     }
     return {};
 }
@@ -5558,13 +5527,10 @@ world_environment_callbacks::damage_tiles(World& world, List<Vec2I> const& arg1,
     if (arg6)
         harvestLevel = *arg6;
 
-    if (!TILE_DAMAGE_TYPE_NAMES)
-        return std::unexpected(TILE_DAMAGE_TYPE_NAMES.error());
-    auto damageTypePointerResult = TILE_DAMAGE_TYPE_NAMES->get_left(arg4);
-    if (!damageTypePointerResult)
-        return std::unexpected(std::move(damageTypePointerResult.error()));
-    auto damageTypePointer = std::move(*damageTypePointerResult);
-    auto damageType = damageTypePointer.get();
+    auto damageTypeResult = enum_value<TILE_DAMAGE_TYPE_NAMES>(arg4);
+    if (!damageTypeResult)
+        return std::unexpected(std::move(damageTypeResult.error()));
+    auto damageType = *damageTypeResult;
     auto tileDamage = TileDamage(damageType, arg5, harvestLevel);
     auto resResult = world.damage_tiles(tilePositions, layer, arg3, tileDamage, sourceEntity);
     if (!resResult)

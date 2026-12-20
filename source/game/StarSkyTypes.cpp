@@ -5,7 +5,6 @@ import star.string;
 import star.data_stream;
 import star.json;
 import star.color;
-import star.bi_map;
 import star.sky_types;
 import star.sky_render_data;
 import star.sky_parameters;
@@ -13,25 +12,6 @@ import star.data_stream_extra;
 
 import star.vector;
 namespace Star {
-
-extern std::expected<EnumMap<SkyType>, StarException> const SKY_TYPE_NAMES =
-    EnumMap<SkyType>::create({{SkyType::Barren, "barren"},
-                              {SkyType::Atmospheric, "atmospheric"},
-                              {SkyType::Atmosphereless, "atmosphereless"},
-                              {SkyType::Orbital, "orbital"},
-                              {SkyType::Warp, "warp"},
-                              {SkyType::Space, "space"}});
-
-extern std::expected<EnumMap<FlyingType>, StarException> const FLYING_TYPE_NAMES =
-    EnumMap<FlyingType>::create({{FlyingType::None, "none"},
-                                 {FlyingType::Disembarking, "disembarking"},
-                                 {FlyingType::Warp, "warp"},
-                                 {FlyingType::Arriving, "arriving"}});
-
-extern std::expected<EnumMap<WarpPhase>, StarException> const WARP_PHASE_NAMES =
-    EnumMap<WarpPhase>::create({{WarpPhase::SlowingDown, "slowingdown"},
-                                {WarpPhase::Maintain, "maintain"},
-                                {WarpPhase::SpeedingUp, "speedingup"}});
 
 SkyColoring::SkyColoring() {
     mainColor = Color::PALETTE_CLEAR;

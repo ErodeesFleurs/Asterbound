@@ -533,12 +533,10 @@ ProjectileDatabase::read_config_(Assets const& assets, String const& path,
         auto entityMode = json.get_string("clientEntityMode", "ClientMasterAllowed");
         if (!entityMode)
             return std::unexpected(std::move(entityMode.error()));
-        if (!CLIENT_ENTITY_MODE_NAMES)
-            return std::unexpected(CLIENT_ENTITY_MODE_NAMES.error());
-        auto parsedMode = CLIENT_ENTITY_MODE_NAMES->get_left(*entityMode);
+        auto parsedMode = enum_value<CLIENT_ENTITY_MODE_NAMES>(*entityMode);
         if (!parsedMode)
             return std::unexpected(std::move(parsedMode.error()));
-        config->clientEntityMode = parsedMode->get();
+        config->clientEntityMode = *parsedMode;
         if (auto read =
                 assign_field(config->masterOnly, json.get_bool("masterOnly", config->masterOnly));
             !read)

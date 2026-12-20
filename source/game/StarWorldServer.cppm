@@ -101,7 +101,13 @@ using WorldServerException = StarError<WorldServerExceptionTag, StarException>;
 // WorldServer performs for things like liquid simulation, wiring, sector
 // generation etc.
 enum class WorldServerFidelity { Minimum, Low, Medium, High };
-extern std::expected<EnumMap<WorldServerFidelity>, StarException> const WORLD_SERVER_FIDELITY_NAMES;
+inline constexpr auto WORLD_SERVER_FIDELITY_NAMES =
+    sorted_enum_names(std::to_array<std::pair<WorldServerFidelity, std::string_view>>({
+        {WorldServerFidelity::Minimum, "minimum"},
+        {WorldServerFidelity::Low, "low"},
+        {WorldServerFidelity::Medium, "medium"},
+        {WorldServerFidelity::High, "high"},
+    }));
 
 struct EntityCreatePacket;
 class WorldServer : public World {

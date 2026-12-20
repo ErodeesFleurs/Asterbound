@@ -144,12 +144,10 @@ std::expected<void, StarException> ItemDrop::initialize_item_(std::shared_ptr<It
         });
     if (!modeName)
         return std::unexpected(std::move(modeName.error()));
-    if (!CLIENT_ENTITY_MODE_NAMES)
-        return std::unexpected(CLIENT_ENTITY_MODE_NAMES.error());
-    auto mode = CLIENT_ENTITY_MODE_NAMES->get_left(*modeName);
+    auto mode = enum_value<CLIENT_ENTITY_MODE_NAMES>(*modeName);
     if (!mode)
         return std::unexpected(std::move(mode.error()));
-    clientEntityMode_ = mode->get();
+    clientEntityMode_ = *mode;
     return {};
 }
 
@@ -189,12 +187,10 @@ std::expected<std::shared_ptr<ItemDrop>, StarException> ItemDrop::create(Root& r
     auto modeName = store.get_string("mode");
     if (!modeName)
         return std::unexpected(std::move(modeName.error()));
-    if (!MODE_NAMES)
-        return std::unexpected(MODE_NAMES.error());
-    auto mode = MODE_NAMES->get_left(*modeName);
+    auto mode = enum_value<MODE_NAMES>(*modeName);
     if (!mode)
         return std::unexpected(std::move(mode.error()));
-    drop->mode_.set(mode->get());
+    drop->mode_.set(*mode);
     auto eternal = store.get_bool("eternal");
     if (!eternal)
         return std::unexpected(std::move(eternal.error()));
@@ -248,14 +244,12 @@ std::expected<Json, StarException> ItemDrop::disk_store() const {
     auto stored = (*database)->disk_store(item_);
     if (!stored)
         return std::unexpected(std::move(stored.error()));
-    if (!MODE_NAMES)
-        return std::unexpected(MODE_NAMES.error());
-    auto mode = MODE_NAMES->get_right(mode_.get());
+    auto mode = enum_name<MODE_NAMES>(mode_.get());
     if (!mode)
         return std::unexpected(std::move(mode.error()));
     return Json(JsonObject{{"item", std::move(*stored)},
                            {"position", json_from_vec2f(movementController_->position())},
-                           {"mode", mode->get()},
+                           {"mode", *mode},
                            {"eternal", eternal_},
                            {"dropAge", dropAge_.to_json()},
                            {"ageItemsTimer", ageItemsTimer_.to_json()}});
@@ -770,12 +764,6 @@ void ItemDrop::set_velocity(Vec2F const& velocity) {
     movementController_->set_velocity(velocity);
 }
 
-std::expected<EnumMap<ItemDrop::Mode>, StarException> const ItemDrop::MODE_NAMES =
-    EnumMap<Mode>::create({{ItemDrop::Mode::Intangible, "Intangible"},
-                           {ItemDrop::Mode::Available, "Available"},
-                           {ItemDrop::Mode::Taken, "Taken"},
-                           {ItemDrop::Mode::Dead, "Dead"}});
-
 std::expected<Json, StarException> ItemDrop::config_value(String const& name,
                                                           Json const& def) const {
     auto config = config_.query(name, def);
@@ -954,12 +942,10 @@ std::expected<LuaCallbacks, StarException> ItemDrop::make_item_drop_callbacks_()
                                                 overrideMode_.reset();
                                                 return {};
                                             }
-                                            if (!MODE_NAMES)
-                                                return std::unexpected(MODE_NAMES.error());
-                                            auto value = MODE_NAMES->get_left(*mode);
+                                            auto value = enum_value<MODE_NAMES>(*mode);
                                             if (!value)
                                                 return std::unexpected(std::move(value.error()));
-                                            overrideMode_ = value->get();
+                                            overrideMode_ = *value;
                                             return {};
                                         });
         !registered)
@@ -970,12 +956,10 @@ std::expected<LuaCallbacks, StarException> ItemDrop::make_item_drop_callbacks_()
                                             -> std::expected<std::optional<String>, StarException> {
                                             if (!overrideMode_)
                                                 return std::optional<String>();
-                                            if (!MODE_NAMES)
-                                                return std::unexpected(MODE_NAMES.error());
-                                            auto value = MODE_NAMES->get_right(*overrideMode_);
+                                            auto value = enum_name<MODE_NAMES>(*overrideMode_);
                                             if (!value)
                                                 return std::unexpected(std::move(value.error()));
-                                            return std::optional<String>(value->get());
+                                            return std::optional<String>(*value);
                                         });
         !registered)
         return std::unexpected(std::move(registered.error()));

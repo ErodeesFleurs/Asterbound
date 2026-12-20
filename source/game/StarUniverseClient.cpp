@@ -385,10 +385,8 @@ UniverseClient::connect(UniverseConnection connection, bool allowAssetsMismatch,
                     return std::unexpected(std::move(compressionNameResult.error()));
                 auto compressionName = std::move(*compressionNameResult);
                 if (compressed) {
-                    if (!NET_COMPRESSION_MODE_NAMES)
-                        return std::unexpected(NET_COMPRESSION_MODE_NAMES.error());
                     auto compressionResult =
-                        NET_COMPRESSION_MODE_NAMES->maybe_left(compressionName);
+                        maybe_enum_value<NET_COMPRESSION_MODE_NAMES>(compressionName);
                     if (!compressionResult)
                         return std::unexpected(std::move(compressionResult.error()));
                     auto compression = std::move(*compressionResult);
@@ -396,13 +394,12 @@ UniverseClient::connect(UniverseConnection connection, bool allowAssetsMismatch,
                         return String(
                             Star::format("Join failed! Unknown net stream connection type '{}'",
                                          compressionName));
-                    auto nameResult = NET_COMPRESSION_MODE_NAMES->get_right(*compression);
+                    auto nameResult = enum_name<NET_COMPRESSION_MODE_NAMES>(*compression);
                     if (!nameResult)
                         return std::unexpected(std::move(nameResult.error()));
-                    auto name = std::move(*nameResult);
                     auto operation6 =
                         root_.logger().info("UniverseClient: Using '{}' network stream compression",
-                                            name.get());
+                                            *nameResult);
                     if (!operation6)
                         return std::unexpected(std::move(operation6.error()));
                     compressed->get().set_compression_stream_enabled(*compression ==

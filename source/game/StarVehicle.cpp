@@ -158,12 +158,10 @@ std::expected<void, StarException> Vehicle::initialize_(Root& rootContext, Json 
         config_value_("clientEntityMode", "ClientSlaveOnly").and_then(&Json::to_string);
     if (!clientModeName)
         return std::unexpected(std::move(clientModeName.error()));
-    if (!CLIENT_ENTITY_MODE_NAMES)
-        return std::unexpected(CLIENT_ENTITY_MODE_NAMES.error());
-    auto clientMode = CLIENT_ENTITY_MODE_NAMES->get_left(*clientModeName);
+    auto clientMode = enum_value<CLIENT_ENTITY_MODE_NAMES>(*clientModeName);
     if (!clientMode)
         return std::unexpected(std::move(clientMode.error()));
-    clientEntityMode_ = clientMode->get();
+    clientEntityMode_ = *clientMode;
 
     auto script = config_value_("script").and_then(&Json::to_string);
     if (!script)
@@ -405,12 +403,10 @@ std::expected<void, StarException> Vehicle::parse_lounge_positions_() {
         if (!orientationName)
             return std::unexpected(std::move(orientationName.error()));
         if (*orientationName) {
-            if (!LOUNGE_ORIENTATION_NAMES)
-                return std::unexpected(LOUNGE_ORIENTATION_NAMES.error());
-            auto orientation = LOUNGE_ORIENTATION_NAMES->get_left(**orientationName);
+            auto orientation = enum_value<LOUNGE_ORIENTATION_NAMES>(**orientationName);
             if (!orientation)
                 return std::unexpected(std::move(orientation.error()));
-            position.orientation.set(orientation->get());
+            position.orientation.set(*orientation);
         }
 
         auto emote = config.opt_string("emote");
@@ -832,12 +828,10 @@ std::expected<void, StarException> Vehicle::update(float dt, std::uint64_t) {
                 for (auto control : seat.slaveNewControls) {
                     if (!controlAllowed(control))
                         continue;
-                    if (!LOUNGE_CONTROL_NAMES)
-                        return std::unexpected(LOUNGE_CONTROL_NAMES.error());
-                    auto name = LOUNGE_CONTROL_NAMES->get_right(control);
+                    auto name = enum_name<LOUNGE_CONTROL_NAMES>(control);
                     if (!name)
                         return std::unexpected(std::move(name.error()));
-                    held.emplace_back(name->get());
+                    held.emplace_back(*name);
                 }
                 auto sent = animatorWorld->get().send_entity_message(entity_id(), "control_all",
                                                                      {index, std::move(held)});
@@ -850,9 +844,7 @@ std::expected<void, StarException> Vehicle::update(float dt, std::uint64_t) {
                     for (auto control : from) {
                         if (!controlAllowed(control) || exclude.contains(control))
                             continue;
-                        if (!LOUNGE_CONTROL_NAMES)
-                            return std::unexpected(LOUNGE_CONTROL_NAMES.error());
-                        auto name = LOUNGE_CONTROL_NAMES->get_right(control);
+                        auto name = enum_name<LOUNGE_CONTROL_NAMES>(control);
                         if (!name)
                             return std::unexpected(std::move(name.error()));
                         auto sent =
@@ -860,7 +852,7 @@ std::expected<void, StarException> Vehicle::update(float dt, std::uint64_t) {
                                                                      pressed
                                                                          ? String("control_on")
                                                                          : String("control_off"),
-                                                                     {index, name->get()});
+                                                                     {index, *name});
                         if (!sent)
                             return std::unexpected(std::move(sent.error()));
                     }
@@ -1038,12 +1030,7 @@ MessageResponseResult Vehicle::receive_message(ConnectionId connectionId, String
         auto name = value.string_ref();
         if (!name)
             return std::unexpected(std::move(name.error()));
-        if (!LOUNGE_CONTROL_NAMES)
-            return std::unexpected(LOUNGE_CONTROL_NAMES.error());
-        auto control = LOUNGE_CONTROL_NAMES->get_left(name->get());
-        if (!control)
-            return std::unexpected(std::move(control.error()));
-        return control->get();
+        return enum_value<LOUNGE_CONTROL_NAMES>(name->get());
     };
 
     switch (**command) {
@@ -1371,13 +1358,12 @@ std::expected<LuaCallbacks, StarException> Vehicle::make_vehicle_callbacks_() {
                                         auto lounge = loungePositions_.get(loungeName);
                                         if (!lounge)
                                             return std::unexpected(std::move(lounge.error()));
-                                        if (!LOUNGE_CONTROL_NAMES)
-                                            return std::unexpected(LOUNGE_CONTROL_NAMES.error());
-                                        auto control = LOUNGE_CONTROL_NAMES->get_left(controlName);
+                                        auto control =
+                                            enum_value<LOUNGE_CONTROL_NAMES>(controlName);
                                         if (!control)
                                             return std::unexpected(std::move(control.error()));
                                         auto const& states = lounge->get().masterControlState;
-                                        auto state = states.find_ref(control->get());
+                                        auto state = states.find_ref(*control);
                                         return state && (state->get().masterHeld ||
                                                          !state->get().slavesHeld.empty());
                                     });
@@ -1470,14 +1456,11 @@ std::expected<LuaCallbacks, StarException> Vehicle::make_vehicle_callbacks_() {
                                         auto result993 = loungePositions_.get(name);
                                         if (!result993)
                                             return std::unexpected(std::move(result993.error()));
-                                        if (!LOUNGE_ORIENTATION_NAMES)
-                                            return std::unexpected(
-                                                LOUNGE_ORIENTATION_NAMES.error());
-                                        auto result994 =
-                                            LOUNGE_ORIENTATION_NAMES->get_left(orientation);
-                                        if (!result994)
-                                            return std::unexpected(std::move(result994.error()));
-                                        result993->get().orientation.set(result994->get());
+                                        auto parsed =
+                                            enum_value<LOUNGE_ORIENTATION_NAMES>(orientation);
+                                        if (!parsed)
+                                            return std::unexpected(std::move(parsed.error()));
+                                        result993->get().orientation.set(*parsed);
                                         return {};
                                     });
     if (!result1109)

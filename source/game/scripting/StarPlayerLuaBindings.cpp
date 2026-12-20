@@ -1378,13 +1378,10 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
                                         [&player](String const& emote,
                                                   std::optional<float> cooldown)
                                             -> std::expected<void, StarException> {
-                                            if (!HUMANOID_EMOTE_NAMES)
-                                                return std::unexpected(
-                                                    HUMANOID_EMOTE_NAMES.error());
-                                            auto value = HUMANOID_EMOTE_NAMES->get_left(emote);
+                                            auto value = enum_value<HUMANOID_EMOTE_NAMES>(emote);
                                             if (!value)
                                                 return std::unexpected(std::move(value.error()));
-                                            player.add_emote(value->get(), cooldown);
+                                            player.add_emote(*value, cooldown);
                                             return {};
                                         });
         !registered)
@@ -1397,12 +1394,10 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
                                                                                           float())),
                                                                 StarException> {
                                        auto emote = player.current_emote();
-                                       if (!HUMANOID_EMOTE_NAMES)
-                                           return std::unexpected(HUMANOID_EMOTE_NAMES.error());
-                                       auto name = HUMANOID_EMOTE_NAMES->get_right(emote.first);
+                                       auto name = enum_name<HUMANOID_EMOTE_NAMES>(emote.first);
                                        if (!name)
                                            return std::unexpected(std::move(name.error()));
-                                       return lua_tuple_return(name->get(), emote.second);
+                                       return lua_tuple_return(String(*name), emote.second);
                                    });
         !registered)
         return std::unexpected(std::move(registered.error()));
@@ -1418,13 +1413,11 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
     if (auto registered =
             callbacks.register_callback("currentState",
                                         [&player]() -> std::expected<String, StarException> {
-                                            if (!Player::STATE_NAMES)
-                                                return std::unexpected(Player::STATE_NAMES.error());
-                                            auto value = Player::STATE_NAMES->get_right(
+                                            auto value = enum_name<Player::STATE_NAMES>(
                                                 player.current_state());
                                             if (!value)
                                                 return std::unexpected(std::move(value.error()));
-                                            return value->get();
+                                            return String(*value);
                                         });
         !registered)
         return std::unexpected(std::move(registered.error()));
@@ -2242,13 +2235,11 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
                                                 player.quest_manager()->find_quest(questId);
                                             if (!quest)
                                                 return {};
-                                            if (!QUEST_STATE_NAMES)
-                                                return std::unexpected(QUEST_STATE_NAMES.error());
                                             auto state =
-                                                QUEST_STATE_NAMES->get_right(quest->state());
+                                                enum_name<QUEST_STATE_NAMES>(quest->state());
                                             if (!state)
                                                 return std::unexpected(std::move(state.error()));
-                                            return state->get();
+                                            return String(*state);
                                         });
         !registered)
         return std::unexpected(std::move(registered.error()));

@@ -106,12 +106,6 @@ import star.stored_functions;
 import star.math_common;
 namespace Star {
 
-extern std::expected<EnumMap<ArmorType>, StarException> const ARMOR_TYPE_NAMES =
-    EnumMap<ArmorType>::create({{ArmorType::Head, "Head"},
-                                {ArmorType::Chest, "Chest"},
-                                {ArmorType::Legs, "Legs"},
-                                {ArmorType::Back, "Back"}});
-
 std::expected<void, StarException>
 ArmorItem::initialize_armor(Json const& config, String const& directory, Json const& data) {
     auto initialized = initialize(config, directory, data);
@@ -202,23 +196,21 @@ ArmorItem::initialize_armor(Json const& config, String const& directory, Json co
     if (!hiddenTypes)
         return std::unexpected(std::move(hiddenTypes.error()));
     if (*hiddenTypes) {
-        auto types = hiddenTypes->to_array();
+        auto types = hiddenTypes->array_ref();
         if (!types)
             return std::unexpected(std::move(types.error()));
         armorTypesToHide_.emplace();
-        for (auto const& value : *types) {
+        for (auto const& value : types->get()) {
             if (!value.is_type(Json::Type::String))
                 continue;
-            auto name = value.to_string();
+            auto name = value.string_ref();
             if (!name)
                 return std::unexpected(std::move(name.error()));
-            if (!ARMOR_TYPE_NAMES)
-                return std::unexpected(ARMOR_TYPE_NAMES.error());
-            auto type = ARMOR_TYPE_NAMES->find_left_ref(*name);
+            auto type = maybe_enum_value<ARMOR_TYPE_NAMES>(name->get());
             if (!type)
                 return std::unexpected(std::move(type.error()));
             if (*type)
-                armorTypesToHide_->add((*type)->get());
+                armorTypesToHide_->add(**type);
         }
     }
     auto hideBody = config.get_bool("hideBody", false);

@@ -42,7 +42,14 @@ enum class QuestState {
     // Failed - the quest finished unsuccessfully or the player abandoned it
     Failed
 };
-extern std::expected<EnumMap<QuestState>, StarException> const QUEST_STATE_NAMES;
+inline constexpr auto QUEST_STATE_NAMES =
+    sorted_enum_names(std::to_array<std::pair<QuestState, std::string_view>>({
+        {QuestState::New, "New"},
+        {QuestState::Offer, "Offer"},
+        {QuestState::Active, "Active"},
+        {QuestState::Complete, "Complete"},
+        {QuestState::Failed, "Failed"},
+    }));
 
 class Quest {
     struct ConstructionKey {

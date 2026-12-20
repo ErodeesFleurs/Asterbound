@@ -19,7 +19,13 @@ namespace Star {
 struct ClientCustomWorldId;
 
 enum class WarpMode : std::uint8_t { None, BeamOnly, DeployOnly, BeamOrDeploy };
-extern std::expected<EnumMap<WarpMode>, StarException> const WARP_MODE_NAMES;
+inline constexpr auto WARP_MODE_NAMES =
+    sorted_enum_names(std::to_array<std::pair<WarpMode, std::string_view>>({
+        {WarpMode::None, "None"},
+        {WarpMode::BeamOnly, "BeamOnly"},
+        {WarpMode::DeployOnly, "DeployOnly"},
+        {WarpMode::BeamOrDeploy, "BeamOrDeploy"},
+    }));
 
 struct InstanceWorldId {
     friend std::expected<std::reference_wrapper<DataStream>, StarException>

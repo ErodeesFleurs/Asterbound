@@ -23,7 +23,11 @@ namespace Star {
 class Root;
 class Assets;
 namespace tiled {
-extern std::expected<EnumMap<TileLayer>, StarException> const LAYER_NAMES;
+inline constexpr auto LAYER_NAMES =
+    sorted_enum_names(std::to_array<std::pair<TileLayer, std::string_view>>({
+        {TileLayer::Foreground, "front"},
+        {TileLayer::Background, "back"},
+    }));
 
 // Tiled stores property values as strings, including encoded JSON values.
 class Properties {

@@ -32,7 +32,19 @@ enum class PaneAnchor {
     CenterRight,
     Center
 };
-extern std::expected<EnumMap<PaneAnchor>, StarException> const PANE_ANCHOR_NAMES;
+inline constexpr auto PANE_ANCHOR_NAMES =
+    sorted_enum_names(std::to_array<std::pair<PaneAnchor, std::string_view>>({
+        {PaneAnchor::None, "none"},
+        {PaneAnchor::BottomLeft, "bottomLeft"},
+        {PaneAnchor::BottomRight, "bottomRight"},
+        {PaneAnchor::TopLeft, "topLeft"},
+        {PaneAnchor::TopRight, "topRight"},
+        {PaneAnchor::CenterBottom, "centerBottom"},
+        {PaneAnchor::CenterTop, "centerTop"},
+        {PaneAnchor::CenterLeft, "centerLeft"},
+        {PaneAnchor::CenterRight, "centerRight"},
+        {PaneAnchor::Center, "center"},
+    }));
 
 // Interface-pixel origin of an anchored pane, before authored offsets.
 Vec2I pane_anchor_base(PaneAnchor anchor, Vec2I windowSize, Vec2I paneSize);

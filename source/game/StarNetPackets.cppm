@@ -207,7 +207,11 @@ enum class PacketType : std::uint8_t {
 [[nodiscard]] std::expected<PacketType, StarException> packet_type_from_name(StringView name);
 
 enum class NetCompressionMode : std::uint8_t { None, Zstd };
-extern std::expected<EnumMap<NetCompressionMode>, StarException> const NET_COMPRESSION_MODE_NAMES;
+inline constexpr auto NET_COMPRESSION_MODE_NAMES =
+    sorted_enum_names(std::to_array<std::pair<NetCompressionMode, std::string_view>>({
+        {NetCompressionMode::None, "None"},
+        {NetCompressionMode::Zstd, "Zstd"},
+    }));
 
 enum class PacketCompressionMode : std::uint8_t { Disabled, Automatic, Enabled };
 

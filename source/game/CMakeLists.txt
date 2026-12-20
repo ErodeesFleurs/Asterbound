@@ -603,7 +603,6 @@ add_library(
   interfaces/StarAnchorableEntity.cpp
   interfaces/StarBeamItem.cpp
   interfaces/StarContainerEntity.cpp
-  interfaces/StarDamageBarEntity.cpp
   interfaces/StarEntity.cpp
   interfaces/StarFireableItem.cpp
   interfaces/StarInteractiveEntity.cpp

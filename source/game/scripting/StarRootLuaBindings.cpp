@@ -225,11 +225,12 @@ material_sound(Root& root, String const& materialName, std::optional<String> con
 namespace Star {
 
 enum VariantTerrainLayer { Background, Platform, Foreground };
-auto const VARIANT_TERRAIN_LAYER_NAMES = EnumMap<VariantTerrainLayer>::create({
-    {VariantTerrainLayer::Background, "Background"},
-    {VariantTerrainLayer::Platform, "Platform"},
-    {VariantTerrainLayer::Foreground, "Foreground"},
-});
+inline constexpr auto VARIANT_TERRAIN_LAYER_NAMES =
+    sorted_enum_names(std::to_array<std::pair<VariantTerrainLayer, std::string_view>>({
+        {VariantTerrainLayer::Background, "Background"},
+        {VariantTerrainLayer::Platform, "Platform"},
+        {VariantTerrainLayer::Foreground, "Foreground"},
+    }));
 
 // The held generation supplies both named and implicit provider attribution.
 static std::expected<std::reference_wrapper<String const>, StarException>
@@ -630,17 +631,14 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_root_callbacks(
                                              [getVariant](Vec2U const& tilePosition,
                                                           String const& layer, unsigned variants)
                                                  -> std::expected<unsigned, StarException> {
-                                                 if (!VARIANT_TERRAIN_LAYER_NAMES)
-                                                     return std::unexpected(
-                                                         VARIANT_TERRAIN_LAYER_NAMES.error());
                                                  auto terrainLayer =
-                                                     VARIANT_TERRAIN_LAYER_NAMES->get_left(layer);
+                                                     enum_value<VARIANT_TERRAIN_LAYER_NAMES>(layer);
                                                  if (!terrainLayer)
                                                      return std::unexpected(
                                                          std::move(terrainLayer.error()));
                                                  return getVariant(tilePosition.x(),
                                                                    tilePosition.y(), false,
-                                                                   terrainLayer->get(), variants);
+                                                                   *terrainLayer, variants);
                                              });
         !r)
         return std::unexpected(std::move(r.error()));
@@ -649,17 +647,14 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_root_callbacks(
                                              [getVariant](Vec2U const& tilePosition,
                                                           String const& layer, unsigned variants)
                                                  -> std::expected<unsigned, StarException> {
-                                                 if (!VARIANT_TERRAIN_LAYER_NAMES)
-                                                     return std::unexpected(
-                                                         VARIANT_TERRAIN_LAYER_NAMES.error());
                                                  auto terrainLayer =
-                                                     VARIANT_TERRAIN_LAYER_NAMES->get_left(layer);
+                                                     enum_value<VARIANT_TERRAIN_LAYER_NAMES>(layer);
                                                  if (!terrainLayer)
                                                      return std::unexpected(
                                                          std::move(terrainLayer.error()));
                                                  return getVariant(tilePosition.x(),
                                                                    tilePosition.y(), true,
-                                                                   terrainLayer->get(), variants);
+                                                                   *terrainLayer, variants);
                                              });
         !r)
         return std::unexpected(std::move(r.error()));

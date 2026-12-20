@@ -1,6 +1,7 @@
 import star.format;
 import star.json;
 import star.string;
+import star.string_view;
 import star.list;
 import star.bi_map;
 import std;
@@ -24,8 +25,6 @@ EmoteProcessor::create(Assets const& assets) {
     auto bindings = groups->object_ref();
     if (!bindings)
         return std::unexpected(std::move(bindings.error()));
-    if (!HUMANOID_EMOTE_NAMES)
-        return std::unexpected(HUMANOID_EMOTE_NAMES.error());
     EmoteProcessor result;
     for (auto const& [name, entries] : bindings->get()) {
         auto array = entries.array_ref();
@@ -33,7 +32,7 @@ EmoteProcessor::create(Assets const& assets) {
             return std::unexpected(std::move(array.error()));
         if (array->get().empty())
             continue;
-        auto emote = HUMANOID_EMOTE_NAMES->get_left(name);
+        auto emote = enum_value<HUMANOID_EMOTE_NAMES>(name);
         if (!emote)
             return std::unexpected(std::move(emote.error()));
         for (auto const& text : array->get()) {
@@ -47,7 +46,7 @@ EmoteProcessor::create(Assets const& assets) {
                             : *length == needle.utf8().size() ? BindingEncoding::Ascii
                                                               : BindingEncoding::Utf8;
             result.bindings_.emplace_back(length ? static_cast<float>(*length) * 0.01f : 0.f,
-                                          encoding, needle, emote->get());
+                                          encoding, needle, *emote);
         }
     }
     return std::make_shared<EmoteProcessor>(std::move(result));

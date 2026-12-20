@@ -861,16 +861,14 @@ EnvironmentPainter::prepare_debris_cache_(SkyRenderData const& sky) {
         if (!names)
             return std::unexpected(std::move(names.error()));
         if (*names) {
-            if (!SKY_TYPE_NAMES)
-                return std::unexpected(SKY_TYPE_NAMES.error());
             allowedTypes.emplace();
             for (auto const& entry : **names) {
                 auto name = entry.to_string();
                 if (!name)
                     return std::unexpected(std::move(name.error()));
                 // Unlike the enum map's name lookup, this list historically used exact matches.
-                for (auto const& [type, canonicalName] : *SKY_TYPE_NAMES) {
-                    if (*name == canonicalName) {
+                for (auto const& [type, canonicalName] : SKY_TYPE_NAMES) {
+                    if (name->utf8() == canonicalName) {
                         allowedTypes->set(std::to_underlying(type));
                         break;
                     }

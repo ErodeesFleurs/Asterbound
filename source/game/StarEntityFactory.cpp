@@ -44,28 +44,14 @@ concept disk_storable_entity = std::derived_from<T, Entity> && requires(T& entit
     { entity.disk_store() } -> std::same_as<std::expected<Json, StarException>>;
 };
 
-std::unexpected<StarException> unsupported_entity_type(EntityType type,
-                                                       std::format_string<String> message) {
-    if (!ENTITY_TYPE_NAMES)
-        return std::unexpected(ENTITY_TYPE_NAMES.error());
-    auto name = ENTITY_TYPE_NAMES->get_right(type);
+std::unexpected<StarException>
+unsupported_entity_type(EntityType type, std::format_string<std::string_view> message) {
+    auto name = enum_name<ENTITY_TYPE_NAMES>(type);
     if (!name)
         return std::unexpected(std::move(name.error()));
-    return std::unexpected<StarException>(EntityFactoryException::format(message, name->get()));
+    return std::unexpected<StarException>(EntityFactoryException::format(message, *name));
 }
 }  // namespace
-
-std::expected<EnumMap<EntityType>, StarException> const EntityFactory::ENTITY_STORAGE_IDENTIFIERS =
-    EnumMap<EntityType>::create({{EntityType::Player, "PlayerEntity"},
-                                 {EntityType::Monster, "MonsterEntity"},
-                                 {EntityType::Object, "ObjectEntity"},
-                                 {EntityType::ItemDrop, "ItemDropEntity"},
-                                 {EntityType::Projectile, "ProjectileEntity"},
-                                 {EntityType::Plant, "PlantEntity"},
-                                 {EntityType::PlantDrop, "PlantDropEntity"},
-                                 {EntityType::Npc, "NpcEntity"},
-                                 {EntityType::Stagehand, "StagehandEntity"},
-                                 {EntityType::Vehicle, "VehicleEntity"}});
 
 EntityFactory::EntityFactory(ResourceInputs<EntityFactory> const& inputs, Root& root)
     : root_(root),
@@ -246,38 +232,32 @@ EntityFactory::load_versioned_json(VersionedJson const& versionedJson,
                                    EntityType expectedType) const {
     std::unique_lock locker(mutex_, std::defer_lock);
     lock_with_diagnostics(locker);
-    if (!ENTITY_STORAGE_IDENTIFIERS)
-        return std::unexpected(ENTITY_STORAGE_IDENTIFIERS.error());
-    auto identifier = ENTITY_STORAGE_IDENTIFIERS->get_right(expectedType);
+    auto identifier = enum_name<ENTITY_STORAGE_IDENTIFIERS>(expectedType);
     if (!identifier)
         return std::unexpected(std::move(identifier.error()));
-    return versioningDatabase_->load_versioned_json(versionedJson, identifier->get());
+    return versioningDatabase_->load_versioned_json(versionedJson, *identifier);
 }
 
 std::expected<VersionedJson, StarException>
 EntityFactory::store_versioned_json(EntityType type, Json const& store) const {
     // This only wraps caller-owned JSON; the versioning database locks its own lookup.
-    if (!ENTITY_STORAGE_IDENTIFIERS)
-        return std::unexpected(ENTITY_STORAGE_IDENTIFIERS.error());
-    auto identifier = ENTITY_STORAGE_IDENTIFIERS->get_right(type);
+    auto identifier = enum_name<ENTITY_STORAGE_IDENTIFIERS>(type);
     if (!identifier)
         return std::unexpected(std::move(identifier.error()));
-    return versioningDatabase_->make_current_versioned_json(identifier->get(), store);
+    return versioningDatabase_->make_current_versioned_json(*identifier, store);
 }
 
 std::expected<std::shared_ptr<Entity>, StarException>
 EntityFactory::load_versioned_entity(VersionedJson const& versionedJson) const {
     std::unique_lock locker(mutex_, std::defer_lock);
     lock_with_diagnostics(locker);
-    if (!ENTITY_STORAGE_IDENTIFIERS)
-        return std::unexpected(ENTITY_STORAGE_IDENTIFIERS.error());
-    auto type = ENTITY_STORAGE_IDENTIFIERS->get_left(versionedJson.identifier);
+    auto type = enum_value<ENTITY_STORAGE_IDENTIFIERS>(versionedJson.identifier);
     if (!type)
         return std::unexpected(std::move(type.error()));
     auto store = versioningDatabase_->load_versioned_json(versionedJson, versionedJson.identifier);
     if (!store)
         return std::unexpected(std::move(store.error()));
-    return disk_load_entity_locked_(type->get(), *store);
+    return disk_load_entity_locked_(*type, *store);
 }
 
 std::expected<VersionedJson, StarException>

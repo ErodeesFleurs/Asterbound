@@ -36,10 +36,21 @@ enum class WorldParametersType : std::uint8_t {
     AsteroidsWorldParameters,
     FloatingDungeonWorldParameters
 };
-extern std::expected<EnumMap<WorldParametersType>, StarException> const WORLD_PARAMETERS_TYPE_NAMES;
+inline constexpr auto WORLD_PARAMETERS_TYPE_NAMES =
+    sorted_enum_names(std::to_array<std::pair<WorldParametersType, std::string_view>>({
+        {WorldParametersType::TerrestrialWorldParameters, "TerrestrialWorldParameters"},
+        {WorldParametersType::AsteroidsWorldParameters, "AsteroidsWorldParameters"},
+        {WorldParametersType::FloatingDungeonWorldParameters, "FloatingDungeonWorldParameters"},
+    }));
 
 enum class BeamUpRule : std::uint8_t { Nowhere, Surface, Anywhere, AnywhereWithWarning };
-extern std::expected<EnumMap<BeamUpRule>, StarException> const BEAM_UP_RULE_NAMES;
+inline constexpr auto BEAM_UP_RULE_NAMES =
+    sorted_enum_names(std::to_array<std::pair<BeamUpRule, std::string_view>>({
+        {BeamUpRule::Nowhere, "Nowhere"},
+        {BeamUpRule::Surface, "Surface"},
+        {BeamUpRule::Anywhere, "Anywhere"},
+        {BeamUpRule::AnywhereWithWarning, "AnywhereWithWarning"},
+    }));
 
 enum class WorldEdgeForceRegionType : std::uint8_t { None, Top, Bottom, TopAndBottom };
 

@@ -310,18 +310,13 @@ LoungeableObject::set_orientation_index(std::size_t orientationIndex) {
         auto orientationConfigResult = config_value("sitOrientation", "sit");
         if (!orientationConfigResult)
             return std::unexpected(std::move(orientationConfigResult.error()));
-        auto orientationConfig = std::move(*orientationConfigResult);
-        auto orientationNameResult = orientationConfig.to_string();
-        if (!orientationNameResult)
-            return std::unexpected(std::move(orientationNameResult.error()));
-        auto orientationName = std::move(*orientationNameResult);
-        if (!LOUNGE_ORIENTATION_NAMES)
-            return std::unexpected(LOUNGE_ORIENTATION_NAMES.error());
-        auto orientationResult = LOUNGE_ORIENTATION_NAMES->get_left(orientationName);
-        if (!orientationResult)
-            return std::unexpected(std::move(orientationResult.error()));
-        auto orientation = std::move(*orientationResult);
-        sitOrientation_ = orientation.get();
+        auto orientationName = orientationConfigResult->string_ref();
+        if (!orientationName)
+            return std::unexpected(std::move(orientationName.error()));
+        auto orientation = enum_value<LOUNGE_ORIENTATION_NAMES>(orientationName->get());
+        if (!orientation)
+            return std::unexpected(std::move(orientation.error()));
+        sitOrientation_ = *orientation;
         auto effectsConfigResult = config_value("sitStatusEffects", JsonArray());
         if (!effectsConfigResult)
             return std::unexpected(std::move(effectsConfigResult.error()));

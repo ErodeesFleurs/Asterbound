@@ -160,17 +160,11 @@ lua_bindings::make_entity_callbacks(Entity const& entity) {
             callbacks.register_callback("position", [&entity]() { return entity.position(); });
         !registration)
         return std::unexpected(std::move(registration.error()));
-    if (auto registration =
-            callbacks.register_callback("entityType",
-                                        [&entity]() -> std::expected<String, StarException> {
-                                            if (!ENTITY_TYPE_NAMES)
-                                                return std::unexpected(ENTITY_TYPE_NAMES.error());
-                                            auto name =
-                                                ENTITY_TYPE_NAMES->get_right(entity.entity_type());
-                                            if (!name)
-                                                return std::unexpected(std::move(name.error()));
-                                            return name->get();
-                                        });
+    if (auto registration = callbacks.register_callback("entityType",
+                                                        [&entity]() {
+                                                            return enum_name<ENTITY_TYPE_NAMES>(
+                                                                entity.entity_type());
+                                                        });
         !registration)
         return std::unexpected(std::move(registration.error()));
     if (auto registration =

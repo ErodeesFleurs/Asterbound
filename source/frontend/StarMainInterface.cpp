@@ -862,12 +862,10 @@ std::expected<JsonArray, StarException> MainInterface::pane_input_targets() cons
 }
 
 std::expected<bool, StarException> MainInterface::pane_layer_occupied(String const& layer) const {
-    if (!PANE_LAYER_NAMES)
-        return std::unexpected(PANE_LAYER_NAMES.error());
-    auto parsed = PANE_LAYER_NAMES->get_left(layer);
+    auto parsed = enum_value<PANE_LAYER_NAMES>(layer);
     if (!parsed)
         return std::unexpected(std::move(parsed.error()));
-    return paneManager_.has_pane({parsed->get()});
+    return paneManager_.has_pane({*parsed});
 }
 
 std::expected<void, StarException> MainInterface::create_pane(String const& id, Json config,
@@ -878,9 +876,7 @@ std::expected<void, StarException> MainInterface::create_pane(String const& id, 
     if (!*available || paneInstances_.contains(id))
         return std::unexpected(
             GuiException(Star::format("Pane id '{}' is already registered", id)));
-    if (!PANE_LAYER_NAMES)
-        return std::unexpected(PANE_LAYER_NAMES.error());
-    auto parsed = PANE_LAYER_NAMES->get_left(layer);
+    auto parsed = enum_value<PANE_LAYER_NAMES>(layer);
     if (!parsed)
         return std::unexpected(std::move(parsed.error()));
     auto pane = BaseScriptPane::create(context(), std::move(config));
@@ -888,7 +884,7 @@ std::expected<void, StarException> MainInterface::create_pane(String const& id, 
         return std::unexpected(std::move(pane.error()));
     if (auto bound = bind_ui_capabilities(**pane, uiRoot_, uiCapabilities_); !bound)
         return std::unexpected(std::move(bound.error()));
-    auto entry = paneInstances_.try_emplace(id, std::move(*pane), parsed->get()).first;
+    auto entry = paneInstances_.try_emplace(id, std::move(*pane), *parsed).first;
     paneIds_.emplace(entry->second.first, std::cref(entry->first));
     return {};
 }
@@ -2600,12 +2596,10 @@ MainInterface::display_script_pane_(std::shared_ptr<ScriptPane>& scriptPane,
     if (!layerName)
         return std::unexpected(std::move(layerName.error()));
     if (*layerName) {
-        if (!PANE_LAYER_NAMES)
-            return std::unexpected(PANE_LAYER_NAMES.error());
-        auto parsed = PANE_LAYER_NAMES->get_left(**layerName);
+        auto parsed = enum_value<PANE_LAYER_NAMES>(**layerName);
         if (!parsed)
             return std::unexpected(std::move(parsed.error()));
-        layer = parsed->get();
+        layer = *parsed;
     }
     auto withInventory = scriptPane->open_with_inventory();
     if (!withInventory)

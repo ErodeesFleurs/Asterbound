@@ -17,7 +17,6 @@ import star.casting;
 import star.vector;
 import star.game_types;
 import star.strong_typedef;
-import star.bi_map;
 import star.rpc_promise;
 import star.lua_root;
 import star.drawable;
@@ -43,27 +42,6 @@ import star.force_regions;
 import star.world;
 
 namespace Star {
-
-extern std::expected<EnumMap<LoungeOrientation>, StarException> const LOUNGE_ORIENTATION_NAMES =
-    EnumMap<LoungeOrientation>::create({{LoungeOrientation::None, "none"},
-                                        {LoungeOrientation::Sit, "sit"},
-                                        {LoungeOrientation::Lay, "lay"},
-                                        {LoungeOrientation::Stand, "stand"}});
-
-extern std::expected<EnumMap<LoungeControl>, StarException> const LOUNGE_CONTROL_NAMES =
-    EnumMap<LoungeControl>::create({
-        {LoungeControl::Left, "Left"},
-        {LoungeControl::Right, "Right"},
-        {LoungeControl::Down, "Down"},
-        {LoungeControl::Up, "Up"},
-        {LoungeControl::Jump, "Jump"},
-        {LoungeControl::PrimaryFire, "PrimaryFire"},
-        {LoungeControl::AltFire, "AltFire"},
-        {LoungeControl::Special1, "Special1"},
-        {LoungeControl::Special2, "Special2"},
-        {LoungeControl::Special3, "Special3"},
-        {LoungeControl::Walk, "Walk"},
-    });
 
 std::expected<std::shared_ptr<EntityAnchor const>, StarException>
 LoungeableEntity::anchor(std::size_t anchorPositionIndex) const {

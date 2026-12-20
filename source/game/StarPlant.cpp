@@ -84,15 +84,6 @@ import star.math_common;
 import star.algorithm;
 namespace Star {
 
-std::expected<EnumMap<Plant::RotationType>, StarException> const Plant::ROTATION_TYPE_NAMES =
-    EnumMap<Plant::RotationType>::create({
-        {Plant::RotationType::DontRotate, "dontRotate"},
-        {Plant::RotationType::RotateBranch, "rotateBranch"},
-        {Plant::RotationType::RotateLeaves, "rotateLeaves"},
-        {Plant::RotationType::RotateCrownBranch, "rotateCrownBranch"},
-        {Plant::RotationType::RotateCrownLeaves, "rotateCrownLeaves"},
-    });
-
 namespace {
 
 // The object owner stays alive in the caller. Keep the iteration order used
@@ -1264,13 +1255,11 @@ std::expected<void, StarException> Plant::read_pieces_from_json_(Json const& pie
                                      auto rotationName = value.get_string("rotationType");
                                      if (!rotationName)
                                          return std::unexpected(std::move(rotationName.error()));
-                                     if (!ROTATION_TYPE_NAMES)
-                                         return std::unexpected(ROTATION_TYPE_NAMES.error());
                                      auto rotationType =
-                                         ROTATION_TYPE_NAMES->get_left(*rotationName);
+                                         enum_value<ROTATION_TYPE_NAMES>(*rotationName);
                                      if (!rotationType)
                                          return std::unexpected(std::move(rotationType.error()));
-                                     piece.rotationType = rotationType->get();
+                                     piece.rotationType = *rotationType;
                                      auto rotationOffset = value.get_float("rotationOffset");
                                      if (!rotationOffset)
                                          return std::unexpected(std::move(rotationOffset.error()));
@@ -1303,17 +1292,15 @@ std::expected<Json, StarException> Plant::write_pieces_to_json_() const {
     return json_from_list<PlantPiece>(pieces_,
                                       [](PlantPiece const& piece)
                                           -> std::expected<Json, StarException> {
-                                          if (!ROTATION_TYPE_NAMES)
-                                              return std::unexpected(ROTATION_TYPE_NAMES.error());
                                           auto rotationName =
-                                              ROTATION_TYPE_NAMES->get_right(piece.rotationType);
+                                              enum_name<ROTATION_TYPE_NAMES>(piece.rotationType);
                                           if (!rotationName)
                                               return std::unexpected(
                                                   std::move(rotationName.error()));
                                           return JsonObject{
                                               {"image", piece.image},
                                               {"offset", json_from_vec2f(piece.offset)},
-                                              {"rotationType", rotationName->get()},
+                                              {"rotationType", *rotationName},
                                               {"rotationOffset", piece.rotationOffset},
                                               {"structuralSegment", piece.structuralSegment},
                                               {"kind", piece.kind},

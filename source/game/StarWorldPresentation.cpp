@@ -1251,15 +1251,13 @@ WorldClient::render(WorldRenderData& renderData, unsigned bufferTiles,
                         issue = e.what();
                     }
 
-                    if (!ENTITY_TYPE_NAMES)
-                        return std::unexpected(ENTITY_TYPE_NAMES.error());
-                    auto result63 = ENTITY_TYPE_NAMES->get_right(entity->entity_type());
-                    if (!result63)
-                        return std::unexpected(std::move(result63.error()));
+                    auto typeName = enum_name<ENTITY_TYPE_NAMES>(entity->entity_type());
+                    if (!typeName)
+                        return std::unexpected(std::move(typeName.error()));
                     auto result64 =
                         self.services()
                             .logger.error("WorldClient: Exception caught in {}::render ({}): {}",
-                                          result63->get(), entity->entity_id(), issue);
+                                          *typeName, entity->entity_id(), issue);
                     if (!result64)
                         return std::unexpected(std::move(result64.error()));
                     auto toolUser = as<ToolUserEntity>(entity);

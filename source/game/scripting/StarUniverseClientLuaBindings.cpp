@@ -367,12 +367,10 @@ lua_bindings::make_universe_client_thread_callbacks(Root& root, UniverseClient& 
                 if (!beamUpRule)
                     return std::unexpected(std::move(beamUpRule.error()));
                 if (*beamUpRule) {
-                    if (!BEAM_UP_RULE_NAMES)
-                        return std::unexpected(BEAM_UP_RULE_NAMES.error());
-                    auto rule = BEAM_UP_RULE_NAMES->get_left(**beamUpRule);
+                    auto rule = enum_value<BEAM_UP_RULE_NAMES>(**beamUpRule);
                     if (!rule)
                         return std::unexpected(std::move(rule.error()));
-                    (*worldParameters)->beamUpRule = rule->get();
+                    (*worldParameters)->beamUpRule = *rule;
                 }
                 auto disableDeathDrops = worldConfig.get_bool("disableDeathDrops", false);
                 if (!disableDeathDrops)

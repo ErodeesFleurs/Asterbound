@@ -174,7 +174,13 @@ public:
     ClientEntityMode client_entity_mode() const override;
 private:
     enum class Mode { Intangible, Available, Taken, Dead };
-    static std::expected<EnumMap<Mode>, StarException> const MODE_NAMES;
+    inline static constexpr auto MODE_NAMES =
+        sorted_enum_names(std::to_array<std::pair<Mode, std::string_view>>({
+            {Mode::Intangible, "Intangible"},
+            {Mode::Available, "Available"},
+            {Mode::Taken, "Taken"},
+            {Mode::Dead, "Dead"},
+        }));
 
     [[nodiscard]]
     std::expected<void, StarException> initialize_();

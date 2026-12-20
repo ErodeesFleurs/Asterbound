@@ -161,12 +161,10 @@ std::expected<void, StarException> Npc::initialize_() {
         auto result10 = npcVariant.overrides.get_string("clientEntityMode", "ClientSlaveOnly");
         if (!result10)
             return std::unexpected(std::move(result10.error()));
-        if (!CLIENT_ENTITY_MODE_NAMES)
-            return std::unexpected(CLIENT_ENTITY_MODE_NAMES.error());
-        auto result11 = CLIENT_ENTITY_MODE_NAMES->get_left(std::move(*result10));
-        if (!result11)
-            return std::unexpected(std::move(result11.error()));
-        clientEntityMode_ = result11->get();
+        auto mode = enum_value<CLIENT_ENTITY_MODE_NAMES>(*result10);
+        if (!mode)
+            return std::unexpected(std::move(mode.error()));
+        clientEntityMode_ = *mode;
     }
 
     isInteractive_.set(false);
@@ -311,12 +309,10 @@ std::expected<void, StarException> Npc::load_state_(Json const& diskStore) {
     auto result39 = diskStore.get_string("humanoidState");
     if (!result39)
         return std::unexpected(std::move(result39.error()));
-    if (!Humanoid::STATE_NAMES)
-        return std::unexpected(Humanoid::STATE_NAMES.error());
-    auto result40 = Humanoid::STATE_NAMES->get_left(std::move(*result39));
+    auto result40 = enum_value<Humanoid::STATE_NAMES>(*result39);
     if (!result40)
         return std::unexpected(std::move(result40.error()));
-    auto result41 = std::move(*result38)->set_state(result40->get());
+    auto result41 = std::move(*result38)->set_state(*result40);
     if (!result41)
         return std::unexpected(std::move(result41.error()));
 
@@ -326,12 +322,10 @@ std::expected<void, StarException> Npc::load_state_(Json const& diskStore) {
     auto result43 = diskStore.get_string("humanoidEmoteState");
     if (!result43)
         return std::unexpected(std::move(result43.error()));
-    if (!HUMANOID_EMOTE_NAMES)
-        return std::unexpected(HUMANOID_EMOTE_NAMES.error());
-    auto result44 = HUMANOID_EMOTE_NAMES->get_left(std::move(*result43));
+    auto result44 = enum_value<HUMANOID_EMOTE_NAMES>(*result43);
     if (!result44)
         return std::unexpected(std::move(result44.error()));
-    auto result45 = std::move(*result42)->set_emote_state(result44->get());
+    auto result45 = std::move(*result42)->set_emote_state(*result44);
     if (!result45)
         return std::unexpected(std::move(result45.error()));
 
@@ -443,17 +437,13 @@ std::expected<Json, StarException> Npc::disk_store() const {
     auto result72 = humanoid();
     if (!result72)
         return std::unexpected(std::move(result72.error()));
-    if (!Humanoid::STATE_NAMES)
-        return std::unexpected(Humanoid::STATE_NAMES.error());
-    auto result73 = Humanoid::STATE_NAMES->get_right(std::move(*result72)->state());
+    auto result73 = enum_name<Humanoid::STATE_NAMES>((*result72)->state());
     if (!result73)
         return std::unexpected(std::move(result73.error()));
     auto result74 = humanoid();
     if (!result74)
         return std::unexpected(std::move(result74.error()));
-    if (!HUMANOID_EMOTE_NAMES)
-        return std::unexpected(HUMANOID_EMOTE_NAMES.error());
-    auto result75 = HUMANOID_EMOTE_NAMES->get_right(std::move(*result74)->emote_state());
+    auto result75 = enum_name<HUMANOID_EMOTE_NAMES>((*result74)->emote_state());
     if (!result75)
         return std::unexpected(std::move(result75.error()));
     auto result76 = effectEmitter_->to_json();
@@ -471,8 +461,8 @@ std::expected<Json, StarException> Npc::disk_store() const {
                       {"armor", std::move(*result70)},
                       {"tools", std::move(*result71)},
                       {"aimPosition", json_from_vec2f({xAimPosition_.get(), yAimPosition_.get()})},
-                      {"humanoidState", result73->get()},
-                      {"humanoidEmoteState", result75->get()},
+                      {"humanoidState", *result73},
+                      {"humanoidEmoteState", *result75},
                       {"isInteractive", isInteractive_.get()},
                       {"shifting", shifting_.get()},
                       {"damageOnTouch", damageOnTouch_.get()},
@@ -2039,12 +2029,10 @@ std::expected<LuaCallbacks, StarException> Npc::make_npc_callbacks_() {
         callbacks.register_callback("emote",
                                     [this](
                                         String const& arg1) -> std::expected<void, StarException> {
-                                        if (!HUMANOID_EMOTE_NAMES)
-                                            return std::unexpected(HUMANOID_EMOTE_NAMES.error());
-                                        auto result387 = HUMANOID_EMOTE_NAMES->get_left(arg1);
+                                        auto result387 = enum_value<HUMANOID_EMOTE_NAMES>(arg1);
                                         if (!result387)
                                             return std::unexpected(std::move(result387.error()));
-                                        return add_emote_(result387->get());
+                                        return add_emote_(*result387);
                                     });
     if (!result388)
         return std::unexpected(std::move(result388.error()));
@@ -2933,12 +2921,10 @@ std::expected<void, StarException> Npc::add_effect_emitters(StringSet const& emi
 
 std::expected<void, StarException> Npc::request_emote(String const& emote) {
     if (!emote.empty()) {
-        if (!HUMANOID_EMOTE_NAMES)
-            return std::unexpected(HUMANOID_EMOTE_NAMES.error());
-        auto result514 = HUMANOID_EMOTE_NAMES->get_left(emote);
+        auto result514 = enum_value<HUMANOID_EMOTE_NAMES>(emote);
         if (!result514)
             return std::unexpected(std::move(result514.error()));
-        auto state = result514->get();
+        auto state = *result514;
         if (state != HumanoidEmote::Idle &&
             (emoteState_ == HumanoidEmote::Idle || emoteState_ == HumanoidEmote::Blink))
             return add_emote_(state);

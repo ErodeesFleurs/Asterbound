@@ -305,12 +305,10 @@ std::expected<TmxTileLayer, StarException> TmxTileLayer::create(Json const& laye
     if (!name)
         return std::unexpected(std::move(name.error()));
     result.name_ = std::move(*name);
-    if (!tiled::LAYER_NAMES)
-        return std::unexpected(tiled::LAYER_NAMES.error());
-    auto tileLayer = tiled::LAYER_NAMES->get_left(result.name_);
+    auto tileLayer = enum_value<tiled::LAYER_NAMES>(result.name_);
     if (!tileLayer)
         return std::unexpected(std::move(tileLayer.error()));
-    result.layer_ = tileLayer->get();
+    result.layer_ = *tileLayer;
     auto compressed = layer.contains("compression");
     if (!compressed)
         return std::unexpected(std::move(compressed.error()));
@@ -832,12 +830,10 @@ TmxObject::get_layer_(std::optional<Json> const& groupProperties,
         auto layer = (*field)->get().string_ref();
         if (!layer)
             return std::unexpected(std::move(layer.error()));
-        if (!tiled::LAYER_NAMES)
-            return std::unexpected(tiled::LAYER_NAMES.error());
-        auto value = tiled::LAYER_NAMES->get_left(layer->get());
+        auto value = enum_value<tiled::LAYER_NAMES>(layer->get());
         if (!value)
             return std::unexpected(std::move(value.error()));
-        return value->get();
+        return *value;
     }
     return TileLayer::Foreground;
 }

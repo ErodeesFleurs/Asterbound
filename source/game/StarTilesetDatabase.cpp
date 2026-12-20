@@ -40,9 +40,6 @@ import star.tileset_database;
 namespace Star {
 namespace tiled {
 using namespace dungeon;
-extern std::expected<EnumMap<TileLayer>, StarException> const LAYER_NAMES =
-    EnumMap<TileLayer>::create({{TileLayer::Foreground, "front"}, {TileLayer::Background, "back"}});
-
 Properties::Properties() : properties_(JsonObject{}) {}
 Properties::Properties(Json json) : properties_(std::move(json)) {}
 Properties Properties::inherit(Json const& defaults) const {
@@ -393,18 +390,16 @@ std::expected<void, StarException> Tile::init_(Root& root, TileLayer layer, bool
     auto configuredLayer = present_property<String>(properties, "layer");
     if (!configuredLayer)
         return std::unexpected(std::move(configuredLayer.error()));
-    if (!LAYER_NAMES)
-        return std::unexpected(LAYER_NAMES.error());
     if (*configuredLayer) {
-        auto configured = LAYER_NAMES->get_left(**configuredLayer);
+        auto configured = enum_value<LAYER_NAMES>(**configuredLayer);
         if (!configured)
             return std::unexpected(std::move(configured.error()));
-        layer = configured->get();
+        layer = *configured;
     } else {
-        auto name = LAYER_NAMES->get_right(layer);
+        auto name = enum_name<LAYER_NAMES>(layer);
         if (!name)
             return std::unexpected(std::move(name.error()));
-        computed["layer"] = name->get();
+        computed["layer"] = *name;
     }
     if (flipX)
         computed["flipX"] = "true";

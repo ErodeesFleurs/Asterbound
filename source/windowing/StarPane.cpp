@@ -35,20 +35,6 @@ import star.random;
 
 namespace Star {
 
-extern std::expected<EnumMap<PaneAnchor>, StarException> const PANE_ANCHOR_NAMES =
-    EnumMap<PaneAnchor>::create({
-        {PaneAnchor::None, "none"},
-        {PaneAnchor::BottomLeft, "bottomLeft"},
-        {PaneAnchor::BottomRight, "bottomRight"},
-        {PaneAnchor::TopLeft, "topLeft"},
-        {PaneAnchor::TopRight, "topRight"},
-        {PaneAnchor::CenterBottom, "centerBottom"},
-        {PaneAnchor::CenterTop, "centerTop"},
-        {PaneAnchor::CenterLeft, "centerLeft"},
-        {PaneAnchor::CenterRight, "centerRight"},
-        {PaneAnchor::Center, "center"},
-    });
-
 Vec2I pane_anchor_base(PaneAnchor anchor, Vec2I windowSize, Vec2I paneSize) {
     switch (anchor) {
         case PaneAnchor::BottomRight:
@@ -889,12 +875,10 @@ std::expected<LuaCallbacks, StarException> Pane::make_pane_callbacks() {
         return std::unexpected(std::move(hideCallback.error()));
     auto anchorCallback =
         registerPaneCallback("anchor", [](Pane& pane) -> std::expected<String, StarException> {
-            if (!PANE_ANCHOR_NAMES)
-                return std::unexpected(PANE_ANCHOR_NAMES.error());
-            auto name = PANE_ANCHOR_NAMES->get_right(pane.anchor());
+            auto name = enum_name<PANE_ANCHOR_NAMES>(pane.anchor());
             if (!name)
                 return std::unexpected(std::move(name.error()));
-            return name->get();
+            return String(*name);
         });
     if (!anchorCallback)
         return std::unexpected(std::move(anchorCallback.error()));
@@ -902,12 +886,10 @@ std::expected<LuaCallbacks, StarException> Pane::make_pane_callbacks() {
         registerPaneCallback("setAnchor",
                              [](Pane& pane,
                                 String const& name) -> std::expected<void, StarException> {
-                                 if (!PANE_ANCHOR_NAMES)
-                                     return std::unexpected(PANE_ANCHOR_NAMES.error());
-                                 auto value = PANE_ANCHOR_NAMES->get_left(name);
+                                 auto value = enum_value<PANE_ANCHOR_NAMES>(name);
                                  if (!value)
                                      return std::unexpected(std::move(value.error()));
-                                 pane.set_anchor(value->get());
+                                 pane.set_anchor(*value);
                                  return {};
                              });
     if (!setAnchorCallback)

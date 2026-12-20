@@ -72,7 +72,13 @@ import star.swingable_item;
 namespace Star {
 
 enum class ArmorType : std::uint8_t { Head, Chest, Legs, Back };
-extern std::expected<EnumMap<ArmorType>, StarException> const ARMOR_TYPE_NAMES;
+inline constexpr auto ARMOR_TYPE_NAMES =
+    sorted_enum_names(std::to_array<std::pair<ArmorType, std::string_view>>({
+        {ArmorType::Head, "Head"},
+        {ArmorType::Chest, "Chest"},
+        {ArmorType::Legs, "Legs"},
+        {ArmorType::Back, "Back"},
+    }));
 
 class ArmorItem : public Item, public EffectSourceItem, public SwingableItem {
 public:

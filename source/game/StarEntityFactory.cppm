@@ -61,7 +61,19 @@ private:
     std::expected<std::shared_ptr<Entity>, StarException>
     disk_load_entity_locked_(EntityType type, Json const& diskStore) const;
     Root& root_;
-    static std::expected<EnumMap<EntityType>, StarException> const ENTITY_STORAGE_IDENTIFIERS;
+    static inline constexpr auto ENTITY_STORAGE_IDENTIFIERS =
+        sorted_enum_names(std::to_array<std::pair<EntityType, std::string_view>>({
+            {EntityType::Player, "PlayerEntity"},
+            {EntityType::Monster, "MonsterEntity"},
+            {EntityType::Object, "ObjectEntity"},
+            {EntityType::ItemDrop, "ItemDropEntity"},
+            {EntityType::Projectile, "ProjectileEntity"},
+            {EntityType::Plant, "PlantEntity"},
+            {EntityType::PlantDrop, "PlantDropEntity"},
+            {EntityType::Npc, "NpcEntity"},
+            {EntityType::Stagehand, "StagehandEntity"},
+            {EntityType::Vehicle, "VehicleEntity"},
+        }));
 
     mutable std::recursive_mutex mutex_;
 

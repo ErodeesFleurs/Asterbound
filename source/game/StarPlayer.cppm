@@ -156,7 +156,20 @@ public:
         Crouch,
         Lounge
     };
-    static std::expected<EnumMap<State>, StarException> const STATE_NAMES;
+    inline static constexpr auto STATE_NAMES =
+        sorted_enum_names(std::to_array<std::pair<State, std::string_view>>({
+            {State::Idle, "idle"},
+            {State::Walk, "walk"},
+            {State::Run, "run"},
+            {State::Jump, "jump"},
+            {State::Fall, "fall"},
+            {State::Swim, "swim"},
+            {State::SwimIdle, "swimIdle"},
+            {State::TeleportIn, "teleportIn"},
+            {State::TeleportOut, "teleportOut"},
+            {State::Crouch, "crouch"},
+            {State::Lounge, "lounge"},
+        }));
 
     [[nodiscard]] static std::expected<std::shared_ptr<Player>, StarException>
     create(Root& root, std::shared_ptr<PlayerConfig const> config,

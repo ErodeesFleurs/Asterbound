@@ -1716,12 +1716,10 @@ Projectile::process_action_(Json const& action, ActionProgress& progress, Action
         auto result833 = parameters.get_string("tileDamageType", "explosive");
         if (!result833)
             return std::unexpected(std::move(result833.error()));
-        if (!TILE_DAMAGE_TYPE_NAMES)
-            return std::unexpected(TILE_DAMAGE_TYPE_NAMES.error());
-        auto result834 = TILE_DAMAGE_TYPE_NAMES->get_left(std::move(*result833));
+        auto result834 = enum_value<TILE_DAMAGE_TYPE_NAMES>(*result833);
         if (!result834)
             return std::unexpected(std::move(result834.error()));
-        auto damageType = result834->get();
+        auto damageType = *result834;
         auto result835 = parameters.get_uint("harvestLevel", 0);
         if (!result835)
             return std::unexpected(std::move(result835.error()));

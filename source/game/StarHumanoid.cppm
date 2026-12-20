@@ -117,7 +117,15 @@ static_assert([] {
             return false;
     return EMOTE_SIZE == static_cast<std::size_t>(HumanoidEmote::Sleep) + 1;
 }());
-extern std::expected<EnumMap<HumanoidEmote>, StarException> const HUMANOID_EMOTE_NAMES;
+consteval auto humanoid_emote_names(std::string_view EmoteDescription::* field) {
+    std::array<std::pair<HumanoidEmote, std::string_view>, EMOTE_SIZE> names;
+    for (std::size_t i = 0; i < EMOTE_SIZE; ++i) {
+        auto const& description = EMOTE_DESCRIPTIONS[i];
+        names[i] = {description.state, description.*field};
+    }
+    return sorted_enum_names(names);
+}
+inline constexpr auto HUMANOID_EMOTE_NAMES = humanoid_emote_names(&EmoteDescription::name);
 
 struct Personality {
     String idle = "idle.1";
@@ -189,7 +197,19 @@ public:
         Lay,       // 1 laying frame
         state_size
     };
-    static std::expected<EnumMap<State>, StarException> const STATE_NAMES;
+    inline static constexpr auto STATE_NAMES =
+        sorted_enum_names(std::to_array<std::pair<State, std::string_view>>({
+            {State::Idle, "idle"},
+            {State::Walk, "walk"},
+            {State::Run, "run"},
+            {State::Jump, "jump"},
+            {State::Fall, "fall"},
+            {State::Swim, "swim"},
+            {State::SwimIdle, "swimIdle"},
+            {State::Duck, "duck"},
+            {State::Sit, "sit"},
+            {State::Lay, "lay"},
+        }));
 
     [[nodiscard]] static std::expected<std::shared_ptr<Humanoid>, StarException> create(Root& root);
     [[nodiscard]] static std::expected<std::shared_ptr<Humanoid>, StarException>
@@ -453,7 +473,7 @@ private:
 
     void wearable_removed_(Wearable const& wearable);
 
-    [[nodiscard]] std::expected<std::string_view, StarException> frame_base_(State state) const;
+    inline static constexpr auto EMOTE_FRAME_NAMES = humanoid_emote_names(&EmoteDescription::frame);
 
     Directives const& get_body_directives_() const;
     Directives const& get_hair_directives_() const;

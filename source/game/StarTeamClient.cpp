@@ -423,9 +423,7 @@ parse_team_member(Json const& entry, Root& root,
     auto warpText = json_detail::string_field(entry, "warpMode");
     if (!warpText)
         return std::unexpected(std::move(warpText.error()));
-    if (!WARP_MODE_NAMES)
-        return std::unexpected(WARP_MODE_NAMES.error());
-    auto warp = WARP_MODE_NAMES->get_left(warpText->get());
+    auto warp = enum_value<WARP_MODE_NAMES>(warpText->get());
     if (!warp)
         return std::unexpected(std::move(warp.error()));
     auto portraitJson = json_detail::require_field(entry, "portrait");
@@ -448,9 +446,9 @@ parse_team_member(Json const& entry, Root& root,
             return std::unexpected(std::move(drawable.error()));
         portrait.push_back(std::move(*drawable));
     }
-    return TeamClient::Member{std::move(*name), *uuid,       static_cast<EntityId>(*entity),
-                              *health,          *energy,     std::move(*world),
-                              Vec2F(*x, *y),    warp->get(), std::move(portrait)};
+    return TeamClient::Member{std::move(*name), *uuid,   static_cast<EntityId>(*entity),
+                              *health,          *energy, std::move(*world),
+                              Vec2F(*x, *y),    *warp,   std::move(portrait)};
 }
 
 }  // namespace
@@ -733,12 +731,10 @@ std::expected<void, StarException> TeamClient::write_player_data_(JsonObject& re
         else
             mode = player->is_deployed() ? WarpMode::DeployOnly : WarpMode::BeamOnly;
     }
-    if (!WARP_MODE_NAMES)
-        return std::unexpected(WARP_MODE_NAMES.error());
-    auto warp = WARP_MODE_NAMES->get_right(mode);
+    auto warp = enum_name<WARP_MODE_NAMES>(mode);
     if (!warp)
         return std::unexpected(std::move(warp.error()));
-    request["warpMode"] = warp->get();
+    request["warpMode"] = *warp;
 
     if (fullWrite) {
         auto name = player->name();

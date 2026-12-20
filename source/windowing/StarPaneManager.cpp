@@ -7,7 +7,6 @@ import star.vector;
 import star.input_event;
 import star.list;
 import star.rect;
-import star.bi_map;
 import star.string;
 import star.assets;
 import star.content_runtime;
@@ -22,14 +21,6 @@ import star.game_timers;
 import star.pane_manager;
 
 namespace Star {
-
-extern std::expected<EnumMap<PaneLayer>, StarException> const PANE_LAYER_NAMES =
-    EnumMap<PaneLayer>::create({{PaneLayer::Tooltip, "Tooltip"},
-                                {PaneLayer::ModalWindow, "ModalWindow"},
-                                {PaneLayer::Window, "Window"},
-                                {PaneLayer::Hud, "Hud"},
-                                {PaneLayer::World, "World"},
-                                {PaneLayer::Background, "Background"}});
 
 PaneManager::PaneManager(GuiContext& context) : context_(context) {}
 

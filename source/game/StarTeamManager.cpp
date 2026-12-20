@@ -361,12 +361,10 @@ TeamManager::fetch_team_status_(Json const& arguments, std::optional<Uuid> const
                     return std::unexpected(std::move(world.error()));
                 member["world"] = std::move(*world);
             }
-            if (!WARP_MODE_NAMES)
-                return std::unexpected(WARP_MODE_NAMES.error());
-            auto warp = WARP_MODE_NAMES->get_right(mem.warpMode);
+            auto warp = enum_name<WARP_MODE_NAMES>(mem.warpMode);
             if (!warp)
                 return std::unexpected(std::move(warp.error()));
-            member["warpMode"] = warp->get();
+            member["warpMode"] = *warp;
             if (mem.portrait.is_null()) {
                 static Json const emptyPortrait{JsonArray{}};
                 member["portrait"] = emptyPortrait;
@@ -440,9 +438,7 @@ TeamManager::update_status_(Json const& arguments, std::optional<Uuid> const& tr
         auto warpText = arguments.get_string("warpMode");
         if (!warpText)
             return std::unexpected(std::move(warpText.error()));
-        if (!WARP_MODE_NAMES)
-            return std::unexpected(WARP_MODE_NAMES.error());
-        auto warp = WARP_MODE_NAMES->get_left(*warpText);
+        auto warp = enum_value<WARP_MODE_NAMES>(*warpText);
         if (!warp)
             return std::unexpected(std::move(warp.error()));
         std::optional<WorldId> world;
@@ -505,7 +501,7 @@ TeamManager::update_status_(Json const& arguments, std::optional<Uuid> const& tr
         entry.energyPercentage = *energy;
         entry.position[0] = *x;
         entry.position[1] = *y;
-        entry.warpMode = warp->get();
+        entry.warpMode = *warp;
         if (world)
             entry.world = std::move(*world);
         if (*portraitJson)

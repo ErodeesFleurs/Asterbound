@@ -345,10 +345,11 @@ std::uint64_t next_quest_dialog_token() {
 }  // namespace
 
 std::optional<QuestManager::DialogKind> QuestManager::parse_dialog_kind_(std::string_view kind) {
-    auto found = std::ranges::find(DIALOG_KIND_NAMES, kind);
-    if (found == DIALOG_KIND_NAMES.end())
-        return {};
-    return static_cast<DialogKind>(found - DIALOG_KIND_NAMES.begin());
+    auto found = PerfectEnumMap<DIALOG_KIND_NAMES>::find_value(kind);
+    // Dialog identifiers are case-sensitive on the wire.
+    if (found && DIALOG_KIND_NAMES[std::to_underlying(*found)].second == kind)
+        return found;
+    return {};
 }
 
 std::expected<Json, StarException> QuestManager::dialog_view_(std::uint64_t token,
@@ -383,7 +384,7 @@ std::expected<Json, StarException> QuestManager::dialog_view_(std::uint64_t toke
         rewards.emplace_back(item->descriptor().to_json());
     JsonObject view{{"id", quest.quest_id()},
                     {"token", token},
-                    {"kind", DIALOG_KIND_NAMES[std::to_underlying(lease.kind)]},
+                    {"kind", DIALOG_KIND_NAMES[std::to_underlying(lease.kind)].second},
                     {"title", quest.title()},
                     {"text", offer      ? quest.text()
                              : complete ? quest.completion_text()

@@ -32,7 +32,15 @@ enum class PaneLayer {
     // overlays by an interface with multiple compositing phases.
     Background
 };
-extern std::expected<EnumMap<PaneLayer>, StarException> const PANE_LAYER_NAMES;
+inline constexpr auto PANE_LAYER_NAMES =
+    sorted_enum_names(std::to_array<std::pair<PaneLayer, std::string_view>>({
+        {PaneLayer::Tooltip, "Tooltip"},
+        {PaneLayer::ModalWindow, "ModalWindow"},
+        {PaneLayer::Window, "Window"},
+        {PaneLayer::Hud, "Hud"},
+        {PaneLayer::World, "World"},
+        {PaneLayer::Background, "Background"},
+    }));
 
 // This class handles a set of panes to be drawn as a collective windowing
 // interface.  It is a set of panes on separate distinct layers, where each

@@ -80,7 +80,14 @@ public:
         RotateCrownLeaves
     };
 
-    static std::expected<EnumMap<RotationType>, StarException> const ROTATION_TYPE_NAMES;
+    inline static constexpr auto ROTATION_TYPE_NAMES =
+        sorted_enum_names(std::to_array<std::pair<RotationType, std::string_view>>({
+            {RotationType::DontRotate, "dontRotate"},
+            {RotationType::RotateBranch, "rotateBranch"},
+            {RotationType::RotateLeaves, "rotateLeaves"},
+            {RotationType::RotateCrownBranch, "rotateCrownBranch"},
+            {RotationType::RotateCrownLeaves, "rotateCrownLeaves"},
+        }));
 
     enum PlantPieceKind { None, Stem, Foliage };
 

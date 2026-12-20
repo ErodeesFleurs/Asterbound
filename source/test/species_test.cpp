@@ -583,12 +583,11 @@ TEST(HumanoidEmoteTest, WireAndAssetLayout) {
          {"Blink", "blink", false},   {"Wink", "wink", false},
          {"Eat", "eat", true},        {"Sleep", "sleep", true}};
     static_assert(std::size(EXPECTED) == EMOTE_SIZE);
-    ASSERT_TRUE(HUMANOID_EMOTE_NAMES);
     for (std::size_t i = 0; i < EMOTE_SIZE; ++i) {
         auto emote = static_cast<HumanoidEmote>(i);
-        auto name = HUMANOID_EMOTE_NAMES->get_right(emote);
+        auto name = enum_name<HUMANOID_EMOTE_NAMES>(emote);
         ASSERT_TRUE(name);
-        EXPECT_EQ(name->get().utf8(), EXPECTED[i].name);
+        EXPECT_EQ(*name, EXPECTED[i].name);
         EXPECT_EQ(EMOTE_DESCRIPTIONS[i].frame, EXPECTED[i].frame);
         EXPECT_EQ(Humanoid::HumanoidTiming::cyclic_emote_state(emote), EXPECTED[i].cyclic);
     }

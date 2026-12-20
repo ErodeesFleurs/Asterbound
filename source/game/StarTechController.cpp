@@ -124,19 +124,6 @@ StarException tech_switch_in_progress() {
 
 }  // namespace
 
-std::expected<EnumMap<TechController::ParentState>, StarException> const
-    TechController::PARENT_STATE_NAMES = EnumMap<TechController::ParentState>::create(
-        {{TechController::ParentState::Stand, "Stand"},
-         {TechController::ParentState::Fly, "Fly"},
-         {TechController::ParentState::Fall, "Fall"},
-         {TechController::ParentState::Sit, "Sit"},
-         {TechController::ParentState::Lay, "Lay"},
-         {TechController::ParentState::Duck, "Duck"},
-         {TechController::ParentState::Walk, "Walk"},
-         {TechController::ParentState::Run, "Run"},
-         {TechController::ParentState::Swim, "Swim"},
-         {TechController::ParentState::SwimIdle, "SwimIdle"}});
-
 TechController::TechController(Root& root)
     : root_(root),
       techAnimators_([&root] { return TechAnimator::create(root); }) {
@@ -870,24 +857,21 @@ TechController::make_tech_callbacks_(TechModule& techModule) {
                                                   });
         !result)
         return std::unexpected(std::move(result.error()));
-    if (auto result = callbacks.register_callback("setParentState",
-                                                  [this](std::optional<String> const& state)
-                                                      -> std::expected<void, StarException> {
-                                                      if (state) {
-                                                          if (!PARENT_STATE_NAMES)
-                                                              return std::unexpected(
-                                                                  PARENT_STATE_NAMES.error());
-                                                          auto value =
-                                                              PARENT_STATE_NAMES->get_left(*state);
-                                                          if (!value)
-                                                              return std::unexpected(
-                                                                  std::move(value.error()));
-                                                          parentState_.set(value->get());
-                                                      } else {
-                                                          parentState_.set({});
-                                                      }
-                                                      return {};
-                                                  });
+    if (auto result =
+            callbacks.register_callback("setParentState",
+                                        [this](std::optional<String> const& state)
+                                            -> std::expected<void, StarException> {
+                                            if (state) {
+                                                auto value = enum_value<PARENT_STATE_NAMES>(*state);
+                                                if (!value)
+                                                    return std::unexpected(
+                                                        std::move(value.error()));
+                                                parentState_.set(*value);
+                                            } else {
+                                                parentState_.set({});
+                                            }
+                                            return {};
+                                        });
         !result)
         return std::unexpected(std::move(result.error()));
     if (auto result = callbacks.register_callback("setParentDirectives",
