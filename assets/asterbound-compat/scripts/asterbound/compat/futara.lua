@@ -16,17 +16,21 @@ if not vertex or not fragment then return end
 local uniforms, cases = {}, table.create(100)
 for i = 1, 100 do
   local data, shape = "WaveData" .. i, "WaveShape" .. i
-  uniforms[data] = {uniform = data}
-  uniforms[shape] = {uniform = shape}
+  uniforms[data] = { uniform = data }
+  uniforms[shape] = { uniform = shape }
   cases[i] = ("case %d: data = %s; shape = %s; break;"):format(i - 1, data, shape)
 end
 local body = fragment:match("vec2 WaveOffset%(.*")
 local main = vertex:match("void main%(.*")
 if not body or not main then return end
-body = AsterCompat.replaceExact(body,
-    "PixelOffset += WaveOffset(PixelPosition, WaveData[F], WaveShape[F]);",
-    "vec4 data, shape;\nswitch (F) {\n" .. table.concat(cases, "\n") ..
-    "\n}\nPixelOffset += WaveOffset(PixelPosition, data, shape);", 1)
+body = AsterCompat.replaceExact(
+  body,
+  "PixelOffset += WaveOffset(PixelPosition, WaveData[F], WaveShape[F]);",
+  "vec4 data, shape;\nswitch (F) {\n"
+    .. table.concat(cases, "\n")
+    .. "\n}\nPixelOffset += WaveOffset(PixelPosition, data, shape);",
+  1
+)
 if not body then return end
 local shaders = {
   vertex = [[#version 450
@@ -36,14 +40,16 @@ layout(location = 0) out vec2 ScreenPoint;
   fragment = [[#version 450
 layout(location = 0) in vec2 ScreenPoint;
 layout(location = 0) out vec4 PixelColor;
-]] .. body
+]] .. body,
 }
 
 -- An existing adapter or a change to either side of the ABI takes precedence.
 local patch = "/scripts/asterbound/compat/futara-vulkan.patch"
-assets.add(patch, {{
-  {op = "test", path = "", value = config},
-  {op = "merge", path = "/effectParameters", value = uniforms},
-  {op = "add", path = "/effectShadersVulkan", value = shaders}
-}})
+assets.add(patch, {
+  {
+    { op = "test", path = "", value = config },
+    { op = "merge", path = "/effectParameters", value = uniforms },
+    { op = "add", path = "/effectShadersVulkan", value = shaders },
+  },
+})
 assets.patch(target, patch)

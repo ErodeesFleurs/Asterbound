@@ -1,6 +1,6 @@
 global assert, ipairs, math, pairs, root, type
 global UiLayout
-UiLayout = {parts = {"fileHeader", "fileBody", "fileFooter"}}
+UiLayout = { parts = { "fileHeader", "fileBody", "fileFooter" } }
 
 function UiLayout.resolve(source)
   if type(source) == "string" then return assert(root.assetJson(source)) end
@@ -29,7 +29,7 @@ function UiLayout.backgroundSize(layout)
       width, height = UiLayout.measureBackground(member)
     end
   end
-  return {width, height}
+  return { width, height }
 end
 
 function UiLayout.withBackgroundSize(source)

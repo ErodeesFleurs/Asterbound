@@ -143,9 +143,11 @@ def report(preset, directory):
     lines += [
         "",
         "A false exact-hit flag is not a restore failure: a matched prefix key is a restored cache.",
-        (f"Configured compiler cache budget: {escape(os.environ.get('COMPILER_CACHE_SIZE', 'unavailable'))}. "
-        f"Configured ThinLTO cache budget: {escape(os.environ.get('THINLTO_CACHE_SIZE', 'unavailable'))}. "
-        "These are intended limits, not measured occupancy or eviction counts."),
+        (
+            f"Configured compiler cache budget: {escape(os.environ.get('COMPILER_CACHE_SIZE', 'unavailable'))}. "
+            f"Configured ThinLTO cache budget: {escape(os.environ.get('THINLTO_CACHE_SIZE', 'unavailable'))}. "
+            "These are intended limits, not measured occupancy or eviction counts."
+        ),
         "",
         "### Compiler cache measurements",
         "",

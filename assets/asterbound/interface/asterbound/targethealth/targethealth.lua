@@ -27,9 +27,9 @@ local previousId, previousName, previousBlocks, previousRevision
 
 local float <const>, trunc <const> = UiGeometry.float32, UiGeometry.trunc
 local add <const>, multiply <const> = UiGeometry.add, UiGeometry.multiply
-local cursorRect <const> = {0, 0, 0, 0}
-local blockPosition <const>, translation <const> = {0, 0}, {0, 0}
-local portraitClip <const> = setmetatable({}, {__close = function() canvas:popClipRect() end})
+local cursorRect <const> = { 0, 0, 0, 0 }
+local blockPosition <const>, translation <const> = { 0, 0 }, { 0, 0 }
+local portraitClip <const> = setmetatable({}, { __close = function() canvas:popClipRect() end })
 
 local function hostile(view)
   return view and view.type == "Default" and (view.team.type == "enemy" or view.team.type == "pvp")
@@ -61,32 +61,38 @@ end
 
 local function refreshLayout()
   local size, nextScale = UiGeometry.refreshViewport("targetHealth", screen, scale)
-  if size then screen, scale, layout, dirty = size, nextScale, nil, true end
+  if size then
+    screen, scale, layout, dirty = size, nextScale, nil, true
+  end
 end
 
 local function makeLayout()
-  local center = {float(screen[1] / 2), screen[2]}
+  local center = { float(screen[1] / 2), screen[2] }
   local background = add(center, multiply(config.offset, scale))
   -- Vec2U truncates its scalar before multiplying, unlike the float offsets.
   local containerSize = multiply(sizes.container, trunc(scale))
-  local bottom = {float(background[1] - float(containerSize[1] * 0.5)), float(background[2] - float(containerSize[2] * 0.5))}
+  local bottom =
+    { float(background[1] - float(containerSize[1] * 0.5)), float(background[2] - float(containerSize[2] * 0.5)) }
   local bar = add(center, multiply(config.progressBarOffset, scale))
   -- The native empty background intentionally adds the screen center twice.
   local empty = add(center, bar)
   local position = add(center, multiply(config.portraitOffset, scale))
   return {
-    containerSource = {0, 0, sizes.container[1], sizes.container[2]},
+    containerSource = { 0, 0, sizes.container[1], sizes.container[2] },
     container = UiGeometry.rect(bottom, containerSize),
-    name = {position = add(center, multiply(config.nameTextOffset, scale)),
-        horizontalAnchor = "left", verticalAnchor = "bottom"},
+    name = {
+      position = add(center, multiply(config.nameTextOffset, scale)),
+      horizontalAnchor = "left",
+      verticalAnchor = "bottom",
+    },
     paintStyle = UiGeometry.scaledTextStyle(textStyle, scale),
-    emptySource = {0, 0, sizes.empty[1], sizes.empty[2]},
+    emptySource = { 0, 0, sizes.empty[1], sizes.empty[2] },
     empty = UiGeometry.rect(empty, multiply(sizes.empty, scale)),
     bar = bar,
     step = float(sizes.filled[1] * scale),
     portrait = position,
     clip = targetHealthPresentation.scissor(config.portraitScissorRect, position, scale),
-    portraitScale = float(config.portraitScale * scale)
+    portraitScale = float(config.portraitScale * scale),
   }
 end
 
@@ -97,20 +103,22 @@ function init()
   local healthConfig = assert(root.assetJson("/interface.config:monsterHealth"))
   ---@cast healthConfig MonsterHealthConfig
   config = healthConfig
-  for _, key in ipairs({"offset", "nameTextOffset", "progressBarOffset", "portraitOffset", "portraitScissorRect"}) do
-    for index, value in ipairs(config[key]) do config[key][index] = float(value) end
+  for _, key in ipairs({ "offset", "nameTextOffset", "progressBarOffset", "portraitOffset", "portraitScissorRect" }) do
+    for index, value in ipairs(config[key]) do
+      config[key][index] = float(value)
+    end
   end
   config.showTime, config.portraitScale = float(config.showTime), float(config.portraitScale)
   fallbackTime = float(config.showTime / 2)
   textStyle = root.assetJson("/interface.config:textStyle")
-  if type(textStyle) == "string" then textStyle = {font = textStyle} end
+  if type(textStyle) == "string" then textStyle = { font = textStyle } end
   textStyle = textStyle or {}
   sizes = {
     container = root.imageSize(config.container),
     empty = root.imageSize(config.progressEmpty),
-    filled = root.imageSize(config.progressFilled)
+    filled = root.imageSize(config.progressFilled),
   }
-  storage.targetHealth = storage.targetHealth or {remaining = config.showTime, portraitScale = 0}
+  storage.targetHealth = storage.targetHealth or { remaining = config.showTime, portraitScale = 0 }
   state = storage.targetHealth
   screen, portraitRevision, portrait, portraitBounds = nil, nil, nil, nil
   previousId, previousName, previousBlocks, previousRevision = nil, nil, nil, nil
@@ -137,10 +145,16 @@ function update(dt)
   local playerId = #candidates > 0 and world.mainPlayer()
   for _, candidate in ipairs(candidates) do
     if candidate.id ~= playerId and hostile(candidate) and world.lightLevel(candidate.position) > 0 then
-      if #candidates == 1 then nextId = candidate.id; break end
+      if #candidates == 1 then
+        nextId = candidate.id
+        break
+      end
       local difference = world.distance(candidate.position, cursor)
-      local distance = float(math.sqrt(float(float(difference[1] * difference[1]) + float(difference[2] * difference[2]))))
-      if not nearest or distance < nearest then nextId, nearest = candidate.id, distance end
+      local distance =
+        float(math.sqrt(float(float(difference[1] * difference[1]) + float(difference[2] * difference[2]))))
+      if not nearest or distance < nearest then
+        nextId, nearest = candidate.id, distance
+      end
     end
   end
   -- This fallback intentionally does not repeat the light query and cannot
@@ -183,8 +197,15 @@ function render()
     end
   end
   local blocks = targetHealthPresentation.blocks(view.health, view.maxHealth, config.progressChunks)
-  if not dirty and previousId == state.id and previousName == view.name and previousBlocks == blocks
-      and previousRevision == portraitRevision then return end
+  if
+    not dirty
+    and previousId == state.id
+    and previousName == view.name
+    and previousBlocks == blocks
+    and previousRevision == portraitRevision
+  then
+    return
+  end
   layout = layout or makeLayout()
   canvas:clear()
   canvas:drawImageRect(config.container, layout.containerSource, layout.container)

@@ -60,7 +60,7 @@ modules = setmetatable({}, {
       script.setUpdateDelta(1)
     end
     updates = nil
-  end
+  end,
 })
 
 function init(...)

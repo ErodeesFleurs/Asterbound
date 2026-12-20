@@ -118,7 +118,6 @@ function sb.makeRandomSource(seed) end
 ---@return PerlinSource
 function sb.makePerlinSource(config) end
 
-
 --- Parses a JSON document; malformed input raises an error.
 ---@param text string
 ---@return Json

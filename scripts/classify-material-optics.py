@@ -112,7 +112,9 @@ def classify_material(config: Dict[str, Any]) -> tuple[str, Dict[str, Any]]:
         return "slime", OPTICAL_CLASSES["slime"]
 
     # Metal family
-    if any(word in name for word in ["metal", "steel", "iron", "copper", "gold", "silver"]):
+    if any(
+        word in name for word in ["metal", "steel", "iron", "copper", "gold", "silver"]
+    ):
         return "metal", OPTICAL_CLASSES["metal"]
     if any(word in footstep for word in ["metal", "metallic"]):
         return "metal", OPTICAL_CLASSES["metal"]
@@ -124,7 +126,9 @@ def classify_material(config: Dict[str, Any]) -> tuple[str, Dict[str, Any]]:
         return "wood", OPTICAL_CLASSES["wood"]
 
     # Organic family
-    if any(word in name for word in ["flesh", "plant", "leaf", "vine", "moss", "coral"]):
+    if any(
+        word in name for word in ["flesh", "plant", "leaf", "vine", "moss", "coral"]
+    ):
         return "organic", OPTICAL_CLASSES["organic"]
 
     # Soil family
@@ -142,10 +146,12 @@ def classify_material(config: Dict[str, Any]) -> tuple[str, Dict[str, Any]]:
     return "stone", OPTICAL_CLASSES["stone"]
 
 
-def process_material_file(material_path: Path, output_dir: Path, dry_run: bool = False) -> Optional[str]:
+def process_material_file(
+    material_path: Path, output_dir: Path, dry_run: bool = False
+) -> Optional[str]:
     """Process a single .material file and generate patch if needed."""
     try:
-        with open(material_path, 'r', encoding='utf-8') as f:
+        with open(material_path, "r", encoding="utf-8") as f:
             config = json.load(f)
     except Exception as e:
         return f"ERROR: {material_path}: {e}"
@@ -158,17 +164,13 @@ def process_material_file(material_path: Path, output_dir: Path, dry_run: bool =
     class_name, optical_props = classify_material(config)
     material_name = config.get("materialName", material_path.stem)
 
-    patch = {
-        "renderParameters": {
-            "opticalProperties": optical_props
-        }
-    }
+    patch = {"renderParameters": {"opticalProperties": optical_props}}
 
     # Write patch file
     patch_path = output_dir / f"{material_path.stem}.material.patch"
     if not dry_run:
         output_dir.mkdir(parents=True, exist_ok=True)
-        with open(patch_path, 'w', encoding='utf-8') as f:
+        with open(patch_path, "w", encoding="utf-8") as f:
             json.dump(patch, f, indent=2)
 
     return f"CLASSIFIED: {material_name} → {class_name} → {patch_path.relative_to(output_dir.parent)}"
@@ -176,13 +178,19 @@ def process_material_file(material_path: Path, output_dir: Path, dry_run: bool =
 
 def main():
     if len(sys.argv) < 2:
-        print("Usage: classify-material-optics.py <assets-dir> [output-dir] [--dry-run]")
+        print(
+            "Usage: classify-material-optics.py <assets-dir> [output-dir] [--dry-run]"
+        )
         print("\nExample:")
-        print("  python3 scripts/classify-material-optics.py assets/asterbound build/material-patches")
+        print(
+            "  python3 scripts/classify-material-optics.py assets/asterbound build/material-patches"
+        )
         sys.exit(1)
 
     assets_dir = Path(sys.argv[1])
-    output_dir = Path(sys.argv[2]) if len(sys.argv) > 2 else Path("build/material-patches")
+    output_dir = (
+        Path(sys.argv[2]) if len(sys.argv) > 2 else Path("build/material-patches")
+    )
     dry_run = "--dry-run" in sys.argv
 
     if not assets_dir.exists():
@@ -213,7 +221,7 @@ def main():
     print(f"Skipped (already has optical properties): {results['skipped']}")
     print(f"Errors: {results['errors']}")
 
-    if not dry_run and results['classified'] > 0:
+    if not dry_run and results["classified"] > 0:
         print(f"\nGenerated patches in: {output_dir}")
         print("Review patches and apply with: git apply <patch-file>")
 

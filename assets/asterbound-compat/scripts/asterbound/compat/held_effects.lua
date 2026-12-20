@@ -28,7 +28,9 @@ function asterboundHeldEffects(savedNames)
       remaining = remaining - dt
       if remaining > 0 then return end
       remaining = interval
-      for name in pairs(active) do active[name] = false end
+      for name in pairs(active) do
+        active[name] = false
+      end
       for _, entry in ipairs(status.activeUniqueStatusEffectSummary()) do
         local name, fraction = entry[1], entry[2]
         if active[name] ~= nil and fraction and fraction > 0 then
@@ -39,6 +41,6 @@ function asterboundHeldEffects(savedNames)
       for name, seen in pairs(active) do
         if not seen then active[name] = nil end
       end
-    end
+    end,
   }
 end

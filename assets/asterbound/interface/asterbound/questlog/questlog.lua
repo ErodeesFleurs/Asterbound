@@ -12,8 +12,13 @@ local mainVisible, sideVisible
 local function details()
   local id = storage.selectedId
   local same = detailsId == id
-  local view = id and player.questLogDetails(id, same and detailsRevision or nil,
-      same and portraitRevision or nil, same and rewardsRevision or nil)
+  local view = id
+    and player.questLogDetails(
+      id,
+      same and detailsRevision or nil,
+      same and portraitRevision or nil,
+      same and rewardsRevision or nil
+    )
   local nextActive, nextTracked, nextAbandonable = false, false, false
   if view then
     nextActive = view.active or false
@@ -33,7 +38,9 @@ local function details()
     widget.setText("lblPortraitTitle", "")
     widget.setImageDrawables("imgPortrait", {})
     widget.setItemGridItems("rewardItems", {}, 5)
-    for _, name in ipairs({"imgPolaroid", "imgPolaroidBack", "lblRewards", "rewardItems"}) do widget.setVisible(name, false) end
+    for _, name in ipairs({ "imgPolaroid", "imgPolaroidBack", "lblRewards", "rewardItems" }) do
+      widget.setVisible(name, false)
+    end
     return
   end
   player.markQuestRead(id)
@@ -45,7 +52,7 @@ local function details()
   end
   if view.portraitTitle ~= nil then
     widget.setText("lblPortraitTitle", view.portraitTitle)
-    widget.setImageDrawables("imgPortrait", view.portrait or {}, {-1, 1})
+    widget.setImageDrawables("imgPortrait", view.portrait or {}, { -1, 1 })
     widget.setVisible("imgPolaroid", view.portrait ~= nil)
     widget.setVisible("imgPolaroidBack", view.portrait ~= nil)
   end
@@ -59,14 +66,18 @@ end
 local function refresh(force)
   local selectedFilter = tostring(widget.getSelectedData("filter") or "inProgress")
   local completed = selectedFilter:lower() == "completed"
-  if not completed and selectedFilter:lower() ~= "inprogress" then error("Unknown quest filter '" .. selectedFilter .. "'") end
+  if not completed and selectedFilter:lower() ~= "inprogress" then
+    error("Unknown quest filter '" .. selectedFilter .. "'")
+  end
   local snapshot = player.questLogEntries(completed)
   local entries, present = snapshot.entries, {}
   ---@cast entries QuestLogEntryRow[]
   local rebuild = force or not rows or #rows ~= #entries
   for index, entry in ipairs(entries) do
     present[entry.id] = true
-    if not rows or not rows[index] or rows[index].id ~= entry.id or rows[index].main ~= entry.main then rebuild = true end
+    if not rows or not rows[index] or rows[index].id ~= entry.id or rows[index].main ~= entry.main then
+      rebuild = true
+    end
   end
   if not present[storage.selectedId] then storage.selectedId = present[snapshot.current] and snapshot.current or nil end
   refreshing = true
@@ -77,7 +88,11 @@ local function refresh(force)
   local mainCount, sideCount = 0, 0
   for index, entry in ipairs(entries) do
     local list = entry.main and mainList or sideList
-    if entry.main then mainCount = mainCount + 1 else sideCount = sideCount + 1 end
+    if entry.main then
+      mainCount = mainCount + 1
+    else
+      sideCount = sideCount + 1
+    end
     local previous = not rebuild and rows[index] or nil
     local name = previous and previous.name or widget.addListItem(list)
     entry.name = name
@@ -86,8 +101,12 @@ local function refresh(force)
     if not previous or previous.title ~= entry.title then widget.setText(row .. ".lblQuestEntry", entry.title) end
     if not previous or previous.unread ~= entry.unread then widget.setVisible(row .. ".imgNew", entry.unread) end
     if not previous or previous.tracked ~= entry.tracked then widget.setVisible(row .. ".imgTracked", entry.tracked) end
-    if not previous or previous.currentWorld ~= entry.currentWorld then widget.setVisible(row .. ".imgCurrent", entry.currentWorld) end
-    if not previous or previous.portraitRevision ~= entry.portraitRevision then widget.setImageDrawables(row .. ".imgPortrait", player.questPortrait(entry.id, "QuestStarted") or {}) end
+    if not previous or previous.currentWorld ~= entry.currentWorld then
+      widget.setVisible(row .. ".imgCurrent", entry.currentWorld)
+    end
+    if not previous or previous.portraitRevision ~= entry.portraitRevision then
+      widget.setImageDrawables(row .. ".imgPortrait", player.questPortrait(entry.id, "QuestStarted") or {})
+    end
     if entry.id == storage.selectedId then widget.setListSelected(list, name) end
   end
   if mainVisible ~= (mainCount > 0) then
@@ -129,7 +148,9 @@ function filter()
 end
 
 function btnToggleTracking()
-  if storage.selectedId and player.hasActiveQuest(storage.selectedId) then player.setTrackedQuest(storage.selectedId) end
+  if storage.selectedId and player.hasActiveQuest(storage.selectedId) then
+    player.setTrackedQuest(storage.selectedId)
+  end
   details()
 end
 

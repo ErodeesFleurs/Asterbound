@@ -18,17 +18,18 @@ local NAME_PREFIX <const> = "^noshadow,white,set;"
 local canvas
 local visible = false
 local hoveredSpeaker, hoveredIndex
-local hoveredPosition <const> = {0, 0}
+local hoveredPosition <const> = { 0, 0 }
 
 -- Canvas takes the drawable, position and text settings by value.
-local position <const> = {0, 0}
-local image <const> = {image = BACK, centered = false}
-local text <const> = {position = {0, 0}, horizontalAnchor = "left", verticalAnchor = "mid"}
-local color <const> = {50, 210, 255, 255}
-local padding <const> = {image = BACK, position = {0, 0}, color = color, centered = false}
+local position <const> = { 0, 0 }
+local image <const> = { image = BACK, centered = false }
+local text <const> = { position = { 0, 0 }, horizontalAnchor = "left", verticalAnchor = "mid" }
+local color <const> = { 50, 210, 255, 255 }
+local padding <const> = { image = BACK, position = { 0, 0 }, color = color, centered = false }
 local bar <const> = {
-  line = {{LINE_PADDING, HEIGHT / 2}, {LINE_END, HEIGHT / 2}},
-  width = HEIGHT, color = color
+  line = { { LINE_PADDING, HEIGHT / 2 }, { LINE_END, HEIGHT / 2 } },
+  width = HEIGHT,
+  color = color,
 }
 
 local function paddingImage(left, right)
@@ -55,8 +56,10 @@ local function drawLevel(db)
 end
 
 local function mouseOverSpeaker(mouse, pos, expand)
-  return mouse[1] > pos[1] - expand and mouse[1] < pos[1] + WIDTH + expand
-     and mouse[2] > pos[2] - expand and mouse[2] < pos[2] + HEIGHT + expand
+  return mouse[1] > pos[1] - expand
+    and mouse[1] < pos[1] + WIDTH + expand
+    and mouse[2] > pos[2] - expand
+    and mouse[2] < pos[2] + HEIGHT + expand
 end
 
 local function drawSpeaker(mouse, speaker, index)
@@ -79,7 +82,15 @@ local function drawSpeaker(mouse, speaker, index)
   if input.keyHeld("LShift") then
     text.position[1] = position[1] + WIDTH - LINE_PADDING
     text.horizontalAnchor = "right"
-    canvas:drawText("^#fff7,font=iosevka-semibold;" .. tostring(speaker.speakerId), text, 16, nil, nil, nil, FONT_DIRECTIVES)
+    canvas:drawText(
+      "^#fff7,font=iosevka-semibold;" .. tostring(speaker.speakerId),
+      text,
+      16,
+      nil,
+      nil,
+      nil,
+      FONT_DIRECTIVES
+    )
   end
 
   if input.mouseDown("MouseLeft") then
@@ -153,4 +164,4 @@ local function uninitVoice()
   canvas = nil
 end
 
-modules.voice_manager = {init = initVoice, update = drawIndicators, uninit = uninitVoice}
+modules.voice_manager = { init = initVoice, update = drawIndicators, uninit = uninitVoice }

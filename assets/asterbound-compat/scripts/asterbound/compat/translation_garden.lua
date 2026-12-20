@@ -3,7 +3,7 @@
 -- (not objectSets.originBiome). Keep all generation data and unrelated fields.
 function patch(data)
   data.friendlyName = "Lush"
-  for _, layer in ipairs({"surfacePlaceables", "undergroundPlaceables"}) do
+  for _, layer in ipairs({ "surfacePlaceables", "undergroundPlaceables" }) do
     local placeables = data[layer]
     if type(placeables) == "table" then
       for _, item in ipairs(placeables.items or {}) do

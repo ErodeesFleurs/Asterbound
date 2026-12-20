@@ -7,7 +7,7 @@ set -euo pipefail
 : "${NIX_CFLAGS_COMPILE:?Run this script through nix develop}"
 : "${XCLANG_ROOT:?Run this script through nix develop}"
 compiler_root="$(dirname -- "$(dirname -- "$(command -v clang++)")")"
-cxx_stdlib_flags="$(<"$compiler_root/nix-support/libcxx-cxxflags")"
+cxx_stdlib_flags="$(< "$compiler_root/nix-support/libcxx-cxxflags")"
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
 cmake --fresh -S "$root/source" -B "$root/build/clangd" -G Ninja \
   -DCMAKE_BUILD_TYPE=RelWithDebInfo \

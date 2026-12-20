@@ -17,23 +17,23 @@ function UiGeometry.trunc(value)
 end
 
 function UiGeometry.add(a, b)
-  return {float(a[1] + b[1]), float(a[2] + b[2])}
+  return { float(a[1] + b[1]), float(a[2] + b[2]) }
 end
 
 function UiGeometry.multiply(vector, scale)
-  return {float(vector[1] * scale), float(vector[2] * scale)}
+  return { float(vector[1] * scale), float(vector[2] * scale) }
 end
 
 function UiGeometry.rect(position, size)
-  return {position[1], position[2], float(position[1] + size[1]), float(position[2] + size[2])}
+  return { position[1], position[2], float(position[1] + size[1]), float(position[2] + size[2]) }
 end
 
 function UiGeometry.scaledTextStyle(style, scale)
-  return sb.jsonMerge(style, {fontSize = UiGeometry.trunc(float((style.fontSize or 8) * scale))})
+  return sb.jsonMerge(style, { fontSize = UiGeometry.trunc(float((style.fontSize or 8) * scale)) })
 end
 
 function UiGeometry.bounds(screen, scale)
-  return {math.ceil(float(screen[1] / scale)), math.ceil(float(screen[2] / scale))}
+  return { math.ceil(float(screen[1] / scale)), math.ceil(float(screen[2] / scale)) }
 end
 
 -- Clip in interface pixels, but keep physical screen dimensions for drawing.

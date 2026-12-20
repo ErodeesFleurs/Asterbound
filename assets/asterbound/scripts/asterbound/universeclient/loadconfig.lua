@@ -35,4 +35,4 @@ local function loadConfig()
   end
 end
 
-modules.config_loader = {init = loadConfig}
+modules.config_loader = { init = loadConfig }

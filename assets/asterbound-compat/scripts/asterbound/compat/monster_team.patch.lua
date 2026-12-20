@@ -16,8 +16,8 @@ end
 -- can replace one of the cultist types while the package is still installed.
 local function daeSource(source)
   local meta = assets.sourceMetadata(source)
-  return (meta and meta.name == "Titillating Tentacle Porn Pack FFS Dae Victims Patch"
-      and meta.version == "1.0") or source:lower():match("ffs_dae victims%.pak$")
+  return (meta and meta.name == "Titillating Tentacle Porn Pack FFS Dae Victims Patch" and meta.version == "1.0")
+    or source:lower():match("ffs_dae victims%.pak$")
 end
 
 -- The installed source list is shared by all reads in this patch context.
@@ -101,8 +101,14 @@ local function tileBrush(map, cache, gid, kind, name)
   gid = gid & 0x1fffffff
   for i = #map.tilesets, 1, -1 do
     local ref = map.tilesets[i]
-    if type(ref) ~= "table" or math.type(ref.firstgid) ~= "integer"
-        or ref.firstgid < 0 or ref.firstgid > 0x1fffffff then return false end
+    if
+      type(ref) ~= "table"
+      or math.type(ref.firstgid) ~= "integer"
+      or ref.firstgid < 0
+      or ref.firstgid > 0x1fffffff
+    then
+      return false
+    end
     local index = gid - ref.firstgid
     if index >= 0 then
       local set = cache[i]
@@ -133,7 +139,9 @@ local function tileBrush(map, cache, gid, kind, name)
 end
 
 local spawners <const> = {
-  invisiblemonsterspawner = true, monsterspawner = true, ffs_invisiblemonsterspawner = true
+  invisiblemonsterspawner = true,
+  monsterspawner = true,
+  ffs_invisiblemonsterspawner = true,
 }
 
 local function repairObject(map, cache, object, kind, name)
@@ -158,8 +166,13 @@ local function repairObject(map, cache, object, kind, name)
   local params = data
   if kind == "object" then
     local spawner = data.spawner
-    if type(spawner) ~= "table" or type(spawner.monsterTypes) ~= "table"
-        or type(spawner.monsterTypes[1]) ~= "string" then return end
+    if
+      type(spawner) ~= "table"
+      or type(spawner.monsterTypes) ~= "table"
+      or type(spawner.monsterTypes[1]) ~= "string"
+    then
+      return
+    end
     params = spawner.monsterParams
   end
   if type(params) ~= "table" or narrow(params.damageTeam) ~= team then return end
@@ -175,13 +188,16 @@ local function repairObject(map, cache, object, kind, name)
 end
 
 local function repairMap(map)
-  if map.tilewidth ~= 8 or map.tileheight ~= 8 or type(map.layers) ~= "table"
-      or type(map.tilesets) ~= "table" then return end
+  if map.tilewidth ~= 8 or map.tileheight ~= 8 or type(map.layers) ~= "table" or type(map.tilesets) ~= "table" then
+    return
+  end
   local changed, cache
   for _, layer in ipairs(map.layers) do
     if type(layer) == "table" and layer.type == "objectgroup" and type(layer.objects) == "table" then
       local kind, name
-      if layer.properties ~= nil then kind, name = brush(layer.properties) end
+      if layer.properties ~= nil then
+        kind, name = brush(layer.properties)
+      end
       if kind ~= false then
         cache = cache or {}
         for _, object in ipairs(layer.objects) do

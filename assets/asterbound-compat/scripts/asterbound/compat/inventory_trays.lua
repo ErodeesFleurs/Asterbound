@@ -21,26 +21,47 @@ end
 
 local function extend(prefix, id, name, version, width, height, size, hash, backingSize, backingHash)
   local footer = prefix .. "inventoryfooter.png"
-  if not known(footer, name, version, size, hash, "raw")
-      or not known(prefix .. "backingimagesocial.png", name, version, backingSize, backingHash, "raw") then return end
+  if
+    not known(footer, name, version, size, hash, "raw")
+    or not known(prefix .. "backingimagesocial.png", name, version, backingSize, backingHash, "raw")
+  then
+    return
+  end
   local original = AsterCompat.sizedImage(footer, width, height)
   if not original then return end
   local expanded = original:process(("?crop=0;10;%d;11?scalenearest=1;%d"):format(width, height + 24))
-  expanded:copyInto({0, 0}, original:process(("?crop=0;0;%d;2"):format(width)))
-  expanded:copyInto({0, 24}, original)
+  expanded:copyInto({ 0, 0 }, original:process(("?crop=0;0;%d;2"):format(width)))
+  expanded:copyInto({ 0, 24 }, original)
   assets.add(trays .. id .. ".png", expanded)
   return true
 end
 
 local attached
 if known(config, redone, "1.2", 11759, 0x3dffafd1907d6aeb) then
-  attached = extend("/interface/inventory/", "redone", redone, "1.2", 306, 23,
-    336, 0xf009a2b88f67d579, 245, 0xeab62e3c1257d1ba)
+  attached =
+    extend("/interface/inventory/", "redone", redone, "1.2", 306, 23, 336, 0xf009a2b88f67d579, 245, 0xeab62e3c1257d1ba)
 end
-if sources[arcana] and sources.bk3k_inventory
-    and knownPatch(arcana, "1.0.1", 18314, 0xa64ac356c0d979fb)
-    and knownPatch("bk3k_inventory", "1.26", 19385, 0x77a17760bd52c6f3) then
-  if extend("/interface/mwh_arcanaBk3kInventory/", "arcana", arcana, "1.0.1", 260, 20,
-      437, 0x93ea6a67e73ed205, 134, 0x48b155eb4dde8f6f) then attached = true end
+if
+  sources[arcana]
+  and sources.bk3k_inventory
+  and knownPatch(arcana, "1.0.1", 18314, 0xa64ac356c0d979fb)
+  and knownPatch("bk3k_inventory", "1.26", 19385, 0x77a17760bd52c6f3)
+then
+  if
+    extend(
+      "/interface/mwh_arcanaBk3kInventory/",
+      "arcana",
+      arcana,
+      "1.0.1",
+      260,
+      20,
+      437,
+      0x93ea6a67e73ed205,
+      134,
+      0x48b155eb4dde8f6f
+    )
+  then
+    attached = true
+  end
 end
 if attached then assert(assets.patch(config, trays .. "layout.patch.lua")) end

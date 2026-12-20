@@ -25,7 +25,7 @@ function init()
   maximum = assert(tonumber(root.assetJson("/interface.config:maxMessageCount")))
   overflowText = root.assetJson("/interface.config:overflowMessageText")
   style = root.assetJson("/interface.config:textStyle") or {}
-  if type(style) == "string" then style = {font = style} end
+  if type(style) == "string" then style = { font = style } end
   fontSize = style.fontSize or 8
   storage.messages = storage.messages or jarray()
   storage.overflowCount = storage.overflowCount or 0
@@ -37,7 +37,7 @@ function push(message)
   storage.messages[#storage.messages + 1] = {
     text = message.text,
     cooldown = float(message.cooldown or config.showTime),
-    spring = float(message.spring or 0)
+    spring = float(message.spring or 0),
   }
 end
 
@@ -51,9 +51,11 @@ function pickup(item)
     end
   end
   storage.messages[#storage.messages + 1] = {
-    item = item.descriptor, count = item.count,
+    item = item.descriptor,
+    count = item.count,
     text = item.name .. " - " .. tostring(item.count),
-    cooldown = config.showTime, spring = 0
+    cooldown = config.showTime,
+    spring = 0,
   }
 end
 
@@ -62,13 +64,16 @@ function update(dt)
   local messages = storage.messages
   local overflow = nil
   for _, message in ipairs(messages) do
-    if message.overflow then overflow = message; break end
+    if message.overflow then
+      overflow = message
+      break
+    end
   end
   if not overflow then storage.overflowCount = 0 end
   local limit = maximum + (storage.overflowCount == 0 and 0 or 1)
   if #messages > limit then
     if not overflow then
-      overflow = {overflow = true, spring = storage.overflowSpring or 0}
+      overflow = { overflow = true, spring = storage.overflowSpring or 0 }
       table.insert(messages, 1, overflow)
     end
     storage.overflowCount = storage.overflowCount + 1
@@ -78,7 +83,10 @@ function update(dt)
       overflow.cooldown = math.min(overflow.cooldown, message.cooldown or config.showTime)
     end
     for _, message in ipairs(messages) do
-      if not message.overflow then message.cooldown = 0; break end
+      if not message.overflow then
+        message.cooldown = 0
+        break
+      end
     end
   end
   dt = float(dt)
@@ -104,17 +112,17 @@ function render()
     local y = float(float(totalY + config.offsetHidden[2]) * scale)
     local background = {
       float(x + float(config.textContainerOffset[1] * scale)),
-      float(y + float(config.textContainerOffset[2] * scale))
+      float(y + float(config.textContainerOffset[2] * scale)),
     }
     local text = {
       float(background[1] + float(config.textOffset[1] * scale)),
-      float(background[2] + float(config.textOffset[2] * scale))
+      float(background[2] + float(config.textOffset[2] * scale)),
     }
     local spring = float(message.spring * config.windowSpring)
     if message.cooldown > config.hideTime then spring = float(spring + 1) end
     message.spring = float(spring / float(config.windowSpring + 1))
     if message.overflow then storage.overflowSpring = message.spring end
     canvas:drawImage(config.textContainer, background, scale, nil, true)
-    canvas:drawText(message.text, {position = text, horizontalAnchor = "mid", verticalAnchor = "mid"}, style)
+    canvas:drawText(message.text, { position = text, horizontalAnchor = "mid", verticalAnchor = "mid" }, style)
   end
 end

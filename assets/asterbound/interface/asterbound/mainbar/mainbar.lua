@@ -3,14 +3,22 @@ require "/interface/asterbound/ui/geometry.lua"
 
 local canvas, config, tooltips, screen, scale, geometry, previousTooltip
 local paneIds = {
-  inventory = "Inventory", craft = "CraftingPlain", codex = "codex",
-  mmUpgrade = "MmUpgrade", collections = "Collections", questLog = "QuestLog"
+  inventory = "Inventory",
+  craft = "CraftingPlain",
+  codex = "codex",
+  mmUpgrade = "MmUpgrade",
+  collections = "Collections",
+  questLog = "QuestLog",
 }
 local tooltipKeys = {
-  inventory = "inventoryText", craft = "craftingText", codex = "codexText",
-  mmUpgrade = "mmUpgradeText", collections = "collectionsText", questLog = "questsText"
+  inventory = "inventoryText",
+  craft = "craftingText",
+  codex = "codexText",
+  mmUpgrade = "mmUpgradeText",
+  collections = "collectionsText",
+  questLog = "questsText",
 }
-local clickOrder = {"inventory", "craft", "codex", "deploy", "beam", "questLog", "mmUpgrade", "collections"}
+local clickOrder = { "inventory", "craft", "codex", "deploy", "beam", "questLog", "mmUpgrade", "collections" }
 
 local float = UiGeometry.float32
 
@@ -47,17 +55,22 @@ function render()
   end
   local function draw(name, image)
     local position = geometry.positions[name]
-    canvas:drawImage(image, {float(position[1] - offset[1]), float(position[2] - offset[2])}, scale)
+    canvas:drawImage(image, { float(position[1] - offset[1]), float(position[2] - offset[2]) }, scale)
   end
   local function stateButton(name, disabled)
     local button = config[name]
     local over = hovered(name)
     local open = interface.paneDisplayed(paneIds[name])
     local image
-    if disabled then image = button.disabled
-    elseif open then image = over and button.openHover or button.open
-    elseif name == "inventory" and interface.inventoryChanged() then image = over and button.glowHover or button.glow
-    else image = over and button.hover or button.base end
+    if disabled then
+      image = button.disabled
+    elseif open then
+      image = over and button.openHover or button.open
+    elseif name == "inventory" and interface.inventoryChanged() then
+      image = over and button.glowHover or button.glow
+    else
+      image = over and button.hover or button.base
+    end
     draw(name, image)
     if over then tooltip = tooltips[disabled and "disabledText" or tooltipKeys[name]] end
   end
@@ -83,7 +96,11 @@ function render()
   end
   stateButton("questLog")
   if tooltip or previousTooltip ~= nil then
-    interface.callPane("MainBarTooltip", "setTooltip", {tooltip and {text = tooltip, cursor = cursor, scale = scale} or nil})
+    interface.callPane(
+      "MainBarTooltip",
+      "setTooltip",
+      { tooltip and { text = tooltip, cursor = cursor, scale = scale } or nil }
+    )
   end
   previousTooltip = tooltip
 end
@@ -95,8 +112,11 @@ function onInput(event)
     if mainbarPresentation.contains(geometry.polygons[name], event.physicalPosition) then
       if name == "deploy" then
         local travel = interface.travelState()
-        if travel.deploy then interface.travel("deploy")
-        elseif travel.beamUp then interface.travel("beamUp") end
+        if travel.deploy then
+          interface.travel("deploy")
+        elseif travel.beamUp then
+          interface.travel("beamUp")
+        end
       elseif name == "beam" then
         interface.travel("beamDown")
       elseif name ~= "mmUpgrade" or (interface.session().hasPlayer and player.essentialItem("beamaxe") ~= nil) then

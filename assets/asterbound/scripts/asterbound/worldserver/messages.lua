@@ -7,5 +7,5 @@ end
 modules.messages = {
   init = function()
     message.setHandler("keepAlive", keepAlive)
-  end
+  end,
 }

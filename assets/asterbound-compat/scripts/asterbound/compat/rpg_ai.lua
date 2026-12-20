@@ -1,13 +1,13 @@
 -- Loaded only by the fingerprint-guarded RPG Growth AI 1.1 repair.
 -- Discovery may lag one extra logic tick; movement, prediction and timers do not.
 local discoveryInterval = 1 / 30
-local queryOptions = {includedTypes = {"projectile"}}
+local queryOptions = { includedTypes = { "projectile" } }
 local originalInit = rpg_initAI
 local originalUpdate = rpg_updateAI
 
 function rpg_initAI()
   originalInit()
-  self.asterboundRpgAi = {elapsed = 0, ticks = 0, members = {}}
+  self.asterboundRpgAi = { elapsed = 0, ticks = 0, members = {} }
 end
 
 function rpg_updateAI(dt)
@@ -33,8 +33,12 @@ function asterboundRpgProjectileCandidates()
 
     -- Reuse the membership table; do not retain histories for departed live IDs.
     local members = discovery.members
-    for id in pairs(members) do members[id] = nil end
-    for _, id in ipairs(discovery.ids) do members[id] = true end
+    for id in pairs(members) do
+      members[id] = nil
+    end
+    for _, id in ipairs(discovery.ids) do
+      members[id] = true
+    end
     for id in pairs(self.rpg_enemyProjectiles) do
       if reset or not members[id] then self.rpg_enemyProjectiles[id] = nil end
     end

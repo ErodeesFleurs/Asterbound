@@ -15,12 +15,16 @@ get_filename_component(source_parent "${STAR_LUA_SOURCE_DIR}" DIRECTORY)
 function(lua_git_apply result diagnostic)
   # Do not discover a surrounding OpenStarbound Git checkout when the fetched
   # source lives inside its build directory. git apply needs no repository.
-  execute_process(COMMAND "${CMAKE_COMMAND}" -E env
-    --unset=GIT_DIR --unset=GIT_WORK_TREE
-    "GIT_CEILING_DIRECTORIES=${source_parent}"
-    "${GIT_EXECUTABLE}" apply --whitespace=nowarn ${ARGN}
+  execute_process(
+    COMMAND
+      "${CMAKE_COMMAND}" -E env --unset=GIT_DIR --unset=GIT_WORK_TREE
+      "GIT_CEILING_DIRECTORIES=${source_parent}" "${GIT_EXECUTABLE}" apply --whitespace=nowarn
+      ${ARGN}
     WORKING_DIRECTORY "${STAR_LUA_SOURCE_DIR}"
-    RESULT_VARIABLE status OUTPUT_VARIABLE output ERROR_VARIABLE error)
+    RESULT_VARIABLE status
+    OUTPUT_VARIABLE output
+    ERROR_VARIABLE error
+  )
   set(${result} "${status}" PARENT_SCOPE)
   set(${diagnostic} "${output}${error}" PARENT_SCOPE)
 endfunction()
@@ -57,7 +61,10 @@ if(NOT apply_result EQUAL 0)
   if(removed_previous)
     lua_git_apply(restore_result restore_error "${previous_patch}")
     if(NOT restore_result EQUAL 0)
-      message(FATAL_ERROR "New Lua patch failed and restoring the previous patch also failed:\n${apply_error}\n${restore_error}")
+      message(
+        FATAL_ERROR
+        "New Lua patch failed and restoring the previous patch also failed:\n${apply_error}\n${restore_error}"
+      )
     endif()
     message(FATAL_ERROR "New Lua patch failed; restored the previous patch:\n${apply_error}")
   endif()

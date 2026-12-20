@@ -1,11 +1,11 @@
 #!/bin/sh -e
 
-cd "`dirname \"$0\"`"
+cd "$(dirname "$0")"
 
-osascript <<END 
+osascript << END
 
 tell application "Terminal"
-  do script "cd \"`pwd`\";./asterbound_server $@;exit"
+  do script "cd \"$(pwd)\";./asterbound_server $@;exit"
 end tell
 
 END

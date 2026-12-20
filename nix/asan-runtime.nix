@@ -19,7 +19,11 @@ stdenv.mkDerivation {
     sha256 = "d3b86ab29cfb4445a6652e5c2642ccc75e04e38084dde3701d323320f35a31da";
   };
 
-  nativeBuildInputs = [ cmake ninja python3 ];
+  nativeBuildInputs = [
+    cmake
+    ninja
+    python3
+  ];
   enableParallelBuilding = true;
   # Keep the archive's ASan instrumentation and metadata intact.
   dontStrip = true;
@@ -116,6 +120,9 @@ stdenv.mkDerivation {
   meta = {
     description = "Pinned xclang ASan libc++ with independent global registration";
     license = lib.licenses.asl20;
-    platforms = [ "x86_64-linux" "aarch64-linux" ];
+    platforms = [
+      "x86_64-linux"
+      "aarch64-linux"
+    ];
   };
 }

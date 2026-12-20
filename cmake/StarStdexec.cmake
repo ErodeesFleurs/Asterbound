@@ -1,4 +1,8 @@
-option(STAR_ENABLE_STDEXEC "Use NVIDIA/stdexec for simulation waves and build its task and scheduler adapters" OFF)
+option(
+  STAR_ENABLE_STDEXEC
+  "Use NVIDIA/stdexec for simulation waves and build its task and scheduler adapters"
+  OFF
+)
 if(NOT STAR_ENABLE_STDEXEC)
   return()
 endif()
@@ -24,16 +28,27 @@ block()
   string(SHA256 digest "${manifest}")
   set(interface "${STAR_STDEXEC_ROOT}/modules/stdexec.cppm")
   file(SHA256 "${interface}" module_digest)
-  if(NOT digest STREQUAL "608faee6ed9e918f9ef2cbdc0ac707579e45933159402c2a244cace0a971dbd1"
-     OR NOT module_digest STREQUAL "196d361ce3e7220fe09725cda0dd36921e572ccc6ebc44dced88abb7d284a7a9")
-    message(FATAL_ERROR "Expected unmodified NVIDIA/stdexec v0.11.0 (${revision}) with LF line endings.")
+  if(
+    NOT digest STREQUAL "608faee6ed9e918f9ef2cbdc0ac707579e45933159402c2a244cace0a971dbd1"
+    OR NOT module_digest STREQUAL "196d361ce3e7220fe09725cda0dd36921e572ccc6ebc44dced88abb7d284a7a9"
+  )
+    message(
+      FATAL_ERROR
+      "Expected unmodified NVIDIA/stdexec v0.11.0 (${revision}) with LF line endings."
+    )
   endif()
 
   add_library(star_stdexec STATIC)
   target_sources(star_stdexec PUBLIC FILE_SET CXX_MODULES FILES core/StarStdexec.cppm)
   set_target_properties(star_stdexec PROPERTIES CXX_SCAN_FOR_MODULES ON)
-  target_sources(star_stdexec PUBLIC FILE_SET upstream TYPE CXX_MODULES
-    BASE_DIRS "${STAR_STDEXEC_ROOT}/modules" FILES "${interface}")
+  target_sources(
+    star_stdexec
+    PUBLIC
+      FILE_SET upstream
+        TYPE CXX_MODULES
+        BASE_DIRS "${STAR_STDEXEC_ROOT}/modules"
+        FILES "${interface}"
+  )
   target_include_directories(star_stdexec SYSTEM PRIVATE "${headers}")
   target_compile_definitions(star_stdexec PRIVATE STDEXEC_BUILD_MODULES)
   target_link_libraries(star_stdexec PUBLIC star_modules PRIVATE star_build_config)
@@ -43,7 +58,13 @@ block()
   if(BUILD_TESTING)
     target_sources(core_tests PRIVATE "${PROJECT_SOURCE_DIR}/test/stdexec_test.cpp")
     target_link_libraries(core_tests PRIVATE star_stdexec)
-    set_property(SOURCE "${PROJECT_SOURCE_DIR}/test/simulation_differential_test.cpp"
-      TARGET_DIRECTORY game_tests APPEND PROPERTY COMPILE_DEFINITIONS STAR_ENABLE_STDEXEC=1)
+    set_property(
+      SOURCE
+        "${PROJECT_SOURCE_DIR}/test/simulation_differential_test.cpp"
+        TARGET_DIRECTORY
+        game_tests
+      APPEND
+      PROPERTY COMPILE_DEFINITIONS STAR_ENABLE_STDEXEC=1
+    )
   endif()
 endblock()

@@ -5,7 +5,7 @@ global init, update, render, createTooltip
 require "/interface/asterbound/ui/geometry.lua"
 
 local float <const>, trunc <const> = UiGeometry.float32, UiGeometry.trunc
-local zero <const> = {0, 0}
+local zero <const> = { 0, 0 }
 local canvas, offset, shift, darken
 local metadata, indicators, dirty
 
@@ -13,7 +13,7 @@ local function effectMetadata(name)
   local entry = metadata[name]
   if not entry then
     local config = root.effectConfig(name)
-    entry = {icon = config.icon, label = config.label or ""}
+    entry = { icon = config.icon, label = config.label or "" }
     if entry.icon then entry.size = root.imageSize(entry.icon) end
     metadata[name] = entry
   end
@@ -47,8 +47,8 @@ local function layout()
     indicator.position[1] = indicator.position[1] - minX
     indicator.position[2] = indicator.position[2] - minY
   end
-  local size = {maxX - minX, maxY - minY}
-  pane.setAnchorOffset({minX, maxY})
+  local size = { maxX - minX, maxY - minY }
+  pane.setAnchorOffset({ minX, maxY })
   pane.setSize(size)
   widget.setSize("icons", size)
 end
@@ -62,7 +62,7 @@ local function refresh()
       count = count + 1
       local indicator = indicators[count]
       if not indicator or indicator.effect ~= effect then
-        indicator = {effect = effect, position = {0, 0}}
+        indicator = { effect = effect, position = { 0, 0 } }
         indicators[count] = indicator
         changedLayout = true
       end
@@ -85,7 +85,10 @@ local function refresh()
     indicators[#indicators] = nil
     changedLayout = true
   end
-  if changedLayout then layout(); dirty = true end
+  if changedLayout then
+    layout()
+    dirty = true
+  end
 end
 
 function init()
@@ -116,8 +119,7 @@ function createTooltip(screenPosition)
   local x, y = screenPosition[1] - origin[1], screenPosition[2] - origin[2]
   for _, indicator in ipairs(indicators) do
     local position, size = indicator.position, indicator.effect.size
-    if x >= position[1] and y >= position[2]
-        and x <= position[1] + size[1] and y <= position[2] + size[2] then
+    if x >= position[1] and y >= position[2] and x <= position[1] + size[1] and y <= position[2] + size[2] then
       if indicator.effect.label ~= "" then return indicator.effect.label end
     end
   end

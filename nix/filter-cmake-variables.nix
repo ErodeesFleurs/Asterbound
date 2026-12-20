@@ -1,7 +1,6 @@
 # Keep the standard Nix CMake phases, but do not pass known unsupported -D
 # variables. CMake still diagnoses unused variables that were later unset by -U.
-variables:
-''
+variables: ''
   cmake() {
     local argument variable
     local -a filtered=()

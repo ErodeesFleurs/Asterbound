@@ -29,7 +29,6 @@ cp \
   scripts/steam_appid.txt \
   client_distribution/linux/
 
-  
 mkdir client_distribution/linux/.icon
 cp \
   source/client/asterbound.png \

@@ -1,6 +1,6 @@
 #!/bin/sh -e
 
-cd "`dirname \"$0\"`/../../dist"
+cd "$(dirname "$0")/../../dist"
 
 STEAM_INSTALL_DIR="$HOME/Library/Application Support/Steam/steamapps/common/Starbound - Unstable"
 

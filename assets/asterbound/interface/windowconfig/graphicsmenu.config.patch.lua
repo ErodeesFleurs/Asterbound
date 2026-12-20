@@ -19,16 +19,16 @@ end
 
 -- Offsets from the shifted multiTexture row: label X, checkbox X, shared Y.
 local toggles = {
-  {"antiAliasing", "SUPER-SAMPLED AA", 98, 99, 0},
-  {"newLighting", "NEW LIGHTING", 0, 0, -11},
-  {"hardwareCursor", "HARDWARE CURSOR", 98, 99, -11},
-  {"hdr", "FLOAT SCENE BUFFER", 0, 0, -22},
-  {"vsync", "VSYNC", 98, 99, -22},
-  {"enhancedLighting", "MATERIAL OPTICS", 236, 236, 22},
-  {"waterEffects", "WATER EFFECTS", 334, 335, 22},
-  {"terrainShadows", "DYNAMIC SHADOWS", 236, 236, 11},
-  {"terrainBounce", "INDIRECT LIGHT", 334, 335, 11},
-  {"materialReflection", "MATERIAL REFLECTION", 236, 236, 0}
+  { "antiAliasing", "SUPER-SAMPLED AA", 98, 99, 0 },
+  { "newLighting", "NEW LIGHTING", 0, 0, -11 },
+  { "hardwareCursor", "HARDWARE CURSOR", 98, 99, -11 },
+  { "hdr", "FLOAT SCENE BUFFER", 0, 0, -22 },
+  { "vsync", "VSYNC", 98, 99, -22 },
+  { "enhancedLighting", "MATERIAL OPTICS", 236, 236, 22 },
+  { "waterEffects", "WATER EFFECTS", 334, 335, 22 },
+  { "terrainShadows", "DYNAMIC SHADOWS", 236, 236, 11 },
+  { "terrainBounce", "INDIRECT LIGHT", 334, 335, 11 },
+  { "materialReflection", "MATERIAL REFLECTION", 236, 236, 0 },
 }
 
 function patch(config)
@@ -45,20 +45,26 @@ function patch(config)
   shift(layout.zoomLabel, 0, upshift)
   shift(layout.zoomSlider, 0, upshift)
   shift(layout.zoomValueLabel, 0, upshift)
-  for i = 1, 32 do config.zoomList[i] = i end
+  for i = 1, 32 do
+    config.zoomList[i] = i
+  end
   -- Create the camera pan speed widgets
   shift(clone(layout, "zoomLabel", "cameraSpeedLabel"), 100).value = "CAMERA PAN SPEED"
   shift(clone(layout, "zoomSlider", "cameraSpeedSlider"), 100)
   shift(clone(layout, "zoomValueLabel", "cameraSpeedValueLabel"), 100)
   config.cameraSpeedList = jarray()
-  for i = 1, 50 do config.cameraSpeedList[i] = i / 10 end
+  for i = 1, 50 do
+    config.cameraSpeedList[i] = i / 10
+  end
 
   -- Create the interface scale widgets
   shift(clone(layout, "zoomLabel", "interfaceScaleLabel"), 0, 56).value = "INTERFACE SCALE"
   shift(clone(layout, "zoomSlider", "interfaceScaleSlider"), 0, 56)
   shift(clone(layout, "zoomValueLabel", "interfaceScaleValueLabel"), 0, 56)
-  config.interfaceScaleList = {0} -- 0 = AUTO!
-  for i = 1, 17 do config.interfaceScaleList[i + 1] = 0.75 + i / 4 end
+  config.interfaceScaleList = { 0 } -- 0 = AUTO!
+  for i = 1, 17 do
+    config.interfaceScaleList[i + 1] = 0.75 + i / 4
+  end
 
   -- One native slider row for presentation-only FPS limits.
   local fpsLabel = shift(clone(layout, "zoomLabel", "renderFpsLabel"), 49, 28)
@@ -66,10 +72,18 @@ function patch(config)
   local fpsSlider = shift(clone(layout, "zoomSlider", "renderFpsSlider"), 0, 28)
   fpsSlider.gridImage = layout.resSlider.gridImage
   shift(clone(layout, "zoomValueLabel", "renderFpsValueLabel"), 82, 28)
-  config.renderFpsList = {0, 30, 60, 75, 90, 120, 144, 165, 180, 240, 360}
+  config.renderFpsList = { 0, 30, 60, 75, 90, 120, 144, 165, 180, 240, 360 }
 
   -- shift up all checkboxes
-  for _, key in ipairs({"fullscreen", "borderless", "monochrome", "interactiveHighlight", "speechBubble", "textureLimit", "multiTexture"}) do
+  for _, key in ipairs({
+    "fullscreen",
+    "borderless",
+    "monochrome",
+    "interactiveHighlight",
+    "speechBubble",
+    "textureLimit",
+    "multiTexture",
+  }) do
     shift(layout[key .. "Label"], 0, upshift)
     shift(layout[key .. "Checkbox"], 0, upshift)
   end
@@ -87,12 +101,18 @@ function patch(config)
   layout.materialReflectionLabel.position[1] = row[1] + 12
   local arrow = "/interface/asterbound/shaders/right_"
   layout.terrainShadowQuality = {
-    type = "button", position = {row[1] + 108, row[2]},
-    base = arrow .. "off.png", hover = arrow .. "stay.png", pressed = arrow .. "on.png"
+    type = "button",
+    position = { row[1] + 108, row[2] },
+    base = arrow .. "off.png",
+    hover = arrow .. "stay.png",
+    pressed = arrow .. "on.png",
   }
   layout.terrainShadowQualityLabel = {
-    type = "label", position = {row[1] + 120, row[2]}, hAnchor = "left",
-    fontSize = 7, value = "SHADOW: MED"
+    type = "label",
+    position = { row[1] + 120, row[2] },
+    hAnchor = "left",
+    fontSize = 7,
+    value = "SHADOW: MED",
   }
 
   -- Create shader menu button
@@ -100,18 +120,24 @@ function patch(config)
 
   -- A second column keeps every output control visible at the existing height.
   for _, row in ipairs({
-    {"renderOutput", "OUTPUT MODE", 56},
-    {"renderExposure", "SCENE EXPOSURE", 28},
-    {"hdrPaperWhite", "HDR PAPER WHITE", 0},
-    {"hdrPeak", "HDR PEAK LUMINANCE", -28}
+    { "renderOutput", "OUTPUT MODE", 56 },
+    { "renderExposure", "SCENE EXPOSURE", 28 },
+    { "hdrPaperWhite", "HDR PAPER WHITE", 0 },
+    { "hdrPeak", "HDR PEAK LUMINANCE", -28 },
   }) do
     shift(clone(layout, "renderFpsLabel", row[1] .. "Label"), 236, row[3]).value = row[2]
     shift(clone(layout, "renderFpsSlider", row[1] .. "Slider"), 236, row[3])
     shift(clone(layout, "renderFpsValueLabel", row[1] .. "ValueLabel"), 236, row[3])
   end
   layout.renderOutputStatusLabel = {
-    type = "label", position = {354, layout.materialReflectionCheckbox.position[2] - 4}, hAnchor = "mid", vAnchor = "top",
-    wrapWidth = 212, fontSize = 7, mouseTransparent = true, value = ""
+    type = "label",
+    position = { 354, layout.materialReflectionCheckbox.position[2] - 4 },
+    hAnchor = "mid",
+    vAnchor = "top",
+    wrapWidth = 212,
+    fontSize = 7,
+    mouseTransparent = true,
+    value = "",
   }
 
   shift(layout.title, 0, 52 + upshift)

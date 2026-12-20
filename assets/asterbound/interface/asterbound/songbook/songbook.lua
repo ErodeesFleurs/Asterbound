@@ -12,7 +12,7 @@ local function scanSongs()
   local found = {}
   for _, path in ipairs(root.assetsByExtension(".abc")) do
     if lower(path:sub(1, #songPathPrefix)) == songPathPrefix then
-      found[#found + 1] = {path = path, name = path:sub(#songPathPrefix + 1, -5), key = lower(path)}
+      found[#found + 1] = { path = path, name = path:sub(#songPathPrefix + 1, -5), key = lower(path) }
     else
       sb.logWarn("Song '%s' isn't in %s, ignoring", path, songPathPrefix)
     end
@@ -58,12 +58,17 @@ end
 function init()
   files = scanSongs()
   local paths = {}
-  for index, file in ipairs(files) do paths[index] = file.path end
+  for index, file in ipairs(files) do
+    paths[index] = file.path
+  end
   local previous = storage.songPaths
   local changed = not previous or #paths ~= #previous
   if not changed then
     for index, path in ipairs(paths) do
-      if path ~= previous[index] then changed = true break end
+      if path ~= previous[index] then
+        changed = true
+        break
+      end
     end
   end
   -- Only catalog identity crosses sessions; derived names/keys and filter
@@ -97,6 +102,6 @@ function btnPlay()
   if not selected then return end
   local path = assert(widget.getData(songList .. "." .. selected))
   ---@cast path string
-  songbook.play({resource = path, abc = root.assetData(path)}, widget.getText("group"))
+  songbook.play({ resource = path, abc = root.assetData(path) }, widget.getText("group"))
   pane.dismiss()
 end

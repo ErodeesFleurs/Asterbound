@@ -21,16 +21,18 @@ local elapsed, lastAlpha, lastCursor, editor, restoring, party, dragging, hover,
 local chromeDirty, logDirty, inputDirty
 local scale, totalHeight, messageLimit, messageStyle, paintStyle, colors
 local widths, measuredBytes, selectionLeft, selectionRight
-local origin <const> = {position = {0, 0}}
-local tint <const> = {255, 255, 255, 255}
-local inactive <const> = {128, 128, 128, 255}
-local disabled <const> = {50, 50, 50, 255}
-local inputPosition <const> = {position = {0, 1}, horizontalAnchor = "left", verticalAnchor = "bottom"}
-local labelPosition <const> = {position = {24, 13}, horizontalAnchor = "left", verticalAnchor = "bottom"}
+local origin <const> = { position = { 0, 0 } }
+local tint <const> = { 255, 255, 255, 255 }
+local inactive <const> = { 128, 128, 128, 255 }
+local disabled <const> = { 50, 50, 50, 255 }
+local inputPosition <const> = { position = { 0, 1 }, horizontalAnchor = "left", verticalAnchor = "bottom" }
+local labelPosition <const> = { position = { 24, 13 }, horizontalAnchor = "left", verticalAnchor = "bottom" }
 
 local function copy(t)
   local result = {}
-  for k, v in pairs(t) do result[k] = v end
+  for k, v in pairs(t) do
+    result[k] = v
+  end
   return result
 end
 
@@ -76,9 +78,9 @@ local function bodyHeight()
 end
 
 local function resize()
-  widget.setSize("log", {262, bodyHeight() + 2})
-  widget.setSize("chrome", {290, bodyHeight() + 28})
-  pane.setSize({290, bodyHeight() + 28})
+  widget.setSize("log", { 262, bodyHeight() + 2 })
+  widget.setSize("chrome", { 290, bodyHeight() + 28 })
+  pane.setSize({ 290, bodyHeight() + 28 })
   chromeDirty, logDirty = true, true
 end
 
@@ -108,13 +110,15 @@ function init()
   tabs = original.gui.filterGroup.buttons
   ---@cast tabs table
   for _, tab in ipairs(tabs) do
-    tab.labelPosition = {position = {tab.position[1] + 20, tab.position[2] + 4}, horizontalAnchor = "mid", verticalAnchor = "mid"}
+    tab.labelPosition =
+      { position = { tab.position[1] + 20, tab.position[2] + 4 }, horizontalAnchor = "mid", verticalAnchor = "mid" }
   end
-  local imageNames <const> = {"header", "body", "footer", "chat", "up", "upOver", "down", "downOver", "bottom", "bottomOver", "atbottom"}
+  local imageNames <const> =
+    { "header", "body", "footer", "chat", "up", "upOver", "down", "downOver", "bottom", "bottomOver", "atbottom" }
   images = table.create(0, #imageNames)
   for _, name in ipairs(imageNames) do
     local path = "/interface/chat/" .. name .. ".png"
-    images[name] = {path = path, size = root.imageSize(path)}
+    images[name] = { path = path, size = root.imageSize(path) }
   end
   clientStorage = client.storage("chatHistory")
   state = storage
@@ -145,7 +149,11 @@ function init()
   widget.setTextStyle("input", inputStyle)
   widget.setText("input", state.input or "")
   widget.setTextSelection("input", state.anchor or 0, state.cursor or 0)
-  if state.focused then widget.focus("input") else widget.blur("input") end
+  if state.focused then
+    widget.focus("input")
+  else
+    widget.blur("input")
+  end
   restoring = false
   elapsed, lastAlpha, lastCursor = 0, -1, false
   editor, dragging, hover = nil, nil, nil
@@ -213,7 +221,9 @@ function addHistory(text)
   ---@cast history any[]
   if history[1] ~= text then
     table.insert(history, 1, text)
-    while #history > appearance.chatHistoryLimit do table.remove(history) end
+    while #history > appearance.chatHistoryLimit do
+      table.remove(history)
+    end
     clientStorage.set(history)
   end
   state.historyIndex = 0
@@ -240,14 +250,20 @@ function addMessages(messages, showPane)
   local append = math.min(incoming, messageLimit)
   local keep = math.min(size, messageLimit - append)
   if keep < size then
-    for i = 1, size - keep do layouts[received[i]] = nil end
+    for i = 1, size - keep do
+      layouts[received[i]] = nil
+    end
     table.move(received, size - keep + 1, size, 1)
   end
   -- Compact once per batch; an oversized batch never enters the log in full.
   table.move(messages, incoming - append + 1, incoming, keep + 1, received)
-  for i = keep + append + 1, size do received[i] = nil end
+  for i = keep + append + 1, size do
+    received[i] = nil
+  end
   if showPane ~= false then wake() end
-  if append > 0 or keep < size then totalHeight, logDirty = nil, true end
+  if append > 0 or keep < size then
+    totalHeight, logDirty = nil, true
+  end
 end
 
 function receiveMessages(event)
@@ -275,7 +291,9 @@ function clear(count)
     state.messages[i] = nil
   end
   setScroll(0)
-  if count > 0 then totalHeight, logDirty = nil, true end
+  if count > 0 then
+    totalHeight, logDirty = nil, true
+  end
 end
 
 local function opacity(focused)
@@ -295,7 +313,9 @@ end
 local function filtered(message)
   local filter = tabs[state.tab].data.filter
   if #filter == 0 then return true end
-  for _, mode in ipairs(filter) do if mode == message.context.mode then return true end end
+  for _, mode in ipairs(filter) do
+    if mode == message.context.mode then return true end
+  end
   return false
 end
 
@@ -303,20 +323,24 @@ local function messageLayout(message)
   if layouts[message] then return layouts[message] end
   local text = message.text
   if message.fromNick and not message.portrait then
-    text = sb.formatTags(appearance.chatFormatString, {fromNick = message.fromNick, text = text})
+    text = sb.formatTags(appearance.chatFormatString, { fromNick = message.fromNick, text = text })
   end
   local mode = message.context.mode
   local colorKey = mode:sub(1, 1):lower() .. mode:sub(2)
   text = (appearance.colors[colorKey] or "^reset;") .. "^set;" .. text
   local x = message.portrait and appearance.portraitTextOffset[1] or 0
-  local bounds = log:measureText(text, {position = {x, 0}, horizontalAnchor = "left", verticalAnchor = "bottom", wrapWidth = 260 - x}, style)
+  local bounds = log:measureText(
+    text,
+    { position = { x, 0 }, horizontalAnchor = "left", verticalAnchor = "bottom", wrapWidth = 260 - x },
+    style
+  )
   local height = bounds[4] - bounds[2] + (style.lineSpacing - 1) * style.fontSize
   local portraitSize
   if message.portrait then
     portraitSize = root.imageSize(appearance.portraitBackground)
     height = math.max(height, portraitSize[2] + appearance.portraitVerticalMargin)
   end
-  local layout = {text = text, height = math.ceil(height), x = x, portraitSize = portraitSize}
+  local layout = { text = text, height = math.ceil(height), x = x, portraitSize = portraitSize }
   layouts[message] = layout
   return layout
 end
@@ -335,40 +359,60 @@ end
 
 function scrollUp() scrollBy(style.fontSize * style.lineSpacing) end
 function scrollDown() scrollBy(-style.fontSize * style.lineSpacing) end
-function scrollBottom() setScroll(0); wake() end
+function scrollBottom()
+  setScroll(0)
+  wake()
+end
 
 function onAction(action, pressed, event)
   if not pressed then return false end
   if not hasFocus() then
     if event and event.keyboardCaptured then return false end
-    if action == "begin" then startChat(); return true end
-    if action == "command" then startCommand(); return true end
+    if action == "begin" then
+      startChat()
+      return true
+    end
+    if action == "command" then
+      startCommand()
+      return true
+    end
     return false
   end
   if action == "send" then
     local text = currentChat()
     if text ~= "" then
       if text:sub(1, 1) == "/" then
-        for _, result in ipairs(chat.command(text)) do chat.addMessage(result) end
+        for _, result in ipairs(chat.command(text)) do
+          chat.addMessage(result)
+        end
       else
         chat.send(text, sendMode())
       end
       addHistory(text)
     end
     stopChat()
-  elseif action == "stop" then stopChat()
-  elseif action == "previous" then incrementIndex()
-  elseif action == "next" then decrementIndex()
-  elseif action == "pageUp" then scrollUp()
-  elseif action == "pageDown" then scrollDown()
-  else return false end
+  elseif action == "stop" then
+    stopChat()
+  elseif action == "previous" then
+    incrementIndex()
+  elseif action == "next" then
+    decrementIndex()
+  elseif action == "pageUp" then
+    scrollUp()
+  elseif action == "pageDown" then
+    scrollDown()
+  else
+    return false
+  end
   return true
 end
 
 local function cursorAt(x)
   local target = x - 44 + math.max(0, editor.cursorOffset - 241)
   local text = editor.displayText
-  if not widths then widths, measuredBytes = {}, 0 end
+  if not widths then
+    widths, measuredBytes = {}, 0
+  end
   -- A completed rich-text command can shrink the prefix. Keep the first
   -- increase in distance as the stopping point, accepting every equal tie.
   local best, distance = 0, math.abs(target)
@@ -399,7 +443,9 @@ end
 
 function onPointerCancel()
   dragging = nil
-  if hover then hover, chromeDirty = nil, true end
+  if hover then
+    hover, chromeDirty = nil, true
+  end
 end
 
 function onPointer(event)
@@ -418,13 +464,20 @@ function onPointer(event)
   local x, y = p[1], p[2]
   local inChat = x >= 0 and x < 290 and y >= 0 and y < bodyHeight() + 28
   if not inChat or visible() == 0 then
-    if hover then hover, chromeDirty = nil, true end
+    if hover then
+      hover, chromeDirty = nil, true
+    end
     return false
   end
   local button = hoveredButton(x, y)
-  if hover ~= button then hover, chromeDirty = button, true end
+  if hover ~= button then
+    hover, chromeDirty = button, true
+  end
   wake()
-  if event.type == "wheel" then scrollBy(event.direction * style.fontSize * style.lineSpacing); return true end
+  if event.type == "wheel" then
+    scrollBy(event.direction * style.fontSize * style.lineSpacing)
+    return true
+  end
   if event.type ~= "buttonDown" or event.button ~= 0 then return false end
   if x >= 20 and y >= 10 and y < 24 then
     startChat()
@@ -440,11 +493,19 @@ function onPointer(event)
       end
     end
   elseif x < 20 then
-    if y < 22 then scrollBottom()
-    elseif y >= bodyHeight() + 20 then scrollUp()
-    else scrollDown() end
-  elseif y >= 25 then state.expanded = not state.expanded; resize()
-  else return false end
+    if y < 22 then
+      scrollBottom()
+    elseif y >= bodyHeight() + 20 then
+      scrollUp()
+    else
+      scrollDown()
+    end
+  elseif y >= 25 then
+    state.expanded = not state.expanded
+    resize()
+  else
+    return false
+  end
   return true
 end
 
@@ -479,15 +540,21 @@ end
 local function drawChrome(alpha)
   chrome:clear()
   local h = bodyHeight() + 28
-  image("footer", {0, 0}, tint)
-  chrome:drawTiledImage(images.body.path, {0, 0}, {0, images.footer.size[2], 290, h - images.header.size[2]}, 1, tint)
-  image("header", {0, h - images.header.size[2]}, tint)
-  image("chat", {20, 10}, tint)
+  image("footer", { 0, 0 }, tint)
+  chrome:drawTiledImage(
+    images.body.path,
+    { 0, 0 },
+    { 0, images.footer.size[2], 290, h - images.header.size[2] },
+    1,
+    tint
+  )
+  image("header", { 0, h - images.header.size[2] }, tint)
+  image("chat", { 20, 10 }, tint)
   local upY = bodyHeight() + 25 - images.up.size[2]
-  image(hover == "up" and "upOver" or "up", {4, upY}, tint)
-  image(hover == "down" and "downOver" or "down", {4, 22}, tint)
+  image(hover == "up" and "upOver" or "up", { 4, upY }, tint)
+  image(hover == "down" and "downOver" or "down", { 4, 22 }, tint)
   local bottomImage = state.scroll == 0 and "bottom" or "atbottom"
-  image(hover == "bottom" and "bottomOver" or bottomImage, {4, 1}, tint)
+  image(hover == "bottom" and "bottomOver" or bottomImage, { 4, 1 }, tint)
   inactive[4], disabled[4], colors.label[4] = alpha, alpha, alpha
   for index, tab in ipairs(tabs) do
     chrome:drawImage(index == state.tab and tab.baseImageChecked or tab.baseImage, tab.position, 1, tint)
@@ -502,17 +569,19 @@ local function drawInput(alpha, cursor)
   inputPaint:clear()
   local x = -math.max(0, editor.cursorOffset - 241)
   if editor.selectionStart ~= editor.selectionEnd then
-    selectionLeft = selectionLeft or chrome:measureText(prefix(editor.displayText, editor.selectionStart), origin, inputStyle)[3]
-    selectionRight = selectionRight or chrome:measureText(prefix(editor.displayText, editor.selectionEnd), origin, inputStyle)[3]
+    selectionLeft = selectionLeft
+      or chrome:measureText(prefix(editor.displayText, editor.selectionStart), origin, inputStyle)[3]
+    selectionRight = selectionRight
+      or chrome:measureText(prefix(editor.displayText, editor.selectionEnd), origin, inputStyle)[3]
     local left, right = math.max(0, x + selectionLeft), math.min(242, x + selectionRight)
-    if right > left then inputPaint:drawRect({left, 0, right, 10}, {70, 100, 140, math.floor(alpha * 0.7)}) end
+    if right > left then inputPaint:drawRect({ left, 0, right, 10 }, { 70, 100, 140, math.floor(alpha * 0.7) }) end
   end
   colors.input[4], inputPosition.position[1] = alpha, x
   inputPaint:drawText(editor.displayText, inputPosition, paintStyle)
   if cursor then
     local caret = math.min(241, editor.cursorOffset)
     colors.cursor[4] = alpha
-    inputPaint:drawRect({caret, 0, caret + 1, 9}, colors.cursor)
+    inputPaint:drawRect({ caret, 0, caret + 1, 9 }, colors.cursor)
   end
 end
 
@@ -525,16 +594,25 @@ local function drawLog()
       local layout = messageLayout(message)
       if y + layout.height > 0 then
         if y > bodyHeight() + 2 then break end
-        local position = {layout.x + 1, y}
+        local position = { layout.x + 1, y }
         local anchor = "bottom"
         if message.portrait then
           local imageY = y + math.floor(layout.height / 2) - math.floor(layout.portraitSize[2] / 2)
-          log:drawImage(appearance.portraitBackground, {1, imageY}, 1, tint)
-          log:drawImage(message.portrait, {1 + appearance.portraitImageOffset[1], imageY + appearance.portraitImageOffset[2]}, appearance.portraitScale, tint)
+          log:drawImage(appearance.portraitBackground, { 1, imageY }, 1, tint)
+          log:drawImage(
+            message.portrait,
+            { 1 + appearance.portraitImageOffset[1], imageY + appearance.portraitImageOffset[2] },
+            appearance.portraitScale,
+            tint
+          )
           position[2] = y + math.floor(layout.height / 2) + appearance.portraitTextOffset[2]
           anchor = "mid"
         end
-        log:drawText(layout.text, {position = position, horizontalAnchor = "left", verticalAnchor = anchor, wrapWidth = 260 - layout.x}, messageStyle)
+        log:drawText(
+          layout.text,
+          { position = position, horizontalAnchor = "left", verticalAnchor = anchor, wrapWidth = 260 - layout.x },
+          messageStyle
+        )
       end
       y = y + layout.height
     end
@@ -547,7 +625,11 @@ function render()
   local cursor = focused and elapsed % 1 < 0.5
   local faded = alpha ~= lastAlpha
   if alpha == 0 then
-    if faded then chrome:clear(); log:clear(); inputPaint:clear() end
+    if faded then
+      chrome:clear()
+      log:clear()
+      inputPaint:clear()
+    end
   else
     if faded then tint[4] = alpha end
     if faded or chromeDirty then drawChrome(alpha) end

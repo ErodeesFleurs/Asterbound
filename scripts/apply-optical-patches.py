@@ -11,6 +11,7 @@ import sys
 from pathlib import Path
 from typing import Dict, Any
 
+
 def deep_merge(base: Dict[str, Any], patch: Dict[str, Any]) -> Dict[str, Any]:
     """Recursively merge patch into base, preserving base values."""
     result = base.copy()
@@ -21,25 +22,27 @@ def deep_merge(base: Dict[str, Any], patch: Dict[str, Any]) -> Dict[str, Any]:
             result[key] = value
     return result
 
+
 def apply_patch(material_path: Path, patch_path: Path) -> bool:
     """Apply a single patch to a material file."""
     try:
-        with open(material_path, 'r', encoding='utf-8') as f:
+        with open(material_path, "r", encoding="utf-8") as f:
             material = json.load(f)
-        with open(patch_path, 'r', encoding='utf-8') as f:
+        with open(patch_path, "r", encoding="utf-8") as f:
             patch = json.load(f)
 
         # Merge patch into material
         updated = deep_merge(material, patch)
 
         # Write back to material file
-        with open(material_path, 'w', encoding='utf-8') as f:
+        with open(material_path, "w", encoding="utf-8") as f:
             json.dump(updated, f, indent=2)
 
         return True
     except Exception as e:
         print(f"ERROR applying {patch_path.name} to {material_path}: {e}")
         return False
+
 
 def main():
     if len(sys.argv) < 3:
@@ -68,7 +71,7 @@ def main():
     errors = 0
 
     for patch_path in sorted(patches):
-        material_name = patch_path.stem.replace('.material', '')
+        material_name = patch_path.stem.replace(".material", "")
         material_path = materials_dir / f"{material_name}.material"
 
         if not material_path.exists():
@@ -86,6 +89,7 @@ def main():
     print(f"Applied: {applied}")
     print(f"Skipped: {skipped}")
     print(f"Errors: {errors}")
+
 
 if __name__ == "__main__":
     main()

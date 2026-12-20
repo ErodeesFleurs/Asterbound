@@ -1,16 +1,16 @@
 function patch(data)
-  data.sounds.someup = jarray{"/sfx/interface/inventory_someup.ogg"}
-  data.sounds.somedown = jarray{"/sfx/interface/inventory_somedown.ogg"}
+  data.sounds.someup = jarray { "/sfx/interface/inventory_someup.ogg" }
+  data.sounds.somedown = jarray { "/sfx/interface/inventory_somedown.ogg" }
   local layout = data.paneLayout
 
   local function addHiddenIndicator(slot)
     if not slot.children then slot.children = {} end
     slot.children.hidden = {
       type = "image",
-      position = {0, 0},
+      position = { 0, 0 },
       file = "/interface/inventory/cosmetichidden.png",
       mouseTransparent = true,
-      visible = false
+      visible = false,
     }
     return slot
   end
@@ -18,21 +18,21 @@ function patch(data)
   local function createCosmeticSlot(origin, offset, i)
     local name = "cosmetic" .. i
     if layout[name] then return end
-    layout[name] = addHiddenIndicator{
+    layout[name] = addHiddenIndicator {
       type = "itemslot",
-      position = {origin.position[1] + offset, origin.position[2]},
+      position = { origin.position[1] + offset, origin.position[2] },
       backingImage = origin.backingImage,
       showBackingImageWhenFull = true,
-      data = {tooltipText = "Cosmetic " .. i},
+      data = { tooltipText = "Cosmetic " .. i },
       zlevel = 5,
       children = {
         back = {
           type = "image",
-          position = {-2, 0},
+          position = { -2, 0 },
           file = "/interface/inventory/cosmeticback.png",
-          mouseTransparent = true
-        }
-      }
+          mouseTransparent = true,
+        },
+      },
     }
   end
 

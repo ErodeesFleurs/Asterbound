@@ -6,42 +6,47 @@ set(VCPKG_BUILD_TYPE release)
 set(VCPKG_LOAD_VCVARS_ENV OFF)
 set(VCPKG_ENV_PASSTHROUGH_UNTRACKED XCLANG_ROOT MAKEFLAGS)
 set(VCPKG_ENV_PASSTHROUGH OSB_NATIVE_COMPILER_ROOT)
-set(VCPKG_HASH_ADDITIONAL_FILES
-    "${CMAKE_CURRENT_LIST_FILE}"
-    "${CMAKE_CURRENT_LIST_DIR}/toolchain.cmake"
-    "${CMAKE_CURRENT_LIST_DIR}/../scripts/ci/install-xclang.cmake"
-    "${CMAKE_CURRENT_LIST_DIR}/../scripts/ci/configure-native-linux-sdk.cmake")
+set(
+  VCPKG_HASH_ADDITIONAL_FILES
+  "${CMAKE_CURRENT_LIST_FILE}"
+  "${CMAKE_CURRENT_LIST_DIR}/toolchain.cmake"
+  "${CMAKE_CURRENT_LIST_DIR}/../scripts/ci/install-xclang.cmake"
+  "${CMAKE_CURRENT_LIST_DIR}/../scripts/ci/configure-native-linux-sdk.cmake"
+)
 if(NOT EXISTS "$ENV{XCLANG_ROOT}/lib/cmake/xclang/toolchain.cmake")
-    message(FATAL_ERROR "Set XCLANG_ROOT to the unpacked xclang 23.1.6.2 toolchain")
+  message(FATAL_ERROR "Set XCLANG_ROOT to the unpacked xclang 23.1.6.2 toolchain")
 endif()
 set(VCPKG_CHAINLOAD_TOOLCHAIN_FILE "${CMAKE_CURRENT_LIST_DIR}/toolchain.cmake")
 set(OSB_COMPILER_ROOT "$ENV{XCLANG_ROOT}")
 # Driver configs contain the native C SDK identity as well as its flags.
 # Compiler binary/version hashes alone do not capture this implicit input.
 if(EXISTS "$ENV{XCLANG_ROOT}/bin/${XCLANG_TARGET}.cfg")
-    list(APPEND VCPKG_HASH_ADDITIONAL_FILES
-        "$ENV{XCLANG_ROOT}/bin/${XCLANG_TARGET}.cfg")
+  list(APPEND VCPKG_HASH_ADDITIONAL_FILES "$ENV{XCLANG_ROOT}/bin/${XCLANG_TARGET}.cfg")
 endif()
 # CMAKE_HOST_SYSTEM_PROCESSOR is unset when vcpkg reads triplets in script mode.
 cmake_host_system_information(RESULT OSB_HOST_PROCESSOR QUERY OS_PLATFORM)
 if(OSB_HOST_PROCESSOR MATCHES "^(arm64|aarch64|ARM64)$")
-    set(OSB_HOST_PROCESSOR aarch64)
+  set(OSB_HOST_PROCESSOR aarch64)
 endif()
-if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux"
-        AND XCLANG_TARGET STREQUAL "${OSB_HOST_PROCESSOR}-unknown-linux-gnu"
-        AND DEFINED ENV{OSB_NATIVE_COMPILER_ROOT}
-        AND NOT "$ENV{OSB_NATIVE_COMPILER_ROOT}" STREQUAL "")
-    set(OSB_COMPILER_ROOT "$ENV{OSB_NATIVE_COMPILER_ROOT}")
+if(
+  CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux"
+  AND XCLANG_TARGET STREQUAL "${OSB_HOST_PROCESSOR}-unknown-linux-gnu"
+  AND DEFINED ENV{OSB_NATIVE_COMPILER_ROOT}
+  AND NOT "$ENV{OSB_NATIVE_COMPILER_ROOT}" STREQUAL ""
+)
+  set(OSB_COMPILER_ROOT "$ENV{OSB_NATIVE_COMPILER_ROOT}")
 endif()
 # Chainloading bypasses vcpkg's platform toolchain, including its CPU setup.
 string(REGEX MATCH "^[^-]+" OSB_TARGET_PROCESSOR "${XCLANG_TARGET}")
 # Compiler targets reach both CMake ports and the autotools/Qt compiler probes.
-list(APPEND VCPKG_CMAKE_CONFIGURE_OPTIONS
-    "-DOSB_COMPILER_ROOT=${OSB_COMPILER_ROOT}"
-    "-DXCLANG_TARGET=${XCLANG_TARGET}"
-    "-DCMAKE_C_COMPILER_TARGET=${XCLANG_TARGET}"
-    "-DCMAKE_CXX_COMPILER_TARGET=${XCLANG_TARGET}"
-    "-DCMAKE_SYSTEM_PROCESSOR=${OSB_TARGET_PROCESSOR}")
+list(
+  APPEND VCPKG_CMAKE_CONFIGURE_OPTIONS
+  "-DOSB_COMPILER_ROOT=${OSB_COMPILER_ROOT}"
+  "-DXCLANG_TARGET=${XCLANG_TARGET}"
+  "-DCMAKE_C_COMPILER_TARGET=${XCLANG_TARGET}"
+  "-DCMAKE_CXX_COMPILER_TARGET=${XCLANG_TARGET}"
+  "-DCMAKE_SYSTEM_PROCESSOR=${OSB_TARGET_PROCESSOR}"
+)
 # vcpkg-cmake passes its platform name even for a native build. Let the
 # xclang toolchain set CMAKE_SYSTEM_NAME only when the target needs it;
 # otherwise CMake treats native tools (including Qt's moc) as cross-built.
@@ -52,52 +57,62 @@ string(APPEND VCPKG_C_FLAGS " --target=${XCLANG_TARGET}")
 string(APPEND VCPKG_CXX_FLAGS " --target=${XCLANG_TARGET}")
 # The official chainloaded toolchain does not consume vcpkg's flag variables.
 # Forward them explicitly for CMake ports as well as autotools probes.
-list(APPEND VCPKG_CMAKE_CONFIGURE_OPTIONS
-    "-DCMAKE_C_FLAGS=${VCPKG_C_FLAGS}"
-    "-DCMAKE_CXX_FLAGS=${VCPKG_CXX_FLAGS}")
+list(
+  APPEND VCPKG_CMAKE_CONFIGURE_OPTIONS
+  "-DCMAKE_C_FLAGS=${VCPKG_C_FLAGS}"
+  "-DCMAKE_CXX_FLAGS=${VCPKG_CXX_FLAGS}"
+)
 
 if(VCPKG_CMAKE_SYSTEM_NAME STREQUAL "MinGW")
-    # PATH separators follow the host, not the target.
-    if(CMAKE_HOST_WIN32)
-        set(ENV{PATH} "$ENV{XCLANG_ROOT}/bin;$ENV{PATH}")
-    else()
-        set(ENV{PATH} "$ENV{XCLANG_ROOT}/bin:$ENV{PATH}")
-    endif()
+  # PATH separators follow the host, not the target.
+  if(CMAKE_HOST_WIN32)
+    set(ENV{PATH} "$ENV{XCLANG_ROOT}/bin;$ENV{PATH}")
+  else()
+    set(ENV{PATH} "$ENV{XCLANG_ROOT}/bin:$ENV{PATH}")
+  endif()
 elseif(VCPKG_CMAKE_SYSTEM_NAME STREQUAL "Darwin")
-    set(VCPKG_OSX_DEPLOYMENT_TARGET 14.0)
+  set(VCPKG_OSX_DEPLOYMENT_TARGET 14.0)
 endif()
 if(PORT MATCHES "^discord-")
-    set(VCPKG_LIBRARY_LINKAGE dynamic)
+  set(VCPKG_LIBRARY_LINKAGE dynamic)
 endif()
 if(VCPKG_CMAKE_SYSTEM_NAME STREQUAL "MinGW" AND PORT STREQUAL "sdl3")
-    set(VCPKG_LIBRARY_LINKAGE dynamic)
+  set(VCPKG_LIBRARY_LINKAGE dynamic)
 endif()
 
 if(PORT STREQUAL "gtest")
-    set(gtest_profile "${CMAKE_CURRENT_LIST_DIR}/../cmake/dependencies/GTestBuildProfile.cmake")
-    list(APPEND VCPKG_HASH_ADDITIONAL_FILES "${gtest_profile}")
-    list(APPEND VCPKG_CMAKE_CONFIGURE_OPTIONS
-        "-DCMAKE_PROJECT_googletest-distribution_INCLUDE=${gtest_profile}")
+  set(gtest_profile "${CMAKE_CURRENT_LIST_DIR}/../cmake/dependencies/GTestBuildProfile.cmake")
+  list(APPEND VCPKG_HASH_ADDITIONAL_FILES "${gtest_profile}")
+  list(
+    APPEND VCPKG_CMAKE_CONFIGURE_OPTIONS
+    "-DCMAKE_PROJECT_googletest-distribution_INCLUDE=${gtest_profile}"
+  )
 endif()
 
 if(PORT STREQUAL "opus")
-    list(APPEND VCPKG_CMAKE_CONFIGURE_OPTIONS
-        "-DOPUS_INSTALL_PKG_CONFIG_MODULE=OFF"
-        "-DOPUS_INSTALL_CMAKE_CONFIG_MODULE=ON"
-        "-DOPUS_ENABLE_FLOAT_API=ON"
-        "-DOPUS_FLOAT_APPROX=ON"
-        "-DOPUS_STACK_PROTECTOR=OFF"
-        "-DOPUS_NONTHREADSAFE_PSEUDOSTACK=OFF"
-        "-DOPUS_USE_ALLOCA=ON"
-        "-DBUILD_TESTING=OFF")
-    if(VCPKG_TARGET_ARCHITECTURE STREQUAL "x64")
-        list(APPEND VCPKG_CMAKE_CONFIGURE_OPTIONS
-            "-DOPUS_X86_MAY_HAVE_SSE=ON"
-            "-DOPUS_X86_MAY_HAVE_AVX=ON"
-            "-DOPUS_X86_MAY_HAVE_SSE4_1=ON")
-    else()
-        list(APPEND VCPKG_CMAKE_CONFIGURE_OPTIONS
-            "-DOPUS_ARM_MAY_HAVE_NEON=ON"
-            "-DOPUS_ARM_MAY_HAVE_NEON_INTR=ON")
-    endif()
+  list(
+    APPEND VCPKG_CMAKE_CONFIGURE_OPTIONS
+    "-DOPUS_INSTALL_PKG_CONFIG_MODULE=OFF"
+    "-DOPUS_INSTALL_CMAKE_CONFIG_MODULE=ON"
+    "-DOPUS_ENABLE_FLOAT_API=ON"
+    "-DOPUS_FLOAT_APPROX=ON"
+    "-DOPUS_STACK_PROTECTOR=OFF"
+    "-DOPUS_NONTHREADSAFE_PSEUDOSTACK=OFF"
+    "-DOPUS_USE_ALLOCA=ON"
+    "-DBUILD_TESTING=OFF"
+  )
+  if(VCPKG_TARGET_ARCHITECTURE STREQUAL "x64")
+    list(
+      APPEND VCPKG_CMAKE_CONFIGURE_OPTIONS
+      "-DOPUS_X86_MAY_HAVE_SSE=ON"
+      "-DOPUS_X86_MAY_HAVE_AVX=ON"
+      "-DOPUS_X86_MAY_HAVE_SSE4_1=ON"
+    )
+  else()
+    list(
+      APPEND VCPKG_CMAKE_CONFIGURE_OPTIONS
+      "-DOPUS_ARM_MAY_HAVE_NEON=ON"
+      "-DOPUS_ARM_MAY_HAVE_NEON_INTR=ON"
+    )
+  endif()
 endif()

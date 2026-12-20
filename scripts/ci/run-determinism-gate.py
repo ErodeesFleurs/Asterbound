@@ -6,6 +6,7 @@ assets, runs `game_tests --gtest_filter=SimulationDifferential.*` and the comple
 `simulation_boundary_tests` executable, and validates their GoogleTest JSON
 reports. A filter matching zero tests or any disabled/error test fails closed.
 """
+
 import argparse
 import hashlib
 import json
@@ -18,10 +19,17 @@ import sys
 import time
 
 SENSITIVE_ENV = {
-    "GITHUB_TOKEN", "GH_TOKEN", "ACTIONS_RUNTIME_TOKEN",
-    "ACTIONS_ID_TOKEN_REQUEST_TOKEN", "ACTIONS_ID_TOKEN_REQUEST_URL",
-    "GITHUB_ENV", "GITHUB_OUTPUT", "GITHUB_STEP_SUMMARY", "GITHUB_PATH",
-    "ASTERBOUND_ASSETS", "STAR_TEST_ASSETS",
+    "GITHUB_TOKEN",
+    "GH_TOKEN",
+    "ACTIONS_RUNTIME_TOKEN",
+    "ACTIONS_ID_TOKEN_REQUEST_TOKEN",
+    "ACTIONS_ID_TOKEN_REQUEST_URL",
+    "GITHUB_ENV",
+    "GITHUB_OUTPUT",
+    "GITHUB_STEP_SUMMARY",
+    "GITHUB_PATH",
+    "ASTERBOUND_ASSETS",
+    "STAR_TEST_ASSETS",
 }
 
 
@@ -60,7 +68,11 @@ def parse_gtest_report(path, label, required_prefix=None):
         if not isinstance(suite, dict):
             continue
         suite_name = str(suite.get("name", ""))
-        for case in suite.get("testsuite", []) if isinstance(suite.get("testsuite"), list) else []:
+        for case in (
+            suite.get("testsuite", [])
+            if isinstance(suite.get("testsuite"), list)
+            else []
+        ):
             if not isinstance(case, dict):
                 continue
             name = f"{suite_name}.{case.get('name', '')}"
@@ -77,15 +89,22 @@ def parse_gtest_report(path, label, required_prefix=None):
     if counts["failures"] or counts["errors"] or failed:
         raise GateError(
             f"{label} reported failures/errors: failures={counts['failures']} "
-            f"errors={counts['errors']} cases={sorted(set(failed))[:10]}")
+            f"errors={counts['errors']} cases={sorted(set(failed))[:10]}"
+        )
     if counts["disabled"] or disabled:
-        raise GateError(f"{label} contains disabled tests: {sorted(set(disabled))[:10]}")
+        raise GateError(
+            f"{label} contains disabled tests: {sorted(set(disabled))[:10]}"
+        )
     if required_prefix and any(not name.startswith(required_prefix) for name in names):
-        raise GateError(f"{label} returned a test outside {required_prefix}: {names[:10]}")
+        raise GateError(
+            f"{label} returned a test outside {required_prefix}: {names[:10]}"
+        )
     if len(names) < counts["tests"]:
         # GoogleTest's JSON may omit parameterized expansions only if the output
         # itself is incomplete; require the enumerated cases to match the count.
-        raise GateError(f"{label} JSON enumerated {len(names)} of {counts['tests']} tests")
+        raise GateError(
+            f"{label} JSON enumerated {len(names)} of {counts['tests']} tests"
+        )
     return {
         "tests": counts["tests"],
         "failures": counts["failures"],
@@ -96,10 +115,18 @@ def parse_gtest_report(path, label, required_prefix=None):
 
 
 def clean_environment(seed, runtime):
-    environment = {key: value for key, value in os.environ.items()
-                   if key not in SENSITIVE_ENV}
-    for directory in ("home", "tmp", "xdg-config", "xdg-cache", "xdg-data", "xdg-state",
-                      "runtime"):
+    environment = {
+        key: value for key, value in os.environ.items() if key not in SENSITIVE_ENV
+    }
+    for directory in (
+        "home",
+        "tmp",
+        "xdg-config",
+        "xdg-cache",
+        "xdg-data",
+        "xdg-state",
+        "runtime",
+    ):
         (runtime / directory).mkdir(parents=True, exist_ok=True)
     (runtime / "runtime").chmod(0o700)
     environment.update(
@@ -110,7 +137,9 @@ def clean_environment(seed, runtime):
         XDG_DATA_HOME=str(runtime / "xdg-data"),
         XDG_STATE_HOME=str(runtime / "xdg-state"),
         XDG_RUNTIME_DIR=str(runtime / "runtime"),
-        TZ="UTC", LC_ALL="C", LANG="C",
+        TZ="UTC",
+        LC_ALL="C",
+        LANG="C",
         ASTERBOUND_REPLAY_SEED=str(seed),
         ASTERBOUND_BENCHMARK_SEED=str(seed),
     )
@@ -120,8 +149,13 @@ def clean_environment(seed, runtime):
 def run_command(command, cwd, environment, log_path, timeout):
     with open(log_path, "wb") as log:
         process = subprocess.Popen(
-            command, cwd=cwd, env=environment, stdout=log,
-            stderr=subprocess.STDOUT, start_new_session=True)
+            command,
+            cwd=cwd,
+            env=environment,
+            stdout=log,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
         try:
             returncode = process.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
@@ -134,12 +168,14 @@ def run_command(command, cwd, environment, log_path, timeout):
     return returncode
 
 
-def run_gate(game_tests, simulation_boundary, out_dir, seed=4807,
-             timeout=600.0):
+def run_gate(game_tests, simulation_boundary, out_dir, seed=4807, timeout=600.0):
     game_filter = "SimulationDifferential.*"
     game_tests = Path(game_tests).resolve()
     simulation_boundary = Path(simulation_boundary).resolve()
-    for label, path in (("game_tests", game_tests), ("simulation_boundary_tests", simulation_boundary)):
+    for label, path in (
+        ("game_tests", game_tests),
+        ("simulation_boundary_tests", simulation_boundary),
+    ):
         if not path.is_file() or not os.access(path, os.X_OK):
             raise GateError(f"missing executable {label}: {path}")
     out = Path(out_dir).resolve()
@@ -164,7 +200,9 @@ def run_gate(game_tests, simulation_boundary, out_dir, seed=4807,
         "executables": {
             "game_tests": {"path": str(game_tests), "sha256": sha256_file(game_tests)},
             "simulation_boundary_tests": {
-                "path": str(simulation_boundary), "sha256": sha256_file(simulation_boundary)},
+                "path": str(simulation_boundary),
+                "sha256": sha256_file(simulation_boundary),
+            },
         },
         "runs": [],
         "passed": False,
@@ -173,43 +211,56 @@ def run_gate(game_tests, simulation_boundary, out_dir, seed=4807,
     try:
         game_json = runtime / "game-results.json"
         game_command = [
-            str(game_tests), "-bootconfig", "sbinit.config",
-            f"--gtest_filter={game_filter}", "--gtest_color=no",
+            str(game_tests),
+            "-bootconfig",
+            "sbinit.config",
+            f"--gtest_filter={game_filter}",
+            "--gtest_color=no",
             f"--gtest_output=json:{game_json}",
         ]
         game_log = out / "game-tests.log"
         game_code = run_command(game_command, runtime, environment, game_log, timeout)
-        game_result = parse_gtest_report(game_json, "game_tests", "SimulationDifferential.")
-        report["runs"].append({
-            "name": "game_tests",
-            "command": game_command,
-            "returncode": game_code,
-            "log": str(game_log),
-            "report": str(game_json),
-            **game_result,
-        })
+        game_result = parse_gtest_report(
+            game_json, "game_tests", "SimulationDifferential."
+        )
+        report["runs"].append(
+            {
+                "name": "game_tests",
+                "command": game_command,
+                "returncode": game_code,
+                "log": str(game_log),
+                "report": str(game_json),
+                **game_result,
+            }
+        )
         if game_code != 0:
             raise GateError(f"game_tests exited with status {game_code}")
 
         boundary_json = runtime / "boundary-results.json"
         boundary_command = [
-            str(simulation_boundary), "--gtest_color=no",
+            str(simulation_boundary),
+            "--gtest_color=no",
             f"--gtest_output=json:{boundary_json}",
         ]
         boundary_log = out / "simulation-boundary-tests.log"
         boundary_code = run_command(
-            boundary_command, runtime / "boundary", environment, boundary_log, timeout)
+            boundary_command, runtime / "boundary", environment, boundary_log, timeout
+        )
         boundary_result = parse_gtest_report(boundary_json, "simulation_boundary_tests")
-        report["runs"].append({
-            "name": "simulation_boundary_tests",
-            "command": boundary_command,
-            "returncode": boundary_code,
-            "log": str(boundary_log),
-            "report": str(boundary_json),
-            **boundary_result,
-        })
+        report["runs"].append(
+            {
+                "name": "simulation_boundary_tests",
+                "command": boundary_command,
+                "returncode": boundary_code,
+                "log": str(boundary_log),
+                "report": str(boundary_json),
+                **boundary_result,
+            }
+        )
         if boundary_code != 0:
-            raise GateError(f"simulation_boundary_tests exited with status {boundary_code}")
+            raise GateError(
+                f"simulation_boundary_tests exited with status {boundary_code}"
+            )
         report["passed"] = True
         report["reason"] = "determinism tests passed"
     except GateError as error:
@@ -220,12 +271,17 @@ def run_gate(game_tests, simulation_boundary, out_dir, seed=4807,
         report["reason"] = f"cannot execute determinism test: {error}"
     report["elapsed_seconds"] = time.monotonic() - started
     report_path = out / "determinism-report.json"
-    report_path.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n",
-                           encoding="utf-8")
-    print(f"Determinism gate: {'PASS' if report['passed'] else 'FAIL'} ({report['reason']})")
+    report_path.write_text(
+        json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
+    print(
+        f"Determinism gate: {'PASS' if report['passed'] else 'FAIL'} ({report['reason']})"
+    )
     for run in report["runs"]:
-        print(f"- {run['name']}: {run['tests']} tests, {run['failures']} failures, "
-              f"{run['errors']} errors, {run['disabled']} disabled")
+        print(
+            f"- {run['name']}: {run['tests']} tests, {run['failures']} failures, "
+            f"{run['errors']} errors, {run['disabled']} disabled"
+        )
     return report
 
 
@@ -239,8 +295,12 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         report = run_gate(
-            args.game_tests, args.simulation_boundary_tests, args.out_dir,
-            args.seed, args.timeout)
+            args.game_tests,
+            args.simulation_boundary_tests,
+            args.out_dir,
+            args.seed,
+            args.timeout,
+        )
     except (GateError, OSError) as error:
         print(f"run-determinism-gate: {error}", file=sys.stderr)
         return 2

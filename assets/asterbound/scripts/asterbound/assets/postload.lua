@@ -20,17 +20,29 @@ local function repairLoop(path, size, expected, pattern, replacement)
 end
 
 -- Keep the fractional scan bounds and round or clamp only the sample.
-repairLoop("/scripts/actions/flying.lua", 9203, 0xf43a23f81add7511,
+repairLoop(
+  "/scripts/actions/flying.lua",
+  9203,
+  0xf43a23f81add7511,
   "(for y=groundLine%[1%]%[2%], groundPoint%[2%], %-1 do%s+)y = math%.floor%(y%)",
-  "%1local y = math.floor(y)")
-repairLoop("/stagehands/coordinator/npccombat.lua", 9214, 0xecffb7696e759933,
+  "%1local y = math.floor(y)"
+)
+repairLoop(
+  "/stagehands/coordinator/npccombat.lua",
+  9214,
+  0xecffb7696e759933,
   "(for range = math%.floor%(minRange%), math%.ceil%(maxRange%) do%s+)range = math%.max%(minRange, math%.min%(maxRange, range%)%)",
-  "%1local range = math.max(minRange, math.min(maxRange, range))")
+  "%1local range = math.max(minRange, math.min(maxRange, range))"
+)
 
 -- The fossil minigame uses a zero-based working index with a one-based iterator.
-repairLoop("/interface/games/fossilgame/tileset.lua", 7167, 0x843c2874f21549c2,
+repairLoop(
+  "/interface/games/fossilgame/tileset.lua",
+  7167,
+  0x843c2874f21549c2,
   "for i,value in ipairs%(self%.tiles%) do(%s+)i = i %- 1",
-  "for originalIndex,value in ipairs(self.tiles) do%1local i = originalIndex - 1")
+  "for originalIndex,value in ipairs(self.tiles) do%1local i = originalIndex - 1"
+)
 
 -- Restore vanilla frame geometry when an SD cursor pack replaces our atlas.
 local cursorAtlas = "/cursors/cursors.png"
@@ -40,7 +52,7 @@ if cursorWidth == 64 then
   assets.add(path, '{"frameGrid":{"size":[16,16]}}')
   assets.patch("/cursors/cursors.frames", path)
 elseif cursorWidth == 128 and assets.sourceMetadata(assert(assets.origin(cursorAtlas))).name == "asterbound_base" then
-  for _, name in ipairs({"pointer", "inspect", "link"}) do
+  for _, name in ipairs({ "pointer", "inspect", "link" }) do
     assets.patch("/cursors/" .. name .. ".cursor", "/cursors/asterbound/hdcursor.patch.lua")
   end
 end
@@ -52,15 +64,9 @@ for i = 1, #objects do
   assets.patch(objects[i], objectPatchPath)
 end
 
-assets.patch(
-  "/interface/windowconfig/songbook.config",
-  "/interface/windowconfig/songbook_search_patch.lua"
-)
+assets.patch("/interface/windowconfig/songbook.config", "/interface/windowconfig/songbook_search_patch.lua")
 
-assets.patch(
-  "/interface/windowconfig/playerinventory.config",
-  "/interface/windowconfig/inventory_cosmetics_patch.lua"
-)
+assets.patch("/interface/windowconfig/playerinventory.config", "/interface/windowconfig/inventory_cosmetics_patch.lua")
 
 -- Relocate songs to the /songs/ folder
 
@@ -86,23 +92,27 @@ end
 local chestLegsSortOrder = { 14, 8, 2, 0, 15, 9, 3, 1, 4, 5, 6, 7, 10, 11, 12, 13, 16, 17, 18, 19 }
 local slotCount = #chestLegsSortOrder
 local suffix = {}
-for i = 0, slotCount do suffix[i] = string.format("%04d", i) end
+for i = 0, slotCount do
+  suffix[i] = string.format("%04d", i)
+end
 
 for _, path in ipairs(assets.scan("/humanoid/", "cosmetic.animation")) do
   local template = assets.bytes(path)
   for slot = 1, slotCount do
-    local animation = template:gsub("<slot>", tostring(slot)):gsub('"([fz]%a*)"%s*:%s*((%-?)%d+%.%d+)', function(key, value, sign)
-      local order = slot
-      if key == "zLevelChestLegs" then
-        key, order = "zLevel", chestLegsSortOrder[slot]
-      elseif key == "flippedZLevelChestLegs" then
-        key, order = "flippedZLevel", chestLegsSortOrder[slot]
-      elseif key ~= "zLevel" and key ~= "flippedZLevel" then
-        return nil -- leave unrelated decimal fields untouched
-      end
-      if sign == "-" then order = slotCount - order end
-      return '"' .. key .. '":' .. value .. suffix[order]
-    end)
+    local animation = template
+      :gsub("<slot>", tostring(slot))
+      :gsub('"([fz]%a*)"%s*:%s*((%-?)%d+%.%d+)', function(key, value, sign)
+        local order = slot
+        if key == "zLevelChestLegs" then
+          key, order = "zLevel", chestLegsSortOrder[slot]
+        elseif key == "flippedZLevelChestLegs" then
+          key, order = "flippedZLevel", chestLegsSortOrder[slot]
+        elseif key ~= "zLevel" and key ~= "flippedZLevel" then
+          return nil -- leave unrelated decimal fields untouched
+        end
+        if sign == "-" then order = slotCount - order end
+        return '"' .. key .. '":' .. value .. suffix[order]
+      end)
     assets.add(path .. "." .. slot, animation)
   end
 end

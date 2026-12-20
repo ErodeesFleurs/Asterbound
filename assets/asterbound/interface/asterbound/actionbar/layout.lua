@@ -19,8 +19,9 @@ function ActionBarLayout.config(source)
   wrapper.actionBar = original
   wrapper.bottomActionBar = bottom
   wrapper.gui = layout
-  wrapper.scriptWidgetCallbacks = {"customClick", "customRight", "essentialClick", "pickupToActionBar", "swapCustomBar"}
-  local size = {0, 0}
+  wrapper.scriptWidgetCallbacks =
+    { "customClick", "customRight", "essentialClick", "pickupToActionBar", "swapCustomBar" }
+  local size = { 0, 0 }
   local bodyHeight = 0
   for name, member in pairs(layout) do
     if member.type == "background" then
@@ -36,8 +37,8 @@ function ActionBarLayout.config(source)
       end
     elseif member.type == "panefeature" and bottom then
       member.anchor = "CenterBottom"
-      local offset = member.offset or {0, 0}
-      member.offset = {offset[1], -offset[2]}
+      local offset = member.offset or { 0, 0 }
+      member.offset = { offset[1], -offset[2] }
     elseif name:match("^customBar%d+[LR]$") then
       member.callback = "customClick"
       member.rightClickCallback = "customRight"

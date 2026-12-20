@@ -34,14 +34,18 @@ json_path("${TEST_COMPAT_ASSETS}" compatibility)
 json_path("${TEST_LEGACY_ASSETS}" legacy)
 json_path("${runtime}/storage" storage)
 json_path("${runtime}/logs" logs)
-file(WRITE "${runtime}/sbinit.config"
-  "{\n  \"assetSources\": [${vanilla}, ${bundled}, ${compatibility}, ${legacy}],\n  \"storageDirectory\": ${storage},\n  \"logDirectory\": ${logs}\n}\n")
+file(
+  WRITE "${runtime}/sbinit.config"
+  "{\n  \"assetSources\": [${vanilla}, ${bundled}, ${compatibility}, ${legacy}],\n  \"storageDirectory\": ${storage},\n  \"logDirectory\": ${logs}\n}\n"
+)
 message(STATUS "Asset test runtime and reports: ${runtime}")
 execute_process(
-  COMMAND ${TEST_EMULATOR} "${TEST_EXECUTABLE}" -bootconfig sbinit.config
-          "--gtest_output=json:${runtime}/results.json"
+  COMMAND
+    ${TEST_EMULATOR} "${TEST_EXECUTABLE}" -bootconfig sbinit.config
+    "--gtest_output=json:${runtime}/results.json"
   WORKING_DIRECTORY "${runtime}"
-  RESULT_VARIABLE result)
+  RESULT_VARIABLE result
+)
 if(NOT result STREQUAL "0")
   message(FATAL_ERROR "Asset tests failed (${result}); runtime: ${runtime}")
 endif()

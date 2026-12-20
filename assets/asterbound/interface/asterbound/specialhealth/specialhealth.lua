@@ -71,7 +71,7 @@ function specialHealthPresentation.layout(width, interfaceScale, count, barConfi
     center = float(width / 2),
     backgroundOffset = backgroundOffset,
     fillOffset = fillOffset,
-    nameOffset = nameOffset
+    nameOffset = nameOffset,
   }
 end
 
@@ -92,11 +92,11 @@ local function layoutSlots(count)
     local slot = slots[index] or {}
     slots[index] = slot
     local x = float(layout.center + float(float(layout.allOffset + float(layout.spacing * (index - 1))) * slotScale))
-    local bottom = {x, 0}
+    local bottom = { x, 0 }
     slot.background = UiGeometry.rect(add(bottom, layout.backgroundOffset), size)
     local fill = add(bottom, layout.fillOffset)
-    slot.fillRect = {fill[1], fill[2], 0, float(fill[2] + fillHeight)}
-    slot.text = {position = add(bottom, layout.nameOffset), horizontalAnchor = "mid", verticalAnchor = "bottom"}
+    slot.fillRect = { fill[1], fill[2], 0, float(fill[2] + fillHeight) }
+    slot.text = { position = add(bottom, layout.nameOffset), horizontalAnchor = "mid", verticalAnchor = "bottom" }
   end
 end
 
@@ -106,25 +106,29 @@ function init()
   widget.setScissoringEnabled("specialHealth", false)
   config = assert(root.assetJson("/interface.config:specialDamageBar"))
   ---@cast config SpecialHealthConfig
-  for _, key in ipairs({"backgroundOffset", "fillOffset", "nameOffset"}) do
-    for index, value in ipairs(config[key]) do config[key][index] = float(value) end
+  for _, key in ipairs({ "backgroundOffset", "fillOffset", "nameOffset" }) do
+    for index, value in ipairs(config[key]) do
+      config[key][index] = float(value)
+    end
   end
   fillSpeed = float(1 / float(config.fillTime))
   if config.multibarSpacing then config.multibarSpacing = float(config.multibarSpacing) end
   if config.multibarScreenEdgeOffset then config.multibarScreenEdgeOffset = float(config.multibarScreenEdgeOffset) end
   backgroundSize = root.imageSize(config.background)
   local fillSize = root.imageSize(config.fill)
-  backgroundSource = {0, 0, backgroundSize[1], backgroundSize[2]}
-  fillSource = {0, 0, fillSize[1], fillSize[2]}
+  backgroundSource = { 0, 0, backgroundSize[1], backgroundSize[2] }
+  fillSource = { 0, 0, fillSize[1], fillSize[2] }
   -- A present TextStyle replaces the earlier legacy nameColor/nameSize setters,
   -- including their defaults. It is not a partial merge with those setters.
-  textStyle = config.nameStyle or {fontSize = config.nameSize, color = config.nameColor}
-  if type(textStyle) == "string" then textStyle = {font = textStyle} end
+  textStyle = config.nameStyle or { fontSize = config.nameSize, color = config.nameColor }
+  if type(textStyle) == "string" then textStyle = { font = textStyle } end
   storage.specialHealth = storage.specialHealth or {}
   entries = storage.specialHealth
   screen = nil
   live, incoming, slots, previousCount = {}, {}, {}, 0
-  for _, entry in ipairs(entries) do live[entry.id] = true end
+  for _, entry in ipairs(entries) do
+    live[entry.id] = true
+  end
   refreshLayout()
 end
 
@@ -159,7 +163,7 @@ local function discover(count, maximum)
     incoming[index] = nil
     if count < maximum and not live[id] then
       count = count + 1
-      entries[count] = {id = id, fill = 0}
+      entries[count] = { id = id, fill = 0 }
       live[id] = true
     end
   end
@@ -188,7 +192,9 @@ function update(dt)
       live[entry.id] = nil
     end
   end
-  for index = count + 1, size do entries[index] = nil end
+  for index = count + 1, size do
+    entries[index] = nil
+  end
   local maximum = config.maxCount or 10
   if count < maximum and player.inWorld() then discover(count, maximum) end
 end
@@ -218,7 +224,9 @@ function render()
     end
   end
   if not dirty then return end
-  for index = count + 1, previousCount do slots[index].name = nil end
+  for index = count + 1, previousCount do
+    slots[index].name = nil
+  end
   previousCount, layoutDirty = count, false
   canvas:clear()
   for index = 1, count do

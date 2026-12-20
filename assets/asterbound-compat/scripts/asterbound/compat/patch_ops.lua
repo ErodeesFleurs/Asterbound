@@ -34,16 +34,16 @@ function Patch.mergeBy(op, path, search)
 end
 
 function Patch.whenExists(op, path)
-  return {{op = "test", path = path}, op}
+  return { { op = "test", path = path }, op }
 end
 
 function Patch.whenMissing(op, path)
-  return {{op = "test", path = path, inverse = true}, op}
+  return { { op = "test", path = path, inverse = true }, op }
 end
 
 function Patch.guardGroup(ops, path, missing)
-  table.insert(ops, 1, {op = "test", path = path, inverse = missing or nil})
-  return {ops}
+  table.insert(ops, 1, { op = "test", path = path, inverse = missing or nil })
+  return { ops }
 end
 
 function Patch.append(op, from)
@@ -83,7 +83,9 @@ local function transform(op, spec)
     return op, Patch.append(op, spec.append[path])
   end
   local to = spec.remapPath and spec.remapPath[path] or spec.remapIndex and remapIndex(path, spec.remapIndex)
-  if to then op.path, changed = to, true end
+  if to then
+    op.path, changed = to, true
+  end
   if spec.setValue and spec.setValue[path] ~= nil then
     op.value, changed = spec.setValue[path], true
   end
@@ -91,7 +93,9 @@ local function transform(op, spec)
   if merge and type(op.value) == "table" then
     local fields = merge.values[op.value[merge.by]]
     if fields then
-      for key, value in pairs(fields) do op.value[key] = value end
+      for key, value in pairs(fields) do
+        op.value[key] = value
+      end
       changed = true
     end
   end
@@ -124,7 +128,9 @@ local function apply(ops, spec)
       if kept ~= i or result ~= op then ops[kept] = result end
     end
   end
-  for i = kept + 1, #ops do ops[i] = nil end
+  for i = kept + 1, #ops do
+    ops[i] = nil
+  end
   return changed
 end
 
@@ -132,7 +138,9 @@ function Patch.rewrite(bytes, spec)
   local ok, ops = pcall(sb.parseJson, (bytes:gsub("^\239\187\191", "")))
   if not ok or type(ops) ~= "table" or not ops[1] then return end
   if type(spec.whenExists) == "string" or type(spec.whenMissing) == "string" then
-    if spec.count == 1 then return Patch.guardGroup(ops, spec.whenExists or spec.whenMissing, spec.whenMissing ~= nil) end
+    if spec.count == 1 then
+      return Patch.guardGroup(ops, spec.whenExists or spec.whenMissing, spec.whenMissing ~= nil)
+    end
   elseif apply(ops, spec) == spec.count then
     return ops
   end

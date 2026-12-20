@@ -5,19 +5,19 @@ global interface, ui
 ui = {}
 
 function ui.register(id, definition)
-  interface.sendPaneEvent("$ui", "register", {id = id, definition = definition})
+  interface.sendPaneEvent("$ui", "register", { id = id, definition = definition })
 end
 
 function ui.open(id)
-  interface.sendPaneEvent("$ui", "open", {id = id})
+  interface.sendPaneEvent("$ui", "open", { id = id })
 end
 
 function ui.toggle(id)
-  interface.sendPaneEvent("$ui", "toggle", {id = id})
+  interface.sendPaneEvent("$ui", "toggle", { id = id })
 end
 
 function ui.close(id)
-  interface.sendPaneEvent("$ui", "close", {id = id})
+  interface.sendPaneEvent("$ui", "close", { id = id })
 end
 
 function ui.send(id, event, payload)

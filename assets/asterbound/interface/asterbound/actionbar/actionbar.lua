@@ -3,12 +3,12 @@ global config, interface, pane, player, root, storage, widget
 global init, update, customClick, customRight, essentialClick, pickupToActionBar, swapCustomBar
 global onInput, cursorOverride, tooltipItem
 
-local essentialNames <const> = {"beamaxe", "wiretool", "painttool", "inspectiontool"}
+local essentialNames <const> = { "beamaxe", "wiretool", "painttool", "inspectiontool" }
 local empty <const> = {}
-local normal <const> = {durability = true, count = true, secondaryIcon = false, highlight = false}
-local vacant <const> = {durability = true, count = true, secondaryIcon = false, highlight = true}
-local preview <const> = {durability = false, count = false, secondaryIcon = false, highlight = false}
-local secondaryIcon <const> = {durability = false, count = false, secondaryIcon = true, highlight = false}
+local normal <const> = { durability = true, count = true, secondaryIcon = false, highlight = false }
+local vacant <const> = { durability = true, count = true, secondaryIcon = false, highlight = true }
+local preview <const> = { durability = false, count = false, secondaryIcon = false, highlight = false }
+local secondaryIcon <const> = { durability = false, count = false, secondaryIcon = true, highlight = false }
 
 ---@class ActionBarStyle
 ---@field countMidAnchor Vec2F
@@ -39,7 +39,9 @@ local function hitSlot(screenPosition, tooltip)
   end
   for i = view.indexes * 2, 2, -2 do
     local first, second = custom[i - 1], custom[i]
-    if tooltip then first, second = second, first end
+    if tooltip then
+      first, second = second, first
+    end
     if within(first, x, y) then return first end
     if within(second, x, y) then return second end
   end
@@ -79,7 +81,12 @@ local function refreshPair(i, swap)
   if primary.twoHanded then
     setSlot(right, primary, secondaryIcon, not primary.secondaryDrawables)
   else
-    setSlot(right, secondary, secondaryPreview and preview or secondary.handle and normal or emptyDisplay, secondaryPreview)
+    setSlot(
+      right,
+      secondary,
+      secondaryPreview and preview or secondary.handle and normal or emptyDisplay,
+      secondaryPreview
+    )
   end
 end
 
@@ -92,12 +99,15 @@ local function refreshSelection(selected)
     slot = custom[selected * 2 - 1]
   else
     for i, name in ipairs(essentialNames) do
-      if name == selected then slot = essentials[i]; break end
+      if name == selected then
+        slot = essentials[i]
+        break
+      end
     end
   end
   if slot then
     local offset = style.actionBarSelectOffset
-    widget.setPosition(isCustom and "customSelect" or "essentialSelect", {slot.x + offset[1], slot.y + offset[2]})
+    widget.setPosition(isCustom and "customSelect" or "essentialSelect", { slot.x + offset[1], slot.y + offset[2] })
   end
 end
 
@@ -116,7 +126,9 @@ local function refresh(screenPosition)
     return
   end
   if not previous or previous.selected ~= view.selected then refreshSelection(view.selected) end
-  for i = 1, view.indexes do refreshPair(i, swap) end
+  for i = 1, view.indexes do
+    refreshPair(i, swap)
+  end
   for i = 1, #essentialNames do
     setSlot(essentials[i], view.items[view.indexes * 2 + i])
   end
@@ -133,13 +145,14 @@ function init()
   ---@cast layout table
   local bottom = config.getParameter("bottomActionBar", false)
   local height = bottom and config.getParameter("actionBarBodyHeight")
-  local countDisplay = {countPosition = {position = style.countMidAnchor, horizontalAnchor = "mid", verticalAnchor = "bottom"}}
+  local countDisplay =
+    { countPosition = { position = style.countMidAnchor, horizontalAnchor = "mid", verticalAnchor = "bottom" } }
   for name, member in pairs(layout) do
     local size
     if bottom and member.type ~= "background" and member.type ~= "panefeature" then
-      local p = member.position or {0, 0}
+      local p = member.position or { 0, 0 }
       size = widget.getSize(name)
-      widget.setPosition(name, {p[1], height - p[2] - size[2] + 1})
+      widget.setPosition(name, { p[1], height - p[2] - size[2] + 1 })
     end
     local index, hand = name:match("^customBar(%d+)([LR])$")
     local essential = name:match("^essentialBar(%d+)$")
@@ -148,7 +161,7 @@ function init()
       -- Rebuild on every init, including when native widgets are retained.
       local p = widget.getPosition(name)
       size = size or widget.getSize(name)
-      local slot = {name = name, x = p[1], y = p[2], right = p[1] + size[1], top = p[2] + size[2]}
+      local slot = { name = name, x = p[1], y = p[2], right = p[1] + size[1], top = p[2] + size[2] }
       if index then
         slot.index, slot.overlay = tonumber(index), name .. "Overlay"
         custom[slot.index * 2 - (hand == "L" and 1 or 0)] = slot
@@ -225,9 +238,13 @@ function onInput(event)
       end
       index = (index - event.direction) % count
     end
-    if index < half then player.setSelectedActionBarSlot(index + 1)
-    elseif index < half + #essentialNames then player.setSelectedActionBarSlot(essentialNames[index - half + 1])
-    else player.setSelectedActionBarSlot(index - #essentialNames + 1) end
+    if index < half then
+      player.setSelectedActionBarSlot(index + 1)
+    elseif index < half + #essentialNames then
+      player.setSelectedActionBarSlot(essentialNames[index - half + 1])
+    else
+      player.setSelectedActionBarSlot(index - #essentialNames + 1)
+    end
     pane.playSound(style.sounds.switch[math.random(#style.sounds.switch)])
     refresh()
     return true
@@ -235,8 +252,10 @@ function onInput(event)
     for _, action in ipairs(event.actions) do
       local barIndex = tonumber(action:match("^InterfaceBar(%d+)$"))
       local essential = tonumber(action:match("^EssentialBar(%d+)$"))
-      if barIndex and barIndex <= view.indexes then player.setSelectedActionBarSlot(barIndex)
-      elseif essential then player.setSelectedActionBarSlot(essentialNames[essential])
+      if barIndex and barIndex <= view.indexes then
+        player.setSelectedActionBarSlot(barIndex)
+      elseif essential then
+        player.setSelectedActionBarSlot(essentialNames[essential])
       elseif action == "InterfaceDeselectHands" then
         local selected = player.selectedActionBarSlot()
         if selected ~= nil then
@@ -246,7 +265,9 @@ function onInput(event)
           player.setSelectedActionBarSlot(storage.emptyHandsPrevious)
           storage.emptyHandsPrevious = nil
         end
-      elseif action == "InterfaceChangeBarGroup" then changeGroup() end
+      elseif action == "InterfaceChangeBarGroup" then
+        changeGroup()
+      end
     end
     refresh()
   end

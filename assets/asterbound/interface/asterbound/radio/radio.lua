@@ -15,7 +15,7 @@ require "/interface/asterbound/ui/geometry.lua"
 local settings
 local state
 local rendered = {}
-local stages = {AnimateIn = "ScrollText", ScrollText = "Persist", Persist = "AnimateOut", AnimateOut = "Hidden"}
+local stages = { AnimateIn = "ScrollText", ScrollText = "Persist", Persist = "AnimateOut", AnimateOut = "Hidden" }
 
 local f32 = UiGeometry.float32
 
@@ -58,7 +58,11 @@ end
 
 local function visible(value)
   if rendered.visible ~= value then
-    if value then pane.show() else pane.hide() end
+    if value then
+      pane.show()
+    else
+      pane.hide()
+    end
     rendered.visible = value
   end
 end
@@ -69,7 +73,7 @@ local function updateAnchorOffset()
   local x = trunc(f32(f32(state.chatStart[1] * remaining) + f32(state.chatEnd[1] * ratio)))
   local y = trunc(f32(f32(state.chatStart[2] * remaining) + f32(state.chatEnd[2] * ratio)))
   if rendered.x ~= x or rendered.y ~= y then
-    pane.setAnchorOffset({x, y})
+    pane.setAnchorOffset({ x, y })
     rendered.x, rendered.y = x, y
   end
 end
@@ -104,7 +108,8 @@ local function paint()
     background(settings.backgroundImage)
     if stage == "ScrollText" then
       -- The legacy portrait animation runs from remaining time, not elapsed time.
-      local frame = trunc(f32(f32(state.timer / message.portraitSpeed) * message.portraitFrames)) % message.portraitFrames
+      local frame = trunc(f32(f32(state.timer / message.portraitSpeed) * message.portraitFrames))
+        % message.portraitFrames
       portrait((message.portraitImage:gsub("<frame>", tostring(frame))))
       charLimit(math.floor(f32(state.scrollLength * f32(1 - percent()))))
     else
@@ -144,9 +149,12 @@ function init()
   settings.slideTime = f32(settings.slideTime)
   if not storage.radio then
     storage.radio = {
-      stage = "Hidden", duration = 0, timer = 0,
-      chatStart = settings.chatOffset, chatEnd = settings.chatOffset,
-      slideTimer = f32(settings.slideTime)
+      stage = "Hidden",
+      duration = 0,
+      timer = 0,
+      chatStart = settings.chatOffset,
+      chatEnd = settings.chatOffset,
+      slideTimer = f32(settings.slideTime),
     }
   end
   state = storage.radio
@@ -164,14 +172,14 @@ function setMessage(message)
   state.message = message
   if message.chatterSound ~= "" and message.textSpeed > 0 then
     stopChatter()
-    state.sound = {path = message.chatterSound, playing = false, stopped = false}
+    state.sound = { path = message.chatterSound, playing = false, stopped = false }
   end
   enterStage("AnimateIn")
   updateAnchorOffset()
 end
 
 function setChatHeight(height)
-  local target = {settings.chatOffset[1], settings.chatOffset[2] + height}
+  local target = { settings.chatOffset[1], settings.chatOffset[2] + height }
   if target[1] ~= state.chatEnd[1] or target[2] ~= state.chatEnd[2] then
     state.chatStart = pane.anchorOffset()
     state.chatEnd = target
@@ -188,9 +196,16 @@ function update(dt)
   -- Advance exactly one stage per tick and discard timer overshoot, as GameTimer
   -- did. Presentation continues during cinematics; only the consumer is gated.
   if messageActive() then
-    if state.timer > 0 then state.timer = math.max(0, f32(state.timer - dt))
-    elseif state.timer < 0 then state.timer = math.min(0, f32(state.timer + dt)) end
-    if state.timer == 0 then enterStage(stages[state.stage]) else paint() end
+    if state.timer > 0 then
+      state.timer = math.max(0, f32(state.timer - dt))
+    elseif state.timer < 0 then
+      state.timer = math.min(0, f32(state.timer + dt))
+    end
+    if state.timer == 0 then
+      enterStage(stages[state.stage])
+    else
+      paint()
+    end
     state.slideTimer = math.min(f32(state.slideTimer + dt), f32(settings.slideTime))
     updateAnchorOffset()
   end
@@ -207,9 +222,11 @@ function update(dt)
         -- is no visual-completion ack and this record must never replay on reload.
         setMessage(message)
         chat.addMessage(message.text, {
-          mode = "RadioMessage", fromNick = message.senderName,
+          mode = "RadioMessage",
+          fromNick = message.senderName,
           portrait = sb.stripEscapeCodes((message.portraitImage:gsub("<frame>", "0"))),
-          fromConnection = 0, showPane = false
+          fromConnection = 0,
+          showPane = false,
         })
       else
         -- Legacy dismissal stops chatter only after the outgoing animation. If

@@ -30,8 +30,12 @@ foreach(bundle asterbound asterbound-compat)
       if(NOT key_count EQUAL 1 OR NOT ASTERBOUND_ASSET_VERSION MATCHES "^[A-Za-z0-9._+-]+$")
         message(FATAL_ERROR "Cannot safely patch version in ${asset_metadata_file}")
       endif()
-      string(REGEX REPLACE "(\"version\"[ \t\r\n]*:[ \t\r\n]*)\"[^\"]*\""
-        "\\1\"${ASTERBOUND_ASSET_VERSION}\"" updated "${asset_metadata}")
+      string(
+        REGEX REPLACE "(\"version\"[ \t\r\n]*:[ \t\r\n]*)\"[^\"]*\""
+        "\\1\"${ASTERBOUND_ASSET_VERSION}\""
+        updated
+        "${asset_metadata}"
+      )
       string(JSON patched_version GET "${updated}" version)
       if(NOT patched_version STREQUAL ASTERBOUND_ASSET_VERSION)
         message(FATAL_ERROR "Top-level version was not updated in ${asset_metadata_file}")
@@ -40,9 +44,11 @@ foreach(bundle asterbound asterbound-compat)
       file(WRITE "${asset_metadata_file}" "${asset_metadata}")
       message(STATUS "Updated ${bundle} assets: ${asset_version} -> ${ASTERBOUND_ASSET_VERSION}")
     else()
-      message(FATAL_ERROR
+      message(
+        FATAL_ERROR
         "${asset_metadata_file} has version ${asset_version}; version.json requires ${ASTERBOUND_ASSET_VERSION}.\n"
-        "Run cmake -DASTERBOUND_SYNC_ASSET_VERSIONS=ON -P cmake/AsterboundVersion.cmake from the repository root.")
+        "Run cmake -DASTERBOUND_SYNC_ASSET_VERSIONS=ON -P cmake/AsterboundVersion.cmake from the repository root."
+      )
     endif()
   endif()
   if(NOT CMAKE_SCRIPT_MODE_FILE)

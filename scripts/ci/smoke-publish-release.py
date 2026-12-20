@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Exercise release publisher gates without GitHub credentials or network access."""
+
 from contextlib import redirect_stdout
 import hashlib
 from io import StringIO
@@ -20,13 +21,24 @@ DIGESTS = {ARCHIVE: "sha256:" + "b" * 64, MANIFEST: "sha256:" + "c" * 64}
 
 
 def draft(**overrides):
-    return {"id": 42, "tag_name": TAG, "target_commitish": SHA, "draft": True,
-            "prerelease": False, "body": "Maintainer's notes", **overrides}
+    return {
+        "id": 42,
+        "tag_name": TAG,
+        "target_commitish": SHA,
+        "draft": True,
+        "prerelease": False,
+        "body": "Maintainer's notes",
+        **overrides,
+    }
 
 
 def asset(identifier, name, state="uploaded", digest=None):
-    return {"id": identifier, "name": name, "state": state,
-            "digest": DIGESTS[name] if state == "uploaded" and digest is None else digest}
+    return {
+        "id": identifier,
+        "name": name,
+        "state": state,
+        "digest": DIGESTS[name] if state == "uploaded" and digest is None else digest,
+    }
 
 
 def tag_ref(sha=SHA, kind="commit"):
@@ -70,7 +82,9 @@ class ReleaseFixture:
             return self.release
         if method == "DELETE":
             identifier = int(path.removeprefix("releases/assets/"))
-            name, = (name for name, item in self.assets.items() if item["id"] == identifier)
+            (name,) = (
+                name for name, item in self.assets.items() if item["id"] == identifier
+            )
             del self.assets[name]
             return None
         if (method, path) == ("PATCH", "releases/42"):
@@ -85,8 +99,11 @@ class ReleaseFixture:
             raise AssertionError(f"unexpected upload to release {release_id}: {path}")
         self.writes.append(("UPLOAD", path.name, ()))
         state = self.upload_outcomes.pop(0) if self.upload_outcomes else "ok"
-        self.assets[path.name] = asset(100 + len(self.writes), path.name,
-                                      "starter" if state == "starter" else "uploaded")
+        self.assets[path.name] = asset(
+            100 + len(self.writes),
+            path.name,
+            "starter" if state == "starter" else "uploaded",
+        )
         if state != "ok":
             raise GitHubError("interrupted upload")
 
@@ -100,10 +117,29 @@ class PublishTests(unittest.TestCase):
         api = ReleaseFixture()
         api.latest = None
         self.publish(api)
-        self.assertEqual(api.writes[0], ("POST", "releases", (
-            "-f", f"tag_name={TAG}", "-f", f"target_commitish={SHA}",
-            "-F", "draft=true", "-F", "prerelease=false", "-F", "generate_release_notes=true")))
-        self.assertEqual(api.writes[-1], ("PATCH", "releases/42", ("-F", "draft=false", "-f", "make_latest=true")))
+        self.assertEqual(
+            api.writes[0],
+            (
+                "POST",
+                "releases",
+                (
+                    "-f",
+                    f"tag_name={TAG}",
+                    "-f",
+                    f"target_commitish={SHA}",
+                    "-F",
+                    "draft=true",
+                    "-F",
+                    "prerelease=false",
+                    "-F",
+                    "generate_release_notes=true",
+                ),
+            ),
+        )
+        self.assertEqual(
+            api.writes[-1],
+            ("PATCH", "releases/42", ("-F", "draft=false", "-f", "make_latest=true")),
+        )
         self.assertEqual(api.ref, tag_ref())
         self.assertEqual(api.latest["body"], "Generated notes")
         self.assertEqual(api.latest_requests, 3)
@@ -115,11 +151,18 @@ class PublishTests(unittest.TestCase):
         api.assets[MANIFEST] = asset(10, MANIFEST, "starter")
         api.upload_outcomes = ["completed_but_connection_failed"]
         self.publish(api)
-        self.assertEqual(api.writes, [
-            ("DELETE", "releases/assets/10", ()),
-            ("UPLOAD", MANIFEST, ()),
-            ("PATCH", "releases/42", ("-F", "draft=false", "-f", "make_latest=true")),
-        ])
+        self.assertEqual(
+            api.writes,
+            [
+                ("DELETE", "releases/assets/10", ()),
+                ("UPLOAD", MANIFEST, ()),
+                (
+                    "PATCH",
+                    "releases/42",
+                    ("-F", "draft=false", "-f", "make_latest=true"),
+                ),
+            ],
+        )
         self.assertEqual(api.latest["body"], "Maintainer's notes")
         self.assertEqual(api.assets[ARCHIVE]["id"], 9)
 
@@ -127,11 +170,14 @@ class PublishTests(unittest.TestCase):
         api = ReleaseFixture(draft())
         api.upload_outcomes = ["starter"]
         self.publish(api)
-        self.assertEqual(api.writes[:3], [
-            ("UPLOAD", MANIFEST, ()),
-            ("DELETE", "releases/assets/101", ()),
-            ("UPLOAD", MANIFEST, ()),
-        ])
+        self.assertEqual(
+            api.writes[:3],
+            [
+                ("UPLOAD", MANIFEST, ()),
+                ("DELETE", "releases/assets/101", ()),
+                ("UPLOAD", MANIFEST, ()),
+            ],
+        )
 
     def test_preexisting_conflicts_leave_github_untouched(self):
         for release, ref, remote, message in (
@@ -139,9 +185,24 @@ class PublishTests(unittest.TestCase):
             (draft(target_commitish="main"), None, {}, "conflicting draft"),
             (draft(prerelease=True), None, {}, "conflicting draft"),
             (None, tag_ref("d" * 40), {}, "conflicting tag"),
-            (draft(), None, {"unknown": asset(9, "unknown", "starter")}, "unexpected or repeated remote asset"),
-            (draft(), None, {ARCHIVE: asset(9, ARCHIVE, digest="sha256:" + "d" * 64)}, "unexpected state or SHA-256"),
-            (draft(), None, {ARCHIVE: asset(9, ARCHIVE, "starter", DIGESTS[ARCHIVE])}, "unexpected state or SHA-256"),
+            (
+                draft(),
+                None,
+                {"unknown": asset(9, "unknown", "starter")},
+                "unexpected or repeated remote asset",
+            ),
+            (
+                draft(),
+                None,
+                {ARCHIVE: asset(9, ARCHIVE, digest="sha256:" + "d" * 64)},
+                "unexpected state or SHA-256",
+            ),
+            (
+                draft(),
+                None,
+                {ARCHIVE: asset(9, ARCHIVE, "starter", DIGESTS[ARCHIVE])},
+                "unexpected state or SHA-256",
+            ),
         ):
             with self.subTest(message=message, release=release, ref=ref, remote=remote):
                 api = ReleaseFixture(release)
@@ -177,7 +238,9 @@ class PublishTests(unittest.TestCase):
             verify = publisher["verify_staged"]
             digests = verify(directory)
             self.assertEqual(len(digests), 22)
-            self.assertEqual(digests[MANIFEST], "sha256:" + hashlib.sha256(manifest).hexdigest())
+            self.assertEqual(
+                digests[MANIFEST], "sha256:" + hashlib.sha256(manifest).hexdigest()
+            )
 
             extra = directory / "extra"
             extra.touch()

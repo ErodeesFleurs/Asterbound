@@ -33,7 +33,7 @@ end
 -- .patch path. Pin both authored translations, then compare the merged records.
 local function translatedPair(rule, effectiveGuard)
   local pin = rule.translation
-  local guard = {kind = pin.kind, name = pin.name, version = pin.version, size = pin.size, hash = pin.hash}
+  local guard = { kind = pin.kind, name = pin.name, version = pin.version, size = pin.size, hash = pin.hash }
   guard.path = rule.canonical .. ".patch"
   if not effectiveGuard(guard) then return false end
   guard.path = rule.path .. ".patch"
@@ -86,8 +86,8 @@ local function equivalentResource(file, pin, rule, source, canonical, dir, keepD
     if not rule.relative[frames] then frames = "default.frames" end
     if not rule.relative[frames] then frames = nil end
     return matchingFrames(right, frames and keepDir .. frames)
-        and (not left or matchingFrames(left, frames and dir .. frames))
-        and imageMatches(left, right, bytes)
+      and (not left or matchingFrames(left, frames and dir .. frames))
+      and imageMatches(left, right, bytes)
   elseif frameFile then
     local parsed, original = parseSource(bytes)
     if not parsed then return false end
@@ -103,7 +103,7 @@ end
 
 -- A previously missing dependency can appear without changing either JSON
 -- file. Do not infer equivalence for unpinned local files, even on both sides.
-local resourceTypes <const> = {png = true, lua = true, animation = true, config = true, ogg = true, wav = true}
+local resourceTypes <const> = { png = true, lua = true, animation = true, config = true, ogg = true, wav = true }
 local function unguardedReference(data, pins, dir, keepDir)
   for _, value in pairs(data) do
     if type(value) == "table" then
@@ -111,13 +111,19 @@ local function unguardedReference(data, pins, dir, keepDir)
       if missing then return missing end
     elseif type(value) == "string" and value:sub(1, 1) ~= "/" then
       local file = value:match("^[^:?]+")
-      if file and pins[file] == nil and resourceTypes[file:match("%.([%a]+)$")]
-          and (assets.exists(dir .. file) or assets.exists(keepDir .. file)) then return file end
+      if
+        file
+        and pins[file] == nil
+        and resourceTypes[file:match("%.([%a]+)$")]
+        and (assets.exists(dir .. file) or assets.exists(keepDir .. file))
+      then
+        return file
+      end
     end
   end
 end
 
-local idFields <const> = {projectile = "projectileName", object = "objectName"}
+local idFields <const> = { projectile = "projectileName", object = "objectName" }
 
 function AsterCompat.removeDuplicate(rule, source, normalized, effectiveGuard)
   local path, keep = rule.path, rule.canonical
@@ -127,7 +133,7 @@ function AsterCompat.removeDuplicate(rule, source, normalized, effectiveGuard)
   local canonical = assets.origin(keep)
   if not canonical then return end
   if rule.canonicalName then
-    if not effectiveGuard({path = keep, name = rule.canonicalName, version = rule.canonicalVersion}) then
+    if not effectiveGuard({ path = keep, name = rule.canonicalName, version = rule.canonicalVersion }) then
       return divergent(path, keep, "canonical provider changed")
     end
   elseif canonical ~= source then
@@ -144,8 +150,16 @@ function AsterCompat.removeDuplicate(rule, source, normalized, effectiveGuard)
   local ok, original = parseSource(normalized)
   local read, copy = pcall(assets.json, path)
   local loaded, retained = pcall(assets.json, keep)
-  if not ok or not read or not loaded or type(original) ~= "table" or type(copy) ~= "table"
-      or original[field] ~= rule.id or copy[field] ~= rule.id or not sb.jsonEqual(copy, retained) then
+  if
+    not ok
+    or not read
+    or not loaded
+    or type(original) ~= "table"
+    or type(copy) ~= "table"
+    or original[field] ~= rule.id
+    or copy[field] ~= rule.id
+    or not sb.jsonEqual(copy, retained)
+  then
     return divergent(path, keep, "registration or effective contents differ")
   end
   local dir, keepDir = path:match("^(.*/)"), keep:match("^(.*/)")

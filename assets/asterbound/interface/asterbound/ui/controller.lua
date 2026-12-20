@@ -14,7 +14,7 @@ local manager
 function init()
   local definitions = assert(root.assetJson("/interface.config:panes"))
   ---@cast definitions table<string, any>
-  for _, id in ipairs({"EscapeDialog", "TeamInvite", "TeamInvitation", "TeamMemberMenu"}) do
+  for _, id in ipairs({ "EscapeDialog", "TeamInvite", "TeamInvitation", "TeamMemberMenu" }) do
     local definition = definitions[id]
     if definition then definition.config = UiLayout.withBackgroundSize(definition.config) end
   end
@@ -57,10 +57,9 @@ end
 
 function cursorOverride(screenPosition)
   if interface.paneDisplayed("ActionBar") then
-    return interface.callPane("ActionBar", "cursorOverride", {screenPosition})
+    return interface.callPane("ActionBar", "cursorOverride", { screenPosition })
   end
 end
-
 
 function update(_dt)
   manager:update()

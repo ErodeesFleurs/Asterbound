@@ -1,4 +1,15 @@
-{ lib, stdenv, fetchFromGitHub, cmake, ninja, sdl3, freetype, vulkan-headers, vulkan-loader, guiSupport ? true }:
+{
+  lib,
+  stdenv,
+  fetchFromGitHub,
+  cmake,
+  ninja,
+  sdl3,
+  freetype,
+  vulkan-headers,
+  vulkan-loader,
+  guiSupport ? true,
+}:
 
 stdenv.mkDerivation {
   pname = "openstarbound-imgui";
@@ -15,9 +26,18 @@ stdenv.mkDerivation {
   };
 
   strictDeps = true;
-  nativeBuildInputs = [ cmake ninja ];
-  propagatedBuildInputs = [ freetype ]
-    ++ lib.optionals guiSupport [ sdl3 vulkan-headers vulkan-loader ];
+  nativeBuildInputs = [
+    cmake
+    ninja
+  ];
+  propagatedBuildInputs = [
+    freetype
+  ]
+  ++ lib.optionals guiSupport [
+    sdl3
+    vulkan-headers
+    vulkan-loader
+  ];
   # Its C++ API shares the program's private bundled libc++ runtime.
   cmakeFlags = [
     (lib.cmakeBool "BUILD_SHARED_LIBS" false)
@@ -39,6 +59,11 @@ stdenv.mkDerivation {
     description = "ImGui 1.92.8 with FreeType and optional SDL3/Vulkan backends";
     homepage = "https://github.com/ocornut/imgui";
     license = lib.licenses.mit;
-    platforms = [ "x86_64-linux" "aarch64-linux" "x86_64-darwin" "aarch64-darwin" ];
+    platforms = [
+      "x86_64-linux"
+      "aarch64-linux"
+      "x86_64-darwin"
+      "aarch64-darwin"
+    ];
   };
 }

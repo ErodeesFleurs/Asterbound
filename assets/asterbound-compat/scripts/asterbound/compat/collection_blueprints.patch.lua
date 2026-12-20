@@ -5,8 +5,11 @@ function patch(data)
   local tier = data.defaultBlueprints.tier1
   local known, changed = {}, false
   for _, blueprint in ipairs(tier) do
-    if type(blueprint) == "table" and blueprint.item
-        and (not blueprint.parameters or next(blueprint.parameters) == nil) then
+    if
+      type(blueprint) == "table"
+      and blueprint.item
+      and (not blueprint.parameters or next(blueprint.parameters) == nil)
+    then
       known[blueprint.item] = true
     end
   end
@@ -14,7 +17,7 @@ function patch(data)
   ---@cast blueprintItems any[]
   for _, item in ipairs(blueprintItems) do
     if not known[item] then
-      tier[#tier + 1] = {item = item}
+      tier[#tier + 1] = { item = item }
       known[item] = true
       changed = true
     end

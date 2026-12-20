@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Run the real client's no-assets -version path with present/absent output streams."""
+
 import argparse
 import os
 from pathlib import Path
@@ -25,15 +26,21 @@ def launch_posix(client, cwd, stdout, stderr, absent):
             os.close(descriptor)
 
     process = subprocess.Popen(
-        [str(client), "-version"], cwd=cwd, stdin=subprocess.DEVNULL,
-        stdout=stdout, stderr=stderr, preexec_fn=close_outputs,
+        [str(client), "-version"],
+        cwd=cwd,
+        stdin=subprocess.DEVNULL,
+        stdout=stdout,
+        stderr=stderr,
+        preexec_fn=close_outputs,
     )
     try:
         return process.wait(timeout=TIMEOUT_SECONDS)
     except subprocess.TimeoutExpired:
         process.kill()
         process.wait(timeout=5)
-        raise RuntimeError(f"timed out after {TIMEOUT_SECONDS}s (child killed and reaped)") from None
+        raise RuntimeError(
+            f"timed out after {TIMEOUT_SECONDS}s (child killed and reaped)"
+        ) from None
 
 
 def launch_windows(client, cwd, stdout, stderr, absent):
@@ -43,34 +50,54 @@ def launch_windows(client, cwd, stdout, stderr, absent):
 
     class StartupInfo(ctypes.Structure):
         _fields_ = [
-            ("cb", wintypes.DWORD), ("lpReserved", wintypes.LPWSTR),
-            ("lpDesktop", wintypes.LPWSTR), ("lpTitle", wintypes.LPWSTR),
-            ("dwX", wintypes.DWORD), ("dwY", wintypes.DWORD),
-            ("dwXSize", wintypes.DWORD), ("dwYSize", wintypes.DWORD),
-            ("dwXCountChars", wintypes.DWORD), ("dwYCountChars", wintypes.DWORD),
-            ("dwFillAttribute", wintypes.DWORD), ("dwFlags", wintypes.DWORD),
-            ("wShowWindow", wintypes.WORD), ("cbReserved2", wintypes.WORD),
+            ("cb", wintypes.DWORD),
+            ("lpReserved", wintypes.LPWSTR),
+            ("lpDesktop", wintypes.LPWSTR),
+            ("lpTitle", wintypes.LPWSTR),
+            ("dwX", wintypes.DWORD),
+            ("dwY", wintypes.DWORD),
+            ("dwXSize", wintypes.DWORD),
+            ("dwYSize", wintypes.DWORD),
+            ("dwXCountChars", wintypes.DWORD),
+            ("dwYCountChars", wintypes.DWORD),
+            ("dwFillAttribute", wintypes.DWORD),
+            ("dwFlags", wintypes.DWORD),
+            ("wShowWindow", wintypes.WORD),
+            ("cbReserved2", wintypes.WORD),
             ("lpReserved2", ctypes.POINTER(wintypes.BYTE)),
-            ("hStdInput", wintypes.HANDLE), ("hStdOutput", wintypes.HANDLE),
+            ("hStdInput", wintypes.HANDLE),
+            ("hStdOutput", wintypes.HANDLE),
             ("hStdError", wintypes.HANDLE),
         ]
 
     class ProcessInfo(ctypes.Structure):
         _fields_ = [
-            ("hProcess", wintypes.HANDLE), ("hThread", wintypes.HANDLE),
-            ("dwProcessId", wintypes.DWORD), ("dwThreadId", wintypes.DWORD),
+            ("hProcess", wintypes.HANDLE),
+            ("hThread", wintypes.HANDLE),
+            ("dwProcessId", wintypes.DWORD),
+            ("dwThreadId", wintypes.DWORD),
         ]
 
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel.CreateProcessW.argtypes = [
-        wintypes.LPCWSTR, wintypes.LPWSTR, ctypes.c_void_p, ctypes.c_void_p,
-        wintypes.BOOL, wintypes.DWORD, ctypes.c_void_p, wintypes.LPCWSTR,
-        ctypes.POINTER(StartupInfo), ctypes.POINTER(ProcessInfo),
+        wintypes.LPCWSTR,
+        wintypes.LPWSTR,
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        wintypes.BOOL,
+        wintypes.DWORD,
+        ctypes.c_void_p,
+        wintypes.LPCWSTR,
+        ctypes.POINTER(StartupInfo),
+        ctypes.POINTER(ProcessInfo),
     ]
     kernel.CreateProcessW.restype = wintypes.BOOL
     kernel.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
     kernel.WaitForSingleObject.restype = wintypes.DWORD
-    kernel.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+    kernel.GetExitCodeProcess.argtypes = [
+        wintypes.HANDLE,
+        ctypes.POINTER(wintypes.DWORD),
+    ]
     kernel.GetExitCodeProcess.restype = wintypes.BOOL
     kernel.TerminateProcess.argtypes = [wintypes.HANDLE, wintypes.UINT]
     kernel.TerminateProcess.restype = wintypes.BOOL
@@ -81,9 +108,13 @@ def launch_windows(client, cwd, stdout, stderr, absent):
     startup.cb = ctypes.sizeof(startup)
     startup.dwFlags = 0x100  # STARTF_USESTDHANDLES
     process = ProcessInfo()
-    command = ctypes.create_unicode_buffer(subprocess.list2cmdline([str(client), "-version"]))
+    command = ctypes.create_unicode_buffer(
+        subprocess.list2cmdline([str(client), "-version"])
+    )
     with open(os.devnull, "rb") as stdin:
-        handles = [msvcrt.get_osfhandle(stream.fileno()) for stream in (stdin, stdout, stderr)]
+        handles = [
+            msvcrt.get_osfhandle(stream.fileno()) for stream in (stdin, stdout, stderr)
+        ]
         startup.hStdInput = handles[0]
         startup.hStdOutput = None if 1 in absent else handles[1]
         startup.hStdError = None if 2 in absent else handles[2]
@@ -93,8 +124,16 @@ def launch_windows(client, cwd, stdout, stderr, absent):
             for handle in handles:
                 os.set_handle_inheritable(handle, True)
             if not kernel.CreateProcessW(
-                str(client), command, None, None, True, 0x8,  # DETACHED_PROCESS
-                None, str(cwd), ctypes.byref(startup), ctypes.byref(process),
+                str(client),
+                command,
+                None,
+                None,
+                True,
+                0x8,  # DETACHED_PROCESS
+                None,
+                str(cwd),
+                ctypes.byref(startup),
+                ctypes.byref(process),
             ):
                 raise ctypes.WinError(ctypes.get_last_error())
         finally:
@@ -141,11 +180,14 @@ def main():
         cwd = Path(directory)
         for case, absent in CASES:
             error = None
-            with (cwd / f"{case}.stdout").open("w+b") as stdout, (cwd / f"{case}.stderr").open("w+b") as stderr:
+            with (
+                (cwd / f"{case}.stdout").open("w+b") as stdout,
+                (cwd / f"{case}.stderr").open("w+b") as stderr,
+            ):
                 try:
                     code = launch(client, cwd, stdout, stderr, absent)
                     if code != 0:
-                        error = f"exit {code} (0x{code & 0xffffffff:08x}), expected 0"
+                        error = f"exit {code} (0x{code & 0xFFFFFFFF:08x}), expected 0"
                 except (OSError, RuntimeError, subprocess.TimeoutExpired) as exception:
                     error = str(exception)
                 stdout.seek(0)
@@ -158,7 +200,11 @@ def main():
                 show_output(case, "stdout", output)
                 show_output(case, "stderr", diagnostic)
             if error is not None:
-                print(f"FAIL client startup [{case}]: {error}", file=sys.stderr, flush=True)
+                print(
+                    f"FAIL client startup [{case}]: {error}",
+                    file=sys.stderr,
+                    flush=True,
+                )
                 failed = True
             else:
                 print(f"PASS client startup [{case}]", flush=True)

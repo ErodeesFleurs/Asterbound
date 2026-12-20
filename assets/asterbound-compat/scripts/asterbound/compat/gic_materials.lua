@@ -16,23 +16,23 @@ end
 -- Complete normalized byte count and FNV-1a/64 for each authored .recipe.
 -- Material rows list the core GIC material, then the reverse and forward hashes.
 local materials = {
-  {"arcanedust",        "gensidiumshard", 302, 0x17dd60cca0e44bb0, 0x347cababcc31d907},
-  {"bullet_casing",     "scrapmetal",     301, 0xe7ba4220c4ecce07, 0x5f465d286f9d4958},
-  {"gemstone",         "dullgemstone",   298, 0x1096e6e2cb20db08, 0xc08fb16c36f22e13},
-  {"glass_vial",       "sandmaterials",  301, 0x7412b1d96a19399f, 0xd630a4dd9024bdf2},
-  {"herb",             "moonlightherb",  295, 0x8583214f78315320, 0x6b14ce46abb3e85b},
-  {"ink",              "pileofmeds",     291, 0x0c919be3798727d7, 0x2944a8e4e30fd47c},
-  {"lead",             "smithymetals",   294, 0x9fc6a2635fa22ad1, 0xb04687c192cc3ce4},
-  {"lumber",           "woodmaterials",  297, 0x6c08105a21b4c8fb, 0x7f2b3adf307e66b6},
-  {"mushroom",         "pileofmeds",     296, 0x85490bcf94deb65d, 0x1fe9cb21d7ea24a8},
-  {"smokeless_powder", "gunpowder",      303, 0x19e2a3cb136a9f3a, 0xe2e4289eab132d61},
-  {"spellbook",        "spellbookpage",  300, 0xf6d7444d351577b4, 0xed01f776dc8a67dd},
-  {"steel",            "smithymetals",   295, 0xff4674be9e93f63a, 0xa9418dbc9a994ef1},
+  { "arcanedust", "gensidiumshard", 302, 0x17dd60cca0e44bb0, 0x347cababcc31d907 },
+  { "bullet_casing", "scrapmetal", 301, 0xe7ba4220c4ecce07, 0x5f465d286f9d4958 },
+  { "gemstone", "dullgemstone", 298, 0x1096e6e2cb20db08, 0xc08fb16c36f22e13 },
+  { "glass_vial", "sandmaterials", 301, 0x7412b1d96a19399f, 0xd630a4dd9024bdf2 },
+  { "herb", "moonlightherb", 295, 0x8583214f78315320, 0x6b14ce46abb3e85b },
+  { "ink", "pileofmeds", 291, 0x0c919be3798727d7, 0x2944a8e4e30fd47c },
+  { "lead", "smithymetals", 294, 0x9fc6a2635fa22ad1, 0xb04687c192cc3ce4 },
+  { "lumber", "woodmaterials", 297, 0x6c08105a21b4c8fb, 0x7f2b3adf307e66b6 },
+  { "mushroom", "pileofmeds", 296, 0x85490bcf94deb65d, 0x1fe9cb21d7ea24a8 },
+  { "smokeless_powder", "gunpowder", 303, 0x19e2a3cb136a9f3a, 0xe2e4289eab132d61 },
+  { "spellbook", "spellbookpage", 300, 0xf6d7444d351577b4, 0xed01f776dc8a67dd },
+  { "steel", "smithymetals", 295, 0xff4674be9e93f63a, 0xa9418dbc9a994ef1 },
 }
 local stations = {
-  {"gico_alchemytable", 446, 0xaacb3ceb4e4c1124, "gico_gemstone", "gico_herb"},
-  {"gico_ammobench",    440, 0x884191496087798d, "gico_steel", "gico_lead"},
-  {"gico_magilocktable", 375, 0xc613eaec8ce765ca, "gico_gemstone"},
+  { "gico_alchemytable", 446, 0xaacb3ceb4e4c1124, "gico_gemstone", "gico_herb" },
+  { "gico_ammobench", 440, 0x884191496087798d, "gico_steel", "gico_lead" },
+  { "gico_magilocktable", 375, 0xc613eaec8ce765ca, "gico_gemstone" },
 }
 
 -- Only definitely missing IDs are eligible for removal. A failed read
@@ -40,9 +40,12 @@ local stations = {
 local pending = {}
 local function checkDefinition(path, id, isObject)
   local ok, config = pcall(assets.json, path)
-  if not ok or type(config) ~= "table"
-      or (isObject and config.objectName == id and config.hasObjectItem ~= false)
-      or (not isObject and config.itemName == id) then
+  if
+    not ok
+    or type(config) ~= "table"
+    or (isObject and config.objectName == id and config.hasObjectItem ~= false)
+    or (not isObject and config.itemName == id)
+  then
     pending[id] = nil
   end
 end
@@ -63,9 +66,32 @@ if not next(pending) then return end
 
 -- Also accept definitions supplied at different paths under the same ID's
 -- filename. Read only those candidates, not every JSON asset in the item DB.
-for _, extension in ipairs({"item", "object", "liqitem", "matitem", "miningtool", "flashlight", "wiretool",
-    "beamaxe", "tillingtool", "painttool", "harvestingtool", "head", "chest", "legs", "back", "currency",
-    "consumable", "blueprint", "inspectiontool", "instrument", "thrownitem", "unlock", "activeitem", "augment"}) do
+for _, extension in ipairs({
+  "item",
+  "object",
+  "liqitem",
+  "matitem",
+  "miningtool",
+  "flashlight",
+  "wiretool",
+  "beamaxe",
+  "tillingtool",
+  "painttool",
+  "harvestingtool",
+  "head",
+  "chest",
+  "legs",
+  "back",
+  "currency",
+  "consumable",
+  "blueprint",
+  "inspectiontool",
+  "instrument",
+  "thrownitem",
+  "unlock",
+  "activeitem",
+  "augment",
+}) do
   local paths = extension == "matitem" and AsterCompat.byExtension(extension) or assets.scan("." .. extension)
   for _, path in ipairs(paths) do
     local start = path:find("/gico_", 1, true)
@@ -111,18 +137,28 @@ for _, row in ipairs(stations) do
   end
 end
 if disabled > 0 then
-  sb.logInfo("[Asterbound Compatibility] Disabled %s GIC recipes whose optional Otherworlds items are missing", disabled)
+  sb.logInfo(
+    "[Asterbound Compatibility] Disabled %s GIC recipes whose optional Otherworlds items are missing",
+    disabled
+  )
 end
 
 -- Keep the conversion station and its recipe. Otherworlds declares the
 -- normal unlock in its own player.config.patch. Only prune the unavailable
 -- original pickup blueprints, preserving other mods' entries and order.
 if not missingStation then return end
-local station = "/objects/CRAFTING/WORKBENCH/gic_modmaterialconversion_workstation/gic_modmaterialconversion_workstation.object"
+local station =
+  "/objects/CRAFTING/WORKBENCH/gic_modmaterialconversion_workstation/gic_modmaterialconversion_workstation.object"
 if not known(station, 1662, 0xced89edb4077081e) then return end
 local ok, effective = pcall(assets.json, station)
-if not ok or type(effective) ~= "table" or effective.objectName ~= "gic_modmaterialconversion_workstation"
-    or type(effective.learnBlueprintsOnPickup) ~= "table" then return end
+if
+  not ok
+  or type(effective) ~= "table"
+  or effective.objectName ~= "gic_modmaterialconversion_workstation"
+  or type(effective.learnBlueprintsOnPickup) ~= "table"
+then
+  return
+end
 local blueprints = effective.learnBlueprintsOnPickup
 local operations = {}
 for i = #blueprints, 1, -1 do
@@ -130,8 +166,8 @@ for i = #blueprints, 1, -1 do
   for _, row in ipairs(stations) do
     if entry == row[1] and pending[entry] then
       local path = "/learnBlueprintsOnPickup/" .. (i - 1)
-      operations[#operations + 1] = {op = "test", path = path, value = entry}
-      operations[#operations + 1] = {op = "remove", path = path}
+      operations[#operations + 1] = { op = "test", path = path, value = entry }
+      operations[#operations + 1] = { op = "remove", path = path }
       break
     end
   end

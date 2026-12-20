@@ -8,7 +8,11 @@ local float = UiGeometry.float32
 local function visible(show)
   if storage.visible ~= show then
     storage.visible = show
-    if show then pane.show() else pane.hide() end
+    if show then
+      pane.show()
+    else
+      pane.hide()
+    end
   end
 end
 
@@ -33,7 +37,11 @@ function init()
     widget.setFontColor("planetText", "white", storage.alpha)
     previousAlpha = storage.alpha
   end
-  if storage.visible then pane.show() else pane.hide() end
+  if storage.visible then
+    pane.show()
+  else
+    pane.hide()
+  end
 end
 
 function update(dt)
@@ -56,7 +64,10 @@ function update(dt)
     timer = math.min(float(timer + dt), 0)
   end
   storage.timer = timer
-  if timer == 0 then visible(false); return end
+  if timer == 0 then
+    visible(false)
+    return
+  end
 
   if inWorld then
     local name = session.inWorld and world.name() or nil
@@ -66,7 +77,7 @@ function update(dt)
         -- Vec2I's scalar operator takes int: truncate the float32 ratio
         -- before multiplying, not each component of a floating-point vector.
         local ratio = math.modf(float(2 / scale))
-        local position = {offset[1] * ratio, offset[2] * ratio}
+        local position = { offset[1] * ratio, offset[2] * ratio }
         if not previousPosition or position[1] ~= previousPosition[1] or position[2] ~= previousPosition[2] then
           pane.setPosition(position)
           previousPosition = position
@@ -74,7 +85,7 @@ function update(dt)
         previousScale = scale
       end
       if name ~= previousName then
-        widget.setText("planetText", sb.formatTags(format, {worldName = name}))
+        widget.setText("planetText", sb.formatTags(format, { worldName = name }))
         previousName = name
       end
       visible(true)

@@ -73,9 +73,7 @@ let
     );
   sdkExtension = stdenv.hostPlatform.extensions.sharedLibrary;
   luaMetadata = builtins.fromJSON (builtins.readFile ../cmake/dependencies/lua.json);
-  luaRevision = builtins.elemAt (
-    builtins.match "https://github.com/lua/lua/archive/([0-9a-f]{40})\\.tar\\.gz" luaMetadata.url
-  ) 0;
+  luaRevision = builtins.elemAt (builtins.match "https://github.com/lua/lua/archive/([0-9a-f]{40})\\.tar\\.gz" luaMetadata.url) 0;
   # Isolate the patch's store identity from unrelated edits to the flake source.
   luaPatch = builtins.path {
     path = ../cmake/patches/lua-openstarbound.patch;
@@ -109,26 +107,30 @@ let
   # by selecting the dummy audio driver.
   # Nixpkgs' SDL recipe requires its GL option to select Wayland. The SDL
   # source patch lets Wayland build without an EGL implementation.
-  patchedSdl3 = (sdl3.override {
-    openglSupport = true;
-    libGL = null;
-    drmSupport = false;
-  }).overrideAttrs (old: {
-    buildInputs = lib.remove null old.buildInputs;
-    patches = (old.patches or [ ]) ++ [
-      ./patches/sdl3-alsa-cleanup.patch
-      ../ports/sdl3/wayland-without-egl.patch
-    ];
-    cmakeFlags = lib.remove (lib.cmakeBool "SDL_OPENGL" true) old.cmakeFlags ++ [
-      (lib.cmakeBool "SDL_OPENGL" false)
-      (lib.cmakeBool "SDL_OPENGLES" false)
-    ];
-    preConfigure = (import ./filter-cmake-variables.nix) [
-      "CMAKE_CXX_COMPILER"
-      "CMAKE_EXPORT_NO_PACKAGE_REGISTRY"
-      "SDL_UNIX_CONSOLE_BUILD"
-    ] + (old.preConfigure or "");
-  });
+  patchedSdl3 =
+    (sdl3.override {
+      openglSupport = true;
+      libGL = null;
+      drmSupport = false;
+    }).overrideAttrs
+      (old: {
+        buildInputs = lib.remove null old.buildInputs;
+        patches = (old.patches or [ ]) ++ [
+          ./patches/sdl3-alsa-cleanup.patch
+          ../ports/sdl3/wayland-without-egl.patch
+        ];
+        cmakeFlags = lib.remove (lib.cmakeBool "SDL_OPENGL" true) old.cmakeFlags ++ [
+          (lib.cmakeBool "SDL_OPENGL" false)
+          (lib.cmakeBool "SDL_OPENGLES" false)
+        ];
+        preConfigure =
+          (import ./filter-cmake-variables.nix) [
+            "CMAKE_CXX_COMPILER"
+            "CMAKE_EXPORT_NO_PACKAGE_REGISTRY"
+            "SDL_UNIX_CONSOLE_BUILD"
+          ]
+          + (old.preConfigure or "");
+      });
   imgui = dependencies.instrument (
     callPackage ./imgui.nix {
       inherit stdenv guiSupport;
@@ -139,10 +141,12 @@ let
   # Optional prebuilt Steam/Discord SDKs, vendored under lib/linux in the
   # repository.  They are unfree redistribution-wise and x86_64 only, hence the
   # asserts below; they need patchelf'ing because they are prebuilt binaries.
-  sdkInput = relative: builtins.path {
-    path = "${src}/lib/linux/${relative}";
-    name = baseNameOf relative;
-  };
+  sdkInput =
+    relative:
+    builtins.path {
+      path = "${src}/lib/linux/${relative}";
+      name = baseNameOf relative;
+    };
   sdks = stdenvNoCC.mkDerivation {
     pname = "openstarbound-sdks";
     inherit version;
@@ -392,8 +396,9 @@ stdenv.mkDerivation {
     ))
   ]
   ++ lib.optional withBenchmarks (lib.cmakeBool "STAR_BUILD_BENCHMARKS" true)
-  ++ lib.optional (withTests || withBenchmarks)
-    (lib.cmakeFeature "STAR_DYNAMIC_LIB_FIXTURE_DIR" "${placeholder "out"}/libexec")
+  ++ lib.optional (withTests || withBenchmarks) (
+    lib.cmakeFeature "STAR_DYNAMIC_LIB_FIXTURE_DIR" "${placeholder "out"}/libexec"
+  )
   ++ lib.optionals steamSupport [
     (lib.cmakeFeature "STEAM_API_INCLUDE_DIR" "${sdks}/include")
     (lib.cmakeFeature "STEAM_API_LIBRARY" "${sdks}/lib/libsteam_api${sdkExtension}")

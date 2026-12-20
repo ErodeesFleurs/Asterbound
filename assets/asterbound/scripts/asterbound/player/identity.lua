@@ -59,7 +59,7 @@ local function saveIdentity(name)
   local path = savedPath .. name
   root.setConfigurationPath(path, {
     identity = player.humanoidIdentity(),
-    parameters = player.getHumanoidParameters()
+    parameters = player.getHumanoidParameters(),
   })
   return "Saved identity to starbound.config:" .. path
 end

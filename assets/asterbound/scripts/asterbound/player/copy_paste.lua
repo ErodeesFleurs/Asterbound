@@ -68,7 +68,7 @@ local function updateClipboard()
   end
 end
 
-modules.copy_paste = {update = updateClipboard}
+modules.copy_paste = { update = updateClipboard }
 
 commands.register("exportplayer", function()
   if not clipboard.available() then

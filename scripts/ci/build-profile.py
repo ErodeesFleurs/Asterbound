@@ -421,7 +421,8 @@ def sccache_build(command, output_dir):
                 if server.poll() is None:
                     stats = subprocess.run(
                         ["sccache", "--show-stats", "--stats-format=json"],
-                        check=False, env=env,
+                        check=False,
+                        env=env,
                         stdout=subprocess.PIPE,
                         text=True,
                         timeout=3,
@@ -432,7 +433,9 @@ def sccache_build(command, output_dir):
                         )
                         print(f"sccache statistics: {stats.stdout}", flush=True)
                         state["stats_available"] = True
-                    subprocess.run(["sccache", "--stop-server"], check=False, env=env, timeout=3)
+                    subprocess.run(
+                        ["sccache", "--stop-server"], check=False, env=env, timeout=3
+                    )
                     server.wait(timeout=3)
             except (OSError, subprocess.SubprocessError) as error:
                 state["shutdown_note"] = str(error)

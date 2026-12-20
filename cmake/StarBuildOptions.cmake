@@ -19,15 +19,22 @@ function(star_default_compile_options config kind)
     endif()
     if(NOT caller_flags MATCHES "${override_pattern}")
       foreach(option IN LISTS ARGN)
-        target_compile_options(star_build_config INTERFACE
-          "$<$<AND:$<COMPILE_LANGUAGE:${language}>,$<CONFIG:${config}>>:${option}>")
+        target_compile_options(
+          star_build_config
+          INTERFACE "$<$<AND:$<COMPILE_LANGUAGE:${language}>,$<CONFIG:${config}>>:${option}>"
+        )
       endforeach()
     endif()
   endforeach()
 endfunction()
 
 # CI opts in after measuring its runner; local scheduling remains unchanged.
-set(STAR_LINK_JOBS "" CACHE STRING "Maximum concurrent Ninja link/archive jobs (empty keeps Ninja defaults)")
+set(
+  STAR_LINK_JOBS
+  ""
+  CACHE STRING
+  "Maximum concurrent Ninja link/archive jobs (empty keeps Ninja defaults)"
+)
 if(NOT STAR_LINK_JOBS STREQUAL "")
   if(NOT STAR_LINK_JOBS MATCHES "^[1-9][0-9]*$")
     message(FATAL_ERROR "STAR_LINK_JOBS must be a positive integer or empty.")
@@ -40,7 +47,12 @@ if(NOT STAR_LINK_JOBS STREQUAL "")
 endif()
 
 set(STAR_THINLTO_CACHE_DIR "" CACHE PATH "Persistent ThinLTO object cache (empty disables caching)")
-set(STAR_THINLTO_CACHE_SIZE "512m" CACHE STRING "ThinLTO cache byte budget with an LLVM size suffix (k, m or g)")
+set(
+  STAR_THINLTO_CACHE_SIZE
+  "512m"
+  CACHE STRING
+  "ThinLTO cache byte budget with an LLVM size suffix (k, m or g)"
+)
 if(NOT STAR_THINLTO_CACHE_SIZE MATCHES "^[1-9][0-9]*[kmg]$")
   message(FATAL_ERROR "STAR_THINLTO_CACHE_SIZE must be a positive size with a k, m or g suffix.")
 endif()
@@ -57,8 +69,12 @@ endif()
 message(STATUS "ThinLTO for optimized configurations: ${STAR_ENABLE_THINLTO}")
 
 if(STAR_ENABLE_THINLTO AND NOT STAR_THINLTO_CACHE_DIR STREQUAL "")
-  cmake_path(ABSOLUTE_PATH STAR_THINLTO_CACHE_DIR
-    BASE_DIRECTORY "${CMAKE_BINARY_DIR}" NORMALIZE OUTPUT_VARIABLE star_thinlto_cache)
+  cmake_path(
+    ABSOLUTE_PATH STAR_THINLTO_CACHE_DIR
+    BASE_DIRECTORY "${CMAKE_BINARY_DIR}"
+    NORMALIZE
+    OUTPUT_VARIABLE star_thinlto_cache
+  )
   # LLVM's ThinLTO documentation and the pinned lld/MinGW/Options.td use
   # --thinlto-cache-dir in GNU mode, NOT lld-link's /lldltocache spelling.
   # Mach-O ld64.lld instead implements ld64's -cache_path_lto.
@@ -67,32 +83,50 @@ if(STAR_ENABLE_THINLTO AND NOT STAR_THINLTO_CACHE_DIR STREQUAL "")
   elseif(STAR_SYSTEM_WINDOWS OR STAR_SYSTEM_LINUX)
     set(star_thinlto_cache_option "LINKER:--thinlto-cache-dir=${star_thinlto_cache}")
   else()
-    message(FATAL_ERROR "STAR_THINLTO_CACHE_DIR is supported only for xclang's Linux, MinGW and macOS linkers.")
+    message(
+      FATAL_ERROR
+      "STAR_THINLTO_CACHE_DIR is supported only for xclang's Linux, MinGW and macOS linkers."
+    )
   endif()
   # Evaluate on the final consumer, respecting a target's explicit IPO opt-out.
   # Debug and STAR_ENABLE_THINLTO=OFF never acquire cache linker flags.
-  set(star_config_ipo "$<BOOL:$<TARGET_PROPERTY:INTERPROCEDURAL_OPTIMIZATION_$<UPPER_CASE:$<CONFIG>>>>")
+  set(
+    star_config_ipo
+    "$<BOOL:$<TARGET_PROPERTY:INTERPROCEDURAL_OPTIMIZATION_$<UPPER_CASE:$<CONFIG>>>>"
+  )
   # All three lld drivers accept this policy. Explicit units are required by
   # LLVM's parser; prune each link so CI does not upload an unbounded cache.
-  foreach(cache_option IN ITEMS "${star_thinlto_cache_option}"
-      "LINKER:--thinlto-cache-policy=cache_size=0%:cache_size_bytes=${STAR_THINLTO_CACHE_SIZE}:prune_interval=0s")
-    target_link_options(star_build_config INTERFACE
-      "$<$<AND:$<CONFIG:Release,RelWithDebInfo,RelWithAsserts,MinSizeRel>,${star_config_ipo}>:${cache_option}>")
+  foreach(
+    cache_option
+    IN
+    ITEMS
+      "${star_thinlto_cache_option}"
+      "LINKER:--thinlto-cache-policy=cache_size=0%:cache_size_bytes=${STAR_THINLTO_CACHE_SIZE}:prune_interval=0s"
+  )
+    target_link_options(
+      star_build_config
+      INTERFACE
+        "$<$<AND:$<CONFIG:Release,RelWithDebInfo,RelWithAsserts,MinSizeRel>,${star_config_ipo}>:${cache_option}>"
+    )
   endforeach()
 endif()
 
-target_compile_definitions(star_build_config INTERFACE
-  "$<$<CONFIG:Release,RelWithDebInfo>:NDEBUG>")
+target_compile_definitions(star_build_config INTERFACE "$<$<CONFIG:Release,RelWithDebInfo>:NDEBUG>")
 
 # This is an ABI requirement, not an overridable optimization default.
 # Standard-library BMIs and all project providers/importers use the same RTTI
 # and exception features, including the maintained Lua/ImGui adapter.
-target_compile_options(star_build_config INTERFACE
-  "$<$<COMPILE_LANGUAGE:CXX>:-fno-rtti;-fno-exceptions>")
+target_compile_options(
+  star_build_config
+  INTERFACE "$<$<COMPILE_LANGUAGE:CXX>:-fno-rtti;-fno-exceptions>"
+)
 
-target_compile_options(star_build_config INTERFACE
-  "$<$<COMPILE_LANGUAGE:C,CXX>:-Wall;-Wextra;-Wuninitialized;-Wno-parentheses-equality;-Wno-deprecated-declarations;-Wno-nan-infinity-disabled>"
-  "$<$<COMPILE_LANGUAGE:CXX>:-Werror=unused-result>")
+target_compile_options(
+  star_build_config
+  INTERFACE
+    "$<$<COMPILE_LANGUAGE:C,CXX>:-Wall;-Wextra;-Wuninitialized;-Wno-parentheses-equality;-Wno-deprecated-declarations;-Wno-nan-infinity-disabled>"
+    "$<$<COMPILE_LANGUAGE:CXX>:-Werror=unused-result>"
+)
 if(NOT STAR_SYSTEM_WINDOWS)
   target_link_options(star_build_config INTERFACE "$<$<LINK_LANGUAGE:CXX>:-stdlib=libc++>")
 endif()
@@ -103,8 +137,15 @@ elseif(NOT STAR_SYSTEM_WINDOWS)
   # Driver DSOs must not bind to the engine's private mimalloc operators.
   # Keep other dynamic symbols available for diagnostics.
   set(star_allocator_symbols "${CMAKE_CURRENT_LIST_DIR}/StarAllocator.map")
-  target_link_options(star_build_config INTERFACE "LINKER:--version-script=${star_allocator_symbols}")
-  set_property(TARGET star_build_config APPEND PROPERTY INTERFACE_LINK_DEPENDS "${star_allocator_symbols}")
+  target_link_options(
+    star_build_config
+    INTERFACE "LINKER:--version-script=${star_allocator_symbols}"
+  )
+  set_property(
+    TARGET star_build_config
+    APPEND
+    PROPERTY INTERFACE_LINK_DEPENDS "${star_allocator_symbols}"
+  )
 endif()
 
 if(NOT STAR_SYSTEM_WINDOWS AND NOT STAR_SYSTEM_MACOS)
@@ -116,19 +157,38 @@ endif()
 # Spell out the fast-math components so source-local contraction and complex
 # arithmetic policies do not contradict an umbrella flag. Clang derives the same
 # fast scalar options; macOS module providers also need full complex arithmetic.
-set(star_fast_math_options
-  -fno-honor-infinities -fno-honor-nans -fno-math-errno -fapprox-func
-  -fno-signed-zeros -fassociative-math -freciprocal-math
-  -fno-trapping-math -fno-rounding-math -ffp-contract=fast
-  -fcomplex-arithmetic=basic)
+set(
+  star_fast_math_options
+  -fno-honor-infinities
+  -fno-honor-nans
+  -fno-math-errno
+  -fapprox-func
+  -fno-signed-zeros
+  -fassociative-math
+  -freciprocal-math
+  -fno-trapping-math
+  -fno-rounding-math
+  -ffp-contract=fast
+  -fcomplex-arithmetic=basic
+)
 
 # Pixel and texel arithmetic must not inherit approximate reciprocals or
 # reassociation. Leave optimization, math errno and the shared BMI complex
 # arithmetic mode alone. Source options follow the target's release defaults.
 function(star_image_math)
-  set_property(SOURCE ${ARGN} APPEND PROPERTY COMPILE_OPTIONS
-    -fhonor-infinities -fhonor-nans -fsigned-zeros -fno-approx-func
-    -fno-associative-math -fno-reciprocal-math -ffp-contract=off)
+  set_property(
+    SOURCE ${ARGN}
+    APPEND
+    PROPERTY
+      COMPILE_OPTIONS
+        -fhonor-infinities
+        -fhonor-nans
+        -fsigned-zeros
+        -fno-approx-func
+        -fno-associative-math
+        -fno-reciprocal-math
+        -ffp-contract=off
+  )
 endfunction()
 
 foreach(config RelWithAsserts RelWithDebInfo Release)
@@ -138,14 +198,17 @@ endforeach()
 # This BMI compatibility requirement also applies to Debug and caller-selected
 # math options; it must not disappear when a default is overridden.
 if(STAR_SYSTEM_MACOS)
-  target_compile_options(star_build_config INTERFACE
-    "$<$<COMPILE_LANGUAGE:CXX>:-fcomplex-arithmetic=full>")
+  target_compile_options(
+    star_build_config
+    INTERFACE "$<$<COMPILE_LANGUAGE:CXX>:-fcomplex-arithmetic=full>"
+  )
 endif()
 
-
 foreach(config Debug RelWithAsserts RelWithDebInfo)
-  if(STAR_DEBUG_SYMBOL_LEVEL STREQUAL "minimal" OR
-      (STAR_DEBUG_SYMBOL_LEVEL STREQUAL "default" AND config STREQUAL "RelWithDebInfo"))
+  if(
+    STAR_DEBUG_SYMBOL_LEVEL STREQUAL "minimal"
+    OR (STAR_DEBUG_SYMBOL_LEVEL STREQUAL "default" AND config STREQUAL "RelWithDebInfo")
+  )
     set(debug_option -gline-tables-only)
   else()
     set(debug_option -g)
@@ -157,20 +220,29 @@ foreach(config Debug RelWithAsserts RelWithDebInfo)
   star_default_compile_options(${config} debug ${debug_option})
 endforeach()
 if(STAR_SYSTEM_WINDOWS)
-  target_link_options(star_build_config INTERFACE
-    "$<$<CONFIG:Debug,RelWithAsserts,RelWithDebInfo>:LINKER:--pdb=>")
+  target_link_options(
+    star_build_config
+    INTERFACE "$<$<CONFIG:Debug,RelWithAsserts,RelWithDebInfo>:LINKER:--pdb=>"
+  )
 else()
-  target_compile_options(star_build_config INTERFACE
-    "$<$<AND:$<COMPILE_LANGUAGE:C,CXX>,$<CONFIG:RelWithDebInfo>>:-gz=zlib>")
+  target_compile_options(
+    star_build_config
+    INTERFACE "$<$<AND:$<COMPILE_LANGUAGE:C,CXX>,$<CONFIG:RelWithDebInfo>>:-gz=zlib>"
+  )
 endif()
 
 if(STAR_SYSTEM_MACOS)
-  target_link_options(star_build_config INTERFACE
-    "$<$<STREQUAL:$<TARGET_PROPERTY:TYPE>,MODULE_LIBRARY>:-flat_namespace;-undefined;suppress>")
+  target_link_options(
+    star_build_config
+    INTERFACE
+      "$<$<STREQUAL:$<TARGET_PROPERTY:TYPE>,MODULE_LIBRARY>:-flat_namespace;-undefined;suppress>"
+  )
 endif()
 
 function(star_check_language_flags origin)
-  if("${ARGN}" MATCHES "(^|[ \t\r\n;:>])(-frtti(-data)?|-f(cxx-|handle-)?exceptions)([ \t\r\n;<>]|$)")
+  if(
+    "${ARGN}" MATCHES "(^|[ \t\r\n;:>])(-frtti(-data)?|-f(cxx-|handle-)?exceptions)([ \t\r\n;<>]|$)"
+  )
     message(FATAL_ERROR "${origin} may not enable RTTI or exceptions in the project build.")
   endif()
 endfunction()
@@ -197,7 +269,10 @@ function(star_check_language_directory directory)
     if(NOT target_type STREQUAL "INTERFACE_LIBRARY")
       get_target_property(target_links "${target}" LINK_LIBRARIES)
       if(NOT "star_build_config" IN_LIST target_links)
-        message(FATAL_ERROR "${target} must link star_build_config to enforce the project no-RTTI/no-exceptions policy.")
+        message(
+          FATAL_ERROR
+          "${target} must link star_build_config to enforce the project no-RTTI/no-exceptions policy."
+        )
       endif()
     endif()
     foreach(property COMPILE_OPTIONS COMPILE_FLAGS INTERFACE_COMPILE_OPTIONS)

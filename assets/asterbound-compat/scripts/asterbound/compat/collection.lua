@@ -22,10 +22,11 @@ local function matches(source, rule)
   local meta = metadata[source]
   if not meta or meta.name ~= rule.name then return false end
   -- First-party guards describe a layout, not a particular product release.
-  if rule.name == "asterbound_base" and rule.size and rule.hash
-      and not rule.version and not rule.versions then return true end
+  if rule.name == "asterbound_base" and rule.size and rule.hash and not rule.version and not rule.versions then
+    return true
+  end
   return versionAllowed(rule.version, rule.versions, meta.version)
-      and (not rule.steamContentId or meta.steamContentId == rule.steamContentId)
+    and (not rule.steamContentId or meta.steamContentId == rule.steamContentId)
 end
 
 local function held(rule)
@@ -57,13 +58,16 @@ local function checkDependencies(rule, file, source, shared)
   if rule.anyGuards then
     local matched = false
     for _, guard in ipairs(rule.anyGuards) do
-      if effectiveGuard(guard) then matched = true; break end
+      if effectiveGuard(guard) then
+        matched = true
+        break
+      end
     end
     if not matched then return rule.anyGuards[1].path end
   end
   return failedGuard(rule.guardSet and assert(shared[rule.guardSet]) or empty)
-      or failedGuard(rule.guards or empty)
-      or (file ~= rule and failedGuard(file.guards or empty))
+    or failedGuard(rule.guards or empty)
+    or (file ~= rule and failedGuard(file.guards or empty))
 end
 
 -- Resolve templates only after a match. Preserve the source line endings;
@@ -112,8 +116,11 @@ local function repair(rule, file, source, group, index, suffix)
   end
   if rule.targetName then
     local meta = metadata[assets.origin(target)]
-    if not meta or meta.name ~= rule.targetName or
-        not versionAllowed(rule.targetVersion, rule.targetVersions, meta.version) then
+    if
+      not meta
+      or meta.name ~= rule.targetName
+      or not versionAllowed(rule.targetVersion, rule.targetVersions, meta.version)
+    then
       return "target", target
     end
   end
@@ -121,8 +128,8 @@ local function repair(rule, file, source, group, index, suffix)
   if (rule.kind == "patch" or rule.kind == "recipes") and not assets.exists(target) then
     return "missing-target", target
   end
-  local normalized, original, variant = AsterCompat.verified(source, path, file.size, file.hash,
-      rule.binary and "raw" or nil, file.variants)
+  local normalized, original, variant =
+    AsterCompat.verified(source, path, file.size, file.hash, rule.binary and "raw" or nil, file.variants)
   if not normalized then return "unverified" end
   local failed = checkDependencies(rule, file, source, group.guardSets)
   if failed then return "dependency", failed end
@@ -173,13 +180,22 @@ end
 local function attempt(rule, file, source, group, index, suffix)
   local status, detail = repair(rule, file, source, group, index, suffix)
   local counts = reports[rule.name]
-  if not counts then counts = {}; reports[rule.name] = counts end
+  if not counts then
+    counts = {}
+    reports[rule.name] = counts
+  end
   counts[status] = (counts[status] or 0) + 1
   if status == "site-changed" then
     sb.logWarn("[Asterbound Compatibility] Collection repair site changed; left intact: %s", file.path)
   elseif verbose then
-    sb.logInfo("[Asterbound Compatibility] %s: %s %s (%s)%s", rule.name, status, file.path,
-        source or "no provider", detail and " -> " .. detail or "")
+    sb.logInfo(
+      "[Asterbound Compatibility] %s: %s %s (%s)%s",
+      rule.name,
+      status,
+      file.path,
+      source or "no provider",
+      detail and " -> " .. detail or ""
+    )
   end
 end
 
@@ -211,26 +227,40 @@ local groups = assets.json(root .. "collection.config")
 for _, entry in ipairs(groups) do
   if entry.postLoad == AsterCompat.postLoad then
     for _, name in ipairs(entry.providers) do
-      if sources[name] then loadGroup(entry); break end
+      if sources[name] then
+        loadGroup(entry)
+        break
+      end
     end
   end
 end
 
 local names = {}
-for name in pairs(reports) do names[#names + 1] = name end
+for name in pairs(reports) do
+  names[#names + 1] = name
+end
 table.sort(names)
 for _, name in ipairs(names) do
   local totals = {}
-  for status, count in pairs(reports[name]) do totals[#totals + 1] = status .. "=" .. count end
+  for status, count in pairs(reports[name]) do
+    totals[#totals + 1] = status .. "=" .. count
+  end
   table.sort(totals)
   sb.logInfo("[Asterbound Compatibility] %s: %s", name, table.concat(totals, ", "))
 end
-sb.logInfo("[Asterbound Compatibility] %s: %s groups, %s rules, %s repairs",
-    AsterCompat.postLoad and "postLoad" or "onLoad", loaded, inspected, installed)
+sb.logInfo(
+  "[Asterbound Compatibility] %s: %s groups, %s rules, %s repairs",
+  AsterCompat.postLoad and "postLoad" or "onLoad",
+  loaded,
+  inspected,
+  installed
+)
 
 if next(unlocks) then
   local items = {}
-  for item in pairs(unlocks) do items[#items + 1] = item end
+  for item in pairs(unlocks) do
+    items[#items + 1] = item
+  end
   table.sort(items)
   assets.add(root .. "collection_blueprints.config", items)
   assert(assets.patch("/player.config", root .. "collection_blueprints.patch.lua"))

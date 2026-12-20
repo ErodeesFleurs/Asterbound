@@ -23,7 +23,7 @@ function init()
   config = tooltipConfig
   imageSize = root.imageSize(config.background)
   style = config.textStyle or {}
-  if type(style) == "string" then style = {font = style} end
+  if type(style) == "string" then style = { font = style } end
   style.color = config.color
   screen = nil
   layout()
@@ -45,9 +45,10 @@ function render()
   local width, height = imageSize[1] * integerScale, imageSize[2] * integerScale
   local x = cursor.roundedPosition[1] + config.offset[1] * cursorScale
   local y = cursor.roundedPosition[2] + (config.offset[2] - cursor.size[2]) * cursorScale
-  canvas:drawImage(config.background, {x - width, y}, scale)
+  canvas:drawImage(config.background, { x - width, y }, scale)
   canvas:drawText(data.text, {
-    position = {float(x - float(width * 0.5)), float(y + float(height * 0.5))},
-    horizontalAnchor = "mid", verticalAnchor = "mid"
+    position = { float(x - float(width * 0.5)), float(y + float(height * 0.5)) },
+    horizontalAnchor = "mid",
+    verticalAnchor = "mid",
   }, style)
 end

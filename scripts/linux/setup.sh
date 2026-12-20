@@ -9,9 +9,11 @@ fi
 export XCLANG_ROOT
 export PATH="$XCLANG_ROOT/bin:$PATH"
 case "$(uname -m)" in
-  aarch64|arm64) preset=linux-arm-release ;;
+  aarch64 | arm64) preset=linux-arm-release ;;
   x86_64) preset=linux-release ;;
-  *) echo "Unsupported Linux architecture" >&2; exit 1 ;;
+  *)
+    echo "Unsupported Linux architecture" >&2; exit 1
+    ;;
 esac
 mkdir -p dist
 cp scripts/linux/sbinit.config dist/

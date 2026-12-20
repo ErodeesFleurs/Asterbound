@@ -29,8 +29,7 @@ local function invalidate()
 end
 
 local function contains(view, x, y)
-  return y >= view.firstY and y <= view.lastY
-    and (x - view.firstX) % view.worldXChunk < view.countX
+  return y >= view.firstY and y <= view.lastY and (x - view.firstX) % view.worldXChunk < view.countX
 end
 
 local function resetNotifications()
@@ -56,10 +55,16 @@ local function syncRequest()
       -- authoritative properties, even for chunks completed during the switch.
       resetNotifications()
       osbMMChunkStoreWorld = nil
-    elseif request.worldId == worldId and request.serverUuid == serverUuid
-      and request.width == worldSize[1] and request.height == worldSize[2]
-      and request.zoom == zoomLevel and request.chunkWidth == chunkSize[1]
-      and request.chunkHeight == chunkSize[2] and request.worldXChunk == worldXChunk then
+    elseif
+      request.worldId == worldId
+      and request.serverUuid == serverUuid
+      and request.width == worldSize[1]
+      and request.height == worldSize[2]
+      and request.zoom == zoomLevel
+      and request.chunkWidth == chunkSize[1]
+      and request.chunkHeight == chunkSize[2]
+      and request.worldXChunk == worldXChunk
+    then
       return live
     end
   end
@@ -67,12 +72,20 @@ local function syncRequest()
   invalidate()
   local radiusX, radiusY = math.ceil(14 * zoomLevel), math.ceil(12 * zoomLevel)
   request = {
-    sourceWorld = sourceWorld, sourceServer = sourceServer,
-    worldId = worldId, serverUuid = serverUuid,
-    width = worldSize[1], height = worldSize[2], zoom = zoomLevel,
-    chunkWidth = chunkSize[1], chunkHeight = chunkSize[2], worldXChunk = worldXChunk,
-    radiusX = radiusX, radiusY = radiusY,
-    countX = math.min(2 * radiusX + 1, worldXChunk), countY = 2 * radiusY + 1
+    sourceWorld = sourceWorld,
+    sourceServer = sourceServer,
+    worldId = worldId,
+    serverUuid = serverUuid,
+    width = worldSize[1],
+    height = worldSize[2],
+    zoom = zoomLevel,
+    chunkWidth = chunkSize[1],
+    chunkHeight = chunkSize[2],
+    worldXChunk = worldXChunk,
+    radiusX = radiusX,
+    radiusY = radiusY,
+    countX = math.min(2 * radiusX + 1, worldXChunk),
+    countY = 2 * radiusY + 1,
   }
   return live
 end
@@ -163,15 +176,20 @@ local function showTile(key, x, y, image, index)
   local px = math.floor(x * request.chunkWidth / request.zoom)
   local py = math.floor(y * request.chunkHeight / request.zoom)
   widget.addChild(tileList, {
-    type = "image", zlevel = 12, position = {px, py}, file = image,
-    scale = 1 / request.zoom
+    type = "image",
+    zlevel = 12,
+    position = { px, py },
+    file = image,
+    scale = 1 / request.zoom,
   }, a)
   widget.addChild(tileList, {
-    type = "image", zlevel = 12,
-    position = {px + request.width / request.zoom, py}, file = image,
-    scale = 1 / request.zoom
+    type = "image",
+    zlevel = 12,
+    position = { px + request.width / request.zoom, py },
+    file = image,
+    scale = 1 / request.zoom,
   }, b)
-  tiles[#tiles + 1] = {x = x, y = y, key = key, image = image, a = a, b = b}
+  tiles[#tiles + 1] = { x = x, y = y, key = key, image = image, a = a, b = b }
   byKey[key] = #tiles
   return 2
 end
@@ -265,7 +283,9 @@ local function advanceRefresh(budget)
         end
       end
     end
-    if refreshIndex == 0 then refreshBatch, refreshSeen = nil, nil end
+    if refreshIndex == 0 then
+      refreshBatch, refreshSeen = nil, nil
+    end
   end
 end
 
@@ -289,7 +309,7 @@ function clearList()
   widget.removeAllChildren(entityList)
   if osbMMWaypointClearWidgets then osbMMWaypointClearWidgets() end
   if osbMMResetMapRenderer then osbMMResetMapRenderer() end
-  dragChunkDif = {10000, 10000}
+  dragChunkDif = { 10000, 10000 }
   entityTable = {}
   invalidate()
 end

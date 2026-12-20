@@ -13,7 +13,7 @@ function showPopup(payload)
   storage.content = {
     message = payload.message,
     title = payload.title or "",
-    subtitle = payload.subtitle or ""
+    subtitle = payload.subtitle or "",
   }
   displayContent()
   pane.show()

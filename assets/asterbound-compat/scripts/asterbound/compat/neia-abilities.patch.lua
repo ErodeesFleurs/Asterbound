@@ -32,8 +32,10 @@ function patch(data)
   -- Actual Workshop 3617897486 raw byte pins, respectively SHA-256:
   -- 5ce3d3bfd21bad2471721c642f92aeb96597faf9bbf5cad39ebd23956042bc15
   -- d28805b99b1d3e92e01b53ba4bf589737af004e19454c3aa80b53683dd50ad85
-  if not pinned(ability, source, 1374, 0x3cb2f69e5a0539b8)
-      or not pinned(directory .. "spearthrow.lua", source, 9534, 0x92834d8791925404) then
+  if
+    not pinned(ability, source, 1374, 0x3cb2f69e5a0539b8)
+    or not pinned(directory .. "spearthrow.lua", source, 9534, 0x92834d8791925404)
+  then
     return
   end
   for tier = 0, 6 do

@@ -1,6 +1,6 @@
 #!/bin/sh
 
-cd "`dirname \"$0\"`/../source"
+cd "$(dirname "$0")/../source"
 
 for file in *; do
   if [ $file != "extern" -a -d $file ]; then

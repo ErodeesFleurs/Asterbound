@@ -11,9 +11,14 @@ local function validContext()
   local edit = storage.edit
   if not edit then return false end
   local session = interface.session()
-  if not session.hasPlayer or not session.inWorld
-      or session.playerGeneration ~= edit.session.playerGeneration
-      or session.worldGeneration ~= edit.session.worldGeneration then return false end
+  if
+    not session.hasPlayer
+    or not session.inWorld
+    or session.playerGeneration ~= edit.session.playerGeneration
+    or session.worldGeneration ~= edit.session.worldGeneration
+  then
+    return false
+  end
   -- Only the local interaction source must remain valid. A stored destination
   -- may be in an entirely different, unloaded world.
   if not world.entityExists(edit.sourceEntityId) then return false end
@@ -32,7 +37,11 @@ end
 
 function init()
   if storage.edit then
-    if validContext() then displayBookmark() else close() end
+    if validContext() then
+      displayBookmark()
+    else
+      close()
+    end
   end
 end
 
@@ -45,9 +54,13 @@ function editBookmark(payload)
     isNew = existing == nil,
     sourceEntityId = payload.sourceEntityId,
     sourceUniqueId = payload.sourceUniqueId,
-    session = interface.session()
+    session = interface.session(),
   }
-  if validContext() then displayBookmark() else close() end
+  if validContext() then
+    displayBookmark()
+  else
+    close()
+  end
 end
 
 function name()
@@ -55,10 +68,16 @@ function name()
 end
 
 function ok()
-  if not validContext() then close() return end
+  if not validContext() then
+    close()
+    return
+  end
   local edit = storage.edit
   -- A destination invalidated while the editor was open must not be revived.
-  if not edit.isNew and not savedBookmark(edit.bookmark) then close() return end
+  if not edit.isNew and not savedBookmark(edit.bookmark) then
+    close()
+    return
+  end
   local bookmark = edit.bookmark
   bookmark.bookmarkName = widget.getText("name")
   if bookmark.bookmarkName == "" then bookmark.bookmarkName = bookmark.targetName end

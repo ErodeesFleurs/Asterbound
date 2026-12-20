@@ -26,30 +26,46 @@ end
 
 local function makeRow(caption, children, height)
   local y = height - ROW_HEIGHT
-  children.background = {type = "image", file = optionBackground, position = {0, y}, zlevel = -1}
+  children.background = { type = "image", file = optionBackground, position = { 0, y }, zlevel = -1 }
   children.label = {
-    type = "label", value = caption, fontSize = 8, wrapWidth = 114,
-    hAnchor = "mid", vAnchor = "mid", position = {58, y + 7}
+    type = "label",
+    value = caption,
+    fontSize = 8,
+    wrapWidth = 114,
+    hAnchor = "mid",
+    vAnchor = "mid",
+    position = { 58, y + 7 },
   }
-  return {type = "widget", size = {240, height}, position = {0, -height}, children = children}
+  return { type = "widget", size = { 240, height }, position = { 0, -height }, children = children }
 end
 
 local function enabledRow(group)
   return makeRow("Enabled", {
     switch = {
-      type = "button", callback = "toggleGroupEnabled", position = {192, 2}, pressedOffset = {0, 0},
-      base = PATH .. "switch_off.png", hover = PATH .. "switch_off_stay.png",
-      baseImageChecked = PATH .. "switch_on.png", hoverImageChecked = PATH .. "switch_on_stay.png",
-      checkable = true, checked = renderer.postProcessGroupEnabled(group.id)
-    }
+      type = "button",
+      callback = "toggleGroupEnabled",
+      position = { 192, 2 },
+      pressedOffset = { 0, 0 },
+      base = PATH .. "switch_off.png",
+      hover = PATH .. "switch_off_stay.png",
+      baseImageChecked = PATH .. "switch_on.png",
+      hoverImageChecked = PATH .. "switch_on_stay.png",
+      checkable = true,
+      checked = renderer.postProcessGroupEnabled(group.id),
+    },
   }, ROW_HEIGHT)
 end
 
 local function arrow(image, x, index)
   return {
-    type = "button", callback = "sliderOptionModified", data = index, position = {x, 3},
-    base = PATH .. image .. "_off.png", hover = PATH .. image .. "_stay.png",
-    pressed = PATH .. image .. "_on.png", pressedOffset = {0, 0}
+    type = "button",
+    callback = "sliderOptionModified",
+    data = index,
+    position = { x, 3 },
+    base = PATH .. image .. "_off.png",
+    hover = PATH .. image .. "_stay.png",
+    pressed = PATH .. image .. "_on.png",
+    pressedOffset = { 0, 0 },
   }
 end
 
@@ -64,31 +80,45 @@ local function sliderTick(slider, value)
 end
 
 local function sliderControls(option, index, value)
-  local range = option.range or {0, 1}
+  local range = option.range or { 0, 1 }
   local delta = option.delta or 0.01
   local ticks = math.floor((range[2] - range[1]) / delta + 1e-9)
   local places = math.max(decimalPlaces(range[1]), decimalPlaces(delta))
-  local slider = {minimum = range[1], ticks = ticks, delta = delta, format = string.format("%%.%df", places)}
+  local slider = { minimum = range[1], ticks = ticks, delta = delta, format = string.format("%%.%df", places) }
   option.slider = slider
 
   return {
     slider = {
-      type = "slider", callback = "sliderOptionModified", data = index, position = {145, 2},
+      type = "slider",
+      callback = "sliderOptionModified",
+      data = index,
+      position = { 145, 2 },
       -- The spinner uses global art. Keep native dragging, with separate arrows and a vertically padded track.
-      showSpinner = false, gridImage = PATH .. "bar.png?border=1;00000000?crop=1;0;52;11",
-      jogImages = {baseImage = PATH .. "pointer.png"}, range = {0, ticks, 1}
+      showSpinner = false,
+      gridImage = PATH .. "bar.png?border=1;00000000?crop=1;0;52;11",
+      jogImages = { baseImage = PATH .. "pointer.png" },
+      range = { 0, ticks, 1 },
     },
     decrement = arrow("left", 135, index),
     increment = arrow("right", 198, index),
     value = {
-      type = "label", value = string.format(slider.format, value), fontSize = 7,
-      position = {222, 7}, hAnchor = "right", vAnchor = "mid"
+      type = "label",
+      value = string.format(slider.format, value),
+      fontSize = 7,
+      position = { 222, 7 },
+      hAnchor = "right",
+      vAnchor = "mid",
     },
     reset = {
-      type = "button", callback = "resetOption", data = index, position = {225, 0}, pressedOffset = {0, 0},
-      base = PATH .. "reset_off.png", hover = PATH .. "reset_off_stay.png",
-      pressed = PATH .. "reset_on.png"
-    }
+      type = "button",
+      callback = "resetOption",
+      data = index,
+      position = { 225, 0 },
+      pressedOffset = { 0, 0 },
+      base = PATH .. "reset_off.png",
+      hover = PATH .. "reset_off_stay.png",
+      pressed = PATH .. "reset_on.png",
+    },
   }
 end
 
@@ -101,33 +131,48 @@ local function choiceControls(values, index, value)
     local column = id % CHOICES_PER_LINE
     local lineCount = math.min(CHOICES_PER_LINE, #values - line * CHOICES_PER_LINE)
     buttons[i] = {
-      id = id, data = index, selected = value == id, text = tostring(caption), fontSize = 8,
-      position = {CHOICE_X + (column + CHOICES_PER_LINE - lineCount) * CHOICE_PITCH_X,
-                  wrapHeight - line * CHOICE_PITCH_Y},
-      pressedOffset = {0, 0}
+      id = id,
+      data = index,
+      selected = value == id,
+      text = tostring(caption),
+      fontSize = 8,
+      position = {
+        CHOICE_X + (column + CHOICES_PER_LINE - lineCount) * CHOICE_PITCH_X,
+        wrapHeight - line * CHOICE_PITCH_Y,
+      },
+      pressedOffset = { 0, 0 },
     }
   end
   return {
     choices = {
-      type = "radioGroup", callback = "selectOptionPressed", buttons = buttons,
-      baseImage = PATH .. "smalltab_off.png", hoverImage = PATH .. "smalltab_off_stay.png",
-      baseImageChecked = PATH .. "smalltab_on.png", hoverImageChecked = PATH .. "smalltab_on_stay.png"
-    }
-  }, ROW_HEIGHT + wrapHeight
+      type = "radioGroup",
+      callback = "selectOptionPressed",
+      buttons = buttons,
+      baseImage = PATH .. "smalltab_off.png",
+      hoverImage = PATH .. "smalltab_off_stay.png",
+      baseImageChecked = PATH .. "smalltab_on.png",
+      hoverImageChecked = PATH .. "smalltab_on_stay.png",
+    },
+  },
+    ROW_HEIGHT + wrapHeight
 end
 
 local function applyValue(option, value)
   if option.isPasses then
-    for _, layer in ipairs(option.layers) do renderer.setPostProcessLayerPasses(layer, value) end
+    for _, layer in ipairs(option.layers) do
+      renderer.setPostProcessLayerPasses(layer, value)
+    end
   else
-    for _, effect in ipairs(option.effects) do renderer.setEffectParameter(effect, option.name, value) end
+    for _, effect in ipairs(option.effects) do
+      renderer.setEffectParameter(effect, option.name, value)
+    end
   end
 end
 
 local function saveValue(option, value)
   local group = shaderConfig[activeGroup.id]
   if not group then
-    group = {enabled = renderer.postProcessGroupEnabled(activeGroup.id)}
+    group = { enabled = renderer.postProcessGroupEnabled(activeGroup.id) }
     shaderConfig[activeGroup.id] = group
   end
   group.parameters = group.parameters or jobject()
@@ -225,16 +270,26 @@ function selectGroup()
     row.position[2] = -height
     rows["row" .. index] = row
   end
-  for _, row in pairs(rows) do row.position[2] = row.position[2] + height end
+  for _, row in pairs(rows) do
+    row.position[2] = row.position[2] + height
+  end
   rows.banner = {
-    type = "image", file = optionBackground, position = {0, height + 3},
-    children = {title = {
-      type = "label", value = tostring(group.bannerName or group.name), fontSize = 8,
-      position = {112, 7}, hAnchor = "mid", vAnchor = "mid"
-    }}
+    type = "image",
+    file = optionBackground,
+    position = { 0, height + 3 },
+    children = {
+      title = {
+        type = "label",
+        value = tostring(group.bannerName or group.name),
+        fontSize = 8,
+        position = { 112, 7 },
+        hAnchor = "mid",
+        vAnchor = "mid",
+      },
+    },
   }
   height = height + 19
-  widget.addChild(OPTIONS, {type = "widget", size = {240, height}, children = rows}, "rows")
+  widget.addChild(OPTIONS, { type = "widget", size = { 240, height }, children = rows }, "rows")
   for index, option in ipairs(options) do
     if option.slider then
       local value = values[option.name] or option.default or 0

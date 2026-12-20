@@ -19,7 +19,7 @@ for _, source in ipairs(paths) do
   end
 end
 
-AsterCompat = {metadata = metadata, sources = sources}
+AsterCompat = { metadata = metadata, sources = sources }
 
 -- Only share scans whose membership is stable between postLoad consumers.
 local extensions = {}
@@ -46,11 +46,15 @@ local function digest(bytes, mode)
   if mode == "fnv32" then
     -- Legacy translation pins describe raw bytes, including BOM and CRLF.
     local hash = 2166136261
-    for i = 1, size do hash = ((hash ~ bytes:byte(i)) * 16777619) & 0xffffffff end
+    for i = 1, size do
+      hash = ((hash ~ bytes:byte(i)) * 16777619) & 0xffffffff
+    end
     return hash
   end
   local hash = 0xcbf29ce484222325
-  for i = 1, size do hash = (hash ~ bytes:byte(i)) * 0x100000001b3 end
+  for i = 1, size do
+    hash = (hash ~ bytes:byte(i)) * 0x100000001b3
+  end
   return hash
 end
 

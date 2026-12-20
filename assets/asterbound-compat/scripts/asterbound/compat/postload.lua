@@ -8,13 +8,16 @@ local bundled <const> = {
   base = "Base Game Assets",
   asterbound_base = "Asterbound Assets",
   asterbound_compat = "Asterbound Mod Compatibility",
-  opensb_base = "Asterbound Legacy Dependency Marker"
+  opensb_base = "Asterbound Legacy Dependency Marker",
 }
 AsterCompat.bundledOnly = true
 for _, metadata in pairs(AsterCompat.metadata) do
   local expected = bundled[metadata.name]
-  if not expected or expected ~= metadata.friendlyName
-      or (metadata.scripts and (metadata.name == "base" or metadata.name == "opensb_base")) then
+  if
+    not expected
+    or expected ~= metadata.friendlyName
+    or (metadata.scripts and (metadata.name == "base" or metadata.name == "opensb_base"))
+  then
     AsterCompat.bundledOnly = false
     break
   end

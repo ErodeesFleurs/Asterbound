@@ -1,8 +1,9 @@
 -- Literal asset references belong to collection_references.config. These
 -- repairs instead inspect frame grids or extend the effective ability map.
 local provider <const> = AsterCompat.provider
-if provider("/items/active/weapons/melee/abilities/spear/spearthrow/spearthrow.weaponability",
-    "Neia Race", "1.1.1") then
+if
+  provider("/items/active/weapons/melee/abilities/spear/spearthrow/spearthrow.weaponability", "Neia Race", "1.1.1")
+then
   assets.patch("/items/buildscripts/weaponabilities.config", "/scripts/asterbound/compat/neia-abilities.patch.lua")
 end
 
@@ -24,8 +25,14 @@ local function addPreviewAlias(path, source, alias, first)
 end
 
 for _, entry in ipairs({
-  {"/objects/misc/brewology_wizardryCauldron/cauldronDeco.frames", "mwh_brewology", "1.0.0.1", "default.default", "default.0"},
-  {"/objects/landableships/landableships_dockingbay/default.frames", "landableships", "1.1", "default", "default.1"}
+  {
+    "/objects/misc/brewology_wizardryCauldron/cauldronDeco.frames",
+    "mwh_brewology",
+    "1.0.0.1",
+    "default.default",
+    "default.0",
+  },
+  { "/objects/landableships/landableships_dockingbay/default.frames", "landableships", "1.1", "default", "default.1" },
 }) do
   local source = provider(entry[1], entry[2], entry[3])
   if source then addPreviewAlias(entry[1], source, entry[4], entry[5]) end

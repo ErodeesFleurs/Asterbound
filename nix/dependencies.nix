@@ -27,8 +27,7 @@ let
       preConfigure =
         (import ./filter-cmake-variables.nix) (
           [ "CMAKE_EXPORT_NO_PACKAGE_REGISTRY" ]
-          ++ map (lib.removePrefix "-U")
-            (lib.filter (lib.hasPrefix "-U") (old.cmakeFlags or [ ]))
+          ++ map (lib.removePrefix "-U") (lib.filter (lib.hasPrefix "-U") (old.cmakeFlags or [ ]))
         )
         + lib.optionalString sanitizers ''
           export CFLAGS="''${CFLAGS-} -fsanitize=address,undefined"
@@ -87,17 +86,19 @@ let
     (pkgs.gtest.override {
       inherit stdenv;
       static = true;
-    }).overrideAttrs (old: {
-      # GoogleTest uses gtest_build_tests, not CTest's BUILD_TESTING.
-      cmakeFlags = (old.cmakeFlags or [ ]) ++ [ "-UBUILD_TESTING" ];
-    })
+    }).overrideAttrs
+      (old: {
+        # GoogleTest uses gtest_build_tests, not CTest's BUILD_TESTING.
+        cmakeFlags = (old.cmakeFlags or [ ]) ++ [ "-UBUILD_TESTING" ];
+      })
   );
   # Keep third-party checks on their existing package. Only Asterbound tests
   # need the engine's no-RTTI/no-exception C++ ABI.
   asterboundGtest = gtest.overrideAttrs (old: {
     cmakeFlags = old.cmakeFlags ++ [
-      (lib.cmakeFeature "CMAKE_PROJECT_googletest-distribution_INCLUDE"
-        "${../cmake/dependencies/GTestBuildProfile.cmake}")
+      (lib.cmakeFeature "CMAKE_PROJECT_googletest-distribution_INCLUDE" "${
+        ../cmake/dependencies/GTestBuildProfile.cmake
+      }")
     ];
   });
   gbenchmark = instrument (
@@ -108,9 +109,11 @@ let
         LANG = "C";
         LC_ALL = "C";
       };
-      preCheck = (old.preCheck or "") + lib.optionalString stdenv.hostPlatform.isGnu ''
-        export LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8
-      '';
+      preCheck =
+        (old.preCheck or "")
+        + lib.optionalString stdenv.hostPlatform.isGnu ''
+          export LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8
+        '';
       cmakeFlags = (old.cmakeFlags or [ ]) ++ [
         "-UCMAKE_C_COMPILER"
         (lib.cmakeBool "BUILD_SHARED_LIBS" false)
@@ -124,10 +127,11 @@ let
       inherit stdenv gtest;
       static = true;
       cxxStandard = "20";
-    }).overrideAttrs (old: {
-      patches = (old.patches or [ ]) ++ [ ./patches/abseil-lifetime-capture-this.patch ];
-      cmakeFlags = (old.cmakeFlags or [ ]) ++ [ "-UCMAKE_C_COMPILER" ];
-    })
+    }).overrideAttrs
+      (old: {
+        patches = (old.patches or [ ]) ++ [ ./patches/abseil-lifetime-capture-this.patch ];
+        cmakeFlags = (old.cmakeFlags or [ ]) ++ [ "-UCMAKE_C_COMPILER" ];
+      })
   );
 
   # ICU exposes C++ APIs used by RE2. Keep both its libraries and its data
@@ -247,19 +251,19 @@ let
       # The unvendored Nix build must use the installed namespaced glslang
       # targets and explicitly select SPIRV-Tools' static target.
       postPatch = (old.postPatch or "") + ''
-        substituteInPlace libshaderc/CMakeLists.txt \
-          --replace-fail '  glslang ''${CMAKE_THREAD_LIBS_INIT}' \
-            '  glslang::glslang ''${CMAKE_THREAD_LIBS_INIT}' \
-          --replace-fail '  SPIRV # from glslang' '  glslang::SPIRV # from glslang' \
-          --replace-fail $'  SPIRV-Tools\n' $'  SPIRV-Tools-static\n'
-        substituteInPlace libshaderc_util/CMakeLists.txt \
-          --replace-fail '  glslang SPIRV' '  glslang::glslang glslang::SPIRV'
-        # Imported static targets have no TARGET_OBJECTS; keep those archives
-        # external and let the application link the exported dependency graph.
-        substituteInPlace cmake/utils.cmake \
-          --replace-fail 'if ("''${libtype}" STREQUAL "STATIC_LIBRARY")' \
-            'get_target_property(is_imported ''${target} IMPORTED)
-    if ("''${libtype}" STREQUAL "STATIC_LIBRARY" AND NOT is_imported)'
+            substituteInPlace libshaderc/CMakeLists.txt \
+              --replace-fail '  glslang ''${CMAKE_THREAD_LIBS_INIT}' \
+                '  glslang::glslang ''${CMAKE_THREAD_LIBS_INIT}' \
+              --replace-fail '  SPIRV # from glslang' '  glslang::SPIRV # from glslang' \
+              --replace-fail $'  SPIRV-Tools\n' $'  SPIRV-Tools-static\n'
+            substituteInPlace libshaderc_util/CMakeLists.txt \
+              --replace-fail '  glslang SPIRV' '  glslang::glslang glslang::SPIRV'
+            # Imported static targets have no TARGET_OBJECTS; keep those archives
+            # external and let the application link the exported dependency graph.
+            substituteInPlace cmake/utils.cmake \
+              --replace-fail 'if ("''${libtype}" STREQUAL "STATIC_LIBRARY")' \
+                'get_target_property(is_imported ''${target} IMPORTED)
+        if ("''${libtype}" STREQUAL "STATIC_LIBRARY" AND NOT is_imported)'
       '';
     })
   );
@@ -286,50 +290,84 @@ let
           systemdSupport = false;
           cups = null;
           libpq = null;
-        }).overrideAttrs (old: {
-          dontDisableStatic = true;
-          # Static Qt still installs dynamically linked C-ABI host tools.
-          # Qt clears their install RPATH; resolve it in the package, not via
-          # LD_LIBRARY_PATH in each downstream moc invocation.
-          nativeBuildInputs = (old.nativeBuildInputs or [ ]) ++ [ pkgs.autoPatchelfHook ];
-          buildInputs = lib.subtractLists [ pkgs.libmysqlclient ] (old.buildInputs or [ ]);
-          # Only the raster Widgets/XCB dependency closure is needed. In
-          # particular, do not propagate unused SQL or graphics backends.
-          propagatedBuildInputs = with pkgs; [
-            zlib harfbuzz libjpeg libpng pcre2 zstd libb2 md4c
-            dbus glib fontconfig freetype
-            libx11 libxext libxi libxrender libxcb libxkbcommon
-            libxcb-util libxcb-image libxcb-keysyms libxcb-render-util
-            libxcb-wm libxdmcp libxtst libxcb-cursor
-          ] ++ [ icu doubleConversion ];
-          cmakeFlags = lib.filter (
-            flag: !(lib.any (prefix: lib.hasPrefix prefix flag) [
-              "-DQT_FEATURE_libproxy=" "-DQT_FEATURE_system_sqlite="
-              "-DQT_FEATURE_openssl_linked=" "-DQT_FEATURE_vulkan="
-              "-DQT_FEATURE_sctp=" "-DQT_FEATURE_journald="
-            ])
-          ) (old.cmakeFlags or [ ]) ++ [
-            (lib.cmakeBool "BUILD_SHARED_LIBS" false)
-            (lib.cmakeBool "QT_BUILD_EXAMPLES" false)
-            (lib.cmakeBool "QT_BUILD_TESTS" false)
-            "-DQT_FEATURE_network=OFF"
-            "-DQT_FEATURE_sql=OFF"
-            "-DQT_FEATURE_printsupport=OFF"
-            "-DQT_FEATURE_testlib=OFF"
-            "-DQT_FEATURE_xml=OFF"
-            "-DQT_FEATURE_vulkan=OFF"
-            "-DINPUT_opengl=no"
-            "-DCMAKE_DISABLE_FIND_PACKAGE_WrapOpenGL=ON"
-            "-DQT_FEATURE_egl=OFF"
-          ];
-          # Preserve split-output metadata fixups, not upstream's patchelf
-          # operations on shared QtGui and the unused MySQL plugin.
-          postFixup = lib.concatStringsSep "\n" (
-            lib.filter (line:
-              !(lib.hasInfix "libqsqlmysql.so" line || lib.hasInfix "$out/lib/libQt6Gui.so" line)
-            ) (lib.splitString "\n" old.postFixup)
-          );
-        })
+        }).overrideAttrs
+          (old: {
+            dontDisableStatic = true;
+            # Static Qt still installs dynamically linked C-ABI host tools.
+            # Qt clears their install RPATH; resolve it in the package, not via
+            # LD_LIBRARY_PATH in each downstream moc invocation.
+            nativeBuildInputs = (old.nativeBuildInputs or [ ]) ++ [ pkgs.autoPatchelfHook ];
+            buildInputs = lib.subtractLists [ pkgs.libmysqlclient ] (old.buildInputs or [ ]);
+            # Only the raster Widgets/XCB dependency closure is needed. In
+            # particular, do not propagate unused SQL or graphics backends.
+            propagatedBuildInputs =
+              with pkgs;
+              [
+                zlib
+                harfbuzz
+                libjpeg
+                libpng
+                pcre2
+                zstd
+                libb2
+                md4c
+                dbus
+                glib
+                fontconfig
+                freetype
+                libx11
+                libxext
+                libxi
+                libxrender
+                libxcb
+                libxkbcommon
+                libxcb-util
+                libxcb-image
+                libxcb-keysyms
+                libxcb-render-util
+                libxcb-wm
+                libxdmcp
+                libxtst
+                libxcb-cursor
+              ]
+              ++ [
+                icu
+                doubleConversion
+              ];
+            cmakeFlags =
+              lib.filter (
+                flag:
+                !(lib.any (prefix: lib.hasPrefix prefix flag) [
+                  "-DQT_FEATURE_libproxy="
+                  "-DQT_FEATURE_system_sqlite="
+                  "-DQT_FEATURE_openssl_linked="
+                  "-DQT_FEATURE_vulkan="
+                  "-DQT_FEATURE_sctp="
+                  "-DQT_FEATURE_journald="
+                ])
+              ) (old.cmakeFlags or [ ])
+              ++ [
+                (lib.cmakeBool "BUILD_SHARED_LIBS" false)
+                (lib.cmakeBool "QT_BUILD_EXAMPLES" false)
+                (lib.cmakeBool "QT_BUILD_TESTS" false)
+                "-DQT_FEATURE_network=OFF"
+                "-DQT_FEATURE_sql=OFF"
+                "-DQT_FEATURE_printsupport=OFF"
+                "-DQT_FEATURE_testlib=OFF"
+                "-DQT_FEATURE_xml=OFF"
+                "-DQT_FEATURE_vulkan=OFF"
+                "-DINPUT_opengl=no"
+                "-DCMAKE_DISABLE_FIND_PACKAGE_WrapOpenGL=ON"
+                "-DQT_FEATURE_egl=OFF"
+              ];
+            # Preserve split-output metadata fixups, not upstream's patchelf
+            # operations on shared QtGui and the unused MySQL plugin.
+            postFixup = lib.concatStringsSep "\n" (
+              lib.filter (
+                line: !(lib.hasInfix "libqsqlmysql.so" line || lib.hasInfix "$out/lib/libQt6Gui.so" line)
+              ) (lib.splitString "\n" old.postFixup)
+            );
+          })
       );
     }
   );

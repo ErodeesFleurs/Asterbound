@@ -11,14 +11,24 @@ function(star_source_identifier source_root output_var)
   endif()
 
   # Explicitly select this checkout, including a linked worktree's .git file.
-  execute_process(COMMAND "${GIT_EXECUTABLE}" "--git-dir=${git_marker}" rev-parse --verify "HEAD^{commit}"
-    RESULT_VARIABLE result OUTPUT_VARIABLE revision OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+  execute_process(
+    COMMAND "${GIT_EXECUTABLE}" "--git-dir=${git_marker}" rev-parse --verify "HEAD^{commit}"
+    RESULT_VARIABLE result
+    OUTPUT_VARIABLE revision
+    OUTPUT_STRIP_TRAILING_WHITESPACE
+    ERROR_QUIET
+  )
   if(result STREQUAL "0")
     set(${output_var} "${revision}" PARENT_SCOPE)
   endif()
 
-  execute_process(COMMAND "${GIT_EXECUTABLE}" "--git-dir=${git_marker}" symbolic-ref --quiet HEAD
-    RESULT_VARIABLE result OUTPUT_VARIABLE head_ref OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+  execute_process(
+    COMMAND "${GIT_EXECUTABLE}" "--git-dir=${git_marker}" symbolic-ref --quiet HEAD
+    RESULT_VARIABLE result
+    OUTPUT_VARIABLE head_ref
+    OUTPUT_STRIP_TRAILING_WHITESPACE
+    ERROR_QUIET
+  )
   set(refs_to_watch HEAD)
   if(result STREQUAL "0")
     string(REPLACE ";" "\\;" head_ref "${head_ref}")
@@ -29,9 +39,14 @@ function(star_source_identifier source_root output_var)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${git_marker}")
   endif()
   foreach(ref IN LISTS refs_to_watch)
-    execute_process(COMMAND "${GIT_EXECUTABLE}" "--git-dir=${git_marker}" rev-parse --git-path "${ref}"
+    execute_process(
+      COMMAND "${GIT_EXECUTABLE}" "--git-dir=${git_marker}" rev-parse --git-path "${ref}"
       WORKING_DIRECTORY "${source_root}"
-      RESULT_VARIABLE result OUTPUT_VARIABLE ref_path OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+      RESULT_VARIABLE result
+      OUTPUT_VARIABLE ref_path
+      OUTPUT_STRIP_TRAILING_WHITESPACE
+      ERROR_QUIET
+    )
     if(NOT result STREQUAL "0")
       continue()
     endif()

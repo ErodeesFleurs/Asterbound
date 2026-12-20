@@ -9,7 +9,7 @@ local screen, scale, geometry, dirty, previousBlocks, previousWarning
 -- Keep the native float32 operation boundaries, rather than quantizing the
 -- resource percentage in Lua double precision at a different half-block edge.
 local float <const> = UiGeometry.float32
-local iconPosition <const> = {0, 0}
+local iconPosition <const> = { 0, 0 }
 
 breathPresentation = {}
 
@@ -29,9 +29,9 @@ function breathPresentation.layout(size, interfaceScale, position, barPosition, 
   -- bar offset and icon step therefore use truncated scale, not scaled pixels.
   local integerScale = UiGeometry.trunc(interfaceScale)
   return {
-    center = {x, y},
-    bar = {float(x + barPosition[1] * integerScale), float(y + barPosition[2] * integerScale)},
-    step = iconWidth * integerScale
+    center = { x, y },
+    bar = { float(x + barPosition[1] * integerScale), float(y + barPosition[2] * integerScale) },
+    step = iconWidth * integerScale,
   }
 end
 

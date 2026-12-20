@@ -7,11 +7,11 @@ end
 
 local function initCommands()
   for name, func in pairs(commands) do
-    message.setHandler({name = "/" .. name, localOnly = true}, func)
+    message.setHandler({ name = "/" .. name, localOnly = true }, func)
   end
 end
 
-modules.commands = {init = initCommands, register = register}
+modules.commands = { init = initCommands, register = register }
 
 register("run", function(src)
   local compiled, chunk = pcall(loadstring, src, "/run")
@@ -23,7 +23,9 @@ register("run", function(src)
   if result == nil or type(result) == "string" then return result end
 
   local ok, printed = pcall(sb.printJson, result)
-  if not ok then ok, printed = pcall(sb.print, result) end
+  if not ok then
+    ok, printed = pcall(sb.print, result)
+  end
   if not ok then return "^#f00;could not print return value: " .. tostring(printed) end
   return printed
 end)

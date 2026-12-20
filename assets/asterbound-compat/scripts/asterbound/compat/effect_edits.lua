@@ -39,8 +39,18 @@ function AsterCompat.effectEdit(edit)
   if mode == "resumeSaved" then
     -- Bind only in init, after the engine restores the producer's storage.
     local names = "storage." .. edit.storage
-    return init, init .. "\t" .. names .. " = " .. names .. " or {}\n" ..
-        "\theld = asterboundHeldEffects(" .. names .. ")\n\theld.resumeLegacy(" .. arg .. ")\n"
+    return init,
+      init
+        .. "\t"
+        .. names
+        .. " = "
+        .. names
+        .. " or {}\n"
+        .. "\theld = asterboundHeldEffects("
+        .. names
+        .. ")\n\theld.resumeLegacy("
+        .. arg
+        .. ")\n"
   elseif mode == "stop" then
     return prefix .. "status.removeEphemeralEffect(" .. arg .. ")", prefix .. "held.stop(" .. arg .. ")"
   end

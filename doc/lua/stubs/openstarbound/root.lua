@@ -187,7 +187,22 @@ function root.generateHumanoid(species, seed, gender) end
 ---@param personality size_t
 ---@param ... LuaValue
 ---@return Json, JsonObject, JsonObject
-function root.createHumanoid(name, speciesChoice, genderChoice, bodyColorChoice, alty, hairChoice, heady, shirtChoice, shirtColor, pantsChoice, pantsColor, personality, ...) end
+function root.createHumanoid(
+  name,
+  speciesChoice,
+  genderChoice,
+  bodyColorChoice,
+  alty,
+  hairChoice,
+  heady,
+  shirtChoice,
+  shirtColor,
+  pantsChoice,
+  pantsColor,
+  personality,
+  ...
+)
+end
 
 --- Returns the config for the status effect.
 ---@param effect string

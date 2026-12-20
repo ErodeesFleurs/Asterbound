@@ -26,8 +26,8 @@ function init()
   if request.kind == "offer" then
     widget.setButtonEnabled("btnDecline", request.canDecline)
     if #request.objectivePortrait > 0 and widget.getPosition("objectivePortraitImage") then
-      widget.setImageDrawables("objectivePortraitImage", request.objectivePortrait, {-1, 1})
-      for _, name in ipairs({"objectivePortraitTitle", "imgPolaroid", "imgPolaroidBack"}) do
+      widget.setImageDrawables("objectivePortraitImage", request.objectivePortrait, { -1, 1 })
+      for _, name in ipairs({ "objectivePortraitTitle", "imgPolaroid", "imgPolaroidBack" }) do
         assert(widget.getPosition(name), "Missing quest interface widget '" .. name .. "'")
         widget.setVisible(name, true)
       end

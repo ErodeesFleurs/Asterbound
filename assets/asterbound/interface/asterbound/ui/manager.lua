@@ -10,14 +10,19 @@ local function scopeExpired(definition, session, previous)
   if definition.scope == "player" then
     return not session.hasPlayer or not previous or previous.playerGeneration ~= session.playerGeneration
   end
-  return definition.scope == "world" and
-      (not session.inWorld or not previous or previous.worldGeneration ~= session.worldGeneration
-        or previous.playerGeneration ~= session.playerGeneration)
+  return definition.scope == "world"
+    and (
+      not session.inWorld
+      or not previous
+      or previous.worldGeneration ~= session.worldGeneration
+      or previous.playerGeneration ~= session.playerGeneration
+    )
 end
 
 function UiManager.new(checkpoint, definitions, session)
   checkpoint.pressed = checkpoint.pressed or {}
-  local self = setmetatable({state = checkpoint, definitions = {}, pressed = checkpoint.pressed, flushing = false}, UiManager)
+  local self =
+    setmetatable({ state = checkpoint, definitions = {}, pressed = checkpoint.pressed, flushing = false }, UiManager)
   checkpoint.open = checkpoint.open or {}
   checkpoint.registered = checkpoint.registered or {}
   self.previous = checkpoint.session
@@ -64,7 +69,9 @@ end
 function UiManager:ordered()
   if self.orderedIds then return self.orderedIds end
   local ids = {}
-  for id in pairs(self.definitions) do ids[#ids + 1] = id end
+  for id in pairs(self.definitions) do
+    ids[#ids + 1] = id
+  end
   table.sort(ids, function(a, b)
     local x, y = self.definitions[a].order or 0, self.definitions[b].order or 0
     return x == y and a < b or x < y
@@ -76,8 +83,13 @@ end
 function UiManager:validate(id, definition)
   assert(type(id) == "string" and interface.paneIdAvailable(id), "Invalid or reserved UI instance id")
   assert(type(definition) == "table" and definition.config, "A UI registration requires config")
-  assert(definition.scope == nil or definition.scope == "session" or definition.scope == "player"
-      or definition.scope == "world", "Invalid UI scope")
+  assert(
+    definition.scope == nil
+      or definition.scope == "session"
+      or definition.scope == "player"
+      or definition.scope == "world",
+    "Invalid UI scope"
+  )
 end
 
 function UiManager:register(id, definition)
@@ -117,7 +129,7 @@ function UiManager:close(id, retain)
   for key, action in pairs(self.pressed) do
     if action.id == id then
       if action.action and self.state.open[id] and interface.bindRegisteredPane(id) then
-        interface.callPane(id, "onAction", {action.action, false, {type = "cancel", key = key, cancelled = true}})
+        interface.callPane(id, "onAction", { action.action, false, { type = "cancel", key = key, cancelled = true } })
       end
       self.pressed[key] = nil
     end
@@ -139,7 +151,9 @@ function UiManager:discardEvents(closed)
       queue[kept] = message
     end
   end
-  for index = kept + 1, #queue do queue[index] = nil end
+  for index = kept + 1, #queue do
+    queue[index] = nil
+  end
 end
 
 function UiManager:suspend(session)
@@ -159,17 +173,23 @@ function UiManager:suspend(session)
 end
 
 function UiManager:enqueue(id, event, payload)
-  self.state.queue[#self.state.queue + 1] = {id = id, event = event, payload = payload}
+  self.state.queue[#self.state.queue + 1] = { id = id, event = event, payload = payload }
 end
 
 local function deliver(self, message)
   local id, event, payload = message.id, message.event, message.payload
   if id == "$ui" then
-    if event == "register" then self:register(payload.id, payload.definition)
-    elseif event == "open" then self:open(payload.id)
-    elseif event == "close" then self:close(payload.id)
-    elseif event == "toggle" then self:toggle(payload.id)
-    else error("Unknown UI operation: " .. event) end
+    if event == "register" then
+      self:register(payload.id, payload.definition)
+    elseif event == "open" then
+      self:open(payload.id)
+    elseif event == "close" then
+      self:close(payload.id)
+    elseif event == "toggle" then
+      self:toggle(payload.id)
+    else
+      error("Unknown UI operation: " .. event)
+    end
     return
   end
 
@@ -178,8 +198,11 @@ local function deliver(self, message)
   if not self.state.open[id] then self:open(id) end
   if not self.state.open[id] then return end
   local method = definition.events and definition.events[event]
-  if method then interface.callPane(id, method, {payload})
-  else interface.callPane(id, "onEvent", {event, payload}) end
+  if method then
+    interface.callPane(id, method, { payload })
+  else
+    interface.callPane(id, "onEvent", { event, payload })
+  end
 end
 
 function UiManager:flush()
@@ -217,7 +240,9 @@ function UiManager:input(event)
     local action = self.pressed[key]
     self.pressed[key] = nil
     if not action then return false end
-    if action.action and self.state.open[action.id] then interface.callPane(action.id, "onAction", {action.action, false, event}) end
+    if action.action and self.state.open[action.id] then
+      interface.callPane(action.id, "onAction", { action.action, false, event })
+    end
     return true
   end
   -- A held global toggle must not repeatedly close/open on native key repeat.
@@ -227,8 +252,8 @@ function UiManager:input(event)
     if definition and definition.actions and self.state.open[id] and interface.paneDisplayed(id) then
       for _, engineAction in ipairs(event.actions) do
         local action = definition.actions[engineAction]
-        if action and interface.callPane(id, "onAction", {action, true, event}) then
-          self.pressed[key] = {id = id, action = action}
+        if action and interface.callPane(id, "onAction", { action, true, event }) then
+          self.pressed[key] = { id = id, action = action }
           return true
         end
       end
@@ -243,16 +268,21 @@ function UiManager:input(event)
       -- Hidden displays are not native input targets. Only an explicit wake
       -- binding may reach one, after the same barriers as global operations.
       local wake = definition.hiddenActions and definition.hiddenActions[engineAction]
-      if wake and self.state.open[id] and interface.paneDisplayed(id) and not interface.paneVisible(id)
-          and interface.callPane(id, "onAction", {wake, true, event}) then
-        self.pressed[key] = {id = id, action = wake}
+      if
+        wake
+        and self.state.open[id]
+        and interface.paneDisplayed(id)
+        and not interface.paneVisible(id)
+        and interface.callPane(id, "onAction", { wake, true, event })
+      then
+        self.pressed[key] = { id = id, action = wake }
         return true
       end
       local operation = definition.globalActions and definition.globalActions[engineAction]
       if operation then
         assert(operation == "open" or operation == "toggle", "Invalid global UI operation")
         if self[operation](self, id) then
-          self.pressed[key] = {id = id}
+          self.pressed[key] = { id = id }
           return true
         end
       end
@@ -280,7 +310,11 @@ end
 
 function UiManager:shutdown()
   local open = {}
-  for id in pairs(self.state.open) do open[#open + 1] = id end
-  for _, id in ipairs(open) do self:close(id) end
+  for id in pairs(self.state.open) do
+    open[#open + 1] = id
+  end
+  for _, id in ipairs(open) do
+    self:close(id)
+  end
   self.state.queue = jarray()
 end

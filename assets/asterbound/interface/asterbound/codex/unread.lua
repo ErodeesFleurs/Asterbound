@@ -8,6 +8,6 @@ function CodexUnread.update(manager)
   if not manager.state.session.hasPlayer or interface.paneLayerOccupied("ModalWindow") then return end
   local id = player.getNewCodexId()
   if id and manager:open("codex") then
-    interface.callPane("codex", "showCodex", {id})
+    interface.callPane("codex", "showCodex", { id })
   end
 end

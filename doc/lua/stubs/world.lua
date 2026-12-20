@@ -354,7 +354,8 @@ function world.setMaterialColor(position, layerName, color) end
 ---@param harvestLevel? unsigned
 ---@param sourceEntity? EntityId
 ---@return boolean
-function world.damageTiles(positions, layerName, sourcePosition, damageType, damageAmount, harvestLevel, sourceEntity) end
+function world.damageTiles(positions, layerName, sourcePosition, damageType, damageAmount, harvestLevel, sourceEntity)
+end
 
 --- Identical to world.damageTiles but applies to tiles in a circular radius around the specified center point. ---
 ---@param center Vec2F
@@ -366,7 +367,17 @@ function world.damageTiles(positions, layerName, sourcePosition, damageType, dam
 ---@param harvestLevel? unsigned
 ---@param sourceEntity? EntityId
 ---@return boolean
-function world.damageTileArea(center, radius, layerName, sourcePosition, damageType, damageAmount, harvestLevel, sourceEntity) end
+function world.damageTileArea(
+  center,
+  radius,
+  layerName,
+  sourcePosition,
+  damageType,
+  damageAmount,
+  harvestLevel,
+  sourceEntity
+)
+end
 
 --- Returns a list of existing tiles within `radius` of the given position, on the specified tile layer. ---
 ---@param position Vec2F
@@ -955,7 +966,6 @@ function world.setDungeonGravity(dungeonId, gravity) end
 ---@param dungeonId DungeonId
 ---@param breathable? bool?
 function world.setDungeonBreathable(dungeonId, breathable) end
-
 
 --- Returns the item descriptor of an item drop's contents. ---
 ---@param entityId EntityId

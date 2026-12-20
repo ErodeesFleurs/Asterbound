@@ -1,6 +1,6 @@
 #!/bin/sh -e
 
-cd "`dirname \"$0\"`/../../dist"
+cd "$(dirname "$0")/../../dist"
 
 cp ../scripts/steam_appid.txt .
 

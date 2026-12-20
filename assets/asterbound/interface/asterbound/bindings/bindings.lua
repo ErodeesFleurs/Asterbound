@@ -5,7 +5,7 @@ global onInput, selectCategory, createTooltip
 
 local LIST <const> = "categories.list"
 local ROWS <const> = "binds.rows"
-local gameCategories <const> = {"player", "toolbar", "game"}
+local gameCategories <const> = { "player", "toolbar", "game" }
 
 ---@class BindRow
 ---@field id? string
@@ -30,14 +30,20 @@ local gameCategories <const> = {"player", "toolbar", "game"}
 -- KeyDown supplies the native KeyMod bitset. Lock states are not chord
 -- modifiers. The game and .binds encoders spell the GUI modifiers differently.
 local modifiers <const> = {
-  {"LShift", 0x0001}, {"RShift", 0x0002},
-  {"LCtrl",  0x0040}, {"RCtrl",  0x0080},
-  {"LAlt",   0x0100}, {"RAlt",   0x0200},
-  {"LGui",   0x0400, "LMeta"}, {"RGui", 0x0800, "RMeta"},
-  {"AltGr",  0x4000}
+  { "LShift", 0x0001 },
+  { "RShift", 0x0002 },
+  { "LCtrl", 0x0040 },
+  { "RCtrl", 0x0080 },
+  { "LAlt", 0x0100 },
+  { "RAlt", 0x0200 },
+  { "LGui", 0x0400, "LMeta" },
+  { "RGui", 0x0800, "RMeta" },
+  { "AltGr", 0x4000 },
 }
 local modBits = table.create(0, #modifiers)
-for _, mod in ipairs(modifiers) do modBits[mod[1]] = mod[2] end
+for _, mod in ipairs(modifiers) do
+  modBits[mod[1]] = mod[2]
+end
 
 ---@type table<any, BindCategory>
 local categories = {}
@@ -93,7 +99,9 @@ local function setBinds(id, binds)
     input.setBinds(category.modId, id, binds)
   else
     local candidate = jobject()
-    for name, previous in pairs(currentGame) do candidate[name] = previous end
+    for name, previous in pairs(currentGame) do
+      candidate[name] = previous
+    end
     candidate[id] = binds
     gameBinds.set(candidate)
     currentGame = candidate
@@ -117,7 +125,7 @@ function applyBind(_, index)
   for _, mod in ipairs(modifiers) do
     if input.keyHeld(mod[1]) then held = held | mod[2] end
   end
-  capture = {index = index, mods = held}
+  capture = { index = index, mods = held }
   widget.setText(rowPath(index) .. ".apply", category.modId and "Press input..." or "Press key...")
   widget.setVisible("capture", true)
 end
@@ -155,7 +163,7 @@ end
 local function finishBind(kind, value, controller)
   assert(capture, "bind capture must be active")
   local id = assert(category.rows[capture.index].id)
-  local newBind = {type = kind, value = value, controller = controller}
+  local newBind = { type = kind, value = value, controller = controller }
   if kind ~= "controller" then
     local names = jarray()
     for _, mod in ipairs(modifiers) do
@@ -172,7 +180,10 @@ local function finishBind(kind, value, controller)
   local nextBinds = jarray()
   local duplicate = false
   for _, old in ipairs(previous) do
-    if sb.jsonEqual(old, newBind) then duplicate = true; break end
+    if sb.jsonEqual(old, newBind) then
+      duplicate = true
+      break
+    end
   end
   if not duplicate then
     local first = category.modId and 1 or math.max(1, #previous - maxBindings + 2)
@@ -210,10 +221,17 @@ function onInput(event)
     return true
   elseif event.type == "buttonDown" and category.modId then
     local path = rowPath(capture.index)
-    if event.button == 0 and (widget.inMember("categories", event.screenPosition)
-        or widget.inMember("cancelGame", event.screenPosition) or widget.inMember("resetGame", event.screenPosition)
-        or widget.inMember("close", event.screenPosition) or widget.inMember(path .. ".erase", event.screenPosition)
-        or widget.inMember(path .. ".reset", event.screenPosition)) then
+    if
+      event.button == 0
+      and (
+        widget.inMember("categories", event.screenPosition)
+        or widget.inMember("cancelGame", event.screenPosition)
+        or widget.inMember("resetGame", event.screenPosition)
+        or widget.inMember("close", event.screenPosition)
+        or widget.inMember(path .. ".erase", event.screenPosition)
+        or widget.inMember(path .. ".reset", event.screenPosition)
+      )
+    then
       endCapture()
       return false
     end
@@ -246,23 +264,25 @@ local function modRows(data)
   ---@type table<string, any>
   local groupData = data.groups or {}
   for id, group in pairs(groupData) do
-    groups[id] = {id = id, name = group.name or id, rows = {}}
+    groups[id] = { id = id, name = group.name or id, rows = {} }
   end
-  groups.unsorted = groups.unsorted or {id = "unsorted", name = "Unsorted", rows = {}}
+  groups.unsorted = groups.unsorted or { id = "unsorted", name = "Unsorted", rows = {} }
   ---@type table<string, any>
   local bindData = data.binds or {}
   for id, bind in pairs(bindData) do
     if type(bind) == "table" then
       local rows = (groups[bind.group] or groups.unsorted).rows
-      rows[#rows + 1] = {id = id, name = bind.name or id}
+      rows[#rows + 1] = { id = id, name = bind.name or id }
     end
   end
-  for _, group in pairs(groups) do sorted[#sorted + 1] = group end
+  for _, group in pairs(groups) do
+    sorted[#sorted + 1] = group
+  end
   table.sort(sorted, byName)
   local rows = {}
   for _, group in ipairs(sorted) do
     if #group.rows > 0 then
-      if #sorted > 1 then rows[#rows + 1] = {name = group.name} end
+      if #sorted > 1 then rows[#rows + 1] = { name = group.name } end
       table.sort(group.rows, byName)
       table.move(group.rows, 1, #group.rows, #rows + 1, rows)
     end
@@ -280,10 +300,13 @@ local function addModCategories()
     end
   end
   for id, data in pairs(definitions) do
-    sorted[#sorted + 1] = {id = id, modId = id, name = data.name or id, banner = data.bannerName, rows = modRows(data)}
+    sorted[#sorted + 1] =
+      { id = id, modId = id, name = data.name or id, banner = data.bannerName, rows = modRows(data) }
   end
   table.sort(sorted, byName)
-  for _, entry in ipairs(sorted) do addCategory(entry) end
+  for _, entry in ipairs(sorted) do
+    addCategory(entry)
+  end
 end
 
 function selectCategory()
@@ -294,10 +317,10 @@ function selectCategory()
   -- The scroll area preserves its distance from the top when its content resizes.
   widget.setScrollOffset("binds", widget.getMaxScrollPosition("binds"))
   widget.removeAllChildren(ROWS)
-  widget.setSize(ROWS, {241, math.max(0, #entry.rows * 16 - 1)})
+  widget.setSize(ROWS, { 241, math.max(0, #entry.rows * 16 - 1) })
   for i, row in ipairs(entry.rows) do
     local template = row.id and rowTemplate or groupTemplate
-    template.position = {0, (#entry.rows - i) * 16}
+    template.position = { 0, (#entry.rows - i) * 16 }
     template.children.label.value = row.name
     if row.id then
       template.children.apply.caption = describe(getBinds(row.id))
@@ -314,7 +337,9 @@ end
 function createTooltip(position)
   local target = widget.getChildAt(position)
   local index, button
-  if target then index, button = target:match("binds%.rows%.row(%d+)%.(%a+)$") end
+  if target then
+    index, button = target:match("binds%.rows%.row(%d+)%.(%a+)$")
+  end
   local row = index and category.rows[tonumber(index)]
   if row and row.id then
     if button == "erase" then return "Clear " .. row.name end
@@ -333,12 +358,14 @@ function init()
   openingGame = gameBinds.get()
   defaultGame = gameBinds.defaults()
   currentGame = jobject()
-  for id, binds in pairs(openingGame) do currentGame[id] = binds end
+  for id, binds in pairs(openingGame) do
+    currentGame[id] = binds
+  end
 
   local menu = assert(root.assetJson("/interface/windowconfig/keybindingsmenu.config"))
   ---@cast menu KeybindingsMenuConfig
   maxBindings = menu.maxBindings
-  local names = {player = "Player", toolbar = "Toolbar", game = "Game"}
+  local names = { player = "Player", toolbar = "Toolbar", game = "Game" }
   local tabs = menu.paneLayout and menu.paneLayout.categories
   for _, tab in ipairs(tabs and tabs.tabs or {}) do
     if tab.tabName and tab.tabTitle then names[tab.tabName] = tab.tabTitle end
@@ -350,9 +377,9 @@ function init()
     local actions = menu.keyActions[id]
     local rows = table.create(#actions)
     for i, action in ipairs(actions) do
-      rows[i] = {id = action.action, name = action.label}
+      rows[i] = { id = action.action, name = action.label }
     end
-    local member = addCategory({name = names[id], rows = rows})
+    local member = addCategory({ name = names[id], rows = rows })
     first = first or member
   end
   addModCategories()

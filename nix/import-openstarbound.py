@@ -19,7 +19,9 @@ def default_target():
 
 
 def excluded(name):
-    return name in ("sbinit.config", "logs") or re.fullmatch(r".*\.log(?:\.[0-9]+)?", name)
+    return name in ("sbinit.config", "logs") or re.fullmatch(
+        r".*\.log(?:\.[0-9]+)?", name
+    )
 
 
 def import_runtime(source, target):
@@ -85,20 +87,32 @@ def main():
     parser = argparse.ArgumentParser(
         prog="asterbound-import-openstarbound",
         description="Copy OpenStarbound data without modifying the source or overwriting the target.",
-        epilog=("Stop both games and servers first. Copies assets/mods/storage, including storage's "
-                "user configuration; source symlinks are copied as independent data. Does not copy "
-                "sbinit.config, logs or log rotations. A failed copy may leave a partial target; "
-                "it is never automatically deleted. No import is performed by the game launcher."),
+        epilog=(
+            "Stop both games and servers first. Copies assets/mods/storage, including storage's "
+            "user configuration; source symlinks are copied as independent data. Does not copy "
+            "sbinit.config, logs or log rotations. A failed copy may leave a partial target; "
+            "it is never automatically deleted. No import is performed by the game launcher."
+        ),
     )
-    parser.add_argument("source", type=Path, help="old OpenStarbound runtime root (explicitly required)")
-    parser.add_argument("target", type=Path, nargs="?", default=Path(default_target()),
-                        help="new runtime, absent or completely empty (default: ASTERBOUND_RUNTIME_DIR "
-                             "or $XDG_DATA_HOME/asterbound, falling back to ~/.local/share/asterbound)")
+    parser.add_argument(
+        "source", type=Path, help="old OpenStarbound runtime root (explicitly required)"
+    )
+    parser.add_argument(
+        "target",
+        type=Path,
+        nargs="?",
+        default=Path(default_target()),
+        help="new runtime, absent or completely empty (default: ASTERBOUND_RUNTIME_DIR "
+        "or $XDG_DATA_HOME/asterbound, falling back to ~/.local/share/asterbound)",
+    )
     arguments = parser.parse_args()
     try:
         target = import_runtime(arguments.source, arguments.target)
     except (OSError, ValueError, RuntimeError) as error:
-        print(f"asterbound-import-openstarbound: {error}; source unchanged", file=sys.stderr)
+        print(
+            f"asterbound-import-openstarbound: {error}; source unchanged",
+            file=sys.stderr,
+        )
         return 1
     print(f"Asterbound data copied to {target}; OpenStarbound source unchanged.")
     return 0

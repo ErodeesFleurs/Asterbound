@@ -12,25 +12,60 @@ import tempfile
 
 def run(command, root):
     env = os.environ.copy()
-    for key in ("DISPLAY", "WAYLAND_DISPLAY", "WAYLAND_SOCKET", "NIRI_SOCKET",
-                "ASTERBOUND_RENDER_TEST_DISPLAY", "DBUS_STARTER_ADDRESS", "DBUS_STARTER_BUS_TYPE"):
+    for key in (
+        "DISPLAY",
+        "WAYLAND_DISPLAY",
+        "WAYLAND_SOCKET",
+        "NIRI_SOCKET",
+        "ASTERBOUND_RENDER_TEST_DISPLAY",
+        "DBUS_STARTER_ADDRESS",
+        "DBUS_STARTER_BUS_TYPE",
+    ):
         env.pop(key, None)
-    for key in ("HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR"):
+    for key in (
+        "HOME",
+        "XDG_CONFIG_HOME",
+        "XDG_DATA_HOME",
+        "XDG_STATE_HOME",
+        "XDG_CACHE_HOME",
+        "XDG_RUNTIME_DIR",
+    ):
         directory = root / key
         directory.mkdir(mode=0o700)
         env[key] = str(directory)
     # Do not autolaunch a bus: service activation can invoke desktop hooks.
-    env.update(DBUS_SESSION_BUS_ADDRESS="unix:path=/dev/null", DBUS_SYSTEM_BUS_ADDRESS="unix:path=/dev/null")
+    env.update(
+        DBUS_SESSION_BUS_ADDRESS="unix:path=/dev/null",
+        DBUS_SYSTEM_BUS_ADDRESS="unix:path=/dev/null",
+    )
 
     authority = root / "Xauthority"
     # Xauthority FamilyWild, empty address and display number: Xvfb chooses
     # the number itself. The random cookie is valid only on this server.
     fields = (b"", b"", b"MIT-MAGIC-COOKIE-1", os.urandom(16))
-    authority.write_bytes(b"\xff\xff" + b"".join(len(f).to_bytes(2, "big") + f for f in fields))
+    authority.write_bytes(
+        b"\xff\xff" + b"".join(len(f).to_bytes(2, "big") + f for f in fields)
+    )
     env["XAUTHORITY"] = str(authority)
-    server = subprocess.Popen(["Xvfb", "-displayfd", "1", "-screen", "0", "1400x1000x24",
-                               "-extension", "GLX", "-noreset", "-nolisten", "tcp", "-auth", authority],
-                              env=env, stdout=subprocess.PIPE)
+    server = subprocess.Popen(
+        [
+            "Xvfb",
+            "-displayfd",
+            "1",
+            "-screen",
+            "0",
+            "1400x1000x24",
+            "-extension",
+            "GLX",
+            "-noreset",
+            "-nolisten",
+            "tcp",
+            "-auth",
+            authority,
+        ],
+        env=env,
+        stdout=subprocess.PIPE,
+    )
     try:
         if not select.select([server.stdout], [], [], 30)[0]:
             raise SystemExit("Xvfb did not publish a display within 30 seconds")
@@ -48,9 +83,14 @@ def run(command, root):
             icds = sorted((lib.parent / "share/vulkan/icd.d").glob("lvp_icd*.json"))
             if not icds:
                 raise SystemExit(f"No software Vulkan ICD in {lib.parent}")
-            env.update(LIBGL_ALWAYS_SOFTWARE="1", LIBGL_DRIVERS_PATH=str(lib / "dri"),
-                       VK_DRIVER_FILES=os.pathsep.join(map(str, icds)),
-                       LD_LIBRARY_PATH=os.pathsep.join(filter(None, (mesa, env.get("LD_LIBRARY_PATH")))))
+            env.update(
+                LIBGL_ALWAYS_SOFTWARE="1",
+                LIBGL_DRIVERS_PATH=str(lib / "dri"),
+                VK_DRIVER_FILES=os.pathsep.join(map(str, icds)),
+                LD_LIBRARY_PATH=os.pathsep.join(
+                    filter(None, (mesa, env.get("LD_LIBRARY_PATH")))
+                ),
+            )
             if layers := env.get("ASTERBOUND_TEST_VK_LAYER_PATH"):
                 env["VK_LAYER_PATH"] = layers
         result = subprocess.run(command, env=env).returncode
@@ -64,8 +104,10 @@ def run(command, root):
 if __name__ == "__main__":
     if len(sys.argv) < 2:
         sys.exit("usage: with-test-display.py COMMAND [ARG ...]")
+
     def terminate(signum, _frame):
         raise SystemExit(128 + signum)
+
     signal.signal(signal.SIGTERM, terminate)
     with tempfile.TemporaryDirectory(prefix="asterbound-xvfb-") as temporary:
         sys.exit(run(sys.argv[1:], Path(temporary).resolve()))

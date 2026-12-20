@@ -13,8 +13,15 @@ require "/interface/asterbound/ui/geometry.lua"
 local style
 local previous, visible, layoutExpanded
 local frameHeight, progressPresent, compassPresent, progressValue, compassRotation
-local widgets <const> = {"imgFrame", "imgFrameExpanded", "lblQuestObjectiveList", "imgProgressFrame",
-    "questProgress", "imgCompassFrame", "imgCompass"}
+local widgets <const> = {
+  "imgFrame",
+  "imgFrameExpanded",
+  "lblQuestObjectiveList",
+  "imgProgressFrame",
+  "questProgress",
+  "imgCompassFrame",
+  "imgCompass",
+}
 
 local float <const> = UiGeometry.float32
 local tau <const> = float(math.pi) * 2
@@ -29,14 +36,15 @@ local function objectivesEqual(a, b)
 end
 
 local function formatObjective(objective)
-  return sb.replaceTags(objective[2] and style.completeObjectiveTemplate or style.incompleteObjectiveTemplate,
-      {objective = objective[1]})
+  return sb.replaceTags(
+    objective[2] and style.completeObjectiveTemplate or style.incompleteObjectiveTemplate,
+    { objective = objective[1] }
+  )
 end
 
 local function layout(view)
   local objectives = view.objectives
-  if not previous or layoutExpanded ~= storage.expanded
-      or not objectivesEqual(objectives, previous.objectives) then
+  if not previous or layoutExpanded ~= storage.expanded or not objectivesEqual(objectives, previous.objectives) then
     if objectives == nil then
       widget.setVisible("lblQuestObjectiveList", false)
       widget.setText("lblQuestObjectiveList", "")
@@ -49,12 +57,17 @@ local function layout(view)
       local text
       if storage.expanded then
         local lines = table.create(#objectives)
-        for index, objective in ipairs(objectives) do lines[index] = formatObjective(objective) end
+        for index, objective in ipairs(objectives) do
+          lines[index] = formatObjective(objective)
+        end
         text = table.concat(lines)
       else
         local selected = objectives[1]
         for _, objective in ipairs(objectives) do
-          if not objective[2] then selected = objective; break end
+          if not objective[2] then
+            selected = objective
+            break
+          end
         end
         text = formatObjective(selected)
       end
@@ -62,34 +75,47 @@ local function layout(view)
     end
   end
 
-  local height = storage.expanded and math.max(style.expandedFrameMinHeight,
-      widget.getSize("lblQuestObjectiveList")[2] + style.expandedFramePadding * 2)
-      or widget.getSize("imgFrame")[2]
+  local height = storage.expanded
+      and math.max(
+        style.expandedFrameMinHeight,
+        widget.getSize("lblQuestObjectiveList")[2] + style.expandedFramePadding * 2
+      )
+    or widget.getSize("imgFrame")[2]
   local hasProgress = view.progress ~= nil
   local hasCompass = view.compassDirection ~= nil
-  if not previous or layoutExpanded ~= storage.expanded or frameHeight ~= height
-      or progressPresent ~= hasProgress or compassPresent ~= hasCompass then
+  if
+    not previous
+    or layoutExpanded ~= storage.expanded
+    or frameHeight ~= height
+    or progressPresent ~= hasProgress
+    or compassPresent ~= hasCompass
+  then
     widget.setVisible("imgFrame", not storage.expanded)
     widget.setVisible("imgFrameExpanded", storage.expanded)
     if storage.expanded then
       local size = widget.getSize("imgFrameExpanded")
-      widget.setSize("imgFrameExpanded", {size[1], height})
+      widget.setSize("imgFrameExpanded", { size[1], height })
       local position = widget.getPosition("imgFrameExpanded")
-      widget.setPosition("imgFrameExpanded", {position[1], -height})
+      widget.setPosition("imgFrameExpanded", { position[1], -height })
     end
     widget.setVisible("questProgress", hasProgress)
     widget.setVisible("imgProgressFrame", hasProgress)
     if hasProgress then
-      widget.setImage("imgProgressFrame", storage.expanded and style.expandedProgressFrameImage or style.progressFrameImage)
-      local offset = {0, -height}
+      widget.setImage(
+        "imgProgressFrame",
+        storage.expanded and style.expandedProgressFrameImage or style.progressFrameImage
+      )
+      local offset = { 0, -height }
       widget.setDrawingOffset("questProgress", offset)
       widget.setDrawingOffset("imgProgressFrame", offset)
     end
     widget.setVisible("imgCompass", hasCompass)
     widget.setVisible("imgCompassFrame", hasCompass)
     if hasCompass then
-      widget.setImage("imgCompassFrame", (storage.expanded or hasProgress)
-          and style.expandedCompassFrameImage or style.compassFrameImage)
+      widget.setImage(
+        "imgCompassFrame",
+        (storage.expanded or hasProgress) and style.expandedCompassFrameImage or style.compassFrameImage
+      )
     end
     frameHeight, progressPresent, compassPresent = height, hasProgress, hasCompass
     layoutExpanded = storage.expanded
@@ -128,14 +154,19 @@ local function refresh(advance)
   local view = interface.session().hasPlayer and player.currentQuestView() or nil
   if not view then
     if visible ~= false then
-      for _, name in ipairs(widgets) do widget.setVisible(name, false) end
+      for _, name in ipairs(widgets) do
+        widget.setVisible(name, false)
+      end
       pane.hide()
       visible, previous = false, nil
       progressValue = nil
     end
     return
   end
-  if not visible then pane.show(); visible = true end
+  if not visible then
+    pane.show()
+    visible = true
+  end
   layout(view)
   if advance then
     compass(view.compassDirection)
@@ -169,8 +200,12 @@ function update()
 end
 
 function onInput(event)
-  if visible and event.type == "buttonDown" and event.button == 0
-      and widget.inMember(storage.expanded and "imgFrameExpanded" or "imgFrame", event.screenPosition) then
+  if
+    visible
+    and event.type == "buttonDown"
+    and event.button == 0
+    and widget.inMember(storage.expanded and "imgFrameExpanded" or "imgFrame", event.screenPosition)
+  then
     storage.expanded = not storage.expanded
     layout(previous)
     return true

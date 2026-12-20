@@ -91,10 +91,7 @@ in
     EOF
     echo "--config=$out/nix-support/libcxx-headers.cfg" >> "$out/nix-support/libcxx-cxxflags"
     echo '-stdlib=libc++ ${
-      if sanitizers then
-        "-nostdlib++ ${sanitizerLibraryDir}/libc++.a"
-      else
-        "-static-libstdc++"
+      if sanitizers then "-nostdlib++ ${sanitizerLibraryDir}/libc++.a" else "-static-libstdc++"
     }' >> "$out/nix-support/libcxx-ldflags"
     ${lib.optionalString (sanitizers && sanitizerRuntime != null) ''
       echo '-L${sanitizerLibraryDir}' >> "$out/nix-support/cc-ldflags"

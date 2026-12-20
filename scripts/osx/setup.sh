@@ -2,8 +2,10 @@
 set -eu
 cd "$(dirname "$0")/../.."
 case "$(uname -m)" in
-  arm64|aarch64) ;;
-  *) echo "Only Apple Silicon macOS is supported" >&2; exit 1 ;;
+  arm64 | aarch64) ;;
+  *)
+    echo "Only Apple Silicon macOS is supported" >&2; exit 1
+    ;;
 esac
 
 if [ -z "${XCLANG_ROOT:-}" ]; then

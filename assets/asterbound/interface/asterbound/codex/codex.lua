@@ -25,11 +25,18 @@ end
 local function selectRow()
   local name
   for _, entry in ipairs(rows) do
-    if entry.id == storage.selectedId then name = entry.rowName break end
+    if entry.id == storage.selectedId then
+      name = entry.rowName
+      break
+    end
   end
   if widget.getListSelected(list) == name then return end
   refreshing = true
-  if name then widget.setListSelected(list, name) else widget.clearListSelected(list) end
+  if name then
+    widget.setListSelected(list, name)
+  else
+    widget.clearListSelected(list)
+  end
   refreshing = false
 end
 
@@ -107,7 +114,9 @@ function init()
   local used, highest = {}, nil
   for _, button in ipairs(config.paneLayout.speciesTabs.buttons) do
     local id = button.id or highest or -1
-    while used[id] do id = id + 1 end
+    while used[id] do
+      id = id + 1
+    end
     used[id], highest = true, math.max(highest or id, id)
     if button.data then speciesOptions[button.data.species] = id end
   end
@@ -121,7 +130,9 @@ function update()
     -- diskLoad can replace the library on the very same player. Only restore
     -- the selected ID/page; never reuse the previous owner's parsed pages.
     book = storage.id and player.getCodex(storage.id)
-    if not book then storage.id, storage.selectedId, storage.page = nil, nil, 1 end
+    if not book then
+      storage.id, storage.selectedId, storage.page = nil, nil, 1
+    end
     chooseSpecies(book and book.species or storage.species)
     pageText()
   end

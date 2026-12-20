@@ -38,7 +38,9 @@ function clear(count)
     chat.lineOffset = 0
     chat:clearHistory()
   elseif count > 0 then
-    for i = #messages, #messages - count + 1, -1 do messages[i] = nil end
+    for i = #messages, #messages - count + 1, -1 do
+      messages[i] = nil
+    end
     chat:resetCanvasOffset()
   end
 end

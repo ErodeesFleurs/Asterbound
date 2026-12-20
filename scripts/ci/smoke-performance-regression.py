@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Exercise performance comparison statistics, history and determinism gates."""
+
 import copy
 import io
 import json
@@ -28,22 +29,34 @@ fine = math.isfinite
 
 def metadata(run_id="100", attempt="1", base="a" * 40, head="b" * 40):
     value = {
-        "repository": "fixture/repo", "workflow": "Performance regression",
-        "run_id": run_id, "run_attempt": attempt, "event": "push",
-        "ref": "refs/heads/main", "base_ref": "", "default_branch": "main",
-        "base_sha": base, "head_sha": head,
+        "repository": "fixture/repo",
+        "workflow": "Performance regression",
+        "run_id": run_id,
+        "run_attempt": attempt,
+        "event": "push",
+        "ref": "refs/heads/main",
+        "base_ref": "",
+        "default_branch": "main",
+        "base_sha": base,
+        "head_sha": head,
         "timestamp": "2026-12-17T00:00:00Z",
-        "runner_os": "Linux", "runner_arch": "X64", "runner_name": "fixture",
-        "image_os": "ubuntu24", "image_version": "20261201",
-        "cpu_model": "Fixture CPU", "cpu_count": 4, "affinity_cpus": [0, 1, 2, 3],
+        "runner_os": "Linux",
+        "runner_arch": "X64",
+        "runner_name": "fixture",
+        "image_os": "ubuntu24",
+        "image_version": "20261201",
+        "cpu_model": "Fixture CPU",
+        "cpu_count": 4,
+        "affinity_cpus": [0, 1, 2, 3],
         "kernel": "fixture-kernel",
     }
     value["runner_fingerprint"] = runner_fingerprint(value)
     return value
 
 
-def make_manifest(base_values=None, head_values=None, *, pairs=4, repetitions=2,
-                  unit="ns", threads=1):
+def make_manifest(
+    base_values=None, head_values=None, *, pairs=4, repetitions=2, unit="ns", threads=1
+):
     """Build a valid manifest with identical base/head values by default."""
     workload = workload_config(pairs=pairs, repetitions=repetitions)
     binaries = [item["binary"] for item in workload["workloads"]]
@@ -69,27 +82,51 @@ def make_manifest(base_values=None, head_values=None, *, pairs=4, repetitions=2,
                 for name, values in sorted(source.get(binary, {}).items()):
                     if isinstance(values, (int, float)):
                         samples = [float(values)] * repetitions
-                    elif isinstance(values, list) and values and isinstance(values[0], list):
+                    elif (
+                        isinstance(values, list)
+                        and values
+                        and isinstance(values[0], list)
+                    ):
                         samples = [float(value) for value in values[pair]]
                     else:
                         samples = [float(value) for value in values]
                     for index, sample in enumerate(samples[:repetitions]):
-                        iterations.append({
-                            "name": name, "real_time": sample, "cpu_time": sample,
-                            "time_unit": unit, "threads": threads,
-                            "repetitions": repetitions, "repetition_index": index,
-                        })
-                runs.append({
-                    "pair": pair, "order": order, "revision": revision,
-                    "sha": meta["base_sha"] if revision == "base" else meta["head_sha"],
-                    "workload_id": workload["id"], "seed": workload["seed"],
-                    "binary": binary,
-                    "filter": next(item["filter"] for item in workload["workloads"]
-                                   if item["binary"] == binary),
-                    "context": {"seed": str(workload["seed"]), "workload": workload["id"],
-                                "revision": revision, "pair": str(pair)},
-                    "iterations": iterations,
-                })
+                        iterations.append(
+                            {
+                                "name": name,
+                                "real_time": sample,
+                                "cpu_time": sample,
+                                "time_unit": unit,
+                                "threads": threads,
+                                "repetitions": repetitions,
+                                "repetition_index": index,
+                            }
+                        )
+                runs.append(
+                    {
+                        "pair": pair,
+                        "order": order,
+                        "revision": revision,
+                        "sha": meta["base_sha"]
+                        if revision == "base"
+                        else meta["head_sha"],
+                        "workload_id": workload["id"],
+                        "seed": workload["seed"],
+                        "binary": binary,
+                        "filter": next(
+                            item["filter"]
+                            for item in workload["workloads"]
+                            if item["binary"] == binary
+                        ),
+                        "context": {
+                            "seed": str(workload["seed"]),
+                            "workload": workload["id"],
+                            "revision": revision,
+                            "pair": str(pair),
+                        },
+                        "iterations": iterations,
+                    }
+                )
     return {"schema_version": 1, "metadata": meta, "workload": workload, "runs": runs}
 
 
@@ -103,8 +140,9 @@ class StatisticsTests(unittest.TestCase):
         self.assertEqual((point, low, high), (1.0, 1.0, 1.0))
 
     def test_bootstrap_confidence_and_validation(self):
-        point, low, high = bootstrap_median_ci([[0.0, 0.1], [0.2, 0.3], [1.0, 2.0]],
-                                               confidence=0.9, samples=500, seed=7)
+        point, low, high = bootstrap_median_ci(
+            [[0.0, 0.1], [0.2, 0.3], [1.0, 2.0]], confidence=0.9, samples=500, seed=7
+        )
         self.assertTrue(low <= point <= high)
         for bad in ([], [[]], [[float("nan")]], [[1.0]]):
             if bad == [[1.0]]:
@@ -118,10 +156,12 @@ class StatisticsTests(unittest.TestCase):
 
     def test_quantile_linear_interpolation(self):
         q = regression["quantile"]
-        for values, probability, expected in (([10], 0.5, 10),
-                                               ([0, 10], 0.25, 2.5),
-                                               ([0, 10], 0.5, 5.0),
-                                               ([0, 10], 0.75, 7.5)):
+        for values, probability, expected in (
+            ([10], 0.5, 10),
+            ([0, 10], 0.25, 2.5),
+            ([0, 10], 0.5, 5.0),
+            ([0, 10], 0.75, 7.5),
+        ):
             self.assertAlmostEqual(q(values, probability), expected)
         with self.assertRaises(PerformanceError):
             q([], 0.5)
@@ -136,12 +176,14 @@ class StatisticsTests(unittest.TestCase):
         self.assertGreaterEqual(first["ci_high"], first["ratio"])
 
     def test_clear_regression_and_improvement(self):
-        regression_result = analyze_ratios([[math.log(1.2)] * 4 for _ in range(4)],
-                                           samples=300)
+        regression_result = analyze_ratios(
+            [[math.log(1.2)] * 4 for _ in range(4)], samples=300
+        )
         self.assertEqual(regression_result["status"], "regression")
         self.assertGreater(regression_result["ci_low"], 1.05)
-        improvement_result = analyze_ratios([[math.log(0.8)] * 4 for _ in range(4)],
-                                            samples=300)
+        improvement_result = analyze_ratios(
+            [[math.log(0.8)] * 4 for _ in range(4)], samples=300
+        )
         self.assertEqual(improvement_result["status"], "improvement")
         self.assertLess(improvement_result["ci_high"], 0.95)
 
@@ -179,37 +221,59 @@ class StatisticsTests(unittest.TestCase):
 
 class ManifestComparisonTests(unittest.TestCase):
     def test_clear_regression_fails_gate(self):
-        base = {"core_benchmarks": {"Clock/AdjustRunning": 100.0},
-                "worker_benchmarks": {"simulation_batch<false>/256/real_time": 500.0}}
-        head = {"core_benchmarks": {"Clock/AdjustRunning": 120.0},
-                "worker_benchmarks": {"simulation_batch<false>/256/real_time": 600.0}}
+        base = {
+            "core_benchmarks": {"Clock/AdjustRunning": 100.0},
+            "worker_benchmarks": {"simulation_batch<false>/256/real_time": 500.0},
+        }
+        head = {
+            "core_benchmarks": {"Clock/AdjustRunning": 120.0},
+            "worker_benchmarks": {"simulation_batch<false>/256/real_time": 600.0},
+        }
         report = compare_manifest(make_manifest(base, head), bootstrap_samples=300)
         self.assertFalse(report["gate"]["passed"])
         self.assertEqual(report["gate"]["exit_code"], 1)
-        self.assertEqual(report["regressions"],
-                         ["core_benchmarks::Clock/AdjustRunning",
-                          "worker_benchmarks::simulation_batch<false>/256/real_time"])
+        self.assertEqual(
+            report["regressions"],
+            [
+                "core_benchmarks::Clock/AdjustRunning",
+                "worker_benchmarks::simulation_batch<false>/256/real_time",
+            ],
+        )
 
     def test_identical_and_improved_pass(self):
         report = compare_manifest(make_manifest(), bootstrap_samples=200)
         self.assertTrue(report["gate"]["passed"])
-        base = {"core_benchmarks": {"Clock/AdjustRunning": 100.0},
-                "worker_benchmarks": {"simulation_batch<false>/256/real_time": 500.0}}
-        head = {"core_benchmarks": {"Clock/AdjustRunning": 80.0},
-                "worker_benchmarks": {"simulation_batch<false>/256/real_time": 500.0}}
+        base = {
+            "core_benchmarks": {"Clock/AdjustRunning": 100.0},
+            "worker_benchmarks": {"simulation_batch<false>/256/real_time": 500.0},
+        }
+        head = {
+            "core_benchmarks": {"Clock/AdjustRunning": 80.0},
+            "worker_benchmarks": {"simulation_batch<false>/256/real_time": 500.0},
+        }
         report = compare_manifest(make_manifest(base, head), bootstrap_samples=200)
         self.assertTrue(report["gate"]["passed"])
-        self.assertEqual(report["improvements"], ["core_benchmarks::Clock/AdjustRunning"])
+        self.assertEqual(
+            report["improvements"], ["core_benchmarks::Clock/AdjustRunning"]
+        )
 
     def test_missing_benchmark_is_reported_not_gating(self):
-        base = {"core_benchmarks": {"Clock/AdjustRunning": 100.0, "Clock/Old": 10.0},
-                "worker_benchmarks": {"simulation_batch<false>/256/real_time": 500.0}}
-        head = {"core_benchmarks": {"Clock/AdjustRunning": 100.0, "Clock/New": 10.0},
-                "worker_benchmarks": {"simulation_batch<false>/256/real_time": 500.0}}
+        base = {
+            "core_benchmarks": {"Clock/AdjustRunning": 100.0, "Clock/Old": 10.0},
+            "worker_benchmarks": {"simulation_batch<false>/256/real_time": 500.0},
+        }
+        head = {
+            "core_benchmarks": {"Clock/AdjustRunning": 100.0, "Clock/New": 10.0},
+            "worker_benchmarks": {"simulation_batch<false>/256/real_time": 500.0},
+        }
         report = compare_manifest(make_manifest(base, head), bootstrap_samples=100)
         self.assertTrue(report["gate"]["passed"])
-        self.assertEqual(report["unmatched"]["core_benchmarks"]["base_only"], ["Clock/Old"])
-        self.assertEqual(report["unmatched"]["core_benchmarks"]["head_only"], ["Clock/New"])
+        self.assertEqual(
+            report["unmatched"]["core_benchmarks"]["base_only"], ["Clock/Old"]
+        )
+        self.assertEqual(
+            report["unmatched"]["core_benchmarks"]["head_only"], ["Clock/New"]
+        )
 
     def test_manifest_validation_edges(self):
         manifest = make_manifest()
@@ -274,10 +338,14 @@ class ManifestComparisonTests(unittest.TestCase):
             workload_config(repetitions=0)
 
     def test_no_common_benchmark_rejected(self):
-        base = {"core_benchmarks": {"Clock/AdjustRunning": 100.0},
-                "worker_benchmarks": {"simulation_batch<false>/256/real_time": 500.0}}
-        head = {"core_benchmarks": {"Clock/Other": 100.0},
-                "worker_benchmarks": {"simulation_batch<false>/256/real_time": 500.0}}
+        base = {
+            "core_benchmarks": {"Clock/AdjustRunning": 100.0},
+            "worker_benchmarks": {"simulation_batch<false>/256/real_time": 500.0},
+        }
+        head = {
+            "core_benchmarks": {"Clock/Other": 100.0},
+            "worker_benchmarks": {"simulation_batch<false>/256/real_time": 500.0},
+        }
         with self.assertRaises(PerformanceError):
             compare_manifest(make_manifest(base, head))
 
@@ -295,7 +363,9 @@ class HistoryTests(unittest.TestCase):
         report2["metadata"]["run_id"] = "11"
         report2["metadata"]["timestamp"] = "2026-12-17T01:00:00Z"
         report2["metadata"]["head_sha"] = "c" * 40
-        report2["benchmarks"]["core_benchmarks::Clock/AdjustRunning"]["head_median_ns"] *= 1.1
+        report2["benchmarks"]["core_benchmarks::Clock/AdjustRunning"][
+            "head_median_ns"
+        ] *= 1.1
         merged = regression["merge_history"](again, report2, max_entries=2)
         self.assertEqual([entry["run_id"] for entry in merged["entries"]], ["10", "11"])
         report3 = copy.deepcopy(report2)
@@ -311,7 +381,9 @@ class HistoryTests(unittest.TestCase):
         report4["metadata"]["run_id"] = "13"
         trend = regression["history_trend"](merged, report4)
         self.assertEqual(trend["previous"]["run_id"], "12")
-        self.assertAlmostEqual(trend["trend"]["core_benchmarks::Clock/AdjustRunning"], 0.0)
+        self.assertAlmostEqual(
+            trend["trend"]["core_benchmarks::Clock/AdjustRunning"], 0.0
+        )
 
     def test_history_ignores_mismatched_runner_and_malformed(self):
         report = compare_manifest(make_manifest(), bootstrap_samples=50)
@@ -343,25 +415,46 @@ class HistoryTests(unittest.TestCase):
 
     def test_trusted_history_run_filter(self):
         trusted = {
-            "id": 7, "event": "push", "status": "completed", "conclusion": "success",
-            "head_branch": "main", "head_repository": {"full_name": "fixture/repo"},
+            "id": 7,
+            "event": "push",
+            "status": "completed",
+            "conclusion": "success",
+            "head_branch": "main",
+            "head_repository": {"full_name": "fixture/repo"},
             "repository": {"full_name": "fixture/repo"},
             "path": ".github/workflows/performance.yml",
         }
         check = regression["trusted_workflow_run"]
         self.assertTrue(check(trusted, "fixture/repo", "main", "performance.yml"))
         for override in (
-                {"event": "pull_request"}, {"event": "pull_request_target"},
-                {"head_branch": "other"}, {"conclusion": "failure"},
-                {"head_repository": {"full_name": "fork/repo"}},
-                {"repository": {"full_name": "other/repo"}},
-                {"path": ".github/workflows/build.yml"}):
-            self.assertFalse(check({**trusted, **override}, "fixture/repo", "main", "performance.yml"))
+            {"event": "pull_request"},
+            {"event": "pull_request_target"},
+            {"head_branch": "other"},
+            {"conclusion": "failure"},
+            {"head_repository": {"full_name": "fork/repo"}},
+            {"repository": {"full_name": "other/repo"}},
+            {"path": ".github/workflows/build.yml"},
+        ):
+            self.assertFalse(
+                check(
+                    {**trusted, **override}, "fixture/repo", "main", "performance.yml"
+                )
+            )
 
     def test_fetch_history_redirect_does_not_leak_token(self):
-        history = {"schema_version": 1, "entries": [{
-            "run_id": "5", "run_attempt": "1", "timestamp": "2026-12-17T00:00:00Z",
-            "runner_fingerprint": "x", "workload_fingerprint": "y", "benchmarks": {}}]}
+        history = {
+            "schema_version": 1,
+            "entries": [
+                {
+                    "run_id": "5",
+                    "run_attempt": "1",
+                    "timestamp": "2026-12-17T00:00:00Z",
+                    "runner_fingerprint": "x",
+                    "workload_fingerprint": "y",
+                    "benchmarks": {},
+                }
+            ],
+        }
         archive = io.BytesIO()
         with zipfile.ZipFile(archive, "w") as zip_file:
             zip_file.writestr("history.json", json.dumps(history))
@@ -401,21 +494,41 @@ class HistoryTests(unittest.TestCase):
                     return
                 parsed = urllib.parse.urlsplit(self.path)
                 if parsed.path.endswith("/runs"):
-                    self.respond({"workflow_runs": [{
-                        "id": 55, "event": "push", "status": "completed",
-                        "conclusion": "success", "head_branch": "main",
-                        "head_repository": {"full_name": "fixture/repo"},
-                        "repository": {"full_name": "fixture/repo"},
-                        "path": ".github/workflows/performance.yml",
-                        "created_at": "2026-12-17T00:00:00Z",
-                    }]})
+                    self.respond(
+                        {
+                            "workflow_runs": [
+                                {
+                                    "id": 55,
+                                    "event": "push",
+                                    "status": "completed",
+                                    "conclusion": "success",
+                                    "head_branch": "main",
+                                    "head_repository": {"full_name": "fixture/repo"},
+                                    "repository": {"full_name": "fixture/repo"},
+                                    "path": ".github/workflows/performance.yml",
+                                    "created_at": "2026-12-17T00:00:00Z",
+                                }
+                            ]
+                        }
+                    )
                 elif parsed.path == "/repos/fixture/repo/actions/runs/55/artifacts":
-                    self.respond({"artifacts": [{
-                        "id": 77, "name": "Performance-History-linux-x64",
-                        "expired": False, "created_at": "2026-12-17T00:00:00Z"}]})
+                    self.respond(
+                        {
+                            "artifacts": [
+                                {
+                                    "id": 77,
+                                    "name": "Performance-History-linux-x64",
+                                    "expired": False,
+                                    "created_at": "2026-12-17T00:00:00Z",
+                                }
+                            ]
+                        }
+                    )
                 elif parsed.path == "/repos/fixture/repo/actions/artifacts/77/zip":
                     self.send_response(302)
-                    self.send_header("Location", f"http://127.0.0.1:{blob_server.server_port}/blob")
+                    self.send_header(
+                        "Location", f"http://127.0.0.1:{blob_server.server_port}/blob"
+                    )
                     self.end_headers()
                 else:
                     self.respond({"message": "not found"}, 404)
@@ -425,8 +538,13 @@ class HistoryTests(unittest.TestCase):
         api_thread.start()
         try:
             fetched = regression["fetch_history"](
-                f"http://127.0.0.1:{api_server.server_port}", "fixture/repo",
-                "fixture-token", "main", "performance.yml", "Performance-History-linux-x64")
+                f"http://127.0.0.1:{api_server.server_port}",
+                "fixture/repo",
+                "fixture-token",
+                "main",
+                "performance.yml",
+                "Performance-History-linux-x64",
+            )
             self.assertEqual(fetched["entries"][0]["run_id"], "5")
             self.assertEqual(seen_redirect_auth, [None])
         finally:
@@ -443,17 +561,33 @@ class RunnerAndGateTests(unittest.TestCase):
         parse = GATE["parse_gtest_report"]
         with TemporaryDirectory() as directory:
             path = Path(directory) / "result.json"
-            good = {"tests": 1, "failures": 0, "errors": 0, "disabled": 0,
-                    "testsuites": [{"name": "WorldReplay", "testsuite": [
-                        {"name": "RoundTrip", "status": "RUN", "result": "COMPLETED"}]}]}
+            good = {
+                "tests": 1,
+                "failures": 0,
+                "errors": 0,
+                "disabled": 0,
+                "testsuites": [
+                    {
+                        "name": "WorldReplay",
+                        "testsuite": [
+                            {
+                                "name": "RoundTrip",
+                                "status": "RUN",
+                                "result": "COMPLETED",
+                            }
+                        ],
+                    }
+                ],
+            }
             path.write_text(json.dumps(good))
             parsed = parse(path, "fixture", "WorldReplay")
             self.assertEqual(parsed["tests"], 1)
             for update, message in (
-                    ({"tests": 0, "testsuites": []}, "zero"),
-                    ({"failures": 1}, "fail"),
-                    ({"errors": 1}, "error"),
-                    ({"disabled": 1}, "disabled")):
+                ({"tests": 0, "testsuites": []}, "zero"),
+                ({"failures": 1}, "fail"),
+                ({"errors": 1}, "error"),
+                ({"disabled": 1}, "disabled"),
+            ):
                 bad = copy.deepcopy(good)
                 bad.update(update)
                 path.write_text(json.dumps(bad))
@@ -466,6 +600,7 @@ class RunnerAndGateTests(unittest.TestCase):
             path.write_text(json.dumps(good))
             with self.assertRaises(GATE["GateError"]):
                 parse(path, "fixture", "WorldReplay")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

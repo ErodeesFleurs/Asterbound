@@ -48,12 +48,16 @@ local function repair(path, material)
   local patch = patches[layer]
   if not patch then
     patch = "/scripts/asterbound/compat/material_layers/" .. layer .. ".patch"
-    assets.add(patch, {renderParameters = {zLevel = layer}})
+    assets.add(patch, { renderParameters = { zLevel = layer } })
     patches[layer] = patch
   end
   assert(assets.patch(path, patch))
   sb.logInfo("[Asterbound Compatibility] Normalized legacy zLevel on %s to %s", path, layer)
 end
 
-for _, path in ipairs(assets.scan(".material")) do repair(path, true) end
-for _, path in ipairs(assets.scan(".matmod")) do repair(path, false) end
+for _, path in ipairs(assets.scan(".material")) do
+  repair(path, true)
+end
+for _, path in ipairs(assets.scan(".matmod")) do
+  repair(path, false)
+end

@@ -1,3 +1,3 @@
 function error(_descriptor, _e)
-    return nil
+  return nil
 end

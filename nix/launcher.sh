@@ -29,9 +29,9 @@ esac
 
 for arg in "$@"; do
   case "$arg" in
-  -bootconfig | -bootconfig=* | --bootconfig | --bootconfig=*)
-    exec "@binary@" "$@"
-    ;;
+    -bootconfig | -bootconfig=* | --bootconfig | --bootconfig=*)
+      exec "@binary@" "$@"
+      ;;
   esac
 done
 
@@ -50,7 +50,7 @@ fi
 boot_config="$runtime_dir/sbinit.config"
 tmp_config="$boot_config.tmp.$$"
 trap 'rm -f "$tmp_config"' EXIT INT TERM
-cat > "$tmp_config" <<EOF
+cat > "$tmp_config" << EOF
 {
   "assetDirectories": ["@bundledAssets@", "$assets_dir", "$mods_dir"],
   "storageDirectory": "$storage_dir",
