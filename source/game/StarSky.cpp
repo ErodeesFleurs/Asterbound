@@ -951,8 +951,11 @@ std::expected<Sky::PreparedSky, StarException> Sky::prepare_sky_(SkyParameters p
     };
     if (std::to_underlying(parameters.skyType) > std::to_underlying(SkyType::Space))
         return std::unexpected(SkyException("Invalid SkyParameters type"));
-    if (parameters.dayLength && (!is_finite(*parameters.dayLength) || !(*parameters.dayLength > 0)))
-        return std::unexpected(SkyException("Sky day length must be finite and positive"));
+    if (!finiteOptional(parameters.dayLength))
+        return std::unexpected(SkyException("Sky day length must be finite"));
+    // Modded worlds can send zero for a sky without a day cycle.
+    if (parameters.dayLength && *parameters.dayLength <= 0)
+        parameters.dayLength.reset();
     if (!finiteOptional(parameters.spaceLevel) || !finiteOptional(parameters.surfaceLevel))
         return std::unexpected(SkyException("Sky atmosphere levels must be finite"));
     if (parameters.spaceLevel && parameters.surfaceLevel) {

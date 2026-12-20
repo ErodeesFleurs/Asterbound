@@ -308,6 +308,36 @@ const GameTestRegistration
                               EXPECT_NEAR(std::cos(middle.starRotation), 1.0f, 1e-5f);
                           });
 
+const GameTestRegistration SKY_NONPOSITIVE_DAY_LENGTH(
+    "SkyPresentationTest", "NonpositiveNetworkDayLengthUsesUnsetSkyClock", [](GameTest& fixture) {
+        auto client = Sky::create(fixture.root());
+        ASSERT_TRUE(client);
+        auto const defaultLength = (*client)->day_length();
+
+        for (int length : {0, -1}) {
+            // Send the mod's value directly, without preparing it on an Asterbound server.
+            Json parameters = JsonObject{{"seed", 42}, {"dayLength", length}};
+            auto payload = DataStreamBuffer::serialize(parameters);
+            ASSERT_TRUE(payload);
+            DataStreamBuffer delta;
+            ASSERT_TRUE(delta.write(false));
+            ASSERT_TRUE(delta.write_vlq_u(1));
+            ASSERT_TRUE(delta.write(*payload));
+            ASSERT_TRUE(delta.write_vlq_u(0));
+            ASSERT_TRUE((*client)->read_update(delta.take_data()));
+
+            EXPECT_EQ((*client)->seed(), 42u);
+            (*client)->set_epoch_time(defaultLength + 1.0);
+            ASSERT_TRUE(advance_sky(**client, 1.0));
+            EXPECT_EQ((*client)->day(), 0u);
+            EXPECT_FLOAT_EQ((*client)->time_of_day(), 0.0f);
+            auto sample = (*client)->render_data(0.5f);
+            EXPECT_FLOAT_EQ(sample.dayLength, defaultLength);
+            EXPECT_FLOAT_EQ(sample.timeOfDay, 0.0f);
+            EXPECT_FLOAT_EQ(sample.orbitAngle, 0.0f);
+        }
+    });
+
 const GameTestRegistration SKY_PRESENTATION_FLIGHT(
     "SkyPresentationTest", "FlightMotionSamplesButTransitionsReset", [](GameTest& fixture) {
         auto sky = Sky::create(fixture.root());
@@ -405,8 +435,10 @@ const GameTestRegistration SKY_FAILED_PREPARATION(
                                             {"list", JsonArray{"a", "b", "c"}}}}};
         fixture.check(!((*sky)->jump_to(invalid)), "reject sky.jump_to(invalid)");
         invalid.settings = JsonObject{};
-        invalid.dayLength = 0;
-        fixture.check(!((*sky)->jump_to(invalid)), "reject sky.jump_to(invalid)");
+        for (auto bits : {0x7f800000u, 0xff800000u, 0x7fc00000u}) {
+            invalid.dayLength = std::bit_cast<float>(bits);
+            fixture.check(!((*sky)->jump_to(invalid)), "reject non-finite day length");
+        }
         invalid.dayLength.reset();
         invalid.surfaceLevel = invalid.spaceLevel = 10.0f;
         fixture.check(!((*sky)->jump_to(invalid)), "reject sky.jump_to(invalid)");

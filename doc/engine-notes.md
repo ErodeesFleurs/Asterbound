@@ -426,6 +426,10 @@ keyframe end times. A rejected destination or network update does not publish
 its configuration. The legacy network field order and the version-3 boundary
 for binary `SkyParameters.settings` are unchanged.
 
+A missing, zero, or negative `skyParameters.dayLength` keeps the day counter
+and time of day at zero. Sky motion uses the default day length of 1,000
+seconds. Non-finite day lengths are rejected.
+
 A system ship publishes its location and sky together after resolving the
 destination. A failed lookup leaves both at the last accepted location.
 Re-deriving a sky for an asteroid, floating dungeon, or absent world drops
