@@ -243,7 +243,7 @@ if(STAR_BUILD_GUI AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
     LABELS "NoAssets;Renderer;IsolatedDisplay" RUN_SERIAL TRUE)
 endif()
 
-if (STAR_BUILD_GUI AND STAR_ENABLE_DISCORD_INTEGRATION)
+if (STAR_BUILD_GUI)
   # Compile the real PC services in isolation: no Steam initialization, GUI,
   # assets, or native Discord library. The SDK wrappers call our DiscordCreate
   # C-ABI fixture instead. Do not link the production PC module providers here.
@@ -263,11 +263,12 @@ if (STAR_BUILD_GUI AND STAR_ENABLE_DISCORD_INTEGRATION)
     ${CMAKE_CURRENT_SOURCE_DIR})
   target_link_libraries (discord_lobby_tests PRIVATE
     GTest::gtest star_base_modules star_platform_modules star_build_config
-    star_discord_sdk_wrapper DiscordApi::Headers
+    star_discord_sdk_wrapper
     star_vorbis_dependencies star_lua
     $<LINK_ONLY:star_core_dependencies> $<LINK_ONLY:star_extern_dependencies>)
+  # The in-process DiscordCreate fixture has no registered application.
   target_compile_definitions (discord_lobby_tests PRIVATE STAR_ENABLE_DISCORD_INTEGRATION
-    "STAR_DISCORD_APPLICATION_ID=${STAR_DISCORD_APPLICATION_ID}ULL")
+    STAR_DISCORD_APPLICATION_ID=0ULL)
   set_target_properties (discord_lobby_tests PROPERTIES CXX_SCAN_FOR_MODULES ON)
   add_test (NAME discord_lobby_tests
     WORKING_DIRECTORY $<TARGET_FILE_DIR:discord_lobby_tests>

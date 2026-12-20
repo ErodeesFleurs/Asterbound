@@ -87,6 +87,12 @@ public:
         });
     }
 
+    void stop(bool duringFlush) {
+        enqueue([this, duringFlush] {
+            (duringFlush ? flushResult_ : callbackResult_) = DiscordResult_NotRunning;
+        });
+    }
+
     void publish_user(EDiscordResult result = DiscordResult_Ok, DiscordUserId id = 7) {
         enqueue([this, result, id] {
             userResult_ = result;
@@ -162,6 +168,7 @@ private:
     EDiscordResult callbackResult_ = DiscordResult_Ok;
     EDiscordResult flushResult_ = DiscordResult_Ok;
     std::function<void()> afterFailedFlush_;
+    bool stopped_ = false;
     static void DISCORD_API destroy_(IDiscordCore*) {
         std::lock_guard lock(gActive->mutex_);
         EXPECT_TRUE(gActive->callbacks_.empty());
@@ -172,6 +179,7 @@ private:
     }
 
     static EDiscordResult DISCORD_API run_callbacks_(IDiscordCore*) {
+        EXPECT_FALSE(gActive->stopped_) << "Polled Discord after it stopped";
         for (;;) {
             std::function<void()> callback;
             {
@@ -183,7 +191,10 @@ private:
             }
             callback();
         }
-        return std::exchange(gActive->callbackResult_, DiscordResult_Ok);
+        auto result = std::exchange(gActive->callbackResult_, DiscordResult_Ok);
+        if (result == DiscordResult_NotRunning)
+            gActive->stopped_ = true;
+        return result;
     }
 
     static void DISCORD_API set_log_hook_(IDiscordCore*, EDiscordLogLevel, void*,
@@ -287,8 +298,11 @@ private:
         return DiscordResult_Ok;
     }
     static EDiscordResult DISCORD_API flush_network_(IDiscordLobbyManager*) {
+        EXPECT_FALSE(gActive->stopped_) << "Flushed Discord after it stopped";
         auto result = std::exchange(gActive->flushResult_, DiscordResult_Ok);
-        if (result != DiscordResult_Ok)
+        if (result == DiscordResult_NotRunning)
+            gActive->stopped_ = true;
+        else if (result != DiscordResult_Ok)
             gActive->enqueue(std::move(gActive->afterFailedFlush_));
         return result;
     }
@@ -313,6 +327,7 @@ protected:
         ASSERT_EQ(DiscordApi::gActive, nullptr);
         DiscordApi::gActive = &api;
         logger.remove_stdout_sink();
+        logger.add_sink(disconnectSink);
         auto created = Star::PcPlatformServices::create(logger, "test-starbound", {});
         ASSERT_TRUE(created) << created.error().what();
         platform = std::move(*created);
@@ -324,8 +339,9 @@ protected:
     }
 
     void TearDown() override {
-        if (networking) {
+        if (networking)
             EXPECT_TRUE(networking->withdraw_join_policy());
+        if (networking && !disconnected) {
             // Drain every SDK-owned std::function before releasing its service/state.
             while (api.complete_creation(DiscordResult_InvalidCommand)) {}
             while (api.complete_connection(DiscordResult_InvalidCommand)) {}
@@ -353,6 +369,32 @@ protected:
         });
     }
 
+    // A stopped worker cannot service synchronize(). Wait for its disconnect
+    // diagnostic instead, then cross the SDK lock before observing platform state.
+    struct DisconnectSink final : Star::LogSink {
+        std::promise<void> stopped;
+        unsigned warnings = 0;
+        std::expected<void, Star::StarException> log(std::string_view message,
+                                                    Star::LogLevel) override {
+            if (message.contains("Discord stopped") && ++warnings == 1)
+                stopped.set_value();
+            return {};
+        }
+    };
+
+    void wait_for_disconnect() {
+        disconnected = true;
+        ASSERT_EQ(disconnectSink->stopped.get_future().wait_for(std::chrono::seconds(5)),
+                  std::future_status::ready);
+        ASSERT_TRUE(networking->set_activity_data("Playing", "After disconnect", 123, {}));
+        EXPECT_TRUE(api.snapshot().activities.empty());
+        EXPECT_TRUE(platform->update());
+        EXPECT_TRUE(platform->update());
+        EXPECT_EQ(disconnectSink->warnings, 1u);
+    }
+
+    bool disconnected = false;
+    std::shared_ptr<DisconnectSink> disconnectSink = std::make_shared<DisconnectSink>();
     DiscordApi api;
     Star::Logger logger;
     std::unique_ptr<Star::PcPlatformServices> platform;
@@ -534,6 +576,65 @@ TEST_F(DiscordLobbyTest, OtherCreationFailuresRemainDiagnosedAtThePlatformBounda
     EXPECT_NE(std::string_view(updated.error().what()).find("Failed to create Discord lobby"),
               std::string_view::npos);
     EXPECT_TRUE(platform->update());
+}
+
+TEST_F(DiscordLobbyTest, ClosingDiscordDuringDispatchKeepsAddressJoinAndDropsDiscordRequests) {
+    enqueue_request(9);
+    ASSERT_TRUE(api.synchronize());
+    auto request = networking->poll();
+    ASSERT_TRUE(request && std::holds_alternative<Networking::JoinRequest>(*request));
+    enqueue_request(10);
+    enqueue_join("connect:address_127.0.0.1:21025");
+    api.stop(false);
+    ASSERT_NO_FATAL_FAILURE(wait_for_disconnect());
+
+    ASSERT_TRUE(std::get<Networking::JoinRequest>(*request).second.fulfill(JoinDecision::Yes));
+    auto event = networking->poll();
+    ASSERT_TRUE(event && std::holds_alternative<Networking::JoinDestination>(*event));
+    auto& destination = std::get<Networking::JoinDestination>(*event);
+    ASSERT_TRUE(std::holds_alternative<Star::HostAddressWithPort>(destination));
+    EXPECT_EQ(std::get<Star::HostAddressWithPort>(destination).port(), 21025);
+    auto next = networking->poll();
+    ASSERT_TRUE(next && std::holds_alternative<std::monostate>(*next));
+    EXPECT_TRUE(api.snapshot().replies.empty());
+    ASSERT_TRUE(networking->set_join_policy(true, Networking::JoinLocal{8}));
+    EXPECT_EQ(api.snapshot().transactions, 0u);
+}
+
+TEST_F(DiscordLobbyTest, ClosingDiscordDuringFlushRetiresPeersWithoutCallingTheDeadLobby) {
+    ASSERT_TRUE(networking->set_join_policy(true, Networking::JoinLocal{8}));
+    ASSERT_TRUE(api.complete_creation(DiscordResult_Ok));
+    api.enqueue([&] { api.params.lobby_events->on_member_connect(api.params.event_data, 42, 9); });
+    ASSERT_TRUE(api.synchronize());
+    auto peers = networking->accept_p2_p_connections();
+    ASSERT_EQ(peers.size(), 1u);
+    ASSERT_TRUE(peers.front()->is_open());
+
+    api.enqueue([&] { api.params.lobby_events->on_member_connect(api.params.event_data, 42, 10); });
+    enqueue_join("connect:discord_9_42_secret");
+    api.stop(true);
+    ASSERT_NO_FATAL_FAILURE(wait_for_disconnect());
+
+    EXPECT_FALSE(peers.front()->is_open());
+    auto sent = peers.front()->send_message(Star::ByteArray::from_string("test"));
+    ASSERT_TRUE(sent);
+    EXPECT_FALSE(*sent);
+    EXPECT_TRUE(networking->accept_p2_p_connections().empty());
+    EXPECT_FALSE(networking->connect_to_peer(Star::P2PNetworkingPeerId("discord_9_42_secret")));
+    auto event = networking->poll();
+    ASSERT_TRUE(event && std::holds_alternative<std::monostate>(*event));
+    ASSERT_TRUE(networking->withdraw_join_policy());
+    EXPECT_TRUE(api.snapshot().disconnectedNetworks.empty());
+    EXPECT_TRUE(api.snapshot().deletedLobbies.empty());
+}
+
+TEST_F(DiscordLobbyTest, ClosingDiscordDuringLobbyCreationDoesNotFailTheSession) {
+    ASSERT_TRUE(networking->set_join_policy(true, Networking::JoinLocal{8}));
+    ASSERT_TRUE(api.complete_creation(DiscordResult_NotRunning));
+    ASSERT_NO_FATAL_FAILURE(wait_for_disconnect());
+    ASSERT_TRUE(networking->set_join_policy(true, Networking::JoinLocal{16}));
+    EXPECT_EQ(api.snapshot().transactions, 1u);
+    EXPECT_TRUE(api.snapshot().networks.empty());
 }
 
 TEST_F(DiscordLobbyTest, UpdateTakesOnlyTheLatestFailureWhileTheSdkIsBusy) {

@@ -72,7 +72,7 @@ if (WIN32)
   target_link_libraries (star_application_modules PRIVATE advapi32)
 endif ()
 
-if (STAR_ENABLE_DISCORD_INTEGRATION)
+if (STAR_ENABLE_DISCORD_INTEGRATION OR BUILD_TESTING)
   # Keep the C++ wrapper separate from the C ABI library so the lobby tests
   # can link the same wrapper against their fixture instead.
   add_library (star_discord_sdk_wrapper STATIC
@@ -91,7 +91,11 @@ if (STAR_ENABLE_DISCORD_INTEGRATION)
       discord/activity_manager.cpp
       discord/application_manager.cpp
     )
-  target_link_libraries (star_discord_sdk_wrapper PRIVATE star_build_config DiscordApi::Headers)
+  target_link_libraries (star_discord_sdk_wrapper PRIVATE star_build_config)
+  target_include_directories (star_discord_sdk_wrapper PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+endif ()
+
+if (STAR_ENABLE_DISCORD_INTEGRATION)
   target_compile_definitions (star_application_module_interfaces PRIVATE STAR_ENABLE_DISCORD_INTEGRATION)
   target_compile_definitions (star_application_modules PRIVATE STAR_ENABLE_DISCORD_INTEGRATION
       "STAR_DISCORD_APPLICATION_ID=${STAR_DISCORD_APPLICATION_ID}ULL")

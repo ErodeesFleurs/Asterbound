@@ -593,10 +593,11 @@ application and configuring its presence assets are external steps.
 Discord has [archived Game SDK](https://docs.discord.com/developers/developer-tools/game-sdk). This integration retains presence, invitations and lobbies rather than migrating to Social SDK:
 
 - Presence does not require a fetched Discord user.
+- Quitting Discord while playing disables Discord features for the rest of that game session. Discord peers disconnect, but single-player, Steam and direct-IP games continue. Restart the game with Discord running to restore the integration.
 - Unsupported `CREATE_LOBBY` disables Discord lobby networking for that session; presence, Steam networking and direct-IP connections remain separate. No repeated lobby-creation attempts occur on later world joins.
 - `UpdateActivity` failures are warnings. Unchanged failed activities are not retried each frame; later changed activities can publish. Lobby/network and logging failures retain their checked error boundaries.
 
-The `discord_lobby_tests` target covers these SDK boundaries when enabled. SDK availability does not prove that overlays, invitations or multiplayer work on every platform.
+GUI builds with tests enabled run `discord_lobby_tests` against an in-process Discord fixture, even without a registered application or the native SDK. These tests do not prove that overlays, invitations or multiplayer work on every platform.
 
 ## Windows cross-builds
 

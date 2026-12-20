@@ -64,7 +64,7 @@ static void record_discord_callback_error(PcPlatformServicesState& state, StarEx
 
 static void delete_discord_lobby(PcPlatformServicesState& state, discord::LobbyId lobbyId) {
     state.discordCore->LobbyManager().DeleteLobby(lobbyId, [lobbyId, &state](discord::Result res) {
-        if (res != discord::Result::Ok)
+        if (res != discord::Result::Ok && !state.discord_stopped(res))
             record_discord_callback_error(state,
                                           ApplicationException::
                                               format("Could not delete Discord lobby {} (err {})",
@@ -75,7 +75,7 @@ static void delete_discord_lobby(PcPlatformServicesState& state, discord::LobbyI
 static void disconnect_discord_lobby(PcPlatformServicesState& state, discord::LobbyId lobbyId) {
     state.discordCore->LobbyManager().DisconnectLobby(lobbyId, [lobbyId,
                                                                 &state](discord::Result res) {
-        if (res != discord::Result::Ok)
+        if (res != discord::Result::Ok && !state.discord_stopped(res))
             record_discord_callback_error(state,
                                           ApplicationException::
                                               format("Could not leave Discord lobby {} (err {})",
@@ -99,9 +99,14 @@ PcP2PNetworkingService::PcP2PNetworkingService(std::shared_ptr<PcPlatformService
 {
 
 #ifdef STAR_ENABLE_DISCORD_INTEGRATION
+    std::lock_guard discordLocker(state_->discordMutex);
     if (state_->discordAvailable) {
-        std::lock_guard discordLocker(state_->discordMutex);
+        discordLobbiesAvailable_ = true;
         discordLifetime_->service = std::ref(*this);
+        state_->discordDisconnected = [this] {
+            std::lock_guard serviceLocker(mutex_);
+            discord_detach_();
+        };
 
         discordPartySize_ = {};
 
@@ -149,24 +154,40 @@ PcP2PNetworkingService::PcP2PNetworkingService(std::shared_ptr<PcPlatformService
 
 PcP2PNetworkingService::~PcP2PNetworkingService() {
 #ifdef STAR_ENABLE_DISCORD_INTEGRATION
-    if (state_->discordAvailable) {
-        std::lock_guard discordLocker(state_->discordMutex);
-        discordLifetime_->service.reset();
-        for (auto const& entry : discordOpenSockets_) {
-            std::lock_guard socketLocker(entry.second.get().mutex);
-            entry.second.get().mode = DiscordSocketMode::Disconnected;
-        }
-        discordOpenSockets_.clear();
-        if (discordServerLobby_)
-            discord_release_lobby_();
-
-        discord_disconnect_callbacks_();
-    }
+    std::lock_guard discordLocker(state_->discordMutex);
+    state_->discordDisconnected = {};
+    if (discordLifetime_->service)
+        discord_detach_();
 #endif
 }
 
 #ifdef STAR_ENABLE_DISCORD_INTEGRATION
-void PcP2PNetworkingService::discord_disconnect_callbacks_() {
+void PcP2PNetworkingService::discord_detach_() {
+    discordLifetime_->service.reset();
+    discordLobbiesAvailable_ = false;
+    discordJoinRequests_.clear();
+    if (pendingJoin_) {
+        auto peer = std::get_if<P2PNetworkingPeerId>(&*pendingJoin_);
+        if (peer && std::string_view(peer->utf8()).starts_with("discord_"))
+            pendingJoin_.reset();
+    }
+    for (auto const& entry : discordOpenSockets_) {
+        auto& socket = entry.second.get();
+        auto pending = std::ranges::find(pendingIncomingConnections_, &socket,
+                                         &std::unique_ptr<P2PSocket>::get);
+        if (pending != pendingIncomingConnections_.end()) {
+            // Not yet published: disarm the destructor before erasing under discordMutex.
+            socket.lifetime.reset();
+            pendingIncomingConnections_.erase(pending);
+        } else {
+            std::lock_guard socketLocker(socket.mutex);
+            socket.mode = DiscordSocketMode::Disconnected;
+        }
+    }
+    discordOpenSockets_.clear();
+    if (discordServerLobby_)
+        discord_release_lobby_();
+
     state_->discordCore->ActivityManager().OnActivityJoin.Disconnect(
         std::exchange(discordOnActivityJoinToken_, -1));
     state_->discordCore->ActivityManager().OnActivityJoinRequest.Disconnect(
@@ -393,6 +414,8 @@ PcP2PNetworkingService::poll(PollPhase phase) {
         auto user = it->first;
         it = pendingDiscordJoinRequests_.erase(it);
         std::lock_guard discordLocker(state_->discordMutex);
+        if (!state_->discordAvailable)
+            continue;
         state_->discordCore->ActivityManager()
             .SendRequestReply(user, reply, [&state = *state_](discord::Result res) {
                 if (res != discord::Result::Ok) {
@@ -428,7 +451,7 @@ PcP2PNetworkingService::connect_to_peer(P2PNetworkingPeerId peerId) {
 #endif
 
 #ifdef STAR_ENABLE_DISCORD_INTEGRATION
-    if (auto peer = std::get_if<DiscordPeer>(&*parsed))
+    if (auto peer = std::get_if<DiscordPeer>(&*parsed); peer && state_->discordAvailable)
         return discord_connect_remote_(*peer);
 #endif
 
@@ -454,7 +477,7 @@ auto PcP2PNetworkingService::parse_peer_([[maybe_unused]] std::string_view targe
     }
 #endif
 #ifdef STAR_ENABLE_DISCORD_INTEGRATION
-    if (target.starts_with("discord_") && state_->discordAvailable && discordLobbiesAvailable_) {
+    if (target.starts_with("discord_") && discordLobbiesAvailable_) {
         target.remove_prefix(8);
         DiscordPeer peer{};
         auto takeId = [&](auto& id) {
@@ -687,6 +710,8 @@ std::expected<void, StarException> PcP2PNetworkingService::steam_receive_all_() 
 #ifdef STAR_ENABLE_DISCORD_INTEGRATION
 
 PcP2PNetworkingService::DiscordP2PSocket::~DiscordP2PSocket() {
+    if (!lifetime)
+        return;
     std::lock_guard discordLocker(state->discordMutex);
     if (auto service = lifetime->service) {
         std::lock_guard serviceLocker(service->get().mutex_);
@@ -706,7 +731,7 @@ PcP2PNetworkingService::DiscordP2PSocket::send_message(ByteArray const& message)
     std::lock_guard socketLocker(mutex);
     if (error)
         return std::unexpected(*error);
-    if (!lifetime->service || mode != DiscordSocketMode::Connected)
+    if (!state->discordAvailable || !lifetime->service || mode != DiscordSocketMode::Connected)
         return false;
 
     discord::Result res =
@@ -714,6 +739,8 @@ PcP2PNetworkingService::DiscordP2PSocket::send_message(ByteArray const& message)
                                                               DISCORD_MAIN_NETWORK_CHANNEL,
                                                               (std::uint8_t*)message.span().data(),
                                                               message.size());
+    if (state->discord_stopped(res))
+        return false;
     if (res != discord::Result::Ok)
         return std::unexpected(
             ApplicationException::format("discord::Network::Send returned error (err {})",
@@ -734,7 +761,11 @@ void PcP2PNetworkingService::discord_release_lobby_() {
     auto lobby = std::move(*discordServerLobby_);
     discordServerLobby_.reset();
     discordForceUpdateActivity_ = true;
+    if (!state_->discordAvailable)
+        return;
     auto res = state_->discordCore->LobbyManager().DisconnectNetwork(lobby.id);
+    if (state_->discord_stopped(res))
+        return;
     if (res != discord::Result::Ok)
         record_discord_callback_error(*state_,
                                       ApplicationException::format("Could not disconnect Discord "
@@ -785,6 +816,8 @@ PcP2PNetworkingService::discord_connect_remote_(DiscordPeer const& peer) {
                       [lifetime = discordLifetime_, &state = *state_, remoteUserId, lobbyId,
                        generation = socket->connectionGeneration](discord::Result res,
                                                                   discord::Lobby const&) {
+                          if (state.discord_stopped(res))
+                              return;
                           auto service = lifetime->service;
                           if (!service) {
                               if (res == discord::Result::Ok)
@@ -820,6 +853,8 @@ PcP2PNetworkingService::discord_connect_remote_(DiscordPeer const& peer) {
                               return;
                           }
                           res = state.discordCore->LobbyManager().ConnectNetwork(lobbyId);
+                          if (state.discord_stopped(res))
+                              return;
                           if (res != discord::Result::Ok) {
                               socket.error = ApplicationException::
                                   format("Discord lobby {} network connection failed (err {})",
@@ -831,12 +866,16 @@ PcP2PNetworkingService::discord_connect_remote_(DiscordPeer const& peer) {
                           res =
                               state.discordCore->LobbyManager()
                                   .OpenNetworkChannel(lobbyId, DISCORD_MAIN_NETWORK_CHANNEL, true);
+                          if (state.discord_stopped(res))
+                              return;
                           if (res != discord::Result::Ok) {
                               socket.error = ApplicationException::
                                   format("Discord lobby {} channel opening failed (err {})",
                                          lobbyId, (int)res);
                               auto disconnectResult =
                                   state.discordCore->LobbyManager().DisconnectNetwork(lobbyId);
+                              if (state.discord_stopped(disconnectResult))
+                                  return;
                               if (disconnectResult != discord::Result::Ok)
                                   record_discord_callback_error(state,
                                                                 ApplicationException::
@@ -962,21 +1001,25 @@ PcP2PNetworkingService::set_join_location_(JoinTarget const& location) {
     if (canHost && std::holds_alternative<JoinLocal>(location)) {
         createLobby.emplace();
         auto result = state_->discordCore->LobbyManager().GetLobbyCreateTransaction(&*createLobby);
-        if (result != discord::Result::Ok)
+        if (result != discord::Result::Ok && !state_->discord_stopped(result))
             return std::unexpected(
                 ApplicationException::
                     format("discord::Lobbies::CreateLobbyTransaction failed (err {})",
                            (int)result));
-        result = createLobby->SetCapacity(std::get<JoinLocal>(location).capacity);
-        if (result != discord::Result::Ok)
-            return std::unexpected(
-                ApplicationException::format("Discord lobby capacity was rejected (err {})",
-                                             (int)result));
-        result = createLobby->SetType(discord::LobbyType::Private);
-        if (result != discord::Result::Ok)
-            return std::unexpected(
-                ApplicationException::format("Discord lobby type was rejected (err {})",
-                                             (int)result));
+        if (state_->discordAvailable) {
+            result = createLobby->SetCapacity(std::get<JoinLocal>(location).capacity);
+            if (result != discord::Result::Ok && !state_->discord_stopped(result))
+                return std::unexpected(
+                    ApplicationException::format("Discord lobby capacity was rejected (err {})",
+                                                 (int)result));
+        }
+        if (state_->discordAvailable) {
+            result = createLobby->SetType(discord::LobbyType::Private);
+            if (result != discord::Result::Ok && !state_->discord_stopped(result))
+                return std::unexpected(
+                    ApplicationException::format("Discord lobby type was rejected (err {})",
+                                                 (int)result));
+        }
     }
 #endif
 
@@ -1028,13 +1071,15 @@ PcP2PNetworkingService::set_join_location_(JoinTarget const& location) {
         if (discordServerLobby_ && !retainLobby)
             discord_release_lobby_();
 
-        if (createLobby) {
+        if (createLobby && state_->discordAvailable) {
             state_->discordCore->LobbyManager()
                 .CreateLobby(*createLobby, [lifetime = discordLifetime_, &state = *state_,
                                             generation =
                                                 discordLobbyGeneration_](discord::Result res,
                                                                          discord::Lobby const&
                                                                              lobby) {
+                    if (state.discord_stopped(res))
+                        return;
                     auto service = lifetime->service;
                     if (!service) {
                         if (res == discord::Result::Ok)
@@ -1067,6 +1112,8 @@ PcP2PNetworkingService::set_join_location_(JoinTarget const& location) {
                     }
                     auto lobbyId = lobby.GetId();
                     res = state.discordCore->LobbyManager().ConnectNetwork(lobbyId);
+                    if (state.discord_stopped(res))
+                        return;
                     if (res == discord::Result::Ok) {
                         res = state.discordCore->LobbyManager()
                                   .OpenNetworkChannel(lobbyId, DISCORD_MAIN_NETWORK_CHANNEL, true);
@@ -1077,6 +1124,8 @@ PcP2PNetworkingService::set_join_location_(JoinTarget const& location) {
                             service->get().discordForceUpdateActivity_ = true;
                             return;
                         }
+                        if (state.discord_stopped(res))
+                            return;
                         record_discord_callback_error(state,
                                                       ApplicationException::
                                                           format("Failed to open Discord main "
@@ -1084,6 +1133,8 @@ PcP2PNetworkingService::set_join_location_(JoinTarget const& location) {
                                                                  (int)res));
                         auto disconnectResult =
                             state.discordCore->LobbyManager().DisconnectNetwork(lobbyId);
+                        if (state.discord_stopped(disconnectResult))
+                            return;
                         if (disconnectResult != discord::Result::Ok)
                             record_discord_callback_error(state,
                                                           ApplicationException::

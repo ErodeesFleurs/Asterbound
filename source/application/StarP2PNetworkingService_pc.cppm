@@ -134,7 +134,7 @@ private:
     discord_connect_remote_(DiscordPeer const& peer);
     void discord_close_socket_(DiscordP2PSocket& socket);
     void discord_release_lobby_();
-    void discord_disconnect_callbacks_();
+    void discord_detach_();
 
     void discord_on_receive_message_(discord::LobbyId lobbyId, discord::UserId userId,
                                      discord::NetworkChannelId channel,
@@ -178,7 +178,7 @@ private:
     std::shared_ptr<DiscordCallbackLifetime> discordLifetime_ =
         std::make_shared<DiscordCallbackLifetime>();
     std::uint64_t discordLobbyGeneration_ = 0;
-    bool discordLobbiesAvailable_ = true;
+    bool discordLobbiesAvailable_ = false;
     bool discordHostDeferred_ = false;
     std::uint64_t discordConnectionGeneration_ = 0;
 

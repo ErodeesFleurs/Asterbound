@@ -52,7 +52,11 @@ public:
     std::optional<StarException> steamError;
 
 #ifdef STAR_ENABLE_DISCORD_INTEGRATION
+    // The core stays owned through shutdown. Session state and the disconnect
+    // handler are protected by discordMutex, including during SDK dispatch.
     bool discordAvailable = false;
+    std::function<void()> discordDisconnected;
+    bool discord_stopped(discord::Result result);
     void publish_discord_error(StarException error);
     [[nodiscard]] std::optional<StarException> take_discord_error();
 
@@ -70,6 +74,9 @@ public:
     bool overlayActive = false;
 private:
     explicit PcPlatformServicesState(Logger& logger);
+#ifdef STAR_ENABLE_DISCORD_INTEGRATION
+    std::expected<void, StarException> run_discord_(std::future<void> stop);
+#endif
     std::expected<void, StarException> initialize_();
 };
 

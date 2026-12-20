@@ -221,41 +221,9 @@ std::expected<void, StarException> PcPlatformServicesState::initialize_() {
                                 });
         auto eventThread =
             Thread::invoke("PcPlatformServices::discordEventThread",
-                           [&state = *this, stop = discordEventStop.emplace().get_future()]()
+                           [&state = *this, stop = discordEventStop.emplace().get_future()]() mutable
                                -> std::expected<void, StarException> {
-                               // Poll immediately, then wait from the end of each SDK batch.
-                               for (auto delay = std::chrono::milliseconds::zero();
-                                    stop.wait_for(delay) == std::future_status::timeout;
-                                    delay = std::chrono::milliseconds(3)) {
-                                   {
-                                       std::lock_guard locker(state.discordMutex);
-                                       auto result = state.discordCore->RunCallbacks();
-                                       if (result != discord::Result::Ok) {
-                                           auto error = ApplicationException::
-                                               format("Discord callback dispatch failed (err {})",
-                                                      (int)result);
-                                           if (auto logged = state.logger.error("{}", error.what());
-                                               !logged) {
-                                               state.publish_discord_error(logged.error());
-                                               return std::unexpected(std::move(logged.error()));
-                                           }
-                                           state.publish_discord_error(std::move(error));
-                                       }
-                                       result = state.discordCore->LobbyManager().FlushNetwork();
-                                       if (result != discord::Result::Ok) {
-                                           auto error = ApplicationException::
-                                               format("Discord network flush failed (err {})",
-                                                      (int)result);
-                                           if (auto logged = state.logger.error("{}", error.what());
-                                               !logged) {
-                                               state.publish_discord_error(logged.error());
-                                               return std::unexpected(std::move(logged.error()));
-                                           }
-                                           state.publish_discord_error(std::move(error));
-                                       }
-                                   }
-                               }
-                               return {};
+                               return state.run_discord_(std::move(stop));
                            });
         if (!eventThread)
             return std::unexpected(std::move(eventThread.error()));
@@ -282,7 +250,7 @@ PcPlatformServicesState::~PcPlatformServicesState() {
             EmergencyLog::error("Could not finish Discord event thread: {}",
                                 finished.error().what());
     }
-    if (discordAvailable) {
+    if (discordCore) {
         if (auto error = take_discord_error())
             EmergencyLog::error("Unobserved Discord failure during shutdown: {}", error->what());
     }
@@ -294,6 +262,56 @@ PcPlatformServicesState::~PcPlatformServicesState() {
 }
 
 #ifdef STAR_ENABLE_DISCORD_INTEGRATION
+bool PcPlatformServicesState::discord_stopped(discord::Result result) {
+    if (result == discord::Result::NotRunning)
+        discordAvailable = false;
+    return !discordAvailable;
+}
+
+std::expected<void, StarException>
+PcPlatformServicesState::run_discord_(std::future<void> stop) {
+    auto report = [this](discord::Result result, std::string_view operation)
+        -> std::expected<void, StarException> {
+        if (result == discord::Result::Ok || discord_stopped(result))
+            return {};
+        auto error =
+            ApplicationException::format("Discord {} failed (err {})", operation, (int)result);
+        if (auto logged = logger.error("{}", error.what()); !logged) {
+            publish_discord_error(logged.error());
+            return std::unexpected(std::move(logged.error()));
+        }
+        publish_discord_error(std::move(error));
+        return {};
+    };
+
+    // A lobby completion can also report NotRunning inside RunCallbacks.
+    // Detach only after callbacks unwind, never while holding a socket lock.
+    for (auto delay = std::chrono::milliseconds::zero();
+         stop.wait_for(delay) == std::future_status::timeout;
+         delay = std::chrono::milliseconds(3)) {
+        std::lock_guard locker(discordMutex);
+        if (discordAvailable) {
+            if (auto result = report(discordCore->RunCallbacks(), "callback dispatch"); !result)
+                return result;
+        }
+        if (discordAvailable) {
+            if (auto result = report(discordCore->LobbyManager().FlushNetwork(), "network flush");
+                !result)
+                return result;
+        }
+        if (!discordAvailable) {
+            discordCurrentUser.reset();
+            if (discordDisconnected)
+                discordDisconnected();
+            if (auto logged = logger.warn("Discord stopped; disabling Discord for this session");
+                !logged)
+                publish_discord_error(std::move(logged.error()));
+            break;
+        }
+    }
+    return {};
+}
+
 void PcPlatformServicesState::publish_discord_error(StarException error) {
     std::lock_guard lock(discordErrorMutex_);
     discordError_ = std::move(error);
@@ -330,7 +348,7 @@ PcPlatformServices::create(Logger& logger, [[maybe_unused]] String const& path,
 #endif
 
 #ifdef STAR_ENABLE_DISCORD_INTEGRATION
-    provideP2PNetworking |= services->state_->discordAvailable;
+    provideP2PNetworking |= services->state_->discordCore != nullptr;
 #endif
 
     if (provideP2PNetworking) {
@@ -408,7 +426,7 @@ std::expected<void, StarException> PcPlatformServices::update() {
     }
 #endif
 #ifdef STAR_ENABLE_DISCORD_INTEGRATION
-    if (state_->discordAvailable) {
+    if (state_->discordCore) {
         if (auto error = state_->take_discord_error())
             return std::unexpected(std::move(*error));
     }
