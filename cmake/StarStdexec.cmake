@@ -1,20 +1,28 @@
 option(
   STAR_ENABLE_STDEXEC
-  "Use NVIDIA/stdexec for simulation waves and build its task and scheduler adapters"
+  "Use NVIDIA/stdexec simulation waves and task and scheduler adapters"
   OFF
 )
 if(NOT STAR_ENABLE_STDEXEC)
   return()
 endif()
 
-# Use only the local header tree, not upstream's network-enabled CMake bootstrap.
+# Use local headers instead of upstream's network-enabled CMake bootstrap.
 # Pin the contents so both git checkouts and extracted sources work offline.
-set(STAR_STDEXEC_ROOT "" CACHE PATH "Local NVIDIA/stdexec v0.11.0 source directory")
+set(
+  STAR_STDEXEC_ROOT
+  ""
+  CACHE PATH
+  "Local NVIDIA/stdexec v0.11.0 source directory"
+)
 block()
   set(revision fc5937a544db908edbde37c9aa67b8d308e6a788)
   set(headers "${STAR_STDEXEC_ROOT}/include")
   if(NOT STAR_STDEXEC_ROOT OR NOT EXISTS "${headers}/stdexec/execution.hpp")
-    message(FATAL_ERROR "Set STAR_STDEXEC_ROOT to NVIDIA/stdexec v0.11.0 (${revision}).")
+    message(
+      FATAL_ERROR
+      "Set STAR_STDEXEC_ROOT to NVIDIA/stdexec v0.11.0 (${revision})."
+    )
   endif()
   # SHA-256 of the sorted sha256sum manifest relative to include/ (LF checkout).
   file(GLOB_RECURSE files RELATIVE "${headers}" "${headers}/stdexec/*.hpp")
@@ -23,23 +31,38 @@ block()
   foreach(file IN LISTS files)
     file(SHA256 "${headers}/${file}" hash)
     string(APPEND manifest "${hash}  ${file}\n")
-    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${headers}/${file}")
+    set_property(
+      DIRECTORY
+      APPEND
+      PROPERTY CMAKE_CONFIGURE_DEPENDS "${headers}/${file}"
+    )
   endforeach()
   string(SHA256 digest "${manifest}")
   set(interface "${STAR_STDEXEC_ROOT}/modules/stdexec.cppm")
   file(SHA256 "${interface}" module_digest)
   if(
-    NOT digest STREQUAL "608faee6ed9e918f9ef2cbdc0ac707579e45933159402c2a244cace0a971dbd1"
-    OR NOT module_digest STREQUAL "196d361ce3e7220fe09725cda0dd36921e572ccc6ebc44dced88abb7d284a7a9"
+    NOT
+      digest
+        STREQUAL
+        "608faee6ed9e918f9ef2cbdc0ac707579e45933159402c2a244cace0a971dbd1"
+    OR
+      NOT
+        module_digest
+          STREQUAL
+          "196d361ce3e7220fe09725cda0dd36921e572ccc6ebc44dced88abb7d284a7a9"
   )
     message(
       FATAL_ERROR
-      "Expected unmodified NVIDIA/stdexec v0.11.0 (${revision}) with LF line endings."
+      "Expected unmodified NVIDIA/stdexec v0.11.0 (${revision}) "
+      "with LF line endings."
     )
   endif()
 
   add_library(star_stdexec STATIC)
-  target_sources(star_stdexec PUBLIC FILE_SET CXX_MODULES FILES core/StarStdexec.cppm)
+  target_sources(
+    star_stdexec
+    PUBLIC FILE_SET CXX_MODULES FILES core/StarStdexec.cppm
+  )
   set_target_properties(star_stdexec PROPERTIES CXX_SCAN_FOR_MODULES ON)
   target_sources(
     star_stdexec
@@ -51,12 +74,22 @@ block()
   )
   target_include_directories(star_stdexec SYSTEM PRIVATE "${headers}")
   target_compile_definitions(star_stdexec PRIVATE STDEXEC_BUILD_MODULES)
-  target_link_libraries(star_stdexec PUBLIC star_modules PRIVATE star_build_config)
+  target_link_libraries(
+    star_stdexec
+    PUBLIC star_modules
+    PRIVATE star_build_config
+  )
   # The graph imports the adapter, which depends only on the core pool.
   target_link_libraries(star_simulation_boundary PUBLIC star_stdexec)
-  target_compile_definitions(star_simulation_boundary PRIVATE STAR_ENABLE_STDEXEC=1)
+  target_compile_definitions(
+    star_simulation_boundary
+    PRIVATE STAR_ENABLE_STDEXEC=1
+  )
   if(BUILD_TESTING)
-    target_sources(core_tests PRIVATE "${PROJECT_SOURCE_DIR}/test/stdexec_test.cpp")
+    target_sources(
+      core_tests
+      PRIVATE "${PROJECT_SOURCE_DIR}/test/stdexec_test.cpp"
+    )
     target_link_libraries(core_tests PRIVATE star_stdexec)
     set_property(
       SOURCE

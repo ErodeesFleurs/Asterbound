@@ -25,39 +25,76 @@ foreach(language C CXX)
     endif()
     get_property(flag_type CACHE ${flag_variable} PROPERTY TYPE)
     get_property(flag_help CACHE ${flag_variable} PROPERTY HELPSTRING)
-    if(flag_type STREQUAL "UNINITIALIZED" OR flag_help MATCHES "specified on the command line")
-      set(STAR_EXPLICIT_${language}_FLAGS_${config} TRUE CACHE INTERNAL "Caller-selected configuration flags")
+    if(
+      flag_type STREQUAL "UNINITIALIZED"
+      OR flag_help MATCHES "specified on the command line"
+    )
+      set(
+        STAR_EXPLICIT_${language}_FLAGS_${config}
+        TRUE
+        CACHE INTERNAL
+        "Caller-selected configuration flags"
+      )
     endif()
   endforeach()
 endforeach()
 
 if(NOT DEFINED CMAKE_CONFIGURATION_TYPES)
-  set(CMAKE_CONFIGURATION_TYPES Debug RelWithAsserts RelWithDebInfo Release CACHE STRING "Available build configurations")
+  set(
+    CMAKE_CONFIGURATION_TYPES
+    Debug
+    RelWithAsserts
+    RelWithDebInfo
+    Release
+    CACHE STRING
+    "Available build configurations"
+  )
 endif()
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON CACHE BOOL "Export compiler commands")
 if(NOT DEFINED CMAKE_C_COMPILER AND NOT DEFINED ENV{CC})
   find_program(STAR_XCLANG_C_COMPILER NAMES clang REQUIRED)
-  set(CMAKE_C_COMPILER "${STAR_XCLANG_C_COMPILER}" CACHE FILEPATH "xclang C compiler")
+  set(
+    CMAKE_C_COMPILER
+    "${STAR_XCLANG_C_COMPILER}"
+    CACHE FILEPATH
+    "xclang C compiler"
+  )
 endif()
 if(NOT DEFINED CMAKE_CXX_COMPILER AND NOT DEFINED ENV{CXX})
   find_program(STAR_XCLANG_CXX_COMPILER NAMES clang++ REQUIRED)
-  set(CMAKE_CXX_COMPILER "${STAR_XCLANG_CXX_COMPILER}" CACHE FILEPATH "xclang C++ compiler")
+  set(
+    CMAKE_CXX_COMPILER
+    "${STAR_XCLANG_CXX_COMPILER}"
+    CACHE FILEPATH
+    "xclang C++ compiler"
+  )
 endif()
 if(NOT DEFINED CMAKE_BUILD_RPATH AND DEFINED ENV{ASTERBOUND_BUILD_RPATH})
-  set(CMAKE_BUILD_RPATH "$ENV{ASTERBOUND_BUILD_RPATH}" CACHE STRING "Dependency runtime search paths")
+  set(
+    CMAKE_BUILD_RPATH
+    "$ENV{ASTERBOUND_BUILD_RPATH}"
+    CACHE STRING
+    "Dependency runtime search paths"
+  )
 endif()
 project(starbound)
 
 include("${PROJECT_SOURCE_DIR}/../cmake/AsterboundVersion.cmake")
 string(REPLACE "." "," ASTERBOUND_VERSION_COMMA "${ASTERBOUND_VERSION}")
-configure_file("${PROJECT_SOURCE_DIR}/../cmake/AsterboundVersion.h.in"
-  "${PROJECT_BINARY_DIR}/AsterboundVersion.h" @ONLY)
-
+configure_file(
+  "${PROJECT_SOURCE_DIR}/../cmake/AsterboundVersion.h.in"
+  "${PROJECT_BINARY_DIR}/AsterboundVersion.h"
+  @ONLY
+)
 
 list(APPEND CMAKE_MODULE_PATH "${PROJECT_SOURCE_DIR}/../cmake")
 
-option(STAR_EXPERIMENTAL_CXX26 "Build the engine and its std module in experimental C++26 mode" OFF)
+option(
+  STAR_EXPERIMENTAL_CXX26
+  "Build the engine and its std module in experimental C++26 mode"
+  OFF
+)
 if(STAR_EXPERIMENTAL_CXX26)
   set(CMAKE_CXX_STANDARD 26)
 else()
@@ -66,18 +103,24 @@ endif()
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 include(CheckCXXSourceCompiles)
-check_cxx_source_compiles("#include <version>
+check_cxx_source_compiles(
+  "#include <version>
 #ifndef _LIBCPP_VERSION
 #error Asterbound requires xclang's bundled libc++
 #endif
-int main() { return 0; }" STAR_USES_LIBCXX)
+int main() { return 0; }"
+  STAR_USES_LIBCXX
+)
 if(NOT STAR_USES_LIBCXX)
-  message(FATAL_ERROR "Asterbound requires xclang's bundled libc++; use nix develop or the xclang presets.")
+  message(
+    FATAL_ERROR
+    "Asterbound requires xclang's bundled libc++; "
+    "use nix develop or the xclang presets."
+  )
 endif()
 # Only the targets that import modules opt into scanning; module file sets are
 # scanned regardless. Avoid scanning third-party translation units.
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
-
 
 # Discover all the relevant environment / system information and place the
 # result in STAR_* cmake variables.
@@ -126,22 +169,48 @@ if(NOT DEFINED STAR_SYSTEM_FAMILY)
   endif()
 endif()
 
+string(
+  CONCAT star_clang_version_pattern
+  "^clang version 23\\.1\\.6 [(]https://github[.]com/llvm/llvm-project "
+  "5b10d2d74929eae78912771222c9855af97496f4[)]"
+)
 foreach(language C CXX)
   if(NOT CMAKE_${language}_COMPILER_ID STREQUAL "Clang")
     message(FATAL_ERROR "Asterbound requires xclang for both C and C++.")
   endif()
-  execute_process(COMMAND "${CMAKE_${language}_COMPILER}" --version
-    OUTPUT_VARIABLE compiler_version RESULT_VARIABLE compiler_version_result)
-  if(NOT compiler_version_result EQUAL 0 OR NOT compiler_version MATCHES "^clang version 23\\.1\\.6 [(]https://github[.]com/llvm/llvm-project 5b10d2d74929eae78912771222c9855af97496f4[)]")
-    message(FATAL_ERROR "The ${language} compiler does not match the pinned xclang LLVM revision; install the pinned toolchain or use nix develop.")
+  execute_process(
+    COMMAND "${CMAKE_${language}_COMPILER}" --version
+    OUTPUT_VARIABLE compiler_version
+    RESULT_VARIABLE compiler_version_result
+  )
+  if(
+    NOT compiler_version_result EQUAL 0
+    OR NOT compiler_version MATCHES "${star_clang_version_pattern}"
+  )
+    message(
+      FATAL_ERROR
+      "The ${language} compiler does not match the pinned xclang LLVM "
+      "revision; install the pinned toolchain or use nix develop."
+    )
   endif()
 endforeach()
 get_filename_component(compiler_directory "${CMAKE_CXX_COMPILER}" DIRECTORY)
-find_program(STAR_XCLANG_COMMAND NAMES xclang
-  HINTS "$ENV{XCLANG_ROOT}/bin" "${compiler_directory}" NO_DEFAULT_PATH REQUIRED)
-execute_process(COMMAND "${STAR_XCLANG_COMMAND}" --version
-  OUTPUT_VARIABLE xclang_version RESULT_VARIABLE xclang_version_result)
-if(NOT xclang_version_result EQUAL 0 OR NOT xclang_version MATCHES "^xclang 23\\.1\\.6\\.2[\r\n]")
+find_program(
+  STAR_XCLANG_COMMAND
+  NAMES xclang
+  HINTS "$ENV{XCLANG_ROOT}/bin" "${compiler_directory}"
+  NO_DEFAULT_PATH
+  REQUIRED
+)
+execute_process(
+  COMMAND "${STAR_XCLANG_COMMAND}" --version
+  OUTPUT_VARIABLE xclang_version
+  RESULT_VARIABLE xclang_version_result
+)
+if(
+  NOT xclang_version_result EQUAL 0
+  OR NOT xclang_version MATCHES "^xclang 23\\.1\\.6\\.2[\r\n]"
+)
   message(FATAL_ERROR "Asterbound requires the pinned xclang release 23.1.6.2.")
 endif()
 set(STAR_COMPILER "clang")
@@ -157,17 +226,36 @@ else()
   set(STAR_ENABLE_DISCORD_INTEGRATION OFF)
 endif()
 
-set(STAR_DISCORD_APPLICATION_ID "" CACHE STRING "Your registered Discord application ID")
+set(
+  STAR_DISCORD_APPLICATION_ID
+  ""
+  CACHE STRING
+  "Your registered Discord application ID"
+)
 if(STAR_ENABLE_DISCORD_INTEGRATION)
   string(LENGTH "${STAR_DISCORD_APPLICATION_ID}" discord_id_length)
-  if(NOT STAR_DISCORD_APPLICATION_ID MATCHES "^[1-9][0-9]*$"
-      OR discord_id_length GREATER 19
-      OR (discord_id_length EQUAL 19 AND STAR_DISCORD_APPLICATION_ID STRGREATER "9223372036854775807"))
-    message(FATAL_ERROR "Discord integration requires your own positive int64 STAR_DISCORD_APPLICATION_ID")
+  if(
+    NOT STAR_DISCORD_APPLICATION_ID MATCHES "^[1-9][0-9]*$"
+    OR discord_id_length GREATER 19
+    OR
+      (
+        discord_id_length EQUAL 19
+        AND STAR_DISCORD_APPLICATION_ID STRGREATER "9223372036854775807"
+      )
+  )
+    message(
+      FATAL_ERROR
+      "Discord integration requires your own positive "
+      "int64 STAR_DISCORD_APPLICATION_ID"
+    )
   endif()
 endif()
 
-option(STAR_BUILD_DEV_TOOLS "Build the maintenance utilities (map_grep, tileset tools)" OFF)
+option(
+  STAR_BUILD_DEV_TOOLS
+  "Build the maintenance utilities (map_grep, tileset tools)"
+  OFF
+)
 
 option(STAR_LUA_APICHECK "Use lua api checks" OFF)
 
@@ -175,14 +263,28 @@ option(STAR_ENABLE_THINLTO "Enable ThinLTO for optimized configurations" ON)
 
 # "default" preserves Clang's line-table-only RelWithDebInfo behavior; "full"
 # requests full symbols and "minimal" is useful for sanitizer/assert packages.
-set(STAR_DEBUG_SYMBOL_LEVEL "default" CACHE STRING "Debug symbols: default, minimal, or full")
-set_property(CACHE STAR_DEBUG_SYMBOL_LEVEL PROPERTY STRINGS default minimal full)
+set(
+  STAR_DEBUG_SYMBOL_LEVEL
+  "default"
+  CACHE STRING
+  "Debug symbols: default, minimal, or full"
+)
+set_property(
+  CACHE STAR_DEBUG_SYMBOL_LEVEL
+  PROPERTY STRINGS default minimal full
+)
 if(NOT STAR_DEBUG_SYMBOL_LEVEL MATCHES "^(default|minimal|full)$")
-  message(FATAL_ERROR "STAR_DEBUG_SYMBOL_LEVEL must be default, minimal, or full")
+  message(
+    FATAL_ERROR
+    "STAR_DEBUG_SYMBOL_LEVEL must be default, minimal, or full"
+  )
 endif()
 
 add_library(star_build_config INTERFACE)
-target_compile_definitions(star_build_config INTERFACE "$<$<PLATFORM_ID:Windows>:NOMINMAX>")
+target_compile_definitions(
+  star_build_config
+  INTERFACE "$<$<PLATFORM_ID:Windows>:NOMINMAX>"
+)
 target_include_directories(star_build_config INTERFACE "${PROJECT_BINARY_DIR}")
 add_library(star_core_dependencies INTERFACE)
 add_library(star_module_dependencies INTERFACE)
@@ -198,7 +300,6 @@ message(STATUS "System: ${STAR_SYSTEM}")
 message(STATUS "System family: ${STAR_SYSTEM_FAMILY}")
 message(STATUS "C/C++ compiler: ${STAR_COMPILER}")
 
-
 message(STATUS "Building GUI: ${STAR_BUILD_GUI}")
 
 if(DEFINED STAR_BUILD_QT_TOOLS)
@@ -206,11 +307,17 @@ if(DEFINED STAR_BUILD_QT_TOOLS)
 endif()
 
 if(DEFINED STAR_ENABLE_STEAM_INTEGRATION)
-  message(STATUS "Using Steam platform services: ${STAR_ENABLE_STEAM_INTEGRATION}")
+  message(
+    STATUS
+    "Using Steam platform services: ${STAR_ENABLE_STEAM_INTEGRATION}"
+  )
 endif()
 
 if(DEFINED STAR_ENABLE_DISCORD_INTEGRATION)
-  message(STATUS "Using Discord platform services: ${STAR_ENABLE_DISCORD_INTEGRATION}")
+  message(
+    STATUS
+    "Using Discord platform services: ${STAR_ENABLE_DISCORD_INTEGRATION}"
+  )
 endif()
 
 message(STATUS "Using Lua API checks: ${STAR_LUA_APICHECK}")
@@ -226,32 +333,32 @@ function(SET_FLAG flagValue)
 endfunction()
 
 if(STAR_ARCHITECTURE STREQUAL "i386")
-  set_flag(STAR_ARCHITECTURE_I386)
+  SET_FLAG(STAR_ARCHITECTURE_I386)
 elseif(STAR_ARCHITECTURE STREQUAL "x86_64")
-  set_flag(STAR_ARCHITECTURE_X86_64)
+  SET_FLAG(STAR_ARCHITECTURE_X86_64)
 endif()
 
 if(STAR_SYSTEM STREQUAL "windows")
-  set_flag(STAR_SYSTEM_WINDOWS)
+  SET_FLAG(STAR_SYSTEM_WINDOWS)
 elseif(STAR_SYSTEM STREQUAL "macos")
-  set_flag(STAR_SYSTEM_MACOS)
+  SET_FLAG(STAR_SYSTEM_MACOS)
 elseif(STAR_SYSTEM STREQUAL "linux")
-  set_flag(STAR_SYSTEM_LINUX)
+  SET_FLAG(STAR_SYSTEM_LINUX)
 elseif(STAR_SYSTEM STREQUAL "freebsd")
-  set_flag(STAR_SYSTEM_FREEBSD)
+  SET_FLAG(STAR_SYSTEM_FREEBSD)
 elseif(STAR_SYSTEM STREQUAL "netbsd")
-  set_flag(STAR_SYSTEM_NETBSD)
+  SET_FLAG(STAR_SYSTEM_NETBSD)
 elseif(STAR_SYSTEM STREQUAL "haiku")
-  set_flag(STAR_SYSTEM_HAIKU)
+  SET_FLAG(STAR_SYSTEM_HAIKU)
 endif()
 
 if(STAR_SYSTEM_FAMILY STREQUAL "windows")
-  set_flag(STAR_SYSTEM_FAMILY_WINDOWS)
+  SET_FLAG(STAR_SYSTEM_FAMILY_WINDOWS)
 elseif(STAR_SYSTEM_FAMILY STREQUAL "unix")
   set(STAR_SYSTEM_FAMILY_UNIX TRUE)
 endif()
 
-set_flag(STAR_COMPILER_CLANG)
+SET_FLAG(STAR_COMPILER_CLANG)
 
 if(STAR_LUA_APICHECK)
   target_compile_definitions(star_build_config INTERFACE LUA_USE_APICHECK)
@@ -270,8 +377,13 @@ endif()
 # Compiler/configuration defaults belong only to in-tree compiled targets.
 include(StarBuildOptions)
 if(STAR_SYSTEM_LINUX)
-  target_include_directories(star_build_config SYSTEM BEFORE INTERFACE
-    "$<$<COMPILE_LANGUAGE:CXX>:${PROJECT_SOURCE_DIR}/../cmake/standard_headers>")
+  set(star_standard_headers "${PROJECT_SOURCE_DIR}/../cmake/standard_headers")
+  target_include_directories(
+    star_build_config
+    SYSTEM
+    BEFORE
+    INTERFACE "$<$<COMPILE_LANGUAGE:CXX>:${star_standard_headers}>"
+  )
 endif()
 include(StarStd)
 include(StarLua)
@@ -287,16 +399,28 @@ endif()
 # explicitly link the relevant groups with LINK_ONLY for their object closure.
 if(STAR_SYSTEM_WINDOWS)
   enable_language(RC)
-  target_link_libraries(star_core_dependencies INTERFACE ws2_32 iphlpapi shlwapi dbghelp)
-  target_link_libraries(star_module_dependencies INTERFACE ws2_32 iphlpapi dbghelp)
+  target_link_libraries(
+    star_core_dependencies
+    INTERFACE ws2_32 iphlpapi shlwapi dbghelp
+  )
+  target_link_libraries(
+    star_module_dependencies
+    INTERFACE ws2_32 iphlpapi dbghelp
+  )
 elseif(STAR_SYSTEM_LINUX)
-  target_link_libraries(star_core_dependencies INTERFACE pthread ${CMAKE_DL_LIBS} rt)
+  target_link_libraries(
+    star_core_dependencies
+    INTERFACE pthread ${CMAKE_DL_LIBS} rt
+  )
 elseif(STAR_SYSTEM_FREEBSD)
   target_link_libraries(star_core_dependencies INTERFACE pthread rt)
 elseif(STAR_SYSTEM_NETBSD)
   target_link_libraries(star_core_dependencies INTERFACE pthread rt execinfo)
 elseif(STAR_SYSTEM_HAIKU)
-  target_link_libraries(star_core_dependencies INTERFACE pthread execinfo network)
+  target_link_libraries(
+    star_core_dependencies
+    INTERFACE pthread execinfo network
+  )
   target_link_libraries(star_module_dependencies INTERFACE network)
 endif()
 target_link_libraries(star_module_dependencies INTERFACE ${CMAKE_DL_LIBS})
@@ -308,7 +432,11 @@ target_link_libraries(star_core_dependencies INTERFACE mimalloc-static)
 # Only the headers are used: the engine and direct benchmark consumer inline
 # xxHash, including streaming state, without linking the package's library.
 find_package(xxHash 0.8.3 EXACT CONFIG REQUIRED)
-get_target_property(STAR_XXHASH_INCLUDE_DIRS xxHash::xxhash INTERFACE_INCLUDE_DIRECTORIES)
+get_target_property(
+  STAR_XXHASH_INCLUDE_DIRS
+  xxHash::xxhash
+  INTERFACE_INCLUDE_DIRECTORIES
+)
 
 find_package(zlib-ng CONFIG REQUIRED)
 # Keep project-wide definitions identical across module providers and importers.
@@ -316,7 +444,7 @@ target_compile_definitions(star_build_config INTERFACE WITH_GZFILEOP)
 # vcpkg exports CMake targets; the Nix Meson package exports spng.pc.
 find_package(SPNG 0.7.4 CONFIG QUIET)
 if(TARGET spng::spng_static)
-  # The static target supplies SPNG_STATIC for the Windows header and links ZLIB.
+  # The static target supplies SPNG_STATIC on Windows and links ZLIB.
   set(STAR_SPNG_TARGET spng::spng_static)
 elseif(TARGET spng::spng)
   set(STAR_SPNG_TARGET spng::spng)
@@ -326,7 +454,7 @@ else()
   set(STAR_SPNG_TARGET PkgConfig::STAR_SPNG)
 endif()
 find_package(Freetype MODULE REQUIRED)
-# vcpkg resolves its config package and exports this target under the upstream name.
+# vcpkg exports the config package target under its upstream name.
 if(TARGET freetype AND NOT TARGET Freetype::Freetype)
   add_library(Freetype::Freetype ALIAS freetype)
 endif()
@@ -337,9 +465,17 @@ if(TARGET Vorbis::vorbisfile)
 else()
   find_package(PkgConfig REQUIRED)
   pkg_check_modules(STAR_VORBISFILE REQUIRED IMPORTED_TARGET vorbisfile)
-  target_link_libraries(star_vorbis_dependencies INTERFACE PkgConfig::STAR_VORBISFILE)
+  target_link_libraries(
+    star_vorbis_dependencies
+    INTERFACE PkgConfig::STAR_VORBISFILE
+  )
 endif()
 find_package(zstd CONFIG REQUIRED)
+if(TARGET zstd::libzstd_shared)
+  set(STAR_ZSTD_TARGET zstd::libzstd_shared)
+else()
+  set(STAR_ZSTD_TARGET zstd::libzstd_static)
+endif()
 find_package(imgui CONFIG REQUIRED)
 if(NOT STAR_SYSTEM_HAIKU)
   find_package(re2 CONFIG REQUIRED)
@@ -358,18 +494,23 @@ endif()
 target_link_libraries(star_core_dependencies INTERFACE ${STAR_SODIUM_TARGET})
 target_link_libraries(star_module_dependencies INTERFACE ${STAR_SODIUM_TARGET})
 
-target_link_libraries(star_core_dependencies INTERFACE
-  ${STAR_SPNG_TARGET}
-  star_vorbis_dependencies
-  $<IF:$<TARGET_EXISTS:zstd::libzstd_shared>,zstd::libzstd_shared,zstd::libzstd_static>
-  $<IF:$<TARGET_EXISTS:re2::re2>,re2::re2,re2>)
-target_link_libraries(star_module_dependencies INTERFACE
-  zlib-ng::zlib CURL::libcurl star_vorbis_dependencies)
+target_link_libraries(
+  star_core_dependencies
+  INTERFACE
+    ${STAR_SPNG_TARGET}
+    star_vorbis_dependencies
+    ${STAR_ZSTD_TARGET}
+    $<IF:$<TARGET_EXISTS:re2::re2>,re2::re2,re2>
+)
+target_link_libraries(
+  star_module_dependencies
+  INTERFACE zlib-ng::zlib CURL::libcurl star_vorbis_dependencies
+)
 # Lua's ImGui bindings are available in headless builds too.
 target_link_libraries(star_extern_dependencies INTERFACE imgui::imgui)
 
 if(STAR_SYSTEM_FAMILY STREQUAL "unix" AND NOT STAR_SYSTEM_HAIKU)
-  set_flag(STAR_USE_CPPTRACE)
+  SET_FLAG(STAR_USE_CPPTRACE)
   find_package(cpptrace CONFIG REQUIRED)
   target_link_libraries(star_core_dependencies INTERFACE cpptrace::cpptrace)
   message(STATUS "Using cpptrace")
@@ -382,6 +523,11 @@ if(STAR_BUILD_GUI)
 
   find_package(SDL3 CONFIG REQUIRED)
   find_package(libjpeg-turbo 3.1 CONFIG REQUIRED)
+  if(TARGET libjpeg-turbo::turbojpeg)
+    set(STAR_TURBOJPEG_TARGET libjpeg-turbo::turbojpeg)
+  else()
+    set(STAR_TURBOJPEG_TARGET libjpeg-turbo::turbojpeg-static)
+  endif()
   find_package(WebP CONFIG QUIET)
   if(TARGET WebP::webpdecoder)
     set(STAR_WEBP_DECODER_TARGET WebP::webpdecoder)
@@ -390,7 +536,10 @@ if(STAR_BUILD_GUI)
     pkg_check_modules(STAR_WEBP_DECODER REQUIRED IMPORTED_TARGET libwebpdecoder)
     set(STAR_WEBP_DECODER_TARGET PkgConfig::STAR_WEBP_DECODER)
   endif()
-  set(STAR_SDL_TARGET $<IF:$<TARGET_EXISTS:SDL3::SDL3>,SDL3::SDL3,SDL3::SDL3-static>)
+  set(
+    STAR_SDL_TARGET
+    $<IF:$<TARGET_EXISTS:SDL3::SDL3>,SDL3::SDL3,SDL3::SDL3-static>
+  )
   find_package(Opus CONFIG QUIET)
   if(TARGET Opus::opus)
     set(STAR_OPUS_TARGET Opus::opus)
@@ -405,29 +554,58 @@ if(STAR_BUILD_GUI)
   add_library(star_shaderc_dependencies INTERFACE)
   find_package(unofficial-shaderc CONFIG QUIET)
   if(TARGET unofficial::shaderc::shaderc)
-    target_link_libraries(star_shaderc_dependencies INTERFACE unofficial::shaderc::shaderc)
+    target_link_libraries(
+      star_shaderc_dependencies
+      INTERFACE unofficial::shaderc::shaderc
+    )
   else()
     # Nix's unvendored shaderc archive does not contain its external static
     # glslang/SPIRV-Tools closure. Use their exported targets, not -lstdc++ or
     # a shared distro shaderc built against a different C++ ABI.
     find_path(STAR_SHADERC_INCLUDE_DIR shaderc/shaderc.h REQUIRED)
     find_library(STAR_SHADERC_COMBINED_LIBRARY NAMES shaderc_combined REQUIRED)
-    target_include_directories(star_shaderc_dependencies SYSTEM INTERFACE ${STAR_SHADERC_INCLUDE_DIR})
+    target_include_directories(
+      star_shaderc_dependencies
+      SYSTEM
+      INTERFACE ${STAR_SHADERC_INCLUDE_DIR}
+    )
     find_package(glslang CONFIG REQUIRED)
     find_package(SPIRV-Tools-opt CONFIG REQUIRED)
-    target_link_libraries(star_shaderc_dependencies INTERFACE
-      "${STAR_SHADERC_COMBINED_LIBRARY}" glslang::SPIRV SPIRV-Tools-opt)
+    target_link_libraries(
+      star_shaderc_dependencies
+      INTERFACE
+        "${STAR_SHADERC_COMBINED_LIBRARY}"
+        glslang::SPIRV
+        SPIRV-Tools-opt
+    )
   endif()
-  target_link_libraries(star_application_dependencies INTERFACE
-    ${STAR_SDL_TARGET} Vulkan::Vulkan star_shaderc_dependencies
-    $<IF:$<TARGET_EXISTS:imgui::imgui_backends>,imgui::imgui_backends,imgui::imgui>)
-  target_link_libraries(star_voice_dependencies INTERFACE ${STAR_SDL_TARGET} ${STAR_OPUS_TARGET})
-  target_link_libraries(star_client_dependencies INTERFACE
-    imgui::imgui
-    $<TARGET_NAME_IF_EXISTS:SDL3::SDL3main>)
+  if(TARGET imgui::imgui_backends)
+    set(STAR_IMGUI_BACKEND_TARGET imgui::imgui_backends)
+  else()
+    set(STAR_IMGUI_BACKEND_TARGET imgui::imgui)
+  endif()
+  target_link_libraries(
+    star_application_dependencies
+    INTERFACE
+      ${STAR_SDL_TARGET}
+      Vulkan::Vulkan
+      star_shaderc_dependencies
+      ${STAR_IMGUI_BACKEND_TARGET}
+  )
+  target_link_libraries(
+    star_voice_dependencies
+    INTERFACE ${STAR_SDL_TARGET} ${STAR_OPUS_TARGET}
+  )
+  target_link_libraries(
+    star_client_dependencies
+    INTERFACE imgui::imgui $<TARGET_NAME_IF_EXISTS:SDL3::SDL3main>
+  )
 
   if(STAR_SYSTEM_MACOS)
-    target_link_libraries(star_application_dependencies INTERFACE "-framework CoreAudio")
+    target_link_libraries(
+      star_application_dependencies
+      INTERFACE "-framework CoreAudio"
+    )
   endif()
 
   if(STAR_ENABLE_STEAM_INTEGRATION)
@@ -445,16 +623,27 @@ endif()
 set(BUILD_SHARED_LIBS false)
 
 # First set output dir for the generic no-config case (e.g. macos / linux)
-set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${PROJECT_SOURCE_DIR}/../dist" CACHE PATH "Runtime output for this build tree")
+set(
+  CMAKE_RUNTIME_OUTPUT_DIRECTORY
+  "${PROJECT_SOURCE_DIR}/../dist"
+  CACHE PATH
+  "Runtime output for this build tree"
+)
 
 # Second, set output dir for multi-config builds (e.g. msvc)
 foreach(OUTPUTCONFIG ${CMAKE_CONFIGURATION_TYPES})
   string(TOUPPER ${OUTPUTCONFIG} OUTPUTCONFIG)
-  set(CMAKE_RUNTIME_OUTPUT_DIRECTORY_${OUTPUTCONFIG} "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}")
+  set(
+    CMAKE_RUNTIME_OUTPUT_DIRECTORY_${OUTPUTCONFIG}
+    "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}"
+  )
 endforeach(OUTPUTCONFIG CMAKE_CONFIGURATION_TYPES)
 
-configure_file("${PROJECT_SOURCE_DIR}/../doc/OPENSOURCE.md"
-  "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/OPENSOURCE.md" COPYONLY)
+configure_file(
+  "${PROJECT_SOURCE_DIR}/../doc/OPENSOURCE.md"
+  "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/OPENSOURCE.md"
+  COPYONLY
+)
 
 if(WIN32 OR APPLE)
   # Build-tree executables share this directory, including Steam's @loader_path
@@ -462,19 +651,29 @@ if(WIN32 OR APPLE)
   foreach(sdk SteamApi::SteamApi DiscordApi::DiscordApi)
     if(TARGET ${sdk})
       get_target_property(sdk_runtime ${sdk} IMPORTED_LOCATION)
-      configure_file("${sdk_runtime}" "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/" COPYONLY)
+      configure_file(
+        "${sdk_runtime}"
+        "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/"
+        COPYONLY
+      )
     endif()
   endforeach()
 endif()
 
 if(STAR_SYSTEM_WINDOWS AND CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
   # vcpkg's Windows app-local helper requires a Windows PowerShell host.
-  file(GLOB STAR_WINDOWS_RUNTIME_DLLS
-    "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/bin/*.dll")
+  file(
+    GLOB STAR_WINDOWS_RUNTIME_DLLS
+    "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/bin/*.dll"
+  )
   file(MAKE_DIRECTORY "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}")
   foreach(runtime_dll IN LISTS STAR_WINDOWS_RUNTIME_DLLS)
     get_filename_component(runtime_dll_name "${runtime_dll}" NAME)
-    file(COPY_FILE "${runtime_dll}" "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/${runtime_dll_name}" ONLY_IF_DIFFERENT)
+    file(
+      COPY_FILE "${runtime_dll}"
+      "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/${runtime_dll_name}"
+      ONLY_IF_DIFFERENT
+    )
   endforeach()
 endif()
 
@@ -483,17 +682,19 @@ set(STAR_EXTERN_INCLUDES ${PROJECT_SOURCE_DIR}/extern)
 add_subdirectory(extern)
 
 # Core support code, not specific to starbound.
-set(STAR_CORE_INCLUDES
-    ${PROJECT_SOURCE_DIR}/core
-    ${PROJECT_SOURCE_DIR}/core/scripting
+set(
+  STAR_CORE_INCLUDES
+  ${PROJECT_SOURCE_DIR}/core
+  ${PROJECT_SOURCE_DIR}/core/scripting
 )
 add_subdirectory(core)
 
 # Less general purpose code than core that is available to both the game and
 # application modules.
-set(STAR_BASE_INCLUDES
-    ${PROJECT_SOURCE_DIR}/base
-    ${PROJECT_SOURCE_DIR}/base/scripting
+set(
+  STAR_BASE_INCLUDES
+  ${PROJECT_SOURCE_DIR}/base
+  ${PROJECT_SOURCE_DIR}/base/scripting
 )
 add_subdirectory(base)
 
@@ -502,14 +703,15 @@ set(STAR_PLATFORM_INCLUDES ${PROJECT_SOURCE_DIR}/platform)
 add_subdirectory(platform)
 
 # Core game logic used by both server and client.
-set(STAR_GAME_INCLUDES
-    ${PROJECT_SOURCE_DIR}/game
-    ${PROJECT_SOURCE_DIR}/game/interfaces
-    ${PROJECT_SOURCE_DIR}/game/items
-    ${PROJECT_SOURCE_DIR}/game/objects
-    ${PROJECT_SOURCE_DIR}/game/scripting
-    ${PROJECT_SOURCE_DIR}/game/terrain
-  )
+set(
+  STAR_GAME_INCLUDES
+  ${PROJECT_SOURCE_DIR}/game
+  ${PROJECT_SOURCE_DIR}/game/interfaces
+  ${PROJECT_SOURCE_DIR}/game/items
+  ${PROJECT_SOURCE_DIR}/game/objects
+  ${PROJECT_SOURCE_DIR}/game/scripting
+  ${PROJECT_SOURCE_DIR}/game/terrain
+)
 add_subdirectory(game)
 
 option(STAR_BUILD_BENCHMARKS "Build standalone performance benchmarks" OFF)
@@ -517,8 +719,10 @@ if(BUILD_TESTING OR STAR_BUILD_BENCHMARKS)
   add_library(star_dynamic_lib_fixture SHARED test/dynamic_lib_fixture.c)
   target_link_libraries(star_dynamic_lib_fixture PRIVATE star_build_config)
   if(DEFINED STAR_DYNAMIC_LIB_FIXTURE_DIR)
-    set_target_properties(star_dynamic_lib_fixture PROPERTIES
-      LIBRARY_OUTPUT_DIRECTORY "${STAR_DYNAMIC_LIB_FIXTURE_DIR}")
+    set_target_properties(
+      star_dynamic_lib_fixture
+      PROPERTIES LIBRARY_OUTPUT_DIRECTORY "${STAR_DYNAMIC_LIB_FIXTURE_DIR}"
+    )
   endif()
 endif()
 if(BUILD_TESTING)
@@ -564,7 +768,10 @@ if(STAR_BUILD_GUI)
     find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets)
     get_target_property(qt_core_type Qt6::Core TYPE)
     if(NOT qt_core_type STREQUAL "STATIC_LIBRARY")
-      message(FATAL_ERROR "Qt tools require static Qt built with xclang's bundled libc++.")
+      message(
+        FATAL_ERROR
+        "Qt tools require static Qt built with xclang's bundled libc++."
+      )
     endif()
     if(STAR_SYSTEM_WINDOWS)
       set(STAR_QT_PLATFORM_PLUGIN Qt6::QWindowsIntegrationPlugin)
@@ -579,20 +786,29 @@ if(STAR_BUILD_GUI)
     function(star_module_moc target interface output)
       set(moc_includes)
       foreach(qt_target Qt6::Core Qt6::Gui Qt6::Widgets)
-        get_target_property(qt_includes ${qt_target} INTERFACE_INCLUDE_DIRECTORIES)
+        get_target_property(
+          qt_includes
+          ${qt_target}
+          INTERFACE_INCLUDE_DIRECTORIES
+        )
         foreach(directory IN LISTS qt_includes)
           list(APPEND moc_includes "-I${directory}")
         endforeach()
       endforeach()
       set(moc_source "${CMAKE_CURRENT_SOURCE_DIR}/${interface}")
       set(moc_output "${CMAKE_CURRENT_BINARY_DIR}/${output}")
-      add_custom_command(OUTPUT "${moc_output}"
-        COMMAND Qt6::moc -i ${moc_includes}
-          -DQT_CORE_LIB -DQT_GUI_LIB -DQT_WIDGETS_LIB
-          "${moc_source}" -o "${moc_output}"
+      add_custom_command(
+        OUTPUT "${moc_output}"
+        COMMAND
+          Qt6::moc -i ${moc_includes} -DQT_CORE_LIB -DQT_GUI_LIB
+          -DQT_WIDGETS_LIB "${moc_source}" -o "${moc_output}"
         DEPENDS "${moc_source}" Qt6::moc
-        VERBATIM)
-      set_source_files_properties("${moc_output}" PROPERTIES HEADER_FILE_ONLY TRUE)
+        VERBATIM
+      )
+      set_source_files_properties(
+        "${moc_output}"
+        PROPERTIES HEADER_FILE_ONLY TRUE
+      )
       target_sources(${target} PRIVATE "${moc_output}")
     endfunction()
     add_subdirectory(json_tool)
@@ -606,5 +822,3 @@ endif()
 # Check the complete target graph, including optional tools and tests, only once
 # all subdirectories have declared their source and usage requirements.
 cmake_language(DEFER CALL star_check_language_directory "${PROJECT_SOURCE_DIR}")
-
-

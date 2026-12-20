@@ -7,7 +7,11 @@ set(lua_patch_script "${CMAKE_CURRENT_LIST_DIR}/StarPatchLua.cmake")
 set_property(
   DIRECTORY
   APPEND
-  PROPERTY CMAKE_CONFIGURE_DEPENDS "${lua_metadata}" "${lua_patch}" "${lua_patch_script}"
+  PROPERTY
+    CMAKE_CONFIGURE_DEPENDS
+      "${lua_metadata}"
+      "${lua_patch}"
+      "${lua_patch_script}"
 )
 file(READ "${lua_metadata}" lua_metadata_json)
 string(JSON lua_version GET "${lua_metadata_json}" version)
@@ -16,7 +20,10 @@ string(JSON lua_sha256 GET "${lua_metadata_json}" sha256)
 set(lua_patch_state "${CMAKE_BINARY_DIR}/_deps/star_lua-${lua_sha256}-patch")
 
 # Nix devShells export the standard override, while an explicit -D wins.
-if(NOT DEFINED FETCHCONTENT_SOURCE_DIR_STAR_LUA AND DEFINED ENV{FETCHCONTENT_SOURCE_DIR_STAR_LUA})
+if(
+  NOT DEFINED FETCHCONTENT_SOURCE_DIR_STAR_LUA
+  AND DEFINED ENV{FETCHCONTENT_SOURCE_DIR_STAR_LUA}
+)
   set(
     FETCHCONTENT_SOURCE_DIR_STAR_LUA
     "$ENV{FETCHCONTENT_SOURCE_DIR_STAR_LUA}"
@@ -58,7 +65,8 @@ if(NOT FETCHCONTENT_SOURCE_DIR_STAR_LUA)
   execute_process(
     COMMAND
       "${CMAKE_COMMAND}" "-DSTAR_LUA_SOURCE_DIR=${star_lua_SOURCE_DIR}"
-      "-DSTAR_LUA_PATCH=${lua_patch}" "-DSTAR_LUA_PATCH_STATE=${lua_patch_state}"
+      "-DSTAR_LUA_PATCH=${lua_patch}"
+      "-DSTAR_LUA_PATCH_STATE=${lua_patch_state}"
       "-DGIT_EXECUTABLE=${GIT_EXECUTABLE}" -P "${lua_patch_script}"
     RESULT_VARIABLE lua_patch_result
   )

@@ -12,7 +12,9 @@ function(star_source_identifier source_root output_var)
 
   # Explicitly select this checkout, including a linked worktree's .git file.
   execute_process(
-    COMMAND "${GIT_EXECUTABLE}" "--git-dir=${git_marker}" rev-parse --verify "HEAD^{commit}"
+    COMMAND
+      "${GIT_EXECUTABLE}" "--git-dir=${git_marker}" rev-parse --verify
+      "HEAD^{commit}"
     RESULT_VARIABLE result
     OUTPUT_VARIABLE revision
     OUTPUT_STRIP_TRAILING_WHITESPACE
@@ -23,7 +25,8 @@ function(star_source_identifier source_root output_var)
   endif()
 
   execute_process(
-    COMMAND "${GIT_EXECUTABLE}" "--git-dir=${git_marker}" symbolic-ref --quiet HEAD
+    COMMAND
+      "${GIT_EXECUTABLE}" "--git-dir=${git_marker}" symbolic-ref --quiet HEAD
     RESULT_VARIABLE result
     OUTPUT_VARIABLE head_ref
     OUTPUT_STRIP_TRAILING_WHITESPACE
@@ -36,11 +39,17 @@ function(star_source_identifier source_root output_var)
   endif()
 
   if(NOT IS_DIRECTORY "${git_marker}")
-    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${git_marker}")
+    set_property(
+      DIRECTORY
+      APPEND
+      PROPERTY CMAKE_CONFIGURE_DEPENDS "${git_marker}"
+    )
   endif()
   foreach(ref IN LISTS refs_to_watch)
     execute_process(
-      COMMAND "${GIT_EXECUTABLE}" "--git-dir=${git_marker}" rev-parse --git-path "${ref}"
+      COMMAND
+        "${GIT_EXECUTABLE}" "--git-dir=${git_marker}" rev-parse --git-path
+        "${ref}"
       WORKING_DIRECTORY "${source_root}"
       RESULT_VARIABLE result
       OUTPUT_VARIABLE ref_path
@@ -60,6 +69,10 @@ function(star_source_identifier source_root output_var)
       cmake_path(GET ref_path PARENT_PATH ref_path)
     endwhile()
     string(REPLACE ";" "\\;" ref_path "${ref_path}")
-    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${ref_path}")
+    set_property(
+      DIRECTORY
+      APPEND
+      PROPERTY CMAKE_CONFIGURE_DEPENDS "${ref_path}"
+    )
   endforeach()
 endfunction()

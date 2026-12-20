@@ -19,7 +19,11 @@ endif()
 
 set(_steam_required_vars STEAM_API_LIBRARY STEAM_API_INCLUDE_DIR)
 if(WIN32)
-  get_filename_component(_steam_library_directory "${STEAM_API_LIBRARY}" DIRECTORY)
+  get_filename_component(
+    _steam_library_directory
+    "${STEAM_API_LIBRARY}"
+    DIRECTORY
+  )
   find_file(
     STEAM_API_RUNTIME
     NAMES "${_steam_library_name}.dll"
@@ -32,7 +36,10 @@ if(WIN32)
 endif()
 
 include(FindPackageHandleStandardArgs)
-find_package_handle_standard_args(SteamApi REQUIRED_VARS ${_steam_required_vars})
+find_package_handle_standard_args(
+  SteamApi
+  REQUIRED_VARS ${_steam_required_vars}
+)
 
 if(SteamApi_FOUND AND NOT TARGET SteamApi::SteamApi)
   # The manual-dispatch test supplies its own C ABI and only uses the headers.
@@ -47,10 +54,15 @@ if(SteamApi_FOUND AND NOT TARGET SteamApi::SteamApi)
   if(WIN32)
     set_target_properties(
       SteamApi::SteamApi
-      PROPERTIES IMPORTED_IMPLIB "${STEAM_API_LIBRARY}" IMPORTED_LOCATION "${STEAM_API_RUNTIME}"
+      PROPERTIES
+        IMPORTED_IMPLIB "${STEAM_API_LIBRARY}"
+        IMPORTED_LOCATION "${STEAM_API_RUNTIME}"
     )
   else()
-    set_target_properties(SteamApi::SteamApi PROPERTIES IMPORTED_LOCATION "${STEAM_API_LIBRARY}")
+    set_target_properties(
+      SteamApi::SteamApi
+      PROPERTIES IMPORTED_LOCATION "${STEAM_API_LIBRARY}"
+    )
   endif()
 endif()
 

@@ -39,7 +39,10 @@ foreach(binary IN LISTS binaries)
     string(STRIP "${dll}" dll)
     string(TOLOWER "${dll}" lower_dll)
     set(os_dll FALSE)
-    if(lower_dll MATCHES "^(api-ms-win-|ext-ms-win-)" OR EXISTS "$ENV{SystemRoot}/System32/${dll}")
+    if(
+      lower_dll MATCHES "^(api-ms-win-|ext-ms-win-)"
+      OR EXISTS "$ENV{SystemRoot}/System32/${dll}"
+    )
       set(os_dll TRUE)
     endif()
     # A runner's installed VC redistributable is not an OS dependency.
@@ -50,8 +53,14 @@ foreach(binary IN LISTS binaries)
       continue()
     endif()
     # These are the only executables in the DLL-free server distribution.
-    if(name STREQUAL "asterbound_server.exe" OR name STREQUAL "btree_repacker.exe")
-      message(FATAL_ERROR "Server distribution cannot load non-OS DLL ${dll} imported by ${name}")
+    if(
+      name STREQUAL "asterbound_server.exe"
+      OR name STREQUAL "btree_repacker.exe"
+    )
+      message(
+        FATAL_ERROR
+        "Server distribution cannot load non-OS DLL ${dll} imported by ${name}"
+      )
     endif()
     if(NOT EXISTS "${dist}/${dll}")
       message(FATAL_ERROR "Unbundled DLL ${dll} imported by ${name}")
@@ -67,6 +76,9 @@ execute_process(
   RESULT_VARIABLE status
 )
 if(NOT status EQUAL 0)
-  message(FATAL_ERROR "Windows server runtime failed (${status}): ${version}${error}")
+  message(
+    FATAL_ERROR
+    "Windows server runtime failed (${status}): ${version}${error}"
+  )
 endif()
 message(STATUS "Windows server runtime: ${version}")

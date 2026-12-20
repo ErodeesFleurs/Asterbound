@@ -1,11 +1,28 @@
 function(star_add_utility name with_game)
-  add_executable(${name} ${name}.cpp ${ARGN}
-    $<TARGET_OBJECTS:star_extern> $<TARGET_OBJECTS:star_core>)
-  target_include_directories(${name} PRIVATE
-    ${STAR_EXTERN_INCLUDES} ${STAR_CORE_INCLUDES} ${STAR_BASE_INCLUDES}
-    ${STAR_PLATFORM_INCLUDES} ${STAR_GAME_INCLUDES})
-  target_link_libraries(${name} PRIVATE star_base_modules star_build_config
-    $<LINK_ONLY:star_core_dependencies> $<LINK_ONLY:star_extern_dependencies>)
+  add_executable(
+    ${name}
+    ${name}.cpp
+    ${ARGN}
+    $<TARGET_OBJECTS:star_extern>
+    $<TARGET_OBJECTS:star_core>
+  )
+  target_include_directories(
+    ${name}
+    PRIVATE
+      ${STAR_EXTERN_INCLUDES}
+      ${STAR_CORE_INCLUDES}
+      ${STAR_BASE_INCLUDES}
+      ${STAR_PLATFORM_INCLUDES}
+      ${STAR_GAME_INCLUDES}
+  )
+  target_link_libraries(
+    ${name}
+    PRIVATE
+      star_base_modules
+      star_build_config
+      $<LINK_ONLY:star_core_dependencies>
+      $<LINK_ONLY:star_extern_dependencies>
+  )
   if(with_game)
     target_sources(${name} PRIVATE $<TARGET_OBJECTS:star_game>)
     target_link_libraries(${name} PRIVATE star_game_modules)
@@ -29,7 +46,10 @@ endif()
 # Maintenance utilities are kept outside release builds.
 if(STAR_BUILD_DEV_TOOLS)
   star_add_utility(update_tilesets TRUE tileset_updater.cpp)
-  target_sources(update_tilesets PRIVATE FILE_SET CXX_MODULES FILES tileset_updater.cppm)
+  target_sources(
+    update_tilesets
+    PRIVATE FILE_SET CXX_MODULES FILES tileset_updater.cppm
+  )
   star_image_math(update_tilesets.cpp)
   star_add_utility(fix_embedded_tilesets TRUE)
   star_add_utility(map_grep TRUE)

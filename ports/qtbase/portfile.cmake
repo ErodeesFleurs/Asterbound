@@ -1,10 +1,15 @@
-# Keep the pinned port and explicitly include the headers for getenv and std::free.
+# Keep the pinned port and include headers for getenv and std::free.
+string(
+  CONCAT registry_sha512
+  "7304d9591cb925a71e92bf9c783fefd75b78c1aa31f4eb409f4a2d2169e2983f"
+  "04af0e919cb444832044408c4e77bfb79836d5107c284e78b7dcec5271eadacb"
+)
 vcpkg_from_github(
-    OUT_SOURCE_PATH upstream
-    REPO microsoft/vcpkg
-    REF d015e31e90838a4c9dfa3eed45979bc70d9357fc
-    SHA512 7304d9591cb925a71e92bf9c783fefd75b78c1aa31f4eb409f4a2d2169e2983f04af0e919cb444832044408c4e77bfb79836d5107c284e78b7dcec5271eadacb
-    PATCHES register-patches.patch
+  OUT_SOURCE_PATH upstream
+  REPO microsoft/vcpkg
+  REF d015e31e90838a4c9dfa3eed45979bc70d9357fc
+  SHA512 "${registry_sha512}"
+  PATCHES register-patches.patch
 )
 set(overlay_port_dir "${CURRENT_PORT_DIR}")
 set(CURRENT_PORT_DIR "${upstream}/ports/qtbase")

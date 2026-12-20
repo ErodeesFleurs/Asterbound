@@ -1,590 +1,657 @@
-set (star_game_SOURCES
-
-
-
-    scripting/StarLuaComponents.cpp
-    scripting/StarLuaEntityUserdata.cpp
-    scripting/StarLuaGameConverters.cpp
-    scripting/StarLuaRoot.cpp
-    scripting/StarScriptableThread.cpp
-  )
+set(
+  star_game_SOURCES
+  scripting/StarLuaComponents.cpp
+  scripting/StarLuaEntityUserdata.cpp
+  scripting/StarLuaGameConverters.cpp
+  scripting/StarLuaRoot.cpp
+  scripting/StarScriptableThread.cpp
+)
 
 add_library(star_game_types STATIC)
-target_sources(star_game_types PUBLIC FILE_SET CXX_MODULES FILES
-    StarGameTypes.cppm)
-target_include_directories(star_game_types PRIVATE
+target_sources(
+  star_game_types
+  PUBLIC FILE_SET CXX_MODULES FILES StarGameTypes.cppm
+)
+target_include_directories(
+  star_game_types
+  PRIVATE
     ${STAR_EXTERN_INCLUDES}
     ${STAR_CORE_INCLUDES}
     ${STAR_BASE_INCLUDES}
-    ${STAR_GAME_INCLUDES})
-target_link_libraries(star_game_types PUBLIC star_base_modules PRIVATE star_build_config)
+    ${STAR_GAME_INCLUDES}
+)
+target_link_libraries(
+  star_game_types
+  PUBLIC star_base_modules
+  PRIVATE star_build_config
+)
 set_target_properties(star_game_types PROPERTIES CXX_SCAN_FOR_MODULES ON)
 
 add_library(star_simulation_boundary STATIC)
-target_sources(star_simulation_boundary PUBLIC FILE_SET CXX_MODULES FILES
-    StarSimulationBoundary.cppm
-    StarSimulationGraph.cppm
-    StarWorldSimulation.cppm)
+target_sources(
+  star_simulation_boundary
+  PUBLIC
+    FILE_SET CXX_MODULES
+      FILES
+        StarSimulationBoundary.cppm
+        StarSimulationGraph.cppm
+        StarWorldSimulation.cppm
+)
 target_sources(star_simulation_boundary PRIVATE StarWorldSimulation.cpp)
-target_include_directories(star_simulation_boundary PRIVATE
+target_include_directories(
+  star_simulation_boundary
+  PRIVATE
     ${STAR_EXTERN_INCLUDES}
     ${STAR_CORE_INCLUDES}
     ${STAR_BASE_INCLUDES}
-    ${STAR_GAME_INCLUDES})
-target_link_libraries(star_simulation_boundary PUBLIC star_base_modules star_game_types PRIVATE star_build_config)
-set_target_properties(star_simulation_boundary PROPERTIES CXX_SCAN_FOR_MODULES ON)
+    ${STAR_GAME_INCLUDES}
+)
+target_link_libraries(
+  star_simulation_boundary
+  PUBLIC star_base_modules star_game_types
+  PRIVATE star_build_config
+)
+set_target_properties(
+  star_simulation_boundary
+  PROPERTIES CXX_SCAN_FOR_MODULES ON
+)
 
 # Compile the contracts without access to Root or game catalogs. A reverse
 # import is a module dependency error, not a convention checked by name.
-add_library(star_content_contracts STATIC
-    StarPersistenceRuntime.cpp
-    StarModStorage.cpp)
-target_sources(star_content_contracts PUBLIC FILE_SET CXX_MODULES FILES
-    StarResourceGraph.cppm
-    StarResourceLoader.cppm
-    StarContentRuntime.cppm
-    StarPersistenceRuntime.cppm
-    StarModStorage.cppm)
-target_include_directories(star_content_contracts PRIVATE
+add_library(
+  star_content_contracts
+  STATIC
+  StarPersistenceRuntime.cpp
+  StarModStorage.cpp
+)
+target_sources(
+  star_content_contracts
+  PUBLIC
+    FILE_SET CXX_MODULES
+      FILES
+        StarResourceGraph.cppm
+        StarResourceLoader.cppm
+        StarContentRuntime.cppm
+        StarPersistenceRuntime.cppm
+        StarModStorage.cppm
+)
+target_include_directories(
+  star_content_contracts
+  PRIVATE
     ${STAR_EXTERN_INCLUDES}
     ${STAR_CORE_INCLUDES}
     ${STAR_BASE_INCLUDES}
-    ${STAR_GAME_INCLUDES})
-target_link_libraries(star_content_contracts PUBLIC star_base_modules PRIVATE star_build_config)
+    ${STAR_GAME_INCLUDES}
+)
+target_link_libraries(
+  star_content_contracts
+  PUBLIC star_base_modules
+  PRIVATE star_build_config
+)
 set_target_properties(star_content_contracts PROPERTIES CXX_SCAN_FOR_MODULES ON)
 
-add_library (star_game_module_interfaces OBJECT)
-target_sources (star_game_module_interfaces PUBLIC FILE_SET CXX_MODULES FILES
-    StarMessageTypes.cppm
-    StarEntityMessagePromiseQueue.cppm
-    scripting/StarLuaRoot.cppm
-    scripting/StarLuaComponents.cppm
-    scripting/StarLuaGameConverters.cppm
-    scripting/StarLuaAnimationComponent.cppm
-    scripting/StarLuaActorMovementComponent.cppm
-    scripting/StarScriptableThread.cppm
-    StarItem.cppm
-    StarItemDrop.cppm
-    StarMonster.cppm
-    StarNpc.cppm
-    StarObject.cppm
-    StarPlant.cppm
-    StarPlayer.cppm
-    StarProjectile.cppm
-    StarStagehand.cppm
-    StarVehicle.cppm
-    StarHumanoid.cppm
-    StarNetworkedAnimator.cppm
-    StarStatusController.cppm
-    StarInput.cppm
-    StarNetPackets.cppm
-    items/StarArmors.cppm
-    items/StarAugmentItem.cppm
-    items/StarTools.cppm
-    objects/StarContainerObject.cppm
-    StarWorldServices.cppm
-    StarWorldScripts.cppm
-    StarWorldActor.cppm
-    StarSimulationRuntime.cppm
-    StarWorldServer.cppm
-    StarReplayIdentity.cppm
-    StarWorldReplay.cppm
-    StarWorldClient.cppm
-    StarWorldImpl.cppm
-    StarWorldStorage.cppm
-    StarWorldTemplate.cppm
-    StarWorldLayout.cppm
-    StarUniverseServer.cppm
-    StarUniverseClient.cppm
-    StarSystemWorld.cppm
-    StarSystemWorldClient.cppm
-    StarSystemWorldServer.cppm
-    StarWorldClientThread.cppm
-    StarTileSectorArray.cppm
-    StarDungeonGenerator.cppm
-    StarRoot.cppm
-    StarRootLoader.cppm
-    scripting/StarEntityLuaBindings.cppm
-    scripting/StarMovementControllerLuaBindings.cppm
-    scripting/StarWorldLuaBindings.cppm
-    scripting/StarLuaHttpBindings.cppm
-    scripting/StarPlayerLuaBindings.cppm
-    scripting/StarRootLuaBindings.cppm
-    scripting/StarItemLuaBindings.cppm
-    scripting/StarStatusControllerLuaBindings.cppm
-    scripting/StarFireableItemLuaBindings.cppm
-    scripting/StarNetworkedAnimatorLuaBindings.cppm
-    scripting/StarCelestialLuaBindings.cppm
-    scripting/StarUniverseServerLuaBindings.cppm
-    scripting/StarCameraLuaBindings.cppm
-    scripting/StarInputLuaBindings.cppm
-    scripting/StarTeamClientLuaBindings.cppm
-    scripting/StarSongbookLuaBindings.cppm
-    scripting/StarBehaviorLuaBindings.cppm
-    scripting/StarUniverseClientLuaBindings.cppm
-    scripting/StarScriptedAnimatorLuaBindings.cppm
-    scripting/StarConfigLuaBindings.cppm
-    terrain/StarBasicSelectors.cppm
-    terrain/StarCompositionSelectors.cppm
-    terrain/StarTransformSelectors.cppm
-    terrain/StarPerlinSelector.cppm
-    terrain/StarIslandSurfaceSelector.cppm
-    terrain/StarRidgeBlocksSelector.cppm
-    terrain/StarKarstCave.cppm
-    terrain/StarWormCave.cppm
-    terrain/StarCacheSelector.cppm
-    objects/StarTeleporterObject.cppm
-    objects/StarPhysicsObject.cppm
-    objects/StarLoungeableObject.cppm
-    objects/StarFarmableObject.cppm
-    items/StarThrownItem.cppm
-    items/StarUnlockItem.cppm
-    items/StarBlueprintItem.cppm
-    items/StarCodexItem.cppm
-    items/StarCurrency.cppm
-    items/StarConsumableItem.cppm
-    items/StarInspectionTool.cppm
-    items/StarInstrumentItem.cppm
-    items/StarLiquidItem.cppm
-    items/StarMaterialItem.cppm
-    items/StarActiveItem.cppm
-    items/StarFlashlight.cppm
-    items/StarTillingTool.cppm
-    items/StarObjectItem.cppm
-    StarDungeonImagePart.cppm
-    StarDungeonTMXPart.cppm
-    StarMicroDungeon.cppm
-    StarWorldGeneration.cppm
-    StarDanceDatabase.cppm
-    StarTechDatabase.cppm
-    StarCodexDatabase.cppm
-    StarCollectionDatabase.cppm
-    StarStagehandDatabase.cppm
-    StarEmoteProcessor.cppm
-    StarDamageDatabase.cppm
-    StarEffectSourceDatabase.cppm
-    StarParticleDatabase.cppm
-    StarRadioMessageDatabase.cppm
-    StarStatusEffectDatabase.cppm
-    StarQuestTemplateDatabase.cppm
-    StarSpawnTypeDatabase.cppm
-    StarTenantDatabase.cppm
-    StarStatisticsDatabase.cppm
-    StarVersioningDatabase.cppm
-    StarLiquidsDatabase.cppm
-    StarTerrainDatabase.cppm
-    StarTilesetDatabase.cppm
-    StarBehaviorDatabase.cppm
-    StarAiDatabase.cppm
-    StarSpeciesDatabase.cppm
-    StarVehicleDatabase.cppm
-    StarProjectileDatabase.cppm
-    StarPlantDatabase.cppm
-    StarNpcDatabase.cppm
-    StarObjectDatabase.cppm
-    StarItemDatabase.cppm
-    StarMaterialDatabase.cppm
-    StarMonsterDatabase.cppm
-    StarCelestialDatabase.cppm
-    StarImageMetadataDatabase.cppm
-    StarBiomeDatabase.cppm
-    StarStoredFunctions.cppm
-    StarTreasure.cppm
-    StarNameGenerator.cppm
-    StarRebuilder.cppm
-    StarStatSet.cppm
-    StarStatCollection.cppm
-    StarAnimation.cppm
-    StarAmbient.cppm
-    StarPlayerBlueprints.cppm
-    StarPlayerCodexes.cppm
-    StarPlayerLog.cppm
-    StarPlayerTech.cppm
-    StarPlayerUniverseMap.cppm
-    StarUniverseSettings.cppm
-    StarWorldStructure.cppm
-    StarChatProcessor.cppm
-    StarItemBag.cppm
-    StarPlayerInventory.cppm
-    StarPlayerStorage.cppm
-    StarStatistics.cppm
-    StarPlayerCompanions.cppm
-    StarPlayerDeployment.cppm
-    StarContextNetState.cppm
-    StarClientContext.cppm
-    StarServerClientContext.cppm
-    StarPlayerFactory.cppm
-    StarEntityFactory.cppm
-    StarTeamClient.cppm
-    StarTeamManager.cppm
-    StarWorldClientState.cppm
-    StarInterpolationTracker.cppm
-    StarParticleManager.cppm
-    StarWireProcessor.cppm
-    StarEffectEmitter.cppm
-    StarDamageManager.cppm
-    StarBehaviorState.cppm
-    StarSpawner.cppm
-    StarSky.cppm
-    StarWeather.cppm
-    StarQuests.cppm
-    StarQuestManager.cppm
-    StarGameTimers.cppm
-    StarForceRegions.cppm
-    StarCollisionGenerator.cppm
-    StarFallingBlocksAgent.cppm
-    StarMotionStorage.cppm
-    StarEntityRegistry.cppm
-    StarEntityMap.cppm
-    StarPlatformerAStar.cppm
-    StarWorldCamera.cppm
-    StarSongbook.cppm
-    StarArmorWearer.cppm
-    StarToolUser.cppm
-    StarTechController.cppm
-    StarCommandProcessor.cppm
-    StarPlantDrop.cppm
-    StarEntitySplash.cppm
-    StarTileDrawer.cppm
-    StarLightSource.cppm
-    StarCodex.cppm
-    StarChatAction.cppm
-    StarLiquidTypes.cppm
-    StarCollisionBlock.cppm
-    StarTileModification.cppm
-    StarTileDamage.cppm
-    StarInteractionTypes.cppm
-    StarChatTypes.cppm
-    StarWeatherTypes.cppm
-    StarInventoryTypes.cppm
-    StarAiTypes.cppm
-    StarPlayerTypes.cppm
-    StarSkyTypes.cppm
-    StarStatusTypes.cppm
-    StarDamageTypes.cppm
-    StarWiring.cppm
-    StarCelestialCoordinate.cppm
-    StarCelestialTypes.cppm
-    StarItemRecipe.cppm
-    StarEntityRenderingTypes.cppm
-    StarSkyRenderData.cppm
-    StarSkyParameters.cppm
-    StarDamage.cppm
-    StarWarping.cppm
-    StarQuestDescriptor.cppm
-    StarPlatformerAStarTypes.cppm
-    StarMaterialTypes.cppm
-    StarMaterialRenderProfile.cppm
-    StarBiomePlacement.cppm
-    StarParallax.cppm
-    StarParticle.cppm
-    StarDrawable.cppm
-    StarWorldRenderData.cppm
-    StarCelestialParameters.cppm
-    StarWorldParameters.cppm
-    StarBiome.cppm
-    StarCelestialGraphics.cppm
-    StarWorldTiles.cppm
-    StarMovementController.cppm
-    StarActorMovementController.cppm
-    StarItemDescriptor.cppm
-    StarEntityRendering.cppm
-    StarNetPacketSocket.cppm
-    StarUniverseConnection.cppm
-    StarWorldServerThread.cppm
-    StarSystemWorldServerThread.cppm
-    interfaces/StarWarpTargetEntity.cppm
-    interfaces/StarUniverse.cppm
-    interfaces/StarRenderableItem.cppm
-    interfaces/StarInteractiveEntity.cppm
-    interfaces/StarContainerEntity.cppm
-    interfaces/StarActorEntity.cppm
-    interfaces/StarWorld.cppm
-    interfaces/StarWireEntity.cppm
-    interfaces/StarMobileEntity.cppm
-    interfaces/StarEntity.cppm
-    interfaces/StarToolUserEntity.cppm
-    interfaces/StarPreviewableItem.cppm
-    interfaces/StarPortraitEntity.cppm
-    interfaces/StarPointableItem.cppm
-    interfaces/StarNonRotatedDrawablesItem.cppm
-    interfaces/StarLoungingEntities.cppm
-    interfaces/StarStatusEffectItem.cppm
-    interfaces/StarTileEntity.cppm
-    interfaces/StarPhysicsEntity.cppm
-    interfaces/StarChattyEntity.cppm
-    interfaces/StarToolUserItem.cppm
-    interfaces/StarScriptedEntity.cppm
-    interfaces/StarStatusEffectEntity.cppm
-    interfaces/StarSwingableItem.cppm
-    interfaces/StarFireableItem.cppm
-    interfaces/StarInspectableEntity.cppm
-    interfaces/StarNametagEntity.cppm
-    interfaces/StarPreviewTileTool.cppm
-    interfaces/StarAggressiveEntity.cppm
-    interfaces/StarAnchorableEntity.cppm
-    interfaces/StarBeamItem.cppm
-    interfaces/StarDamageBarEntity.cppm
-    interfaces/StarDurabilityItem.cppm
-    interfaces/StarEffectSourceItem.cppm
-    interfaces/StarEmoteEntity.cppm
-    interfaces/StarActivatableItem.cppm
-  )
-target_include_directories (star_game_module_interfaces PRIVATE
+add_library(star_game_module_interfaces OBJECT)
+target_sources(
+  star_game_module_interfaces
+  PUBLIC
+    FILE_SET CXX_MODULES
+      FILES
+        StarMessageTypes.cppm
+        StarEntityMessagePromiseQueue.cppm
+        scripting/StarLuaRoot.cppm
+        scripting/StarLuaComponents.cppm
+        scripting/StarLuaGameConverters.cppm
+        scripting/StarLuaAnimationComponent.cppm
+        scripting/StarLuaActorMovementComponent.cppm
+        scripting/StarScriptableThread.cppm
+        StarItem.cppm
+        StarItemDrop.cppm
+        StarMonster.cppm
+        StarNpc.cppm
+        StarObject.cppm
+        StarPlant.cppm
+        StarPlayer.cppm
+        StarProjectile.cppm
+        StarStagehand.cppm
+        StarVehicle.cppm
+        StarHumanoid.cppm
+        StarNetworkedAnimator.cppm
+        StarStatusController.cppm
+        StarInput.cppm
+        StarNetPackets.cppm
+        items/StarArmors.cppm
+        items/StarAugmentItem.cppm
+        items/StarTools.cppm
+        objects/StarContainerObject.cppm
+        StarWorldServices.cppm
+        StarWorldScripts.cppm
+        StarWorldActor.cppm
+        StarSimulationRuntime.cppm
+        StarWorldServer.cppm
+        StarReplayIdentity.cppm
+        StarWorldReplay.cppm
+        StarWorldClient.cppm
+        StarWorldImpl.cppm
+        StarWorldStorage.cppm
+        StarWorldTemplate.cppm
+        StarWorldLayout.cppm
+        StarUniverseServer.cppm
+        StarUniverseClient.cppm
+        StarSystemWorld.cppm
+        StarSystemWorldClient.cppm
+        StarSystemWorldServer.cppm
+        StarWorldClientThread.cppm
+        StarTileSectorArray.cppm
+        StarDungeonGenerator.cppm
+        StarRoot.cppm
+        StarRootLoader.cppm
+        scripting/StarEntityLuaBindings.cppm
+        scripting/StarMovementControllerLuaBindings.cppm
+        scripting/StarWorldLuaBindings.cppm
+        scripting/StarLuaHttpBindings.cppm
+        scripting/StarPlayerLuaBindings.cppm
+        scripting/StarRootLuaBindings.cppm
+        scripting/StarItemLuaBindings.cppm
+        scripting/StarStatusControllerLuaBindings.cppm
+        scripting/StarFireableItemLuaBindings.cppm
+        scripting/StarNetworkedAnimatorLuaBindings.cppm
+        scripting/StarCelestialLuaBindings.cppm
+        scripting/StarUniverseServerLuaBindings.cppm
+        scripting/StarCameraLuaBindings.cppm
+        scripting/StarInputLuaBindings.cppm
+        scripting/StarTeamClientLuaBindings.cppm
+        scripting/StarSongbookLuaBindings.cppm
+        scripting/StarBehaviorLuaBindings.cppm
+        scripting/StarUniverseClientLuaBindings.cppm
+        scripting/StarScriptedAnimatorLuaBindings.cppm
+        scripting/StarConfigLuaBindings.cppm
+        terrain/StarBasicSelectors.cppm
+        terrain/StarCompositionSelectors.cppm
+        terrain/StarTransformSelectors.cppm
+        terrain/StarPerlinSelector.cppm
+        terrain/StarIslandSurfaceSelector.cppm
+        terrain/StarRidgeBlocksSelector.cppm
+        terrain/StarKarstCave.cppm
+        terrain/StarWormCave.cppm
+        terrain/StarCacheSelector.cppm
+        objects/StarTeleporterObject.cppm
+        objects/StarPhysicsObject.cppm
+        objects/StarLoungeableObject.cppm
+        objects/StarFarmableObject.cppm
+        items/StarThrownItem.cppm
+        items/StarUnlockItem.cppm
+        items/StarBlueprintItem.cppm
+        items/StarCodexItem.cppm
+        items/StarCurrency.cppm
+        items/StarConsumableItem.cppm
+        items/StarInspectionTool.cppm
+        items/StarInstrumentItem.cppm
+        items/StarLiquidItem.cppm
+        items/StarMaterialItem.cppm
+        items/StarActiveItem.cppm
+        items/StarFlashlight.cppm
+        items/StarTillingTool.cppm
+        items/StarObjectItem.cppm
+        StarDungeonImagePart.cppm
+        StarDungeonTMXPart.cppm
+        StarMicroDungeon.cppm
+        StarWorldGeneration.cppm
+        StarDanceDatabase.cppm
+        StarTechDatabase.cppm
+        StarCodexDatabase.cppm
+        StarCollectionDatabase.cppm
+        StarStagehandDatabase.cppm
+        StarEmoteProcessor.cppm
+        StarDamageDatabase.cppm
+        StarEffectSourceDatabase.cppm
+        StarParticleDatabase.cppm
+        StarRadioMessageDatabase.cppm
+        StarStatusEffectDatabase.cppm
+        StarQuestTemplateDatabase.cppm
+        StarSpawnTypeDatabase.cppm
+        StarTenantDatabase.cppm
+        StarStatisticsDatabase.cppm
+        StarVersioningDatabase.cppm
+        StarLiquidsDatabase.cppm
+        StarTerrainDatabase.cppm
+        StarTilesetDatabase.cppm
+        StarBehaviorDatabase.cppm
+        StarAiDatabase.cppm
+        StarSpeciesDatabase.cppm
+        StarVehicleDatabase.cppm
+        StarProjectileDatabase.cppm
+        StarPlantDatabase.cppm
+        StarNpcDatabase.cppm
+        StarObjectDatabase.cppm
+        StarItemDatabase.cppm
+        StarMaterialDatabase.cppm
+        StarMonsterDatabase.cppm
+        StarCelestialDatabase.cppm
+        StarImageMetadataDatabase.cppm
+        StarBiomeDatabase.cppm
+        StarStoredFunctions.cppm
+        StarTreasure.cppm
+        StarNameGenerator.cppm
+        StarRebuilder.cppm
+        StarStatSet.cppm
+        StarStatCollection.cppm
+        StarAnimation.cppm
+        StarAmbient.cppm
+        StarPlayerBlueprints.cppm
+        StarPlayerCodexes.cppm
+        StarPlayerLog.cppm
+        StarPlayerTech.cppm
+        StarPlayerUniverseMap.cppm
+        StarUniverseSettings.cppm
+        StarWorldStructure.cppm
+        StarChatProcessor.cppm
+        StarItemBag.cppm
+        StarPlayerInventory.cppm
+        StarPlayerStorage.cppm
+        StarStatistics.cppm
+        StarPlayerCompanions.cppm
+        StarPlayerDeployment.cppm
+        StarContextNetState.cppm
+        StarClientContext.cppm
+        StarServerClientContext.cppm
+        StarPlayerFactory.cppm
+        StarEntityFactory.cppm
+        StarTeamClient.cppm
+        StarTeamManager.cppm
+        StarWorldClientState.cppm
+        StarInterpolationTracker.cppm
+        StarParticleManager.cppm
+        StarWireProcessor.cppm
+        StarEffectEmitter.cppm
+        StarDamageManager.cppm
+        StarBehaviorState.cppm
+        StarSpawner.cppm
+        StarSky.cppm
+        StarWeather.cppm
+        StarQuests.cppm
+        StarQuestManager.cppm
+        StarGameTimers.cppm
+        StarForceRegions.cppm
+        StarCollisionGenerator.cppm
+        StarFallingBlocksAgent.cppm
+        StarMotionStorage.cppm
+        StarEntityRegistry.cppm
+        StarEntityMap.cppm
+        StarPlatformerAStar.cppm
+        StarWorldCamera.cppm
+        StarSongbook.cppm
+        StarArmorWearer.cppm
+        StarToolUser.cppm
+        StarTechController.cppm
+        StarCommandProcessor.cppm
+        StarPlantDrop.cppm
+        StarEntitySplash.cppm
+        StarTileDrawer.cppm
+        StarLightSource.cppm
+        StarCodex.cppm
+        StarChatAction.cppm
+        StarLiquidTypes.cppm
+        StarCollisionBlock.cppm
+        StarTileModification.cppm
+        StarTileDamage.cppm
+        StarInteractionTypes.cppm
+        StarChatTypes.cppm
+        StarWeatherTypes.cppm
+        StarInventoryTypes.cppm
+        StarAiTypes.cppm
+        StarPlayerTypes.cppm
+        StarSkyTypes.cppm
+        StarStatusTypes.cppm
+        StarDamageTypes.cppm
+        StarWiring.cppm
+        StarCelestialCoordinate.cppm
+        StarCelestialTypes.cppm
+        StarItemRecipe.cppm
+        StarEntityRenderingTypes.cppm
+        StarSkyRenderData.cppm
+        StarSkyParameters.cppm
+        StarDamage.cppm
+        StarWarping.cppm
+        StarQuestDescriptor.cppm
+        StarPlatformerAStarTypes.cppm
+        StarMaterialTypes.cppm
+        StarMaterialRenderProfile.cppm
+        StarBiomePlacement.cppm
+        StarParallax.cppm
+        StarParticle.cppm
+        StarDrawable.cppm
+        StarWorldRenderData.cppm
+        StarCelestialParameters.cppm
+        StarWorldParameters.cppm
+        StarBiome.cppm
+        StarCelestialGraphics.cppm
+        StarWorldTiles.cppm
+        StarMovementController.cppm
+        StarActorMovementController.cppm
+        StarItemDescriptor.cppm
+        StarEntityRendering.cppm
+        StarNetPacketSocket.cppm
+        StarUniverseConnection.cppm
+        StarWorldServerThread.cppm
+        StarSystemWorldServerThread.cppm
+        interfaces/StarWarpTargetEntity.cppm
+        interfaces/StarUniverse.cppm
+        interfaces/StarRenderableItem.cppm
+        interfaces/StarInteractiveEntity.cppm
+        interfaces/StarContainerEntity.cppm
+        interfaces/StarActorEntity.cppm
+        interfaces/StarWorld.cppm
+        interfaces/StarWireEntity.cppm
+        interfaces/StarMobileEntity.cppm
+        interfaces/StarEntity.cppm
+        interfaces/StarToolUserEntity.cppm
+        interfaces/StarPreviewableItem.cppm
+        interfaces/StarPortraitEntity.cppm
+        interfaces/StarPointableItem.cppm
+        interfaces/StarNonRotatedDrawablesItem.cppm
+        interfaces/StarLoungingEntities.cppm
+        interfaces/StarStatusEffectItem.cppm
+        interfaces/StarTileEntity.cppm
+        interfaces/StarPhysicsEntity.cppm
+        interfaces/StarChattyEntity.cppm
+        interfaces/StarToolUserItem.cppm
+        interfaces/StarScriptedEntity.cppm
+        interfaces/StarStatusEffectEntity.cppm
+        interfaces/StarSwingableItem.cppm
+        interfaces/StarFireableItem.cppm
+        interfaces/StarInspectableEntity.cppm
+        interfaces/StarNametagEntity.cppm
+        interfaces/StarPreviewTileTool.cppm
+        interfaces/StarAggressiveEntity.cppm
+        interfaces/StarAnchorableEntity.cppm
+        interfaces/StarBeamItem.cppm
+        interfaces/StarDamageBarEntity.cppm
+        interfaces/StarDurabilityItem.cppm
+        interfaces/StarEffectSourceItem.cppm
+        interfaces/StarEmoteEntity.cppm
+        interfaces/StarActivatableItem.cppm
+)
+target_include_directories(
+  star_game_module_interfaces
+  PRIVATE
     ${STAR_EXTERN_INCLUDES}
     ${STAR_CORE_INCLUDES}
     ${STAR_BASE_INCLUDES}
     ${STAR_PLATFORM_INCLUDES}
     ${STAR_GAME_INCLUDES}
-  )
-target_link_libraries (star_game_module_interfaces PUBLIC
-    star_base_modules star_platform_modules star_game_types star_simulation_boundary star_content_contracts
-    PRIVATE star_modules star_build_config)
+)
+target_link_libraries(
+  star_game_module_interfaces
+  PUBLIC
+    star_base_modules
+    star_platform_modules
+    star_game_types
+    star_simulation_boundary
+    star_content_contracts
+  PRIVATE star_modules star_build_config
+)
 
 # Keep implementation template instantiations out of interface BMIs.
-add_library (star_game_modules STATIC
-    StarGameTypes.cpp
-    objects/StarContainerObject.cpp
-    items/StarTools.cpp
-    items/StarAugmentItem.cpp
-    items/StarArmors.cpp
-    StarWorldTemplate.cpp
-    StarWorldStorage.cpp
-    StarWorldServices.cpp
-    StarWorldScripts.cpp
-    StarWorldServer.cpp
-    StarWorldPersistence.cpp
-    StarWorldReplication.cpp
-    StarWorldLayout.cpp
-    StarSimulationRuntime.cpp
-    StarWorldClientThread.cpp
-    StarWorldClient.cpp
-    StarWorldPresentation.cpp
-    StarClientReplication.cpp
-    StarVehicle.cpp
-    StarUniverseServer.cpp
-    StarUniverseClient.cpp
-    StarSystemWorldServer.cpp
-    StarSystemWorldClient.cpp
-    StarSystemWorld.cpp
-    StarStatusController.cpp
-    StarStagehand.cpp
-    StarRootLoader.cpp
-    StarContentRuntime.cpp
-    StarResourceLoader.cpp
-    StarRoot.cpp
-    StarProjectile.cpp
-    StarPlayer.cpp
-    StarPlant.cpp
-    StarObject.cpp
-    StarNpc.cpp
-    StarNetworkedAnimator.cpp
-    StarNetPackets.cpp
-    StarMonster.cpp
-    StarItemDrop.cpp
-    StarItem.cpp
-    StarInput.cpp
-    StarHumanoid.cpp
-    StarDungeonGenerator.cpp
-    StarStoredFunctions.cpp
-    StarTreasure.cpp
-    StarNameGenerator.cpp
-    StarRebuilder.cpp
-    StarStatSet.cpp
-    StarStatCollection.cpp
-    StarAnimation.cpp
-    StarAmbient.cpp
-    StarPlayerBlueprints.cpp
-    StarPlayerCodexes.cpp
-    StarPlayerLog.cpp
-    StarPlayerTech.cpp
-    StarPlayerUniverseMap.cpp
-    StarUniverseSettings.cpp
-    StarWorldStructure.cpp
-    StarChatProcessor.cpp
-    StarItemBag.cpp
-    StarPlayerInventory.cpp
-    StarPlayerStorage.cpp
-    StarStatistics.cpp
-    StarPlayerCompanions.cpp
-    StarPlayerDeployment.cpp
-    StarContextNetState.cpp
-    StarClientContext.cpp
-    StarServerClientContext.cpp
-    StarPlayerFactory.cpp
-    StarEntityFactory.cpp
-    StarTeamClient.cpp
-    StarTeamManager.cpp
-    StarWorldClientState.cpp
-    StarInterpolationTracker.cpp
-    StarParticleManager.cpp
-    StarWireProcessor.cpp
-    StarEffectEmitter.cpp
-    StarDamageManager.cpp
-    StarBehaviorState.cpp
-    StarSpawner.cpp
-    StarSky.cpp
-    StarWeather.cpp
-    StarQuests.cpp
-    StarQuestManager.cpp
-    StarGameTimers.cpp
-    StarForceRegions.cpp
-    StarCollisionGenerator.cpp
-    StarFallingBlocksAgent.cpp
-    StarMotionStorage.cpp
-    StarEntityRegistry.cpp
-    StarEntityMap.cpp
-    StarPlatformerAStar.cpp
-    StarWorldCamera.cpp
-    StarSongbook.cpp
-    StarArmorWearer.cpp
-    StarToolUser.cpp
-    StarTechController.cpp
-    StarCommandProcessor.cpp
-    StarPlantDrop.cpp
-    StarEntitySplash.cpp
-    StarTileDrawer.cpp
-    StarLightSource.cpp
-    StarCodex.cpp
-    StarChatAction.cpp
-    StarLiquidTypes.cpp
-    StarCollisionBlock.cpp
-    StarTileModification.cpp
-    StarTileDamage.cpp
-    StarInteractionTypes.cpp
-    StarChatTypes.cpp
-    StarWeatherTypes.cpp
-    StarInventoryTypes.cpp
-    scripting/StarCameraLuaBindings.cpp
-    scripting/StarNetworkedAnimatorLuaBindings.cpp
-    scripting/StarScriptedAnimatorLuaBindings.cpp
-    scripting/StarEntityLuaBindings.cpp
-    scripting/StarItemLuaBindings.cpp
-    scripting/StarPlayerLuaBindings.cpp
-    scripting/StarMovementControllerLuaBindings.cpp
-    scripting/StarWorldLuaBindings.cpp
-    scripting/StarStatusControllerLuaBindings.cpp
-    scripting/StarCelestialLuaBindings.cpp
-    scripting/StarLuaHttpBindings.cpp
-    scripting/StarUniverseClientLuaBindings.cpp
-    scripting/StarUniverseServerLuaBindings.cpp
-    scripting/StarTeamClientLuaBindings.cpp
-    scripting/StarInputLuaBindings.cpp
-    scripting/StarConfigLuaBindings.cpp
-    StarWorldGeneration.cpp
-    StarMicroDungeon.cpp
-    objects/StarFarmableObject.cpp
-    objects/StarLoungeableObject.cpp
-    objects/StarPhysicsObject.cpp
-    items/StarActiveItem.cpp
-    items/StarCodexItem.cpp
-    scripting/StarRootLuaBindings.cpp
-    scripting/StarBehaviorLuaBindings.cpp
-    StarDungeonTMXPart.cpp
-    StarDanceDatabase.cpp
-    StarTechDatabase.cpp
-    StarCodexDatabase.cpp
-    StarCollectionDatabase.cpp
-    StarStagehandDatabase.cpp
-    StarEmoteProcessor.cpp
-    StarDamageDatabase.cpp
-    StarEffectSourceDatabase.cpp
-    StarParticleDatabase.cpp
-    StarRadioMessageDatabase.cpp
-    StarStatusEffectDatabase.cpp
-    StarQuestTemplateDatabase.cpp
-    StarSpawnTypeDatabase.cpp
-    StarTenantDatabase.cpp
-    StarStatisticsDatabase.cpp
-    StarVersioningDatabase.cpp
-    StarLiquidsDatabase.cpp
-    StarTerrainDatabase.cpp
-    StarTilesetDatabase.cpp
-    StarBehaviorDatabase.cpp
-    StarAiDatabase.cpp
-    StarSpeciesDatabase.cpp
-    StarVehicleDatabase.cpp
-    StarProjectileDatabase.cpp
-    StarPlantDatabase.cpp
-    StarNpcDatabase.cpp
-    StarObjectDatabase.cpp
-    StarItemDatabase.cpp
-    StarMaterialDatabase.cpp
-    StarMonsterDatabase.cpp
-    StarCelestialDatabase.cpp
-    StarImageMetadataDatabase.cpp
-    StarBiomeDatabase.cpp
-    StarAiTypes.cpp
-    StarPlayerTypes.cpp
-    StarSkyTypes.cpp
-    StarStatusTypes.cpp
-    StarDamageTypes.cpp
-    StarWiring.cpp
-    StarCelestialCoordinate.cpp
-    StarCelestialTypes.cpp
-    StarItemRecipe.cpp
-    StarEntityRenderingTypes.cpp
-    StarSkyRenderData.cpp
-    StarSkyParameters.cpp
-    StarDamage.cpp
-    StarWarping.cpp
-    StarQuestDescriptor.cpp
-    StarPlatformerAStarTypes.cpp
-    StarMaterialRenderProfile.cpp
-    StarBiomePlacement.cpp
-    StarParallax.cpp
-    StarParticle.cpp
-    StarDrawable.cpp
-    StarCelestialParameters.cpp
-    StarWorldParameters.cpp
-    StarBiome.cpp
-    StarCelestialGraphics.cpp
-    StarWorldTiles.cpp
-    StarMovementController.cpp
-    StarActorMovementController.cpp
-    StarItemDescriptor.cpp
-    StarEntityRendering.cpp
-    StarNetPacketSocket.cpp
-    StarUniverseConnection.cpp
-    StarWorldServerThread.cpp
-    StarSystemWorldServerThread.cpp
-    interfaces/StarAnchorableEntity.cpp
-    interfaces/StarBeamItem.cpp
-    interfaces/StarContainerEntity.cpp
-    interfaces/StarDamageBarEntity.cpp
-    interfaces/StarEntity.cpp
-    interfaces/StarFireableItem.cpp
-    interfaces/StarInteractiveEntity.cpp
-    interfaces/StarLoungingEntities.cpp
-    interfaces/StarPhysicsEntity.cpp
-    interfaces/StarPointableItem.cpp
-    interfaces/StarSwingableItem.cpp
-    interfaces/StarTileEntity.cpp
-    interfaces/StarToolUserItem.cpp
-    interfaces/StarWorld.cpp
-  )
-target_include_directories (star_game_modules PRIVATE
+add_library(
+  star_game_modules
+  STATIC
+  StarGameTypes.cpp
+  objects/StarContainerObject.cpp
+  items/StarTools.cpp
+  items/StarAugmentItem.cpp
+  items/StarArmors.cpp
+  StarWorldTemplate.cpp
+  StarWorldStorage.cpp
+  StarWorldServices.cpp
+  StarWorldScripts.cpp
+  StarWorldServer.cpp
+  StarWorldPersistence.cpp
+  StarWorldReplication.cpp
+  StarWorldLayout.cpp
+  StarSimulationRuntime.cpp
+  StarWorldClientThread.cpp
+  StarWorldClient.cpp
+  StarWorldPresentation.cpp
+  StarClientReplication.cpp
+  StarVehicle.cpp
+  StarUniverseServer.cpp
+  StarUniverseClient.cpp
+  StarSystemWorldServer.cpp
+  StarSystemWorldClient.cpp
+  StarSystemWorld.cpp
+  StarStatusController.cpp
+  StarStagehand.cpp
+  StarRootLoader.cpp
+  StarContentRuntime.cpp
+  StarResourceLoader.cpp
+  StarRoot.cpp
+  StarProjectile.cpp
+  StarPlayer.cpp
+  StarPlant.cpp
+  StarObject.cpp
+  StarNpc.cpp
+  StarNetworkedAnimator.cpp
+  StarNetPackets.cpp
+  StarMonster.cpp
+  StarItemDrop.cpp
+  StarItem.cpp
+  StarInput.cpp
+  StarHumanoid.cpp
+  StarDungeonGenerator.cpp
+  StarStoredFunctions.cpp
+  StarTreasure.cpp
+  StarNameGenerator.cpp
+  StarRebuilder.cpp
+  StarStatSet.cpp
+  StarStatCollection.cpp
+  StarAnimation.cpp
+  StarAmbient.cpp
+  StarPlayerBlueprints.cpp
+  StarPlayerCodexes.cpp
+  StarPlayerLog.cpp
+  StarPlayerTech.cpp
+  StarPlayerUniverseMap.cpp
+  StarUniverseSettings.cpp
+  StarWorldStructure.cpp
+  StarChatProcessor.cpp
+  StarItemBag.cpp
+  StarPlayerInventory.cpp
+  StarPlayerStorage.cpp
+  StarStatistics.cpp
+  StarPlayerCompanions.cpp
+  StarPlayerDeployment.cpp
+  StarContextNetState.cpp
+  StarClientContext.cpp
+  StarServerClientContext.cpp
+  StarPlayerFactory.cpp
+  StarEntityFactory.cpp
+  StarTeamClient.cpp
+  StarTeamManager.cpp
+  StarWorldClientState.cpp
+  StarInterpolationTracker.cpp
+  StarParticleManager.cpp
+  StarWireProcessor.cpp
+  StarEffectEmitter.cpp
+  StarDamageManager.cpp
+  StarBehaviorState.cpp
+  StarSpawner.cpp
+  StarSky.cpp
+  StarWeather.cpp
+  StarQuests.cpp
+  StarQuestManager.cpp
+  StarGameTimers.cpp
+  StarForceRegions.cpp
+  StarCollisionGenerator.cpp
+  StarFallingBlocksAgent.cpp
+  StarMotionStorage.cpp
+  StarEntityRegistry.cpp
+  StarEntityMap.cpp
+  StarPlatformerAStar.cpp
+  StarWorldCamera.cpp
+  StarSongbook.cpp
+  StarArmorWearer.cpp
+  StarToolUser.cpp
+  StarTechController.cpp
+  StarCommandProcessor.cpp
+  StarPlantDrop.cpp
+  StarEntitySplash.cpp
+  StarTileDrawer.cpp
+  StarLightSource.cpp
+  StarCodex.cpp
+  StarChatAction.cpp
+  StarLiquidTypes.cpp
+  StarCollisionBlock.cpp
+  StarTileModification.cpp
+  StarTileDamage.cpp
+  StarInteractionTypes.cpp
+  StarChatTypes.cpp
+  StarWeatherTypes.cpp
+  StarInventoryTypes.cpp
+  scripting/StarCameraLuaBindings.cpp
+  scripting/StarNetworkedAnimatorLuaBindings.cpp
+  scripting/StarScriptedAnimatorLuaBindings.cpp
+  scripting/StarEntityLuaBindings.cpp
+  scripting/StarItemLuaBindings.cpp
+  scripting/StarPlayerLuaBindings.cpp
+  scripting/StarMovementControllerLuaBindings.cpp
+  scripting/StarWorldLuaBindings.cpp
+  scripting/StarStatusControllerLuaBindings.cpp
+  scripting/StarCelestialLuaBindings.cpp
+  scripting/StarLuaHttpBindings.cpp
+  scripting/StarUniverseClientLuaBindings.cpp
+  scripting/StarUniverseServerLuaBindings.cpp
+  scripting/StarTeamClientLuaBindings.cpp
+  scripting/StarInputLuaBindings.cpp
+  scripting/StarConfigLuaBindings.cpp
+  StarWorldGeneration.cpp
+  StarMicroDungeon.cpp
+  objects/StarFarmableObject.cpp
+  objects/StarLoungeableObject.cpp
+  objects/StarPhysicsObject.cpp
+  items/StarActiveItem.cpp
+  items/StarCodexItem.cpp
+  scripting/StarRootLuaBindings.cpp
+  scripting/StarBehaviorLuaBindings.cpp
+  StarDungeonTMXPart.cpp
+  StarDanceDatabase.cpp
+  StarTechDatabase.cpp
+  StarCodexDatabase.cpp
+  StarCollectionDatabase.cpp
+  StarStagehandDatabase.cpp
+  StarEmoteProcessor.cpp
+  StarDamageDatabase.cpp
+  StarEffectSourceDatabase.cpp
+  StarParticleDatabase.cpp
+  StarRadioMessageDatabase.cpp
+  StarStatusEffectDatabase.cpp
+  StarQuestTemplateDatabase.cpp
+  StarSpawnTypeDatabase.cpp
+  StarTenantDatabase.cpp
+  StarStatisticsDatabase.cpp
+  StarVersioningDatabase.cpp
+  StarLiquidsDatabase.cpp
+  StarTerrainDatabase.cpp
+  StarTilesetDatabase.cpp
+  StarBehaviorDatabase.cpp
+  StarAiDatabase.cpp
+  StarSpeciesDatabase.cpp
+  StarVehicleDatabase.cpp
+  StarProjectileDatabase.cpp
+  StarPlantDatabase.cpp
+  StarNpcDatabase.cpp
+  StarObjectDatabase.cpp
+  StarItemDatabase.cpp
+  StarMaterialDatabase.cpp
+  StarMonsterDatabase.cpp
+  StarCelestialDatabase.cpp
+  StarImageMetadataDatabase.cpp
+  StarBiomeDatabase.cpp
+  StarAiTypes.cpp
+  StarPlayerTypes.cpp
+  StarSkyTypes.cpp
+  StarStatusTypes.cpp
+  StarDamageTypes.cpp
+  StarWiring.cpp
+  StarCelestialCoordinate.cpp
+  StarCelestialTypes.cpp
+  StarItemRecipe.cpp
+  StarEntityRenderingTypes.cpp
+  StarSkyRenderData.cpp
+  StarSkyParameters.cpp
+  StarDamage.cpp
+  StarWarping.cpp
+  StarQuestDescriptor.cpp
+  StarPlatformerAStarTypes.cpp
+  StarMaterialRenderProfile.cpp
+  StarBiomePlacement.cpp
+  StarParallax.cpp
+  StarParticle.cpp
+  StarDrawable.cpp
+  StarCelestialParameters.cpp
+  StarWorldParameters.cpp
+  StarBiome.cpp
+  StarCelestialGraphics.cpp
+  StarWorldTiles.cpp
+  StarMovementController.cpp
+  StarActorMovementController.cpp
+  StarItemDescriptor.cpp
+  StarEntityRendering.cpp
+  StarNetPacketSocket.cpp
+  StarUniverseConnection.cpp
+  StarWorldServerThread.cpp
+  StarSystemWorldServerThread.cpp
+  interfaces/StarAnchorableEntity.cpp
+  interfaces/StarBeamItem.cpp
+  interfaces/StarContainerEntity.cpp
+  interfaces/StarDamageBarEntity.cpp
+  interfaces/StarEntity.cpp
+  interfaces/StarFireableItem.cpp
+  interfaces/StarInteractiveEntity.cpp
+  interfaces/StarLoungingEntities.cpp
+  interfaces/StarPhysicsEntity.cpp
+  interfaces/StarPointableItem.cpp
+  interfaces/StarSwingableItem.cpp
+  interfaces/StarTileEntity.cpp
+  interfaces/StarToolUserItem.cpp
+  interfaces/StarWorld.cpp
+)
+target_include_directories(
+  star_game_modules
+  PRIVATE
     ${STAR_EXTERN_INCLUDES}
     ${STAR_CORE_INCLUDES}
     ${STAR_BASE_INCLUDES}
     ${STAR_PLATFORM_INCLUDES}
     ${STAR_GAME_INCLUDES}
-  )
-target_link_libraries (star_game_modules PUBLIC star_game_module_interfaces PRIVATE star_modules star_build_config)
-set_target_properties (star_game_modules PROPERTIES CXX_SCAN_FOR_MODULES ON)
+)
+target_link_libraries(
+  star_game_modules
+  PUBLIC star_game_module_interfaces
+  PRIVATE star_modules star_build_config
+)
+set_target_properties(star_game_modules PROPERTIES CXX_SCAN_FOR_MODULES ON)
 
-star_image_math(StarImageMetadataDatabase.cpp StarDrawable.cpp StarEntityRendering.cpp StarCelestialGraphics.cpp)
+star_image_math(
+  StarImageMetadataDatabase.cpp
+  StarDrawable.cpp
+  StarEntityRendering.cpp
+  StarCelestialGraphics.cpp
+)
 
-add_library (star_game OBJECT ${star_game_SOURCES})
-target_include_directories (star_game PRIVATE
+add_library(star_game OBJECT ${star_game_SOURCES})
+target_include_directories(
+  star_game
+  PRIVATE
     ${STAR_EXTERN_INCLUDES}
     ${STAR_CORE_INCLUDES}
     ${STAR_BASE_INCLUDES}
     ${STAR_PLATFORM_INCLUDES}
     ${STAR_GAME_INCLUDES}
-  )
+)
 
 # star_game imports core, base and game modules; scanning tracks its imports.
-target_link_libraries (star_game PRIVATE star_base_modules star_game_modules star_build_config)
-set_target_properties (star_game PROPERTIES CXX_SCAN_FOR_MODULES ON)
-
+target_link_libraries(
+  star_game
+  PRIVATE star_base_modules star_game_modules star_build_config
+)
+set_target_properties(star_game PROPERTIES CXX_SCAN_FOR_MODULES ON)

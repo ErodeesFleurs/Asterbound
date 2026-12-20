@@ -38,7 +38,9 @@ function(target_architecture output_var)
       set(architecture arm64)
     elseif(processor MATCHES "^(arm|thumb|armeabi-)(eb)?(v[567])[a-z0-9_]*$")
       set(architecture "arm${CMAKE_MATCH_3}")
-    elseif(processor MATCHES "^((arm|thumb)(eb)?(v[0-9][a-z0-9_]*|el|hf)?|armeabi)$")
+    elseif(
+      processor MATCHES "^((arm|thumb)(eb)?(v[0-9][a-z0-9_]*|el|hf)?|armeabi)$"
+    )
       set(architecture arm)
     elseif(processor STREQUAL "ia64")
       set(architecture ia64)

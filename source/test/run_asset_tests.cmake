@@ -3,12 +3,17 @@ if(NOT TEST_ASSETS)
   set(TEST_ASSETS "$ENV{ASTERBOUND_ASSETS}")
 endif()
 if(NOT TEST_ASSETS)
-  message("SKIP: set STAR_TEST_ASSETS or ASTERBOUND_ASSETS to owned Starbound assets")
+  message(
+    "SKIP: set STAR_TEST_ASSETS or ASTERBOUND_ASSETS to owned Starbound assets"
+  )
   return()
 endif()
 get_filename_component(TEST_ASSETS "${TEST_ASSETS}" ABSOLUTE)
 if(NOT IS_DIRECTORY "${TEST_ASSETS}")
-  message(FATAL_ERROR "Starbound assets directory does not exist: ${TEST_ASSETS}")
+  message(
+    FATAL_ERROR
+    "Starbound assets directory does not exist: ${TEST_ASSETS}"
+  )
 endif()
 if(EXISTS "${TEST_ASSETS}/packed.pak")
   set(TEST_ASSETS "${TEST_ASSETS}/packed.pak")
@@ -36,7 +41,11 @@ json_path("${runtime}/storage" storage)
 json_path("${runtime}/logs" logs)
 file(
   WRITE "${runtime}/sbinit.config"
-  "{\n  \"assetSources\": [${vanilla}, ${bundled}, ${compatibility}, ${legacy}],\n  \"storageDirectory\": ${storage},\n  \"logDirectory\": ${logs}\n}\n"
+  "{\n"
+  "  \"assetSources\": [${vanilla}, ${bundled}, ${compatibility}, ${legacy}],\n"
+  "  \"storageDirectory\": ${storage},\n"
+  "  \"logDirectory\": ${logs}\n"
+  "}\n"
 )
 message(STATUS "Asset test runtime and reports: ${runtime}")
 execute_process(
