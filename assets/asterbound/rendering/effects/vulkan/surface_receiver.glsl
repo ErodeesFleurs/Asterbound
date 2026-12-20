@@ -92,6 +92,19 @@ vec3 filteredShadow(sampler2D shadowMap, sampler2D geometryMap, bool materialGeo
 }
 
 float spriteCoverage(vec2 regionPosition) {
+#ifdef STAR_SHADOW_GRID
+  if (shadowGridEnabled) {
+    // The grid contract guarantees a full-size nearest mask. Select the
+    // texel in region space before adding the integer screen displacement:
+    // normalizing a grazing sample by the viewport can round to either side
+    // of the silhouette when the same ray is translated by one texel.
+    ivec2 tap = ivec2(floor(regionPosition * surfaceMapScale + fract(surfaceMapOffset)))
+              + ivec2(floor(surfaceMapOffset));
+    if (any(lessThan(tap, ivec2(0))) ||
+        any(greaterThanEqual(tap, textureSize(spriteOcclusionMap, 0)))) return 0.0;
+    return texelFetch(spriteOcclusionMap, tap, 0).r;
+  }
+#endif
   vec2 pixel = surfaceMapOffset + regionPosition * surfaceMapScale;
   vec2 maskSize = vec2(textureSize(spriteOcclusionMap, 0));
   if (any(lessThan(pixel, vec2(0))) || any(greaterThanEqual(pixel, maskSize))) return 0.0;

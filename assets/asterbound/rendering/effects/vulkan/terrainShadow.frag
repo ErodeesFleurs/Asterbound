@@ -10,7 +10,9 @@ void main() {
   // @asterbound:shadow-scroll-writer-v1
   vec2 logical = gl_FragCoord.xy - shadowScroll;
   logical += vec2(lessThan(logical, vec2(0.0))) * screenSize;
-  vec2 pixel = logical * surfaceScreenSize / screenSize;
+  // Compute the pitch before scaling the coordinate: integer-aligned
+  // translations must hit the same point in the material and light maps.
+  vec2 pixel = logical * (surfaceScreenSize / screenSize);
   vec2 coordinate = (pixel - surfaceMapOffset) / surfaceMapScale;
   ivec2 cell = ivec2(floor(coordinate));
   ivec2 size = textureSize(materialForeground, 0);

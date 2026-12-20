@@ -4817,7 +4817,16 @@ TEST_F(VulkanRendererRegression, WorldWaterSurfacePreservesForegroundAndNonOpted
         painter->set_camera_position(frame.geometry, CENTER + offset);
         auto moved = paint();
         painter->invalidate_lighting_texture();
-        EXPECT_EQ(paint(), moved);
+        auto fresh = paint();
+        if (fresh != moved) {
+            auto const mismatch = std::ranges::mismatch(fresh, moved);
+            auto index = static_cast<unsigned>(mismatch.in1 - fresh.begin());
+            auto size = painter->camera().screen_size();
+            auto quality = checked(configuration->get("terrainShadowQuality", 1).to_int());
+            ADD_FAILURE() << "pan " << offset.x() << "," << offset.y() << " at " << size.x() << "x"
+                          << size.y() << ", divisor " << (4u >> quality) << ", first pixel "
+                          << index % size.x() << "," << index / size.x();
+        }
     };
     painter->set_camera_position(frame.geometry, CENTER + Vec2F(0.25f, 0.25f));
     auto diagonal = paint();
