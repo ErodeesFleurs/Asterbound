@@ -804,8 +804,44 @@ RectF TilePainter::terrain_changes() const {
     return {pixel(changedTerrain_.min()), pixel(changedTerrain_.max() + Vec2I::filled(1))};
 }
 
-std::expected<void, StarException> TilePainter::bind_terrain_pass(bool bounce) {
-    if (auto result = renderer_->set_effect_texture("materialForeground", materialForeground_);
+std::expected<void, StarException>
+TilePainter::bind_terrain_pass(bool bounce, std::span<RectF const> casterBounds) {
+    // Only the opted-in shadow shader receives this compact traversal grid.
+    // Red is solid terrain; green means a sprite alpha sample may be needed.
+    // The bounce and world passes still need full optical material metadata.
+    bool const grid = !casterBounds.empty();
+    if (grid) {
+        shadowGrid_.reset(materialForeground_.size(), PixelFormat::RGBA32);
+        auto pixels = shadowGrid_.span();
+        auto material = materialForeground_.span();
+        for (std::size_t i = 0; i < pixels.size(); i += 4) {
+            float code;
+            std::memcpy(&code, material.data() + (i + 3) * sizeof(float), sizeof(float));
+            pixels[i] = code < -1.0f || code >= 2.0f ? 255 : 0;
+            pixels[i + 1] = pixels[i + 2] = pixels[i + 3] = 0;
+        }
+        auto const extent = RectF::with_size({}, Vec2F(shadowGrid_.size()));
+        auto toCell = [&](Vec2F pixel) {
+            return (pixel - surfaceMapOffset_).piecewise_divide(surfaceMapScale_);
+        };
+        for (auto const& bounds : casterBounds) {
+            // Include the nearest sampler's footprint at fractional tile edges.
+            auto const area = bounds.padded(1.0f);
+            auto const clipped = RectF(toCell(area.min()), toCell(area.max())).limited(extent);
+            if (clipped.is_empty())
+                continue;
+            auto const cells = RectI::integral(clipped);
+            for (int y = cells.min().y(); y < cells.max().y(); ++y)
+                for (int x = cells.min().x(); x < cells.max().x(); ++x)
+                    pixels[(y * shadowGrid_.width() + x) * 4 + 1] = 255;
+        }
+    }
+    if (!bounce) {
+        if (auto result = renderer_->set_effect_parameter("shadowGridEnabled", grid); !result)
+            return result;
+    }
+    if (auto result = renderer_->set_effect_texture("materialForeground",
+                                                     grid ? shadowGrid_ : materialForeground_);
         !result)
         return result;
     if (bounce) {

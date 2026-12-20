@@ -186,7 +186,8 @@ public:
     // the water composite; the exact fill also handles partial liquid tiles.
     [[nodiscard]] std::expected<void, StarException> bind_submerged_receiver_maps();
     [[nodiscard]] std::expected<void, StarException> bind_surface_lights();
-    [[nodiscard]] std::expected<void, StarException> bind_terrain_pass(bool bounce);
+    [[nodiscard]] std::expected<void, StarException>
+    bind_terrain_pass(bool bounce, std::span<RectF const> casterBounds = {});
     // Screen bounds of changed foreground geometry or bounce response, including the halo.
     [[nodiscard]] RectF terrain_changes() const;
     [[nodiscard]] bool has_surface_water() const;
@@ -363,6 +364,7 @@ private:
     // feature is disabled without discarding the larger retained storage.
     Image materialBackground_;
     Image materialForeground_;
+    Image shadowGrid_;
     RectI changedTerrain_ = RectI::null();
     Image materialResponse_;
     Image liquidMap_;

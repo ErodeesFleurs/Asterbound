@@ -104,16 +104,21 @@ float rayVisibility(sampler2D geometryMap, bool materialGeometry, bool skipRecei
     float end = min(1.0, min(next.x, next.y));
     if (end > entry) {
       float fade = 1.0 - smoothstep(0.55, 1.0, entry);
-      if (i != 0 || !skipReceiverCell) {
-        vec4 geometry = texelFetch(geometryMap, cell, 0);
-        bool solid = materialGeometry ? !foregroundOpen(geometry.a) : geometry.r >= 0.5;
-        if (solid) {
-          float coverage = clamp((end - entry) * lengthInPixels, 0.0, 1.0);
-          visibility = min(visibility, 1.0 - coverage * fade);
-          if (visibility <= 0.0) break;
-        }
+      vec4 geometry = texelFetch(geometryMap, cell, 0);
+      bool sampleSprite = spriteOcclusionEnabled;
+#ifdef STAR_SHADOW_GRID
+      // @asterbound:shadow-grid-receiver-v1
+      bool solid = shadowGridEnabled ? geometry.r >= 0.5 : !foregroundOpen(geometry.a);
+      sampleSprite = sampleSprite && (!shadowGridEnabled || geometry.g > 0.0);
+#else
+      bool solid = materialGeometry ? !foregroundOpen(geometry.a) : geometry.r >= 0.5;
+#endif
+      if (solid && (i != 0 || !skipReceiverCell)) {
+        float coverage = clamp((end - entry) * lengthInPixels, 0.0, 1.0);
+        visibility = min(visibility, 1.0 - coverage * fade);
+        if (visibility <= 0.0) break;
       }
-      if (spriteOcclusionEnabled) {
+      if (sampleSprite) {
         // These are sprite alpha samples, not entity hitboxes or scene color.
         float a = spriteCoverage(start + segment * mix(entry, end, 0.25));
         float b = spriteCoverage(start + segment * mix(entry, end, 0.75));

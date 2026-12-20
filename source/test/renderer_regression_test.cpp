@@ -4909,6 +4909,25 @@ TEST_F(VulkanRendererRegression, WorldWaterSurfacePreservesForegroundAndNonOpted
         frame.lightMapRevision = LightmapRevision{3, 2};
         compareFull();
     }
+    // A wide penumbra crossing a tile boundary must still see the transparent
+    // cutout in the caster. Compare accelerated cells against the ordinary
+    // material map and unrestricted alpha sampling, not just a cold cache.
+    sky.dayLevel = 0;
+    torch.radius = 2;
+    torch.position = {5.75f, 12.5f};
+    placeActor(7.875f);
+    auto left = paint();
+    placeActor(10.125f);
+    auto right = paint();
+    EXPECT_NE(left, right);
+    solid("otherMaskWriter", R"({"frameBuffer":"waterSpriteOcclusion"})");
+    EXPECT_FALSE(renderer->can_cache_terrain_pass(false));
+    EXPECT_EQ(paint(), right);
+    placeActor(7.875f);
+    EXPECT_EQ(paint(), left);
+
+    load_water_surface_config();
+    load_water_surface_effects();
     effect("terrainShadow", bundled_effect_config("terrainShadow"), "outColor = vec4(1.0);");
     EXPECT_FALSE(renderer->can_cache_terrain_pass(false));
 }

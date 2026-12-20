@@ -2886,8 +2886,13 @@ Result<void> VulkanRenderer::load_effect_config(String const& name, Json const& 
                          effect.inputs.front().first == "spriteOcclusionMap" &&
                          effect.inputs.front().second == "waterSpriteOcclusion"
                    : effect.inputs.empty();
+        // The compact replacement for materialForeground is shadow-only.
+        // A mod can override the fragment, its include or the config independently.
+        bool const grid = !shadow || (fragment.contains("// @asterbound:shadow-grid-v1") &&
+                                      fragment.contains("// @asterbound:shadow-grid-receiver-v1") &&
+                                      effect.parameters.contains("shadowGridEnabled"));
         effect.cacheableOutput =
-            vertex.contains(CACHE) && fragment.contains(CACHE) &&
+            grid && vertex.contains(CACHE) && fragment.contains(CACHE) &&
             (mask || fragment.contains(RECEIVER)) && expectedInputs && !effect.blit &&
             !effect.emissionReader && effect.includeTextures == mask &&
             std::ranges::none_of(effect.parameters,

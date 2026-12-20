@@ -158,7 +158,6 @@ private:
     struct ShadowCaster {
         Drawable drawable;
         Vec2F position;
-        RectF bounds;
     };
     struct TerrainCache {
         bool shadows = false;
@@ -174,11 +173,9 @@ private:
         Vec2U lightSize{};
         std::vector<float> lightPixels;
         std::vector<ShadowCaster> casters;
+        std::vector<RectF> casterBounds;
     };
-    struct TerrainDamage {
-        RectF shadow = RectF::null();
-        unsigned bounceMask = 0;
-    };
+    struct TerrainDamage;
     [[nodiscard]] std::expected<RectF, StarException>
     update_casters_(List<EntityDrawables> const& entities);
     [[nodiscard]] std::expected<void, StarException> render_surface_sprite_mask_();
