@@ -387,7 +387,7 @@ class HistoryTests(unittest.TestCase):
 
     def test_history_ignores_mismatched_runner_and_malformed(self):
         report = compare_manifest(make_manifest(), bootstrap_samples=50)
-        entry = regression["summarize_report_for_history"](report, 30)
+        entry = regression["summarize_report_for_history"](report)
         entry["runner_fingerprint"] = "f" * 64
         history = {"schema_version": 1, "entries": [entry]}
         trend = regression["history_trend"](history, report)
