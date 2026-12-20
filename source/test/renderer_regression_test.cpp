@@ -4822,7 +4822,7 @@ TEST_F(VulkanRendererRegression, WorldWaterSurfacePreservesForegroundAndNonOpted
             auto const mismatch = std::ranges::mismatch(fresh, moved);
             auto index = static_cast<unsigned>(mismatch.in1 - fresh.begin());
             auto size = painter->camera().screen_size();
-            auto quality = checked(configuration->get("terrainShadowQuality", 1).to_int());
+            auto quality = checked(checked(configuration->get("terrainShadowQuality", 1)).to_int());
             ADD_FAILURE() << "pan " << offset.x() << "," << offset.y() << " at " << size.x() << "x"
                           << size.y() << ", divisor " << (4u >> quality) << ", first pixel "
                           << index % size.x() << "," << index / size.x();
