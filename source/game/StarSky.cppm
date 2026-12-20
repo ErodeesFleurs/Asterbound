@@ -198,8 +198,8 @@ private:
         PathPose origin;
         std::vector<PathKeyframe> keyframes;
 
-        // No pose means that the phase has ended; keep the last sampled pose.
-        std::optional<PathPose> sample(float time) const;
+        // Returns false after the last frame, applying any terminal jump.
+        bool sample(float time, PathPose& pose) const;
     };
     struct FlightPaths {
         std::optional<FlightPath> disembark;

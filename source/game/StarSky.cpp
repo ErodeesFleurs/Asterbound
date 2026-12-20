@@ -262,14 +262,10 @@ std::expected<void, StarException> Sky::update(double dt) {
             return std::unexpected(SkyException("Sky flight timer is out of range"));
 
         if (flyingType_ == FlyingType::Disembarking) {
-            if (auto sample = flightPaths_.disembark->sample(flyingTimer))
-                pose = *sample;
-            else
+            if (!flightPaths_.disembark->sample(flyingTimer, pose))
                 nextType = FlyingType::Warp;
         } else if (flyingType_ == FlyingType::Arriving) {
-            if (auto sample = flightPaths_.arrival->sample(flyingTimer))
-                pose = *sample;
-            else
+            if (!flightPaths_.arrival->sample(flyingTimer, pose))
                 nextType = FlyingType::None;
 
             starOffset -= starOffset * numericSettings_.correctionPower;
@@ -889,7 +885,7 @@ Sky::prepare_flight_path_(SkyRenderDefinition const& definition, NumericSettings
         if (!duration)
             return std::unexpected(std::move(duration.error()));
         float const nextTime = endTime + *duration;
-        if (!is_finite(nextTime) || !(nextTime > endTime))
+        if (!is_finite(nextTime) || (*duration != 0 && !(nextTime > endTime)))
             return std::unexpected(
                 SkyException::format("Invalid duration in sky flight path '{}'", pathKey));
         compiled.keyframes.push_back({nextTime, *pose});
@@ -899,20 +895,31 @@ Sky::prepare_flight_path_(SkyRenderDefinition const& definition, NumericSettings
     return {};
 }
 
-std::optional<Sky::PathPose> Sky::FlightPath::sample(float time) const {
-    // Lower bound retains the old <= segment endpoint convention, including the
-    // last frame. It also handles a backwards reference clock without a cursor.
-    auto const keyframe = std::ranges::lower_bound(keyframes, time, {}, &PathKeyframe::endTime);
-    if (keyframe == keyframes.end())
-        return {};
-    if (time == keyframe->endTime)
-        return keyframe->pose;
+bool Sky::FlightPath::sample(float time, PathPose& pose) const {
+    if (keyframes.empty())
+        return false;
+
+    // Keep the timed segment's endpoint at an exact match. After that instant,
+    // lower_bound skips every jump there, so interpolation starts at the last one.
+    auto keyframe = std::ranges::lower_bound(keyframes, time, {}, &PathKeyframe::endTime);
+    bool const active = keyframe != keyframes.end();
+    if (!active)
+        --keyframe;
     auto const fromOrigin = keyframe == keyframes.begin();
-    auto const& previous = fromOrigin ? origin : std::prev(keyframe)->pose;
     float const previousTime = fromOrigin ? 0.0f : std::prev(keyframe)->endTime;
-    float const fraction = (time - previousTime) / (keyframe->endTime - previousTime);
-    return PathPose{lerp(fraction, previous.offset, keyframe->pose.offset),
-                    lerp(fraction, previous.rotation, keyframe->pose.rotation)};
+    if (keyframe->endTime == previousTime) {
+        // A clock correction can precede an initial jump. A tick can also cross
+        // a terminal jump (including an entirely instantaneous path).
+        pose = time < previousTime ? origin : keyframe->pose;
+    } else if (time == keyframe->endTime) {
+        pose = keyframe->pose;
+    } else if (active) {
+        auto const& previous = fromOrigin ? origin : std::prev(keyframe)->pose;
+        float const fraction = (time - previousTime) / (keyframe->endTime - previousTime);
+        pose = {lerp(fraction, previous.offset, keyframe->pose.offset),
+                lerp(fraction, previous.rotation, keyframe->pose.rotation)};
+    }
+    return active;
 }
 
 Vec2F Sky::get_star_offset_() const {

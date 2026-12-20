@@ -453,7 +453,7 @@ const GameTestRegistration SKY_FAILED_PREPARATION(
                                                   JsonArray{JsonObject{{"time", 1},
                                                                        {"offset", JsonArray{1, 0}},
                                                                        {"rotation", 0}},
-                                                            JsonObject{{"time", 0},
+                                                            JsonObject{{"time", -1},
                                                                        {"offset", JsonArray{2, 0}},
                                                                        {"rotation", 0}}}}})),
                       "reject sky.start_flying(true, false");
@@ -578,6 +578,65 @@ const GameTestRegistration CACHED_DISEMBARK_PATHS(
                           "warp_phase() matches WarpPhase::SpeedingUp");
             checkPose(25, 1, 37.5);
         }
+    });
+
+const GameTestRegistration INSTANT_ARRIVAL_PATH(
+    "SkyPresentationTest", "NetworkArrivalAcceptsInstantKeyframes", [](GameTest& fixture) {
+        auto server = Sky::create(fixture.root());
+        auto client = Sky::create(fixture.root());
+        ASSERT_TRUE(server);
+        ASSERT_TRUE(client);
+        ASSERT_TRUE((*server)->start_flying(true, true, JsonObject{{"flyingTimer", 0}}));
+        (*server)->state_update();
+
+        auto frame = [](int time, int x) {
+            return JsonObject{{"time", time}, {"offset", JsonArray{x, 0}}, {"rotation", x}};
+        };
+        SkyParameters destination;
+        destination.settings =
+            JsonObject{{"flyMaxVelocity", 0},
+                       {"hyperspaceSlowdownTime", 1},
+                       {"arrivalOrigin", frame(0, 5)},
+                       {"arrivalPath", JsonArray{frame(0, 10), frame(1, 20), frame(0, 30),
+                                                 frame(0, 40), frame(1, 60)}}};
+        ASSERT_TRUE((*server)->stop_flying_at(destination));
+        ASSERT_TRUE((*server)->update(0.25));
+        auto update = (*server)->write_update();
+        ASSERT_TRUE(update);
+        ASSERT_TRUE((*client)->read_update(update->first));
+        ASSERT_EQ((*client)->warp_phase(), WarpPhase::SlowingDown);
+        ASSERT_TRUE((*client)->update(1));
+        ASSERT_EQ((*client)->flying_type(), FlyingType::Arriving);
+
+        auto checkPose = [&](double dt, float x) {
+            ASSERT_TRUE((*client)->update(dt));
+            auto const sample = (*client)->render_data(1.0f);
+            EXPECT_EQ(sample.worldOffset, Vec2F(x, 0));
+            EXPECT_NEAR(sample.worldRotation, x * constants::DEGREES_TO_RADIANS, 1e-6);
+        };
+        checkPose(-0.25, 5);
+        checkPose(0.25, 10);
+        checkPose(0.5, 15);
+        checkPose(0.5, 20);
+        checkPose(0.5, 50);
+        checkPose(0.5, 60);
+        ASSERT_TRUE((*client)->update(0.125));
+        EXPECT_FALSE((*client)->flying());
+    });
+
+const GameTestRegistration INSTANT_DISEMBARK_PATH(
+    "SkyPresentationTest", "InstantDisembarkAppliesLastPoseAndEntersWarp", [](GameTest& fixture) {
+        auto sky = Sky::create(fixture.root());
+        ASSERT_TRUE(sky);
+        JsonArray path{JsonObject{{"time", 0}, {"offset", JsonArray{1, 2}}, {"rotation", 0}},
+                       JsonObject{{"time", 0}, {"offset", JsonArray{3, 4}}, {"rotation", 45}}};
+        ASSERT_TRUE((*sky)->start_flying(false, false, JsonObject{{"disembarkPath", path}}));
+        (*sky)->state_update();
+        ASSERT_TRUE((*sky)->update(0.125));
+        EXPECT_EQ((*sky)->flying_type(), FlyingType::Warp);
+        auto const sample = (*sky)->render_data(1.0f);
+        EXPECT_EQ(sample.worldOffset, Vec2F(3, 4));
+        EXPECT_NEAR(sample.worldRotation, 45 * constants::DEGREES_TO_RADIANS, 1e-6);
     });
 
 const GameTestRegistration CACHED_ARRIVAL_PATH(

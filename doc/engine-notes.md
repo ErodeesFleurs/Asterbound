@@ -421,8 +421,10 @@ without hiding debris, and resizing changes the visible area, not the seeded
 field. Orbital cloud templates are first read in orbit, not while drawing a sun.
 
 Flight paths are selected by stage and by space/ground origin. An empty path
-ends the stage immediately; a nonempty path uses finite, strictly increasing
-keyframe end times. A rejected destination or network update does not publish
+ends the stage immediately. A keyframe with `time: 0` changes position and
+rotation without adding travel time. The next timed segment starts from the
+last such pose. Other durations must be finite and advance the flight clock.
+A rejected destination or network update does not publish
 its configuration. The legacy network field order and the version-3 boundary
 for binary `SkyParameters.settings` are unchanged.
 
