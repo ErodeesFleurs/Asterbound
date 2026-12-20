@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """Fingerprint the native SDK or snapshot content-addressed CI cache entries."""
+
 import argparse
-import hashlib
 import glob
+import hashlib
 import json
 import os
-from pathlib import Path
 import platform
 import subprocess
+from pathlib import Path
 
 
 def emit(values):
@@ -20,7 +21,9 @@ def emit(values):
 
 def sdk_identity(compiler_root):
     root = Path(compiler_root)
-    architecture = "aarch64" if platform.machine().lower() in ("aarch64", "arm64") else "x86_64"
+    architecture = (
+        "aarch64" if platform.machine().lower() in ("aarch64", "arm64") else "x86_64"
+    )
     system = platform.system()
     target = {
         "Linux": f"{architecture}-unknown-linux-gnu",
@@ -30,16 +33,26 @@ def sdk_identity(compiler_root):
     # Linux's generated driver config includes hashes of the actual host C SDK.
     # Other targets use xclang's pinned bundle plus the native macOS SDK below.
     config = root / "bin" / f"{target}.cfg"
-    identity = {"system": system, "target": target,
-                "driver_config": hashlib.sha256(config.read_bytes()).hexdigest(),
-                "runner_image": {key: os.environ[key] for key in ("ImageOS", "ImageVersion")
-                                 if key in os.environ}}
+    identity = {
+        "system": system,
+        "target": target,
+        "driver_config": hashlib.sha256(config.read_bytes()).hexdigest(),
+        "runner_image": {
+            key: os.environ[key]
+            for key in ("ImageOS", "ImageVersion")
+            if key in os.environ
+        },
+    }
     if system == "Darwin":
         sdk_path = subprocess.check_output(
-            ["xcrun", "--sdk", "macosx", "--show-sdk-path"], text=True).strip()
+            ["xcrun", "--sdk", "macosx", "--show-sdk-path"], text=True
+        ).strip()
         identity["sdk_settings"] = hashlib.sha256(
-            (Path(sdk_path) / "SDKSettings.json").read_bytes()).hexdigest()
-        identity["xcode"] = subprocess.check_output(["xcodebuild", "-version"], text=True)
+            (Path(sdk_path) / "SDKSettings.json").read_bytes()
+        ).hexdigest()
+        identity["xcode"] = subprocess.check_output(
+            ["xcodebuild", "-version"], text=True
+        )
         # Use exactly the SDK fingerprinted here for the following configure.
         if output := os.environ.get("GITHUB_ENV"):
             with open(output, "a", encoding="utf-8") as stream:
@@ -55,17 +68,24 @@ def record(entries, output, compare):
     if output:
         Path(output).parent.mkdir(parents=True, exist_ok=True)
         Path(output).write_text(serialized, encoding="utf-8")
-    emit({"inventory": hashlib.sha256(serialized.encode()).hexdigest(),
-          "changed": str(serialized != before).lower(), "entries": len(entries)})
+    emit(
+        {
+            "inventory": hashlib.sha256(serialized.encode()).hexdigest(),
+            "changed": str(serialized != before).lower(),
+            "entries": len(entries),
+        }
+    )
 
 
 def snapshot(directory, output, compare):
     root = Path(directory)
     root.mkdir(parents=True, exist_ok=True)
     # vcpkg and LLVM use content-derived filenames. Timestamps are not entries.
-    entries = sorted((path.relative_to(root).as_posix(), path.stat().st_size)
-                     for path in root.rglob("*")
-                     if path.is_file() and path.name != "llvmcache.timestamp")
+    entries = sorted(
+        (path.relative_to(root).as_posix(), path.stat().st_size)
+        for path in root.rglob("*")
+        if path.is_file() and path.name != "llvmcache.timestamp"
+    )
     record(entries, output, compare)
 
 
@@ -75,8 +95,10 @@ def nix_lock_excludes(store, registered, output):
     locks = sorted(path for path in store.glob("*.lock") if str(path) not in registered)
     patterns = []
     for path in locks:
-        patterns.extend(glob.escape(name) for name in (
-            str(path), os.path.relpath(path), str(path).lstrip("/")))
+        patterns.extend(
+            glob.escape(name)
+            for name in (str(path), os.path.relpath(path), str(path).lstrip("/"))
+        )
     target = Path(output)
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text("".join(pattern + "\n" for pattern in patterns), encoding="utf-8")

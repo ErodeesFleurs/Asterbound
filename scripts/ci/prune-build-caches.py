@@ -6,8 +6,6 @@ SDKs, presets, compiler revisions and refs never share a retention budget.
 Dry-run is the default; --apply deletes the printed cache IDs, not key prefixes.
 """
 import argparse
-from collections import defaultdict
-from datetime import datetime
 import ipaddress
 import json
 import os
@@ -16,7 +14,8 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
-
+from collections import defaultdict
+from datetime import datetime
 
 HEX = r"[0-9a-f]{64}"
 SNAPSHOT = re.compile(
