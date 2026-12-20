@@ -704,6 +704,7 @@ void TilePainter::prepare_water_maps_(WorldRenderData const& renderData, Vec2I c
         }
     }
 
+    bool covered = false;
     for (std::size_t y = height; y-- > 0;) {
         for (std::size_t x = width; x-- > 0;) {
             auto const index = y * width + x;
@@ -717,27 +718,35 @@ void TilePainter::prepare_water_maps_(WorldRenderData const& renderData, Vec2I c
             if (distance != previous)
                 write_float_channel(liquidMap_, index, 3, static_cast<float>(distance));
 
-            // Start only at the highest known member of each visible run. The
-            // snapshot may extend above the map; sealed or unknown caps keep G = -1.
-            if (!sample.opted ||
-                (y + 1 < height && waterSamples_[index + width].liquidId == sample.liquidId))
+            // A run already reached from its open top needs no further lookup.
+            // A partial lower tile leaves an air gap, even for the same liquid.
+            if (!sample.opted || sample.reach == WaterReach::Open)
                 continue;
+            if (distance == 0 ||
+                (y + 1 < height && waterSamples_[index + width].liquidId == sample.liquidId)) {
+                covered = true;
+                continue;
+            }
             Vec2I const top = origin + Vec2I(static_cast<int>(x), static_cast<int>(y));
             auto surface =
                 surface_liquid_column_surface(top, sample.liquidId,
                                               resources_.layers.liquidDrawLevels, lookup);
-            if (surface.exposure != SurfaceLiquidExposure::Open)
+            if (surface.exposure != SurfaceLiquidExposure::Open) {
+                // The snapshot can extend farther up than the effect map.
+                sample.levelY = surface.wetTop - static_cast<float>(origin.y());
+                covered = true;
                 continue;
+            }
             float const surfaceY = surface.surfaceY - static_cast<float>(origin[1]);
             bool reflective =
                 !hasSurfaceReflection_ && surfaceY > visible.y_min() &&
                 surfaceY < visible.y_max() &&
                 resources_.liquids[sample.liquidId].surfaceOptics->reflectivity > 0.0f;
             for (auto member = index;; member -= width) {
+                waterSamples_[member].reach = WaterReach::Open;
+                waterSamples_[member].levelY = surfaceY;
                 write_float_channel(liquidMap_, member, 1, surfaceY);
-                // A receiver must be open and its mirror must reach the capture.
-                // Zero shore distance identifies a solid cell even before the reverse sweep.
-                if (reflective && waterSamples_[member].shoreDistance != 0) {
+                if (reflective) {
                     Vec2I const texel(static_cast<int>(x), static_cast<int>(member / width));
                     auto const bounds = water_bounds_(texel, width);
                     if (visible.intersects(bounds, false) &&
@@ -746,10 +755,94 @@ void TilePainter::prepare_water_maps_(WorldRenderData const& renderData, Vec2I c
                         reflective = false;
                     }
                 }
-                if (member < width || waterSamples_[member - width].liquidId != sample.liquidId)
+                if (member < width)
+                    break;
+                auto const& below = waterSamples_[member - width];
+                if (below.liquidId != sample.liquidId || below.drawLevel < 1.0f ||
+                    below.shoreDistance == 0)
                     break;
             }
         }
+    }
+    if (covered)
+        fill_covered_water_(width);
+}
+
+void TilePainter::fill_covered_water_(std::size_t width) {
+    // G >= 0 is an actual reflecting surface. G = -1 - height carries
+    // absorption only; -1 remains the empty texel. Heights are map-relative.
+    auto& cells = waterSamples_;
+    auto& queue = waterFrontier_;
+    queue.clear();
+    auto isolated = [&](std::size_t i) {
+        auto const& cell = cells[i];
+        return cell.shoreDistance == 0 ||
+               (cell.drawLevel < 1.0f && i >= width && cells[i - width].allowsDropletAbove);
+    };
+    auto neighbors = [&](std::size_t i, auto visit) {
+        if (isolated(i))
+            return;
+        auto connect = [&](std::size_t j) {
+            if (cells[j].liquidId == cells[i].liquidId && !isolated(j))
+                visit(j);
+        };
+        auto x = i % width;
+        if (x != 0)
+            connect(i - 1);
+        if (x + 1 < width)
+            connect(i + 1);
+        if (i >= width && cells[i - width].drawLevel == 1.0f)
+            connect(i - width);
+        if (i + width < cells.size() && cells[i].drawLevel == 1.0f)
+            connect(i + width);
+    };
+    auto enqueue = [&](std::size_t i) {
+        cells[i].reach = WaterReach::Covered;
+        queue.push_back(i);
+    };
+    // Seed only the covered fringe, not the entire ocean. Expanding all
+    // fronts together selects the nearest reachable open column in tile steps.
+    for (std::size_t i = 0; i < cells.size(); ++i) {
+        if (!cells[i].opted || cells[i].reach != WaterReach::Pending)
+            continue;
+        neighbors(i, [&](std::size_t j) {
+            if (cells[j].reach == WaterReach::Open && cells[i].reach == WaterReach::Pending) {
+                cells[i].levelY = cells[j].levelY;
+                enqueue(i);
+            }
+        });
+    }
+    auto expand = [&](bool fromOpen) {
+        float top = 0.0f;
+        for (std::size_t head = 0; head < queue.size(); ++head) {
+            auto i = queue[head];
+            auto const& cell = cells[i];
+            if (fromOpen)
+                write_float_channel(liquidMap_, i, 1, -1.0f - cell.levelY);
+            else
+                top = std::max({top, cell.levelY, static_cast<float>(i / width) + cell.drawLevel});
+            neighbors(i, [&](std::size_t j) {
+                if (cells[j].reach == WaterReach::Pending) {
+                    if (fromOpen)
+                        cells[j].levelY = cell.levelY;
+                    enqueue(j);
+                }
+            });
+        }
+        return top;
+    };
+    expand(true);
+
+    // A wholly enclosed or snapshot-clipped pool has no reflection source.
+    // Use its highest observed wet point, not the distance to the nearest wall.
+    for (std::size_t i = 0; i < cells.size(); ++i) {
+        if (!cells[i].opted || cells[i].reach != WaterReach::Pending)
+            continue;
+        queue.clear();
+        enqueue(i);
+        float const top = expand(false);
+        for (auto j : queue)
+            write_float_channel(liquidMap_, j, 1, -1.0f - top);
     }
 }
 

@@ -103,12 +103,10 @@ void main() {
   bool surfaceOnRegion = surfaceKnown && surfaceY <= float(regionSize.y);
   bool surfaceValid = surfaceAbove && surfaceOnRegion;
 
-  // Beer-Lambert depth. An unknown/sealed/off-region surface uses a bounded
-  // thickness derived from the local shore distance instead of inventing a
-  // surface outside the snapshot.
-  float depthTiles;
-  if (surfaceAbove && surfaceOnRegion) depthTiles = max(surfaceY - regionCoordinate.y, 0.0);
-  else depthTiles = clamp(shore, 0.5, 4.0);
+  // Negative G encodes an absorption-only level under cover. A measured
+  // level above the map also remains useful even though it cannot reflect.
+  float opticalY = surfaceKnown ? surfaceY : -1.0 - surfaceY;
+  float depthTiles = max(opticalY - regionCoordinate.y, 0.0);
   vec3 absorption = max(optics.rgb, vec3(0.0));
   vec3 transmittance = exp(-absorption * depthTiles);
 

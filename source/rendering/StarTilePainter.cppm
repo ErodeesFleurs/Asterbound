@@ -121,6 +121,8 @@ struct SurfaceLiquidSurface {
     SurfaceLiquidExposure exposure = SurfaceLiquidExposure::None;
     // World Y of the body surface, valid only when exposure is Open.
     float surfaceY = -1.0f;
+    // Highest observed liquid even when the cap is sealed or outside the snapshot.
+    float wetTop = -1.0f;
 };
 
 // Walk upward from a liquid run to its body surface. A missing snapshot tile is
@@ -326,6 +328,7 @@ private:
     [[nodiscard]] RectF water_bounds_(Vec2I const& texel, std::size_t width) const;
     void prepare_water_maps_(WorldRenderData const& renderData, Vec2I const& origin,
                              Vec2I const& size, RectF const& visible);
+    void fill_covered_water_(std::size_t width);
 
     ByteArray terrainHashBuffer_;
     ByteArray liquidHashBuffer_;
@@ -392,14 +395,18 @@ private:
     bool hasSurfaceWater_ = false;
     bool hasSurfaceReflection_ = false;
     // Keep only the sampled values needed after we know the region contains opted water.
+    enum class WaterReach : std::uint8_t { Pending, Open, Covered };
     struct WaterSample {
         float drawLevel;
         LiquidId liquidId;
         std::uint8_t shoreDistance;
         bool allowsDropletAbove;
         bool opted;
+        WaterReach reach = WaterReach::Pending;
+        float levelY = 0.0f;
     };
     std::vector<WaterSample> waterSamples_;
+    std::vector<std::size_t> waterFrontier_;
 };
 
 template <typename TileAt>
@@ -417,28 +424,28 @@ SurfaceLiquidSurface surface_liquid_column_surface(Vec2I const& start, LiquidId 
     RenderTileReference top = first;
     for (;;) {
         auto above = tileAt(topPosition + Vec2I(0, 1));
-        if (!above)
-            return {SurfaceLiquidExposure::Unknown, -1.0f};
-        auto const& aboveTile = above->get();
-        float aboveLevel =
-            surface_liquid_draw_level(byte_to_float(aboveTile.liquidLevel), drawLevels);
-        if (aboveTile.liquidId == liquidId && aboveLevel > 0.0f) {
+        float const aboveLevel =
+            above ? surface_liquid_draw_level(byte_to_float(above->get().liquidLevel), drawLevels)
+                  : 0.0f;
+        if (topLevel == 1.0f && aboveLevel > 0.0f && above->get().liquidId == liquidId) {
             top = above;
             topLevel = aboveLevel;
             topPosition += Vec2I(0, 1);
             continue;
         }
-        // Another liquid is an interface, and any foreground material seals
-        // the surface, matching the legacy empty-foreground draw test.
-        if (aboveLevel > 0.0f || aboveTile.foreground != EMPTY_MATERIAL_ID)
-            return {SurfaceLiquidExposure::Sealed, -1.0f};
-        if (topLevel == 1.0f)
-            return {SurfaceLiquidExposure::Open, static_cast<float>(topPosition.y()) + 1.0f};
-        auto bottom = tileAt(topPosition - Vec2I(0, 1));
-        RenderTile empty{};
-        auto geometry = surface_liquid_geometry(top->get(), bottom ? bottom->get() : empty,
-                                                topPosition, drawLevels);
-        return {SurfaceLiquidExposure::Open, geometry.rect.max().y()};
+        float wetTop = static_cast<float>(topPosition.y()) + 1.0f;
+        if (topLevel < 1.0f) {
+            auto bottom = tileAt(topPosition - Vec2I(0, 1));
+            RenderTile empty{};
+            auto geometry = surface_liquid_geometry(top->get(), bottom ? bottom->get() : empty,
+                                                    topPosition, drawLevels);
+            wetTop = geometry.rect.max().y();
+        }
+        if (!above)
+            return {SurfaceLiquidExposure::Unknown, -1.0f, wetTop};
+        if (aboveLevel > 0.0f || above->get().foreground != EMPTY_MATERIAL_ID)
+            return {SurfaceLiquidExposure::Sealed, -1.0f, wetTop};
+        return {SurfaceLiquidExposure::Open, wetTop, wetTop};
     }
 }
 

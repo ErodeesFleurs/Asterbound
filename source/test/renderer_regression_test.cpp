@@ -4145,7 +4145,8 @@ TEST_F(VulkanRendererRegression, WaterShaderGatesMapsOpticsReflectionRefractionA
     {
         constexpr Vec2U SIZE{12, 8};
         std::vector<RgbaF> known(SIZE[0] * SIZE[1], RgbaF{1, 2, 1, 2});
-        std::vector<RgbaF> unknown(SIZE[0] * SIZE[1], RgbaF{1, -1, 1, 2});
+        // Same absorption level, but no open reflecting surface.
+        std::vector<RgbaF> covered(SIZE[0] * SIZE[1], RgbaF{1, -3, 1, 2});
         std::vector<RgbaF> reflect(SIZE[0] * SIZE[1], RgbaF{0, 0, 0, 1});
         std::vector<RgbaF> occlusion(SIZE[0] * SIZE[1], RgbaF{0, 0, 0, 0});
         Pixel const red{255, 0, 0, 255};
@@ -4159,8 +4160,8 @@ TEST_F(VulkanRendererRegression, WaterShaderGatesMapsOpticsReflectionRefractionA
         auto noSource = draw(SIZE, known, reflect, occlusion, {}, {}, black, black, black, false, 0,
                              0, 0, 1, 0);
         expect_pixel(noSource, WIDTH, 40, 8, black, 2);
-        auto sealed = draw(SIZE, unknown, reflect, occlusion, {}, {}, black, black, red, false, 0,
-                           0, 0, 1, 0);
+        auto sealed = draw(SIZE, covered, reflect, occlusion, {}, {}, black, black, red, false, 0,
+                           0, 0, 1, 1);
         expect_pixel(sealed, WIDTH, 40, 8, black, 2);
     }
 
@@ -4273,12 +4274,7 @@ TEST_F(VulkanRendererRegression, WaterShaderGatesMapsOpticsReflectionRefractionA
     }
 }
 
-TEST_F(VulkanRendererRegression, NarrowWorldOpticsFollowTerrainAcrossWetAndDryFrames) {
-    RandomService random(0);
-    auto directory = checked(File::temporary_directory(random));
-    auto cleanup = make_scope_exit([&] { checked(File::remove_all(directory)); });
-    auto overlay = File::relative_to(directory, "assets");
-    checked(File::create_directory(overlay));
+void write_water_bridge_assets(Logger& logger, String const& overlay) {
     write_world_painter_assets(overlay);
     auto writeAsset = [&](String const& name, String const& text) {
         checked(File::write_file(text, File::relative_to(overlay, name)));
@@ -4297,6 +4293,139 @@ TEST_F(VulkanRendererRegression, NarrowWorldOpticsFollowTerrainAcrossWetAndDryFr
       "matches":[["main",[{"matchAllPoints":[],"pieces":[["body",[0,0]]]}]]],
       "opticalProperties":{"absorption":[2,0,0]}
     })");
+}
+
+TEST_F(VulkanRendererRegression, WaterAbsorptionFollowsConnectedPoolUnderOverhangs) {
+    RandomService random(0);
+    auto directory = checked(File::temporary_directory(random));
+    auto cleanup = make_scope_exit([&] { checked(File::remove_all(directory)); });
+    auto overlay = File::relative_to(directory, "assets");
+    checked(File::create_directory(overlay));
+    write_water_bridge_assets(logger, overlay);
+    checked(File::write_file(String(R"({
+      "liquidId":1, "name":"pool", "tickDelta":1, "texture":"/white.png",
+      "color":[255,255,255,255], "bottomLightMix":[255,255,255], "textureMovementFactor":0,
+      "opticalProperties":{"absorption":[0.10,0.065,0.045],"reflectivity":0}
+    })"),
+                             File::relative_to(overlay, "pool.liquid")));
+    checked(File::write_file(String(R"({
+      "liquidId":2, "name":"clear", "tickDelta":1, "texture":"/white.png",
+      "color":[255,255,255,255], "bottomLightMix":[255,255,255], "textureMovementFactor":0,
+      "opticalProperties":{"absorption":[0,0,0],"reflectivity":0}
+    })"),
+                             File::relative_to(overlay, "clear.liquid")));
+    auto root = world_painter_test_root(directory, overlay);
+    auto configuration = checked(root->configuration());
+    checked(configuration->set("enhancedLighting", true));
+    checked(configuration->set("waterEffects", true));
+    checked(configuration->set("waterShadowStrength", 0.0));
+    checked(configuration->set("waterSpecularStrength", 0.0));
+    auto painter = checked(WorldPainter::create(*root));
+    checked(painter->render_init(renderer));
+    load_water_surface_config();
+    load_water_surface_effects();
+    checked(renderer->set_output_settings({RenderOutputMode::Sdr, 0.0f}));
+
+    WorldRenderData frame{};
+    frame.geometry = WorldGeometry(128, 128);
+    frame.isFullbright = true;
+    auto& sky = frame.skyRenderData;
+    sky.dayLevel = sky.skyAlpha = 1;
+    sky.topRectColor = sky.bottomRectColor = Color::PALETTE_BLACK;
+    sky.flashColor = Color::PALETTE_CLEAR;
+    frame.tileMinPosition = {0, 0};
+    checked(frame.tiles.set_size({128, 96}));
+    RenderTile air{};
+    air.foreground = air.background = EMPTY_MATERIAL_ID;
+    air.foregroundMod = air.backgroundMod = NO_MOD_ID;
+    auto fill = [&](int x, int top, bool capped, int id = 1) {
+        for (int y = 1; y < top; ++y) {
+            auto& tile = frame.tiles(x, y);
+            tile.liquidId = id;
+            tile.liquidLevel = 255;
+        }
+        if (capped)
+            frame.tiles(x, top).foreground = 1;
+    };
+    auto& camera = painter->camera();
+    camera.set_screen_size({WIDTH, HEIGHT});
+    camera.set_pixel_ratio(0.25f);
+    auto paint = [&](float centerY) {
+        painter->set_camera_position(frame.geometry, {64, centerY});
+        checked(renderer->start_frame());
+        select("world");
+        checked(painter->render(frame, {}));
+        select("interface");
+        return pixels();
+    };
+    auto sample = [&](auto const& image, float x, float y) {
+        auto p = Vec2U(camera.world_to_screen({x, y}));
+        return image[p.y() * WIDTH + p.x()];
+    };
+    auto expected = [](double depth) {
+        return sdr_reference({std::exp(-0.10 * depth), std::exp(-0.065 * depth),
+                              std::exp(-0.045 * depth)},
+                             0.0);
+    };
+
+    // The first overhang touches the waterline. The second dips four tiles
+    // into the pool. A separate capped pool lies beyond a different liquid.
+    frame.tiles.fill(air);
+    for (int x = 44; x < 84; ++x) {
+        if (x < 67)
+            fill(x, 44, false);
+        else if (x < 70)
+            fill(x, 44, true);
+        else if (x < 76)
+            fill(x, 40, true);
+        else
+            fill(x, 32, true, x == 76 ? 2 : 1);
+    }
+    auto image = paint(32);
+    for (int y : {36, 28, 20}) {
+        auto left = sample(image, 66.75f, y + 0.25f);
+        auto right = sample(image, 67.25f, y + 0.25f);
+        RecordProperty(std::format("boundary_y{}", y),
+                       std::format("{},{},{}/{},{},{}", left[0], left[1], left[2], right[0],
+                                   right[1], right[2]));
+        EXPECT_EQ(left, right);
+        EXPECT_EQ(left, sample(image, 75.75f, y + 0.25f));
+        auto p = Vec2U(camera.world_to_screen({66.75f, y + 0.25f}));
+        expect_pixel(image, WIDTH, p.x(), p.y(), expected(43.75 - y), 1);
+    }
+    auto pool = Vec2U(camera.world_to_screen({77.25f, 28.25f}));
+    expect_pixel(image, WIDTH, pool.x(), pool.y(), expected(3.75), 1);
+    auto clear = Vec2U(camera.world_to_screen({76.25f, 28.25f}));
+    expect_pixel(image, WIDTH, clear.x(), clear.y(), expected(0.0), 1);
+
+    // Follow the same pixel as the surface leaves the padded effect map.
+    // Finally clip the snapshot exactly at the last known wet row.
+    frame.tiles.fill(air);
+    for (int x = 44; x < 84; ++x)
+        fill(x, 70, x >= 67);
+    auto upper = paint(48);
+    auto deep = sample(upper, 66.75f, 40.25f);
+    auto lower = paint(32);
+    EXPECT_EQ(deep, sample(lower, 66.75f, 40.25f));
+    EXPECT_EQ(deep, sample(lower, 67.25f, 40.25f));
+    checked(frame.tiles.set_size({128, 70}));
+    frame.tiles.fill(air);
+    for (int x = 44; x < 84; ++x)
+        fill(x, 70, false);
+    auto clipped = paint(32);
+    EXPECT_EQ(deep, sample(clipped, 67.25f, 40.25f));
+}
+
+TEST_F(VulkanRendererRegression, NarrowWorldOpticsFollowTerrainAcrossWetAndDryFrames) {
+    RandomService random(0);
+    auto directory = checked(File::temporary_directory(random));
+    auto cleanup = make_scope_exit([&] { checked(File::remove_all(directory)); });
+    auto overlay = File::relative_to(directory, "assets");
+    checked(File::create_directory(overlay));
+    write_water_bridge_assets(logger, overlay);
+    auto writeAsset = [&](String const& name, String const& text) {
+        checked(File::write_file(text, File::relative_to(overlay, name)));
+    };
     writeAsset("pool.liquid", R"({
       "liquidId":1, "name":"pool", "tickDelta":1, "texture":"/white.png",
       "color":[0,0,255,255], "bottomLightMix":[255,255,255], "textureMovementFactor":0,
