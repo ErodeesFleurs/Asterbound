@@ -217,6 +217,7 @@ private:
     friend struct TilePainterPerformanceAccess;
 
     [[nodiscard]] std::expected<void, StarException> bind_surface_geometry_();
+    void update_shadow_grid_(std::span<RectF const> casterBounds);
 
     using ChunkHash = std::uint64_t;
 
@@ -368,6 +369,8 @@ private:
     Image materialBackground_;
     Image materialForeground_;
     Image shadowGrid_;
+    bool shadowTerrainDirty_ = true;
+    std::vector<RectI> shadowCasterCells_;
     RectI changedTerrain_ = RectI::null();
     Image materialResponse_;
     Image liquidMap_;

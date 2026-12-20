@@ -261,6 +261,7 @@ void TilePainter::reset_caches_() {
 
 void TilePainter::invalidate_maps_() {
     surfaceMaterialsValid_ = false;
+    shadowTerrainDirty_ = true;
     hasSurfaceWater_ = false;
     hasSurfaceReflection_ = false;
     surfaceEmitterCount_ = 0;
@@ -554,6 +555,7 @@ TilePainter::sample_surface_tiles_(WorldRenderData const& renderData, Vec2I cons
     auto const height = static_cast<std::size_t>(size[1]);
     if (materials) {
         Vec2U const extent(size);
+        shadowTerrainDirty_ |= extent != materialForeground_.size();
         materialBackground_.reset(extent, PixelFormat::RGBA_F);
         materialForeground_.reset(extent, PixelFormat::RGBA_F);
         materialResponse_.reset(extent, PixelFormat::RGBA_F);
@@ -631,8 +633,10 @@ TilePainter::sample_surface_tiles_(WorldRenderData const& renderData, Vec2I cons
             if (std::memcmp(materialForeground_.span().data() + index, foreground.data(),
                             4 * sizeof(float)) ||
                 std::memcmp(materialResponse_.span().data() + index + sizeof(float), &response[1],
-                            sizeof(float)))
+                            sizeof(float))) {
                 changedTerrain_.combine(texel);
+                shadowTerrainDirty_ = true;
+            }
             write_float_pixel(materialBackground_, texel, background);
             write_float_pixel(materialForeground_, texel, foreground);
             write_float_pixel(materialResponse_, texel, response);
@@ -809,14 +813,13 @@ RectF TilePainter::terrain_changes() const {
     return {pixel(changedTerrain_.min()), pixel(changedTerrain_.max() + Vec2I::filled(1))};
 }
 
-std::expected<void, StarException>
-TilePainter::bind_terrain_pass(bool bounce, std::span<RectF const> casterBounds) {
-    // Only the opted-in shadow shader receives this compact traversal grid.
-    // Red is solid terrain; green means a sprite alpha sample may be needed.
-    // The bounce and world passes still need full optical material metadata.
-    bool const grid = !casterBounds.empty();
-    if (grid) {
-        shadowGrid_.reset(materialForeground_.size(), PixelFormat::RGBA32);
+void TilePainter::update_shadow_grid_(std::span<RectF const> casterBounds) {
+    auto const size = materialForeground_.size();
+    auto const stride = std::size_t(size.x()) * 4;
+    // The red plane belongs to the building snapshot. Do not decode the
+    // floating-point material map again just because a sprite or lamp moved.
+    if (shadowTerrainDirty_) {
+        shadowGrid_.reset(size, PixelFormat::RGBA32);
         auto pixels = shadowGrid_.span();
         auto material = materialForeground_.span();
         for (std::size_t i = 0; i < pixels.size(); i += 4) {
@@ -825,36 +828,72 @@ TilePainter::bind_terrain_pass(bool bounce, std::span<RectF const> casterBounds)
             pixels[i] = code < -1.0f || code >= 2.0f ? 255 : 0;
             pixels[i + 1] = 0;
         }
-        auto const extent = RectF::with_size({}, Vec2F(shadowGrid_.size()));
-        auto toCell = [&](Vec2F pixel) {
-            return (pixel - surfaceMapOffset_).piecewise_divide(surfaceMapScale_);
-        };
-        for (auto const& bounds : casterBounds) {
-            // Include the nearest sampler's footprint at fractional tile edges.
-            auto const area = bounds.padded(1.0f);
-            auto const clipped = RectF(toCell(area.min()), toCell(area.max())).limited(extent);
-            if (clipped.is_empty())
-                continue;
-            auto const cells = RectI::integral(clipped);
-            for (int y = cells.min().y(); y < cells.max().y(); ++y)
-                for (int x = cells.min().x(); x < cells.max().x(); ++x)
-                    pixels[(y * shadowGrid_.width() + x) * 4 + 1] = 255;
+        shadowCasterCells_.clear();
+    }
+    auto pixels = shadowGrid_.span();
+    auto const extent = RectF::with_size({}, Vec2F(size));
+    auto toCell = [&](Vec2F pixel) {
+        return (pixel - surfaceMapOffset_).piecewise_divide(surfaceMapScale_);
+    };
+    std::size_t firstRow = shadowTerrainDirty_ ? 0 : size.y();
+    shadowTerrainDirty_ = false;
+
+    // Compare the actual tile footprints, not sprite positions. Animation
+    // inside a footprint still repaints the full-resolution alpha mask.
+    std::size_t count = 0;
+    auto mark = [&](RectI const& cells, std::uint8_t value) {
+        for (int y = cells.min().y(); y < cells.max().y(); ++y)
+            for (int x = cells.min().x(); x < cells.max().x(); ++x)
+                pixels[y * stride + x * 4 + 1] = value;
+    };
+    for (auto const& bounds : casterBounds) {
+        auto const area = bounds.padded(1.0f);
+        auto const clipped = RectF(toCell(area.min()), toCell(area.max())).limited(extent);
+        if (clipped.is_empty())
+            continue;
+        auto const cells = RectI::integral(clipped);
+        if (count == shadowCasterCells_.size()) {
+            shadowCasterCells_.push_back(cells);
+            firstRow = std::min(firstRow, std::size_t(cells.min().y()));
+        } else if (auto& old = shadowCasterCells_[count]; old != cells) {
+            mark(old, 0);
+            firstRow = std::min(firstRow, std::size_t(std::min(old.min().y(), cells.min().y())));
+            old = cells;
         }
-        // B/A hold an inclusive tile prefix. Test a whole fan of rays for
-        // emptiness with four fetches, without another texture or upload.
-        auto const stride = std::size_t(shadowGrid_.width()) * 4;
-        for (std::size_t row = 0; row < pixels.size(); row += stride) {
-            unsigned occupied = 0;
-            for (auto i = row; i < row + stride; i += 4) {
-                occupied += pixels[i] != 0 || pixels[i + 1] != 0;
-                auto sum = occupied;
-                if (row)
-                    sum += pixels[i - stride + 2] + (pixels[i - stride + 3] << 8);
-                pixels[i + 2] = static_cast<std::uint8_t>(sum);
-                pixels[i + 3] = static_cast<std::uint8_t>(sum >> 8);
-            }
+        ++count;
+    }
+    for (auto const& removed : std::span(shadowCasterCells_).subspan(count)) {
+        mark(removed, 0);
+        firstRow = std::min(firstRow, std::size_t(removed.min().y()));
+    }
+    shadowCasterCells_.resize(count);
+    if (firstRow == size.y())
+        return;
+    // Restore overlaps after clearing all old footprints, including stationary
+    // casters that shared a tile with a departing one.
+    for (auto const& cells : shadowCasterCells_)
+        mark(cells, 255);
+
+    // B/A are inclusive occupancy prefixes. Rows above the earliest change
+    // are still valid, including the seed row for this scan.
+    for (auto row = firstRow * stride; row < pixels.size(); row += stride) {
+        unsigned occupied = 0;
+        for (auto i = row; i < row + stride; i += 4) {
+            occupied += pixels[i] != 0 || pixels[i + 1] != 0;
+            auto sum = occupied;
+            if (row)
+                sum += pixels[i - stride + 2] + (pixels[i - stride + 3] << 8);
+            pixels[i + 2] = static_cast<std::uint8_t>(sum);
+            pixels[i + 3] = static_cast<std::uint8_t>(sum >> 8);
         }
     }
+}
+
+std::expected<void, StarException>
+TilePainter::bind_terrain_pass(bool bounce, std::span<RectF const> casterBounds) {
+    bool const grid = !casterBounds.empty();
+    if (grid)
+        update_shadow_grid_(casterBounds);
     if (!bounce) {
         if (auto result = renderer_->set_effect_parameter("shadowGridEnabled", grid); !result)
             return result;

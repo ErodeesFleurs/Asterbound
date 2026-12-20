@@ -46,6 +46,15 @@ int localLightMask(vec2 position, float margin) {
 }
 
 #ifndef STAR_BOUNCE_PREPASS
+bool acceptsShadowTap(sampler2D geometryMap, bool materialGeometry, ivec2 tap, ivec2 cell,
+                      bool open) {
+  if (all(equal(tap, cell))) return true;
+  if (all(notEqual(tap, cell)) || any(lessThan(tap, ivec2(0))) ||
+      any(greaterThanEqual(tap, textureSize(geometryMap, 0)))) return false;
+  vec4 other = texelFetch(geometryMap, tap, 0);
+  return open == (materialGeometry ? foregroundOpen(other.a) : other.r < 0.5);
+}
+
 // Reconstruct visibility only from samples on the same side of a geometry edge.
 // The dry and submerged receivers use the same four taps at the shoreline.
 vec3 filteredShadow(sampler2D shadowMap, sampler2D geometryMap, bool materialGeometry,
@@ -68,26 +77,24 @@ vec3 filteredShadow(sampler2D shadowMap, sampler2D geometryMap, bool materialGeo
   lo -= ivec2(greaterThanEqual(lo, dims)) * dims;
   hi -= ivec2(greaterThanEqual(hi, dims)) * dims;
 #endif
-  bool open = materialGeometry ? foregroundOpen(texelFetch(geometryMap, cell, 0).a)
-                               : texelFetch(geometryMap, cell, 0).r < 0.5;
-  vec3 sum = vec3(0.0);
-  float weight = 0.0;
-  for (int y = 0; y < 2; ++y) {
-    for (int x = 0; x < 2; ++x) {
-      ivec2 tap = ivec2(x == 0 ? lo.x : hi.x, y == 0 ? lo.y : hi.y);
-      ivec2 other = ivec2(x == 0 ? first.x : last.x, y == 0 ? first.y : last.y);
-      if (any(notEqual(other, cell))) {
-        if (any(lessThan(other, ivec2(0))) ||
-            any(greaterThanEqual(other, textureSize(geometryMap, 0)))) continue;
-        bool tapOpen = materialGeometry ? foregroundOpen(texelFetch(geometryMap, other, 0).a)
-                                       : texelFetch(geometryMap, other, 0).r < 0.5;
-        if (tapOpen != open || all(notEqual(other, cell))) continue;
-      }
-      float w = (x == 0 ? 1.0 - f.x : f.x) * (y == 0 ? 1.0 - f.y : f.y);
-      sum += texelFetch(shadowMap, tap, 0).rgb * w;
-      weight += w;
-    }
+  // In the interior all four samples belong to this receiver. Only boundary
+  // pixels need the extra geometry reads. Keep the original tap order and
+  // normalization, including when clamping duplicates a logical sample.
+  vec4 w = vec4(1.0 - f.x, f.x, 1.0 - f.x, f.x) *
+           vec4(1.0 - f.y, 1.0 - f.y, f.y, f.y);
+  if (any(notEqual(first, cell)) || any(notEqual(last, cell))) {
+    vec4 geometry = texelFetch(geometryMap, cell, 0);
+    bool open = materialGeometry ? foregroundOpen(geometry.a) : geometry.r < 0.5;
+    if (!acceptsShadowTap(geometryMap, materialGeometry, first, cell, open)) w.x = 0.0;
+    if (!acceptsShadowTap(geometryMap, materialGeometry, ivec2(last.x, first.y), cell, open)) w.y = 0.0;
+    if (!acceptsShadowTap(geometryMap, materialGeometry, ivec2(first.x, last.y), cell, open)) w.z = 0.0;
+    if (!acceptsShadowTap(geometryMap, materialGeometry, last, cell, open)) w.w = 0.0;
   }
+  float weight = w.x + w.y + w.z + w.w;
+  vec3 sum = texelFetch(shadowMap, lo, 0).rgb * w.x
+           + texelFetch(shadowMap, ivec2(hi.x, lo.y), 0).rgb * w.y
+           + texelFetch(shadowMap, ivec2(lo.x, hi.y), 0).rgb * w.z
+           + texelFetch(shadowMap, hi, 0).rgb * w.w;
   return weight > 0.0 ? sum / weight : vec3(1.0);
 }
 

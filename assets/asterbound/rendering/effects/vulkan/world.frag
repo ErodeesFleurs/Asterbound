@@ -146,9 +146,9 @@ void main() {
                        vec3(0.24));
         }
         bool foreground = materialLayer == 2 && !materialMidground;
-        if (lit && terrainShadowEnabled &&
-            (waterDaylight > 0.0 || localLightMask(mapCoord,
-                length(screenSize / vec2(textureSize(shadowMap, 0)) / surfaceMapScale)) != 0) &&
+        // The shadow pass already writes neutral visibility outside the lights.
+        // Do not repeat its per-emitter distance loop on every terrain layer.
+        if (lit && terrainShadowEnabled && (waterDaylight > 0.0 || waterEmitterCount > 0) &&
             !terrainDefersToWater(mapCoord, texel, foreground)) {
           lighting *= filteredShadow(shadowMap, materialForeground, true, fragmentScreenCoordinate, texel);
         }

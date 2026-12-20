@@ -4938,8 +4938,14 @@ TEST_F(VulkanRendererRegression, WorldWaterSurfacePreservesForegroundAndNonOpted
         placeActor(10.25f);
         caster.layers.append(RENDER_LAYER_PLAYER, sprite({6.25f, 11.0f}));
         EXPECT_NE(compareFull(), separated);
+        // Removing an overlapping footprint must preserve the stationary
+        // caster. Compare against its original image, not just the same grid.
         placeActor(9.5f);
-        compareFull();
+        auto alone = compareFull();
+        caster.layers.append(RENDER_LAYER_PLAYER, sprite({9.0f, 10.0f}));
+        EXPECT_NE(compareFull(), alone);
+        placeActor(9.5f);
+        EXPECT_EQ(compareFull(), alone);
         caster.castsWaterSpriteShadow = false;
         compareFull();
         caster.castsWaterSpriteShadow = true;
