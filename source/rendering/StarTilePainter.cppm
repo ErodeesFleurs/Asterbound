@@ -180,7 +180,10 @@ public:
                          bool materials, bool water);
     // Bind the retained map textures and geometry to the effect that is current
     // (world/worldReflection for materials, water for water maps).
-    [[nodiscard]] std::expected<void, StarException> bind_material_maps();
+    [[nodiscard]] bool has_material_optics() const {
+        return hasMaterialOptics_;
+    }
+    [[nodiscard]] std::expected<void, StarException> bind_material_maps(bool opticalMaps);
     [[nodiscard]] std::expected<void, StarException> bind_water_maps();
     // World terrain behind an opted liquid pixel defers its direct shadow to
     // the water composite; the exact fill also handles partial liquid tiles.
@@ -382,6 +385,7 @@ private:
     Vec2F surfaceMapScale_{1.0f, 1.0f};
     float surfaceWorldWidth_ = 0.0f;
     bool surfaceMaterialsValid_ = false;
+    bool hasMaterialOptics_ = false;
     bool hasSurfaceWater_ = false;
     bool hasSurfaceReflection_ = false;
     // Keep only the sampled values needed after we know the region contains opted water.

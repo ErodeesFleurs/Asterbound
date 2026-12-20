@@ -1,5 +1,6 @@
 #version 450
 // @asterbound:surface-pass-culling-v1
+// @asterbound:optional-optics-v1
 // The sprite mask is needed only for direct light. Submerged receivers
 // defer only inside the visible liquid geometry.
 layout(location = 0) in vec2 fragmentTextureCoordinate;
@@ -14,6 +15,7 @@ layout(location = 6) flat in int fragmentSpriteEmission;
 layout(location = 1) out vec4 outEmission;
 #endif
 
+#define STAR_SCROLL_SHADOW
 #include "surface_receiver.glsl"
 
 vec4 cubicWeights(float t) {
@@ -60,8 +62,7 @@ vec3 terrainBounce(vec2 mapCoord, ivec2 receiver, float geometry) {
   // lobes on solids; edge nodes already include the geometry-aware lane tent.
   vec2 center = vec2(receiver) + 0.5;
   vec2 local = (mapCoord - center) * 2.0;
-  ivec2 stride = ivec2(sign(local)) * BOUNCE_TILES;
-  vec2 weight = abs(local);
+  vec2 atlasScale = 1.0 / vec2(textureSize(bounceMap, 0));
   vec3 result = vec3(0.0);
   for (int i = 0; i < min(waterEmitterCount, 4); ++i) {
     vec4 source = texelFetch(waterEmitters, ivec2(0, i), 0);
@@ -70,13 +71,11 @@ vec3 terrainBounce(vec2 mapCoord, ivec2 receiver, float geometry) {
     // The range check bounds both integer offsets to [-15, 15]. The grid
     // follows world tiles, not the fractional position of a moving light.
     ivec2 offset = ivec2(round(delta + fract(source.xy) - 0.5));
-    ivec2 p = offset + ivec2(BOUNCE_TILES + BOUNCE_TILES / 2);
+    // local is in [-1,1], so the linear sampler stays between the outer
+    // texel centers of this receiver, even at a solid/air boundary.
+    ivec2 p = (offset + BOUNCE_TILES / 2) * 3;
     p.y += i * BOUNCE_PATCH;
-    vec3 middle = texelFetch(bounceMap, p, 0).rgb;
-    vec3 sideX = texelFetch(bounceMap, p + ivec2(stride.x, 0), 0).rgb;
-    vec3 sideY = texelFetch(bounceMap, p + ivec2(0, stride.y), 0).rgb;
-    vec3 corner = texelFetch(bounceMap, p + stride, 0).rgb;
-    result += mix(mix(middle, sideX, weight.x), mix(sideY, corner, weight.x), weight.y);
+    result += textureLod(bounceMap, (vec2(p) + 1.5 + local) * atlasScale, 0.0).rgb;
   }
   return result;
 }
@@ -134,16 +133,15 @@ void main() {
   } else {
     bool lit = lightMapEnabled && finalLightMapMultiplier > 0.0;
     vec3 lighting = lit ? sampleLight(fragmentLightMapCoordinate) * finalLightMapMultiplier : vec3(1.0);
-    if (enhancedLightingEnabled && materialLayer != 0) {
+    if (enhancedLightingEnabled && materialLayer != 0 &&
+        (materialReflectionEnabled || (lit && (terrainBounceEnabled || terrainShadowEnabled)))) {
       vec2 mapCoord = (fragmentScreenCoordinate - surfaceMapOffset) / max(surfaceMapScale, vec2(1e-6));
       ivec2 texel = ivec2(floor(mapCoord));
-      ivec2 bounds = textureSize(materialResponse, 0);
+      ivec2 bounds = textureSize(materialForeground, 0);
       if (inMaterialMap(texel, bounds)) {
-        vec4 material = materialLayer == 1 ? texelFetch(materialBackground, texel, 0)
-                                            : texelFetch(materialForeground, texel, 0);
         vec3 bounce = vec3(0.0);
         if (lit && terrainBounceEnabled && waterEmitterCount > 0) {
-          float geometry = materialLayer == 2 ? material.a : texelFetch(materialForeground, texel, 0).a;
+          float geometry = texelFetch(materialForeground, texel, 0).a;
           bounce = min(terrainBounce(mapCoord, texel, geometry) * finalLightMapMultiplier,
                        vec3(0.24));
         }
@@ -155,8 +153,12 @@ void main() {
           lighting *= filteredShadow(shadowMap, materialForeground, true, fragmentScreenCoordinate, texel);
         }
         finalColor.rgb *= lighting + bounce;
-        if (materialReflectionEnabled && material.a >= 0.0)
-          applyOpticalShading(finalColor, texColor, lighting, lit, texel, material);
+        if (materialReflectionEnabled) {
+          vec4 material = materialLayer == 1 ? texelFetch(materialBackground, texel, 0)
+                                             : texelFetch(materialForeground, texel, 0);
+          if (material.a >= 0.0)
+            applyOpticalShading(finalColor, texColor, lighting, lit, texel, material);
+        }
       } else {
         finalColor.rgb *= lighting;
       }

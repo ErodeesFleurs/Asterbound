@@ -97,7 +97,7 @@ void main() {
   if (i >= waterEmitterCount) return;
   pixel.y %= BOUNCE_PATCH;
   vec4 source = texelFetch(waterEmitters, ivec2(0, i), 0);
-  ivec2 offset = pixel % BOUNCE_TILES - BOUNCE_TILES / 2;
+  ivec2 offset = pixel / 3 - BOUNCE_TILES / 2;
   if (source.z <= 0.0 || !bounceInRange(vec2(offset) + 0.5 - fract(source.xy), source.z)) return;
 
   ivec2 size = textureSize(materialForeground, 0);
@@ -106,7 +106,7 @@ void main() {
   if (geometry < -2.5) return;
   bool solid = !foregroundOpen(geometry);
   int firstStep = solid ? 2 : 1;
-  vec2 local = vec2(pixel / BOUNCE_TILES - 1) * 0.5;
+  vec2 local = vec2(pixel % 3 - 1) * 0.5;
   const ivec2 directions[4] = ivec2[4](ivec2(1, 0), ivec2(-1, 0),
                                        ivec2(0, 1), ivec2(0, -1));
   vec3 result = vec3(0.0);

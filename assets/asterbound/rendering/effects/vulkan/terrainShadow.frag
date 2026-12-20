@@ -7,7 +7,10 @@ layout(location = 0) out vec4 outColor;
 
 void main() {
   // The target rounds down at odd resolutions; address the actual viewport.
-  vec2 pixel = gl_FragCoord.xy * surfaceScreenSize / screenSize;
+  // @asterbound:shadow-scroll-writer-v1
+  vec2 logical = gl_FragCoord.xy - shadowScroll;
+  logical += vec2(lessThan(logical, vec2(0.0))) * screenSize;
+  vec2 pixel = logical * surfaceScreenSize / screenSize;
   vec2 coordinate = (pixel - surfaceMapOffset) / surfaceMapScale;
   ivec2 cell = ivec2(floor(coordinate));
   ivec2 size = textureSize(materialForeground, 0);

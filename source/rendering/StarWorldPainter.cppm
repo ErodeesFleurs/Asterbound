@@ -125,6 +125,7 @@ private:
         std::optional<bool> terrainBounce;
         std::optional<bool> materialReflection;
         std::optional<Vec2F> screenSize;
+        std::optional<Vec2F> shadowScroll;
         std::optional<bool> spriteOcclusion;
         std::optional<float> daylight;
         std::optional<float> shadowStrength;
@@ -162,8 +163,10 @@ private:
     struct TerrainCache {
         bool shadows = false;
         bool bounce = false;
-        Vec2F center;
+        Vec2F screenMin;
         Vec2U size;
+        Vec2U scroll{};  // Logical to physical shadow texels.
+        Vec2F shift{};   // Previous to current screen pixels for this frame.
         float scale = 0;
         unsigned worldWidth = 0;
         std::uint64_t assetEpoch = 0;

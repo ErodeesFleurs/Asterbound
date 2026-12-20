@@ -619,7 +619,8 @@ protected:
         auto config = json(R"({
           "frameBuffers": {
             "main": {"hdr": "FromSetting"},
-            "terrainBounce": {"size": [96,384], "multisample": 0, "hdr": "Enabled", "clear": false},
+            "terrainBounce": {"size": [96,384], "multisample": 0, "hdr": "Enabled", "clear": false,
+                              "textureFiltering": "linear"},
             "terrainShadow": {"sizeDiv": 2, "multisample": 0, "clear": false},
             "waterSpriteOcclusion": {"multisample": 0, "clear": true, "textureFiltering": "nearest"},
             "waterScene": {"hdr": "FromSetting", "multisample": 0, "clear": false,
@@ -4809,6 +4810,36 @@ TEST_F(VulkanRendererRegression, WorldWaterSurfacePreservesForegroundAndNonOpted
         EXPECT_EQ(timing->terrainBounce, 0.0);
         EXPECT_EQ(timing->waterSpriteMask, 0.0);
     }
+    // Screen translation is independent of the tile-relative indirect atlas.
+    // Compare both seams, a reversal, an unaligned step and a tile crossing.
+    auto pan = [&](Vec2F offset) {
+        painter->set_camera_position(frame.geometry, CENTER + offset);
+        auto moved = paint();
+        painter->invalidate_lighting_texture();
+        EXPECT_EQ(paint(), moved);
+    };
+    painter->set_camera_position(frame.geometry, CENTER + Vec2F(0.25f, 0.25f));
+    auto diagonal = paint();
+    EXPECT_NE(diagonal, dryBacking);
+    if (native.gpu_timing_supported()) {
+        auto timing = native.gpu_timings();
+        ASSERT_TRUE(timing);
+        EXPECT_EQ(timing->terrainBounce, 0.0);
+    }
+    painter->invalidate_lighting_texture();
+    EXPECT_EQ(paint(), diagonal);
+    pan({0, 0});
+    pan({0.125f, 0});
+    pan({1, 0});
+    checked(configuration->set("waterEffects", true));
+    pan({0.75f, 0.5f});
+    placeActor(8.75f);
+    pan({0.5f, 0.25f});
+    placeActor(8.5f);
+    checked(configuration->set("waterEffects", false));
+    pan({0, 0});
+    EXPECT_EQ(paint(), dryBacking);
+
     // Replacing targets without changing the window size loses both cached images.
     load_water_surface_config();
     load_water_surface_effects();
@@ -4908,6 +4939,8 @@ TEST_F(VulkanRendererRegression, WorldWaterSurfacePreservesForegroundAndNonOpted
         checked(frame.lightMap.set(3, 3, Vec3F::filled(1.0f)));
         frame.lightMapRevision = LightmapRevision{3, 2};
         compareFull();
+        pan({0.5f, 0.5f});
+        pan({0, 0});
     }
     // A wide penumbra crossing a tile boundary must still see the transparent
     // cutout in the caster. Compare accelerated cells against the ordinary
@@ -4928,6 +4961,15 @@ TEST_F(VulkanRendererRegression, WorldWaterSurfacePreservesForegroundAndNonOpted
 
     load_water_surface_config();
     load_water_surface_effects();
+    effect("customShadowReader", json(R"({
+        "includeVBTextures": false,
+        "frameBufferTextures": [{"framebuffer":"terrainShadow", "texture":"rawMap"}],
+        "effectTextures": {"rawMap":{"textureUniform":"rawMap"}}
+    })"), "outColor = texture(rawMap, uv);");
+    EXPECT_FALSE(renderer->can_cache_terrain_pass(false));
+    load_water_surface_config();
+    load_water_surface_effects();
+    ASSERT_TRUE(renderer->can_cache_terrain_pass(false));
     effect("terrainShadow", bundled_effect_config("terrainShadow"), "outColor = vec4(1.0);");
     EXPECT_FALSE(renderer->can_cache_terrain_pass(false));
 }

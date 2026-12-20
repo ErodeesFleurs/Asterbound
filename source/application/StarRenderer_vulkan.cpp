@@ -755,6 +755,7 @@ struct Effect {
     std::uint32_t uniformSize = 128;
     bool includeTextures = true, pingPong = false;
     bool cacheableOutput = false;
+    bool readsScrollingShadows = false;
     std::uint32_t outputOffset = 0;
     struct EmissionWriter {
         String vertexSource;
@@ -2867,7 +2868,8 @@ Result<void> VulkanRenderer::load_effect_config(String const& name, Json const& 
     if (name == "world" || name == "worldReflection" || name == "water") {
         constexpr std::string_view STAGE = "// @asterbound:surface-pass-culling-v1";
         bool const opted = vertex.contains(STAGE) && fragment.contains(STAGE) &&
-                           fragment.contains(RECEIVER);
+                           fragment.contains(RECEIVER) &&
+                           (name == "water" || fragment.contains("// @asterbound:optional-optics-v1"));
         if (name == "world")
             surfaceCulling.world = opted;
         else if (name == "worldReflection")
@@ -2877,6 +2879,10 @@ Result<void> VulkanRenderer::load_effect_config(String const& name, Json const& 
     }
 
     auto& effect = *state_->effects.at(name);
+    bool const scroll = fragment.contains("#define STAR_SCROLL_SHADOW") &&
+                        fragment.contains("// @asterbound:shadow-scroll-reader-v1");
+    effect.readsScrollingShadows = scroll && effect.parameters.contains("shadowScroll") &&
+                                    (name == "world" || name == "worldReflection" || name == "water");
     bool const mask = name == "waterSpriteMask";
     bool const shadow = name == "terrainShadow";
     if (mask || shadow || name == "terrainBounce") {
@@ -2890,6 +2896,8 @@ Result<void> VulkanRenderer::load_effect_config(String const& name, Json const& 
         // A mod can override the fragment, its include or the config independently.
         bool const grid = !shadow || (fragment.contains("// @asterbound:shadow-grid-v1") &&
                                       fragment.contains("// @asterbound:shadow-grid-receiver-v1") &&
+                                      fragment.contains("// @asterbound:shadow-scroll-writer-v1") &&
+                                      effect.parameters.contains("shadowScroll") &&
                                       effect.parameters.contains("shadowGridEnabled"));
         effect.cacheableOutput =
             grid && vertex.contains(CACHE) && fragment.contains(CACHE) &&
@@ -2913,6 +2921,13 @@ Result<void> VulkanRenderer::load_effect_config(String const& name, Json const& 
             return false;
         bool opted = false;
         for (auto const& [key, candidate] : state_->effects) {
+            // A custom reader expecting screen-ordered texels rules out a
+            // circular target, even if the writer itself is unmodified.
+            if (target == "terrainShadow" && !candidate->readsScrollingShadows &&
+                (candidate->blit == target ||
+                 std::ranges::any_of(candidate->inputs,
+                                     [&](auto const& input) { return input.second == target; })))
+                return false;
             if (candidate->output != target)
                 continue;
             if (key != writer)

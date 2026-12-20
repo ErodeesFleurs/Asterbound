@@ -8,6 +8,7 @@
 // decode or encode.
 layout(location = 0) out vec4 outColor;
 
+#define STAR_SCROLL_SHADOW
 #include "surface_receiver.glsl"
 
 const float PI = 3.14159265358979323846;

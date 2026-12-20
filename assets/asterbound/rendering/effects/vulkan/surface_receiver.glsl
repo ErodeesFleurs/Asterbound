@@ -23,8 +23,8 @@ vec2 emitterDelta(vec2 source, vec2 receiver) {
 
 bool foregroundOpen(float code) { return code >= -1.0 && code < 2.0; }
 
-// Each emitter owns nine planes: the center, edge midpoints and corners of
-// every receiver tile. Coincident samples on opposite sides of a wall remain
+// Each emitter stores a contiguous 3x3 block per receiver: the center,
+// edge midpoints and corners. Samples on opposite sides of a wall remain
 // distinct. The farthest donor face is 2.499 tiles along and one lane across.
 const int BOUNCE_TILES = 32;
 const int BOUNCE_PATCH = 3 * BOUNCE_TILES;
@@ -55,14 +55,27 @@ vec3 filteredShadow(sampler2D shadowMap, sampler2D geometryMap, bool materialGeo
   vec2 grid = pixel / stepSize - 0.5;
   ivec2 base = ivec2(floor(grid));
   vec2 f = fract(grid);
+  // Compute the two candidate cells per axis once. Clamp in logical screen
+  // space before mapping taps into the retained circular shadow target.
+  ivec2 lo = clamp(base, ivec2(0), dims - 1);
+  ivec2 hi = clamp(base + 1, ivec2(0), dims - 1);
+  ivec2 first = ivec2(floor(((vec2(lo) + 0.5) * stepSize - surfaceMapOffset) / surfaceMapScale));
+  ivec2 last = ivec2(floor(((vec2(hi) + 0.5) * stepSize - surfaceMapOffset) / surfaceMapScale));
+#ifdef STAR_SCROLL_SHADOW
+  // @asterbound:shadow-scroll-reader-v1
+  lo += ivec2(shadowScroll);
+  hi += ivec2(shadowScroll);
+  lo -= ivec2(greaterThanEqual(lo, dims)) * dims;
+  hi -= ivec2(greaterThanEqual(hi, dims)) * dims;
+#endif
   bool open = materialGeometry ? foregroundOpen(texelFetch(geometryMap, cell, 0).a)
                                : texelFetch(geometryMap, cell, 0).r < 0.5;
   vec3 sum = vec3(0.0);
   float weight = 0.0;
   for (int y = 0; y < 2; ++y) {
     for (int x = 0; x < 2; ++x) {
-      ivec2 tap = clamp(base + ivec2(x, y), ivec2(0), dims - 1);
-      ivec2 other = ivec2(floor(((vec2(tap) + 0.5) * stepSize - surfaceMapOffset) / surfaceMapScale));
+      ivec2 tap = ivec2(x == 0 ? lo.x : hi.x, y == 0 ? lo.y : hi.y);
+      ivec2 other = ivec2(x == 0 ? first.x : last.x, y == 0 ? first.y : last.y);
       if (any(notEqual(other, cell))) {
         if (any(lessThan(other, ivec2(0))) ||
             any(greaterThanEqual(other, textureSize(geometryMap, 0)))) continue;

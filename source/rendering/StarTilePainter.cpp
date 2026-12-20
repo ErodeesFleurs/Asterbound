@@ -464,6 +464,7 @@ std::expected<void, StarException>
 TilePainter::prepare_surface_maps(WorldCamera const& camera, WorldRenderData const& renderData,
                                   bool materials, bool water) {
     surfaceMaterialsValid_ = false;
+    hasMaterialOptics_ = false;
     hasSurfaceWater_ = false;
     hasSurfaceReflection_ = false;
     surfaceEmitterCount_ = 0;
@@ -606,6 +607,7 @@ TilePainter::sample_surface_tiles_(WorldRenderData const& renderData, Vec2I cons
                 foreground[3] = solid ? -2.0f : -1.0f;
                 if (auto profile = materialDatabase.material_render_profile(tile.background)) {
                     if (auto const& optics = profile->get().opticalProperties) {
+                        hasMaterialOptics_ = true;
                         background = {optics->absorption[0], optics->absorption[1],
                                       optics->absorption[2], optics->specularity};
                         response[0] = optics->reflectivity;
@@ -614,6 +616,7 @@ TilePainter::sample_surface_tiles_(WorldRenderData const& renderData, Vec2I cons
                 }
                 if (auto profile = materialDatabase.material_render_profile(tile.foreground)) {
                     if (auto const& optics = profile->get().opticalProperties) {
+                        hasMaterialOptics_ = true;
                         foreground = {optics->absorption[0], optics->absorption[1],
                                       optics->absorption[2],
                                       optics->specularity + (solid ? 2.0f : 0.0f)};
@@ -746,16 +749,18 @@ void TilePainter::prepare_water_maps_(WorldRenderData const& renderData, Vec2I c
     }
 }
 
-std::expected<void, StarException> TilePainter::bind_material_maps() {
-    Image const& background = surfaceMaterialsValid_ ? materialBackground_ : emptyMaterialMap_;
-    Image const& foreground = surfaceMaterialsValid_ ? materialForeground_ : emptyMaterialMap_;
-    Image const& response = surfaceMaterialsValid_ ? materialResponse_ : emptyResponseMap_;
-
-    if (auto bound = renderer_->set_effect_texture("materialBackground", background); !bound)
-        return bound;
+std::expected<void, StarException> TilePainter::bind_material_maps(bool opticalMaps) {
+    if (opticalMaps) {
+        auto const& background = surfaceMaterialsValid_ ? materialBackground_ : emptyMaterialMap_;
+        auto const& response = surfaceMaterialsValid_ ? materialResponse_ : emptyResponseMap_;
+        if (auto bound = renderer_->set_effect_texture("materialBackground", background); !bound)
+            return bound;
+        if (auto bound = renderer_->set_effect_texture("materialResponse", response); !bound)
+            return bound;
+    }
+    // Foreground also encodes occupancy for indirect light and shadow edges.
+    auto const& foreground = surfaceMaterialsValid_ ? materialForeground_ : emptyMaterialMap_;
     if (auto bound = renderer_->set_effect_texture("materialForeground", foreground); !bound)
-        return bound;
-    if (auto bound = renderer_->set_effect_texture("materialResponse", response); !bound)
         return bound;
     return bind_surface_geometry_();
 }

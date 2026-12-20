@@ -354,7 +354,41 @@ struct WorldPainter::TerrainDamage {
         });
     }
 
-    void draw(Renderer& renderer) const {
+    void expose(Vec2F shift, RectF const& viewport) {
+        for (unsigned axis = 0; axis < 2; ++axis) {
+            if (shift[axis] == 0)
+                continue;
+            auto strip = viewport;
+            if (shift[axis] > 0)
+                strip.max()[axis] = shift[axis];
+            else
+                strip.min()[axis] += shift[axis];
+            add(strip);
+        }
+    }
+
+    void draw(Renderer& renderer, Vec2U scroll) const {
+        // Each logical rectangle crosses at most one physical seam per axis.
+        // Split it there instead of copying the entire retained target on pan.
+        auto emit = [&](Vec2U lo, Vec2U hi) {
+            auto start = lo + scroll;
+            for (unsigned axis = 0; axis < 2; ++axis)
+                if (start[axis] >= target[axis])
+                    start[axis] -= target[axis];
+            auto const stop = start + (hi - lo);
+            for (unsigned y = start.y(); y < stop.y();) {
+                auto const bottom = y == target.y() ? 0u : y;
+                auto const height = std::min(target.y() - bottom, stop.y() - y);
+                for (unsigned x = start.x(); x < stop.x();) {
+                    auto const left = x == target.x() ? 0u : x;
+                    auto const width = std::min(target.x() - left, stop.x() - x);
+                    renderer.render(render_flat_rect(RectF(left, bottom, left + width, bottom + height),
+                                                     Vec4B::filled(255)));
+                    x += width;
+                }
+                y += height;
+            }
+        };
         for (unsigned y = 0; y < BINS && y * step.y() < target.y();) {
             unsigned end = y + 1;
             while (end < BINS && rows[end] == rows[y])
@@ -365,10 +399,8 @@ struct WorldPainter::TerrainDamage {
                 unsigned const next = x + std::countr_one(mask >> x);
                 if (x * step.x() >= target.x())
                     break;
-                renderer.render(render_flat_rect(
-                    RectF(x * step.x(), y * step.y(), std::min(next * step.x(), target.x()),
-                          std::min(end * step.y(), target.y())),
-                    Vec4B::filled(255)));
+                emit({x * step.x(), y * step.y()},
+                     {std::min(next * step.x(), target.x()), std::min(end * step.y(), target.y())});
                 mask = next == BINS ? 0 : mask & (~0u << next);
             }
             y = end;
@@ -461,6 +493,41 @@ WorldPainter::render(WorldRenderData const& renderData,
     bool const cacheShadows = shadowReady_ && cullPasses && renderer_->can_cache_terrain_pass(false);
     bool const cacheBounce = bounceReady_ && cullPasses && renderer_->can_cache_terrain_pass(true);
     bool const waterMask = surfaceWater && waterShadowStrength_ > 0.0f && shadowSource;
+    auto const size = camera_.screen_size();
+    auto const screenMin = camera_.world_screen_rect().min();
+    auto const width = renderData.geometry.width();
+    auto const epoch = assets_->reload_epoch();
+    // Receiver patches are tile-relative. A sub-tile pan leaves their inputs
+    // intact, even if the shadow target cannot represent the translation.
+    bool const sameRegion = (hadShadows || hadBounce) && cache.size == size &&
+                            cache.scale == worldScale_ && cache.worldWidth == width &&
+                            cache.assetEpoch == epoch &&
+                            Vec2I::floor(cache.screenMin) == Vec2I::floor(screenMin);
+    bool reuseShadows =
+        cacheShadows && hadShadows && sameRegion && cache.divisor == shadowDivisor_;
+    cache.shift = {};
+    if (reuseShadows && cache.screenMin != screenMin) {
+        Vec2F const shift = (cache.screenMin - screenMin) * worldScale_;
+        for (unsigned axis = 0; axis < 2; ++axis) {
+            if (shift[axis] == 0)
+                continue;
+            // Odd target extents and fractional steps change the sampling
+            // lattice. Never interpolate the history or accumulate drift.
+            float const delta = shift[axis] / shadowDivisor_;
+            if (size[axis] % shadowDivisor_ || std::abs(shift[axis]) >= size[axis] ||
+                delta != std::round(delta)) {
+                reuseShadows = false;
+                break;
+            }
+            int const extent = static_cast<int>(size[axis] / shadowDivisor_);
+            cache.scroll[axis] = (static_cast<int>(cache.scroll[axis]) -
+                                  static_cast<int>(delta) + extent) % extent;
+        }
+        if (reuseShadows)
+            cache.shift = shift;
+    }
+    if (!reuseShadows)
+        cache.scroll = {};
     RectF casterChanges = RectF::null();
     if (shadowReady_ || waterMask) {
         auto changes = update_casters_(renderData.entityDrawables);
@@ -498,17 +565,8 @@ WorldPainter::render(WorldRenderData const& renderData,
     auto const world = plan(worldLight_, true);
     auto const reflection = plan(reflectionLight_, reflectWater);
     auto const water = plan(waterLight_, surfaceWater);
-    auto const size = camera_.screen_size();
-    auto const center = camera_.center_world_position();
-    auto const width = renderData.geometry.width();
-    auto const epoch = assets_->reload_epoch();
-    bool const sameView = (hadShadows || hadBounce) && cache.size == size &&
-                          cache.center == center && cache.scale == worldScale_ &&
-                          cache.worldWidth == width && cache.assetEpoch == epoch;
-    auto const dirty = terrain_damage_(world, casterChanges,
-                                       cacheShadows && hadShadows && sameView &&
-                                           cache.divisor == shadowDivisor_,
-                                       cacheBounce && hadBounce && sameView);
+    auto const dirty = terrain_damage_(world, casterChanges, reuseShadows,
+                                       cacheBounce && hadBounce && sameRegion);
     bool const drawShadow = dirty.has_shadow();
     auto const shadow = plan(shadowLight_, drawShadow);
     // The sprite target clears each frame. Rebuild it only for consumers
@@ -545,7 +603,7 @@ WorldPainter::render(WorldRenderData const& renderData,
                                          shadowLight_.screenSize);
             !result)
             return result;
-        dirty.draw(*renderer_);
+        dirty.draw(*renderer_, cache.scroll);
     }
     if (spriteMask || dirty.bounceMask || drawShadow)
         if (auto result = select_effect_("world"); !result)
@@ -561,7 +619,7 @@ WorldPainter::render(WorldRenderData const& renderData,
         !result)
         return result;
     if (cacheShadows || cacheBounce) {
-        cache.center = center;
+        cache.screenMin = screenMin;
         cache.size = size;
         cache.scale = worldScale_;
         cache.worldWidth = width;
@@ -860,11 +918,13 @@ std::expected<void, StarException> WorldPainter::setup_world_surface_(LightingPa
                 set_parameter_("terrainBounceEnabled", bounceReady_, pass.state.terrainBounce);
             !result)
             return result;
-        if (auto result = set_parameter_("materialReflectionEnabled", materialReflection_,
+        bool const custom = !renderer_->can_cull_surface_passes(&pass.state == &reflectionLight_);
+        bool const optics = materialReflection_ && (custom || tilePainter_->has_material_optics());
+        if (auto result = set_parameter_("materialReflectionEnabled", optics,
                                          pass.state.materialReflection);
             !result)
             return result;
-        if (auto result = tilePainter_->bind_material_maps(); !result)
+        if (auto result = tilePainter_->bind_material_maps(custom || optics); !result)
             return result;
         if (auto result = tilePainter_->bind_surface_lights(); !result)
             return result;
@@ -876,6 +936,9 @@ std::expected<void, StarException> WorldPainter::setup_world_surface_(LightingPa
 std::expected<void, StarException>
 WorldPainter::setup_receiver_visibility_(LightingPass const& pass, bool spriteMask) {
     auto& state = pass.state;
+    if (auto result = set_parameter_("shadowScroll", Vec2F(terrainCache_.scroll), state.shadowScroll);
+        !result)
+        return result;
     if (auto result = set_parameter_("spriteOcclusionEnabled", spriteMask, state.spriteOcclusion);
         !result)
         return result;
@@ -903,7 +966,8 @@ RectF WorldPainter::light_changes_(LightingPass const& world, bool reuse) {
         cache.lightSize = size;
         return viewport_;
     }
-    bool const remapped = world.offset != world.state.offset || world.previewsChanged ||
+    bool const remapped = !world.state.offset || world.offset != *world.state.offset + cache.shift ||
+                          world.previewsChanged ||
                           world.state.liquidRevision != world.uploads.liquidRevision;
     if (!world.upload)
         return remapped ? viewport_ : RectF::null();
@@ -953,6 +1017,8 @@ WorldPainter::TerrainDamage WorldPainter::terrain_damage_(LightingPass const& wo
                       shadowLight_.shadowDirection != waterShadowDirection_;
     if (shadowReady_ && full)
         damage.add(viewport_);
+    else if (shadowReady_)
+        damage.expose(cache.shift, viewport_);
 
     if (shadowReady_ && !full && daylight > 0 && (!terrain.is_null() || !casters.is_null())) {
         auto direction = waterShadowDirection_.magnitude() > 1.0e-4f
@@ -1018,6 +1084,7 @@ std::expected<RectF, StarException>
 WorldPainter::update_casters_(List<EntityDrawables> const& entities) {
     auto& previous = terrainCache_.casters;
     auto& previousBounds = terrainCache_.casterBounds;
+    auto const shift = terrainCache_.shift;
     std::size_t count = 0;
     RectF changed = RectF::null();
     for (auto const& entity : entities) {
@@ -1044,20 +1111,24 @@ WorldPainter::update_casters_(List<EntityDrawables> const& entities) {
                     // Include both ends of a move. Frame/directive changes can
                     // change coverage without moving the bounding box at all.
                     auto& oldBounds = previousBounds[count];
-                    if (old.position != position || oldBounds != *bounds ||
+                    // Clipping is part of the mask: exposing more of an actor
+                    // can change shadows well inside the retained overlap.
+                    auto const prior = oldBounds.limited(viewport_).translated(shift);
+                    if (old.position + shift != position || prior != bounds->limited(viewport_) ||
                         old.drawable != drawable) {
-                        changed.combine(oldBounds);
+                        changed.combine(prior);
                         changed.combine(*bounds);
-                        oldBounds = *bounds;
-                        old = {drawable, position};
+                        old.drawable = drawable;
                     }
+                    oldBounds = *bounds;
+                    old.position = position;
                 }
                 ++count;
             }
         }
     }
     for (auto const& removed : std::span(previousBounds).subspan(count))
-        changed.combine(removed);
+        changed.combine(removed.translated(shift));
     previous.resize(count);
     previousBounds.resize(count);
     return changed;
