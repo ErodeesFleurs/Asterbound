@@ -5,13 +5,19 @@ Run this inside the revision's Nix development shell. Both revisions use the
 same headless RelWithDebInfo configuration, fixed Link job limit and pinned
 compiler/toolchain, while each keeps its own build and binary output tree.
 """
+
 import argparse
 import os
-from pathlib import Path
 import subprocess
 import sys
+from pathlib import Path
 
-TARGETS = ("core_benchmarks", "worker_benchmarks", "game_tests", "simulation_boundary_tests")
+TARGETS = (
+    "core_benchmarks",
+    "worker_benchmarks",
+    "game_tests",
+    "simulation_boundary_tests",
+)
 
 
 def run(command, cwd=None, env=None):
@@ -47,10 +53,18 @@ def main():
     environment.pop("GITHUB_STEP_SUMMARY", None)
     environment.pop("GITHUB_PATH", None)
     if not environment.get("XCLANG_ROOT"):
-        raise SystemExit("XCLANG_ROOT is missing; run inside the revision's Nix development shell")
+        raise SystemExit(
+            "XCLANG_ROOT is missing; run inside the revision's Nix development shell"
+        )
 
     configure = [
-        "cmake", "-S", str(source), "-B", str(build), "-G", "Ninja",
+        "cmake",
+        "-S",
+        str(source),
+        "-B",
+        str(build),
+        "-G",
+        "Ninja",
         "-DCMAKE_BUILD_TYPE=RelWithDebInfo",
         "-DSTAR_DEBUG_SYMBOL_LEVEL=minimal",
         f"-DFETCHCONTENT_SOURCE_DIR_STAR_LUA={environment['FETCHCONTENT_SOURCE_DIR_STAR_LUA']}",
@@ -65,11 +79,24 @@ def main():
         f"-DCMAKE_RUNTIME_OUTPUT_DIRECTORY={output}",
     ]
     run(configure, cwd=environment.get("PWD"), env=environment)
-    run(["cmake", "--build", str(build), "--target", *args.targets,
-         "--parallel", str(args.jobs)], cwd=environment.get("PWD"), env=environment)
+    run(
+        [
+            "cmake",
+            "--build",
+            str(build),
+            "--target",
+            *args.targets,
+            "--parallel",
+            str(args.jobs),
+        ],
+        cwd=environment.get("PWD"),
+        env=environment,
+    )
     missing = [target for target in args.targets if not (output / target).is_file()]
     if missing:
-        raise SystemExit(f"build completed without expected binaries: {', '.join(missing)}")
+        raise SystemExit(
+            f"build completed without expected binaries: {', '.join(missing)}"
+        )
     print(f"Built {', '.join(args.targets)} in {output}", flush=True)
     return 0
 
@@ -78,6 +105,8 @@ if __name__ == "__main__":
     try:
         sys.exit(main())
     except subprocess.CalledProcessError as error:
-        print(f"build-performance-revision: command failed with exit {error.returncode}",
-              file=sys.stderr)
+        print(
+            f"build-performance-revision: command failed with exit {error.returncode}",
+            file=sys.stderr,
+        )
         sys.exit(error.returncode or 1)
