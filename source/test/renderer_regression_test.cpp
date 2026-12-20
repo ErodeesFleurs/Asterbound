@@ -4295,6 +4295,143 @@ void write_water_bridge_assets(Logger& logger, String const& overlay) {
     })");
 }
 
+TEST_F(VulkanRendererRegression, RainFilmKeepsPoolReflection) {
+    RandomService random(0);
+    auto directory = checked(File::temporary_directory(random));
+    auto cleanup = make_scope_exit([&] { checked(File::remove_all(directory)); });
+    auto overlay = File::relative_to(directory, "assets");
+    checked(File::create_directory(overlay));
+    write_water_bridge_assets(logger, overlay);
+    // Blue measures transmission; only the green backdrop can contribute a reflection.
+    auto liquid = [&](int id, String const& name, String const& optics) {
+        auto config = String(R"({"tickDelta":1,"texture":"/white.png","color":[0,0,180,255],
+            "bottomLightMix":[255,255,255],"textureMovementFactor":0,"name":")") +
+                      name + "\",\"liquidId\":" + String(std::to_string(id)) +
+                      ",\"opticalProperties\":" + optics + "}";
+        checked(File::write_file(config, File::relative_to(overlay, name + ".liquid")));
+    };
+    liquid(
+        1, "water",
+        R"({"absorption":[0.1,0.065,0.045],"reflectivity":0.4,"roughness":0.15,"refractionStrength":0.6})");
+    liquid(
+        2, "swampwater",
+        R"({"absorption":[0.32,0.36,0.72],"reflectivity":0.26,"roughness":0.5,"refractionStrength":0.35})");
+    liquid(
+        3, "tarliquid",
+        R"({"absorption":[1.8,2.1,2.0],"reflectivity":0.44,"roughness":0.35,"refractionStrength":0.05})");
+    auto root = world_painter_test_root(directory, overlay);
+    auto configuration = checked(root->configuration());
+    checked(configuration->set("enhancedLighting", true));
+    checked(configuration->set("waterEffects", true));
+    checked(configuration->set("waterSpecularStrength", 0.0));
+    auto painter = checked(WorldPainter::create(*root));
+    checked(painter->render_init(renderer));
+    load_water_surface_config();
+    load_water_surface_effects();
+    checked(renderer->set_output_settings({RenderOutputMode::Sdr, 0.0f}));
+
+    WorldRenderData frame{};
+    frame.geometry = WorldGeometry(128, 128);
+    frame.isFullbright = true;
+    auto& sky = frame.skyRenderData;
+    sky.dayLevel = sky.skyAlpha = 1;
+    sky.topRectColor = sky.bottomRectColor = Color::PALETTE_BLACK;
+    sky.flashColor = Color::PALETTE_CLEAR;
+    frame.tileMinPosition = {0, 0};
+    checked(frame.tiles.set_size({128, 80}));
+    RenderTile air{};
+    air.foreground = air.background = EMPTY_MATERIAL_ID;
+    air.foregroundMod = air.backgroundMod = NO_MOD_ID;
+    frame.tiles.fill(air);
+    frame.backgroundOverlays.push_back(
+        Drawable::make_poly(PolyF(RectF(-10, 0, 10, 6)), Color::rgb(0, 255, 0), {64, 32}));
+    for (int x = 58; x < 70; ++x) {
+        for (int y = 24; y < 32; ++y) {
+            frame.tiles(x, y).liquidId = 1 + (x - 58) / 4;
+            frame.tiles(x, y).liquidLevel = 255;
+        }
+    }
+    auto& camera = painter->camera();
+    camera.set_screen_size({WIDTH, HEIGHT});
+    camera.set_pixel_ratio(1.0f);
+    painter->set_camera_position(frame.geometry, {64, 32});
+    constexpr std::array COLUMNS{60, 64, 68};
+    auto draw = [&](int level) {
+        for (int x : COLUMNS) {
+            auto& cap = frame.tiles(x, 32);
+            cap = air;
+            if (level > 0) {
+                cap.liquidId = 1;
+                cap.liquidLevel = level;
+            }
+        }
+        checked(renderer->start_frame());
+        select("world");
+        checked(painter->render(frame, {}));
+        select("interface");
+        return pixels();
+    };
+    auto index = [&](int x, float depth) {
+        auto p = Vec2U(camera.world_to_screen({x + 0.5f, 32 - depth}));
+        return p.y() * WIDTH + p.x();
+    };
+    auto before = draw(0);
+    for (int level : {1, 26, 64, 96, 128, 255}) {
+        SCOPED_TRACE(level);
+        auto during = draw(level);
+        auto after = draw(0);
+        EXPECT_EQ(after, before);
+        for (int x : COLUMNS) {
+            SCOPED_TRACE(x);
+            for (float depth : {0.5f, 1.5f, 2.5f}) {
+                SCOPED_TRACE(depth);
+                auto i = index(x, depth);
+                auto a = before[i][1], b = during[i][1];
+                EXPECT_GT(a, 0);
+                if (level == 1)
+                    EXPECT_NEAR(a, b, 2);
+                // The farthest mirror also fades at the capture boundary.
+                if (level <= 96)
+                    EXPECT_GT(b, depth < 2.0f ? a / 2 : 0);
+                if (level == 255 && x != 60)
+                    EXPECT_EQ(b, 0);
+                if (depth == 1.5f)
+                    RecordProperty(std::format("level{}_x{}", level, x),
+                                   std::format("{}/{}/{}", a, b, after[i][1]));
+            }
+        }
+    }
+
+    // Without reflection, the upper film must not deepen the other liquid.
+    checked(configuration->set("waterReflectionStrength", 0.0));
+    auto dry = draw(0);
+    auto wet = draw(96);
+    for (int x : {64, 68}) {
+        auto i = index(x, 1.5f);
+        EXPECT_EQ(dry[i][1], 0);
+        EXPECT_GT(dry[i][2], 0);
+        EXPECT_EQ(dry[i], wet[i]);
+    }
+
+    // Droplets over a partially filled row don't touch the surface. A solid
+    // ceiling over a film, on the other hand, must keep the pool sealed.
+    checked(configuration->set("waterReflectionStrength", 1.0));
+    for (int x : COLUMNS)
+        frame.tiles(x, 31).liquidLevel = 192;
+    auto gap = draw(0);
+    auto suspended = draw(64);
+    for (int x : COLUMNS) {
+        auto i = index(x, 1.5f);
+        EXPECT_GT(gap[i][1], 0);
+        EXPECT_EQ(gap[i], suspended[i]);
+        frame.tiles(x, 31).liquidLevel = 255;
+        frame.tiles(x, 33).foreground = 1;
+    }
+    auto sealed = draw(64);
+    for (int x : COLUMNS)
+        EXPECT_EQ(sealed[index(x, 1.5f)][1], 0);
+}
+
 TEST_F(VulkanRendererRegression, WaterAbsorptionFollowsConnectedPoolUnderOverhangs) {
     RandomService random(0);
     auto directory = checked(File::temporary_directory(random));

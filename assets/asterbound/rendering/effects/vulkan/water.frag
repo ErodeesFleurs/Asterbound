@@ -105,10 +105,15 @@ void main() {
 
   // Negative G encodes an absorption-only level under cover. A measured
   // level above the map also remains useful even though it cannot reflect.
-  float opticalY = surfaceKnown ? surfaceY : -1.0 - surfaceY;
-  float depthTiles = max(opticalY - regionCoordinate.y, 0.0);
+  // A thin layer of another liquid moves the reflecting plane, but must
+  // not add its height to the absorbing column beneath it.
+  float film = max(-occlusion.a, 0.0);
+  float opticalY = surfaceKnown ? surfaceY - film : -1.0 - surfaceY;
+  float opticalDepth = max(opticalY - regionCoordinate.y, 0.0);
   vec3 absorption = max(optics.rgb, vec3(0.0));
-  vec3 transmittance = exp(-absorption * depthTiles);
+  vec3 transmittance = exp(-absorption * opticalDepth);
+  float depthTiles = max(surfaceY - regionCoordinate.y, 0.0);
+  float filmFade = 1.0 - smoothstep(0.0, 1.0, film);
 
   // World-anchored waves: spatial frequencies are integer harmonics of the
   // wrapping geometry width, and time frequencies are integer harmonics of the
@@ -191,7 +196,7 @@ void main() {
     // Preserve the underwater scene. Even a perfectly reflective liquid
     // should not paint an opaque second character all the way to the bottom.
     float weight = 0.35 * reflectivity * clamp(waterReflectionStrength, 0.0, 1.0)
-                 * shoreFade * exp2(-depthTiles);
+                 * shoreFade * filmFade * exp2(-depthTiles);
     float surfaceScreenY = surfaceMapOffset.y + surfaceY * scale.y;
     vec2 mirroredScreen = vec2(gl_FragCoord.x, 2.0 * surfaceScreenY - gl_FragCoord.y);
     mirroredScreen.x += normal.x * min(depthTiles, 2.0) * scale.x;
@@ -242,7 +247,7 @@ void main() {
     float shininess = exp2(mix(8.0, 2.0, roughness));
     float surfaceFade = 1.0 - smoothstep(0.0, 1.0, depthTiles);
     float specular = pow(specularAngle, shininess) * waterSpecularStrength * visibility *
-                     surfaceFade;
+                     surfaceFade * filmFade;
     color += lightColor * (0.10 * specular);
   }
   outColor = vec4(color, 1.0);

@@ -722,8 +722,8 @@ void TilePainter::prepare_water_maps_(WorldRenderData const& renderData, Vec2I c
             // A partial lower tile leaves an air gap, even for the same liquid.
             if (!sample.opted || sample.reach == WaterReach::Open)
                 continue;
-            if (distance == 0 ||
-                (y + 1 < height && waterSamples_[index + width].liquidId == sample.liquidId)) {
+            if (distance == 0 || (sample.drawLevel == 1.0f && y + 1 < height &&
+                                  waterSamples_[index + width].liquidId == sample.liquidId)) {
                 covered = true;
                 continue;
             }
@@ -731,21 +731,36 @@ void TilePainter::prepare_water_maps_(WorldRenderData const& renderData, Vec2I c
             auto surface =
                 surface_liquid_column_surface(top, sample.liquidId,
                                               resources_.layers.liquidDrawLevels, lookup);
+            // A partial film (e.g. rain on tar) has an exposed surface of its
+            // own. Carry its mirror down the pool only across a wet contact.
+            // Full layers, suspended droplets and solid caps stay separate.
+            float film = 0.0f;
+            float const levelY = surface.wetTop - static_cast<float>(origin.y());
             if (surface.exposure != SurfaceLiquidExposure::Open) {
-                // The snapshot can extend farther up than the effect map.
-                sample.levelY = surface.wetTop - static_cast<float>(origin.y());
-                covered = true;
-                continue;
+                auto const* above = y + 1 < height ? &waterSamples_[index + width] : nullptr;
+                if (!above || above->reach != WaterReach::Open || above->drawLevel == 1.0f) {
+                    // The snapshot can extend farther up than the effect map.
+                    sample.levelY = levelY;
+                    covered = true;
+                    continue;
+                }
+                // A droplet separated by air leaves the original mirror intact.
+                if (sample.drawLevel == 1.0f)
+                    film = above->drawLevel;
             }
-            float const surfaceY = surface.surfaceY - static_cast<float>(origin[1]);
+            float const surfaceY = levelY + film;
             bool reflective =
                 !hasSurfaceReflection_ && surfaceY > visible.y_min() &&
                 surfaceY < visible.y_max() &&
                 resources_.liquids[sample.liquidId].surfaceOptics->reflectivity > 0.0f;
             for (auto member = index;; member -= width) {
                 waterSamples_[member].reach = WaterReach::Open;
-                waterSamples_[member].levelY = surfaceY;
+                waterSamples_[member].levelY = levelY;
                 write_float_channel(liquidMap_, member, 1, surfaceY);
+                // Full rectangles never use the positive droplet flag. Negative
+                // alpha separates the film thickness from the pool's absorption.
+                if (film > 0.0f)
+                    write_float_channel(occlusionMap_, member, 3, -film);
                 if (reflective) {
                     Vec2I const texel(static_cast<int>(x), static_cast<int>(member / width));
                     auto const bounds = water_bounds_(texel, width);

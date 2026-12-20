@@ -91,6 +91,8 @@ not color-based water detection.
   the original liquid texture and tint.
 - Planar reflections use a separate world-layer capture that includes foreground
   terrain but excludes UI and later overlays.
+  A thin layer of rainwater on another liquid shifts the reflected image with
+  the waterline instead of cutting a dark stripe through the pool.
 - Water darkens with depth, including under overhangs connected to open water.
   An enclosed pool with no visible connection uses the highest water level in
   its snapshot for absorption, without creating reflections on the ceiling.
