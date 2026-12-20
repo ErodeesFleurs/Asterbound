@@ -867,8 +867,8 @@ struct Frame {
         std::array<std::uint64_t, MAX_TIMESTAMPS> ticks;
         if (timingGroups[count - 1] ||
             vkGetQueryPoolResults(device->logical, timestampPool, 0, count, sizeof(ticks),
-                                  ticks.data(), sizeof(ticks[0]), VK_QUERY_RESULT_64_BIT) !=
-                VK_SUCCESS) {
+                                  ticks.data(), sizeof(ticks[0]),
+                                  VK_QUERY_RESULT_64_BIT) != VK_SUCCESS) {
             latest.reset();
             return;
         }
@@ -1904,7 +1904,8 @@ Result<void> VulkanRenderer::State::load_effect(String const& name, Json const& 
             parameter.type = 2;
         else
             return std::unexpected(
-                ShaderIncompatible::format("Unrecognized Vulkan effect parameter type '{}'", *type));
+                ShaderIncompatible::format("Unrecognized Vulkan effect parameter type '{}'",
+                                           *type));
         declarations += std::format("layout(offset={}) {} {};\n", effect->uniformSize, type->utf8(),
                                     uniform->utf8());
         effect->uniformSize += 16;
@@ -2867,9 +2868,9 @@ Result<void> VulkanRenderer::load_effect_config(String const& name, Json const& 
     constexpr std::string_view RECEIVER = "// @asterbound:surface-receiver-culling-v1";
     if (name == "world" || name == "worldReflection" || name == "water") {
         constexpr std::string_view STAGE = "// @asterbound:surface-pass-culling-v1";
-        bool const opted = vertex.contains(STAGE) && fragment.contains(STAGE) &&
-                           fragment.contains(RECEIVER) &&
-                           (name == "water" || fragment.contains("// @asterbound:optional-optics-v1"));
+        bool const opted =
+            vertex.contains(STAGE) && fragment.contains(STAGE) && fragment.contains(RECEIVER) &&
+            (name == "water" || fragment.contains("// @asterbound:optional-optics-v1"));
         if (name == "world")
             surfaceCulling.world = opted;
         else if (name == "worldReflection")
@@ -2881,17 +2882,18 @@ Result<void> VulkanRenderer::load_effect_config(String const& name, Json const& 
     auto& effect = *state_->effects.at(name);
     bool const scroll = fragment.contains("#define STAR_SCROLL_SHADOW") &&
                         fragment.contains("// @asterbound:shadow-scroll-reader-v1");
-    effect.readsScrollingShadows = scroll && effect.parameters.contains("shadowScroll") &&
-                                    (name == "world" || name == "worldReflection" || name == "water");
+    effect.readsScrollingShadows =
+        scroll && effect.parameters.contains("shadowScroll") &&
+        (name == "world" || name == "worldReflection" || name == "water");
     bool const mask = name == "waterSpriteMask";
     bool const shadow = name == "terrainShadow";
     if (mask || shadow || name == "terrainBounce") {
         constexpr std::string_view CACHE = "// @asterbound:terrain-cache-v1";
-        bool const expectedInputs =
-            shadow ? effect.inputs.size() == 1 &&
-                         effect.inputs.front().first == "spriteOcclusionMap" &&
-                         effect.inputs.front().second == "waterSpriteOcclusion"
-                   : effect.inputs.empty();
+        bool const expectedInputs = shadow
+                                        ? effect.inputs.size() == 1 &&
+                                              effect.inputs.front().first == "spriteOcclusionMap" &&
+                                              effect.inputs.front().second == "waterSpriteOcclusion"
+                                        : effect.inputs.empty();
         // The compact replacement for materialForeground is shadow-only.
         // A mod can override the fragment, its include or the config independently.
         bool const grid = !shadow || (fragment.contains("// @asterbound:shadow-grid-v1") &&
@@ -3303,8 +3305,8 @@ Result<void> VulkanRenderer::start_frame() {
         if (auto timed = frame.begin_timing(); !timed) {
             device.timestampMask = 0;
             set_gpu_timing_enabled(false);
-            RENDER_REQUIRE(state.logger.warn("Vulkan GPU timings unavailable: {}",
-                                             timed.error().what()));
+            RENDER_REQUIRE(
+                state.logger.warn("Vulkan GPU timings unavailable: {}", timed.error().what()));
         }
     }
     RENDER_REQUIRE(state.clear(state.screen, true));

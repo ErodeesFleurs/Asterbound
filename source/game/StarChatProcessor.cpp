@@ -185,7 +185,7 @@ bool ChatProcessor::join_channel(ConnectionId clientId, String const& channelNam
 }
 
 bool ChatProcessor::join_channel_locked_(ConnectionId clientId, ClientInfo& client,
-                                        std::string_view channelName) {
+                                         std::string_view channelName) {
     auto channel = channels_.find(channelName);
     if (channel != channels_.end() && channel->second.contains(clientId))
         return false;

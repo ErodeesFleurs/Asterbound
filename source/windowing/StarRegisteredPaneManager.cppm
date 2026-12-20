@@ -35,9 +35,10 @@ public:
     [[nodiscard]] std::expected<void, StarException> register_pane(KeyT paneId, PaneLayer paneLayer,
                                                                    std::shared_ptr<Pane> pane,
                                                                    DismissCallback onDismiss = {});
-    [[nodiscard]] std::expected<void, StarException>
-    replace_pane(KeyT const& paneId, PaneLayer layer, std::shared_ptr<Pane> pane,
-                 DismissCallback onDismiss = {});
+    [[nodiscard]] std::expected<void, StarException> replace_pane(KeyT const& paneId,
+                                                                  PaneLayer layer,
+                                                                  std::shared_ptr<Pane> pane,
+                                                                  DismissCallback onDismiss = {});
     [[nodiscard]] std::expected<std::shared_ptr<Pane>, StarException>
     deregister_pane(KeyT const& paneId);
     // Registrations created by dismissal callbacks are outside this batch.
@@ -109,8 +110,9 @@ RegisteredPaneManager<KeyT>::register_pane(KeyT paneId, PaneLayer paneLayer,
                                            std::shared_ptr<Pane> pane, DismissCallback onDismiss) {
     if (!pane)
         return std::unexpected(GuiException("Cannot register a null pane"));
-    auto [position, inserted] = registeredPanes_.try_emplace(
-        std::move(paneId), paneLayer, std::move(pane), std::move(onDismiss), ++generation_);
+    auto [position, inserted] =
+        registeredPanes_.try_emplace(std::move(paneId), paneLayer, std::move(pane),
+                                     std::move(onDismiss), ++generation_);
     if (!inserted)
         return std::unexpected(
             GuiException(Star::format("Registered pane with name '{}' registered a second time in "
@@ -127,8 +129,8 @@ RegisteredPaneManager<KeyT>::replace_pane(KeyT const& paneId, PaneLayer layer,
         return std::unexpected(GuiException("Cannot register a null pane"));
     auto position = registeredPanes_.find(paneId);
     if (position == registeredPanes_.end())
-        return std::unexpected(GuiException::format("Cannot replace missing pane '{}'",
-                                                    Star::output_any(paneId)));
+        return std::unexpected(
+            GuiException::format("Cannot replace missing pane '{}'", Star::output_any(paneId)));
     // Keep the old registration for retry. A dismissal may replace even the same object.
     auto const generation = position->second.generation;
     auto dismissed = dismiss_if_displayed(position->second.pane);
@@ -198,8 +200,9 @@ RegisteredPaneManager<KeyT>::display_registered_pane(KeyT const& paneId) {
 template <typename KeyT>
 [[nodiscard]] std::expected<bool, StarException>
 RegisteredPaneManager<KeyT>::display_registered_(PaneInfo const& info) {
-    return display_known_absent(info.layer, info.pane, info.dismissCallback)
-        .transform([] { return true; });
+    return display_known_absent(info.layer, info.pane, info.dismissCallback).transform([] {
+        return true;
+    });
 }
 
 template <typename KeyT>

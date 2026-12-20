@@ -128,7 +128,14 @@ public:
 };
 
 enum class ComponentAccess {
-    TreeScan, DenseScan, TreeLookup, SparseLookup, Join, Churn, LiveLookup, Registered
+    TreeScan,
+    DenseScan,
+    TreeLookup,
+    SparseLookup,
+    Join,
+    Churn,
+    LiveLookup,
+    Registered
 };
 
 void benchmark_components(benchmark::State& state, BenchmarkSession& session,
@@ -214,29 +221,32 @@ void benchmark_components(benchmark::State& state, BenchmarkSession& session,
                         total += epoch.value;
                 });
                 break;
-            case ComponentAccess::LiveLookup: {
-                auto result = map.for_each_live(
-                    [&](EntityHandle handle, auto const& entity) -> std::expected<void, StarException> {
-                        auto row = registry.ensure<Pose>(handle);
-                        if (!row)
-                            return std::unexpected(std::move(row.error()));
-                        if (row->get().epoch == std::uint64_t(entity->entity_id()))
-                            total += row->get().epoch;
-                        return {};
+            case ComponentAccess::LiveLookup:
+                {
+                    auto result = map.for_each_live(
+                        [&](EntityHandle handle,
+                            auto const& entity) -> std::expected<void, StarException> {
+                            auto row = registry.ensure<Pose>(handle);
+                            if (!row)
+                                return std::unexpected(std::move(row.error()));
+                            if (row->get().epoch == std::uint64_t(entity->entity_id()))
+                                total += row->get().epoch;
+                            return {};
+                        });
+                    if (!result)
+                        session.fail(state, result.error());
+                    break;
+                }
+            case ComponentAccess::Registered:
+                {
+                    auto result = registry.each_registered<Pose>([&](Entity& entity, Pose& pose) {
+                        if (pose.epoch == std::uint64_t(entity.entity_id()))
+                            total += pose.epoch;
                     });
-                if (!result)
-                    session.fail(state, result.error());
-                break;
-            }
-            case ComponentAccess::Registered: {
-                auto result = registry.each_registered<Pose>([&](Entity& entity, Pose& pose) {
-                    if (pose.epoch == std::uint64_t(entity.entity_id()))
-                        total += pose.epoch;
-                });
-                if (!result)
-                    session.fail(state, result.error());
-                break;
-            }
+                    if (!result)
+                        session.fail(state, result.error());
+                    break;
+                }
             case ComponentAccess::TreeScan:
                 for (auto const& entry : tree)
                     total += entry.second.epoch;
@@ -313,7 +323,8 @@ void benchmark_lua_positions(benchmark::State& state, BenchmarkSession& session,
     auto context = (*lua)->create_context(StringList{});
     if (!context)
         return session.fail(state, context.error());
-    auto callbacks = lua_bindings::make_world_callbacks(session.root.spatial_logger(), *fixture.world);
+    auto callbacks =
+        lua_bindings::make_world_callbacks(session.root.spatial_logger(), *fixture.world);
     if (!callbacks)
         return session.fail(state, callbacks.error());
     if (auto installed = context->set_callbacks("world", *callbacks); !installed)
@@ -702,8 +713,8 @@ void benchmark_npc_wave(benchmark::State& state, BenchmarkSession& session, Fixt
     movement.gravityEnabled = false;
     movement.pathExploreRate = fixture.budget;
     for (unsigned i = 0; i < count; ++i) {
-        auto variant = (*database)->generate_npc_variant("human", "villager", 1.0f, 1234 + i,
-                                                          JsonObject{});
+        auto variant =
+            (*database)->generate_npc_variant("human", "villager", 1.0f, 1234 + i, JsonObject{});
         if (!variant)
             return session.fail(state, variant.error());
         variant->scripts.clear();
@@ -717,7 +728,7 @@ void benchmark_npc_wave(benchmark::State& state, BenchmarkSession& session, Fixt
         if (auto applied = (*npc)->movement_controller().update_base_parameters(movement); !applied)
             return session.fail(state, applied.error());
         auto& request = requests.emplace_back(std::move(*npc), PathController(*fixture.world),
-                                               start + Vec2F(float(fixture.steps), 0.0f));
+                                              start + Vec2F(float(fixture.steps), 0.0f));
         request.path.set_parameters(fixture.parameters);
     }
 
@@ -731,8 +742,8 @@ void benchmark_npc_wave(benchmark::State& state, BenchmarkSession& session, Fixt
             for (auto& request : requests) {
                 if (!request.path.pathfinding())
                     continue;
-                auto result = request.path.find_path(request.npc->movement_controller(),
-                                                     request.target);
+                auto result =
+                    request.path.find_path(request.npc->movement_controller(), request.target);
                 if (!result)
                     return std::unexpected(std::move(result.error()));
                 if (result->has_value())
@@ -2724,8 +2735,11 @@ int main(int argc, char** argv) {
         ->Unit(benchmark::kMicrosecond);
     benchmark::RegisterBenchmark("Game/AStar/NpcWave",
                                  [&](benchmark::State& state) {
-                                     platformer_benchmarks::benchmark_platformer(
-                                         state, session, true, 32, 4, unsigned(state.range(0)));
+                                     platformer_benchmarks::benchmark_platformer(state, session,
+                                                                                 true, 32, 4,
+                                                                                 unsigned(
+                                                                                     state.range(
+                                                                                         0)));
                                  })
         ->Arg(8)
         ->Arg(32)

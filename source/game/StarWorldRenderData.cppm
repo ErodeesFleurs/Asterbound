@@ -294,7 +294,9 @@ public:
     public:
         WorldSnapshot world;
         std::uint64_t publication = 0;
-        WorldRenderData const& data() const& { return *data_; }
+        WorldRenderData const& data() const& {
+            return *data_;
+        }
 
         ~Frame() {
             if (recycle_) {
@@ -317,7 +319,7 @@ public:
 
     template <typename Produce>
     [[nodiscard]] std::expected<Snapshot, StarException> publish(WorldSnapshot world,
-                                                                Produce&& produce) {
+                                                                 Produce&& produce) {
         auto next = std::make_shared<Frame>();
         {
             std::lock_guard lock(recycle_->mutex);

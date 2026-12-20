@@ -75,8 +75,9 @@ load_flag_actions(Assets const& assets) {
         for (auto const& actionConfig : array->get()) {
             auto action = parse_flag_action(actionConfig);
             if (!action)
-                return std::unexpected(std::move(action.error()).with_context(
-                    Star::format("Parsing action for universe flag '{}'", flag)));
+                return std::unexpected(
+                    std::move(action.error())
+                        .with_context(Star::format("Parsing action for universe flag '{}'", flag)));
             actions.push_back(std::move(*action));
         }
     }
@@ -86,7 +87,9 @@ load_flag_actions(Assets const& assets) {
 
 UniverseSettings::UniverseSettings(ConstructionKey, Root& root, Stored stored,
                                    std::shared_ptr<ActionCatalog const> catalog)
-    : root_(root), uuid_(std::move(stored.uuid)), flags_(std::move(stored.flags)),
+    : root_(root),
+      uuid_(std::move(stored.uuid)),
+      flags_(std::move(stored.flags)),
       catalog_(std::move(catalog)) {}
 
 std::expected<std::shared_ptr<UniverseSettings>, StarException>
@@ -120,9 +123,9 @@ UniverseSettings::create(Root& root, Stored stored) {
         return std::unexpected((*assets)->with_asset_context(std::move(catalog.error()),
                                                              FLAG_CATALOG_PATH,
                                                              "Loading universe flag actions"));
-    return std::make_shared<UniverseSettings>(
-        ConstructionKey{}, root, std::move(stored),
-        std::make_shared<ActionCatalog const>(std::move(*catalog)));
+    return std::make_shared<UniverseSettings>(ConstructionKey{}, root, std::move(stored),
+                                              std::make_shared<ActionCatalog const>(
+                                                  std::move(*catalog)));
 }
 
 std::shared_ptr<UniverseSettings> UniverseSettings::create_isolated() const {

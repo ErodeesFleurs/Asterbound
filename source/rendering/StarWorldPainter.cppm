@@ -184,7 +184,7 @@ private:
     [[nodiscard]] std::expected<void, StarException> render_surface_sprite_mask_();
     [[nodiscard]] RectF light_changes_(LightingPass const& world, bool reuse);
     [[nodiscard]] TerrainDamage terrain_damage_(LightingPass const& world, RectF const& casters,
-                                                 bool reuseShadows, bool reuseBounce);
+                                                bool reuseShadows, bool reuseBounce);
 
     struct ParticleDrawState {
         RectF renderWindow;

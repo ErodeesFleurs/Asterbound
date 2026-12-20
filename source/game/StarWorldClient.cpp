@@ -1032,9 +1032,9 @@ std::expected<void, StarException> WorldClient::update(float dt) {
     auto& toRemove = tick.scratch.removals;
     RectI particleRegion;
     using P = TickPhase;
-    static constexpr auto graph = world_graph({
-        P::Timers, P::Entities, P::Scripts, P::Damage, P::Environment, P::Effects,
-        P::Removal, P::Replies, P::Replication, P::Finish});
+    static constexpr auto graph =
+        world_graph({P::Timers, P::Entities, P::Scripts, P::Damage, P::Environment, P::Effects,
+                     P::Removal, P::Replies, P::Replication, P::Finish});
     return executor_.execute(graph, tick, [&](P phase) -> std::expected<void, StarException> {
         switch (phase) {
             case P::Timers:
@@ -1086,8 +1086,13 @@ std::expected<void, StarException> WorldClient::update(float dt) {
                 }
             case P::Removal:
                 {
-                    if (auto removed = EntityCommands::destroy_batch(worldState_.entities->registry(),
-                            toRemove, [&](EntityId id) { return retire_entity_(id, true); }); !removed)
+                    if (auto removed =
+                            EntityCommands::destroy_batch(worldState_.entities->registry(),
+                                                          toRemove,
+                                                          [&](EntityId id) {
+                                                              return retire_entity_(id, true);
+                                                          });
+                        !removed)
                         return removed;
                     if (!presentation_.detachedProjectileEffects.empty()) {
                         if (auto detached = collect_detached_projectile_effects_(); !detached)
@@ -1174,8 +1179,9 @@ std::expected<void, StarException>
 WorldClient::update_entities_(float dt, std::pmr::vector<EntityHandle>& toRemove,
                               RectI& particleRegion) {
     List<EntityId> clientPresenceEntities;
-    if (auto prepared = worldState_.entities->registry().motion().prepare(
-            dt, root().simulation_batches(), worldState_.geometry());
+    if (auto prepared =
+            worldState_.entities->registry().motion().prepare(dt, root().simulation_batches(),
+                                                              worldState_.geometry());
         !prepared)
         return prepared;
     auto result160 = worldState_.entities->update_by_type(
@@ -1639,7 +1645,8 @@ WorldClient::initialize_world_(ContentSnapshot const& content,
         }
         return std::cref(self.worldState_.tiles->tile(pos));
     };
-    damageManager_ = std::make_shared<DamageManager>(*this, *worldState_.entities, startPacket.clientId);
+    damageManager_ =
+        std::make_shared<DamageManager>(*this, *worldState_.entities, startPacket.clientId);
     playerStart_ = startPacket.playerRespawn;
     respawnInWorld_ = startPacket.respawnInWorld;
     auto result259 = startPacket.worldProperties.opt_object();

@@ -507,15 +507,16 @@ TEST(DataStreamTest, SharedPointerWriteKeepsEntryOwnerAcrossReentrantPayloadCall
     auto pointer = std::make_shared<std::uint8_t>(0x42);
     std::weak_ptr original = pointer;
     DataStreamBuffer stream;
-    auto written = stream.pwrite(pointer,
-                                 [&](DataStream& destination, std::uint8_t const& payload)
-                                     -> std::expected<void, StarException> {
-                                     pointer.reset();
-                                     if (original.expired())
-                                         return std::unexpected(DataStreamException(
-                                             "Original owner released during payload callback"));
-                                     return destination.write(payload);
-                                 });
+    auto written =
+        stream.pwrite(pointer,
+                      [&](DataStream& destination,
+                          std::uint8_t const& payload) -> std::expected<void, StarException> {
+                          pointer.reset();
+                          if (original.expired())
+                              return std::unexpected(DataStreamException(
+                                  "Original owner released during payload callback"));
+                          return destination.write(payload);
+                      });
     ASSERT_TRUE(written) << written.error().what();
     EXPECT_FALSE(pointer);
     EXPECT_TRUE(original.expired());

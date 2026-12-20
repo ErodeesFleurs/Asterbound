@@ -68,13 +68,10 @@ int main(int argc, char** argv) {
     }
     (*root)->random().seed(4807);
     Star::PerformanceBenchmarkSession session{**root};
-    auto registered = Star::register_stress_save_benchmarks(session)
-                          .and_then([&] {
-                              return Star::register_stress_network_benchmarks(session);
-                          })
-                          .and_then([&] {
-                              return Star::register_stress_liquid_benchmarks(session);
-                          });
+    auto registered =
+        Star::register_stress_save_benchmarks(session)
+            .and_then([&] { return Star::register_stress_network_benchmarks(session); })
+            .and_then([&] { return Star::register_stress_liquid_benchmarks(session); });
     if (!registered) {
         if (!Star::print(*stderr, "{}\n", registered.error().what()))
             return 1;

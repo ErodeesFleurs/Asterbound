@@ -800,9 +800,8 @@ bool PathFinder::equivalent_(PathFinder const& other) const {
     auto const& a = movementParams_;
     auto const& b = other.movementParams_;
     return a.gravityEnabled == b.gravityEnabled && a.gravityMultiplier == b.gravityMultiplier &&
-           a.mass == b.mass && a.airBuoyancy == b.airBuoyancy &&
-           a.walkSpeed == b.walkSpeed && a.runSpeed == b.runSpeed &&
-           a.airJumpProfile.jumpSpeed == b.airJumpProfile.jumpSpeed &&
+           a.mass == b.mass && a.airBuoyancy == b.airBuoyancy && a.walkSpeed == b.walkSpeed &&
+           a.runSpeed == b.runSpeed && a.airJumpProfile.jumpSpeed == b.airJumpProfile.jumpSpeed &&
            a.minimumLiquidPercentage == b.minimumLiquidPercentage &&
            a.standingPoly.has_value() == b.standingPoly.has_value() &&
            (!a.standingPoly || standing_bounds_() == other.standing_bounds_());
@@ -874,7 +873,7 @@ struct FlightCorridor {
         return true;
     }
 };
-} // namespace
+}  // namespace
 
 void NavigationQueue::advance(SimulationBatches batches, std::span<RectF const> windows) {
     if (pending_.empty())
@@ -903,7 +902,8 @@ void NavigationQueue::advance(SimulationBatches batches, std::span<RectF const> 
             auto geometry = finder->world_.get().geometry();
             auto visible = [&](RectF const& window) {
                 for (auto pos : {finder->searchFrom_, finder->searchTo_}) {
-                    auto hit = geometry.rect_intersects_rect(window, RectF::with_center(pos, {2, 2}));
+                    auto hit =
+                        geometry.rect_intersects_rect(window, RectF::with_center(pos, {2, 2}));
                     if (!hit || *hit)
                         return true;
                 }
@@ -957,8 +957,8 @@ void NavigationQueue::advance(SimulationBatches batches, std::span<RectF const> 
     if (Performance::enabled && !pending_.empty())
         Performance::counter(Performance::Metric::NavigationDeferred, pending_.size());
     // Workers touch only detached lane masks. Publish in FIFO order after join.
-    auto solve = [&](std::size_t first, std::size_t end, std::size_t)
-        -> std::expected<void, StarException> {
+    auto solve = [&](std::size_t first, std::size_t end,
+                     std::size_t) -> std::expected<void, StarException> {
         for (auto i = first; i < end; ++i)
             if (!corridors[i].solve())
                 corridors[i].length = 0;

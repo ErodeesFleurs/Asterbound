@@ -134,7 +134,8 @@ protected:
     [[nodiscard]] std::uint64_t image_revision() const {
         return imageRevision_;
     }
-    [[nodiscard]] std::expected<bool, StarException> setup_draw_region(RectI const& region) override;
+    [[nodiscard]] std::expected<bool, StarException>
+    setup_draw_region(RectI const& region) override;
     explicit ButtonWidget(GuiContext& context);
     [[nodiscard]] std::expected<void, StarException> initialize();
 
@@ -150,9 +151,10 @@ private:
     [[nodiscard]] std::expected<void, StarException> invoke_callback_();
     struct ImageUpdate;
     [[nodiscard]] std::expected<void, StarException> refresh_images_(bool resize);
-    [[nodiscard]] std::expected<void, StarException>
-    update_size_(ImageUpdate normal, ImageUpdate selected, std::optional<String>& suffix,
-                 bool resize = true);
+    [[nodiscard]] std::expected<void, StarException> update_size_(ImageUpdate normal,
+                                                                  ImageUpdate selected,
+                                                                  std::optional<String>& suffix,
+                                                                  bool resize = true);
 
     enum class PressState : std::uint8_t { Released, Pressed, Releasing };
 

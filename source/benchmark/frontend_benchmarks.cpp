@@ -83,8 +83,8 @@ std::expected<bool, StarException> keybinding_preflight(Root& root) {
         !bindings->actions(Key::B).empty() || !bindings->actions_for_key(Key::B).empty() ||
         bindings->actions_for_key(Key::A) !=
             InterfaceActions{InterfaceAction::PlayerLeft, InterfaceAction::PlayerRight,
-                                 InterfaceAction::PlayerUp, InterfaceAction::PlayerDown,
-                                 InterfaceAction::PlayerJump})
+                             InterfaceAction::PlayerUp, InterfaceAction::PlayerDown,
+                             InterfaceAction::PlayerJump})
         return false;
     auto tiedConfig = Json::parse_json(R"JSON({
     "PlayerRight": [{"type":"key","value":"A","mods":["LShift"]}],

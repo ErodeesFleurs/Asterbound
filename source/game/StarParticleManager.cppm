@@ -94,9 +94,10 @@ private:
     std::size_t acquire_payload_();
     TileInteraction tile_interaction_(Flags flags, Vec2F const& position) const;
     Particle::PresentationState previous_state_(std::size_t i) const;
-    [[nodiscard]] std::expected<void, StarException>
-    update_(float dt, RectF const& cullRegion, float wind, SimulationBatches const& batches,
-            std::size_t grain);
+    [[nodiscard]] std::expected<void, StarException> update_(float dt, RectF const& cullRegion,
+                                                             float wind,
+                                                             SimulationBatches const& batches,
+                                                             std::size_t grain);
     void commit_(float dt, std::size_t outputCount, std::size_t trailCount);
 
     Root& root_;

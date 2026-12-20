@@ -209,9 +209,8 @@ std::expected<ByteArray, StarException> FallingBlocksAgent::capture_replay_state
         return std::unexpected(std::move(written.error()));
     if (auto written = writeSet(nextWave_); !written)
         return std::unexpected(std::move(written.error()));
-    if (auto written = writePositions(positions_, [&](Vec2I const& position) {
-            return ds.write(position);
-        });
+    if (auto written =
+            writePositions(positions_, [&](Vec2I const& position) { return ds.write(position); });
         !written)
         return std::unexpected(std::move(written.error()));
     if (auto written = ds.write_vlq_u(cursor_); !written)

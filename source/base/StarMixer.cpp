@@ -365,16 +365,17 @@ std::expected<void, StarException> Mixer::read(std::span<std::int16_t> outBuffer
 
         float const firstGain = beginVolume * groupVolume * audioVolumeBegin;
         float const lastGain = endVolume * groupEndVolume * audioVolumeEnd;
-        bool const silent = (firstGain == 0 && lastGain == 0) ||
-                            std::ranges::all_of(readChannelVolumes_, [](float v) { return v == 0; });
+        bool const silent =
+            (firstGain == 0 && lastGain == 0) ||
+            std::ranges::all_of(readChannelVolumes_, [](float v) { return v == 0; });
         auto& audio = audioInstance->audio_;
         auto& behind = audioInstance->decoderBehind_;
         std::size_t readAmount = 0;
         if (clockStart && *clockStart > sampleStartTime) {
             auto const silentFrames = static_cast<std::size_t>(
                 std::min(static_cast<long double>(frameCount),
-                         (static_cast<long double>(*clockStart) - sampleStartTime) *
-                             sampleRate_ / 1000));
+                         (static_cast<long double>(*clockStart) - sampleStartTime) * sampleRate_ /
+                             1000));
             readAmount = silentFrames * channels_;
             if (!silent)
                 std::fill_n(mixBuffer_.begin(), readAmount, 0);
@@ -493,8 +494,8 @@ std::expected<void, StarException> Mixer::read(std::span<std::int16_t> outBuffer
             audioInstance->loops_ = loops;
         else if (audioInstance->loops_ != 0)
             finished = false;
-        audioInstance->finished_ = !mixed || stopped || clockFinished ||
-                                   (finished && !audioInstance->seekPending_);
+        audioInstance->finished_ =
+            !mixed || stopped || clockFinished || (finished && !audioInstance->seekPending_);
     }
     readAudios_.clear();
 

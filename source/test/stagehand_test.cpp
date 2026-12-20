@@ -595,19 +595,19 @@ const GameTestRegistration WORLD_QUERY_PARALLEL_GEOMETRY(
                     continue;
                 auto id = target->entity_id();
                 if ((*world)->entity(id))
-                    checked((*world)->remove_entity(id, false),
-                            "remove the parallel query target");
+                    checked((*world)->remove_entity(id, false), "remove the parallel query target");
             }
         });
         for (std::size_t i = 0; i < TARGET_COUNT; ++i) {
             Vec2F position(10.0f + 6.0f * static_cast<float>(i % COLUMNS),
                            20.0f + 6.0f * static_cast<float>(i / COLUMNS));
-            auto target = Stagehand::create(
-                test.root(),
-                JsonObject{{"type", "ParallelQueryTarget"},
-                           {"position", JsonArray{static_cast<double>(position[0]),
-                                                  static_cast<double>(position[1])}},
-                           {"scripts", JsonArray{}}});
+            auto target =
+                Stagehand::create(test.root(),
+                                  JsonObject{{"type", "ParallelQueryTarget"},
+                                             {"position",
+                                              JsonArray{static_cast<double>(position[0]),
+                                                        static_cast<double>(position[1])}},
+                                             {"scripts", JsonArray{}}});
             if (!checked(target, "create a parallel query target") ||
                 !checked((*world)->add_entity(*target), "add the parallel query target"))
                 return;

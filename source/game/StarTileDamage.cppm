@@ -104,8 +104,8 @@ private:
 
     // Known damage factors fit inline. Keep sparse, ordered keys: legacy streams
     // can carry any byte, and an omitted factor is not an explicit immunity.
-    struct Factors : SmallVector<std::pair<TileDamageType, float>,
-                                 std::size_t(TileDamageType::Tilling) + 1> {
+    struct Factors
+        : SmallVector<std::pair<TileDamageType, float>, std::size_t(TileDamageType::Tilling) + 1> {
         using key_type = TileDamageType;
         using mapped_type = float;
 

@@ -66,8 +66,8 @@ public:
         : dispatcher_(dispatcher),
           service_(std::move(service)) {}
 
-    std::expected<void, StarException>
-    set_join_policy(bool accepting, JoinTarget const& target) override {
+    std::expected<void, StarException> set_join_policy(bool accepting,
+                                                       JoinTarget const& target) override {
         return dispatcher_.invoke([&] { return service_->set_join_policy(accepting, target); });
     }
     std::expected<void, StarException> withdraw_join_policy() override {

@@ -55,7 +55,6 @@ public:
     void set_toggle(bool toggleMode) {
         toggle_ = toggleMode;
     }
-
 private:
     friend class ButtonWidget;
 

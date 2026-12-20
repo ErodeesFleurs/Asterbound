@@ -111,7 +111,6 @@ struct ParticleSample : ParticleDisplayFields {
     void sample_presentation(Particle const& current, PresentationState const& previous,
                              WorldGeometry const& geometry, float interpolation, float timestep,
                              std::uint64_t identity);
-
 private:
     friend class ParticleManager;
     struct Destruction {
@@ -154,7 +153,8 @@ struct Particle : ParticleFields {
     Particle(Particle const&) = default;
     Particle& operator=(Particle const&) = default;
     Particle(Particle&&) = default;
-    Particle& operator=(Particle&& other) noexcept(std::is_nothrow_move_assignable_v<ParticleFields>) {
+    Particle&
+    operator=(Particle&& other) noexcept(std::is_nothrow_move_assignable_v<ParticleFields>) {
         if (this != std::addressof(other))
             ParticleFields::operator=(std::move(other));
         return *this;

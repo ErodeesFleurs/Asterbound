@@ -307,10 +307,12 @@ lua_bindings::make_clipboard_callbacks(Input& input, RootBase& root, Logger& log
                                        auto writeImage = [&](Image const& image)
                                            -> std::expected<bool, StarException> {
                                            Buffer buffer;
-                                           if (auto written = image.write_png(logger, buffer); !written)
+                                           if (auto written = image.write_png(logger, buffer);
+                                               !written)
                                                return std::unexpected(std::move(written.error()));
-                                           return appController->set_clipboard_image(
-                                               image, std::ref(buffer.data()));
+                                           return appController
+                                               ->set_clipboard_image(image,
+                                                                     std::ref(buffer.data()));
                                        };
                                        if (auto userdata = std::get_if<LuaUserData>(&imgOrPath)) {
                                            auto isImage = userdata->is<Image>();

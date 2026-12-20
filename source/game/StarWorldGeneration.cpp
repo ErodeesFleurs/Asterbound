@@ -1658,16 +1658,20 @@ struct TileNeighborFields {
     MaterialId background = EMPTY_MATERIAL_ID;
 };
 
-std::expected<void, StarException>
-finalize_biome_tile(WorldTemplate const& worldTemplate, MaterialDatabase const& materials,
-                    Vec2I const& position, ServerTile& tile,
-                    TileNeighborFields const& above, TileNeighborFields const& below);
+std::expected<void, StarException> finalize_biome_tile(WorldTemplate const& worldTemplate,
+                                                       MaterialDatabase const& materials,
+                                                       Vec2I const& position, ServerTile& tile,
+                                                       TileNeighborFields const& above,
+                                                       TileNeighborFields const& below);
 
 constexpr std::size_t GENERATION_TILE_GRAIN = 128;
 
 struct GenerationTileRange {
     explicit GenerationTileRange(RectI const& rect)
-        : xMin(rect.x_min()), yMin(rect.y_min()), width(rect.width()), height(rect.height()) {}
+        : xMin(rect.x_min()),
+          yMin(rect.y_min()),
+          width(rect.width()),
+          height(rect.height()) {}
 
     [[nodiscard]] std::size_t count() const {
         return width > 0 && height > 0
@@ -1735,9 +1739,10 @@ struct FinalizedTilePatch {
     LiquidStore liquid;
 };
 
-std::expected<PreparedBaseTile, StarException>
-prepare_base_tile(WorldTemplate const& worldTemplate, MaterialDatabase const& materials,
-                  ServerTile const& source, Vec2I const& position) {
+std::expected<PreparedBaseTile, StarException> prepare_base_tile(WorldTemplate const& worldTemplate,
+                                                                 MaterialDatabase const& materials,
+                                                                 ServerTile const& source,
+                                                                 Vec2I const& position) {
     auto blockInfoResult = worldTemplate.block_info(position[0], position[1]);
     if (!blockInfoResult)
         return std::unexpected(std::move(blockInfoResult.error()));
@@ -1753,8 +1758,8 @@ prepare_base_tile(WorldTemplate const& worldTemplate, MaterialDatabase const& ma
         prepared.setForeground = true;
         prepared.foreground = blockInfo.foreground;
         prepared.foregroundColorVariant = DEFAULT_MATERIAL_COLOR_VARIANT;
-        auto hue = worldTemplate.biome_material_hue_shift(blockInfo.blockBiomeIndex,
-                                                          prepared.foreground);
+        auto hue =
+            worldTemplate.biome_material_hue_shift(blockInfo.blockBiomeIndex, prepared.foreground);
         if (!hue)
             return std::unexpected(std::move(hue.error()));
         prepared.foregroundHueShift = *hue;
@@ -1778,8 +1783,8 @@ prepare_base_tile(WorldTemplate const& worldTemplate, MaterialDatabase const& ma
         prepared.setBackground = true;
         prepared.background = blockInfo.background;
         prepared.backgroundColorVariant = DEFAULT_MATERIAL_COLOR_VARIANT;
-        auto hue = worldTemplate.biome_material_hue_shift(blockInfo.blockBiomeIndex,
-                                                          prepared.background);
+        auto hue =
+            worldTemplate.biome_material_hue_shift(blockInfo.blockBiomeIndex, prepared.background);
         if (!hue)
             return std::unexpected(std::move(hue.error()));
         prepared.backgroundHueShift = *hue;
@@ -1880,7 +1885,8 @@ finalized_tile_patch(WorldTemplate const& worldTemplate, MaterialDatabase const&
         if (!is_real_material(computed.background))
             computed.backgroundColorVariant = DEFAULT_MATERIAL_COLOR_VARIANT;
     }
-    auto finalized = finalize_biome_tile(worldTemplate, materials, position, computed, above, below);
+    auto finalized =
+        finalize_biome_tile(worldTemplate, materials, position, computed, above, below);
     if (!finalized)
         return std::unexpected(std::move(finalized.error()));
 
@@ -1926,48 +1932,51 @@ finalize_sector_tiles(WorldTemplate const& worldTemplate, MaterialDatabase const
         return {};
     auto const slotCount = SimulationBatches::partition_count(count, GENERATION_TILE_GRAIN);
     std::array<List<FinalizedTilePatch>, SimulationBatches::MAX_PARTITIONS> partitions;
-    auto ran = batches.run(
-        count, GENERATION_TILE_GRAIN,
-        [&](std::size_t first, std::size_t last,
-            std::size_t slot) -> std::expected<void, StarException> {
-            auto& output = partitions[slot];
-            output.reserve(last - first);
-            bool haveResolvedBelow = false;
-            TileNeighborFields resolvedBelow;
-            for (std::size_t index = first; index < last; ++index) {
-                Vec2I position = range.at(index);
-                auto const& aboveTile = tiles.tile(position + Vec2I{0, 1});
-                TileNeighborFields above = neighbor_fields(aboveTile);
-                TileNeighborFields below;
-                if (position[1] > range.yMin) {
-                    if (!haveResolvedBelow) {
-                        auto resolved = resolved_neighbor_fields(
-                            worldTemplate, materials, tiles, position + Vec2I{0, -1});
-                        if (!resolved)
-                            return std::unexpected(std::move(resolved.error()));
-                        resolvedBelow = *resolved;
-                    }
-                    below = resolvedBelow;
-                } else {
-                    below = neighbor_fields(tiles.tile(position + Vec2I{0, -1}));
-                }
+    auto ran =
+        batches.run(count, GENERATION_TILE_GRAIN,
+                    [&](std::size_t first, std::size_t last,
+                        std::size_t slot) -> std::expected<void, StarException> {
+                        auto& output = partitions[slot];
+                        output.reserve(last - first);
+                        bool haveResolvedBelow = false;
+                        TileNeighborFields resolvedBelow;
+                        for (std::size_t index = first; index < last; ++index) {
+                            Vec2I position = range.at(index);
+                            auto const& aboveTile = tiles.tile(position + Vec2I{0, 1});
+                            TileNeighborFields above = neighbor_fields(aboveTile);
+                            TileNeighborFields below;
+                            if (position[1] > range.yMin) {
+                                if (!haveResolvedBelow) {
+                                    auto resolved =
+                                        resolved_neighbor_fields(worldTemplate, materials, tiles,
+                                                                 position + Vec2I{0, -1});
+                                    if (!resolved)
+                                        return std::unexpected(std::move(resolved.error()));
+                                    resolvedBelow = *resolved;
+                                }
+                                below = resolvedBelow;
+                            } else {
+                                below = neighbor_fields(tiles.tile(position + Vec2I{0, -1}));
+                            }
 
-                auto const& source = tiles.tile(position);
-                if (!tiles.tile_loaded(position)) {
-                    resolvedBelow = neighbor_fields(source);
-                    haveResolvedBelow = true;
-                    continue;
-                }
-                auto patch = finalized_tile_patch(worldTemplate, materials, source, position, above,
-                                                  below, adjust_liquid_and_color);
-                if (!patch)
-                    return std::unexpected(std::move(patch.error()));
-                resolvedBelow = TileNeighborFields{patch->foreground, patch->background};
-                haveResolvedBelow = true;
-                output.push_back(std::move(*patch));
-            }
-            return {};
-        });
+                            auto const& source = tiles.tile(position);
+                            if (!tiles.tile_loaded(position)) {
+                                resolvedBelow = neighbor_fields(source);
+                                haveResolvedBelow = true;
+                                continue;
+                            }
+                            auto patch =
+                                finalized_tile_patch(worldTemplate, materials, source, position,
+                                                     above, below, adjust_liquid_and_color);
+                            if (!patch)
+                                return std::unexpected(std::move(patch.error()));
+                            resolvedBelow =
+                                TileNeighborFields{patch->foreground, patch->background};
+                            haveResolvedBelow = true;
+                            output.push_back(std::move(*patch));
+                        }
+                        return {};
+                    });
     if (!ran)
         return std::unexpected(std::move(ran.error()));
 
@@ -1998,31 +2007,32 @@ collect_sector_biome_placements(WorldTemplate const& worldTemplate,
         return {};
     auto const slotCount = SimulationBatches::partition_count(count, GENERATION_TILE_GRAIN);
     std::array<List<BiomeItemPlacement>, SimulationBatches::MAX_PARTITIONS> partitions;
-    auto ran = batches.run(
-        count, GENERATION_TILE_GRAIN,
-        [&](std::size_t first, std::size_t last,
-            std::size_t slot) -> std::expected<void, StarException> {
-            WorldTemplate::PotentialBiomeItems scratch;
-            auto& output = partitions[slot];
-            output.reserve(last - first);
-            for (std::size_t index = first; index < last; ++index) {
-                Vec2I position = range.at(index);
-                if (tiles.tile(position).dungeonId != NO_DUNGEON_ID)
-                    continue;
-                auto sampled =
-                    worldTemplate.potential_biome_items_at(position[0], position[1], scratch);
-                if (!sampled)
-                    return std::unexpected(std::move(sampled.error()));
-                auto validity =
-                    worldTemplate.biome_item_validity_at(position[0], position[1]);
-                if (!validity)
-                    return std::unexpected(std::move(validity.error()));
-                scratch.append_valid(*validity, [&](BiomeItemPlacement&& placement) {
-                    output.push_back(std::move(placement));
-                });
-            }
-            return {};
-        });
+    auto ran =
+        batches.run(count, GENERATION_TILE_GRAIN,
+                    [&](std::size_t first, std::size_t last,
+                        std::size_t slot) -> std::expected<void, StarException> {
+                        WorldTemplate::PotentialBiomeItems scratch;
+                        auto& output = partitions[slot];
+                        output.reserve(last - first);
+                        for (std::size_t index = first; index < last; ++index) {
+                            Vec2I position = range.at(index);
+                            if (tiles.tile(position).dungeonId != NO_DUNGEON_ID)
+                                continue;
+                            auto sampled =
+                                worldTemplate.potential_biome_items_at(position[0], position[1],
+                                                                       scratch);
+                            if (!sampled)
+                                return std::unexpected(std::move(sampled.error()));
+                            auto validity =
+                                worldTemplate.biome_item_validity_at(position[0], position[1]);
+                            if (!validity)
+                                return std::unexpected(std::move(validity.error()));
+                            scratch.append_valid(*validity, [&](BiomeItemPlacement&& placement) {
+                                output.push_back(std::move(placement));
+                            });
+                        }
+                        return {};
+                    });
     if (!ran)
         return std::unexpected(std::move(ran.error()));
 
@@ -2057,24 +2067,24 @@ WorldGenerator::prepare_tiles_(ContentSnapshot const& content, WorldStorage& wor
     auto const slotCount = SimulationBatches::partition_count(count, GENERATION_TILE_GRAIN);
     std::array<List<PreparedBaseTile>, SimulationBatches::MAX_PARTITIONS> partitions;
     auto batches = worldServer_.root().simulation_batches();
-    auto ran = batches.run(
-        count, GENERATION_TILE_GRAIN,
-        [&](std::size_t first, std::size_t last,
-            std::size_t slot) -> std::expected<void, StarException> {
-            auto& output = partitions[slot];
-            output.reserve(last - first);
-            for (std::size_t index = first; index < last; ++index) {
-                Vec2I position = range.at(index);
-                if (!tileArray->tile_loaded(position))
-                    continue;
-                auto prepared =
-                    prepare_base_tile(planet, materialDatabase, tileArray->tile(position), position);
-                if (!prepared)
-                    return std::unexpected(std::move(prepared.error()));
-                output.push_back(std::move(*prepared));
-            }
-            return {};
-        });
+    auto ran = batches.run(count, GENERATION_TILE_GRAIN,
+                           [&](std::size_t first, std::size_t last,
+                               std::size_t slot) -> std::expected<void, StarException> {
+                               auto& output = partitions[slot];
+                               output.reserve(last - first);
+                               for (std::size_t index = first; index < last; ++index) {
+                                   Vec2I position = range.at(index);
+                                   if (!tileArray->tile_loaded(position))
+                                       continue;
+                                   auto prepared =
+                                       prepare_base_tile(planet, materialDatabase,
+                                                         tileArray->tile(position), position);
+                                   if (!prepared)
+                                       return std::unexpected(std::move(prepared.error()));
+                                   output.push_back(std::move(*prepared));
+                               }
+                               return {};
+                           });
     if (!ran)
         return std::unexpected(std::move(ran.error()));
 
@@ -2452,16 +2462,17 @@ WorldGenerator::prepare_sector_biome_blocks_(ContentSnapshot const& content,
         return std::unexpected(std::move(materialDatabaseResult.error()));
     RectI sectorTiles = tileArray->sector_region(sector);
     auto batches = worldServer_.root().simulation_batches();
-    return finalize_sector_tiles(*worldTemplate, **materialDatabaseResult, *tileArray,
-                                 sectorTiles, batches, false);
+    return finalize_sector_tiles(*worldTemplate, **materialDatabaseResult, *tileArray, sectorTiles,
+                                 batches, false);
 }
 
 namespace {
 
-std::expected<void, StarException>
-finalize_biome_tile(WorldTemplate const& worldTemplate, MaterialDatabase const& materials,
-                    Vec2I const& position, ServerTile& tile, TileNeighborFields const& above,
-                    TileNeighborFields const& below) {
+std::expected<void, StarException> finalize_biome_tile(WorldTemplate const& worldTemplate,
+                                                       MaterialDatabase const& materials,
+                                                       Vec2I const& position, ServerTile& tile,
+                                                       TileNeighborFields const& above,
+                                                       TileNeighborFields const& below) {
     auto biomeResult = worldTemplate.biome(tile.blockBiomeIndex);
     if (!biomeResult)
         return std::unexpected(std::move(biomeResult.error()));
@@ -2478,15 +2489,13 @@ finalize_biome_tile(WorldTemplate const& worldTemplate, MaterialDatabase const& 
         if (tile.mod(modLayer) == BIOME_MOD_ID || tile.mod(modLayer) == UNDERGROUND_BIOME_MOD_ID ||
             (tile.dungeonId == NO_DUNGEON_ID && tile.mod(modLayer) == NO_MOD_ID)) {
             // check whether we're floor or ceiling
-            bool isFloor = (tile.foreground != EMPTY_MATERIAL_ID &&
-                            above.foreground == EMPTY_MATERIAL_ID) ||
-                           (tile.background != EMPTY_MATERIAL_ID &&
-                            above.background == EMPTY_MATERIAL_ID);
-            bool isCeiling = !isFloor &&
-                             ((tile.foreground != EMPTY_MATERIAL_ID &&
-                               below.foreground == EMPTY_MATERIAL_ID) ||
-                              (tile.background != EMPTY_MATERIAL_ID &&
-                               below.background == EMPTY_MATERIAL_ID));
+            bool isFloor =
+                (tile.foreground != EMPTY_MATERIAL_ID && above.foreground == EMPTY_MATERIAL_ID) ||
+                (tile.background != EMPTY_MATERIAL_ID && above.background == EMPTY_MATERIAL_ID);
+            bool isCeiling =
+                !isFloor &&
+                ((tile.foreground != EMPTY_MATERIAL_ID && below.foreground == EMPTY_MATERIAL_ID) ||
+                 (tile.background != EMPTY_MATERIAL_ID && below.background == EMPTY_MATERIAL_ID));
 
             // get the appropriate placeables for above/below ground
             BiomePlaceables const& placeables =

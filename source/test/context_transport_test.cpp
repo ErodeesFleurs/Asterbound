@@ -644,8 +644,8 @@ const GameTestRegistration WORLD_MEMBERSHIP(
         EXPECT_TRUE((*worker)->close());
     });
 
-std::expected<std::unique_ptr<Root>, StarException>
-make_flag_root(GameTest const& fixture, String const& directory) {
+std::expected<std::unique_ptr<Root>, StarException> make_flag_root(GameTest const& fixture,
+                                                                   String const& directory) {
     auto overlay = File::relative_to(directory, "assets");
     if (auto created = File::create_directory(overlay); !created)
         return std::unexpected(std::move(created.error()));
@@ -693,8 +693,8 @@ void expect_flag_actions(List<PlaceDungeonFlagAction> const& actions,
     }
 }
 
-const GameTestRegistration LUA_FLAG_REPLAY(
-    "ContextTransport", "LuaFlagSnapshotsAndActionReplay", [](GameTest& fixture) {
+const GameTestRegistration
+    LUA_FLAG_REPLAY("ContextTransport", "LuaFlagSnapshotsAndActionReplay", [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
         ASSERT_TRUE(directory) << directory.error().what();
         auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
@@ -739,9 +739,9 @@ const GameTestRegistration LUA_FLAG_REPLAY(
 
         expect_flag_actions((*settings)->current_flag_actions_for_instance_world("transportTarget"),
                             {FIRST_FLAG_ACTION, LAST_FLAG_ACTION});
-        expect_flag_actions(
-            (*settings)->current_flag_actions_for_instance_world("transportOtherTarget"),
-            {OTHER_FLAG_ACTION});
+        expect_flag_actions((*settings)->current_flag_actions_for_instance_world(
+                                "transportOtherTarget"),
+                            {OTHER_FLAG_ACTION});
         EXPECT_TRUE((*settings)->current_flag_actions_for_instance_world("missingTarget").empty());
 
         (*settings)->reset_flags();
@@ -751,7 +751,8 @@ const GameTestRegistration LUA_FLAG_REPLAY(
             assert(world.universeFlagSet("transportFlagUnconfigured") == false)
         )LUA");
         ASSERT_TRUE(reset) << reset.error().what();
-        EXPECT_TRUE((*settings)->current_flag_actions_for_instance_world("transportTarget").empty());
+        EXPECT_TRUE(
+            (*settings)->current_flag_actions_for_instance_world("transportTarget").empty());
         EXPECT_TRUE(
             (*settings)->current_flag_actions_for_instance_world("transportOtherTarget").empty());
         expect_flag_actions((*settings)->pull_pending_flag_actions(),
@@ -760,7 +761,8 @@ const GameTestRegistration LUA_FLAG_REPLAY(
     });
 
 const GameTestRegistration FLAG_LOG_REENTRY(
-    "ContextTransport", "FlagLogFailureKeepsCommittedActionsAndAllowsReentry", [](GameTest& fixture) {
+    "ContextTransport", "FlagLogFailureKeepsCommittedActionsAndAllowsReentry",
+    [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
         ASSERT_TRUE(directory) << directory.error().what();
         auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
@@ -775,7 +777,8 @@ const GameTestRegistration FLAG_LOG_REENTRY(
                 set_level(LogLevel::Info);
             }
 
-            std::expected<void, StarException> log(std::string_view message, LogLevel level) override {
+            std::expected<void, StarException> log(std::string_view message,
+                                                   LogLevel level) override {
                 if (level != LogLevel::Info || message != "Universe flag set: transportFlagBranch")
                     return {};
                 if (++calls == 1)
@@ -784,7 +787,6 @@ const GameTestRegistration FLAG_LOG_REENTRY(
             }
 
             unsigned calls = 0;
-
         private:
             std::function<void()> entered_;
         };

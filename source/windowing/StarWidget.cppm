@@ -175,10 +175,9 @@ public:
 protected:
     friend void write_text(TextBuffer& buffer, Widget const& widget);
     void write_tree_(TextBuffer& buffer, int indentLevel) const;
-    [[nodiscard]] std::expected<void, StarException>
-    check_attachment_(Widget const& child) const;
-    [[nodiscard]] std::expected<void, StarException>
-    check_name_(String const& name, Widget const& child) const;
+    [[nodiscard]] std::expected<void, StarException> check_attachment_(Widget const& child) const;
+    [[nodiscard]] std::expected<void, StarException> check_name_(String const& name,
+                                                                 Widget const& child) const;
 
     [[nodiscard]] virtual std::expected<void, StarException> render_impl();
     // Detachment must not run user callbacks while the parent is editing its child list.
@@ -224,7 +223,8 @@ protected:
         }
     };
     [[nodiscard]] bool render_active_() const noexcept;
-    [[nodiscard]] virtual std::expected<void, StarException> draw_children(ChildTraversal& children);
+    [[nodiscard]] virtual std::expected<void, StarException>
+    draw_children(ChildTraversal& children);
     [[nodiscard]] virtual std::expected<bool, StarException> setup_draw_region(RectI const& region);
     virtual RectI get_scissor_rect() const;
     virtual RectI no_scissor() const;

@@ -49,7 +49,8 @@ public:
     [[nodiscard]] std::expected<void, StarException>
     add_items(std::span<std::shared_ptr<Widget> const> items);
     [[nodiscard]] std::expected<void, StarException> remove_item(std::size_t at);
-    [[nodiscard]] std::expected<void, StarException> remove_item(std::shared_ptr<Widget> const& item);
+    [[nodiscard]] std::expected<void, StarException>
+    remove_item(std::shared_ptr<Widget> const& item);
     [[nodiscard]] std::expected<void, StarException> clear();
 
     // Generic tree edits (including reparenting) maintain state without list callbacks.

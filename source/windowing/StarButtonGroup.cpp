@@ -108,7 +108,8 @@ std::expected<void, StarException> ButtonGroup::select(int id) {
     return target->get().check();
 }
 
-std::expected<void, StarException> ButtonGroup::check_(std::shared_ptr<ButtonWidget> const& button) {
+std::expected<void, StarException>
+ButtonGroup::check_(std::shared_ptr<ButtonWidget> const& button) {
     bool const next = !button->checked;
     if (selection_ == Selection::Exclusive) {
         if (auto previous = checkedButton_.lock())

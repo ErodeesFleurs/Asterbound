@@ -561,7 +561,7 @@ inline std::mutex gConsoleMutex;
 
 // Write preformatted bytes with the same serialization and flush semantics as print.
 [[nodiscard]] inline std::expected<void, StarException> write_text(std::FILE& file,
-                                                                  std::string_view text) {
+                                                                   std::string_view text) {
     std::lock_guard lock(format_detail::gConsoleMutex);
     auto written = text.empty() ? 0 : std::fwrite(text.data(), 1, text.size(), &file);
     bool writeFailed = written != text.size() || std::ferror(&file);

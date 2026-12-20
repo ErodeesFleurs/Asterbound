@@ -61,7 +61,7 @@ TreasureDatabase::create(Assets const& assets, ContentRuntime& content, RandomSe
     if (auto queued = assets.queue_jsons(treasureChests->get()); !queued)
         return std::unexpected(std::move(queued.error()));
     auto parseEntry = [](Json const& entry, String const& poolName,
-                          String const& file) -> std::expected<TreasureEntry, StarException> {
+                         String const& file) -> std::expected<TreasureEntry, StarException> {
         auto hasPool = entry.contains("pool");
         if (!hasPool)
             return std::unexpected(std::move(hasPool.error()));
@@ -322,7 +322,7 @@ std::expected<List<std::shared_ptr<Item>>, StarException> TreasureDatabase::crea
         return std::unexpected(std::move(selected.error()));
     auto const& itemPool = selected->get();
     auto appendPool = [&](String const& name,
-                           std::uint64_t childSeed) -> std::expected<void, StarException> {
+                          std::uint64_t childSeed) -> std::expected<void, StarException> {
         auto contents = create_treasure_(name, level, childSeed, activePools, itemCatalog);
         if (!contents)
             return std::unexpected(std::move(contents.error()));
@@ -365,7 +365,7 @@ std::expected<List<std::shared_ptr<Item>>, StarException> TreasureDatabase::crea
 
             if (std::holds_alternative<String>(poolEntry)) {
                 auto added = appendPool(std::get<String>(poolEntry),
-                                         static_random_u64(seed, i, "TreasureSeedRecursion"));
+                                        static_random_u64(seed, i, "TreasureSeedRecursion"));
                 if (!added)
                     return std::unexpected(std::move(added.error()));
             } else {

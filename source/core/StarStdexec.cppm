@@ -149,8 +149,8 @@ private:
 template <typename Compute>
 [[nodiscard]] auto as_stdexec_sender(SimulationBatches batches, std::size_t count,
                                      std::size_t grain, Compute&& compute) noexcept {
-    return SimulationBatchSender<std::decay_t<Compute>>{
-        batches, count, grain, std::forward<Compute>(compute)};
+    return SimulationBatchSender<std::decay_t<Compute>>{batches, count, grain,
+                                                        std::forward<Compute>(compute)};
 }
 
 // Only cold, worker-safe waves can be composed onto another scheduler.

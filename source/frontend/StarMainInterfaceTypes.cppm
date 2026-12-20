@@ -45,22 +45,21 @@ import star.registered_pane_manager;
 
 namespace Star {
 
-inline constexpr auto EMOTE_BINDINGS =
-    std::to_array<std::pair<InterfaceAction, HumanoidEmote>>({
-        {InterfaceAction::EmoteBlabbering, HumanoidEmote::Blabbering},
-        {InterfaceAction::EmoteShouting, HumanoidEmote::Shouting},
-        {InterfaceAction::EmoteHappy, HumanoidEmote::Happy},
-        {InterfaceAction::EmoteSad, HumanoidEmote::Sad},
-        {InterfaceAction::EmoteNeutral, HumanoidEmote::Neutral},
-        {InterfaceAction::EmoteLaugh, HumanoidEmote::Laugh},
-        {InterfaceAction::EmoteAnnoyed, HumanoidEmote::Annoyed},
-        {InterfaceAction::EmoteOh, HumanoidEmote::Oh},
-        {InterfaceAction::EmoteOooh, HumanoidEmote::Oooh},
-        {InterfaceAction::EmoteBlink, HumanoidEmote::Blink},
-        {InterfaceAction::EmoteWink, HumanoidEmote::Wink},
-        {InterfaceAction::EmoteEat, HumanoidEmote::Eat},
-        {InterfaceAction::EmoteSleep, HumanoidEmote::Sleep},
-    });
+inline constexpr auto EMOTE_BINDINGS = std::to_array<std::pair<InterfaceAction, HumanoidEmote>>({
+    {InterfaceAction::EmoteBlabbering, HumanoidEmote::Blabbering},
+    {InterfaceAction::EmoteShouting, HumanoidEmote::Shouting},
+    {InterfaceAction::EmoteHappy, HumanoidEmote::Happy},
+    {InterfaceAction::EmoteSad, HumanoidEmote::Sad},
+    {InterfaceAction::EmoteNeutral, HumanoidEmote::Neutral},
+    {InterfaceAction::EmoteLaugh, HumanoidEmote::Laugh},
+    {InterfaceAction::EmoteAnnoyed, HumanoidEmote::Annoyed},
+    {InterfaceAction::EmoteOh, HumanoidEmote::Oh},
+    {InterfaceAction::EmoteOooh, HumanoidEmote::Oooh},
+    {InterfaceAction::EmoteBlink, HumanoidEmote::Blink},
+    {InterfaceAction::EmoteWink, HumanoidEmote::Wink},
+    {InterfaceAction::EmoteEat, HumanoidEmote::Eat},
+    {InterfaceAction::EmoteSleep, HumanoidEmote::Sleep},
+});
 
 enum class MainInterfacePanes {
     Inventory,

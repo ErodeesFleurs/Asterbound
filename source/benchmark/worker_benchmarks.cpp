@@ -558,12 +558,12 @@ void startup_batch(benchmark::State& state) {
 template <bool parallel>
 void simulation_batch(benchmark::State& state) {
     Star::ExecutionRuntime runtime("simulation-bench", 4);
-    Star::SimulationBatches batches = parallel ? Star::SimulationBatches(runtime)
-                                               : Star::SimulationBatches();
+    Star::SimulationBatches batches =
+        parallel ? Star::SimulationBatches(runtime) : Star::SimulationBatches();
     std::array<std::uint64_t, 8> sums{};
     auto count = static_cast<std::size_t>(state.range(0));
-    auto compute = [&](std::size_t first, std::size_t last, std::size_t slot)
-        -> std::expected<void, Star::StarException> {
+    auto compute = [&](std::size_t first, std::size_t last,
+                       std::size_t slot) -> std::expected<void, Star::StarException> {
         std::uint64_t hash = 1;
         for (auto i = first; i < last; ++i)
             hash = (hash ^ i) * 1099511628211ull;

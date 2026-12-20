@@ -53,7 +53,8 @@ public:
     };
 
     PortraitWidget(ConstructionKey, GuiContext& context, Layout layout)
-        : Widget(context), layout_(layout) {}
+        : Widget(context),
+          layout_(layout) {}
     [[nodiscard]] static std::expected<std::shared_ptr<PortraitWidget>, StarException>
     create(GuiContext& context, std::shared_ptr<PortraitEntity> entity = {});
     [[nodiscard]] static std::expected<std::shared_ptr<PortraitWidget>, StarException>

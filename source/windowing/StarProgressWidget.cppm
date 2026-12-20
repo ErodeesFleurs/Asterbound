@@ -18,7 +18,6 @@ class ProgressWidget final : public Widget {
     struct ConstructionKey {
         explicit ConstructionKey() = default;
     };
-
 public:
     void query_type(TypeQuery& query) const noexcept override {
         query_type_of<ProgressWidget, Widget>(*this, query);
@@ -39,9 +38,9 @@ public:
     void set_max_progress_level(float const& amount);
     void set_color(Color const& color);
     void set_overlay(String const& overlay);
-
 private:
-    [[nodiscard]] std::expected<bool, StarException> setup_draw_region(RectI const& region) override;
+    [[nodiscard]] std::expected<bool, StarException>
+    setup_draw_region(RectI const& region) override;
     [[nodiscard]] std::expected<void, StarException> refresh_size_();
     [[nodiscard]] std::expected<void, StarException> render_impl() override;
 

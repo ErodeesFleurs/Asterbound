@@ -361,8 +361,9 @@ void ServerWeather::SpawnCoverage::split_degenerate(BaseRegions const& baseRegio
     regions.erase(output, regions.end());
 }
 
-std::expected<void, StarException> ServerWeather::SpawnCoverage::gather(
-    WorldGeometry const& geometry, List<RectI> const& clientRegions, int pad) {
+std::expected<void, StarException>
+ServerWeather::SpawnCoverage::gather(WorldGeometry const& geometry,
+                                     List<RectI> const& clientRegions, int pad) {
     regions.clear();
     BaseRegions baseRegions;
     bool hasDegenerateRegion = false;

@@ -24,8 +24,7 @@ namespace liquid_pressure_detail {
 using Float4 = float __attribute__((vector_size(16)));
 using Int4 = std::int32_t __attribute__((vector_size(16)));
 
-static_assert(sizeof(float) == sizeof(std::int32_t) && sizeof(Float4) == 16 &&
-              sizeof(Int4) == 16);
+static_assert(sizeof(float) == sizeof(std::int32_t) && sizeof(Float4) == 16 && sizeof(Int4) == 16);
 
 inline Int4 int4(std::int32_t value) noexcept {
     return Int4{value, value, value, value};
@@ -81,13 +80,13 @@ inline std::uint32_t ordered_bits(std::uint32_t a, std::uint32_t b) noexcept {
 }
 
 inline float ordered_min(float a, float b) noexcept {
-    return std::bit_cast<float>(ordered_bits<false>(std::bit_cast<std::uint32_t>(a),
-                                                    std::bit_cast<std::uint32_t>(b)));
+    return std::bit_cast<float>(
+        ordered_bits<false>(std::bit_cast<std::uint32_t>(a), std::bit_cast<std::uint32_t>(b)));
 }
 
 inline float ordered_max(float a, float b) noexcept {
-    return std::bit_cast<float>(ordered_bits<true>(std::bit_cast<std::uint32_t>(a),
-                                                   std::bit_cast<std::uint32_t>(b)));
+    return std::bit_cast<float>(
+        ordered_bits<true>(std::bit_cast<std::uint32_t>(a), std::bit_cast<std::uint32_t>(b)));
 }
 
 inline Int4 load_bits(float const* source) noexcept {
@@ -235,8 +234,7 @@ public:
 
     // Opaque checkpoint used by world replay. Mid-step caches are rejected.
     [[nodiscard]] std::expected<ByteArray, StarException> capture_replay_state() const;
-    [[nodiscard]] std::expected<void, StarException>
-    restore_replay_state(ByteArray const& state);
+    [[nodiscard]] std::expected<void, StarException> restore_replay_state(ByteArray const& state);
 private:
     enum class Adjacency : std::uint8_t { Left, Right, Bottom, Top };
 
@@ -338,7 +336,8 @@ private:
     [[nodiscard]] std::expected<void, StarException> activate_(Profile&& profile = nullptr,
                                                                Reader&& reader = nullptr);
     template <typename Profile, typename Reader>
-    [[nodiscard]] std::expected<void, StarException> scan_pending_(Profile& profile, Reader& reader);
+    [[nodiscard]] std::expected<void, StarException> scan_pending_(Profile& profile,
+                                                                   Reader& reader);
 
     [[nodiscard]] std::expected<std::optional<std::reference_wrapper<WorkingCell>>, StarException>
     working_cell_(Vec2I p);
@@ -484,7 +483,8 @@ void LiquidCellEngine<LiquidId>::visit_region(RectI const& region) {
 
 template <liquid_id_type LiquidId>
 template <typename Reader>
-std::expected<void, StarException> LiquidCellEngine<LiquidId>::update_with_activation(Reader reader) {
+std::expected<void, StarException>
+LiquidCellEngine<LiquidId>::update_with_activation(Reader reader) {
     // A failed physical step can leave a cache even after retiring its last cell.
     if (!activeCells_.empty() || workingCells_) {
         if (auto result = step_physics_(); !result)
@@ -534,8 +534,7 @@ std::size_t LiquidCellEngine<LiquidId>::active_cells(LiquidId const& liquid) con
 }
 
 template <liquid_id_type LiquidId>
-std::expected<ByteArray, StarException>
-LiquidCellEngine<LiquidId>::capture_replay_state() const {
+std::expected<ByteArray, StarException> LiquidCellEngine<LiquidId>::capture_replay_state() const {
     if (workingCells_ || !currentActiveCells_.empty())
         return std::unexpected(
             StarException("Liquid engine mid-step state cannot be captured for replay"));
@@ -861,8 +860,7 @@ void LiquidCellEngine<LiquidId>::compute_pressure_range_(PressureScratch& scratc
                        ordered_bits<true>(load_bits(pressures + i), bits_of(raised)));
         }
         for (; i < last; ++i)
-            pressures[i] =
-                compute_pressure_value_<phase>(pressures[i], levels[i], heads[i], false);
+            pressures[i] = compute_pressure_value_<phase>(pressures[i], levels[i], heads[i], false);
     } else {
         auto const* openMasks = scratch.openMasks.data();
         for (; last - i >= LANES; i += LANES) {
@@ -872,8 +870,8 @@ void LiquidCellEngine<LiquidId>::compute_pressure_range_(PressureScratch& scratc
             store_bits(pressures + i, raised ^ ((raised ^ clamped) & open));
         }
         for (; i < last; ++i)
-            pressures[i] = compute_pressure_value_<phase>(pressures[i], levels[i], 0.0f,
-                                                          openMasks[i] != 0);
+            pressures[i] =
+                compute_pressure_value_<phase>(pressures[i], levels[i], 0.0f, openMasks[i] != 0);
     }
 }
 
@@ -889,13 +887,12 @@ std::expected<void, StarException> LiquidCellEngine<LiquidId>::pressure_phase_()
         scratch.reserve(count);
     auto flush = [&]() -> std::expected<void, StarException> {
         if (!scratch.pressures.empty()) {
-            auto result = batches_.run(
-                scratch.pressures.size(), pressureGrain_,
-                [&](std::size_t first, std::size_t last,
-                    std::size_t) -> std::expected<void, StarException> {
-                    compute_pressure_range_<phase>(scratch, first, last);
-                    return {};
-                });
+            auto result = batches_.run(scratch.pressures.size(), pressureGrain_,
+                                       [&](std::size_t first, std::size_t last,
+                                           std::size_t) -> std::expected<void, StarException> {
+                                           compute_pressure_range_<phase>(scratch, first, last);
+                                           return {};
+                                       });
             if (!result)
                 return result;
             for (std::size_t sample = 0; sample < scratch.pressures.size(); ++sample)
@@ -932,8 +929,8 @@ std::expected<void, StarException> LiquidCellEngine<LiquidId>::pressure_phase_()
                 scratch.levels.push_back(above.level);
                 scratch.heads.push_back(above.pressure);
             } else {
-                set_pressure_(compute_pressure_value_<phase>(
-                                  cell.pressure, above.level, above.pressure, false),
+                set_pressure_(compute_pressure_value_<phase>(cell.pressure, above.level,
+                                                             above.pressure, false),
                               cell);
             }
         } else {
@@ -954,8 +951,7 @@ std::expected<void, StarException> LiquidCellEngine<LiquidId>::pressure_phase_()
                 scratch.levels.push_back(cell.level);
                 scratch.openMasks.push_back(open ? -1 : 0);
             } else {
-                set_pressure_(compute_pressure_value_<phase>(cell.pressure, cell.level, 0.0f,
-                                                              open),
+                set_pressure_(compute_pressure_value_<phase>(cell.pressure, cell.level, 0.0f, open),
                               cell);
             }
         }
@@ -1190,7 +1186,8 @@ template <liquid_id_type LiquidId>
 
 template <liquid_id_type LiquidId>
 template <typename Profile, typename Reader>
-std::expected<void, StarException> LiquidCellEngine<LiquidId>::activate_(Profile&& profile, Reader&& reader) {
+std::expected<void, StarException> LiquidCellEngine<LiquidId>::activate_(Profile&& profile,
+                                                                         Reader&& reader) {
     if (nextActiveCells_.empty()) {
         // An empty scan retires the previous halo's bucket order, including
         // after an activation that read only dry cells.
@@ -1207,7 +1204,8 @@ std::expected<void, StarException> LiquidCellEngine<LiquidId>::activate_(Profile
 
 template <liquid_id_type LiquidId>
 template <typename Profile, typename Reader>
-std::expected<void, StarException> LiquidCellEngine<LiquidId>::scan_pending_(Profile& profile, Reader& reader) {
+std::expected<void, StarException> LiquidCellEngine<LiquidId>::scan_pending_(Profile& profile,
+                                                                             Reader& reader) {
     constexpr bool PROFILE = !std::is_same_v<Profile, std::nullptr_t>;
     // Callbacks may have replaced a cell. Read fresh ids, once per canonical
     // location, without keeping this phase's arena or physical state alive.
@@ -1270,8 +1268,9 @@ std::expected<void, StarException> LiquidCellEngine<LiquidId>::scan_pending_(Pro
                 break;
             for (auto bits = seen[i].reads; bits; bits &= bits - 1) {
                 auto index = i * 64 + std::countr_zero(bits);
-                visited.insert(Vec2I{int(std::int64_t(origin[0]) + std::int64_t(index / height) - 1),
-                                     int(std::int64_t(origin[1]) + std::int64_t(index % height) - 1)});
+                visited.insert(
+                    Vec2I{int(std::int64_t(origin[0]) + std::int64_t(index / height) - 1),
+                          int(std::int64_t(origin[1]) + std::int64_t(index % height) - 1)});
             }
         }
         nextWorkingBucketCount_ = visited.empty() ? 0 : visited.bucket_count();

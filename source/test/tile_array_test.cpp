@@ -1971,11 +1971,13 @@ const GameTestRegistration SPARSE_CACHE_REBUILD(
         TileSectorArray<ServerTile, 32> tiles({32, 32});
         tiles.load_default_sector({0, 0});
         RectI const region(0, 0, 32, 32);
-        ASSERT_TRUE(tiles.tile_eval(region, [](Vec2I const& pos, ServerTile& tile)
-                                                -> std::expected<void, StarException> {
-            tile.update_collision(deterministic_collision_kind(pos[0], pos[1]));
-            return {};
-        }));
+        ASSERT_TRUE(tiles.tile_eval(region,
+                                    [](Vec2I const& pos,
+                                       ServerTile& tile) -> std::expected<void, StarException> {
+                                        tile.update_collision(
+                                            deterministic_collision_kind(pos[0], pos[1]));
+                                        return {};
+                                    }));
         auto kind = [&](int x, int y) { return tiles.tile({x, y}).get_collision(); };
         CollisionGenerator generator;
         generator.init(kind);
@@ -2063,9 +2065,8 @@ const GameTestRegistration
         EXPECT_EQ(tile.get_collision(), CollisionKind::Block);
     });
 
-const GameTestRegistration
-    PARALLEL_WORLD_COLLISIONS("TileSectorArrayTest",
-                              "ParallelCollisionMatchesSerialWorldPaths", [](GameTest& fixture) {
+const GameTestRegistration PARALLEL_WORLD_COLLISIONS(
+    "TileSectorArrayTest", "ParallelCollisionMatchesSerialWorldPaths", [](GameTest& fixture) {
         auto& root = fixture.root();
         RectI const patternRegion(62, 30, 98, 66);
         RectI const queryRegion(64, 32, 96, 64);
@@ -2101,12 +2102,13 @@ const GameTestRegistration
             }
         }
         List<CollisionBlock> serverObserved;
-        auto serverBlocks = (*server)->collision_blocks_satisfy(
-            queryRegion,
-            [&](CollisionBlock const& block) -> std::expected<bool, StarException> {
-                serverObserved.push_back(block);
-                return false;
-            });
+        auto serverBlocks =
+            (*server)->collision_blocks_satisfy(queryRegion,
+                                                [&](CollisionBlock const& block)
+                                                    -> std::expected<bool, StarException> {
+                                                    serverObserved.push_back(block);
+                                                    return false;
+                                                });
         ASSERT_TRUE(serverBlocks) << serverBlocks.error().what();
         EXPECT_FALSE(*serverBlocks);
         expect_same_collision_blocks_by_space(serverObserved, *expected);
@@ -2138,7 +2140,8 @@ const GameTestRegistration
         NetTile empty;
         empty.foreground = empty.background = EMPTY_MATERIAL_ID;
         auto sized = packet->array.set_size({std::size_t(patternRegion.width()),
-                                             std::size_t(patternRegion.height())}, empty);
+                                             std::size_t(patternRegion.height())},
+                                            empty);
         ASSERT_TRUE(sized) << sized.error().what();
         for (int x = patternRegion.x_min(); x < patternRegion.x_max(); ++x) {
             for (int y = patternRegion.y_min(); y < patternRegion.y_max(); ++y) {
@@ -2150,11 +2153,13 @@ const GameTestRegistration
         ASSERT_TRUE(loaded) << loaded.error().what();
 
         List<CollisionBlock> clientObserved;
-        auto clientBlocks = (*client)->collision_blocks_satisfy(
-            queryRegion, [&](CollisionBlock const& block) -> std::expected<bool, StarException> {
-                clientObserved.push_back(block);
-                return false;
-            });
+        auto clientBlocks =
+            (*client)->collision_blocks_satisfy(queryRegion,
+                                                [&](CollisionBlock const& block)
+                                                    -> std::expected<bool, StarException> {
+                                                    clientObserved.push_back(block);
+                                                    return false;
+                                                });
         ASSERT_TRUE(clientBlocks) << clientBlocks.error().what();
         EXPECT_FALSE(*clientBlocks);
         expect_same_collision_blocks_by_space(clientObserved, *expected);

@@ -320,7 +320,8 @@ std::expected<float, StarException> adjacent_gap(GuiContext& context) {
     auto assets = context.root().assets();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
-    return (*assets)->json("/interface.config:bringAdjacentWindowGap")
+    return (*assets)
+        ->json("/interface.config:bringAdjacentWindowGap")
         .and_then([](Json const& gap) { return gap.to_float(); });
 }
 
@@ -500,8 +501,8 @@ std::expected<void, StarException> MainInterface::bind_player_panes_() {
         if (!pane)
             return std::unexpected(std::move(pane.error()));
         auto installed = destination
-            ? paneManager_.replace_pane(id, layer, *pane, std::move(dismissed))
-            : paneManager_.register_pane(id, layer, *pane, std::move(dismissed));
+                             ? paneManager_.replace_pane(id, layer, *pane, std::move(dismissed))
+                             : paneManager_.register_pane(id, layer, *pane, std::move(dismissed));
         if (!installed)
             return installed;
         destination = std::move(*pane);
@@ -844,8 +845,8 @@ std::expected<void, StarException> MainInterface::synchronize_ui_session_() {
 std::expected<bool, StarException> MainInterface::pane_id_available(String const& id) {
     if (id.empty() || id == "$ui")
         return false;
-    return maybe_enum_value<MAIN_INTERFACE_PANES_NAMES>(id)
-        .transform([](auto type) { return !type; });
+    return maybe_enum_value<MAIN_INTERFACE_PANES_NAMES>(id).transform(
+        [](auto type) { return !type; });
 }
 
 std::expected<JsonArray, StarException> MainInterface::pane_input_targets() const {
@@ -1272,8 +1273,8 @@ std::expected<bool, StarException> MainInterface::handle_input_event(InputEvent 
             auto capture = paneManager_.keyboard_capture();
             if (!capture)
                 return std::unexpected(std::move(capture.error()));
-            userSubmit = capture->pane == submitTarget &&
-                         capture->mode == KeyboardCaptureMode::TextInput;
+            userSubmit =
+                capture->pane == submitTarget && capture->mode == KeyboardCaptureMode::TextInput;
         }
         std::expected<std::optional<bool>, StarException> consumed;
         {
@@ -1328,8 +1329,7 @@ std::expected<bool, StarException> MainInterface::handle_input_event(InputEvent 
             bool const userSubmit = down && capturedId &&
                                     capture->mode == KeyboardCaptureMode::TextInput &&
                                     matchedActions.contains(InterfaceAction::ChatSendLine);
-            auto consumed =
-                dispatchUiInput(input, userSubmit ? captured : std::shared_ptr<Pane>{});
+            auto consumed = dispatchUiInput(input, userSubmit ? captured : std::shared_ptr<Pane>{});
             if (!consumed)
                 return std::unexpected(std::move(consumed.error()));
             if (*consumed)

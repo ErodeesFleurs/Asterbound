@@ -275,8 +275,8 @@ std::expected<void, StarException> WorkerPool::WorkerThread::run() {
     std::unique_lock workLock(parent.workMutex_);
     for (;;) {
         if (parent.pendingWork_.empty()) {
-            auto const idle = Performance::enabled ? Performance::Clock::now()
-                                                   : Performance::Clock::time_point{};
+            auto const idle =
+                Performance::enabled ? Performance::Clock::now() : Performance::Clock::time_point{};
             parent.workCondition_.wait(workLock, [&] {
                 return !parent.pendingWork_.empty() || stopToken.stop_requested();
             });

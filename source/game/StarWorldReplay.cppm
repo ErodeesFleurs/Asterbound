@@ -221,8 +221,8 @@ struct ReplayReader {
             return std::unexpected(StarException("World replay is truncated"));
         std::uint16_t value = 0;
         for (unsigned i = 0; i < 2; ++i)
-            value |= static_cast<std::uint16_t>(
-                static_cast<std::uint8_t>(bytes[position++]) << (i * 8));
+            value |=
+                static_cast<std::uint16_t>(static_cast<std::uint8_t>(bytes[position++]) << (i * 8));
         return value;
     }
     [[nodiscard]] std::expected<std::uint32_t, StarException> u32() {
@@ -230,8 +230,7 @@ struct ReplayReader {
             return std::unexpected(StarException("World replay is truncated"));
         std::uint32_t value = 0;
         for (unsigned i = 0; i < 4; ++i)
-            value |= static_cast<std::uint32_t>(
-                         static_cast<std::uint8_t>(bytes[position++]))
+            value |= static_cast<std::uint32_t>(static_cast<std::uint8_t>(bytes[position++]))
                      << (i * 8);
         return value;
     }
@@ -240,8 +239,7 @@ struct ReplayReader {
             return std::unexpected(StarException("World replay is truncated"));
         std::uint64_t value = 0;
         for (unsigned i = 0; i < 8; ++i)
-            value |= static_cast<std::uint64_t>(
-                         static_cast<std::uint8_t>(bytes[position++]))
+            value |= static_cast<std::uint64_t>(static_cast<std::uint8_t>(bytes[position++]))
                      << (i * 8);
         return value;
     }
@@ -272,8 +270,8 @@ struct ReplayReader {
         position += count;
         return result;
     }
-    [[nodiscard]] std::expected<ByteArray, StarException>
-    blob(std::size_t maximum = (std::size_t{1} << 30)) {
+    [[nodiscard]] std::expected<ByteArray, StarException> blob(std::size_t maximum = (std::size_t{1}
+                                                                                      << 30)) {
         auto size = u64();
         if (!size)
             return std::unexpected(std::move(size.error()));
@@ -284,8 +282,8 @@ struct ReplayReader {
             return std::unexpected(std::move(span.error()));
         return ByteArray(*span);
     }
-    [[nodiscard]] std::expected<String, StarException>
-    text(std::size_t maximum = (std::size_t{1} << 20)) {
+    [[nodiscard]] std::expected<String, StarException> text(std::size_t maximum = (std::size_t{1}
+                                                                                   << 20)) {
         auto value = blob(maximum);
         if (!value)
             return std::unexpected(std::move(value.error()));
@@ -387,9 +385,9 @@ compare_fields(std::vector<WorldReplayFieldDigest> const& expected,
             result.field = qualify(expected[i].path);
             result.expected = expected[i].digest;
             result.actual = actual[i].digest;
-            result.diagnostic = String(Star::format(
-                "first differing field '{}' (expected path '{}', actual path '{}')",
-                result.field.utf8(), expected[i].path.utf8(), actual[i].path.utf8()));
+            result.diagnostic = String(
+                Star::format("first differing field '{}' (expected path '{}', actual path '{}')",
+                             result.field.utf8(), expected[i].path.utf8(), actual[i].path.utf8()));
             return result;
         }
         if (expected[i].digest != actual[i].digest) {
@@ -408,15 +406,13 @@ compare_fields(std::vector<WorldReplayFieldDigest> const& expected,
         if (expected.size() > actual.size()) {
             result.field = qualify(expected[count].path);
             result.expected = expected[count].digest;
-            result.diagnostic = String(
-                Star::format("missing field '{}' (expected digest 0x{:x})", result.field.utf8(),
-                             expected[count].digest));
+            result.diagnostic = String(Star::format("missing field '{}' (expected digest 0x{:x})",
+                                                    result.field.utf8(), expected[count].digest));
         } else {
             result.field = qualify(actual[count].path);
             result.actual = actual[count].digest;
-            result.diagnostic = String(
-                Star::format("unexpected field '{}' (actual digest 0x{:x})", result.field.utf8(),
-                             actual[count].digest));
+            result.diagnostic = String(Star::format("unexpected field '{}' (actual digest 0x{:x})",
+                                                    result.field.utf8(), actual[count].digest));
         }
     }
     return result;
@@ -469,8 +465,7 @@ read_random(ReplayReader& reader) {
     return state;
 }
 
-inline void write_fields(ReplayWriter& writer,
-                         std::vector<WorldReplayFieldDigest> const& fields) {
+inline void write_fields(ReplayWriter& writer, std::vector<WorldReplayFieldDigest> const& fields) {
     writer.u32(static_cast<std::uint32_t>(fields.size()));
     for (auto const& field : fields) {
         writer.text(field.path);
@@ -506,9 +501,8 @@ inline void write_chunks(ReplayWriter& writer, WorldChunks const& chunks) {
     entries.reserve(chunks.size());
     for (auto const& [key, value] : chunks)
         entries.emplace_back(key, value);
-    std::sort(entries.begin(), entries.end(), [](auto const& left, auto const& right) {
-        return left.first < right.first;
-    });
+    std::sort(entries.begin(), entries.end(),
+              [](auto const& left, auto const& right) { return left.first < right.first; });
     writer.u32(static_cast<std::uint32_t>(entries.size()));
     for (auto const& [key, value] : entries) {
         writer.blob(key);
@@ -611,7 +605,8 @@ read_rules(ReplayReader& reader) {
                      .with_sub_world_retirement(*retirement);
     if (rules.is_admin() != *admin || rules.supports_status_effect_names() != *names ||
         rules.supports_sub_world_retirement() != *retirement)
-        return std::unexpected(StarException("World replay has invalid network compatibility rules"));
+        return std::unexpected(
+            StarException("World replay has invalid network compatibility rules"));
     return rules;
 }
 
@@ -634,31 +629,35 @@ read_spawn_target(ReplayReader& reader) {
     switch (*index) {
         case 0:
             return SpawnTarget(std::monostate{});
-        case 1: {
-            auto text = reader.text(1024);
-            if (!text)
-                return std::unexpected(std::move(text.error()));
-            return SpawnTarget(SpawnTargetUniqueEntity(std::move(*text)));
-        }
-        case 2: {
-            auto x = reader.f32();
-            if (!x)
-                return std::unexpected(std::move(x.error()));
-            auto y = reader.f32();
-            if (!y)
-                return std::unexpected(std::move(y.error()));
-            if (!is_finite(*x) || !is_finite(*y))
-                return std::unexpected(StarException("World replay has a nonfinite spawn position"));
-            return SpawnTarget(SpawnTargetPosition(Vec2F(*x, *y)));
-        }
-        case 3: {
-            auto x = reader.f32();
-            if (!x)
-                return std::unexpected(std::move(x.error()));
-            if (!is_finite(*x))
-                return std::unexpected(StarException("World replay has a nonfinite spawn X"));
-            return SpawnTarget(SpawnTargetX(*x));
-        }
+        case 1:
+            {
+                auto text = reader.text(1024);
+                if (!text)
+                    return std::unexpected(std::move(text.error()));
+                return SpawnTarget(SpawnTargetUniqueEntity(std::move(*text)));
+            }
+        case 2:
+            {
+                auto x = reader.f32();
+                if (!x)
+                    return std::unexpected(std::move(x.error()));
+                auto y = reader.f32();
+                if (!y)
+                    return std::unexpected(std::move(y.error()));
+                if (!is_finite(*x) || !is_finite(*y))
+                    return std::unexpected(
+                        StarException("World replay has a nonfinite spawn position"));
+                return SpawnTarget(SpawnTargetPosition(Vec2F(*x, *y)));
+            }
+        case 3:
+            {
+                auto x = reader.f32();
+                if (!x)
+                    return std::unexpected(std::move(x.error()));
+                if (!is_finite(*x))
+                    return std::unexpected(StarException("World replay has a nonfinite spawn X"));
+                return SpawnTarget(SpawnTargetX(*x));
+            }
         default:
             return std::unexpected(StarException("World replay has an invalid spawn target"));
     }
@@ -832,7 +831,8 @@ decode_packet_blob(ByteArray const& blob) {
     auto mode = static_cast<PacketCompressionMode>(static_cast<std::uint8_t>(blob[0]));
     if (mode != PacketCompressionMode::Disabled && mode != PacketCompressionMode::Automatic &&
         mode != PacketCompressionMode::Enabled)
-        return std::unexpected(StarException("World replay packet has an invalid compression mode"));
+        return std::unexpected(
+            StarException("World replay packet has an invalid compression mode"));
     ByteArray payload;
     payload.resize(blob.size() - 1);
     std::memcpy(payload.span().data(), blob.span().subspan(1).data(), payload.size());
@@ -898,8 +898,7 @@ inline void write_step(ReplayWriter& writer, WorldReplayStep const& step) {
     }
 }
 
-[[nodiscard]] inline std::expected<WorldReplayStep, StarException>
-read_step(ReplayReader& reader) {
+[[nodiscard]] inline std::expected<WorldReplayStep, StarException> read_step(ReplayReader& reader) {
     WorldReplayStep step;
     auto number = reader.u64();
     if (!number)
@@ -953,8 +952,7 @@ read_step(ReplayReader& reader) {
         auto fields = read_fields(reader);
         if (!fields)
             return std::unexpected(std::move(fields.error()));
-        step.phases.push_back(
-            {static_cast<TickPhase>(*phase), *digest, std::move(*fields)});
+        step.phases.push_back({static_cast<TickPhase>(*phase), *digest, std::move(*fields)});
     }
     return step;
 }
@@ -1023,8 +1021,7 @@ inline void write_event(ReplayWriter& writer, WorldReplayEvent const& event) {
 }
 
 [[nodiscard]] inline std::expected<WorldReplayEvent, StarException>
-read_event(ReplayReader& reader, std::vector<WorldReplayStep>& steps,
-           std::size_t& nextStepIndex) {
+read_event(ReplayReader& reader, std::vector<WorldReplayStep>& steps, std::size_t& nextStepIndex) {
     WorldReplayEvent event;
     auto kind = reader.u8();
     if (!kind)
@@ -1033,160 +1030,173 @@ read_event(ReplayReader& reader, std::vector<WorldReplayStep>& steps,
         return std::unexpected(StarException("World replay has an invalid event kind"));
     event.kind = static_cast<WorldReplayInputKind>(*kind);
     switch (event.kind) {
-        case WorldReplayInputKind::Update: {
-            auto index = reader.u32();
-            if (!index)
-                return std::unexpected(std::move(index.error()));
-            if (*index != nextStepIndex || *index >= steps.size())
-                return std::unexpected(
-                    StarException("World replay has an out-of-order or missing update"));
-            event.stepIndex = *index;
-            event.dt = steps[*index].dt;
-            ++nextStepIndex;
-            break;
-        }
+        case WorldReplayInputKind::Update:
+            {
+                auto index = reader.u32();
+                if (!index)
+                    return std::unexpected(std::move(index.error()));
+                if (*index != nextStepIndex || *index >= steps.size())
+                    return std::unexpected(
+                        StarException("World replay has an out-of-order or missing update"));
+                event.stepIndex = *index;
+                event.dt = steps[*index].dt;
+                ++nextStepIndex;
+                break;
+            }
         case WorldReplayInputKind::IncomingPackets:
-        case WorldReplayInputKind::OutgoingPackets: {
-            auto client = reader.u16();
-            if (!client)
-                return std::unexpected(std::move(client.error()));
-            event.client = *client;
-            auto error = read_optional_error(reader);
-            if (!error)
-                return std::unexpected(std::move(error.error()));
-            event.expectedError = std::move(*error);
-            auto expected = reader.boolean();
-            if (!expected)
-                return std::unexpected(std::move(expected.error()));
-            event.expectedBool = *expected;
-            auto packets = read_packet_list(reader);
-            if (!packets)
-                return std::unexpected(std::move(packets.error()));
-            event.packets = std::move(*packets);
-            break;
-        }
-        case WorldReplayInputKind::AddClient: {
-            auto client = reader.u16();
-            if (!client)
-                return std::unexpected(std::move(client.error()));
-            event.client = *client;
-            auto target = read_spawn_target(reader);
-            if (!target)
-                return std::unexpected(std::move(target.error()));
-            event.spawnTarget = std::move(*target);
-            auto local = reader.boolean();
-            if (!local)
-                return std::unexpected(std::move(local.error()));
-            event.isLocal = *local;
-            auto admin = reader.boolean();
-            if (!admin)
-                return std::unexpected(std::move(admin.error()));
-            event.isAdmin = *admin;
-            auto rules = read_rules(reader);
-            if (!rules)
-                return std::unexpected(std::move(rules.error()));
-            event.rules = *rules;
-            auto subWorld = reader.u16();
-            if (!subWorld)
-                return std::unexpected(std::move(subWorld.error()));
-            event.subWorld = *subWorld;
-            auto error = read_optional_error(reader);
-            if (!error)
-                return std::unexpected(std::move(error.error()));
-            event.expectedError = std::move(*error);
-            auto expected = reader.boolean();
-            if (!expected)
-                return std::unexpected(std::move(expected.error()));
-            event.expectedBool = *expected;
-            break;
-        }
-        case WorldReplayInputKind::RemoveClient: {
-            auto client = reader.u16();
-            if (!client)
-                return std::unexpected(std::move(client.error()));
-            event.client = *client;
-            auto error = read_optional_error(reader);
-            if (!error)
-                return std::unexpected(std::move(error.error()));
-            event.expectedError = std::move(*error);
-            auto expected = reader.boolean();
-            if (!expected)
-                return std::unexpected(std::move(expected.error()));
-            event.expectedBool = *expected;
-            auto packets = read_packet_list(reader);
-            if (!packets)
-                return std::unexpected(std::move(packets.error()));
-            event.packets = std::move(*packets);
-            break;
-        }
-        case WorldReplayInputKind::SetFidelity: {
-            auto fidelity = reader.u8();
-            if (!fidelity)
-                return std::unexpected(std::move(fidelity.error()));
-            if (*fidelity > static_cast<std::uint8_t>(WorldServerFidelity::High))
-                return std::unexpected(StarException("World replay has an invalid fidelity event"));
-            event.fidelity = static_cast<WorldServerFidelity>(*fidelity);
-            auto error = read_optional_error(reader);
-            if (!error)
-                return std::unexpected(std::move(error.error()));
-            event.expectedError = std::move(*error);
-            break;
-        }
+        case WorldReplayInputKind::OutgoingPackets:
+            {
+                auto client = reader.u16();
+                if (!client)
+                    return std::unexpected(std::move(client.error()));
+                event.client = *client;
+                auto error = read_optional_error(reader);
+                if (!error)
+                    return std::unexpected(std::move(error.error()));
+                event.expectedError = std::move(*error);
+                auto expected = reader.boolean();
+                if (!expected)
+                    return std::unexpected(std::move(expected.error()));
+                event.expectedBool = *expected;
+                auto packets = read_packet_list(reader);
+                if (!packets)
+                    return std::unexpected(std::move(packets.error()));
+                event.packets = std::move(*packets);
+                break;
+            }
+        case WorldReplayInputKind::AddClient:
+            {
+                auto client = reader.u16();
+                if (!client)
+                    return std::unexpected(std::move(client.error()));
+                event.client = *client;
+                auto target = read_spawn_target(reader);
+                if (!target)
+                    return std::unexpected(std::move(target.error()));
+                event.spawnTarget = std::move(*target);
+                auto local = reader.boolean();
+                if (!local)
+                    return std::unexpected(std::move(local.error()));
+                event.isLocal = *local;
+                auto admin = reader.boolean();
+                if (!admin)
+                    return std::unexpected(std::move(admin.error()));
+                event.isAdmin = *admin;
+                auto rules = read_rules(reader);
+                if (!rules)
+                    return std::unexpected(std::move(rules.error()));
+                event.rules = *rules;
+                auto subWorld = reader.u16();
+                if (!subWorld)
+                    return std::unexpected(std::move(subWorld.error()));
+                event.subWorld = *subWorld;
+                auto error = read_optional_error(reader);
+                if (!error)
+                    return std::unexpected(std::move(error.error()));
+                event.expectedError = std::move(*error);
+                auto expected = reader.boolean();
+                if (!expected)
+                    return std::unexpected(std::move(expected.error()));
+                event.expectedBool = *expected;
+                break;
+            }
+        case WorldReplayInputKind::RemoveClient:
+            {
+                auto client = reader.u16();
+                if (!client)
+                    return std::unexpected(std::move(client.error()));
+                event.client = *client;
+                auto error = read_optional_error(reader);
+                if (!error)
+                    return std::unexpected(std::move(error.error()));
+                event.expectedError = std::move(*error);
+                auto expected = reader.boolean();
+                if (!expected)
+                    return std::unexpected(std::move(expected.error()));
+                event.expectedBool = *expected;
+                auto packets = read_packet_list(reader);
+                if (!packets)
+                    return std::unexpected(std::move(packets.error()));
+                event.packets = std::move(*packets);
+                break;
+            }
+        case WorldReplayInputKind::SetFidelity:
+            {
+                auto fidelity = reader.u8();
+                if (!fidelity)
+                    return std::unexpected(std::move(fidelity.error()));
+                if (*fidelity > static_cast<std::uint8_t>(WorldServerFidelity::High))
+                    return std::unexpected(
+                        StarException("World replay has an invalid fidelity event"));
+                event.fidelity = static_cast<WorldServerFidelity>(*fidelity);
+                auto error = read_optional_error(reader);
+                if (!error)
+                    return std::unexpected(std::move(error.error()));
+                event.expectedError = std::move(*error);
+                break;
+            }
         case WorldReplayInputKind::SetSpawningEnabled:
-        case WorldReplayInputKind::SetPause: {
-            auto flag = reader.boolean();
-            if (!flag)
-                return std::unexpected(std::move(flag.error()));
-            event.flag = *flag;
-            break;
-        }
-        case WorldReplayInputKind::SetWorldId: {
-            auto text = reader.text(4096);
-            if (!text)
-                return std::unexpected(std::move(text.error()));
-            event.text = std::move(*text);
-            break;
-        }
-        case WorldReplayInputKind::GenerateRegion: {
-            auto region = read_rect(reader);
-            if (!region)
-                return std::unexpected(std::move(region.error()));
-            event.region = *region;
-            auto error = read_optional_error(reader);
-            if (!error)
-                return std::unexpected(std::move(error.error()));
-            event.expectedError = std::move(*error);
-            break;
-        }
-        case WorldReplayInputKind::SignalRegion: {
-            auto region = read_rect(reader);
-            if (!region)
-                return std::unexpected(std::move(region.error()));
-            event.region = *region;
-            auto error = read_optional_error(reader);
-            if (!error)
-                return std::unexpected(std::move(error.error()));
-            event.expectedError = std::move(*error);
-            auto expected = reader.boolean();
-            if (!expected)
-                return std::unexpected(std::move(expected.error()));
-            event.expectedBool = *expected;
-            break;
-        }
-        case WorldReplayInputKind::Sync: {
-            auto error = read_optional_error(reader);
-            if (!error)
-                return std::unexpected(std::move(error.error()));
-            event.expectedError = std::move(*error);
-            break;
-        }
-        case WorldReplayInputKind::ExternalCommit: {
-            auto checkpoint = read_initial_state(reader);
-            if (!checkpoint)
-                return std::unexpected(std::move(checkpoint.error()));
-            event.checkpoint = std::make_shared<WorldReplayInitialState>(std::move(*checkpoint));
-            break;
-        }
+        case WorldReplayInputKind::SetPause:
+            {
+                auto flag = reader.boolean();
+                if (!flag)
+                    return std::unexpected(std::move(flag.error()));
+                event.flag = *flag;
+                break;
+            }
+        case WorldReplayInputKind::SetWorldId:
+            {
+                auto text = reader.text(4096);
+                if (!text)
+                    return std::unexpected(std::move(text.error()));
+                event.text = std::move(*text);
+                break;
+            }
+        case WorldReplayInputKind::GenerateRegion:
+            {
+                auto region = read_rect(reader);
+                if (!region)
+                    return std::unexpected(std::move(region.error()));
+                event.region = *region;
+                auto error = read_optional_error(reader);
+                if (!error)
+                    return std::unexpected(std::move(error.error()));
+                event.expectedError = std::move(*error);
+                break;
+            }
+        case WorldReplayInputKind::SignalRegion:
+            {
+                auto region = read_rect(reader);
+                if (!region)
+                    return std::unexpected(std::move(region.error()));
+                event.region = *region;
+                auto error = read_optional_error(reader);
+                if (!error)
+                    return std::unexpected(std::move(error.error()));
+                event.expectedError = std::move(*error);
+                auto expected = reader.boolean();
+                if (!expected)
+                    return std::unexpected(std::move(expected.error()));
+                event.expectedBool = *expected;
+                break;
+            }
+        case WorldReplayInputKind::Sync:
+            {
+                auto error = read_optional_error(reader);
+                if (!error)
+                    return std::unexpected(std::move(error.error()));
+                event.expectedError = std::move(*error);
+                break;
+            }
+        case WorldReplayInputKind::ExternalCommit:
+            {
+                auto checkpoint = read_initial_state(reader);
+                if (!checkpoint)
+                    return std::unexpected(std::move(checkpoint.error()));
+                event.checkpoint =
+                    std::make_shared<WorldReplayInitialState>(std::move(*checkpoint));
+                break;
+            }
     }
     return event;
 }
@@ -1217,8 +1227,8 @@ decode_packets(std::vector<ByteArray> const& packets) {
     return result;
 }
 
-[[nodiscard]] inline std::expected<void, StarException>
-hash_json(FieldHash& hash, Json const& json) {
+[[nodiscard]] inline std::expected<void, StarException> hash_json(FieldHash& hash,
+                                                                  Json const& json) {
     DataStreamBuffer stream;
     if (auto written = stream.write(json); !written)
         return std::unexpected(std::move(written.error()));
@@ -1240,8 +1250,7 @@ capture_content_identity(Root& root) {
     return identity;
 }
 
-[[nodiscard]] inline std::expected<void, StarException>
-validate_representable(WorldServer& world) {
+[[nodiscard]] inline std::expected<void, StarException> validate_representable(WorldServer& world) {
     if (WorldReplayAccess::client_count(world) != 0)
         return std::unexpected(
             StarException("World replay recording requires a world with no active clients"));
@@ -1257,8 +1266,7 @@ validate_representable(WorldServer& world) {
             StarException("World replay recording requires pristine weather state"));
     auto const& sky = WorldReplayAccess::sky(world);
     if (sky.flying() || sky.in_hyperspace())
-        return std::unexpected(
-            StarException("World replay recording cannot capture a flying sky"));
+        return std::unexpected(StarException("World replay recording cannot capture a flying sky"));
     return {};
 }
 
@@ -1304,14 +1312,15 @@ restore_runtime(WorldServer& world, WorldReplayRuntime const& runtime) {
     world.set_tile_protection_enabled(runtime.tileProtectionEnabled);
     auto& sky = WorldReplayAccess::sky(world);
     if (sky.seed() != runtime.skySeed)
-        return std::unexpected(StarException(Star::format(
-            "Replay sky seed mismatch: expected {} actual {}", runtime.skySeed, sky.seed())));
+        return std::unexpected(
+            StarException(Star::format("Replay sky seed mismatch: expected {} actual {}",
+                                       runtime.skySeed, sky.seed())));
     sky.set_type(static_cast<SkyType>(runtime.skyType));
     sky.set_epoch_time(runtime.skyEpochTime);
     sky.set_altitude(runtime.skyAltitude);
     WorldReplayAccess::restore_clock(world, runtime.clockStep, runtime.elapsed);
-    if (auto restored = WorldReplayAccess::restore_storage(world, runtime.loadedSectors,
-                                                           runtime.storageState);
+    if (auto restored =
+            WorldReplayAccess::restore_storage(world, runtime.loadedSectors, runtime.storageState);
         !restored)
         return restored;
     if (auto restored = WorldReplayAccess::restore_liquid(world, runtime.liquidState); !restored)
@@ -1378,8 +1387,8 @@ capture_fields(WorldServer& world, std::vector<WorldReplayFieldDigest>& fields) 
         auto state = world.root().random().capture_state();
         hash.blob([&] {
             ByteArray bytes;
-            bytes.append(std::span<char const>(
-                reinterpret_cast<char const*>(state.data.data()), sizeof(state.data)));
+            bytes.append(std::span<char const>(reinterpret_cast<char const*>(state.data.data()),
+                                               sizeof(state.data)));
             return bytes;
         }());
         hash.scalar(state.carry);
@@ -1628,7 +1637,6 @@ public:
     parse(std::span<char const> data);
     [[nodiscard]] static std::expected<WorldReplayRecording, StarException>
     parse(std::span<std::byte const> data);
-
 private:
     friend class WorldReplayRecorder;
     friend class WorldReplayPlayer;
@@ -1663,8 +1671,8 @@ inline ByteArray WorldReplayRecording::serialize() const {
     return writer.take();
 }
 
-inline std::expected<WorldReplayRecording, StarException> WorldReplayRecording::parse(
-    std::span<char const> data) {
+inline std::expected<WorldReplayRecording, StarException>
+WorldReplayRecording::parse(std::span<char const> data) {
     replay_detail::ReplayReader reader{data};
     auto magic = reader.take(replay_detail::REPLAY_MAGIC.size());
     if (!magic)
@@ -1675,9 +1683,9 @@ inline std::expected<WorldReplayRecording, StarException> WorldReplayRecording::
     if (!version)
         return std::unexpected(std::move(version.error()));
     if (*version != WORLD_REPLAY_FORMAT_VERSION)
-        return std::unexpected(StarException(Star::format(
-            "Unsupported world replay version {} (expected {})", *version,
-            WORLD_REPLAY_FORMAT_VERSION)));
+        return std::unexpected(
+            StarException(Star::format("Unsupported world replay version {} (expected {})",
+                                       *version, WORLD_REPLAY_FORMAT_VERSION)));
     WorldReplayRecording recording;
     recording.formatVersion_ = *version;
     auto publication = reader.u64();
@@ -1725,8 +1733,8 @@ inline std::expected<WorldReplayRecording, StarException> WorldReplayRecording::
     return recording;
 }
 
-inline std::expected<WorldReplayRecording, StarException> WorldReplayRecording::parse(
-    std::span<std::byte const> data) {
+inline std::expected<WorldReplayRecording, StarException>
+WorldReplayRecording::parse(std::span<std::byte const> data) {
     return parse(std::span<char const>(reinterpret_cast<char const*>(data.data()), data.size()));
 }
 
@@ -1744,8 +1752,8 @@ inline std::expected<void, StarException> WorldReplayRecording::save(String cons
     return File::overwrite_file_with_rename(bytes, path);
 }
 
-inline std::expected<WorldReplayRecording, StarException> WorldReplayRecording::load(
-    IODevice& device) {
+inline std::expected<WorldReplayRecording, StarException>
+WorldReplayRecording::load(IODevice& device) {
     if (!device.is_readable())
         return std::unexpected(StarException("World replay source is not readable"));
     auto position = device.pos();
@@ -1765,8 +1773,8 @@ inline std::expected<WorldReplayRecording, StarException> WorldReplayRecording::
     return parse(std::span<char const>(bytes.span().data(), bytes.size()));
 }
 
-inline std::expected<WorldReplayRecording, StarException> WorldReplayRecording::load(
-    String const& path) {
+inline std::expected<WorldReplayRecording, StarException>
+WorldReplayRecording::load(String const& path) {
     auto file = File::open(path, IOMode::Read);
     if (!file)
         return std::unexpected(std::move(file.error()));
@@ -1817,8 +1825,7 @@ public:
     attach(WorldServer& world);
     [[nodiscard]] std::expected<void, StarException> update(float dt);
     [[nodiscard]] std::expected<void, StarException>
-    handle_incoming_packets(ConnectionId clientId,
-                            List<std::shared_ptr<Packet>> const& packets);
+    handle_incoming_packets(ConnectionId clientId, List<std::shared_ptr<Packet>> const& packets);
     [[nodiscard]] std::expected<List<std::shared_ptr<Packet>>, StarException>
     get_outgoing_packets(ConnectionId clientId);
     [[nodiscard]] std::expected<bool, StarException>
@@ -1827,8 +1834,7 @@ public:
                ClientSubWorldId subWorldId = MAIN_CLIENT_WORLD_ID);
     [[nodiscard]] std::expected<List<std::shared_ptr<Packet>>, StarException>
     remove_client(ConnectionId clientId);
-    [[nodiscard]] std::expected<void, StarException>
-    set_fidelity(WorldServerFidelity fidelity);
+    [[nodiscard]] std::expected<void, StarException> set_fidelity(WorldServerFidelity fidelity);
     void set_spawning_enabled(bool spawningEnabled);
     void set_pause(bool pause);
     void set_world_id(String worldId);
@@ -1836,10 +1842,8 @@ public:
     [[nodiscard]] std::expected<bool, StarException> signal_region(RectI const& region);
     [[nodiscard]] std::expected<void, StarException> sync();
     [[nodiscard]] std::expected<void, StarException> capture_external();
-    [[nodiscard]] std::expected<void, StarException>
-    capture_external(WorldServer const& world);
+    [[nodiscard]] std::expected<void, StarException> capture_external(WorldServer const& world);
     [[nodiscard]] std::expected<WorldReplayRecording, StarException> finish() &&;
-
 private:
     WorldReplayBorrow world_;
     WorldReplayContentIdentity content_;
@@ -1897,19 +1901,18 @@ inline std::expected<void, StarException> WorldReplayRecorder::update(float dt) 
     bool sawPhase = false;
     std::optional<StarException> updateError;
     {
-        replay_detail::PhaseObserverScope
-            scope([&](TickTrace const& trace, TickPhase phase) {
-                lastTrace = trace;
-                sawPhase = true;
-                std::vector<WorldReplayFieldDigest> fields;
-                auto captured = replay_detail::capture_fields(*world_, fields);
-                if (!captured) {
-                    if (!observationError)
-                        observationError = std::move(captured.error());
-                    return;
-                }
-                phases.push_back(replay_detail::make_phase_digest(phase, std::move(fields)));
-            });
+        replay_detail::PhaseObserverScope scope([&](TickTrace const& trace, TickPhase phase) {
+            lastTrace = trace;
+            sawPhase = true;
+            std::vector<WorldReplayFieldDigest> fields;
+            auto captured = replay_detail::capture_fields(*world_, fields);
+            if (!captured) {
+                if (!observationError)
+                    observationError = std::move(captured.error());
+                return;
+            }
+            phases.push_back(replay_detail::make_phase_digest(phase, std::move(fields)));
+        });
         if (auto updated = world_->update(dt); !updated)
             updateError = std::move(updated.error());
     }
@@ -1945,8 +1948,9 @@ inline std::expected<void, StarException> WorldReplayRecorder::update(float dt) 
     return {};
 }
 
-inline std::expected<void, StarException> WorldReplayRecorder::handle_incoming_packets(
-    ConnectionId clientId, List<std::shared_ptr<Packet>> const& packets) {
+inline std::expected<void, StarException>
+WorldReplayRecorder::handle_incoming_packets(ConnectionId clientId,
+                                             List<std::shared_ptr<Packet>> const& packets) {
     if (finished_ || broken_)
         return std::unexpected(StarException("World replay recorder is not active"));
     auto encoded = replay_detail::encode_packets(packets);
@@ -1993,9 +1997,10 @@ WorldReplayRecorder::get_outgoing_packets(ConnectionId clientId) {
     return result;
 }
 
-inline std::expected<bool, StarException> WorldReplayRecorder::add_client(
-    ConnectionId clientId, SpawnTarget const& spawnTarget, bool isLocal, bool isAdmin,
-    NetCompatibilityRules netRules, ClientSubWorldId subWorldId) {
+inline std::expected<bool, StarException>
+WorldReplayRecorder::add_client(ConnectionId clientId, SpawnTarget const& spawnTarget, bool isLocal,
+                                bool isAdmin, NetCompatibilityRules netRules,
+                                ClientSubWorldId subWorldId) {
     if (finished_ || broken_)
         return std::unexpected(StarException("World replay recorder is not active"));
     auto result = world_->add_client(clientId, spawnTarget, isLocal, isAdmin, netRules, subWorldId);
@@ -2163,8 +2168,7 @@ inline std::expected<void, StarException> WorldReplayRecorder::capture_external(
     return {};
 }
 
-inline std::expected<WorldReplayRecording, StarException>
-WorldReplayRecorder::finish() && {
+inline std::expected<WorldReplayRecording, StarException> WorldReplayRecorder::finish() && {
     if (finished_ || broken_)
         return std::unexpected(StarException("World replay recorder is not active"));
     WorldReplayRecording recording;
@@ -2192,10 +2196,10 @@ public:
         return world_;
     }
     void close();
-
 private:
     WorldReplayPlayer(Root& root, WorldReplayRecording recording)
-        : root_(root), recording_(std::move(recording)) {}
+        : root_(root),
+          recording_(std::move(recording)) {}
     RootReplayBorrow root_;
     WorldReplayRecording recording_;
     std::shared_ptr<WorldServer> world_;
@@ -2229,8 +2233,8 @@ inline void WorldReplayPlayer::close() {
     }
 }
 
-inline std::expected<WorldReplayPlayer, StarException> WorldReplayPlayer::create(
-    Root& root, WorldReplayRecording const& recording) {
+inline std::expected<WorldReplayPlayer, StarException>
+WorldReplayPlayer::create(Root& root, WorldReplayRecording const& recording) {
     if (recording.formatVersion_ != WORLD_REPLAY_FORMAT_VERSION)
         return std::unexpected(StarException("World replay has an unsupported format version"));
     auto const savedGameplayRandom = root.random().capture_state();
@@ -2246,9 +2250,10 @@ inline std::expected<WorldReplayPlayer, StarException> WorldReplayPlayer::create
     }
     if (*content != recording.content_) {
         restoreRootRandom();
-        return std::unexpected(StarException(Star::format(
-            "World replay content identity mismatch (expected publication {}, digest differs)",
-            recording.content_.publication)));
+        return std::unexpected(
+            StarException(Star::format("World replay content identity mismatch (expected "
+                                       "publication {}, digest differs)",
+                                       recording.content_.publication)));
     }
     auto world = WorldServer::create(root, recording.initial_.chunks);
     if (!world) {
@@ -2272,9 +2277,9 @@ inline std::expected<WorldReplayPlayer, StarException> WorldReplayPlayer::create
         return fail(StarException(difference.diagnostic.utf8()));
     auto digest = replay_detail::fold_fields(fields);
     if (digest != recording.initial_.digest)
-        return fail(StarException(Star::format(
-            "World replay initial digest mismatch expected 0x{:x} actual 0x{:x}",
-            recording.initial_.digest, digest)));
+        return fail(StarException(
+            Star::format("World replay initial digest mismatch expected 0x{:x} actual 0x{:x}",
+                         recording.initial_.digest, digest)));
     WorldReplayPlayer player(root, recording);
     player.restoreGameplayRandom_ = savedGameplayRandom;
     player.restorePresentationRandom_ = savedPresentationRandom;
@@ -2284,25 +2289,24 @@ inline std::expected<WorldReplayPlayer, StarException> WorldReplayPlayer::create
 
 namespace replay_detail {
 
-inline WorldReplayResult&
-divergence(WorldReplayResult& result, std::optional<std::uint64_t> tick,
-           std::optional<TickPhase> phase, String field, String diagnostic) {
+inline WorldReplayResult& divergence(WorldReplayResult& result, std::optional<std::uint64_t> tick,
+                                     std::optional<TickPhase> phase, String field,
+                                     String diagnostic) {
     result.matched = false;
     result.tick = tick;
     result.phase = phase;
     result.field = std::move(field);
     if (tick && phase)
-        result.diagnostic = String(Star::format("tick {}, phase {}: {}", *tick,
-                                                unsigned(*phase), diagnostic.utf8()));
+        result.diagnostic = String(
+            Star::format("tick {}, phase {}: {}", *tick, unsigned(*phase), diagnostic.utf8()));
     else
         result.diagnostic = std::move(diagnostic);
     return result;
 }
 
 [[nodiscard]] inline std::expected<bool, StarException>
-compare_packets(List<std::shared_ptr<Packet>> const& actual,
-                std::vector<ByteArray> const& expected, std::size_t eventIndex,
-                WorldReplayResult& result) {
+compare_packets(List<std::shared_ptr<Packet>> const& actual, std::vector<ByteArray> const& expected,
+                std::size_t eventIndex, WorldReplayResult& result) {
     auto encoded = encode_packets(actual);
     if (!encoded)
         return std::unexpected(std::move(encoded.error()));
@@ -2318,8 +2322,9 @@ compare_packets(List<std::shared_ptr<Packet>> const& actual,
             auto offset = (*encoded)[i].mismatch_index(expected[i]);
             divergence(result, std::nullopt, std::nullopt,
                        String(Star::format("event.{}.packet.{}", eventIndex, i)),
-                       String(Star::format("packet bytes differ at offset {} (expected {} actual {})",
-                                           offset, expected[i].size(), (*encoded)[i].size())));
+                       String(
+                           Star::format("packet bytes differ at offset {} (expected {} actual {})",
+                                        offset, expected[i].size(), (*encoded)[i].size())));
             return false;
         }
     }
@@ -2328,9 +2333,8 @@ compare_packets(List<std::shared_ptr<Packet>> const& actual,
 
 [[nodiscard]] inline std::expected<bool, StarException>
 compare_operation(bool hasError, String const& error, bool hasExpectedError,
-                  std::optional<String> const& expectedError, bool actualBool,
-                  bool expectedBool, bool compareBool, std::size_t eventIndex,
-                  WorldReplayResult& result) {
+                  std::optional<String> const& expectedError, bool actualBool, bool expectedBool,
+                  bool compareBool, std::size_t eventIndex, WorldReplayResult& result) {
     if (hasExpectedError) {
         if (!hasError) {
             divergence(result, std::nullopt, std::nullopt,
@@ -2376,187 +2380,223 @@ inline std::expected<WorldReplayResult, StarException> WorldReplayPlayer::run() 
     for (std::size_t eventIndex = 0; eventIndex < recording_.events_.size(); ++eventIndex) {
         auto const& event = recording_.events_[eventIndex];
         switch (event.kind) {
-            case WorldReplayInputKind::Update: {
-                auto const& expectedStep = recording_.steps_[event.stepIndex];
-                std::vector<WorldReplayPhaseDigest> actualPhases;
-                std::optional<StarException> observationError;
-                std::optional<StarException> updateError;
-                bool sawPhase = false;
+            case WorldReplayInputKind::Update:
                 {
-                    replay_detail::PhaseObserverScope
-                        scope([&](TickTrace const&, TickPhase phase) {
-                            sawPhase = true;
-                            std::vector<WorldReplayFieldDigest> fields;
-                            auto captured = replay_detail::capture_fields(*world_, fields);
-                            if (!captured) {
-                                if (!observationError)
-                                    observationError = std::move(captured.error());
-                                return;
-                            }
-                            actualPhases.push_back(
-                                replay_detail::make_phase_digest(phase, std::move(fields)));
-                        });
-                    if (auto updated = world_->update(expectedStep.dt); !updated)
-                        updateError = std::move(updated.error());
-                }
-                if (observationError)
-                    return std::unexpected(std::move(*observationError));
-                if (world_->current_step() != expectedStep.step) {
-                    return replay_detail::divergence(
-                        result, expectedStep.step, std::nullopt, String("clock.step"),
-                        String(Star::format("step expected {} actual {}", expectedStep.step,
-                                            world_->current_step())));
-                }
-                if (actualPhases.size() != expectedStep.phases.size()) {
-                    return replay_detail::divergence(
-                        result, expectedStep.step, std::nullopt, String("phases"),
-                        String(Star::format("phase count expected {} actual {}",
-                                            expectedStep.phases.size(), actualPhases.size())));
-                }
-                for (std::size_t i = 0; i < expectedStep.phases.size(); ++i) {
-                    auto const& expectedPhase = expectedStep.phases[i];
-                    auto const& actualPhase = actualPhases[i];
-                    if (expectedPhase.phase != actualPhase.phase) {
-                        return replay_detail::divergence(
-                            result, expectedStep.step, expectedPhase.phase,
-                            String(Star::format("phase.{}", i)),
-                            String(Star::format("phase expected {} actual {}",
-                                                static_cast<unsigned>(expectedPhase.phase),
-                                                static_cast<unsigned>(actualPhase.phase))));
+                    auto const& expectedStep = recording_.steps_[event.stepIndex];
+                    std::vector<WorldReplayPhaseDigest> actualPhases;
+                    std::optional<StarException> observationError;
+                    std::optional<StarException> updateError;
+                    bool sawPhase = false;
+                    {
+                        replay_detail::PhaseObserverScope scope(
+                            [&](TickTrace const&, TickPhase phase) {
+                                sawPhase = true;
+                                std::vector<WorldReplayFieldDigest> fields;
+                                auto captured = replay_detail::capture_fields(*world_, fields);
+                                if (!captured) {
+                                    if (!observationError)
+                                        observationError = std::move(captured.error());
+                                    return;
+                                }
+                                actualPhases.push_back(
+                                    replay_detail::make_phase_digest(phase, std::move(fields)));
+                            });
+                        if (auto updated = world_->update(expectedStep.dt); !updated)
+                            updateError = std::move(updated.error());
                     }
-                    if (expectedPhase.digest != actualPhase.digest) {
-                        auto difference = replay_detail::compare_fields(
-                            expectedPhase.fields, actualPhase.fields, String());
-                        if (difference.differs) {
-                            auto out = replay_detail::divergence(
-                                result, expectedStep.step, expectedPhase.phase,
-                                std::move(difference.field), std::move(difference.diagnostic));
-                            out.expectedDigest = difference.expected;
-                            out.actualDigest = difference.actual;
+                    if (observationError)
+                        return std::unexpected(std::move(*observationError));
+                    if (world_->current_step() != expectedStep.step) {
+                        return replay_detail::
+                            divergence(result, expectedStep.step, std::nullopt,
+                                       String("clock.step"),
+                                       String(Star::format("step expected {} actual {}",
+                                                           expectedStep.step,
+                                                           world_->current_step())));
+                    }
+                    if (actualPhases.size() != expectedStep.phases.size()) {
+                        return replay_detail::
+                            divergence(result, expectedStep.step, std::nullopt, String("phases"),
+                                       String(Star::format("phase count expected {} actual {}",
+                                                           expectedStep.phases.size(),
+                                                           actualPhases.size())));
+                    }
+                    for (std::size_t i = 0; i < expectedStep.phases.size(); ++i) {
+                        auto const& expectedPhase = expectedStep.phases[i];
+                        auto const& actualPhase = actualPhases[i];
+                        if (expectedPhase.phase != actualPhase.phase) {
+                            return replay_detail::
+                                divergence(result, expectedStep.step, expectedPhase.phase,
+                                           String(Star::format("phase.{}", i)),
+                                           String(Star::format("phase expected {} actual {}",
+                                                               static_cast<unsigned>(
+                                                                   expectedPhase.phase),
+                                                               static_cast<unsigned>(
+                                                                   actualPhase.phase))));
+                        }
+                        if (expectedPhase.digest != actualPhase.digest) {
+                            auto difference =
+                                replay_detail::compare_fields(expectedPhase.fields,
+                                                              actualPhase.fields, String());
+                            if (difference.differs) {
+                                auto out =
+                                    replay_detail::divergence(result, expectedStep.step,
+                                                              expectedPhase.phase,
+                                                              std::move(difference.field),
+                                                              std::move(difference.diagnostic));
+                                out.expectedDigest = difference.expected;
+                                out.actualDigest = difference.actual;
+                                return out;
+                            }
+                            auto out =
+                                replay_detail::divergence(result, expectedStep.step,
+                                                          expectedPhase.phase,
+                                                          String("phaseDigest"),
+                                                          String(
+                                                              Star::format("phase digest expected "
+                                                                           "0x{:x} actual 0x{:x}",
+                                                                           expectedPhase.digest,
+                                                                           actualPhase.digest)));
+                            out.expectedDigest = expectedPhase.digest;
+                            out.actualDigest = actualPhase.digest;
                             return out;
                         }
-                        auto out = replay_detail::divergence(
-                            result, expectedStep.step, expectedPhase.phase,
-                            String("phaseDigest"),
-                            String(Star::format("phase digest expected 0x{:x} actual 0x{:x}",
-                                                expectedPhase.digest, actualPhase.digest)));
-                        out.expectedDigest = expectedPhase.digest;
-                        out.actualDigest = actualPhase.digest;
-                        return out;
                     }
-                }
-                bool hasActualError = updateError.has_value();
-                String actualError = hasActualError ? String(updateError->what()) : String();
-                if (bool hasExpectedError = expectedStep.error.has_value();
-                    hasExpectedError != hasActualError) {
-                    return replay_detail::divergence(
-                        result, expectedStep.step, expectedStep.failedPhase, String("error"),
-                        hasExpectedError
-                            ? String(Star::format("expected failure '{}' but replay succeeded",
-                                                  expectedStep.error->utf8()))
-                            : String(Star::format("unexpected replay failure '{}'",
-                                                  actualError.utf8())));
-                }
-                if (hasActualError && actualError != *expectedStep.error) {
-                    return replay_detail::divergence(
-                        result, expectedStep.step, expectedStep.failedPhase, String("error"),
-                        String(Star::format("failure text expected '{}' actual '{}'",
-                                            expectedStep.error->utf8(), actualError.utf8())));
-                }
-                if (sawPhase) {
-                    auto trace = world_->last_tick();
-                    if (trace.step == expectedStep.step &&
-                        (trace.executed != expectedStep.executed ||
-                         trace.interrupted != expectedStep.interrupted ||
-                         trace.failed != expectedStep.failedPhase)) {
-                        return replay_detail::divergence(
-                            result, expectedStep.step, expectedStep.failedPhase,
-                            String("phaseOutcome"),
-                            String(Star::format(
-                                "phase outcome expected executed={} interrupted={} failed={} "
-                                "actual executed={} interrupted={} failed={}",
-                                expectedStep.executed, expectedStep.interrupted,
-                                expectedStep.failedPhase
-                                    ? static_cast<int>(*expectedStep.failedPhase)
-                                    : -1,
-                                trace.executed, trace.interrupted,
-                                trace.failed ? static_cast<int>(*trace.failed) : -1)));
+                    bool hasActualError = updateError.has_value();
+                    String actualError = hasActualError ? String(updateError->what()) : String();
+                    if (bool hasExpectedError = expectedStep.error.has_value();
+                        hasExpectedError != hasActualError) {
+                        return replay_detail::
+                            divergence(result, expectedStep.step, expectedStep.failedPhase,
+                                       String("error"),
+                                       hasExpectedError
+                                           ? String(Star::format("expected failure '{}' but replay "
+                                                                 "succeeded",
+                                                                 expectedStep.error->utf8()))
+                                           : String(Star::format("unexpected replay failure '{}'",
+                                                                 actualError.utf8())));
                     }
+                    if (hasActualError && actualError != *expectedStep.error) {
+                        return replay_detail::
+                            divergence(result, expectedStep.step, expectedStep.failedPhase,
+                                       String("error"),
+                                       String(Star::format("failure text expected '{}' actual '{}'",
+                                                           expectedStep.error->utf8(),
+                                                           actualError.utf8())));
+                    }
+                    if (sawPhase) {
+                        auto trace = world_->last_tick();
+                        if (trace.step == expectedStep.step &&
+                            (trace.executed != expectedStep.executed ||
+                             trace.interrupted != expectedStep.interrupted ||
+                             trace.failed != expectedStep.failedPhase)) {
+                            return replay_detail::
+                                divergence(result, expectedStep.step, expectedStep.failedPhase,
+                                           String("phaseOutcome"),
+                                           String(Star::format("phase outcome expected executed={} "
+                                                               "interrupted={} failed={} "
+                                                               "actual executed={} interrupted={} "
+                                                               "failed={}",
+                                                               expectedStep.executed,
+                                                               expectedStep.interrupted,
+                                                               expectedStep.failedPhase
+                                                                   ? static_cast<int>(
+                                                                         *expectedStep.failedPhase)
+                                                                   : -1,
+                                                               trace.executed, trace.interrupted,
+                                                               trace.failed
+                                                                   ? static_cast<int>(*trace.failed)
+                                                                   : -1)));
+                        }
+                    }
+                    ++nextStep;
+                    ++result.stepsReplayed;
+                    break;
                 }
-                ++nextStep;
-                ++result.stepsReplayed;
-                break;
-            }
-            case WorldReplayInputKind::IncomingPackets: {
-                auto packets = replay_detail::decode_packets(event.packets);
-                if (!packets)
-                    return std::unexpected(std::move(packets.error()));
-                auto handled = world_->handle_incoming_packets(event.client, *packets);
-                bool hasError = !handled.has_value();
-                String error = hasError ? String(handled.error().what()) : String();
-                if (!replay_detail::compare_operation(
-                        hasError, error, event.expectedError.has_value(), event.expectedError,
-                        false, event.expectedBool, false, eventIndex, result))
-                    return result;
-                break;
-            }
-            case WorldReplayInputKind::OutgoingPackets: {
-                auto outgoing = world_->get_outgoing_packets(event.client);
-                bool hasError = !outgoing.has_value();
-                String error = hasError ? String(outgoing.error().what()) : String();
-                if (!replay_detail::compare_operation(
-                        hasError, error, event.expectedError.has_value(), event.expectedError,
-                        !hasError, event.expectedBool, false, eventIndex, result))
-                    return result;
-                if (!hasError) {
-                    auto compared = replay_detail::compare_packets(
-                        *outgoing, event.packets, eventIndex, result);
-                    if (!compared)
-                        return std::unexpected(std::move(compared.error()));
-                    if (!*compared)
+            case WorldReplayInputKind::IncomingPackets:
+                {
+                    auto packets = replay_detail::decode_packets(event.packets);
+                    if (!packets)
+                        return std::unexpected(std::move(packets.error()));
+                    auto handled = world_->handle_incoming_packets(event.client, *packets);
+                    bool hasError = !handled.has_value();
+                    String error = hasError ? String(handled.error().what()) : String();
+                    if (!replay_detail::compare_operation(hasError, error,
+                                                          event.expectedError.has_value(),
+                                                          event.expectedError, false,
+                                                          event.expectedBool, false, eventIndex,
+                                                          result))
                         return result;
+                    break;
                 }
-                break;
-            }
-            case WorldReplayInputKind::AddClient: {
-                auto added = world_->add_client(event.client, event.spawnTarget, event.isLocal,
-                                                event.isAdmin, event.rules, event.subWorld);
-                bool hasError = !added.has_value();
-                String error = hasError ? String(added.error().what()) : String();
-                if (!replay_detail::compare_operation(
-                        hasError, error, event.expectedError.has_value(), event.expectedError,
-                        !hasError && *added, event.expectedBool, true, eventIndex, result))
-                    return result;
-                break;
-            }
-            case WorldReplayInputKind::RemoveClient: {
-                auto removed = world_->remove_client(event.client);
-                bool hasError = !removed.has_value();
-                String error = hasError ? String(removed.error().what()) : String();
-                if (!replay_detail::compare_operation(
-                        hasError, error, event.expectedError.has_value(), event.expectedError,
-                        !hasError, event.expectedBool, false, eventIndex, result))
-                    return result;
-                if (!hasError) {
-                    auto compared = replay_detail::compare_packets(
-                        *removed, event.packets, eventIndex, result);
-                    if (!compared)
-                        return std::unexpected(std::move(compared.error()));
-                    if (!*compared)
+            case WorldReplayInputKind::OutgoingPackets:
+                {
+                    auto outgoing = world_->get_outgoing_packets(event.client);
+                    bool hasError = !outgoing.has_value();
+                    String error = hasError ? String(outgoing.error().what()) : String();
+                    if (!replay_detail::compare_operation(hasError, error,
+                                                          event.expectedError.has_value(),
+                                                          event.expectedError, !hasError,
+                                                          event.expectedBool, false, eventIndex,
+                                                          result))
                         return result;
+                    if (!hasError) {
+                        auto compared = replay_detail::compare_packets(*outgoing, event.packets,
+                                                                       eventIndex, result);
+                        if (!compared)
+                            return std::unexpected(std::move(compared.error()));
+                        if (!*compared)
+                            return result;
+                    }
+                    break;
                 }
-                break;
-            }
-            case WorldReplayInputKind::SetFidelity: {
-                auto fidelity = world_->set_fidelity(event.fidelity);
-                bool hasError = !fidelity.has_value();
-                String error = hasError ? String(fidelity.error().what()) : String();
-                if (!replay_detail::compare_operation(
-                        hasError, error, event.expectedError.has_value(), event.expectedError,
-                        false, true, false, eventIndex, result))
-                    return result;
-                break;
-            }
+            case WorldReplayInputKind::AddClient:
+                {
+                    auto added = world_->add_client(event.client, event.spawnTarget, event.isLocal,
+                                                    event.isAdmin, event.rules, event.subWorld);
+                    bool hasError = !added.has_value();
+                    String error = hasError ? String(added.error().what()) : String();
+                    if (!replay_detail::compare_operation(hasError, error,
+                                                          event.expectedError.has_value(),
+                                                          event.expectedError, !hasError && *added,
+                                                          event.expectedBool, true, eventIndex,
+                                                          result))
+                        return result;
+                    break;
+                }
+            case WorldReplayInputKind::RemoveClient:
+                {
+                    auto removed = world_->remove_client(event.client);
+                    bool hasError = !removed.has_value();
+                    String error = hasError ? String(removed.error().what()) : String();
+                    if (!replay_detail::compare_operation(hasError, error,
+                                                          event.expectedError.has_value(),
+                                                          event.expectedError, !hasError,
+                                                          event.expectedBool, false, eventIndex,
+                                                          result))
+                        return result;
+                    if (!hasError) {
+                        auto compared = replay_detail::compare_packets(*removed, event.packets,
+                                                                       eventIndex, result);
+                        if (!compared)
+                            return std::unexpected(std::move(compared.error()));
+                        if (!*compared)
+                            return result;
+                    }
+                    break;
+                }
+            case WorldReplayInputKind::SetFidelity:
+                {
+                    auto fidelity = world_->set_fidelity(event.fidelity);
+                    bool hasError = !fidelity.has_value();
+                    String error = hasError ? String(fidelity.error().what()) : String();
+                    if (!replay_detail::compare_operation(hasError, error,
+                                                          event.expectedError.has_value(),
+                                                          event.expectedError, false, true, false,
+                                                          eventIndex, result))
+                        return result;
+                    break;
+                }
             case WorldReplayInputKind::SetSpawningEnabled:
                 world_->set_spawning_enabled(event.flag);
                 break;
@@ -2566,96 +2606,107 @@ inline std::expected<WorldReplayResult, StarException> WorldReplayPlayer::run() 
             case WorldReplayInputKind::SetWorldId:
                 world_->set_world_id(event.text);
                 break;
-            case WorldReplayInputKind::GenerateRegion: {
-                auto generated = world_->generate_region(event.region);
-                bool hasError = !generated.has_value();
-                String error = hasError ? String(generated.error().what()) : String();
-                if (!replay_detail::compare_operation(
-                        hasError, error, event.expectedError.has_value(), event.expectedError,
-                        false, true, false, eventIndex, result))
-                    return result;
-                break;
-            }
-            case WorldReplayInputKind::SignalRegion: {
-                auto signaled = world_->signal_region(event.region);
-                bool hasError = !signaled.has_value();
-                String error = hasError ? String(signaled.error().what()) : String();
-                if (!replay_detail::compare_operation(
-                        hasError, error, event.expectedError.has_value(), event.expectedError,
-                        !hasError && *signaled, event.expectedBool, true, eventIndex, result))
-                    return result;
-                break;
-            }
-            case WorldReplayInputKind::Sync: {
-                auto synced = world_->sync();
-                bool hasError = !synced.has_value();
-                String error = hasError ? String(synced.error().what()) : String();
-                if (!replay_detail::compare_operation(
-                        hasError, error, event.expectedError.has_value(), event.expectedError,
-                        false, true, false, eventIndex, result))
-                    return result;
-                break;
-            }
-            case WorldReplayInputKind::ExternalCommit: {
-                if (!event.checkpoint)
-                    return std::unexpected(
-                        StarException("World replay external checkpoint is missing"));
-                auto const savedGameplay = root_->random().capture_state();
-                auto const savedPresentation = root_->presentation_random().capture_state();
-                auto replacement =
-                    WorldServer::create(*root_, event.checkpoint->chunks);
-                if (!replacement) {
-                    root_->random().restore_state(savedGameplay);
-                    root_->presentation_random().restore_state(savedPresentation);
-                    return std::unexpected(std::move(replacement.error()));
+            case WorldReplayInputKind::GenerateRegion:
+                {
+                    auto generated = world_->generate_region(event.region);
+                    bool hasError = !generated.has_value();
+                    String error = hasError ? String(generated.error().what()) : String();
+                    if (!replay_detail::compare_operation(hasError, error,
+                                                          event.expectedError.has_value(),
+                                                          event.expectedError, false, true, false,
+                                                          eventIndex, result))
+                        return result;
+                    break;
                 }
-                auto fail = [&](StarException failure) -> std::unexpected<StarException> {
-                    (void)(*replacement)->close();
-                    root_->random().restore_state(savedGameplay);
-                    root_->presentation_random().restore_state(savedPresentation);
-                    return std::unexpected(std::move(failure));
-                };
-                if (auto restored =
-                        replay_detail::restore_runtime(**replacement, event.checkpoint->runtime);
-                    !restored)
-                    return fail(std::move(restored.error()));
-                std::vector<WorldReplayFieldDigest> fields;
-                if (auto captured = replay_detail::capture_fields(**replacement, fields);
-                    !captured)
-                    return fail(std::move(captured.error()));
-                auto prefix = String(Star::format("event.{}.initial", eventIndex));
-                if (auto difference = replay_detail::compare_fields(
-                        event.checkpoint->fields, fields, prefix);
-                    difference.differs) {
-                    (void)(*replacement)->close();
-                    auto out = replay_detail::divergence(
-                        result, std::nullopt, std::nullopt, std::move(difference.field),
-                        std::move(difference.diagnostic));
-                    out.expectedDigest = difference.expected;
-                    out.actualDigest = difference.actual;
-                    return out;
+            case WorldReplayInputKind::SignalRegion:
+                {
+                    auto signaled = world_->signal_region(event.region);
+                    bool hasError = !signaled.has_value();
+                    String error = hasError ? String(signaled.error().what()) : String();
+                    if (!replay_detail::compare_operation(hasError, error,
+                                                          event.expectedError.has_value(),
+                                                          event.expectedError,
+                                                          !hasError && *signaled,
+                                                          event.expectedBool, true, eventIndex,
+                                                          result))
+                        return result;
+                    break;
                 }
-                if (auto digest = replay_detail::fold_fields(fields);
-                    digest != event.checkpoint->digest) {
-                    (void)(*replacement)->close();
-                    auto out = replay_detail::divergence(
-                        result, std::nullopt, std::nullopt,
-                        String(Star::format("event.{}.initial.digest", eventIndex)),
-                        String(Star::format("initial digest expected 0x{:x} actual 0x{:x}",
-                                            event.checkpoint->digest, digest)));
-                    out.expectedDigest = event.checkpoint->digest;
-                    out.actualDigest = digest;
-                    return out;
+            case WorldReplayInputKind::Sync:
+                {
+                    auto synced = world_->sync();
+                    bool hasError = !synced.has_value();
+                    String error = hasError ? String(synced.error().what()) : String();
+                    if (!replay_detail::compare_operation(hasError, error,
+                                                          event.expectedError.has_value(),
+                                                          event.expectedError, false, true, false,
+                                                          eventIndex, result))
+                        return result;
+                    break;
                 }
-                (void)world_->close();
-                world_.reset();
-                world_ = std::move(*replacement);
-                root_->random().restore_state(
-                    replay_detail::to_random_state(event.checkpoint->runtime.gameplayRandom));
-                root_->presentation_random().restore_state(
-                    replay_detail::to_random_state(event.checkpoint->runtime.presentationRandom));
-                break;
-            }
+            case WorldReplayInputKind::ExternalCommit:
+                {
+                    if (!event.checkpoint)
+                        return std::unexpected(
+                            StarException("World replay external checkpoint is missing"));
+                    auto const savedGameplay = root_->random().capture_state();
+                    auto const savedPresentation = root_->presentation_random().capture_state();
+                    auto replacement = WorldServer::create(*root_, event.checkpoint->chunks);
+                    if (!replacement) {
+                        root_->random().restore_state(savedGameplay);
+                        root_->presentation_random().restore_state(savedPresentation);
+                        return std::unexpected(std::move(replacement.error()));
+                    }
+                    auto fail = [&](StarException failure) -> std::unexpected<StarException> {
+                        (void)(*replacement)->close();
+                        root_->random().restore_state(savedGameplay);
+                        root_->presentation_random().restore_state(savedPresentation);
+                        return std::unexpected(std::move(failure));
+                    };
+                    if (auto restored = replay_detail::restore_runtime(**replacement,
+                                                                       event.checkpoint->runtime);
+                        !restored)
+                        return fail(std::move(restored.error()));
+                    std::vector<WorldReplayFieldDigest> fields;
+                    if (auto captured = replay_detail::capture_fields(**replacement, fields);
+                        !captured)
+                        return fail(std::move(captured.error()));
+                    auto prefix = String(Star::format("event.{}.initial", eventIndex));
+                    if (auto difference =
+                            replay_detail::compare_fields(event.checkpoint->fields, fields, prefix);
+                        difference.differs) {
+                        (void)(*replacement)->close();
+                        auto out = replay_detail::divergence(result, std::nullopt, std::nullopt,
+                                                             std::move(difference.field),
+                                                             std::move(difference.diagnostic));
+                        out.expectedDigest = difference.expected;
+                        out.actualDigest = difference.actual;
+                        return out;
+                    }
+                    if (auto digest = replay_detail::fold_fields(fields);
+                        digest != event.checkpoint->digest) {
+                        (void)(*replacement)->close();
+                        auto out =
+                            replay_detail::divergence(result, std::nullopt, std::nullopt,
+                                                      String(Star::format("event.{}.initial.digest",
+                                                                          eventIndex)),
+                                                      String(Star::format("initial digest expected "
+                                                                          "0x{:x} actual 0x{:x}",
+                                                                          event.checkpoint->digest,
+                                                                          digest)));
+                        out.expectedDigest = event.checkpoint->digest;
+                        out.actualDigest = digest;
+                        return out;
+                    }
+                    (void)world_->close();
+                    world_.reset();
+                    world_ = std::move(*replacement);
+                    root_->random().restore_state(
+                        replay_detail::to_random_state(event.checkpoint->runtime.gameplayRandom));
+                    root_->presentation_random().restore_state(replay_detail::to_random_state(
+                        event.checkpoint->runtime.presentationRandom));
+                    break;
+                }
         }
     }
     if (nextStep != recording_.steps_.size())

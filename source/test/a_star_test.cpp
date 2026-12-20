@@ -435,14 +435,13 @@ TEST(AStar, CopiedCandidatesKeepWinningPayloadAndStaleBudgetAcrossGrowth) {
 }
 
 TEST(AStar, LandingPathFollowsExplicitSourceEvenWhenContactWasPruned) {
-    Search search(
-        [](Node const& node, Node const&) { return node.id == 1 ? 100.0 : 0.0; },
-        [](Node const&, List<Edge>& edges) -> std::expected<void, StarException> {
-            edges.push_back({2, Node(0), Node(1)});
-            edges.push_back({0, Node(1), Node(9)});
-            return {};
-        },
-        [](Node const& node) { return node.id == 9; }, false, {}, 10.0);
+    Search search([](Node const& node, Node const&) { return node.id == 1 ? 100.0 : 0.0; },
+                  [](Node const&, List<Edge>& edges) -> std::expected<void, StarException> {
+                      edges.push_back({2, Node(0), Node(1)});
+                      edges.push_back({0, Node(1), Node(9)});
+                      return {};
+                  },
+                  [](Node const& node) { return node.id == 9; }, false, {}, 10.0);
     ASSERT_TRUE(search.start(Node(0), Node(9)));
     expect_status(search, true, 2);
     expect_path(search, {1, 9}, 2);
@@ -450,8 +449,9 @@ TEST(AStar, LandingPathFollowsExplicitSourceEvenWhenContactWasPruned) {
 
 TEST(AStar, NestedRestartAndExploreCannotInvalidateActiveNeighbors) {
     auto owner = std::make_shared<std::optional<Search>>();
-    auto adjacent = [weak = std::weak_ptr(owner)](
-                        Node const& node, List<Edge>& edges) -> std::expected<void, StarException> {
+    auto adjacent =
+        [weak = std::weak_ptr(owner)](Node const& node,
+                                      List<Edge>& edges) -> std::expected<void, StarException> {
         auto active = weak.lock();
         edges.push_back({2, node, Node(9)});
         EXPECT_FALSE((*active)->start(Node(3), Node(4)));

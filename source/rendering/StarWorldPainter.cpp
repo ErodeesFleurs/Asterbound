@@ -303,7 +303,9 @@ struct WorldPainter::TerrainDamage {
             return;
         }
         light_rows(area.center(), area.size().x() * 0.5f + 2,
-                   [&](unsigned y, float, float, float left, float right) { mark(y, left, right); });
+                   [&](unsigned y, float, float, float left, float right) {
+                       mark(y, left, right);
+                   });
     }
 
     void project(RectF const& blocker, RectF const& area, float span) {
@@ -330,28 +332,30 @@ struct WorldPainter::TerrainDamage {
         // Along the separating axis each additional unit of k advances at
         // least distance pixels, and receivers cannot exceed the light range.
         float const limit = range / distance;
-        light_rows(source, range, [&](unsigned y, float bottom, float top, float left, float right) {
-            float first = 0.0f, last = limit;
-            // box.min.y + k*lo.y <= top; box.max.y + k*hi.y >= bottom.
-            if (lo.y() > 0)
-                last = std::min(last, (top - box.min().y()) / lo.y());
-            else if (lo.y() < 0)
-                first = std::max(first, (top - box.min().y()) / lo.y());
-            else if (box.min().y() > top)
-                return;
-            if (hi.y() < 0)
-                last = std::min(last, (bottom - box.max().y()) / hi.y());
-            else if (hi.y() > 0)
-                first = std::max(first, (bottom - box.max().y()) / hi.y());
-            else if (box.max().y() < bottom)
-                return;
-            if (last < first)
-                return;
-            left = std::max(left, box.min().x() + lo.x() * (lo.x() < 0 ? last : first));
-            right = std::min(right, box.max().x() + hi.x() * (hi.x() > 0 ? last : first));
-            if (left <= right)
-                mark(y, left, right);
-        });
+        light_rows(source, range,
+                   [&](unsigned y, float bottom, float top, float left, float right) {
+                       float first = 0.0f, last = limit;
+                       // box.min.y + k*lo.y <= top; box.max.y + k*hi.y >= bottom.
+                       if (lo.y() > 0)
+                           last = std::min(last, (top - box.min().y()) / lo.y());
+                       else if (lo.y() < 0)
+                           first = std::max(first, (top - box.min().y()) / lo.y());
+                       else if (box.min().y() > top)
+                           return;
+                       if (hi.y() < 0)
+                           last = std::min(last, (bottom - box.max().y()) / hi.y());
+                       else if (hi.y() > 0)
+                           first = std::max(first, (bottom - box.max().y()) / hi.y());
+                       else if (box.max().y() < bottom)
+                           return;
+                       if (last < first)
+                           return;
+                       left = std::max(left, box.min().x() + lo.x() * (lo.x() < 0 ? last : first));
+                       right =
+                           std::min(right, box.max().x() + hi.x() * (hi.x() > 0 ? last : first));
+                       if (left <= right)
+                           mark(y, left, right);
+                   });
     }
 
     void expose(Vec2F shift, RectF const& viewport) {
@@ -382,8 +386,9 @@ struct WorldPainter::TerrainDamage {
                 for (unsigned x = start.x(); x < stop.x();) {
                     auto const left = x == target.x() ? 0u : x;
                     auto const width = std::min(target.x() - left, stop.x() - x);
-                    renderer.render(render_flat_rect(RectF(left, bottom, left + width, bottom + height),
-                                                     Vec4B::filled(255)));
+                    renderer.render(
+                        render_flat_rect(RectF(left, bottom, left + width, bottom + height),
+                                         Vec4B::filled(255)));
                     x += width;
                 }
                 y += height;
@@ -487,10 +492,12 @@ WorldPainter::render(WorldRenderData const& renderData,
                                          tilePainter_->has_surface_reflection()));
     bool const shadowSource = !cullPasses || renderData.skyRenderData.dayLevel > 0.0f ||
                               (lightingEnabled && renderData.surfaceLightEmitterCount != 0);
-    shadowReady_ = terrainReceives && terrainShadows_ && waterShadowStrength_ > 0.0f &&
-                   (renderData.skyRenderData.dayLevel > 0.0f || renderData.surfaceLightEmitterCount);
+    shadowReady_ =
+        terrainReceives && terrainShadows_ && waterShadowStrength_ > 0.0f &&
+        (renderData.skyRenderData.dayLevel > 0.0f || renderData.surfaceLightEmitterCount);
     bounceReady_ = terrainReceives && terrainBounce_ && renderData.surfaceLightEmitterCount != 0;
-    bool const cacheShadows = shadowReady_ && cullPasses && renderer_->can_cache_terrain_pass(false);
+    bool const cacheShadows =
+        shadowReady_ && cullPasses && renderer_->can_cache_terrain_pass(false);
     bool const cacheBounce = bounceReady_ && cullPasses && renderer_->can_cache_terrain_pass(true);
     bool const waterMask = surfaceWater && waterShadowStrength_ > 0.0f && shadowSource;
     auto const size = camera_.screen_size();
@@ -503,8 +510,7 @@ WorldPainter::render(WorldRenderData const& renderData,
                             cache.scale == worldScale_ && cache.worldWidth == width &&
                             cache.assetEpoch == epoch &&
                             Vec2I::floor(cache.screenMin) == Vec2I::floor(screenMin);
-    bool reuseShadows =
-        cacheShadows && hadShadows && sameRegion && cache.divisor == shadowDivisor_;
+    bool reuseShadows = cacheShadows && hadShadows && sameRegion && cache.divisor == shadowDivisor_;
     cache.shift = {};
     if (reuseShadows && cache.screenMin != screenMin) {
         Vec2F const shift = (cache.screenMin - screenMin) * worldScale_;
@@ -520,8 +526,8 @@ WorldPainter::render(WorldRenderData const& renderData,
                 break;
             }
             int const extent = static_cast<int>(size[axis] / shadowDivisor_);
-            cache.scroll[axis] = (static_cast<int>(cache.scroll[axis]) -
-                                  static_cast<int>(delta) + extent) % extent;
+            cache.scroll[axis] =
+                (static_cast<int>(cache.scroll[axis]) - static_cast<int>(delta) + extent) % extent;
         }
         if (reuseShadows)
             cache.shift = shift;
@@ -565,8 +571,8 @@ WorldPainter::render(WorldRenderData const& renderData,
     auto const world = plan(worldLight_, true);
     auto const reflection = plan(reflectionLight_, reflectWater);
     auto const water = plan(waterLight_, surfaceWater);
-    auto const dirty = terrain_damage_(world, casterChanges, reuseShadows,
-                                       cacheBounce && hadBounce && sameRegion);
+    auto const dirty =
+        terrain_damage_(world, casterChanges, reuseShadows, cacheBounce && hadBounce && sameRegion);
     bool const drawShadow = dirty.has_shadow();
     auto const shadow = plan(shadowLight_, drawShadow);
     // The sprite target clears each frame. Rebuild it only for consumers
@@ -595,8 +601,8 @@ WorldPainter::render(WorldRenderData const& renderData,
             return result;
         if (auto result = setup_receiver_visibility_(shadow, spriteMask); !result)
             return result;
-        auto const bounds = cacheShadows ? std::span<RectF const>(cache.casterBounds)
-                                         : std::span<RectF const>{};
+        auto const bounds =
+            cacheShadows ? std::span<RectF const>(cache.casterBounds) : std::span<RectF const>{};
         if (auto result = tilePainter_->bind_terrain_pass(false, bounds); !result)
             return result;
         if (auto result = set_parameter_("surfaceScreenSize", Vec2F(camera_.screen_size()),
@@ -920,8 +926,8 @@ std::expected<void, StarException> WorldPainter::setup_world_surface_(LightingPa
             return result;
         bool const custom = !renderer_->can_cull_surface_passes(&pass.state == &reflectionLight_);
         bool const optics = materialReflection_ && (custom || tilePainter_->has_material_optics());
-        if (auto result = set_parameter_("materialReflectionEnabled", optics,
-                                         pass.state.materialReflection);
+        if (auto result =
+                set_parameter_("materialReflectionEnabled", optics, pass.state.materialReflection);
             !result)
             return result;
         if (auto result = tilePainter_->bind_material_maps(custom || optics); !result)
@@ -936,7 +942,8 @@ std::expected<void, StarException> WorldPainter::setup_world_surface_(LightingPa
 std::expected<void, StarException>
 WorldPainter::setup_receiver_visibility_(LightingPass const& pass, bool spriteMask) {
     auto& state = pass.state;
-    if (auto result = set_parameter_("shadowScroll", Vec2F(terrainCache_.scroll), state.shadowScroll);
+    if (auto result =
+            set_parameter_("shadowScroll", Vec2F(terrainCache_.scroll), state.shadowScroll);
         !result)
         return result;
     if (auto result = set_parameter_("spriteOcclusionEnabled", spriteMask, state.spriteOcclusion);
@@ -966,9 +973,9 @@ RectF WorldPainter::light_changes_(LightingPass const& world, bool reuse) {
         cache.lightSize = size;
         return viewport_;
     }
-    bool const remapped = !world.state.offset || world.offset != *world.state.offset + cache.shift ||
-                          world.previewsChanged ||
-                          world.state.liquidRevision != world.uploads.liquidRevision;
+    bool const remapped =
+        !world.state.offset || world.offset != *world.state.offset + cache.shift ||
+        world.previewsChanged || world.state.liquidRevision != world.uploads.liquidRevision;
     if (!world.upload)
         return remapped ? viewport_ : RectF::null();
 
@@ -1002,8 +1009,8 @@ RectF WorldPainter::light_changes_(LightingPass const& world, bool reuse) {
 }
 
 WorldPainter::TerrainDamage WorldPainter::terrain_damage_(LightingPass const& world,
-                                                          RectF const& casters,
-                                                          bool reuseShadows, bool reuseBounce) {
+                                                          RectF const& casters, bool reuseShadows,
+                                                          bool reuseBounce) {
     auto& cache = terrainCache_;
     auto const& frame = world.uploads.renderData;
     TerrainDamage damage(camera_.screen_size(), shadowDivisor_);
@@ -1035,7 +1042,8 @@ WorldPainter::TerrainDamage WorldPainter::terrain_damage_(LightingPass const& wo
         auto area = RectF::with_center(center, Vec2F::filled(2 * radius * worldScale_));
         // In a narrow world more than one copy can illuminate the view.
         // Include the padded terrain snapshot when testing bounce dependencies.
-        if (frame.geometry.width() * worldScale_ <= viewport_.size().x() +
+        if (frame.geometry.width() * worldScale_ <=
+            viewport_.size().x() +
                 (2 * radius + 2 * TilePainter::BORDER_TILE_SIZE + 4) * worldScale_) {
             area.min()[0] = std::numeric_limits<float>::lowest();
             area.max()[0] = std::numeric_limits<float>::max();
@@ -1138,8 +1146,9 @@ std::expected<void, StarException> WorldPainter::render_surface_sprite_mask_() {
     if (auto result = select_effect_("waterSpriteMask"); !result)
         return result;
     for (auto const& caster : terrainCache_.casters)
-        if (auto result = drawablePainter_->draw_drawable_projected(
-                caster.drawable, caster.position, worldScale_, camera_.pixel_ratio());
+        if (auto result =
+                drawablePainter_->draw_drawable_projected(caster.drawable, caster.position,
+                                                          worldScale_, camera_.pixel_ratio());
             !result)
             return result;
     return {};
@@ -1209,7 +1218,7 @@ WorldPainter::render_liquid_surface_(LightingPass const& reflection, LightingPas
 
 std::expected<void, StarException>
 WorldPainter::render_particles_(std::span<ParticleSample const> particles, Particle::Layer layer,
-                                 ParticleDrawState const& state) {
+                                ParticleDrawState const& state) {
     unsigned textSize = 0;
     Vec4B textColor;
     // Scan in submission order without moving samples or rebuilding a per-layer index.

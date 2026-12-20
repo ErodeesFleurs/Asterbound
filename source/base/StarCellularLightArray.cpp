@@ -119,8 +119,8 @@ void CellularLightArray<LightTraits>::calculate_point_lighting_(std::size_t xMin
         if constexpr (std::same_as<LightTraits, ScalarLightTraits>)
             finite = allFinite(light.position[0], light.position[1], light.value, light.beam);
         else
-            finite = allFinite(light.position[0], light.position[1], light.value[0],
-                               light.value[1], light.value[2], light.beam);
+            finite = allFinite(light.position[0], light.position[1], light.value[0], light.value[1],
+                               light.value[2], light.beam);
         if (!finite)
             continue;
         if (light.position[0] < 0 || light.position[0] > width_ - 1 || light.position[1] < 0 ||
@@ -214,12 +214,13 @@ void CellularLightArray<LightTraits>::calculate_point_lighting_(std::size_t xMin
                         float circularized =
                             (1.0f / obstacleRange) /
                             std::max(std::fabs(direction[0]), std::fabs(direction[1]));
-                        float obstacle = interior ? Star::line_attenuation<false>(
-                                                        cells, width_, height_, blockPos,
-                                                        light.position, circularized, remaining)
-                                                  : Star::line_attenuation<true>(
-                                                        cells, width_, height_, blockPos,
-                                                        light.position, circularized, remaining);
+                        float obstacle =
+                            interior ? Star::line_attenuation<false>(cells, width_, height_,
+                                                                     blockPos, light.position,
+                                                                     circularized, remaining)
+                                     : Star::line_attenuation<true>(cells, width_, height_,
+                                                                    blockPos, light.position,
+                                                                    circularized, remaining);
                         attenuation += obstacle;
                         if (!light.asSpread)
                             attenuation +=
@@ -231,7 +232,8 @@ void CellularLightArray<LightTraits>::calculate_point_lighting_(std::size_t xMin
                         if (params.pointAdditive_) {
                             if (LightTraits::max_intensity(contribution) > 0.0001f) {
                                 auto& dest = cell(x, y).light;
-                                dest = dest + (light.asSpread ? contribution * 0.15f : contribution);
+                                dest =
+                                    dest + (light.asSpread ? contribution * 0.15f : contribution);
                             }
                         } else {
                             auto& dest = cell(x, y).light;

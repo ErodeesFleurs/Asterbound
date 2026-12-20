@@ -106,7 +106,8 @@ public:
     Json const& dynamic_config() const&;
     Json const& dynamic_config() const&& = delete;
 
-    [[nodiscard]] std::expected<ByteArray, StarException> net_store(NetCompatibilityRules rules) const;
+    [[nodiscard]] std::expected<ByteArray, StarException>
+    net_store(NetCompatibilityRules rules) const;
     [[nodiscard]] std::expected<Json, StarException> disk_store() const;
     [[nodiscard]] std::expected<void, StarException> disk_load(Json const& diskStore);
 

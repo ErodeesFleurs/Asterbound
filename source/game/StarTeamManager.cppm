@@ -78,7 +78,8 @@ private:
 
     struct Invitation {
         Invitation(Uuid const& inviter, String const& name)
-            : inviterUuid(inviter), inviterName(name) {}
+            : inviterUuid(inviter),
+              inviterName(name) {}
 
         Uuid inviterUuid;
         String inviterName;
@@ -89,7 +90,8 @@ private:
 
     struct PolledInvitation {
         PolledInvitation(Uuid const& inviter, InvitationTime time)
-            : inviterUuid(inviter), polledAt(time) {}
+            : inviterUuid(inviter),
+              polledAt(time) {}
 
         Uuid inviterUuid;
         InvitationTime polledAt;

@@ -63,7 +63,8 @@ std::expected<void, StarException> StackWidget::select_page_(std::shared_ptr<Wid
         }
         if (hide && previous == shownPage_ && !previous->visibility()) {
             if (auto restored = previous->show(); !restored)
-                return std::unexpected(result.error().with_related(restored.error(), "Restoring stack page failed"));
+                return std::unexpected(
+                    result.error().with_related(restored.error(), "Restoring stack page failed"));
         }
         return result;
     }
@@ -91,8 +92,8 @@ std::expected<void, StarException> StackWidget::add_child(String const& name,
     return added_(std::move(member), moved);
 }
 
-std::expected<void, StarException> StackWidget::add_child_at(String const& name,
-        std::shared_ptr<Widget> member, std::size_t at) {
+std::expected<void, StarException>
+StackWidget::add_child_at(String const& name, std::shared_ptr<Widget> member, std::size_t at) {
     bool const moved = member == shownPage_;
     if (auto added = Widget::add_child_at(name, member, at); !added)
         return added;

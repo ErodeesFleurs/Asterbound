@@ -138,14 +138,15 @@ struct SkyRenderData {
             std::optional<Mat3F> rotation;
             if (worldRotation != 0)
                 rotation = Mat3F::rotation(worldRotation, Vec2F(viewSize[0] / 2, 0) - worldOffset);
-            auto bodyLayers = [&](SkyBody const& body, float scale)
-                -> std::expected<void, StarException> {
+            auto bodyLayers = [&](SkyBody const& body,
+                                  float scale) -> std::expected<void, StarException> {
                 auto position = body.position.piecewise_multiply(satellite->area) - worldOffset;
                 if (rotation)
                     position = rotation->transform_point(position);
                 for (auto const& [image, layerScale] : body.layers) {
                     if (auto result = visit(OrbiterView{SkyOrbiterType::Moon, scale * layerScale,
-                                                        0.0f, image, position}); !result)
+                                                        0.0f, image, position});
+                        !result)
                         return result;
                 }
                 return {};
@@ -174,7 +175,8 @@ struct SkyRenderData {
                 return {};
 
             reserve(orbital->clouds.size());
-            auto const center = Vec2F(viewSize[0] / 2, 0) -
+            auto const center =
+                Vec2F(viewSize[0] / 2, 0) -
                 Vec2F::with_angle(worldRotation - std::numbers::pi / 2, orbital->yCenter) -
                 worldOffset;
             std::optional<Mat3F> rotation;
@@ -187,7 +189,8 @@ struct SkyRenderData {
                 if (rotation)
                     position = rotation->transform_point(position);
                 if (auto result = visit(OrbiterView{SkyOrbiterType::HorizonCloud, orbital->scale,
-                                                    worldRotation, cloud.image, position}); !result)
+                                                    worldRotation, cloud.image, position});
+                    !result)
                     return result;
             }
         }

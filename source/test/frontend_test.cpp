@@ -1388,13 +1388,13 @@ void exercise_surface_optics_options(GameTest& fixture, Application const& appli
     auto const panel = (*menu)->screen_bound_rect();
     ASSERT_TRUE((*menu)->render(panel));
     // Measure the actual text and hit boxes, including their nearest output controls.
-    constexpr std::array names{"hdrPeakSlider.grid", "renderOutputStatusLabel",
-                               "enhancedLightingCheckbox", "enhancedLightingLabel",
-                               "waterEffectsCheckbox", "waterEffectsLabel",
-                               "terrainShadowsCheckbox", "terrainShadowsLabel",
-                               "terrainBounceCheckbox", "terrainBounceLabel",
+    constexpr std::array names{"hdrPeakSlider.grid",         "renderOutputStatusLabel",
+                               "enhancedLightingCheckbox",   "enhancedLightingLabel",
+                               "waterEffectsCheckbox",       "waterEffectsLabel",
+                               "terrainShadowsCheckbox",     "terrainShadowsLabel",
+                               "terrainBounceCheckbox",      "terrainBounceLabel",
                                "materialReflectionCheckbox", "materialReflectionLabel",
-                               "terrainShadowQuality", "terrainShadowQualityLabel"};
+                               "terrainShadowQuality",       "terrainShadowQualityLabel"};
     std::array<RectI, names.size()> bounds;
     for (std::size_t i = 0; i < names.size(); ++i) {
         auto child = (*menu)->require_child(String(std::string_view(names[i])));

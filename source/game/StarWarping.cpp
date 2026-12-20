@@ -190,8 +190,8 @@ std::expected<String, StarException> print_world_id(WorldId const& worldId) {
 namespace {
 
 // An absent separator is distinct from a present but empty suffix ("world=").
-std::pair<std::string_view, std::optional<std::string_view>>
-split_once(std::string_view text, char separator) {
+std::pair<std::string_view, std::optional<std::string_view>> split_once(std::string_view text,
+                                                                        char separator) {
     auto pos = text.find(separator);
     if (pos == text.npos)
         return {text, std::nullopt};
@@ -387,9 +387,10 @@ std::expected<Json, StarException> WarpToWorld::to_json() const {
 
 namespace {
 
-constexpr std::pair<std::string_view, WarpAlias> WARP_ALIASES[] = {
-    {"Return", WarpAlias::Return}, {"OrbitedWorld", WarpAlias::OrbitedWorld},
-    {"OwnShip", WarpAlias::OwnShip}};
+constexpr std::pair<std::string_view, WarpAlias> WARP_ALIASES[] = {{"Return", WarpAlias::Return},
+                                                                   {"OrbitedWorld",
+                                                                    WarpAlias::OrbitedWorld},
+                                                                   {"OwnShip", WarpAlias::OwnShip}};
 
 std::string_view alias_name(WarpAlias alias) {
     for (auto [name, value] : WARP_ALIASES) {
@@ -407,7 +408,8 @@ std::expected<SpawnTarget, StarException> parse_spawn_target(std::string_view te
         auto first = std::from_chars(text.data(), end, x);
         if (first.ptr == end) {
             if (first.ec != std::errc{})
-                return std::unexpected(StarException::format("Warp X coordinate out of range: {}", text));
+                return std::unexpected(
+                    StarException::format("Warp X coordinate out of range: {}", text));
             return SpawnTargetX(x);
         }
         if (*first.ptr == '.' && first.ptr + 1 != end && digit(first.ptr[1])) {
@@ -415,7 +417,8 @@ std::expected<SpawnTarget, StarException> parse_spawn_target(std::string_view te
             auto second = std::from_chars(first.ptr + 1, end, y);
             if (second.ptr == end) {
                 if (first.ec != std::errc{} || second.ec != std::errc{})
-                    return std::unexpected(StarException::format("Warp position out of range: {}", text));
+                    return std::unexpected(
+                        StarException::format("Warp position out of range: {}", text));
                 return SpawnTargetPosition(Vec2F(x, y));
             }
         }

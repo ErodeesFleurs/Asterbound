@@ -87,22 +87,24 @@ TEST(EntityFrameLayers, PublicationRetainsReadersAndCarriesOnlyValidLighting) {
     WorldSnapshot world{};
     auto publish = [&](unsigned step, bool fresh, bool fail = false) {
         world.currentStep = step;
-        return frames.publish(world, [&](WorldRenderData& data) -> std::expected<void, StarException> {
-            data.prepare_frame();
-            data.entityDrawables.resize(1);
-            data.entityDrawables.front().highlightEffect.level = float(step);
-            data.tileMinPosition = Vec2I(step, 0);
-            if (fresh) {
-                data.lightMap = Lightmap(1, 1);
-                if (auto set = data.lightMap.set(0, 0, float(step)); !set)
-                    return set;
-                data.lightMapRevision = LightmapRevision{1, step};
-                data.lightMinPosition = data.tileMinPosition;
-            }
-            if (fail)
-                return std::unexpected(StarException("discard partial frame"));
-            return {};
-        });
+        return frames.publish(world,
+                              [&](WorldRenderData& data) -> std::expected<void, StarException> {
+                                  data.prepare_frame();
+                                  data.entityDrawables.resize(1);
+                                  data.entityDrawables.front().highlightEffect.level = float(step);
+                                  data.tileMinPosition = Vec2I(step, 0);
+                                  if (fresh) {
+                                      data.lightMap = Lightmap(1, 1);
+                                      if (auto set = data.lightMap.set(0, 0, float(step)); !set)
+                                          return set;
+                                      data.lightMapRevision = LightmapRevision{1, step};
+                                      data.lightMinPosition = data.tileMinPosition;
+                                  }
+                                  if (fail)
+                                      return std::unexpected(
+                                          StarException("discard partial frame"));
+                                  return {};
+                              });
     };
     auto first = publish(1, true);
     ASSERT_TRUE(first);

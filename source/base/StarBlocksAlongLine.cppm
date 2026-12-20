@@ -117,9 +117,9 @@ inline SplitDeterminant split_determinant(std::array<DyadicProduct, 4> const& te
             continue;
         lowBit = std::min(lowBit, term.exponent);
         int const shift = splitBit - term.exponent;
-        WideSigned const integer =
-            shift < 0 ? WideSigned(term.magnitude << -shift)
-                      : shift < 128 ? WideSigned(term.magnitude >> shift) : 0;
+        WideSigned const integer = shift < 0     ? WideSigned(term.magnitude << -shift)
+                                   : shift < 128 ? WideSigned(term.magnitude >> shift)
+                                                 : 0;
         whole += term.negative ? -integer : integer;
     }
 
@@ -340,8 +340,8 @@ for_each_block_along_line(Vector<Scalar, 2> const& origin, Vector<Scalar, 2> con
             return block_line_detail::walk_cursor(span, firstX * dy - firstY * dx, dx, dy, visitor);
         }
     }
-    return block_line_detail::walk_exact(span, double(originX), double(originY), double(rayDelta[0]),
-                                         double(rayDelta[1]), visitor);
+    return block_line_detail::walk_exact(span, double(originX), double(originY),
+                                         double(rayDelta[0]), double(rayDelta[1]), visitor);
 }
 
 }  // namespace Star

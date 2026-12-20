@@ -658,10 +658,13 @@ void LuaScriptUpdate::destroy() {
                                                       });
             !result)
             return std::unexpected(std::move(result.error()));
-        if (auto result = callbacks.register_callback(
-                "onCompletion", [&self = *this](RpcPromise<Json> promise, LuaFunction callback) {
-                    self.completions_.push_back({std::move(promise), std::move(callback)});
-                });
+        if (auto result =
+                callbacks.register_callback("onCompletion",
+                                            [&self = *this](RpcPromise<Json> promise,
+                                                            LuaFunction callback) {
+                                                self.completions_.push_back(
+                                                    {std::move(promise), std::move(callback)});
+                                            });
             !result)
             return std::unexpected(std::move(result.error()));
         return host_.add_callbacks("script", std::move(callbacks));

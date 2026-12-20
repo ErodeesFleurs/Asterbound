@@ -75,7 +75,9 @@ public:
     // Called when the window mode or size is changed.
     [[nodiscard]] virtual std::expected<void, StarException> window_changed(WindowMode windowMode,
                                                                             Vec2U screenSize);
-    [[nodiscard]] virtual std::expected<void, StarException> window_focus_lost() { return {}; }
+    [[nodiscard]] virtual std::expected<void, StarException> window_focus_lost() {
+        return {};
+    }
 
     // Called before update, once for every pending event.
     [[nodiscard]] virtual std::expected<void, StarException> process_input(InputEvent const& event);
@@ -124,7 +126,6 @@ public:
 protected:
     [[nodiscard]] virtual std::expected<void, StarException> application_init_();
     [[nodiscard]] virtual std::expected<void, StarException> render_init_();
-
 private:
     std::shared_ptr<ApplicationController> appController_;
     std::shared_ptr<Renderer> renderer_;

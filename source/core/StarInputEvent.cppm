@@ -323,10 +323,15 @@ inline constexpr auto KEY_MOD_NAMES = sorted_enum_names(
 static_assert(valid_enum_names<KEY_MOD_NAMES>());
 
 inline constexpr std::array<std::pair<Key, KeyMod>, 9> KEY_CHORD_MODS{
-    {{Key::LShift, KeyMod::LShift}, {Key::RShift, KeyMod::RShift},
-     {Key::LCtrl, KeyMod::LCtrl}, {Key::RCtrl, KeyMod::RCtrl},
-     {Key::LAlt, KeyMod::LAlt}, {Key::RAlt, KeyMod::RAlt},
-     {Key::LGui, KeyMod::LGui}, {Key::RGui, KeyMod::RGui}, {Key::AltGr, KeyMod::AltGr}}};
+    {{Key::LShift, KeyMod::LShift},
+     {Key::RShift, KeyMod::RShift},
+     {Key::LCtrl, KeyMod::LCtrl},
+     {Key::RCtrl, KeyMod::RCtrl},
+     {Key::LAlt, KeyMod::LAlt},
+     {Key::RAlt, KeyMod::RAlt},
+     {Key::LGui, KeyMod::LGui},
+     {Key::RGui, KeyMod::RGui},
+     {Key::AltGr, KeyMod::AltGr}}};
 
 constexpr KeyMod physical_modifier(Key key) noexcept {
     for (auto [source, bit] : KEY_CHORD_MODS)

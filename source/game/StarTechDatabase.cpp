@@ -12,8 +12,8 @@ namespace Star {
 
 namespace {
 
-std::expected<std::pair<String, TechConfig>, StarException>
-parse_tech(Json const& config, String const& path) {
+std::expected<std::pair<String, TechConfig>, StarException> parse_tech(Json const& config,
+                                                                       String const& path) {
     auto name = config.get_string("name");
     if (!name)
         return std::unexpected(std::move(name.error()));
@@ -29,8 +29,9 @@ parse_tech(Json const& config, String const& path) {
         return std::unexpected(
             TechDatabaseException::format("Unknown tech type '{}'", typeName->get()));
     tech.type = **type;
-    auto scripts = json_detail::require_field(config, "scripts").and_then(
-        [](auto field) { return field.get().array_ref(); });
+    auto scripts = json_detail::require_field(config, "scripts").and_then([](auto field) {
+        return field.get().array_ref();
+    });
     if (!scripts)
         return std::unexpected(std::move(scripts.error()));
     tech.scripts.reserve(scripts->get().size());
@@ -49,8 +50,9 @@ parse_tech(Json const& config, String const& path) {
             return std::unexpected(std::move(animationPath.error()));
         tech.animationConfig = AssetPath::relative_to(path, animationPath->get());
     }
-    auto description = json_detail::require_field(config, "description").and_then(
-        [](auto field) { return field.get().string_ptr(); });
+    auto description = json_detail::require_field(config, "description").and_then([](auto field) {
+        return field.get().string_ptr();
+    });
     if (!description)
         return std::unexpected(std::move(description.error()));
     tech.description = std::move(*description);

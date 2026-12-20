@@ -197,38 +197,38 @@ rebuild_dirty_windows(typename Tiles::Array const& sector, RectI const& window, 
 template <world_tile_array Tiles>
 [[nodiscard]] std::expected<void, StarException>
 refresh_collision_cache(Tiles& tiles, RectI const& region, CollisionGenerator const& generator) {
-    return tiles.visit_loaded_sectors(
-        region, [&](typename Tiles::Array& sector, RectI const& window, Vec2I const& sourceMin) {
-            auto rebuild = [&](RectI const& dirty) -> std::expected<void, StarException> {
-                auto blocks = generator.get_blocks(
-                    RectI::with_size(sourceMin + (dirty.min() - window.min()), dirty.size()));
-                if (!blocks)
-                    return std::unexpected(std::move(blocks.error()));
+    return tiles.visit_loaded_sectors(region, [&](typename Tiles::Array& sector,
+                                                  RectI const& window, Vec2I const& sourceMin) {
+        auto rebuild = [&](RectI const& dirty) -> std::expected<void, StarException> {
+            auto blocks = generator.get_blocks(
+                RectI::with_size(sourceMin + (dirty.min() - window.min()), dirty.size()));
+            if (!blocks)
+                return std::unexpected(std::move(blocks.error()));
 
-                // No callbacks during publication. Only a failed refill needs
-                // another pass to mark the entire output window for retry.
-                for (int x = dirty.x_min(); x < dirty.x_max(); ++x) {
-                    for (int y = dirty.y_min(); y < dirty.y_max(); ++y) {
-                        auto& tile = sector(x, y);
-                        tile.collisionCache.clear();
-                        tile.collisionCacheDirty = false;
-                    }
+            // No callbacks during publication. Only a failed refill needs
+            // another pass to mark the entire output window for retry.
+            for (int x = dirty.x_min(); x < dirty.x_max(); ++x) {
+                for (int y = dirty.y_min(); y < dirty.y_max(); ++y) {
+                    auto& tile = sector(x, y);
+                    tile.collisionCache.clear();
+                    tile.collisionCacheDirty = false;
                 }
-                for (auto& block : *blocks) {
-                    auto local = (block.space - sourceMin) + window.min();
-                    auto appended = sector(local[0], local[1]).collisionCache.push_back(
-                        std::move(block));
-                    if (!appended) {
-                        for (int x = dirty.x_min(); x < dirty.x_max(); ++x)
-                            for (int y = dirty.y_min(); y < dirty.y_max(); ++y)
-                                sector(x, y).collisionCacheDirty = true;
-                        return std::unexpected(std::move(appended.error()));
-                    }
+            }
+            for (auto& block : *blocks) {
+                auto local = (block.space - sourceMin) + window.min();
+                auto appended =
+                    sector(local[0], local[1]).collisionCache.push_back(std::move(block));
+                if (!appended) {
+                    for (int x = dirty.x_min(); x < dirty.x_max(); ++x)
+                        for (int y = dirty.y_min(); y < dirty.y_max(); ++y)
+                            sector(x, y).collisionCacheDirty = true;
+                    return std::unexpected(std::move(appended.error()));
                 }
-                return {};
-            };
-            return rebuild_dirty_windows<Tiles>(sector, window, rebuild);
-        });
+            }
+            return {};
+        };
+        return rebuild_dirty_windows<Tiles>(sector, window, rebuild);
+    });
 }
 
 template <world_tile_array Tiles, typename KindFor>
@@ -630,9 +630,9 @@ damage_would_destroy(ContentSnapshot const& content, TileSectorArray& tileSector
         if (!materials)
             return std::unexpected(std::move(materials.error()));
         std::optional<TileDamageParameters> combined;
-        auto damageParameters = tile_damage_parameters(**materials, tile->get().material(layer),
-                                                       tile->get().mod(layer), tileDamage.type,
-                                                       combined);
+        auto damageParameters =
+            tile_damage_parameters(**materials, tile->get().material(layer), tile->get().mod(layer),
+                                   tileDamage.type, combined);
         if (!damageParameters)
             return std::unexpected(std::move(damageParameters.error()));
         auto const& damage = layer == TileLayer::Foreground ? tile->get().foregroundDamage

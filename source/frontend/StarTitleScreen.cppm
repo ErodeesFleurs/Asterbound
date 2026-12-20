@@ -98,7 +98,8 @@ public:
     [[nodiscard]] std::expected<void, StarException>
     render_init(std::shared_ptr<Renderer> renderer);
 
-    [[nodiscard]] std::expected<void, StarException> render(float interpolation, bool shaderFallback);
+    [[nodiscard]] std::expected<void, StarException> render(float interpolation,
+                                                            bool shaderFallback);
 
     [[nodiscard]] std::expected<bool, StarException> handle_input_event(InputEvent const& event);
     [[nodiscard]] std::expected<void, StarException> update(float dt);
@@ -160,9 +161,10 @@ private:
     [[nodiscard]] std::expected<void, StarException> switch_state_(TitleState titleState);
     [[nodiscard]] std::expected<void, StarException> back_();
 
-    [[nodiscard]] std::expected<void, StarException>
-    populate_server_list_(ListWidget& list, Json const& servers);
-    [[nodiscard]] std::expected<void, StarException> save_server_list_(ListWidget& list, Json servers);
+    [[nodiscard]] std::expected<void, StarException> populate_server_list_(ListWidget& list,
+                                                                           Json const& servers);
+    [[nodiscard]] std::expected<void, StarException> save_server_list_(ListWidget& list,
+                                                                       Json servers);
     [[nodiscard]] std::expected<void, StarException> select_server_(ListWidget& list);
 
     float interface_scale_() const;

@@ -744,8 +744,7 @@ AnimatedPartSet::freshen_active_state_(StateType const& stateType,
 
     auto& propertyState = cache ? cache->get().propertyState : stateType.propertyState;
     auto& propertyFrame = cache ? cache->get().propertyFrame : stateType.propertyFrame;
-    auto& propertyNextFrame =
-        cache ? cache->get().propertyNextFrame : stateType.propertyNextFrame;
+    auto& propertyNextFrame = cache ? cache->get().propertyNextFrame : stateType.propertyNextFrame;
     if (propertyState != definition || propertyFrame != active.frame ||
         propertyNextFrame != active.nextFrame) {
         propertyState.reset();

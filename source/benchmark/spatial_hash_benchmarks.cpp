@@ -301,8 +301,8 @@ void neighborhood(benchmark::State& state) {
 
 }  // namespace
 
-void benchmark_spatial_trace(benchmark::State& state, std::span<Rect const> trace,
-                             int count, bool hybrid) {
+void benchmark_spatial_trace(benchmark::State& state, std::span<Rect const> trace, int count,
+                             bool hybrid) {
     Index hash(std::integral_constant<int, 16>{});
     BoxTree tree;
     std::vector<std::reference_wrapper<Index::Entry const>> entries;
@@ -364,7 +364,8 @@ void benchmark_spatial_trace(benchmark::State& state, std::span<Rect const> trac
         }
         return true;
     };
-    if (!replay(true) || (hybrid && (!reinserts || (queries && (!wide || wide == queries * frames * 2)))))
+    if (!replay(true) ||
+        (hybrid && (!reinserts || (queries && (!wide || wide == queries * frames * 2)))))
         return state.SkipWithError("Invalid motion, dispatch or ordered spatial membership");
     reinserts = wide = 0;
     for (auto _ : state) {
@@ -379,9 +380,15 @@ void benchmark_spatial_trace(benchmark::State& state, std::span<Rect const> trac
 }
 
 void register_spatial_hash_benchmarks() {
-    benchmark::RegisterBenchmark("Neighborhood/Hash", neighborhood<Strategy::Hash>)->Arg(8)->Arg(96);
-    benchmark::RegisterBenchmark("Neighborhood/Grid", neighborhood<Strategy::Grid>)->Arg(8)->Arg(96);
-    benchmark::RegisterBenchmark("Neighborhood/Tree", neighborhood<Strategy::Tree>)->Arg(8)->Arg(96);
+    benchmark::RegisterBenchmark("Neighborhood/Hash", neighborhood<Strategy::Hash>)
+        ->Arg(8)
+        ->Arg(96);
+    benchmark::RegisterBenchmark("Neighborhood/Grid", neighborhood<Strategy::Grid>)
+        ->Arg(8)
+        ->Arg(96);
+    benchmark::RegisterBenchmark("Neighborhood/Tree", neighborhood<Strategy::Tree>)
+        ->Arg(8)
+        ->Arg(96);
     benchmark::RegisterBenchmark("SpatialHash/Move/SameSector",
                                  [](benchmark::State& s) { movement(s, 1); });
     benchmark::RegisterBenchmark("SpatialHash/Move/CrossSector",

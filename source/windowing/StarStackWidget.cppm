@@ -38,7 +38,8 @@ public:
     void remove_all_children() override;
 private:
     [[nodiscard]] std::expected<void, StarException> select_page_(std::shared_ptr<Widget> page);
-    [[nodiscard]] std::expected<void, StarException> added_(std::shared_ptr<Widget> page, bool moved);
+    [[nodiscard]] std::expected<void, StarException> added_(std::shared_ptr<Widget> page,
+                                                            bool moved);
     std::shared_ptr<Widget> shownPage_;
     std::size_t fallback_{};
     bool pauseHidden_{};

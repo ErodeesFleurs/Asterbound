@@ -57,4 +57,4 @@ export module star.vertical_layout;
 export namespace Star {
 using ::Star::VerticalLayoutConfig;
 using ::Star::VerticalLayout;
-}
+}  // namespace Star

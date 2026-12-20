@@ -141,7 +141,9 @@ public:
     // entry or transfer/destruction of the owner.
     class BoundsEdit {
     public:
-        Entry const& get() const { return entry_.get(); }
+        Entry const& get() const {
+            return entry_.get();
+        }
 
         template <spatial_entry_bounds<Rect> Bounds>
         [[nodiscard]] std::expected<void, StarException> set(Bounds&& bounds) const {

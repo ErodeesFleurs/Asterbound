@@ -967,21 +967,22 @@ std::expected<void, StarException> TitleScreen::init_char_selection_menu_() {
     std::weak_ptr dialog{*deleteDialog};
     std::weak_ptr manager{paneManager_};
     GuiReader reader(guiContext_);
-    reader.register_callback(
-        "delete", [dialog, request, storage = std::weak_ptr{playerStorage_}](
-                      Widget&) -> std::expected<void, StarException> {
-            auto pane = dialog.lock();
-            auto target = request.lock();
-            auto players = storage.lock();
-            if (!pane || pane->is_dismissed() || !target || !*target || !players)
-                return {};
-            if (auto deleted = players->delete_player(**target); !deleted)
-                return std::unexpected(std::move(deleted.error()));
-            // Both a deletion and a stale snapshot require refreshing the list.
-            target->reset();
-            pane->dismiss();
-            return {};
-        });
+    reader.register_callback("delete",
+                             [dialog, request, storage = std::weak_ptr{playerStorage_}](
+                                 Widget&) -> std::expected<void, StarException> {
+                                 auto pane = dialog.lock();
+                                 auto target = request.lock();
+                                 auto players = storage.lock();
+                                 if (!pane || pane->is_dismissed() || !target || !*target ||
+                                     !players)
+                                     return {};
+                                 if (auto deleted = players->delete_player(**target); !deleted)
+                                     return std::unexpected(std::move(deleted.error()));
+                                 // Both a deletion and a stale snapshot require refreshing the list.
+                                 target->reset();
+                                 pane->dismiss();
+                                 return {};
+                             });
     reader.register_callback("cancel", [dialog](Widget&) -> std::expected<void, StarException> {
         if (auto pane = dialog.lock())
             pane->dismiss();
@@ -1039,12 +1040,13 @@ std::expected<void, StarException> TitleScreen::init_char_selection_menu_() {
         return std::unexpected(std::move(charSelectionMenu.error()));
     (*charSelectionMenu)->set_anchor(PaneAnchor::Center);
     (*charSelectionMenu)->lock_position();
-    if (auto r = paneManager_->register_pane(
-            "deleteDialog", PaneLayer::ModalWindow, *deleteDialog,
-            [menu = *charSelectionMenu, pending = std::move(pending)](std::shared_ptr<Pane> const&) {
-                pending->reset();
-                return menu->update_character_plates();
-            });
+    if (auto r =
+            paneManager_->register_pane("deleteDialog", PaneLayer::ModalWindow, *deleteDialog,
+                                        [menu = *charSelectionMenu, pending = std::move(pending)](
+                                            std::shared_ptr<Pane> const&) {
+                                            pending->reset();
+                                            return menu->update_character_plates();
+                                        });
         !r)
         return std::unexpected(std::move(r.error()));
     return paneManager_->register_pane("charSelectionMenu", PaneLayer::Hud, *charSelectionMenu);
@@ -1199,8 +1201,8 @@ std::expected<void, StarException> TitleScreen::init_multi_player_menu_() {
         };
     };
     auto bindList = [&bind](auto callback) {
-        return bind([callback](TitleScreen& screen, Widget& source)
-                        -> std::expected<void, StarException> {
+        return bind([callback](TitleScreen& screen,
+                               Widget& source) -> std::expected<void, StarException> {
             auto list =
                 screen.serverSelectPane_->require_child<ListWidget>("serverSelectArea.serverList");
             if (!list)
@@ -1208,20 +1210,23 @@ std::expected<void, StarException> TitleScreen::init_multi_player_menu_() {
             return callback(screen, **list, source);
         });
     };
-    readerServer.register_callback(
-        "saveServer", bindList([](TitleScreen& screen, ListWidget& list, Widget&)
-                                   -> std::expected<void, StarException> {
-            Json serverData = JsonObject{{"address", screen.multi_player_address()},
-                                         {"account", screen.multi_player_account()},
-                                         {"port", screen.multi_player_port()},
-                                         {"forceLegacy", screen.multi_player_force_legacy()}};
-            auto pos = list.selected_item();
-            auto updated = pos != npos ? screen.serverList_.set(pos, serverData)
-                                       : screen.serverList_.insert(0, serverData);
-            if (!updated)
-                return std::unexpected(std::move(updated.error()));
-            return screen.save_server_list_(list, std::move(*updated));
-        }));
+    readerServer.register_callback("saveServer",
+                                   bindList([](TitleScreen& screen, ListWidget& list,
+                                               Widget&) -> std::expected<void, StarException> {
+                                       Json serverData =
+                                           JsonObject{{"address", screen.multi_player_address()},
+                                                      {"account", screen.multi_player_account()},
+                                                      {"port", screen.multi_player_port()},
+                                                      {"forceLegacy",
+                                                       screen.multi_player_force_legacy()}};
+                                       auto pos = list.selected_item();
+                                       auto updated =
+                                           pos != npos ? screen.serverList_.set(pos, serverData)
+                                                       : screen.serverList_.insert(0, serverData);
+                                       if (!updated)
+                                           return std::unexpected(std::move(updated.error()));
+                                       return screen.save_server_list_(list, std::move(*updated));
+                                   }));
     auto serverConfig = (*assets)->json("/interface/windowconfig/serverselect.config");
     if (!serverConfig)
         return std::unexpected(std::move(serverConfig.error()));
@@ -1230,82 +1235,91 @@ std::expected<void, StarException> TitleScreen::init_multi_player_menu_() {
     auto serverList = serverSelectPane_->require_child<ListWidget>("serverSelectArea.serverList");
     if (!serverList)
         return std::unexpected(std::move(serverList.error()));
-    (*serverList)->register_member_callback(
-        "delete", bindList([](TitleScreen& screen, ListWidget& list, Widget& button)
-                               -> std::expected<void, StarException> {
-            // A retained button must never delete a new row at the same index or the selection.
-            auto row = button.parent();
-            if (!row)
-                return {};
-            auto pos = list.item_position(row->get().weak_from_this().lock());
-            if (pos == npos)
-                return {};
-            auto target = screen.serverList_.find(pos);
-            if (!target)
-                return std::unexpected(std::move(target.error()));
-            if (!*target || (*target)->get() != row->get().data())
-                return {};
-            auto updated = screen.serverList_.erase(pos);
-            if (!updated)
-                return std::unexpected(std::move(updated.error()));
-            return screen.save_server_list_(list, std::move(*updated));
-        }));
-    (*serverList)->set_callback(bind([](TitleScreen& screen, Widget& source)
-                                         -> std::expected<void, StarException> {
-        auto list = convert_ref<ListWidget>(source);
-        if (!list)
-            return std::unexpected(std::move(list.error()));
-        return screen.select_server_(list->get());
-    }));
+    (*serverList)
+        ->register_member_callback("delete", bindList([](TitleScreen& screen, ListWidget& list,
+                                                         Widget& button)
+                                                          -> std::expected<void, StarException> {
+                                       // A retained button must never delete a new row at the same index or the selection.
+                                       auto row = button.parent();
+                                       if (!row)
+                                           return {};
+                                       auto pos =
+                                           list.item_position(row->get().weak_from_this().lock());
+                                       if (pos == npos)
+                                           return {};
+                                       auto target = screen.serverList_.find(pos);
+                                       if (!target)
+                                           return std::unexpected(std::move(target.error()));
+                                       if (!*target || (*target)->get() != row->get().data())
+                                           return {};
+                                       auto updated = screen.serverList_.erase(pos);
+                                       if (!updated)
+                                           return std::unexpected(std::move(updated.error()));
+                                       return screen.save_server_list_(list, std::move(*updated));
+                                   }));
+    (*serverList)
+        ->set_callback(
+            bind([](TitleScreen& screen, Widget& source) -> std::expected<void, StarException> {
+                auto list = convert_ref<ListWidget>(source);
+                if (!list)
+                    return std::unexpected(std::move(list.error()));
+                return screen.select_server_(list->get());
+            }));
 
     auto bindText = [&bind](auto store) {
-        return bind([store](TitleScreen& screen, Widget& source)
-                        -> std::expected<void, StarException> {
-            auto widget = convert_ref<TextBoxWidget>(source);
-            if (!widget)
-                return std::unexpected(std::move(widget.error()));
-            auto text = widget->get().get_text().trim();
-            if (!text)
-                return std::unexpected(std::move(text.error()));
-            return store(screen, std::move(*text));
-        });
+        return bind(
+            [store](TitleScreen& screen, Widget& source) -> std::expected<void, StarException> {
+                auto widget = convert_ref<TextBoxWidget>(source);
+                if (!widget)
+                    return std::unexpected(std::move(widget.error()));
+                auto text = widget->get().get_text().trim();
+                if (!text)
+                    return std::unexpected(std::move(text.error()));
+                return store(screen, std::move(*text));
+            });
     };
-    readerConnect.register_callback(
-        "address", bindText([](TitleScreen& screen, String text)
-                                -> std::expected<void, StarException> {
-            screen.connectionAddress_ = std::move(text);
-            auto save = screen.serverSelectPane_->require_child<ButtonWidget>("save");
-            if (!save)
-                return std::unexpected(std::move(save.error()));
-            return (*save)->set_visibility(!screen.connectionAddress_.empty());
-        }));
-    readerConnect.register_callback(
-        "port", bindText([](TitleScreen& screen, String text) -> std::expected<void, StarException> {
-            screen.connectionPort_ = std::move(text);
-            return {};
-        }));
-    readerConnect.register_callback(
-        "account", bindText([](TitleScreen& screen, String text) -> std::expected<void, StarException> {
-            screen.account_ = std::move(text);
-            return {};
-        }));
-    readerConnect.register_callback(
-        "password", bindText([](TitleScreen& screen, String text) -> std::expected<void, StarException> {
-            screen.password_ = std::move(text);
-            return {};
-        }));
-    readerConnect.register_callback(
-        "legacyCheckbox", bind([](TitleScreen& screen, Widget& source)
-                                  -> std::expected<void, StarException> {
-            auto widget = convert_ref<ButtonWidget>(source);
-            if (!widget)
-                return std::unexpected(std::move(widget.error()));
-            screen.forceLegacy_ = widget->get().is_checked();
-            return {};
-        }));
+    readerConnect.register_callback("address",
+                                    bindText([](TitleScreen& screen,
+                                                String text) -> std::expected<void, StarException> {
+                                        screen.connectionAddress_ = std::move(text);
+                                        auto save =
+                                            screen.serverSelectPane_->require_child<ButtonWidget>(
+                                                "save");
+                                        if (!save)
+                                            return std::unexpected(std::move(save.error()));
+                                        return (*save)->set_visibility(
+                                            !screen.connectionAddress_.empty());
+                                    }));
+    readerConnect.register_callback("port",
+                                    bindText([](TitleScreen& screen,
+                                                String text) -> std::expected<void, StarException> {
+                                        screen.connectionPort_ = std::move(text);
+                                        return {};
+                                    }));
+    readerConnect.register_callback("account",
+                                    bindText([](TitleScreen& screen,
+                                                String text) -> std::expected<void, StarException> {
+                                        screen.account_ = std::move(text);
+                                        return {};
+                                    }));
+    readerConnect.register_callback("password",
+                                    bindText([](TitleScreen& screen,
+                                                String text) -> std::expected<void, StarException> {
+                                        screen.password_ = std::move(text);
+                                        return {};
+                                    }));
+    readerConnect.register_callback("legacyCheckbox",
+                                    bind([](TitleScreen& screen,
+                                            Widget& source) -> std::expected<void, StarException> {
+                                        auto widget = convert_ref<ButtonWidget>(source);
+                                        if (!widget)
+                                            return std::unexpected(std::move(widget.error()));
+                                        screen.forceLegacy_ = widget->get().is_checked();
+                                        return {};
+                                    }));
     readerConnect.register_callback("connect", bind([](TitleScreen& screen, Widget&) {
-        return screen.switch_state_(TitleState::StartMultiPlayer);
-    }));
+                                        return screen.switch_state_(TitleState::StartMultiPlayer);
+                                    }));
     auto connectConfig = (*assets)->json("/interface/windowconfig/multiplayer.config");
     if (!connectConfig)
         return std::unexpected(std::move(connectConfig.error()));
@@ -1316,14 +1330,14 @@ std::expected<void, StarException> TitleScreen::init_multi_player_menu_() {
     if (auto r = paneManager_->register_pane("multiplayerMenu", PaneLayer::Hud, multiPlayerMenu_);
         !r)
         return std::unexpected(std::move(r.error()));
-    return paneManager_->register_pane(
-        "serverSelect", PaneLayer::Hud, serverSelectPane_,
-        [list = std::weak_ptr(*serverList)](std::shared_ptr<Pane> const&)
-            -> std::expected<void, StarException> {
-            if (auto current = list.lock())
-                return current->clear_selected();
-            return {};
-        });
+    return paneManager_->register_pane("serverSelect", PaneLayer::Hud, serverSelectPane_,
+                                       [list = std::weak_ptr(*serverList)](
+                                           std::shared_ptr<Pane> const&)
+                                           -> std::expected<void, StarException> {
+                                           if (auto current = list.lock())
+                                               return current->clear_selected();
+                                           return {};
+                                       });
 }
 
 std::expected<void, StarException>

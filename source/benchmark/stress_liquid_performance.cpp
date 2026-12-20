@@ -18,13 +18,19 @@ struct LiquidActivationBenchmarkAccess {
     Clock::time_point start, boundary;
     Clock::duration reads{}, scan{}, index{};
 
-    void begin_read() { boundary = Clock::now(); }
-    void end_read() { reads += Clock::now() - boundary; }
+    void begin_read() {
+        boundary = Clock::now();
+    }
+    void end_read() {
+        reads += Clock::now() - boundary;
+    }
     void begin_index() {
         boundary = Clock::now();
         scan = boundary - start - reads;
     }
-    void end_index() { index = Clock::now() - boundary; }
+    void end_index() {
+        index = Clock::now() - boundary;
+    }
 
     auto run(LiquidCellEngine<LiquidId>& engine) {
         start = Clock::now();
@@ -112,8 +118,8 @@ public:
         return CellularLiquidFlowCell<LiquidId>{};
     }
 
-    std::expected<void, StarException>
-    set_flow(Vec2I const&, CellularLiquidFlowCell<LiquidId> const&) override {
+    std::expected<void, StarException> set_flow(Vec2I const&,
+                                                CellularLiquidFlowCell<LiquidId> const&) override {
         return std::unexpected(StarException("Cold activation wrote a flow"));
     }
 
@@ -125,7 +131,8 @@ private:
 };
 
 void benchmark_cold_activation(benchmark::State& state, PerformanceBenchmarkSession& session,
-                               LiquidCellEngineParameters parameters, bool shifted, bool profile = false) {
+                               LiquidCellEngineParameters parameters, bool shifted,
+                               bool profile = false) {
     auto const width = static_cast<int>(state.range(0));
     auto basin = std::make_shared<ColdLiquidBasin>(width, shifted);
     LiquidCellEngine<LiquidId> engine(43, parameters, basin);
@@ -168,10 +175,9 @@ struct LiquidStressRun {
           engine(0x5354524553534c51ULL, parameters, basin, batches) {
         for (int y = 0; y < scenario.height; ++y) {
             for (int x = 0; x < scenario.width; ++x) {
-                float const level =
-                    0.75f + static_cast<float>((x * 13 + y * 7) % 9) / 32.0f;
-                basin->cells_[static_cast<std::size_t>(y * scenario.width + x)] = {
-                    water, level, static_cast<float>(scenario.height - y)};
+                float const level = 0.75f + static_cast<float>((x * 13 + y * 7) % 9) / 32.0f;
+                basin->cells_[static_cast<std::size_t>(y * scenario.width + x)] =
+                    {water, level, static_cast<float>(scenario.height - y)};
             }
         }
         engine.visit_region(RectI(0, 0, scenario.width, scenario.height));
@@ -208,112 +214,127 @@ register_stress_liquid_benchmarks(PerformanceBenchmarkSession& session) {
     auto parameters = (*database)->liquid_engine_parameters();
     parameters.minimumLiquidLevel = 0.0f;
     for (bool shifted : {false, true}) {
-        benchmark::RegisterBenchmark(
-            shifted ? "Stress/Liquid/ActivationShifted" : "Stress/Liquid/Activation",
-            [&session, parameters, shifted](benchmark::State& state) {
-                benchmark_cold_activation(state, session, parameters, shifted);
-            })
-            ->Arg(32)->Arg(64)->Arg(256)->Arg(512)
+        benchmark::RegisterBenchmark(shifted ? "Stress/Liquid/ActivationShifted"
+                                             : "Stress/Liquid/Activation",
+                                     [&session, parameters, shifted](benchmark::State& state) {
+                                         benchmark_cold_activation(state, session, parameters,
+                                                                   shifted);
+                                     })
+            ->Arg(32)
+            ->Arg(64)
+            ->Arg(256)
+            ->Arg(512)
             ->Iterations(1)
             ->UseRealTime()
             ->Unit(benchmark::kMillisecond);
     }
     benchmark::RegisterBenchmark("Stress/Liquid/ActivationPhases",
-        [&session, parameters](benchmark::State& state) {
-            benchmark_cold_activation(state, session, parameters, false, true);
-        })->Arg(256)->Arg(512)->Iterations(1)->UseRealTime()->Unit(benchmark::kMillisecond);
+                                 [&session, parameters](benchmark::State& state) {
+                                     benchmark_cold_activation(state, session, parameters, false,
+                                                               true);
+                                 })
+        ->Arg(256)
+        ->Arg(512)
+        ->Iterations(1)
+        ->UseRealTime()
+        ->Unit(benchmark::kMillisecond);
     auto registerCase = [&](LiquidScenarioConfig scenario, SimulationBatches batches,
                             std::string const& name) {
-        benchmark::RegisterBenchmark(
-            name.c_str(),
-            [&session, scenario, parameters, water = *water, batches](benchmark::State& state) {
-                auto const cells = static_cast<std::size_t>(scenario.width * scenario.height);
-                double massBefore = 0.0;
-                double activeBefore = 0.0;
-                double activeAfter = 0.0;
-                std::uint64_t digest = 0;
-                // Exclude lazy worker startup and compare the full production step
-                // with an independent serial run at the same seed and dimensions.
-                auto untimed = [&](SimulationBatches mode)
-                    -> std::expected<std::uint64_t, StarException> {
-                    LiquidStressRun run(scenario, parameters, water, mode);
-                    if (auto activated = run.activate(); !activated)
-                        return std::unexpected(std::move(activated.error()));
-                    if (auto updated = run.engine.update(); !updated)
-                        return std::unexpected(std::move(updated.error()));
-                    return liquid_digest(*run.basin, run.engine);
-                };
-                auto reference = untimed({});
-                if (!reference) {
-                    session.fail(state, reference.error());
-                    return;
-                }
-                if (batches.parallel(cells, 1)) {
-                    auto warmup = untimed(batches);
-                    if (!warmup) {
-                        session.fail(state, warmup.error());
-                        return;
-                    }
-                    if (*warmup != *reference) {
-                        session.fail(state, "Liquid warmup differs from serial reference");
-                        return;
-                    }
-                }
-                for (auto _ : state) {
-                    (void)_;
-                    state.PauseTiming();
-                    LiquidStressRun run(scenario, parameters, water, batches);
-                    auto activated = run.activate();
-                    if (!activated) {
-                        state.ResumeTiming();
-                        session.fail(state, activated.error());
-                        break;
-                    }
-                    massBefore = run.basin->mass();
-                    activeBefore = double(run.engine.active_cells());
-                    state.ResumeTiming();
-                    auto updated = run.engine.update();
-                    benchmark::DoNotOptimize(updated.has_value());
-                    state.PauseTiming();
-                    if (!updated) {
-                        state.ResumeTiming();
-                        session.fail(state, updated.error());
-                        break;
-                    }
-                    auto const massAfter = run.basin->mass();
-                    activeAfter = double(run.engine.active_cells());
-                    if (activeBefore == 0.0 || activeAfter == 0.0 ||
-                        std::abs(massAfter - massBefore) > massBefore * 0.000001) {
-                        state.ResumeTiming();
-                        session.fail(
-                            state,
-                            "Scaled liquid stress lost mass or active cells after one full step");
-                        break;
-                    }
-                    digest = liquid_digest(*run.basin, run.engine);
-                    state.ResumeTiming();
-                    if (digest != *reference) {
-                        session.fail(state, "Liquid state differs from serial reference");
-                        break;
-                    }
-                }
-                state.SetItemsProcessed(state.iterations() * cells);
-                state.counters["cells"] = double(cells);
-                state.counters["active_before"] = activeBefore;
-                state.counters["active_after"] = activeAfter;
-                state.counters["mass_before"] = massBefore;
-                state.counters["digest_hi"] = double(digest >> 32);
-                state.counters["digest_lo"] = double(digest & 0xffffffffull);
-            })
-            ->Iterations(1)
-            ->UseRealTime()
-            ->Unit(benchmark::kMillisecond);
+        benchmark::
+            RegisterBenchmark(name.c_str(),
+                              [&session, scenario, parameters, water = *water,
+                               batches](benchmark::State& state) {
+                                  auto const cells =
+                                      static_cast<std::size_t>(scenario.width * scenario.height);
+                                  double massBefore = 0.0;
+                                  double activeBefore = 0.0;
+                                  double activeAfter = 0.0;
+                                  std::uint64_t digest = 0;
+                                  // Exclude lazy worker startup and compare the full production step
+                                  // with an independent serial run at the same seed and dimensions.
+                                  auto untimed = [&](SimulationBatches mode)
+                                      -> std::expected<std::uint64_t, StarException> {
+                                      LiquidStressRun run(scenario, parameters, water, mode);
+                                      if (auto activated = run.activate(); !activated)
+                                          return std::unexpected(std::move(activated.error()));
+                                      if (auto updated = run.engine.update(); !updated)
+                                          return std::unexpected(std::move(updated.error()));
+                                      return liquid_digest(*run.basin, run.engine);
+                                  };
+                                  auto reference = untimed({});
+                                  if (!reference) {
+                                      session.fail(state, reference.error());
+                                      return;
+                                  }
+                                  if (batches.parallel(cells, 1)) {
+                                      auto warmup = untimed(batches);
+                                      if (!warmup) {
+                                          session.fail(state, warmup.error());
+                                          return;
+                                      }
+                                      if (*warmup != *reference) {
+                                          session
+                                              .fail(state,
+                                                    "Liquid warmup differs from serial reference");
+                                          return;
+                                      }
+                                  }
+                                  for (auto _ : state) {
+                                      (void)_;
+                                      state.PauseTiming();
+                                      LiquidStressRun run(scenario, parameters, water, batches);
+                                      auto activated = run.activate();
+                                      if (!activated) {
+                                          state.ResumeTiming();
+                                          session.fail(state, activated.error());
+                                          break;
+                                      }
+                                      massBefore = run.basin->mass();
+                                      activeBefore = double(run.engine.active_cells());
+                                      state.ResumeTiming();
+                                      auto updated = run.engine.update();
+                                      benchmark::DoNotOptimize(updated.has_value());
+                                      state.PauseTiming();
+                                      if (!updated) {
+                                          state.ResumeTiming();
+                                          session.fail(state, updated.error());
+                                          break;
+                                      }
+                                      auto const massAfter = run.basin->mass();
+                                      activeAfter = double(run.engine.active_cells());
+                                      if (activeBefore == 0.0 || activeAfter == 0.0 ||
+                                          std::abs(massAfter - massBefore) >
+                                              massBefore * 0.000001) {
+                                          state.ResumeTiming();
+                                          session.fail(state, "Scaled liquid stress lost mass or "
+                                                              "active cells after one full step");
+                                          break;
+                                      }
+                                      digest = liquid_digest(*run.basin, run.engine);
+                                      state.ResumeTiming();
+                                      if (digest != *reference) {
+                                          session
+                                              .fail(state,
+                                                    "Liquid state differs from serial reference");
+                                          break;
+                                      }
+                                  }
+                                  state.SetItemsProcessed(state.iterations() * cells);
+                                  state.counters["cells"] = double(cells);
+                                  state.counters["active_before"] = activeBefore;
+                                  state.counters["active_after"] = activeAfter;
+                                  state.counters["mass_before"] = massBefore;
+                                  state.counters["digest_hi"] = double(digest >> 32);
+                                  state.counters["digest_lo"] = double(digest & 0xffffffffull);
+                              })
+                ->Iterations(1)
+                ->UseRealTime()
+                ->Unit(benchmark::kMillisecond);
     };
-    for (auto scenario : {LiquidScenarioConfig{"4096", 64, 64},
-                          LiquidScenarioConfig{"16384", 128, 128},
-                          LiquidScenarioConfig{"32768", 256, 128},
-                          LiquidScenarioConfig{"65536", 256, 256},
-                          LiquidScenarioConfig{"262144", 512, 512}}) {
+    for (auto scenario :
+         {LiquidScenarioConfig{"4096", 64, 64}, LiquidScenarioConfig{"16384", 128, 128},
+          LiquidScenarioConfig{"32768", 256, 128}, LiquidScenarioConfig{"65536", 256, 256},
+          LiquidScenarioConfig{"262144", 512, 512}}) {
         registerCase(scenario, {}, Star::format("Stress/Liquid/Serial/{}", scenario.name));
         registerCase(scenario, session.root.simulation_batches(),
                      Star::format("Stress/Liquid/Cells/{}", scenario.name));

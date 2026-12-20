@@ -280,8 +280,8 @@ std::expected<void, StarException> Particle::update(Root& root, float dt, Vec2F 
     auto motion = next_motion_({velocity, position, timeToLive},
                                ignoreWind ? finalVelocity : finalVelocity + wind, approach, dt);
     if (type == Type::Animated && !animation && !(motion.timeToLive < -destructionTime) &&
-        !will_use_destruction_image_({destructionAction, destructionTime, baseSize},
-                                     destructionSet, motion.timeToLive, false)) {
+        !will_use_destruction_image_({destructionAction, destructionTime, baseSize}, destructionSet,
+                                     motion.timeToLive, false)) {
         auto initialized = initialize_animation_(root);
         if (!initialized)
             return std::unexpected(std::move(initialized.error()));
@@ -303,18 +303,17 @@ std::expected<void, StarException> Particle::update(Root& root, float dt, Vec2F 
 }
 
 Particle::Motion Particle::next_motion_(Motion const& current, Vec2F const& target,
-                                         Vec2F const& approach, float dt) {
+                                        Vec2F const& approach, float dt) {
     Vec2F nextVelocity(Star::approach<float>(target[0], current.velocity[0], approach[0] * dt),
                        Star::approach<float>(target[1], current.velocity[1], approach[1] * dt));
     return {nextVelocity, current.position + (current.velocity + nextVelocity) * 0.5f * dt,
             current.timeToLive - dt};
 }
 
-bool Particle::will_use_destruction_image_(Destruction destruction, bool alreadySet,
-                                            float lifetime, bool foregroundCollision) {
+bool Particle::will_use_destruction_image_(Destruction destruction, bool alreadySet, float lifetime,
+                                           bool foregroundCollision) {
     return (lifetime < 0.0f || (foregroundCollision && lifetime >= 0.0f)) &&
-           destruction.time > 0.0f && destruction.action == DestructionAction::Image &&
-           !alreadySet;
+           destruction.time > 0.0f && destruction.action == DestructionAction::Image && !alreadySet;
 }
 
 bool Particle::dead() const {

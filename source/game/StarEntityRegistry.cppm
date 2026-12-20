@@ -175,7 +175,6 @@ public:
             pool->get().erase_slot(handle.slot);
         return {};
     }
-
 private:
     template <entity_component T, typename... Args>
     T& attach_(Pool<T>& pool, EntityHandle handle, Args&&... args) {
@@ -186,7 +185,6 @@ private:
                 motion_.activity_[*i / 64].velocity |= MotionStorage::bit_(*i);
         return pool.append(handle, std::forward<Args>(args)...);
     }
-
 public:
     // One default component per live registration. Only births or explicit
     // erasure require reconciliation; retirements already compact every pool.
@@ -224,8 +222,8 @@ public:
             return;
         auto& pool = found->get();
         pool.projectsVelocity = true;
-        auto project = [&](std::size_t first, std::size_t end, std::size_t)
-            -> std::expected<void, StarException> {
+        auto project = [&](std::size_t first, std::size_t end,
+                           std::size_t) -> std::expected<void, StarException> {
             for (auto word = first; word < end; ++word) {
                 auto& pending = motion_.activity_[word].velocity;
                 if (!pending)

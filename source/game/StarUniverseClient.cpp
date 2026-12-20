@@ -797,8 +797,8 @@ std::expected<void, StarException> UniverseClient::update(float dt) {
     auto worldPackets = worldClient_->get_outgoing_packets();
     if (mainWorldBatch_ &&
         can_batch_main_world_updates(clientContext_->connection_id(), worldPackets)) {
-        auto batch = std::make_shared<ClientSubWorldPackets>(MAIN_CLIENT_WORLD_ID,
-                                                             std::move(worldPackets));
+        auto batch =
+            std::make_shared<ClientSubWorldPackets>(MAIN_CLIENT_WORLD_ID, std::move(worldPackets));
         if (auto sent = connection_->push_single(std::move(batch)); !sent)
             return std::unexpected(std::move(sent.error()));
     } else if (auto sent = connection_->push(std::move(worldPackets)); !sent) {

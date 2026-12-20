@@ -45,8 +45,8 @@ TEST(PerformanceTrace, StreamingSummariesDistinguishSamplesFromEventTotals) {
         EXPECT_EQ(duration->p50, 2000);
         EXPECT_EQ(duration->p99, 4000);
     }
-    for (auto metric : {Metric::ResidentTileBytes, Metric::PendingTileSaveBytes,
-                        Metric::PrefetchReservedBytes}) {
+    for (auto metric :
+         {Metric::ResidentTileBytes, Metric::PendingTileSaveBytes, Metric::PrefetchReservedBytes}) {
         auto bytes = summarize(metric, pair);
         ASSERT_TRUE(bytes);
         EXPECT_EQ(bytes->unit, "bytes");

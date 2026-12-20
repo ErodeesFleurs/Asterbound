@@ -191,8 +191,7 @@ make_liquid_oracle(LiquidScenario const& scenario, LiquidCellEngineParameters co
     auto expectedDigest = reference.digest();
     auto expectedActive = reference.engine.active_cells();
     if (std::abs(reference.basin->mass() - initialMass) > initialMass * 0.000001)
-        return std::unexpected(
-            StarException("Liquid benchmark reference did not conserve mass"));
+        return std::unexpected(StarException("Liquid benchmark reference did not conserve mass"));
     return LiquidOracle{initialMass, initialActive, expectedDigest, expectedActive};
 }
 
@@ -215,47 +214,45 @@ register_liquid_performance_benchmarks(PerformanceBenchmarkSession& session) {
     auto registerCase = [&](std::string_view name, LiquidScenario scenario, bool parallel,
                             LiquidOracle oracle) {
         auto batches = parallel ? session.root.simulation_batches() : SimulationBatches{};
-        benchmark::RegisterBenchmark(
-            name.data(), [&session, scenario, parameters, water = *water, lava = *lava, oracle,
-                          batches](benchmark::State& state) {
-                for (auto _ : state) {
-                    state.PauseTiming();
-                    {
-                        LiquidRun run(scenario, parameters, water, lava, batches);
-                        auto prepared = run.prepare(scenario, lava);
-                        if (!prepared) {
-                            session.fail(state, prepared.error());
-                            break;
-                        }
-                        state.ResumeTiming();
-                        auto updated = run.engine.update();
-                        benchmark::DoNotOptimize(updated.has_value());
-                        state.PauseTiming();
-                        if (!updated) {
-                            session.fail(state, updated.error());
-                            break;
-                        }
-                        if (run.digest() != oracle.digest ||
-                            run.engine.active_cells() != oracle.activeAfter ||
-                            std::abs(run.basin->mass() - oracle.initialMass) >
-                                oracle.initialMass * 0.000001) {
-                            session.fail(
-                                state, "Liquid benchmark changed selected cells, callback "
-                                       "order, output or mass");
-                            break;
-                        }
+        benchmark::RegisterBenchmark(name.data(), [&session, scenario, parameters, water = *water,
+                                                   lava = *lava, oracle,
+                                                   batches](benchmark::State& state) {
+            for (auto _ : state) {
+                state.PauseTiming();
+                {
+                    LiquidRun run(scenario, parameters, water, lava, batches);
+                    auto prepared = run.prepare(scenario, lava);
+                    if (!prepared) {
+                        session.fail(state, prepared.error());
+                        break;
                     }
                     state.ResumeTiming();
+                    auto updated = run.engine.update();
+                    benchmark::DoNotOptimize(updated.has_value());
+                    state.PauseTiming();
+                    if (!updated) {
+                        session.fail(state, updated.error());
+                        break;
+                    }
+                    if (run.digest() != oracle.digest ||
+                        run.engine.active_cells() != oracle.activeAfter ||
+                        std::abs(run.basin->mass() - oracle.initialMass) >
+                            oracle.initialMass * 0.000001) {
+                        session.fail(state, "Liquid benchmark changed selected cells, callback "
+                                            "order, output or mass");
+                        break;
+                    }
                 }
-                // Exact split counters survive JSON's double representation and permit
-                // comparison of production state, active selection and callback order A/B.
-                state.counters["digest_hi"] =
-                    static_cast<std::uint32_t>(oracle.digest >> 32);
-                state.counters["digest_lo"] = static_cast<std::uint32_t>(oracle.digest);
-                state.counters["active_after"] = oracle.activeAfter;
-                state.counters["active_before"] = oracle.initialActive;
-                state.counters["mass_before"] = oracle.initialMass;
-            })->UseRealTime();
+                state.ResumeTiming();
+            }
+            // Exact split counters survive JSON's double representation and permit
+            // comparison of production state, active selection and callback order A/B.
+            state.counters["digest_hi"] = static_cast<std::uint32_t>(oracle.digest >> 32);
+            state.counters["digest_lo"] = static_cast<std::uint32_t>(oracle.digest);
+            state.counters["active_after"] = oracle.activeAfter;
+            state.counters["active_before"] = oracle.initialActive;
+            state.counters["mass_before"] = oracle.initialMass;
+        })->UseRealTime();
     };
 
     for (auto scenario :

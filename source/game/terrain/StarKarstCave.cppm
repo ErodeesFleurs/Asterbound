@@ -274,10 +274,10 @@ KarstCaveSelector::layer_perlins_(int y) const {
     }
 
     auto layer = std::make_shared<LayerPerlins>();
-    layer->caveDecision = PerlinF(caveDecisionParameters_,
-                                  static_random_u64(y, seed_, "CaveDecision"));
-    layer->layerHeight = PerlinF(layerHeightParameters_,
-                                 static_random_u64(y, seed_, "LayerHeightVariation"));
+    layer->caveDecision =
+        PerlinF(caveDecisionParameters_, static_random_u64(y, seed_, "CaveDecision"));
+    layer->layerHeight =
+        PerlinF(layerHeightParameters_, static_random_u64(y, seed_, "LayerHeightVariation"));
     layer->caveHeight =
         PerlinF(caveHeightParameters_, static_random_u64(y, seed_, "CaveHeightVariation"));
     layer->caveFloor =

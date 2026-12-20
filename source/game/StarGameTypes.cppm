@@ -108,7 +108,9 @@ public:
         float timeStep;
         float timeScale;
 
-        [[nodiscard]] float scaled_time_step() const { return timeStep * timeScale; }
+        [[nodiscard]] float scaled_time_step() const {
+            return timeStep * timeScale;
+        }
     };
 
     [[nodiscard]] ClientSnapshot client_snapshot() const {
@@ -117,8 +119,12 @@ public:
                 std::bit_cast<float>(static_cast<std::uint32_t>(bits >> 32))};
     }
 
-    [[nodiscard]] float time_step() const { return client_snapshot().timeStep; }
-    [[nodiscard]] float time_scale() const { return client_snapshot().timeScale; }
+    [[nodiscard]] float time_step() const {
+        return client_snapshot().timeStep;
+    }
+    [[nodiscard]] float time_scale() const {
+        return client_snapshot().timeScale;
+    }
 
     void set_time_step(float timeStep) {
         update_client_timing_(SCALE_MASK, std::bit_cast<std::uint32_t>(timeStep));
@@ -136,7 +142,6 @@ public:
     void set_server_time_step(float timeStep) {
         serverTimeStep_.store(timeStep, std::memory_order_relaxed);
     }
-
 private:
     static constexpr float DEFAULT_TIME_STEP = 1.0f / 60.0f;
     static constexpr std::uint64_t STEP_MASK = 0xffff'ffff;
@@ -146,8 +151,7 @@ private:
         auto previous = clientTiming_.load(std::memory_order_relaxed);
         while (!clientTiming_.compare_exchange_weak(previous, (previous & keepMask) | bits,
                                                     std::memory_order_relaxed,
-                                                    std::memory_order_relaxed)) {
-        }
+                                                    std::memory_order_relaxed)) {}
     }
 
     // Low word: time step. High word: time scale. The atomic publishes just these values,

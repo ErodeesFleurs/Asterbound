@@ -111,14 +111,14 @@ std::expected<void, StarException> CanvasWidget::pop_clip_rect() {
 
 void CanvasWidget::draw_image(String texName, Vec2F const& position, float scale,
                               Vec4B const& color) {
-    renderOps_.emplace_back(std::in_place_type<ImageOp>, std::move(texName), position, scale,
-                            color, false);
+    renderOps_.emplace_back(std::in_place_type<ImageOp>, std::move(texName), position, scale, color,
+                            false);
 }
 
 void CanvasWidget::draw_image_centered(String texName, Vec2F const& position, float scale,
                                        Vec4B const& color) {
-    renderOps_.emplace_back(std::in_place_type<ImageOp>, std::move(texName), position, scale,
-                            color, true);
+    renderOps_.emplace_back(std::in_place_type<ImageOp>, std::move(texName), position, scale, color,
+                            true);
 }
 
 void CanvasWidget::draw_image_rect(String texName, RectF const& texCoords,
@@ -129,7 +129,8 @@ void CanvasWidget::draw_image_rect(String texName, RectF const& texCoords,
 
 CanvasWidget::DrawableOp::DrawableOp(Drawable&& source, Vec2F const& position, float scale,
                                      Vec2F const& translation, float finalScale)
-    : drawable(std::move(source)), screenPos(position) {
+    : drawable(std::move(source)),
+      screenPos(position) {
     if (translation != Vec2F())
         drawable.translate(translation);
     if (scale != 1)
@@ -188,10 +189,11 @@ void CanvasWidget::draw_text(String s, TextPositioning position, TextStyle style
 
 namespace {
 std::expected<RectF, StarException> with_canvas_text_style(GuiContext& context,
-                                                          TextStyle const& style,
-                                                          bool ignoreInterfaceScale,
-                                                          auto&& action) {
-    auto applied = context.set_text_style(style, ignoreInterfaceScale ? 1 : context.interface_scale());
+                                                           TextStyle const& style,
+                                                           bool ignoreInterfaceScale,
+                                                           auto&& action) {
+    auto applied =
+        context.set_text_style(style, ignoreInterfaceScale ? 1 : context.interface_scale());
     if (!applied)
         return std::unexpected(std::move(applied.error()));
     auto result = action();
@@ -406,10 +408,11 @@ void append_canvas_image(List<RenderPrimitive>& draws, TexturePtr texture, RectF
 }
 }  // namespace
 
-std::expected<void, StarException>
-CanvasWidget::render_image(Vec2F const& renderingOffset, String const& texName,
-                           Vec2F const& position, float scale, Vec4B const& color, bool centered,
-                           float interfaceScale) {
+std::expected<void, StarException> CanvasWidget::render_image(Vec2F const& renderingOffset,
+                                                              String const& texName,
+                                                              Vec2F const& position, float scale,
+                                                              Vec4B const& color, bool centered,
+                                                              float interfaceScale) {
     auto target = context().renderer();
     if (!target)
         return std::unexpected(std::move(target.error()));
@@ -446,9 +449,9 @@ std::expected<void, StarException>
 CanvasWidget::render_tiled_image(Vec2F const& renderingOffset, String const& texName,
                                  float textureScale, Vec2D const& offset, RectF const& screenCoords,
                                  Vec4B const& color, float interfaceScale) {
-    auto finite = classify_finite(textureScale, interfaceScale, offset[0], offset[1],
-                                  screenCoords.x_min(), screenCoords.y_min(), screenCoords.x_max(),
-                                  screenCoords.y_max());
+    auto finite =
+        classify_finite(textureScale, interfaceScale, offset[0], offset[1], screenCoords.x_min(),
+                        screenCoords.y_min(), screenCoords.x_max(), screenCoords.y_max());
     if (std::ranges::contains(finite, false) || textureScale <= 0 || interfaceScale <= 0)
         return std::unexpected(GuiException("Canvas tiling requires finite coordinates and "
                                             "finite positive scales"));
@@ -486,8 +489,8 @@ CanvasWidget::render_tiled_image(Vec2F const& renderingOffset, String const& tex
     for (std::size_t axis = 0; axis < 2; ++axis) {
         double period = step[axis];
         double anchor = std::fmod(screenCoords.min()[axis], period);
-        double phase = std::fmod(visible.min()[axis] - anchor - std::fmod(offset[axis], period),
-                                 period);
+        double phase =
+            std::fmod(visible.min()[axis] - anchor - std::fmod(offset[axis], period), period);
         origin[axis] = visible.min()[axis] - phase;
         first[axis] = phase < 0 ? -1 : 0;
         double count = std::ceil((visible.max()[axis] - origin[axis]) / period) - first[axis];
@@ -522,12 +525,17 @@ std::expected<void, StarException> CanvasWidget::render_text(Vec2F const& render
                                                              TextPositioning const& position,
                                                              TextStyle const& style) {
     auto& context = this->context();
-    return with_canvas_text_style(context, style, ignoreInterfaceScale_, [&] {
-        auto translatedPosition = position;
-        translatedPosition.pos += renderingOffset;
-        return ignoreInterfaceScale_ ? context.render_text(s, translatedPosition)
-                                     : context.render_interface_text(s, translatedPosition);
-    }).transform([](RectF const&) {});
+    return with_canvas_text_style(context, style, ignoreInterfaceScale_,
+                                  [&] {
+                                      auto translatedPosition = position;
+                                      translatedPosition.pos += renderingOffset;
+                                      return ignoreInterfaceScale_
+                                                 ? context.render_text(s, translatedPosition)
+                                                 : context
+                                                       .render_interface_text(s,
+                                                                              translatedPosition);
+                                  })
+        .transform([](RectF const&) {});
 }
 
 }  // namespace Star

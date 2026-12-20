@@ -1364,20 +1364,23 @@ void EntityUpdateSetPacket::prepare_snapshot(SimulationBatches const& batches) {
     auto header = output;
     put(header, forConnection);
     put(header, count);
-    auto encoded = batches.run(lanes, 1, [&](std::size_t first, std::size_t last,
-                                             std::size_t) -> std::expected<void, StarException> {
-        auto dest = output.subspan(boundaries[first].offset);
-        for (auto it = boundaries[first].entry; it != boundaries[last].entry; ++it) {
-            auto const& [id, delta] = *it;
-            put(dest, zigzag_encode(id));
-            put(dest, delta.size());
-            if (!delta.empty()) {
-                std::memcpy(dest.data(), delta.span().data(), delta.size());
-                dest = dest.subspan(delta.size());
-            }
-        }
-        return {};
-    });
+    auto encoded =
+        batches.run(lanes, 1,
+                    [&](std::size_t first, std::size_t last,
+                        std::size_t) -> std::expected<void, StarException> {
+                        auto dest = output.subspan(boundaries[first].offset);
+                        for (auto it = boundaries[first].entry; it != boundaries[last].entry;
+                             ++it) {
+                            auto const& [id, delta] = *it;
+                            put(dest, zigzag_encode(id));
+                            put(dest, delta.size());
+                            if (!delta.empty()) {
+                                std::memcpy(dest.data(), delta.span().data(), delta.size());
+                                dest = dest.subspan(delta.size());
+                            }
+                        }
+                        return {};
+                    });
     // The world has already advanced its replication cursors. If the execution
     // domain is retiring, discard every lane and let write() encode normally.
     if (!encoded)

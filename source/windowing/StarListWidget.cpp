@@ -55,9 +55,9 @@ bool valid_geometry(Vec2I size, Vec2I spacing, std::size_t columns, std::size_t 
     auto const y = std::int64_t{size[1]} + spacing[1];
     auto const width = x * static_cast<int>(columns);
     auto const height = y * static_cast<int>(rows);
-    return std::in_range<int>(width) && std::in_range<int>(width - spacing[0])
-        && std::in_range<int>(height) && std::in_range<int>(-height)
-        && std::in_range<int>(height - size[1]) && std::in_range<int>(-std::int64_t{spacing[1]});
+    return std::in_range<int>(width) && std::in_range<int>(width - spacing[0]) &&
+           std::in_range<int>(height) && std::in_range<int>(-height) &&
+           std::in_range<int>(height - size[1]) && std::in_range<int>(-std::int64_t{spacing[1]});
 }
 
 }  // namespace
@@ -244,8 +244,8 @@ ListWidget::add_items(std::span<std::shared_ptr<Widget> const> items) {
     if (items.size() > 1)
         seen.reserve(items.size());
     for (auto const& item : items) {
-        if (!item || item.get() == this || item->parent()
-            || (items.size() > 1 && !seen.add(std::cref(item))))
+        if (!item || item.get() == this || item->parent() ||
+            (items.size() > 1 && !seen.add(std::cref(item))))
             return std::unexpected(GuiException("List batch requires distinct detached rows"));
         if (auto valid = check_attachment_(*item); !valid)
             return valid;
@@ -264,8 +264,8 @@ ListWidget::add_items(std::span<std::shared_ptr<Widget> const> items) {
     return {};
 }
 
-std::expected<void, StarException>
-ListWidget::add_child(String const& name, std::shared_ptr<Widget> member) {
+std::expected<void, StarException> ListWidget::add_child(String const& name,
+                                                         std::shared_ptr<Widget> member) {
     return add_child_at(name, std::move(member), members.size());
 }
 
@@ -413,8 +413,9 @@ std::expected<void, StarException> ListWidget::set_enabled(std::size_t pos, bool
     if (pos >= members.size())
         return {};
     if (enabled) {
-        auto const& image = pos == selectedItem_ ? selectedBg_
-                            : hoveredItems_.contains(pos) ? hoverBg_ : unselectedBg_;
+        auto const& image = pos == selectedItem_          ? selectedBg_
+                            : hoveredItems_.contains(pos) ? hoverBg_
+                                                          : unselectedBg_;
         if (auto applied = set_background_(pos, image); !applied)
             return applied;
         disabledItems_.remove(pos);
@@ -501,8 +502,8 @@ std::expected<void, StarException> ListWidget::set_columns(std::uint64_t columns
         return std::unexpected(GuiException("List column count must be positive"));
     if (columns == columns_)
         return {};
-    if (!std::in_range<int>(columns)
-        || !valid_geometry(memberSize_, spacing_, static_cast<std::size_t>(columns), members.size()))
+    if (!std::in_range<int>(columns) ||
+        !valid_geometry(memberSize_, spacing_, static_cast<std::size_t>(columns), members.size()))
         return std::unexpected(GuiException("List geometry out of range"));
     columns_ = static_cast<std::size_t>(columns);
     if (!members.empty())
@@ -514,12 +515,14 @@ bool ListWidget::remove_child(Widget& member) {
     auto parent = member.parent();
     if (!parent || &parent->get() != this)
         return Widget::remove_child(member);
-    auto child = std::ranges::find_if(members, [&](auto const& row) { return row.get() == &member; });
+    auto child =
+        std::ranges::find_if(members, [&](auto const& row) { return row.get() == &member; });
     return remove_child_at(child - members.begin());
 }
 
 bool ListWidget::remove_child(String const& name) {
-    auto child = std::ranges::find_if(members, [&](auto const& row) { return row->name() == name; });
+    auto child =
+        std::ranges::find_if(members, [&](auto const& row) { return row->name() == name; });
     return remove_child_at(child - members.begin());
 }
 

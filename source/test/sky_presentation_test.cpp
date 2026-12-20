@@ -135,24 +135,28 @@ const GameTestRegistration FLOATING_DUNGEON_PARALLAX(
         auto textures = File::relative_to(overlay, "parallax/images/layout-sky-fade/base");
         ASSERT_TRUE(File::create_directories(textures));
         auto writeConfig = [&](String const& path, Json const& config) {
-            return config.repr().and_then(
-                [&](String const& text) { return File::write_file(text, File::relative_to(overlay, path)); });
+            return config.repr().and_then([&](String const& text) {
+                return File::write_file(text, File::relative_to(overlay, path));
+            });
         };
         SkyColoring sky;
         sky.mainColor = Color::rgba(255, 0, 255, 255);
         ASSERT_TRUE(writeConfig("layout-sky-fade.biome",
-                               JsonObject{{"name", "layout-sky-fade"},
-                                          {"parallax", "layout-sky-fade.parallax"},
-                                          {"skyOptions", JsonArray{sky.to_json()}}}));
-        ASSERT_TRUE(writeConfig("layout-sky-invalid.biome",
-                               JsonObject{{"name", "layout-sky-invalid"},
-                                          {"parallax", "layout-sky-fade.parallax"},
-                                          {"skyOptions", JsonArray{JsonObject{{"mainColor", false}}}}}));
-        ASSERT_TRUE(writeConfig("layout-sky-fade.parallax",
-                               JsonObject{{"layers", JsonArray{JsonObject{
-                                   {"kind", "layout-sky-fade"}, {"parallax", 1},
-                                   {"noRandomOffset", true}, {"nohueshift", true},
-                                   {"fadePercent", 0.5}}}}}));
+                                JsonObject{{"name", "layout-sky-fade"},
+                                           {"parallax", "layout-sky-fade.parallax"},
+                                           {"skyOptions", JsonArray{sky.to_json()}}}));
+        ASSERT_TRUE(
+            writeConfig("layout-sky-invalid.biome",
+                        JsonObject{{"name", "layout-sky-invalid"},
+                                   {"parallax", "layout-sky-fade.parallax"},
+                                   {"skyOptions", JsonArray{JsonObject{{"mainColor", false}}}}}));
+        ASSERT_TRUE(
+            writeConfig("layout-sky-fade.parallax",
+                        JsonObject{{"layers", JsonArray{JsonObject{{"kind", "layout-sky-fade"},
+                                                                   {"parallax", 1},
+                                                                   {"noRandomOffset", true},
+                                                                   {"nohueshift", true},
+                                                                   {"fadePercent", 0.5}}}}}));
         Image texture(1, 1, PixelFormat::RGBA32);
         ASSERT_TRUE(texture.set(0, 0, Vec4B{0, 0, 0, 255}));
         Buffer png;

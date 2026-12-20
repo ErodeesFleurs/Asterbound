@@ -96,7 +96,9 @@ operator>>(DataStream& ds, RemoteDamageNotification& notification) {
 }
 
 DamageManager::DamageManager(World& world, EntityMap const& entities, ConnectionId connectionId)
-    : world_(world), entities_(entities), connectionId_(connectionId) {}
+    : world_(world),
+      entities_(entities),
+      connectionId_(connectionId) {}
 
 std::expected<void, StarException> DamageManager::update(float dt) {
     auto const& entities = entities_.get();
@@ -164,9 +166,8 @@ bool DamageManager::begin_cooldown_(EntityHandle target, EntityHandle causing,
     return true;
 }
 
-std::expected<void, StarException> DamageManager::update_entity_(EntityHandle causing,
-                                                                  Entity& causingEntity,
-                                                                  QueryBuffer& buffer) {
+std::expected<void, StarException>
+DamageManager::update_entity_(EntityHandle causing, Entity& causingEntity, QueryBuffer& buffer) {
     auto& world = world_.get();
     auto const causingId = causing.id;
     auto sources = causingEntity.damage_sources();
@@ -304,9 +305,10 @@ List<DamageNotification> DamageManager::pull_pending_notifications() {
     return std::exchange(pendingNotifications_, {});
 }
 
-std::expected<void, StarException>
-DamageManager::select_line_(StaticList<Line2F, 2> const& lines, QueryBuffer& buffer,
-                            SimulationBatches const& batches, std::size_t grain) const {
+std::expected<void, StarException> DamageManager::select_line_(StaticList<Line2F, 2> const& lines,
+                                                               QueryBuffer& buffer,
+                                                               SimulationBatches const& batches,
+                                                               std::size_t grain) const {
     auto const& entities = entities_.get();
     auto const count = buffer.candidates.size();
     auto& intersections = buffer.intersections;
@@ -343,11 +345,13 @@ DamageManager::select_line_(StaticList<Line2F, 2> const& lines, QueryBuffer& buf
     if (!staged)
         return staged;
     auto ran = batches.run(tests.size(), grain,
-        [&](std::size_t first, std::size_t last, std::size_t) -> std::expected<void, StarException> {
-            for (auto i = first; i < last; ++i)
-                tests[i].intersects = EntityMap::line_hits_bounds(lines, tests[i].boxes);
-            return {};
-        });
+                           [&](std::size_t first, std::size_t last,
+                               std::size_t) -> std::expected<void, StarException> {
+                               for (auto i = first; i < last; ++i)
+                                   tests[i].intersects =
+                                       EntityMap::line_hits_bounds(lines, tests[i].boxes);
+                               return {};
+                           });
     if (!ran)
         return ran;
     for (auto const& test : tests)
@@ -357,8 +361,9 @@ DamageManager::select_line_(StaticList<Line2F, 2> const& lines, QueryBuffer& buf
     return {};
 }
 
-std::expected<void, StarException>
-DamageManager::query_hit_(DamageSource const& source, EntityId causingId, QueryBuffer& buffer) const {
+std::expected<void, StarException> DamageManager::query_hit_(DamageSource const& source,
+                                                             EntityId causingId,
+                                                             QueryBuffer& buffer) const {
     auto& world = world_.get();
     auto const& entities = entities_.get();
     buffer.hits.clear();
@@ -366,11 +371,13 @@ DamageManager::query_hit_(DamageSource const& source, EntityId causingId, QueryB
         if (buffer.bounds == bounds && buffer.revision == entities.spatial_revision())
             return {};
         buffer.candidates.clear();
-        auto result = entities.for_each_live_in(bounds, [&](EntityHandle handle, auto const& target)
-                                                    -> std::expected<void, StarException> {
-            buffer.candidates.emplace_back(std::ref(*target), handle);
-            return {};
-        });
+        auto result =
+            entities.for_each_live_in(bounds,
+                                      [&](EntityHandle handle, auto const& target)
+                                          -> std::expected<void, StarException> {
+                                          buffer.candidates.emplace_back(std::ref(*target), handle);
+                                          return {};
+                                      });
         if (!result)
             return result;
         buffer.bounds = bounds;
@@ -406,15 +413,15 @@ DamageManager::query_hit_(DamageSource const& source, EntityId causingId, QueryB
         [&](Candidate const& candidate) -> std::expected<std::optional<HitType>, StarException> {
         auto& target = candidate.target.get();
         if (!entities_.get().contains(candidate.handle) ||
-            !source.team.can_damage(target.get_team(), candidate.handle.id == source.sourceEntityId))
+            !source.team.can_damage(target.get_team(),
+                                    candidate.handle.id == source.sourceEntityId))
             return {};
         if (source.rayCheck) {
             if (polygon) {
                 if (auto origin = world.entity(source.sourceEntityId)) {
-                    auto overlap =
-                        world.geometry().rect_overlap(target.meta_bound_box().translated(
-                                                          target.position()),
-                                                      *buffer.bounds);
+                    auto overlap = world.geometry().rect_overlap(target.meta_bound_box().translated(
+                                                                     target.position()),
+                                                                 *buffer.bounds);
                     if (!overlap.is_empty()) {
                         auto collision =
                             world.line_tile_collision(overlap.center(), origin->position());

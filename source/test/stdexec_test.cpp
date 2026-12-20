@@ -207,14 +207,13 @@ TEST(Stdexec, BatchSenderRunsPartitionsAndLateStopPreservesCommittedValue) {
     SimulationBatches batches(runtime);
     std::array<unsigned, 4> calls{};
     std::array<std::size_t, 4> widths{};
-    auto sender = as_stdexec_sender(
-                      batches, 40, 10,
-                      [&](auto first, auto last,
-                          auto slot) -> std::expected<void, StarException> {
-                          ++calls[slot];
-                          widths[slot] = last - first;
-                          return {};
-                      }) |
+    auto sender = as_stdexec_sender(batches, 40, 10,
+                                    [&](auto first, auto last,
+                                        auto slot) -> std::expected<void, StarException> {
+                                        ++calls[slot];
+                                        widths[slot] = last - first;
+                                        return {};
+                                    }) |
                   stdexec::then([]() noexcept { return 7; });
     static_assert(stdexec::sender_to<decltype(sender), Receiver>);
     Observation result;
@@ -255,20 +254,20 @@ TEST(Stdexec, BatchSenderStopsUnstartedPartitionsAndErrorsOutrankStop) {
     stdexec::inplace_stop_source stop;
     std::binary_semaphore workerStarted{0}, releaseWorker{0};
     std::array<unsigned, 3> calls{};
-    auto sender = as_stdexec_sender(
-        batches, 30, 10,
-        [&](auto, auto, auto slot) -> std::expected<void, StarException> {
-            ++calls[slot];
-            if (slot == 1) {
-                workerStarted.release();
-                releaseWorker.acquire();
-            } else if (slot == 0) {
-                workerStarted.acquire();
-                stop.request_stop();
-                releaseWorker.release();
-            }
-            return {};
-        });
+    auto sender =
+        as_stdexec_sender(batches, 30, 10,
+                          [&](auto, auto, auto slot) -> std::expected<void, StarException> {
+                              ++calls[slot];
+                              if (slot == 1) {
+                                  workerStarted.release();
+                                  releaseWorker.acquire();
+                              } else if (slot == 0) {
+                                  workerStarted.acquire();
+                                  stop.request_stop();
+                                  releaseWorker.release();
+                              }
+                              return {};
+                          });
     Observation result;
     auto operation = stdexec::connect(std::move(sender), Receiver{result, stop.get_token()});
     stdexec::start(operation);
@@ -283,15 +282,15 @@ TEST(Stdexec, BatchSenderStopsUnstartedPartitionsAndErrorsOutrankStop) {
     ExecutionRuntime failingRuntime("stdexec batch error", 2);
     SimulationBatches failingBatches(failingRuntime);
     stdexec::inplace_stop_source failingStop;
-    auto failing = as_stdexec_sender(
-        failingBatches, 30, 10,
-        [&](auto, auto, auto slot) -> std::expected<void, StarException> {
-            if (slot == 0) {
-                failingStop.request_stop();
-                return std::unexpected(StarException("batch failure"));
-            }
-            return {};
-        });
+    auto failing =
+        as_stdexec_sender(failingBatches, 30, 10,
+                          [&](auto, auto, auto slot) -> std::expected<void, StarException> {
+                              if (slot == 0) {
+                                  failingStop.request_stop();
+                                  return std::unexpected(StarException("batch failure"));
+                              }
+                              return {};
+                          });
     Observation failed;
     auto failedOperation =
         stdexec::connect(std::move(failing), Receiver{failed, failingStop.get_token()});

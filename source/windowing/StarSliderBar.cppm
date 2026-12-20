@@ -20,8 +20,8 @@ struct SpinnerButtons {
 
     static std::expected<SpinnerButtons, StarException>
     attach(Widget& container, ButtonWidget::Defaults& defaults, int offset,
-           ButtonWidget::Images left, ButtonWidget::Images right,
-           WidgetCallbackFunc backward, WidgetCallbackFunc forward);
+           ButtonWidget::Images left, ButtonWidget::Images right, WidgetCallbackFunc backward,
+           WidgetCallbackFunc forward);
 };
 
 class SliderBarWidget final : public Widget {
@@ -85,4 +85,4 @@ export module star.slider_bar;
 export namespace Star {
 using ::Star::SliderBarWidget;
 using ::Star::SpinnerButtons;
-}
+}  // namespace Star

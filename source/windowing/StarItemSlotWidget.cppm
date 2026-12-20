@@ -47,7 +47,9 @@ public:
     void set_middle_click_callback(WidgetCallbackFunc callback);
     void set_item(std::shared_ptr<Item> const& item);
     std::shared_ptr<Item> item() const;
-    [[nodiscard]] std::shared_ptr<Item> const& item_ref() const& noexcept { return item_; }
+    [[nodiscard]] std::shared_ptr<Item> const& item_ref() const& noexcept {
+        return item_;
+    }
     std::shared_ptr<Item> const& item_ref() const&& = delete;
     void set_progress(float progress);
     void set_backing_image_affinity(bool full, bool empty);
@@ -73,7 +75,8 @@ private:
     class Batch {
     public:
         Batch(GuiContext& context, String const& backingImage)
-            : context_(context), backingImage_(backingImage) {}
+            : context_(context),
+              backingImage_(backingImage) {}
         [[nodiscard]] std::expected<std::shared_ptr<ItemSlotWidget>, StarException>
         create(std::shared_ptr<Item> const& item);
     private:

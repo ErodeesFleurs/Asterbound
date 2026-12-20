@@ -96,22 +96,24 @@ enum class SnapshotScenario : unsigned { Mixed, Concentrated, Dispersed, FastMov
 
 char const* snapshot_scenario_label(SnapshotScenario scenario) {
     switch (scenario) {
-    case SnapshotScenario::Mixed:
-        return "64 production grenades; 4 presence regions/client; alternating "
-               "overlapping/distant windows; mixed "
-               "legacy/current; High; 60Hz; 8 ticks; TCP consumers untimed";
-    case SnapshotScenario::Concentrated:
-        return "64 production grenades; 4 presence regions/client; all clients share one "
-               "identical alternating near/far window; mixed legacy/current; High; 60Hz; 8 "
-               "ticks; TCP consumers untimed";
-    case SnapshotScenario::Dispersed:
-        return "64 production grenades; 4-8 dispersed sites with per-site entity clusters and 4 "
-               "presence entities/client; per-site alternating near/far windows; mixed "
-               "legacy/current; High; 60Hz; 8 ticks; TCP consumers untimed";
-    case SnapshotScenario::FastMoving:
-        return "64 production grenades at 600 tiles/s; clients sweep 192 tiles/tick across 4 windows; "
-               "4 presence regions/client; mixed legacy/current; High; 60Hz; 8 ticks; TCP "
-               "consumers untimed";
+        case SnapshotScenario::Mixed:
+            return "64 production grenades; 4 presence regions/client; alternating "
+                   "overlapping/distant windows; mixed "
+                   "legacy/current; High; 60Hz; 8 ticks; TCP consumers untimed";
+        case SnapshotScenario::Concentrated:
+            return "64 production grenades; 4 presence regions/client; all clients share one "
+                   "identical alternating near/far window; mixed legacy/current; High; 60Hz; 8 "
+                   "ticks; TCP consumers untimed";
+        case SnapshotScenario::Dispersed:
+            return "64 production grenades; 4-8 dispersed sites with per-site entity clusters and "
+                   "4 "
+                   "presence entities/client; per-site alternating near/far windows; mixed "
+                   "legacy/current; High; 60Hz; 8 ticks; TCP consumers untimed";
+        case SnapshotScenario::FastMoving:
+            return "64 production grenades at 600 tiles/s; clients sweep 192 tiles/tick across 4 "
+                   "windows; "
+                   "4 presence regions/client; mixed legacy/current; High; 60Hz; 8 ticks; TCP "
+                   "consumers untimed";
     }
     return "";
 }
@@ -121,8 +123,7 @@ unsigned snapshot_site_count(unsigned clientCount) {
 }
 
 Vec2I dispersed_site_center(unsigned site) {
-    return Vec2I(224 + static_cast<int>(site % 4) * 512,
-                 512 + static_cast<int>(site / 4) * 1024);
+    return Vec2I(224 + static_cast<int>(site % 4) * 512, 512 + static_cast<int>(site / 4) * 1024);
 }
 
 Vec2F dispersed_entity_position(Vec2I center, unsigned local, unsigned siteEntities) {
@@ -388,38 +389,41 @@ std::expected<void, StarException> consume_snapshot(Root& root, SnapshotFixture&
 
 std::expected<void, StarException> move_snapshot_window(SnapshotFixture& fixture,
                                                         SnapshotClient& client,
-                                                        SnapshotScenario scenario,
-                                                        unsigned phase) {
+                                                        SnapshotScenario scenario, unsigned phase) {
     RectI window;
     switch (scenario) {
-    case SnapshotScenario::Mixed: {
-        // Original baseline: four heavily overlapping groups alternating between
-        // overlapping and distant windows.
-        int offset = phase % 2 ? 512 : 0;
-        window = RectI::with_size(
-            Vec2I(960 + offset + int(client.id % 4) * 8, 960), Vec2I(128, 96));
-        break;
-    }
-    case SnapshotScenario::Concentrated: {
-        // Every client shares the same window, so all share sector/entity work on
-        // each tick while still alternating near/far visibility.
-        int offset = phase % 2 ? 512 : 0;
-        window = RectI::with_size(Vec2I(960 + offset, 960), Vec2I(128, 96));
-        break;
-    }
-    case SnapshotScenario::Dispersed: {
-        Vec2I center = dispersed_site_center(client.site);
-        int offset = phase % 2 ? 160 : 0;
-        window = RectI::with_size(Vec2I(center.x() + offset - 64, center.y() - 48),
-                                  Vec2I(128, 96));
-        break;
-    }
-    case SnapshotScenario::FastMoving: {
-        unsigned pathPhase = (phase + client.index % 4) % 4;
-        window = RectI::with_size(Vec2I(960 + static_cast<int>(pathPhase) * 192, 960),
-                                  Vec2I(128, 96));
-        break;
-    }
+        case SnapshotScenario::Mixed:
+            {
+                // Original baseline: four heavily overlapping groups alternating between
+                // overlapping and distant windows.
+                int offset = phase % 2 ? 512 : 0;
+                window = RectI::with_size(Vec2I(960 + offset + int(client.id % 4) * 8, 960),
+                                          Vec2I(128, 96));
+                break;
+            }
+        case SnapshotScenario::Concentrated:
+            {
+                // Every client shares the same window, so all share sector/entity work on
+                // each tick while still alternating near/far visibility.
+                int offset = phase % 2 ? 512 : 0;
+                window = RectI::with_size(Vec2I(960 + offset, 960), Vec2I(128, 96));
+                break;
+            }
+        case SnapshotScenario::Dispersed:
+            {
+                Vec2I center = dispersed_site_center(client.site);
+                int offset = phase % 2 ? 160 : 0;
+                window = RectI::with_size(Vec2I(center.x() + offset - 64, center.y() - 48),
+                                          Vec2I(128, 96));
+                break;
+            }
+        case SnapshotScenario::FastMoving:
+            {
+                unsigned pathPhase = (phase + client.index % 4) % 4;
+                window = RectI::with_size(Vec2I(960 + static_cast<int>(pathPhase) * 192, 960),
+                                          Vec2I(128, 96));
+                break;
+            }
     }
     client.state->set_window(window);
     auto delta = client.state->write_delta();
@@ -432,45 +436,47 @@ std::expected<void, StarException> move_snapshot_window(SnapshotFixture& fixture
                                                       std::move(*delta))});
 }
 
-std::expected<void, StarException>
-apply_snapshot_liquids(WorldServer& world, SnapshotScenario scenario, unsigned clientCount,
-                       unsigned tick) {
+std::expected<void, StarException> apply_snapshot_liquids(WorldServer& world,
+                                                          SnapshotScenario scenario,
+                                                          unsigned clientCount, unsigned tick) {
     auto set = [&](Vec2I position) -> std::expected<void, StarException> {
         return world.set_liquid(position, LiquidId(1), 0.5f, 0.5f);
     };
     switch (scenario) {
-    case SnapshotScenario::Mixed:
-        return set(Vec2I(1024 + static_cast<int>(tick), 1024));
-    case SnapshotScenario::Concentrated: {
-        auto localNear = set(Vec2I(1024 + static_cast<int>(tick), 1024));
-        if (!localNear)
-            return localNear;
-        return set(Vec2I(1536 + static_cast<int>(tick), 1000));
-    }
-    case SnapshotScenario::Dispersed: {
-        unsigned sites = snapshot_site_count(clientCount);
-        for (unsigned site = 0; site < sites; ++site) {
-            Vec2I center = dispersed_site_center(site);
-            auto localNear =
-                set(Vec2I(center.x() - 20 + static_cast<int>(tick), center.y()));
-            if (!localNear)
-                return localNear;
-            auto localFar =
-                set(Vec2I(center.x() + 140 + static_cast<int>(tick), center.y()));
-            if (!localFar)
-                return localFar;
-        }
-        return {};
-    }
-    case SnapshotScenario::FastMoving:
-        for (unsigned phase = 0; phase < 4; ++phase) {
-            auto liquid = set(Vec2I(960 + static_cast<int>(phase) * 192 + 48 +
-                                        static_cast<int>(tick),
-                                    960 + 48));
-            if (!liquid)
-                return liquid;
-        }
-        return {};
+        case SnapshotScenario::Mixed:
+            return set(Vec2I(1024 + static_cast<int>(tick), 1024));
+        case SnapshotScenario::Concentrated:
+            {
+                auto localNear = set(Vec2I(1024 + static_cast<int>(tick), 1024));
+                if (!localNear)
+                    return localNear;
+                return set(Vec2I(1536 + static_cast<int>(tick), 1000));
+            }
+        case SnapshotScenario::Dispersed:
+            {
+                unsigned sites = snapshot_site_count(clientCount);
+                for (unsigned site = 0; site < sites; ++site) {
+                    Vec2I center = dispersed_site_center(site);
+                    auto localNear =
+                        set(Vec2I(center.x() - 20 + static_cast<int>(tick), center.y()));
+                    if (!localNear)
+                        return localNear;
+                    auto localFar =
+                        set(Vec2I(center.x() + 140 + static_cast<int>(tick), center.y()));
+                    if (!localFar)
+                        return localFar;
+                }
+                return {};
+            }
+        case SnapshotScenario::FastMoving:
+            for (unsigned phase = 0; phase < 4; ++phase) {
+                auto liquid =
+                    set(Vec2I(960 + static_cast<int>(phase) * 192 + 48 + static_cast<int>(tick),
+                              960 + 48));
+                if (!liquid)
+                    return liquid;
+            }
+            return {};
     }
     return {};
 }
@@ -521,9 +527,8 @@ prepare_snapshot_fixture(Root& root, unsigned clientCount, SnapshotScenario scen
                 return std::unexpected(std::move(generated.error()));
         }
     } else {
-        RectI region = scenario == SnapshotScenario::FastMoving
-                           ? RectI(896, 896, 1728, 1152)
-                           : RectI(896, 896, 1664, 1152);
+        RectI region = scenario == SnapshotScenario::FastMoving ? RectI(896, 896, 1728, 1152)
+                                                                : RectI(896, 896, 1664, 1152);
         auto generated = fixture.world->generate_region(region);
         if (!generated)
             return std::unexpected(std::move(generated.error()));
@@ -632,8 +637,7 @@ void snapshot_many_clients(benchmark::State& state, PerformanceBenchmarkSession&
     auto clientCount = static_cast<unsigned>(state.range(0));
     std::uint64_t packets = 0, payloadBytes = 0, creates = 0, destroys = 0, deltas = 0, sectors = 0,
                   liquids = 0;
-    std::uint64_t stepPackets = 0, entityUpdatePackets = 0, tileUpdatePackets = 0,
-                  otherPackets = 0;
+    std::uint64_t stepPackets = 0, entityUpdatePackets = 0, tileUpdatePackets = 0, otherPackets = 0;
     std::uint64_t wireEncodeCalls = 0, wireEncodedBytes = 0;
     std::uint64_t clientStateEncodes = 0, clientStateBytes = 0;
     std::uint64_t updateNs = 0, consumeNs = 0;
@@ -729,8 +733,8 @@ void snapshot_many_clients(benchmark::State& state, PerformanceBenchmarkSession&
             session.fail(state, "Snapshot benchmark wire encode count disagrees with packet count");
             success = false;
         }
-        if (success && (fixture.wireEncodedBytes < fixture.payloadBytes ||
-                        fixture.clientStateBytes == 0)) {
+        if (success &&
+            (fixture.wireEncodedBytes < fixture.payloadBytes || fixture.clientStateBytes == 0)) {
             session.fail(state,
                          "Snapshot benchmark metrics omitted wire or client-state payload bytes");
             success = false;
@@ -770,15 +774,15 @@ void snapshot_many_clients(benchmark::State& state, PerformanceBenchmarkSession&
         benchmark::Counter(double(packets), benchmark::Counter::kAvgIterations);
     state.counters["payload_bytes"] =
         benchmark::Counter(double(payloadBytes), benchmark::Counter::kAvgIterations);
-    state.counters["packets_per_client_tick"] = benchmark::Counter(
-        double(packets) / (double(clientCount) * NETWORK_TICKS),
-        benchmark::Counter::kAvgIterations);
+    state.counters["packets_per_client_tick"] =
+        benchmark::Counter(double(packets) / (double(clientCount) * NETWORK_TICKS),
+                           benchmark::Counter::kAvgIterations);
     state.counters["payload_bytes_per_tick"] =
         benchmark::Counter(double(payloadBytes) / NETWORK_TICKS,
                            benchmark::Counter::kAvgIterations);
-    state.counters["payload_bytes_per_client_tick"] = benchmark::Counter(
-        double(payloadBytes) / (double(clientCount) * NETWORK_TICKS),
-        benchmark::Counter::kAvgIterations);
+    state.counters["payload_bytes_per_client_tick"] =
+        benchmark::Counter(double(payloadBytes) / (double(clientCount) * NETWORK_TICKS),
+                           benchmark::Counter::kAvgIterations);
     if (packets != 0)
         state.counters["bytes_per_packet"] = double(payloadBytes) / double(packets);
     state.counters["entity_creates"] =
@@ -810,11 +814,9 @@ void snapshot_many_clients(benchmark::State& state, PerformanceBenchmarkSession&
     state.counters["client_state_bytes"] =
         benchmark::Counter(double(clientStateBytes), benchmark::Counter::kAvgIterations);
     state.counters["update_ns_per_tick"] =
-        benchmark::Counter(double(updateNs) / NETWORK_TICKS,
-                           benchmark::Counter::kAvgIterations);
+        benchmark::Counter(double(updateNs) / NETWORK_TICKS, benchmark::Counter::kAvgIterations);
     state.counters["consume_ns_per_tick"] =
-        benchmark::Counter(double(consumeNs) / NETWORK_TICKS,
-                           benchmark::Counter::kAvgIterations);
+        benchmark::Counter(double(consumeNs) / NETWORK_TICKS, benchmark::Counter::kAvgIterations);
     state.counters["observed_tick_ns"] =
         benchmark::Counter(double(updateNs + consumeNs) / NETWORK_TICKS,
                            benchmark::Counter::kAvgIterations);
@@ -831,19 +833,18 @@ void snapshot_many_clients(benchmark::State& state, PerformanceBenchmarkSession&
 
 std::expected<void, StarException>
 register_network_performance_benchmarks(PerformanceBenchmarkSession& session) {
-    auto registerScenario = [sessionPtr = &session](char const* name,
-                                                    SnapshotScenario scenario) {
-        benchmark::RegisterBenchmark(name, [sessionPtr, scenario](benchmark::State& state) {
-            snapshot_many_clients(state, *sessionPtr, scenario);
-        })
+    auto registerScenario = [sessionPtr = &session](char const* name, SnapshotScenario scenario) {
+        benchmark::RegisterBenchmark(name,
+                                     [sessionPtr, scenario](benchmark::State& state) {
+                                         snapshot_many_clients(state, *sessionPtr, scenario);
+                                     })
             ->Arg(4)
             ->Arg(16)
             ->Arg(64)
             ->Unit(benchmark::kMillisecond);
     };
     registerScenario("Network/SnapshotManyClients", SnapshotScenario::Mixed);
-    registerScenario("Network/SnapshotManyClients/Concentrated",
-                     SnapshotScenario::Concentrated);
+    registerScenario("Network/SnapshotManyClients/Concentrated", SnapshotScenario::Concentrated);
     registerScenario("Network/SnapshotManyClients/Dispersed", SnapshotScenario::Dispersed);
     registerScenario("Network/SnapshotManyClients/FastMoving", SnapshotScenario::FastMoving);
     return {};

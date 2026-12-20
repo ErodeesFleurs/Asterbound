@@ -64,19 +64,19 @@ CollisionGenerator::get_blocks(RectI const& region) const {
         return list;
     }
 
-    auto partitions = std::span(partitions_).first(
-        SimulationBatches::partition_count(count, COLLISION_PARTITION_GRAIN));
-    auto ran = batches_.run(
-        count, COLLISION_PARTITION_GRAIN,
-        [&](std::size_t first, std::size_t last,
-            std::size_t slot) -> std::expected<void, StarException> {
-            auto& partition = partitions[slot];
-            partition.marching.clear();
-            partition.platforms.clear();
-            append_marching_squares_(partition.marching, region, first, last);
-            append_platforms_(partition.platforms, region, first, last);
-            return {};
-        });
+    auto partitions =
+        std::span(partitions_)
+            .first(SimulationBatches::partition_count(count, COLLISION_PARTITION_GRAIN));
+    auto ran = batches_.run(count, COLLISION_PARTITION_GRAIN,
+                            [&](std::size_t first, std::size_t last,
+                                std::size_t slot) -> std::expected<void, StarException> {
+                                auto& partition = partitions[slot];
+                                partition.marching.clear();
+                                partition.platforms.clear();
+                                append_marching_squares_(partition.marching, region, first, last);
+                                append_platforms_(partition.platforms, region, first, last);
+                                return {};
+                            });
     if (!ran)
         return std::unexpected(std::move(ran.error()));
 
@@ -145,9 +145,8 @@ void CollisionGenerator::append_platforms_(List<CollisionBlock>& list, RectI con
     });
 }
 
-void CollisionGenerator::append_marching_squares_(List<CollisionBlock>& list,
-                                                  RectI const& region, std::size_t first,
-                                                  std::size_t last) const {
+void CollisionGenerator::append_marching_squares_(List<CollisionBlock>& list, RectI const& region,
+                                                  std::size_t first, std::size_t last) const {
     // Half-tile offsets clockwise around the square, plus its center (index 8).
     static Vec2F const offsets[] = {Vec2F(0.5, 0.5), Vec2F(0.5, 1.0), Vec2F(0.5, 1.5),
                                     Vec2F(1.0, 1.5), Vec2F(1.5, 1.5), Vec2F(1.5, 1.0),
@@ -189,17 +188,14 @@ void CollisionGenerator::append_marching_squares_(List<CollisionBlock>& list,
             collision_kind_(x + 2, y + 1) < SOLID && collision_kind_(x, y - 1) < SOLID) {
             addShape(16);
         } else if (mask == 8 && collision_kind_(x - 1, y) >= SOLID &&
-                   collision_kind_(x - 1, y + 1) < SOLID &&
-                   collision_kind_(x + 1, y - 1) < SOLID) {
+                   collision_kind_(x - 1, y + 1) < SOLID && collision_kind_(x + 1, y - 1) < SOLID) {
             addShape(17);
         } else if (mask == 13 && collision_kind_(x, y + 2) >= SOLID &&
-                   collision_kind_(x + 1, y + 2) < SOLID &&
-                   collision_kind_(x + 2, y) >= SOLID) {
+                   collision_kind_(x + 1, y + 2) < SOLID && collision_kind_(x + 2, y) >= SOLID) {
             addShape(18);
             addShape(19);
         } else if (mask == 14 && collision_kind_(x, y + 2) < SOLID &&
-                   collision_kind_(x + 1, y + 2) >= SOLID &&
-                   collision_kind_(x - 1, y) >= SOLID) {
+                   collision_kind_(x + 1, y + 2) >= SOLID && collision_kind_(x - 1, y) >= SOLID) {
             addShape(20);
             addShape(21);
         } else {

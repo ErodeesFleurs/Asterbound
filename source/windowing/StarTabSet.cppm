@@ -38,9 +38,10 @@ public:
     void set_size(Vec2I const& size) override;
     [[nodiscard]] std::expected<void, StarException> update(float dt) override;
 
-    [[nodiscard]] std::expected<void, StarException>
-    add_tab(String const& widgetName, std::shared_ptr<Widget> widget, String const& title,
-            ButtonWidget::Defaults& defaults);
+    [[nodiscard]] std::expected<void, StarException> add_tab(String const& widgetName,
+                                                             std::shared_ptr<Widget> widget,
+                                                             String const& title,
+                                                             ButtonWidget::Defaults& defaults);
 
     std::size_t tab_count() const;
     [[nodiscard]] std::expected<void, StarException> tab_select(std::size_t page);
@@ -55,7 +56,8 @@ private:
     };
     [[nodiscard]] bool paired_(std::size_t page) const;
     [[nodiscard]] std::expected<void, StarException> layout_();
-    [[nodiscard]] std::expected<bool, StarException> setup_draw_region(RectI const& region) override;
+    [[nodiscard]] std::expected<bool, StarException>
+    setup_draw_region(RectI const& region) override;
     [[nodiscard]] std::expected<void, StarException> refresh_buttons_();
     void fit_rows_();
 

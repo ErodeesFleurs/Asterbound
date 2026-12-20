@@ -22,7 +22,9 @@ using StepStreamException = StarError<StepStreamExceptionTag, StarException>;
 template <std::floating_point T, typename Storage = T>
 class NetElementFloating : public NetElement {
 public:
-    NetElementFloating() requires std::is_default_constructible_v<Storage> = default;
+    NetElementFloating()
+    requires std::is_default_constructible_v<Storage>
+    = default;
     explicit NetElementFloating(Storage storage) : storage_(std::move(storage)) {}
     NetElementFloating(NetElementFloating const&) = default;
     NetElementFloating& operator=(NetElementFloating const&) = default;

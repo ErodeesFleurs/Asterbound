@@ -10,7 +10,6 @@ class NetChangeHistory {
     using Entry = std::pair<std::uint64_t, Change>;
     std::deque<Entry> entries_;
     std::uint64_t floor_ = 0;
-
 public:
     void reset(std::uint64_t floor = 0) {
         entries_.clear();
@@ -26,7 +25,9 @@ public:
             entries_.pop_front();
     }
 
-    std::uint64_t floor() const { return floor_; }
+    std::uint64_t floor() const {
+        return floor_;
+    }
 
     bool has_suffix(std::uint64_t version) const {
         return !entries_.empty() && entries_.back().first >= version;

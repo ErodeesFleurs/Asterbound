@@ -42,7 +42,9 @@ public:
     [[nodiscard]] static std::expected<List<Drawable>, StarException>
     parse_drawables(GuiContext& context, Json const& config);
 
-    bool interactive() const override { return false; }
+    bool interactive() const override {
+        return false;
+    }
     [[nodiscard]] std::expected<void, StarException> set_image(String const& image);
     [[nodiscard]] std::expected<void, StarException> set_image(String const& image,
                                                                Layout const& layout);
@@ -57,15 +59,17 @@ public:
     [[nodiscard]] std::expected<void, StarException> set_trim(bool trim);
     [[nodiscard]] std::expected<void, StarException> set_max_size(Vec2I const& size);
     [[nodiscard]] std::expected<void, StarException> set_min_size(Vec2I const& size);
-    void set_offset(Vec2I const& offset) { offset_ = offset; }
+    void set_offset(Vec2I const& offset) {
+        offset_ = offset;
+    }
     RectI screen_bound_rect() const override;
 protected:
     [[nodiscard]] std::expected<void, StarException> render_impl() override;
 private:
     [[nodiscard]] std::expected<void, StarException> apply_layout_(Layout const& layout);
-    [[nodiscard]] std::expected<void, StarException> transform_(ImageMetadataDatabase const& metadata,
-                                                               List<Drawable> const& source,
-                                                               Layout const& layout);
+    [[nodiscard]] std::expected<void, StarException>
+    transform_(ImageMetadataDatabase const& metadata, List<Drawable> const& source,
+               Layout const& layout);
     List<Drawable> baseDrawables_;
     List<Drawable> transformed_;
     Layout layout_;

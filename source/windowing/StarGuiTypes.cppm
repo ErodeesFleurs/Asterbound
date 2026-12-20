@@ -29,7 +29,8 @@ struct ImageStretchSet {
 
     enum class NullImage { Reject, Clear };
 
-    [[nodiscard]] std::expected<void, StarException> set_images(Json const& images, NullImage nulls) {
+    [[nodiscard]] std::expected<void, StarException> set_images(Json const& images,
+                                                                NullImage nulls) {
         auto read = [&](String const& key) -> std::expected<std::string_view, StarException> {
             auto field = images.find(key);
             if (!field)

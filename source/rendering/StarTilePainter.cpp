@@ -630,8 +630,8 @@ TilePainter::sample_surface_tiles_(WorldRenderData const& renderData, Vec2I cons
             auto const index = (y * width + x) * 4 * sizeof(float);
             if (std::memcmp(materialForeground_.span().data() + index, foreground.data(),
                             4 * sizeof(float)) ||
-                std::memcmp(materialResponse_.span().data() + index + sizeof(float),
-                            &response[1], sizeof(float)))
+                std::memcmp(materialResponse_.span().data() + index + sizeof(float), &response[1],
+                            sizeof(float)))
                 changedTerrain_.combine(texel);
             write_float_pixel(materialBackground_, texel, background);
             write_float_pixel(materialForeground_, texel, foreground);
@@ -846,7 +846,7 @@ TilePainter::bind_terrain_pass(bool bounce, std::span<RectF const> casterBounds)
             return result;
     }
     if (auto result = renderer_->set_effect_texture("materialForeground",
-                                                     grid ? shadowGrid_ : materialForeground_);
+                                                    grid ? shadowGrid_ : materialForeground_);
         !result)
         return result;
     if (bounce) {

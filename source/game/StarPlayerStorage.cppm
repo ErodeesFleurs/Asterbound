@@ -65,7 +65,8 @@ public:
     [[nodiscard]] std::expected<std::shared_ptr<Player>, StarException>
     load_player(Uuid const& uuid);
     // Returns false without touching files if the captured save is no longer current.
-    [[nodiscard]] std::expected<bool, StarException> delete_player(StoredPlayerSnapshot const& snapshot);
+    [[nodiscard]] std::expected<bool, StarException>
+    delete_player(StoredPlayerSnapshot const& snapshot);
     [[nodiscard]] std::expected<void, StarException> delete_player(Uuid const& uuid);
 
     [[nodiscard]] std::expected<WorldChunks, StarException> load_ship_data(Uuid const& uuid);

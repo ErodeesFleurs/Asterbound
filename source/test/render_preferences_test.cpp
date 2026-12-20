@@ -75,8 +75,9 @@ TEST(RenderPreferences, OnlyExactZeroIsUnlimitedAtTheFloatSchedulingBoundary) {
         return prefs.observe(config);
     };
     auto checkSchedule = [&](bool unlimited) {
-        auto now = std::chrono::time_point<std::chrono::steady_clock, std::chrono::duration<double>>{
-            std::chrono::seconds(1)};
+        auto now =
+            std::chrono::time_point<std::chrono::steady_clock, std::chrono::duration<double>>{
+                std::chrono::seconds(1)};
         FixedScheduler scheduler;
         float const volatile controllerRate = static_cast<float>(prefs.fpsLimit);
         scheduler.set_render_rate(controllerRate, now);
@@ -106,7 +107,7 @@ TEST(RenderPreferences, OnlyExactZeroIsUnlimitedAtTheFloatSchedulingBoundary) {
     accepts(MIN_CAP);
     accepts(CUSTOM_CAP);
     constexpr double FLOAT_SUBNORMAL = std::numeric_limits<float>::denorm_min();
-    rejects(1);                     // Smallest positive binary64.
+    rejects(1);                      // Smallest positive binary64.
     rejects(0x8000000000000001ull);  // DAZ must not accept it as signed zero.
     rejects(std::bit_cast<std::uint64_t>(FLOAT_SUBNORMAL / 4));
 

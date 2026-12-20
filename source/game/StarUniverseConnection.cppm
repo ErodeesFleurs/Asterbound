@@ -120,7 +120,7 @@ private:
 
     UniverseConnection() = default;
     [[nodiscard]] std::expected<void, StarException> flush_prepared_(PacketSocket& socket,
-                                                                    std::stop_token stop = {});
+                                                                     std::stop_token stop = {});
 
     mutable std::mutex mutex_;
     std::unique_ptr<PacketSocket> packetSocket_;
@@ -147,8 +147,11 @@ public:
     // another batch. Reserved prepared bytes are conservative upper bounds and
     // are replaced by actual socket bytes when compression commits them.
     struct SendLimits {
-        constexpr SendLimits() : lowWatermarkBytes(1u << 20), highWatermarkBytes(4u << 20),
-                                 hardLimitBytes(16u << 20), writeBudgetBytes(256u << 10) {}
+        constexpr SendLimits()
+            : lowWatermarkBytes(1u << 20),
+              highWatermarkBytes(4u << 20),
+              hardLimitBytes(16u << 20),
+              writeBudgetBytes(256u << 10) {}
         std::size_t lowWatermarkBytes;
         std::size_t highWatermarkBytes;
         std::size_t hardLimitBytes;

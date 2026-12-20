@@ -241,8 +241,8 @@ private:
                                    StarException>
 WorldLayout::get_biome(BiomeIndex index) const {
     if (index == NULL_BIOME_INDEX || index > biomes_.size())
-        return std::unexpected(StarException(
-            "WorldLayout::get_biome called with null or out of range BiomeIndex"));
+        return std::unexpected(
+            StarException("WorldLayout::get_biome called with null or out of range BiomeIndex"));
     return std::cref(biomes_[index - 1]);
 }
 
@@ -250,8 +250,8 @@ WorldLayout::get_biome(BiomeIndex index) const {
     std::reference_wrapper<std::shared_ptr<TerrainSelector const> const>, StarException>
 WorldLayout::get_terrain_selector(TerrainSelectorIndex index) const {
     if (index == NULL_TERRAIN_SELECTOR_INDEX || index > terrainSelectors_.size())
-        return std::unexpected(StarException(
-            "WorldLayout::get_terrain_selector called with null or out of range TerrainSelectorIndex"));
+        return std::unexpected(StarException("WorldLayout::get_terrain_selector called with null "
+                                             "or out of range TerrainSelectorIndex"));
     return std::cref(terrainSelectors_[index - 1]);
 }
 

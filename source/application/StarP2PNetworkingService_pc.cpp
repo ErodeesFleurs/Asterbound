@@ -446,8 +446,8 @@ PcP2PNetworkingService::connect_to_peer(P2PNetworkingPeerId peerId) {
 #ifdef STAR_ENABLE_STEAM_INTEGRATION
     if (auto id = std::get_if<std::uint64_t>(&*parsed))
         return std::unique_ptr<P2PSocket>(
-            create_steam_p2_p_socket_(CSteamID(static_cast<::uint64>(*id)),
-                                      SteamSession::Outgoing, retired));
+            create_steam_p2_p_socket_(CSteamID(static_cast<::uint64>(*id)), SteamSession::Outgoing,
+                                      retired));
 #endif
 
 #ifdef STAR_ENABLE_DISCORD_INTEGRATION
@@ -601,8 +601,8 @@ auto PcP2PNetworkingService::create_steam_p2_p_socket_(CSteamID steamId, SteamSe
 
         // A superseded admission must not be returned alongside its replacement.
         // Move it out before erasing so the caller destroys it after releasing the locks.
-        auto pending = std::ranges::find(pendingIncomingConnections_, &old,
-                                         &std::unique_ptr<P2PSocket>::get);
+        auto pending =
+            std::ranges::find(pendingIncomingConnections_, &old, &std::unique_ptr<P2PSocket>::get);
         if (pending != pendingIncomingConnections_.end()) {
             retired = std::move(*pending);
             pendingIncomingConnections_.erase(pending);

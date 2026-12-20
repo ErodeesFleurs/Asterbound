@@ -287,8 +287,8 @@ public:
     asset_source_path_for_name(String const&) const&& = delete;
 
     // Read an indexed path directly from one provider, even if shadowed in the VFS.
-    [[nodiscard]] std::expected<String, StarException>
-    source_bytes(String const& sourcePath, String const& path) const;
+    [[nodiscard]] std::expected<String, StarException> source_bytes(String const& sourcePath,
+                                                                    String const& path) const;
 
     // An imperfect sha256 digest of the contents of all combined asset sources.
     // Useful for detecting if there are mismatched assets between a client and

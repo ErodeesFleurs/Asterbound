@@ -3037,8 +3037,8 @@ const GameTestRegistration SHARD_SEND_BUDGET_ISOLATES_STALLED_DATAGRAMS(
             ASSERT_TRUE((*fast)->send_packets({std::make_shared<ProtocolRequestPacket>(version)}));
         ASSERT_EQ((*fast)->write_data_bounded(0), false);
         ASSERT_TRUE((*server)->add_connection(2, UniverseConnection(std::move(*fast))));
-        ASSERT_TRUE(wait_for_test_condition([&] { return delivered == 3; },
-                                            std::chrono::seconds(2)));
+        ASSERT_TRUE(
+            wait_for_test_condition([&] { return delivered == 3; }, std::chrono::seconds(2)));
         auto returned = (*server)->remove_connection(1);
         ASSERT_TRUE(returned) << returned.error().what();
         ASSERT_TRUE((*server)->close());
@@ -3068,8 +3068,8 @@ const GameTestRegistration PREPARED_SEND_REJECTED_SCHEDULER(
         ASSERT_TRUE(scheduler) << scheduler.error().what();
         auto server = UniverseConnectionServer::create(
             fixture.root().logger(),
-            [](UniverseConnectionServer&, ConnectionId, List<std::shared_ptr<Packet>>)
-                -> std::expected<void, StarException> { return {}; },
+            [](UniverseConnectionServer&, ConnectionId,
+               List<std::shared_ptr<Packet>>) -> std::expected<void, StarException> { return {}; },
             1, {}, *scheduler);
         ASSERT_TRUE(server) << server.error().what();
         auto pair = connection_test_tcp_pair(fixture.root().logger());
@@ -3083,8 +3083,8 @@ const GameTestRegistration PREPARED_SEND_REJECTED_SCHEDULER(
         // Stopped. The head must not be lost or endlessly resubmitted.
         ASSERT_TRUE(runtime.finish());
         auto payload = ByteArray(4096, 'r');
-        ASSERT_TRUE((*server)->enqueue_packet(
-            1, std::make_shared<WorldParametersUpdatePacket>(payload)));
+        ASSERT_TRUE(
+            (*server)->enqueue_packet(1, std::make_shared<WorldParametersUpdatePacket>(payload)));
         ASSERT_TRUE((*server)->enqueue_packet(1, std::make_shared<ProtocolRequestPacket>(97)));
         ASSERT_EQ(client.receive_any(2000), true);
         auto packet = client.pull_single();
@@ -3103,8 +3103,8 @@ const GameTestRegistration PREPARED_TCP_STREAM_COMPRESSION_PRESERVES_ORDER(
         ASSERT_TRUE(scheduler) << scheduler.error().what();
         auto server = UniverseConnectionServer::create(
             fixture.root().logger(),
-            [](UniverseConnectionServer&, ConnectionId, List<std::shared_ptr<Packet>>)
-                -> std::expected<void, StarException> { return {}; },
+            [](UniverseConnectionServer&, ConnectionId,
+               List<std::shared_ptr<Packet>>) -> std::expected<void, StarException> { return {}; },
             1, UniverseConnectionServer::SendLimits{}, *scheduler);
         ASSERT_TRUE(server) << server.error().what();
         auto pair = connection_test_tcp_pair(fixture.root().logger());
@@ -3118,14 +3118,12 @@ const GameTestRegistration PREPARED_TCP_STREAM_COMPRESSION_PRESERVES_ORDER(
         ASSERT_TRUE(clientTransport) << clientTransport.error().what();
         (*serverTransport)->set_compression_stream_enabled(true);
         (*clientTransport)->set_compression_stream_enabled(true);
-        ASSERT_TRUE(
-            (*server)->add_connection(1, UniverseConnection(std::move(*serverTransport))));
+        ASSERT_TRUE((*server)->add_connection(1, UniverseConnection(std::move(*serverTransport))));
         UniverseConnection client(std::move(*clientTransport));
-        List<ByteArray> payloads{ByteArray(2048, 'a'), ByteArray(3072, 'b'),
-                                 ByteArray(4096, 'c')};
+        List<ByteArray> payloads{ByteArray(2048, 'a'), ByteArray(3072, 'b'), ByteArray(4096, 'c')};
         for (auto const& payload : payloads) {
-            ASSERT_TRUE((*server)->send_packets(
-                1, {std::make_shared<ClientContextUpdatePacket>(payload)}));
+            ASSERT_TRUE(
+                (*server)->send_packets(1, {std::make_shared<ClientContextUpdatePacket>(payload)}));
         }
         for (auto const& payload : payloads) {
             ASSERT_EQ(client.receive_any(2000), true);
@@ -3154,8 +3152,8 @@ const GameTestRegistration PREPARED_SEND_WATERMARKS_AND_HARD_LIMIT(
         limits.hardLimitBytes = 128 * 1024;
         auto server = UniverseConnectionServer::create(
             fixture.root().logger(),
-            [](UniverseConnectionServer&, ConnectionId, List<std::shared_ptr<Packet>>)
-                -> std::expected<void, StarException> { return {}; },
+            [](UniverseConnectionServer&, ConnectionId,
+               List<std::shared_ptr<Packet>>) -> std::expected<void, StarException> { return {}; },
             1, limits, *scheduler);
         ASSERT_TRUE(server) << server.error().what();
         auto makePacket = [](std::size_t size, char fill) {
@@ -3175,8 +3173,7 @@ const GameTestRegistration PREPARED_SEND_WATERMARKS_AND_HARD_LIMIT(
         auto clientTransport =
             TcpPacketSocket::open(fixture.root().logger(), std::move(clientSocket));
         ASSERT_TRUE(clientTransport) << clientTransport.error().what();
-        ASSERT_TRUE(
-            (*server)->add_connection(1, UniverseConnection(std::move(*serverTransport))));
+        ASSERT_TRUE((*server)->add_connection(1, UniverseConnection(std::move(*serverTransport))));
         UniverseConnection client(std::move(*clientTransport));
 
         List<ByteArray> sentPayloads;
@@ -3216,8 +3213,7 @@ const GameTestRegistration PREPARED_SEND_WATERMARKS_AND_HARD_LIMIT(
                 break;
             }
         }
-        ASSERT_TRUE(resumed) << "received=" << received.size()
-                             << " sent=" << sentPayloads.size();
+        ASSERT_TRUE(resumed) << "received=" << received.size() << " sent=" << sentPayloads.size();
         ASSERT_EQ(received.size(), sentPayloads.size());
         for (std::size_t i = 0; i < sentPayloads.size(); ++i)
             EXPECT_EQ(received[i], sentPayloads[i]);
@@ -3237,8 +3233,8 @@ const GameTestRegistration PREPARED_SEND_WATERMARKS_AND_HARD_LIMIT(
         auto hardServerTransport =
             TcpPacketSocket::open(fixture.root().logger(), std::move(hardServerSocket));
         ASSERT_TRUE(hardServerTransport) << hardServerTransport.error().what();
-        ASSERT_TRUE((*server)->add_connection(
-            2, UniverseConnection(std::move(*hardServerTransport))));
+        ASSERT_TRUE(
+            (*server)->add_connection(2, UniverseConnection(std::move(*hardServerTransport))));
         bool overflowed = false;
         std::size_t acceptedHard = 0;
         for (unsigned i = 0; i < 16; ++i) {
@@ -3287,16 +3283,16 @@ const GameTestRegistration PREPARED_SEND_REMOVAL_DRAINS_IN_ORDER(
         std::promise<void> release;
         auto gate = release.get_future().share();
         ASSERT_NE(blocker.submit([gate](std::stop_token) -> ExecutionResult {
-                      gate.wait_for(std::chrono::seconds(5));
-                      return ExecutionStatus::Succeeded;
-                  }),
+            gate.wait_for(std::chrono::seconds(5));
+            return ExecutionStatus::Succeeded;
+        }),
                   0u);
         std::promise<void> visited;
         auto firstPoll = visited.get_future();
         auto server = UniverseConnectionServer::create(
             fixture.root().logger(),
-            [&](UniverseConnectionServer&, ConnectionId, List<std::shared_ptr<Packet>>)
-                -> std::expected<void, StarException> {
+            [&](UniverseConnectionServer&, ConnectionId,
+                List<std::shared_ptr<Packet>>) -> std::expected<void, StarException> {
                 visited.set_value();
                 return {};
             },
@@ -3325,8 +3321,8 @@ const GameTestRegistration PREPARED_SEND_REMOVAL_DRAINS_IN_ORDER(
         ASSERT_TRUE((*server)->add_connection(1, std::move(pending)));
         ASSERT_EQ(firstPoll.wait_for(std::chrono::seconds(2)), std::future_status::ready);
         for (VersionNumber version = 2; version <= 8; ++version) {
-            ASSERT_TRUE((*server)->send_packets(
-                1, {std::make_shared<ProtocolRequestPacket>(version)}));
+            ASSERT_TRUE(
+                (*server)->send_packets(1, {std::make_shared<ProtocolRequestPacket>(version)}));
         }
         auto removed = (*server)->remove_connection(1);
         ASSERT_TRUE(removed) << removed.error().what();
@@ -3925,16 +3921,15 @@ const GameTestRegistration UNIVERSE_CONNECTIONS_TCP_PEER_RESET_ISOLATES_CLIENT(
         ASSERT_TRUE(scheduler) << scheduler.error().what();
         auto server = UniverseConnectionServer::create(
             fixture.root().logger(),
-            [](UniverseConnectionServer&, ConnectionId, List<std::shared_ptr<Packet>>)
-                -> std::expected<void, StarException> { return {}; },
+            [](UniverseConnectionServer&, ConnectionId,
+               List<std::shared_ptr<Packet>>) -> std::expected<void, StarException> { return {}; },
             1, UniverseConnectionServer::SendLimits{}, *scheduler);
         ASSERT_TRUE(server) << server.error().what();
 
         auto pair = connection_test_tcp_pair(fixture.root().logger());
         ASSERT_TRUE(pair) << pair.error().what();
         auto [clientSocket, serverSocket] = std::move(*pair);
-        auto transport =
-            TcpPacketSocket::open(fixture.root().logger(), std::move(serverSocket));
+        auto transport = TcpPacketSocket::open(fixture.root().logger(), std::move(serverSocket));
         ASSERT_TRUE(transport) << transport.error().what();
         ASSERT_TRUE((*server)->add_connection(1, UniverseConnection(std::move(*transport))));
         auto large = std::make_shared<WorldParametersUpdatePacket>(ByteArray(64 * 1024, 'r'));
@@ -3943,8 +3938,7 @@ const GameTestRegistration UNIVERSE_CONNECTIONS_TCP_PEER_RESET_ISOLATES_CLIENT(
         ASSERT_TRUE(SocketTestAccess::reset_peer(*clientSocket));
         // Wake the shard so the reset is detected by the worker even if the first
         // queued write had already completed before the peer closed.
-        ASSERT_TRUE(
-            (*server)->send_packets(1, {std::make_shared<ProtocolRequestPacket>(71)}));
+        ASSERT_TRUE((*server)->send_packets(1, {std::make_shared<ProtocolRequestPacket>(71)}));
         ASSERT_TRUE(wait_for_test_condition(
             [&] {
                 auto status = (*server)->connection_status(1);
@@ -3965,11 +3959,10 @@ const GameTestRegistration UNIVERSE_CONNECTIONS_TCP_PEER_RESET_ISOLATES_CLIENT(
         auto healthyClientTransport =
             TcpPacketSocket::open(fixture.root().logger(), std::move(healthyClientSocket));
         ASSERT_TRUE(healthyClientTransport) << healthyClientTransport.error().what();
-        ASSERT_TRUE((*server)->add_connection(
-            2, UniverseConnection(std::move(*healthyServerTransport))));
-        UniverseConnection healthyClient(std::move(*healthyClientTransport));
         ASSERT_TRUE(
-            (*server)->send_packets(2, {std::make_shared<ProtocolRequestPacket>(77)}));
+            (*server)->add_connection(2, UniverseConnection(std::move(*healthyServerTransport))));
+        UniverseConnection healthyClient(std::move(*healthyClientTransport));
+        ASSERT_TRUE((*server)->send_packets(2, {std::make_shared<ProtocolRequestPacket>(77)}));
         ASSERT_EQ(healthyClient.receive_any(2000), true);
         auto packet = healthyClient.pull_single();
         ASSERT_TRUE(packet) << packet.error().what();

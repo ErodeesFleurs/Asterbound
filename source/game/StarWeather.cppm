@@ -54,8 +54,8 @@ struct WeatherNetState {
 
     [[nodiscard]] std::expected<void, StarException> register_fields() {
         // Wire field numbers are determined by registration order.
-        std::initializer_list<std::reference_wrapper<NetElement>> fields{
-            pool, undergroundLevel, index, intensity, wind};
+        std::initializer_list<std::reference_wrapper<NetElement>> fields{pool, undergroundLevel,
+                                                                         index, intensity, wind};
         for (auto field : fields) {
             if (auto added = group.add_net_element(field.get()); !added)
                 return added;

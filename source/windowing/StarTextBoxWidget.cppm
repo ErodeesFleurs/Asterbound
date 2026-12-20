@@ -119,12 +119,11 @@ private:
     mutable std::optional<String> display_;
     mutable std::optional<CompiledRegex> pattern_;
     int textLength_{};
-    [[nodiscard]] std::expected<Widths, StarException>
-    widths_(StringView text, int anchor) const;
+    [[nodiscard]] std::expected<Widths, StarException> widths_(StringView text, int anchor) const;
     [[nodiscard]] float shift_(float cursor) const;
     [[nodiscard]] std::expected<void, StarException> notify_();
-    [[nodiscard]] std::expected<void, StarException> step_(SpecialRepeatKeyCodes code,
-                                                           int steps, bool selecting);
+    [[nodiscard]] std::expected<void, StarException> step_(SpecialRepeatKeyCodes code, int steps,
+                                                           bool selecting);
     [[nodiscard]] std::expected<void, StarException> initialize_();
     [[nodiscard]] std::expected<std::reference_wrapper<String const>, StarException>
     display_text_() const;

@@ -23,12 +23,12 @@ TEST(SimulationBatches, CoversUnevenRangesAndRunsNestedWorkOnSingleWorker) {
     std::array<std::thread::id, 3> threads{};
     auto result = batches.run(values.size(), 10, [&](auto first, auto last, auto slot) {
         threads[slot] = std::this_thread::get_id();
-        return batches.run(last - first, 3, [&](auto from, auto to, auto)
-                              -> std::expected<void, StarException> {
-            for (auto i = from; i < to; ++i)
-                values[first + i] += slot + 1;
-            return {};
-        });
+        return batches.run(last - first, 3,
+                           [&](auto from, auto to, auto) -> std::expected<void, StarException> {
+                               for (auto i = from; i < to; ++i)
+                                   values[first + i] += slot + 1;
+                               return {};
+                           });
     });
     ASSERT_TRUE(result) << result.error().what();
     EXPECT_EQ(threads[0], owner);
@@ -52,13 +52,16 @@ TEST(SimulationBatches, SaturatedPoolUsesCallerWithoutWaitingForUnrelatedWork) {
     busy.acquire();
     auto owner = std::this_thread::get_id();
     std::array<unsigned, 8> counts{};
-    auto done = SimulationBatches(runtime).run(1024, 128, [&](auto first, auto last, auto slot)
-                                                  -> std::expected<void, StarException> {
-        if (std::this_thread::get_id() != owner)
-            return std::unexpected(StarException("expected owner execution"));
-        counts[slot] = static_cast<unsigned>(last - first);
-        return {};
-    });
+    auto done =
+        SimulationBatches(runtime).run(1024, 128,
+                                       [&](auto first, auto last,
+                                           auto slot) -> std::expected<void, StarException> {
+                                           if (std::this_thread::get_id() != owner)
+                                               return std::unexpected(
+                                                   StarException("expected owner execution"));
+                                           counts[slot] = static_cast<unsigned>(last - first);
+                                           return {};
+                                       });
     release.release();
     ASSERT_TRUE(occupied.finish());
     ASSERT_TRUE(done);
@@ -70,19 +73,19 @@ TEST(SimulationBatches, DrainsBorrowedWorkAndReturnsFirstLogicalFailure) {
     SimulationBatches batches(runtime);
     std::binary_semaphore later{0};
     std::array<bool, 4> finished{};
-    auto result = batches.run(40, 10, [&](auto, auto, auto slot)
-                                  -> std::expected<void, StarException> {
-        if (slot == 1 && !later.try_acquire_for(std::chrono::seconds(5)))
-            return std::unexpected(StarException("worker did not run concurrently"));
-        finished[slot] = true;
-        if (slot == 2) {
-            later.release();
-            return std::unexpected(StarException("second"));
-        }
-        if (slot == 1)
-            return std::unexpected(StarException("first"));
-        return {};
-    });
+    auto result =
+        batches.run(40, 10, [&](auto, auto, auto slot) -> std::expected<void, StarException> {
+            if (slot == 1 && !later.try_acquire_for(std::chrono::seconds(5)))
+                return std::unexpected(StarException("worker did not run concurrently"));
+            finished[slot] = true;
+            if (slot == 2) {
+                later.release();
+                return std::unexpected(StarException("second"));
+            }
+            if (slot == 1)
+                return std::unexpected(StarException("first"));
+            return {};
+        });
     ASSERT_FALSE(result);
     EXPECT_EQ(result.error().what(), StarException("first").what());
     EXPECT_TRUE(std::ranges::all_of(finished, std::identity{}));
@@ -325,13 +328,11 @@ TEST(ExecutionScope, AncestorStopSkipsPendingDescendantsAndKeepsRunningFailure) 
     EXPECT_EQ(stats.pending, 0u);
 
     bool rejected = false;
-    EXPECT_EQ(leaf.submit(
-                  [](std::stop_token) -> ExecutionResult {
-                      return ExecutionStatus::Succeeded;
-                  },
-                  [&](auto const&, auto const& outcome) {
-                      rejected = outcome == ExecutionStatus::Stopped;
-                  }),
+    EXPECT_EQ(leaf.submit([](std::stop_token)
+                              -> ExecutionResult { return ExecutionStatus::Succeeded; },
+                          [&](auto const&, auto const& outcome) {
+                              rejected = outcome == ExecutionStatus::Stopped;
+                          }),
               0u);
     EXPECT_TRUE(rejected);
     ASSERT_TRUE(runtime.finish());

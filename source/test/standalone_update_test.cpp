@@ -58,14 +58,16 @@ int run_helper(fs::path const& directory, std::string_view scenario) {
                 // Confirm the first fragment was actually consumed from the pipe.
                 int pending;
                 return ioctl(STDOUT_FILENO, FIONREAD, &pending) == 0 && pending == 0;
-            }) || !publish(directory / "prefix-consumed") ||
+            }) ||
+            !publish(directory / "prefix-consumed") ||
             !wait_until([&] { return fs::exists(directory / "continue"); }))
             return 1;
         if (scenario == "partial")
             return 0;
         if (write(STDOUT_FILENO, READY.data() + PREFIX_SIZE, 1) != 1)
             return 1;
-    } else if (scenario == "short" && write(STDOUT_FILENO, READY.data(), READY.size()) != READY.size()) {
+    } else if (scenario == "short" &&
+               write(STDOUT_FILENO, READY.data(), READY.size()) != READY.size()) {
         return 1;
     }
 

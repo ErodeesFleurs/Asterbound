@@ -134,7 +134,9 @@ public:
     explicit NavigationQueue(unsigned budget) : budget_(budget) {}
     [[nodiscard]] std::expected<std::optional<bool>, StarException>
     poll(std::shared_ptr<PathFinder>& finder, unsigned rate);
-    bool pending() const { return !pending_.empty(); }
+    bool pending() const {
+        return !pending_.empty();
+    }
     void advance(SimulationBatches batches, std::span<RectF const> windows = {});
 private:
     struct Request {
@@ -154,4 +156,4 @@ export module star.platformer_astar;
 export namespace Star::platformer_a_star {
 using ::Star::platformer_a_star::PathFinder;
 using ::Star::platformer_a_star::NavigationQueue;
-}
+}  // namespace Star::platformer_a_star

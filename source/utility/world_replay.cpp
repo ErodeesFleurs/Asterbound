@@ -57,7 +57,8 @@ std::expected<void, StarException> run(std::span<String const> argv) {
     auto replay = options.first_parameter("replay");
     if (bool(record) == bool(replay) ||
         (replay && (options.first_parameter("world") || options.first_parameter("steps"))))
-        return std::unexpected(StarException("Use -record FILE [-world WORLD] [-steps N] or -replay FILE"));
+        return std::unexpected(
+            StarException("Use -record FILE [-world WORLD] [-steps N] or -replay FILE"));
     settings.mixRandomEntropy = false;
     settings.includeUGC = false;
     settings.runtimeConfigFile.reset();
@@ -114,8 +115,8 @@ std::expected<void, StarException> run(std::span<String const> argv) {
 
 int main(int argc, char** argv) {
     auto runtime = NativeRuntime::create();
-    auto result = runtime ? run(native_arguments(argc, argv))
-                          : std::unexpected(std::move(runtime.error()));
+    auto result =
+        runtime ? run(native_arguments(argc, argv)) : std::unexpected(std::move(runtime.error()));
     if (!result) {
         (void)Star::print(*stderr, "{}\n", result.error().what());
         return 1;

@@ -80,20 +80,20 @@ static_assert(names.size() == std::size_t(Metric::Count));
 
 constexpr std::string_view unit(Metric metric) {
     switch (metric) {
-    case Metric::PendingBytes:
-    case Metric::ScratchBytes:
-    case Metric::ResidentTileBytes:
-    case Metric::PendingTileSaveBytes:
-    case Metric::PrefetchReservedBytes:
-    case Metric::LuaGrowthBytes:
-        return "bytes";
-    case Metric::Allocations:
-    case Metric::LuaAllocations:
-        return "allocations";
-    case Metric::BatchUtilization:
-        return "permille";
-    default:
-        return metric < Metric::PendingBytes ? "ns" : "count";
+        case Metric::PendingBytes:
+        case Metric::ScratchBytes:
+        case Metric::ResidentTileBytes:
+        case Metric::PendingTileSaveBytes:
+        case Metric::PrefetchReservedBytes:
+        case Metric::LuaGrowthBytes:
+            return "bytes";
+        case Metric::Allocations:
+        case Metric::LuaAllocations:
+            return "allocations";
+        case Metric::BatchUtilization:
+            return "permille";
+        default:
+            return metric < Metric::PendingBytes ? "ns" : "count";
     }
 }
 
@@ -190,8 +190,14 @@ std::optional<TraceSummary> summarize(Metric metric, std::span<std::int64_t> sam
         }
         *sum += value;
     }
-    return TraceSummary{names[std::size_t(metric)], unit(metric), samples.size(), sum,
-                        percentile(50), percentile(95), percentile(99), samples.back()};
+    return TraceSummary{names[std::size_t(metric)],
+                        unit(metric),
+                        samples.size(),
+                        sum,
+                        percentile(50),
+                        percentile(95),
+                        percentile(99),
+                        samples.back()};
 }
 
 bool const enabled = !tracePath.empty();

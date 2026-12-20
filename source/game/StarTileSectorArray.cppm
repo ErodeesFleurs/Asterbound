@@ -117,8 +117,8 @@ public:
     // Lists retain traversal order across the seam; sets collapse repeated IDs.
     template <typename Target>
     requires requires(Target& target, Sector id) { target.insert(target.end(), id); }
-    [[nodiscard]] std::expected<void, StarException>
-    append_valid_sectors(RectI const& region, Target& sectors) const {
+    [[nodiscard]] std::expected<void, StarException> append_valid_sectors(RectI const& region,
+                                                                          Target& sectors) const {
         for (auto const split : split_rects_(y_clamp_rect_(region))) {
             auto range = tileSectors_.sector_range(split.rect.x_min(), split.rect.y_min(),
                                                    split.rect.width(), split.rect.height());
@@ -234,17 +234,15 @@ public:
     template <typename Function>
     requires tile_array_callback<Function, Tile const&>
     [[nodiscard]] std::expected<void, StarException>
-    tile_each(RectI const& region, Function&& function,
-              WrapMode mode = WrapMode::Canonical) const {
-        auto r =
-            tile_each_abortable_(region,
-                                 [&](Vec2I const& pos,
-                                     Tile const& tile) -> std::expected<bool, StarException> {
-                                     if (auto result = std::invoke(function, pos, tile); !result)
-                                         return std::unexpected(std::move(result.error()));
-                                     return true;
-                                 },
-                                 mode);
+    tile_each(RectI const& region, Function&& function, WrapMode mode = WrapMode::Canonical) const {
+        auto r = tile_each_abortable_(
+            region,
+            [&](Vec2I const& pos, Tile const& tile) -> std::expected<bool, StarException> {
+                if (auto result = std::invoke(function, pos, tile); !result)
+                    return std::unexpected(std::move(result.error()));
+                return true;
+            },
+            mode);
         if (!r)
             return std::unexpected(std::move(r.error()));
         return {};
@@ -440,16 +438,15 @@ public:
     requires tile_array_callback<Function, Tile const&, bool>
     [[nodiscard]] std::expected<bool, StarException> tile_satisfies(RectI const& region,
                                                                     Function&& function) const {
-        auto result =
-            tile_each_abortable_(region,
-                                 [&](Vec2I const& pos,
-                                     Tile const& tile) -> std::expected<bool, StarException> {
-                                     auto r = std::invoke(function, pos, tile);
-                                     if (!r)
-                                         return std::unexpected(std::move(r.error()));
-                                     return !*r;
-                                 },
-                                 WrapMode::Canonical);
+        auto result = tile_each_abortable_(
+            region,
+            [&](Vec2I const& pos, Tile const& tile) -> std::expected<bool, StarException> {
+                auto r = std::invoke(function, pos, tile);
+                if (!r)
+                    return std::unexpected(std::move(r.error()));
+                return !*r;
+            },
+            WrapMode::Canonical);
         if (!result)
             return std::unexpected(std::move(result.error()));
         return !*result;

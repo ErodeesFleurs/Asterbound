@@ -76,12 +76,16 @@ std::expected<SteamLinuxProbe, StarException> probe_linux_steam(Logger& logger) 
             auto hasAppId = canonicalRoot->contains(FLATPAK_STEAM_APP_ID);
             if (!hasAppId)
                 return std::unexpected(std::move(hasAppId.error()));
-            bool pointsToFlatpak = *hasAppId && std::ranges::contains(
-                std::string_view(canonicalRoot->utf8()) | std::views::split('/'),
-                FLATPAK_STEAM_APP_ID, [](auto component) { return std::string_view(component); });
-            auto logged = pointsToFlatpak
-                ? logger.info("~/.steam points towards the installed flatpak")
-                : logger.info("~/.steam does not point towards the installed flatpak");
+            bool pointsToFlatpak =
+                *hasAppId && std::ranges::contains(std::string_view(canonicalRoot->utf8()) |
+                                                       std::views::split('/'),
+                                                   FLATPAK_STEAM_APP_ID, [](auto component) {
+                                                       return std::string_view(component);
+                                                   });
+            auto logged =
+                pointsToFlatpak
+                    ? logger.info("~/.steam points towards the installed flatpak")
+                    : logger.info("~/.steam does not point towards the installed flatpak");
             if (!logged)
                 return std::unexpected(std::move(logged.error()));
             return SteamLinuxProbe{.attemptSdk = !pointsToFlatpak, .warnFlatpak = pointsToFlatpak};
@@ -219,12 +223,12 @@ std::expected<void, StarException> PcPlatformServicesState::initialize_() {
                                     if (!logged)
                                         state.publish_discord_error(std::move(logged.error()));
                                 });
-        auto eventThread =
-            Thread::invoke("PcPlatformServices::discordEventThread",
-                           [&state = *this, stop = discordEventStop.emplace().get_future()]() mutable
-                               -> std::expected<void, StarException> {
-                               return state.run_discord_(std::move(stop));
-                           });
+        auto eventThread = Thread::invoke("PcPlatformServices::discordEventThread",
+                                          [&state = *this,
+                                           stop = discordEventStop.emplace().get_future()]() mutable
+                                              -> std::expected<void, StarException> {
+                                              return state.run_discord_(std::move(stop));
+                                          });
         if (!eventThread)
             return std::unexpected(std::move(eventThread.error()));
         discordEventThread = std::move(*eventThread);
@@ -268,10 +272,9 @@ bool PcPlatformServicesState::discord_stopped(discord::Result result) {
     return !discordAvailable;
 }
 
-std::expected<void, StarException>
-PcPlatformServicesState::run_discord_(std::future<void> stop) {
-    auto report = [this](discord::Result result, std::string_view operation)
-        -> std::expected<void, StarException> {
+std::expected<void, StarException> PcPlatformServicesState::run_discord_(std::future<void> stop) {
+    auto report = [this](discord::Result result,
+                         std::string_view operation) -> std::expected<void, StarException> {
         if (result == discord::Result::Ok || discord_stopped(result))
             return {};
         auto error =

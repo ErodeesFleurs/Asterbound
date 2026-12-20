@@ -92,11 +92,13 @@ TerrainDatabase::create(Assets const& assets) {
                 return std::unexpected(std::move(configuredType.error()));
             selectorType = *configuredType;
         }
-        auto [entry, inserted] = result->terrainSelectors_.try_emplace(
-            std::move(*name), selectorType.get(), std::move(*config));
+        auto [entry, inserted] =
+            result->terrainSelectors_.try_emplace(std::move(*name), selectorType.get(),
+                                                  std::move(*config));
         if (!inserted)
-            return std::unexpected(TerrainException::format(
-                "Duplicate {}terrain generator name '{}'", composed ? "composed " : "", entry->first));
+            return std::unexpected(
+                TerrainException::format("Duplicate {}terrain generator name '{}'",
+                                         composed ? "composed " : "", entry->first));
         return {};
     };
 

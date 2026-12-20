@@ -709,7 +709,8 @@ std::expected<LuaEnginePtr, StarException> LuaEngine::create(bool safe) {
             return result;
         };
     }
-    self->state_.reset(lua_newstate(allocator, Performance::enabled ? std::addressof(*self) : nullptr,
+    self->state_.reset(lua_newstate(allocator,
+                                    Performance::enabled ? std::addressof(*self) : nullptr,
                                     luaL_makeseed(nullptr)));
 
     self->scriptDefaultEnvRegistryId_ = LUA_NOREF;
@@ -950,7 +951,8 @@ std::expected<LuaEnginePtr, StarException> LuaEngine::create(bool safe) {
 
 void LuaEngine::flush_allocations_() {
     if (allocationCount_) {
-        Performance::counter(Performance::Metric::LuaAllocations, std::exchange(allocationCount_, 0));
+        Performance::counter(Performance::Metric::LuaAllocations,
+                             std::exchange(allocationCount_, 0));
         Performance::counter(Performance::Metric::LuaGrowthBytes, std::exchange(growthBytes_, 0));
     }
 }

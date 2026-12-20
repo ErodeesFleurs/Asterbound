@@ -31,12 +31,13 @@ struct LuaUserDataMethods<LuaCanvas> {
 
 namespace lua_bindings {
 [[nodiscard]] std::expected<std::shared_ptr<Widget>, StarException>
-add_widget(Widget& parent, GuiReader& reader, Json const& config, std::optional<String> const& name);
+add_widget(Widget& parent, GuiReader& reader, Json const& config,
+           std::optional<String> const& name);
 
 [[nodiscard]] std::expected<LuaCallbacks, StarException>
 make_widget_callbacks(GuiContext& context, Widget& parentWidget,
                       std::shared_ptr<GuiReader> reader = {});
-}
+}  // namespace lua_bindings
 
 }  // namespace Star
 
@@ -59,4 +60,4 @@ using ::Star::Widget;
 export namespace Star::lua_bindings {
 using ::Star::lua_bindings::add_widget;
 using ::Star::lua_bindings::make_widget_callbacks;
-}
+}  // namespace Star::lua_bindings

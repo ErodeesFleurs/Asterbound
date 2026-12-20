@@ -147,8 +147,9 @@ TEST(ChatRouting, ReconcilesOnlyCurrentWorldAndPartySubscriptions) {
     EXPECT_TRUE(std::ranges::is_permutation(chat.client_channels(1), StringList{"world", "party"}));
     EXPECT_TRUE(std::ranges::is_permutation(chat.client_channels(2),
                                             StringList{"other-world", "old-party"}));
-    EXPECT_TRUE(std::ranges::is_permutation(
-        chat.active_channels(), StringList{"world", "party", "other-world", "old-party"}));
+    EXPECT_TRUE(
+        std::ranges::is_permutation(chat.active_channels(),
+                                    StringList{"world", "party", "other-world", "old-party"}));
     ASSERT_TRUE(chat.message(1, MessageContext::Party, "party", "for new party"));
     ASSERT_TRUE(chat.admin_message(MessageContext::Party, "old-party", "for old party"));
     expect_inbox(chat, 1, {"for new party"});

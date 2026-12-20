@@ -170,8 +170,9 @@ struct OrbiterCollector {
     }
 };
 
-std::expected<List<SkyOrbiter>, StarException>
-collect_orbiters(SkyRenderData const& sky, SkyRenderData::OrbiterLayer layer, Vec2F const& viewSize) {
+std::expected<List<SkyOrbiter>, StarException> collect_orbiters(SkyRenderData const& sky,
+                                                                SkyRenderData::OrbiterLayer layer,
+                                                                Vec2F const& viewSize) {
     OrbiterCollector collector;
     if (auto result = sky.visit_orbiters(layer, viewSize, collector); !result)
         return std::unexpected(std::move(result.error()));

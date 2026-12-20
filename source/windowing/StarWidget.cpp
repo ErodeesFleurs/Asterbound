@@ -332,7 +332,7 @@ bool Widget::in_member(Vec2I const& position) const {
 }
 
 std::expected<bool, StarException> Widget::dispatch_child_event_(Widget& child,
-                                                               InputEvent const& event) {
+                                                                 InputEvent const& event) {
     // An ancestor can decline an event without forwarding it to its focused descendant.
     if (child.focused) {
         if (auto pane = child.window(); pane && pane->get().focusWidget_.get() == &child)
@@ -497,15 +497,15 @@ std::expected<void, StarException> Widget::check_attachment_(Widget const& child
     return {};
 }
 
-std::expected<void, StarException>
-Widget::check_name_(String const& name, Widget const& child) const {
+std::expected<void, StarException> Widget::check_name_(String const& name,
+                                                       Widget const& child) const {
     if (auto existing = memberHash.find_ref(name); existing && existing->get().get() != &child)
         return std::unexpected(GuiException::format("Duplicate child widget '{}'", name));
     return {};
 }
 
-std::expected<void, StarException>
-Widget::attach_(String const& name, std::shared_ptr<Widget> member, std::size_t at) {
+std::expected<void, StarException> Widget::attach_(String const& name,
+                                                   std::shared_ptr<Widget> member, std::size_t at) {
     if (!member)
         return std::unexpected(GuiException("Cannot attach a null widget"));
     if (auto valid = check_attachment_(*member); !valid)
@@ -593,8 +593,8 @@ std::expected<std::shared_ptr<Widget>, StarException> Widget::find_child(String 
     return lookup_(name.utf8(), true);
 }
 
-std::expected<std::shared_ptr<Widget>, StarException>
-Widget::lookup_(std::string_view path, bool recursive) const {
+std::expected<std::shared_ptr<Widget>, StarException> Widget::lookup_(std::string_view path,
+                                                                      bool recursive) const {
     auto rest = path;
     auto node = std::cref(*this);
     for (;;) {
@@ -691,9 +691,9 @@ void Widget::write_tree_(TextBuffer& buffer, int indentLevel) const {
 {}  size : {},
 {}  children : {{
 )OUTPUT",
-                                 leader, widgetName, leader, static_cast<void const*>(this), leader,
-                                 visible ? "true" : "false", leader, localPosition, leader,
-                                 widgetSize, leader));
+                                     leader, widgetName, leader, static_cast<void const*>(this),
+                                     leader, visible ? "true" : "false", leader, localPosition,
+                                     leader, widgetSize, leader));
     for (auto const& child : members)
         child->write_tree_(buffer, indentLevel + 4);
     append_text(buffer, Star::format("\n{}  }}\n{}}}\n", leader, leader));

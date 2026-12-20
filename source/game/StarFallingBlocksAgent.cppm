@@ -49,8 +49,7 @@ public:
 
     // Opaque deterministic checkpoint of the pending work and internal stream.
     [[nodiscard]] std::expected<ByteArray, StarException> capture_replay_state() const;
-    [[nodiscard]] std::expected<void, StarException>
-    restore_replay_state(ByteArray const& state);
+    [[nodiscard]] std::expected<void, StarException> restore_replay_state(ByteArray const& state);
 private:
     void begin_wave_(HashSet<Vec2I>& candidates);
     [[nodiscard]] std::expected<std::optional<Vec2I>, StarException>

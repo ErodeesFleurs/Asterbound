@@ -109,7 +109,7 @@ public:
 
     template <typename HandleJoin, typename HandleRequest>
     [[nodiscard]] std::expected<void, StarException> poll_events(HandleJoin&& handleJoin,
-                                                                HandleRequest&& handleRequest) {
+                                                                 HandleRequest&& handleRequest) {
         for (auto phase = PollPhase::Join;;) {
             auto event = poll(phase);
             if (!event)

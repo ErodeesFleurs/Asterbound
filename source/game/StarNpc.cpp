@@ -1016,8 +1016,8 @@ std::expected<void, StarException> Npc::update(float dt, std::uint64_t) {
             std::optional<Performance::Span> ai;
             if (Performance::enabled && scriptComponent_.update_ready())
                 ai.emplace(Performance::Metric::NpcAI);
-            auto updated = recover_lua_script_error(
-                scriptComponent_.update(scriptComponent_.update_dt(dt)));
+            auto updated =
+                recover_lua_script_error(scriptComponent_.update(scriptComponent_.update_dt(dt)));
             if (!updated)
                 return std::unexpected(std::move(updated.error()));
         }

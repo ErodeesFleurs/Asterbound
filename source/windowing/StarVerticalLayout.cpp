@@ -92,9 +92,9 @@ std::expected<void, StarException> VerticalLayout::arrange_() {
         auto const& local = slot.local;
         auto const x = left - local.x_min();
         auto const y = base - local.y_min();
-        if (!std::in_range<int>(x) || !std::in_range<int>(y) || !std::in_range<int>(left)
-            || !std::in_range<int>(base) || !std::in_range<int>(x + local.x_max())
-            || !std::in_range<int>(y + local.y_max()))
+        if (!std::in_range<int>(x) || !std::in_range<int>(y) || !std::in_range<int>(left) ||
+            !std::in_range<int>(base) || !std::in_range<int>(x + local.x_max()) ||
+            !std::in_range<int>(y + local.y_max()))
             return std::unexpected(GuiException("Vertical layout position out of range"));
         slot.position = {static_cast<int>(x), static_cast<int>(y)};
         cursor = config_.fillDown ? base - config_.verticalSpacing

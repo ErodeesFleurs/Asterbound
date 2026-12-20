@@ -179,12 +179,10 @@ std::optional<PacketStats> PacketSocket::incoming_stats() const {
 bool PacketSocket::supports_prepared_send() const noexcept {
     return false;
 }
-std::expected<PreparedPacketBatch, StarException>
-PacketSocket::prepare_packets(PacketList) {
+std::expected<PreparedPacketBatch, StarException> PacketSocket::prepare_packets(PacketList) {
     return std::unexpected(StarException("PacketSocket does not support prepared sends"));
 }
-std::expected<void, StarException>
-PacketSocket::send_prepared(PreparedPacketBatch const&, bool) {
+std::expected<void, StarException> PacketSocket::send_prepared(PreparedPacketBatch const&, bool) {
     return std::unexpected(StarException("PacketSocket does not support prepared sends"));
 }
 
@@ -357,8 +355,8 @@ TcpPacketSocket::prepare_packets(PacketList packets) {
                                 TCP_HEADER_CAPACITY);
 }
 
-std::expected<void, StarException>
-TcpPacketSocket::send_prepared(PreparedPacketBatch const& batch, bool encodeStreamNow) {
+std::expected<void, StarException> TcpPacketSocket::send_prepared(PreparedPacketBatch const& batch,
+                                                                  bool encodeStreamNow) {
     Performance::Span span(Performance::Metric::Compress);
     if (batch.groups.empty())
         return {};
@@ -372,8 +370,7 @@ TcpPacketSocket::send_prepared(PreparedPacketBatch const& batch, bool encodeStre
     bool streaming = batch.streamCompression;
     HashMap<PacketType, std::size_t> sizes;
     for (auto const& group : batch.groups) {
-        auto payload =
-            select_wire_payload(group.bytes(), group.compressionMode, codecScratch);
+        auto payload = select_wire_payload(group.bytes(), group.compressionMode, codecScratch);
         if (!payload)
             return std::unexpected(std::move(payload.error()));
 
@@ -547,9 +544,9 @@ std::expected<bool, StarException> TcpPacketSocket::write_data() {
 }
 
 std::expected<bool, StarException> TcpPacketSocket::write_data_bounded(std::size_t byteBudget) {
-    return write_data_(
-        [](TcpSocket& socket, std::span<char const> bytes) { return socket.send(bytes); },
-        byteBudget);
+    return write_data_([](TcpSocket& socket,
+                          std::span<char const> bytes) { return socket.send(bytes); },
+                       byteBudget);
 }
 
 std::expected<void, StarException> TcpPacketSocket::prepare_write_() {
@@ -708,8 +705,8 @@ P2PPacketSocket::prepare_packets(PacketList packets) {
                                 P2P_HEADER_SIZE);
 }
 
-std::expected<void, StarException>
-P2PPacketSocket::send_prepared(PreparedPacketBatch const& batch, bool) {
+std::expected<void, StarException> P2PPacketSocket::send_prepared(PreparedPacketBatch const& batch,
+                                                                  bool) {
     Performance::Span span(Performance::Metric::Compress);
     if (batch.groups.empty())
         return {};
@@ -722,8 +719,7 @@ P2PPacketSocket::send_prepared(PreparedPacketBatch const& batch, bool) {
     bool streaming = batch.streamCompression;
     HashMap<PacketType, std::size_t> sizes;
     for (auto const& group : batch.groups) {
-        auto payload =
-            select_wire_payload(group.bytes(), group.compressionMode, codecScratch);
+        auto payload = select_wire_payload(group.bytes(), group.compressionMode, codecScratch);
         if (!payload)
             return std::unexpected(std::move(payload.error()));
 

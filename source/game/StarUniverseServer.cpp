@@ -4110,7 +4110,8 @@ UniverseServer::packets_received_(UniverseConnectionServer&, ConnectionId client
                         return std::unexpected(
                             UniverseConnectionException("Invalid main world update batch"));
                     if (auto currentWorld = clientContext->player_world())
-                        currentWorld->push_incoming_packets(clientId, std::move(cwtPackets->packets));
+                        currentWorld->push_incoming_packets(clientId,
+                                                            std::move(cwtPackets->packets));
                 } else if (auto currentWorld = clientContext->sub_world(cwtPackets->subWorldId))
                     currentWorld->push_incoming_packets(main_to_sub_world_connection_id(clientId),
                                                         std::move(cwtPackets->packets));

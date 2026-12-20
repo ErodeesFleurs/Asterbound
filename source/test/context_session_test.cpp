@@ -194,9 +194,10 @@ connect_local_peer(UniverseServer& server, Uuid const& uuid, String playerName =
         if (*offered)
             info.try_emplace(MAIN_WORLD_BATCH_CAPABILITY, true);
     }
-    response = exchange(std::make_shared<ClientConnectPacket>(
-        ByteArray{}, true, uuid, std::move(playerName), "human", WorldChunks{}, ShipUpgrades{},
-        true, "", std::move(info)));
+    response = exchange(std::make_shared<ClientConnectPacket>(ByteArray{}, true, uuid,
+                                                              std::move(playerName), "human",
+                                                              WorldChunks{}, ShipUpgrades{}, true,
+                                                              "", std::move(info)));
     if (!response)
         return std::unexpected(std::move(response.error()));
     if (auto registered = accepted.get(); !registered)
@@ -226,9 +227,11 @@ const GameTestRegistration MAIN_WORLD_BATCH(
         auto update = std::make_shared<EntityUpdateSetPacket>(id);
         update->deltas[space->first] = ByteArray::from_string("delta");
         auto destroy = std::make_shared<EntityDestroyPacket>(space->first, ByteArray{}, false);
-        auto batch = std::make_shared<ClientSubWorldPackets>(
-            MAIN_CLIENT_WORLD_ID, List<std::shared_ptr<Packet>>{
-                                      std::make_shared<StepUpdatePacket>(1.0), update, destroy});
+        auto batch = std::make_shared<
+            ClientSubWorldPackets>(MAIN_CLIENT_WORLD_ID,
+                                   List<std::shared_ptr<Packet>>{std::make_shared<StepUpdatePacket>(
+                                                                     1.0),
+                                                                 update, destroy});
         ASSERT_TRUE(can_batch_main_world_updates(id, batch->packets));
         DataStreamBuffer wire;
         ASSERT_TRUE(batch->write(wire));
@@ -241,9 +244,11 @@ const GameTestRegistration MAIN_WORLD_BATCH(
         EXPECT_EQ(decoded.packets.front()->type(), PacketType::StepUpdate);
         EXPECT_EQ(decoded.packets[1]->type(), PacketType::EntityUpdateSet);
         EXPECT_EQ(decoded.packets.back()->type(), PacketType::EntityDestroy);
-        ASSERT_TRUE(Access::receive_batch(
-            server, id, std::make_shared<ClientSubWorldPackets>(decoded.subWorldId,
-                                                               std::move(decoded.packets))));
+        ASSERT_TRUE(
+            Access::receive_batch(server, id,
+                                  std::make_shared<ClientSubWorldPackets>(decoded.subWorldId,
+                                                                          std::move(
+                                                                              decoded.packets))));
 
         // Attempt each violation on the real negotiated session. Rejection must
         // precede any transfer of the otherwise valid prefix to the world.

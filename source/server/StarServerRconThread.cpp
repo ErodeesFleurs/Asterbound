@@ -285,10 +285,10 @@ std::expected<void, StarException> ServerRconClient::flush_replies_() {
         }
         auto const& result = **reply;
         auto response =
-            result ? send_command_response_(requestId, *result)
-                   : send_command_response_(requestId,
-                                            Star::format("RCON: Command promise failed: {}",
-                                                         result.error()));
+            result
+                ? send_command_response_(requestId, *result)
+                : send_command_response_(requestId, Star::format("RCON: Command promise failed: {}",
+                                                                 result.error()));
         if (!response)
             return response;
         it = commandPromises_.erase(it);
@@ -328,9 +328,10 @@ ServerRconThread::create(UniverseServer& universe, HostAddressWithPort const& ad
         return std::unexpected(std::move(setting.error()));
     auto timeout = setting->exact_int();
     if (!timeout || !std::in_range<unsigned>(*timeout))
-        return std::unexpected(StarException::format(
-            "rconServerTimeout must be a whole number of milliseconds between 0 and {}",
-            std::numeric_limits<unsigned>::max()));
+        return std::unexpected(
+            StarException::
+                format("rconServerTimeout must be a whole number of milliseconds between 0 and {}",
+                       std::numeric_limits<unsigned>::max()));
     auto password = (*configuration)->get("rconServerPassword");
     if (!password)
         return std::unexpected(std::move(password.error()));

@@ -47,9 +47,8 @@ struct FuelContribution {
     std::uint64_t added{};
 };
 
-[[nodiscard]] constexpr FuelContribution fuel_contribution(std::uint64_t remaining,
-                                                            std::uint64_t perItem,
-                                                            std::uint64_t count) {
+[[nodiscard]] constexpr FuelContribution
+fuel_contribution(std::uint64_t remaining, std::uint64_t perItem, std::uint64_t count) {
     if (!remaining || !perItem || !count)
         return {};
     auto const needed = 1 + (remaining - 1) / perItem;

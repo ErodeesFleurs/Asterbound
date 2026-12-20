@@ -117,9 +117,9 @@ void exercise_failed_restart() {
         using Thread::Thread;
         std::expected<void, StarException> run() override {
             if (std::exchange(fail, false))
-                return std::unexpected(StarException("worker failed", false)
-                                           .with_related(StarException("drain failed", false),
-                                                         "Worker shutdown"));
+                return std::unexpected(
+                    StarException("worker failed", false)
+                        .with_related(StarException("drain failed", false), "Worker shutdown"));
             return {};
         }
         bool fail = true;

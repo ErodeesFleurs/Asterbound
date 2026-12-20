@@ -48,9 +48,25 @@ enum class TickPhase : std::uint8_t {
 // disjoint borrowed inputs and private outputs may share a wave.
 enum class SystemThread : std::uint8_t { Owner, Worker };
 enum class TickResource : std::uint32_t {
-    World, Entities, Spatial, Motion, Plans, Entries, Scripts, Tiles, Damage,
-    Storage, Network, Presentation, Clock, Classification, LocalBounds,
-    EnvironmentSamples, ContactCandidates, FlightState, Count
+    World,
+    Entities,
+    Spatial,
+    Motion,
+    Plans,
+    Entries,
+    Scripts,
+    Tiles,
+    Damage,
+    Storage,
+    Network,
+    Presentation,
+    Clock,
+    Classification,
+    LocalBounds,
+    EnvironmentSamples,
+    ContactCandidates,
+    FlightState,
+    Count
 };
 
 template <TickResource... Fields>
@@ -83,9 +99,10 @@ struct SystemGraph {
             return false;
         if (node.thread == SystemThread::Owner)
             return true;
-        constexpr auto outputs = resources<TickResource::Plans, TickResource::Entries,
-                                           TickResource::Classification, TickResource::LocalBounds,
-                                           TickResource::EnvironmentSamples, TickResource::ContactCandidates>;
+        constexpr auto outputs =
+            resources<TickResource::Plans, TickResource::Entries, TickResource::Classification,
+                      TickResource::LocalBounds, TickResource::EnvironmentSamples,
+                      TickResource::ContactCandidates>;
         return !node.callbacks && node.writes && !(node.writes & ~outputs) &&
                !(node.reads & resources<TickResource::World, TickResource::Scripts,
                                         TickResource::Network, TickResource::Storage>);
@@ -131,15 +148,17 @@ struct SystemGraph {
 
     constexpr bool worker_wave(std::size_t wave) const {
         return wave < waves &&
-            nodes[std::size_t(order[offsets[wave]])].thread == SystemThread::Worker;
+               nodes[std::size_t(order[offsets[wave]])].thread == SystemThread::Worker;
     }
 
     // The same partition callable is accepted by SimulationBatches and the
     // optional stdexec batch sender. The graph must outlive the joined wave.
     auto partition(std::size_t wave, auto compute) const& {
         auto start = offsets[wave];
-        return [this, start, compute = std::move(compute)](std::size_t first, std::size_t end,
-                std::size_t) mutable -> std::expected<void, StarException> {
+        return [this, start,
+                compute =
+                    std::move(compute)](std::size_t first, std::size_t end,
+                                        std::size_t) mutable -> std::expected<void, StarException> {
             for (auto i = first; i < end; ++i)
                 if (auto result = compute(order[start + i]); !result)
                     return result;
@@ -147,8 +166,8 @@ struct SystemGraph {
         };
     }
 
-    [[nodiscard]] std::expected<void, StarException>
-    run(SimulationBatches batches, auto&& compute, std::stop_token stop = {}) const {
+    [[nodiscard]] std::expected<void, StarException> run(SimulationBatches batches, auto&& compute,
+                                                         std::stop_token stop = {}) const {
         for (std::size_t w = 0; w < waves; ++w) {
             auto count = offsets[w + 1] - offsets[w];
             if (count == 1 || !batches.parallel(count, 1)) {
@@ -163,20 +182,21 @@ struct SystemGraph {
             // Two jobs have no later helper to suppress on failure. Both
             // are joined before error selection, with slot zero taking priority.
             if (count == 2) {
-                if (auto result = dispatch_(batches, count, partition(w, std::ref(compute)), stop); !result)
+                if (auto result = dispatch_(batches, count, partition(w, std::ref(compute)), stop);
+                    !result)
                     return result;
                 continue;
             }
             std::atomic<std::size_t> cutoff{count};
-            auto invoke = [&](std::size_t first, std::size_t end, std::size_t slot)
-                -> std::expected<void, StarException> {
+            auto invoke = [&](std::size_t first, std::size_t end,
+                              std::size_t slot) -> std::expected<void, StarException> {
                 if (slot > cutoff.load(std::memory_order_relaxed))
                     return {};
                 auto result = partition(w, std::ref(compute))(first, end, slot);
                 if (!result) {
                     auto limit = cutoff.load(std::memory_order_relaxed);
-                    while (slot < limit && !cutoff.compare_exchange_weak(
-                               limit, slot, std::memory_order_relaxed)) {}
+                    while (slot < limit &&
+                           !cutoff.compare_exchange_weak(limit, slot, std::memory_order_relaxed)) {}
                 }
                 return result;
             };
@@ -185,7 +205,6 @@ struct SystemGraph {
         }
         return {};
     }
-
 private:
 #if defined(STAR_ENABLE_STDEXEC)
     struct WaveReceiver {
@@ -208,8 +227,9 @@ private:
     };
 #endif
 
-    static std::expected<void, StarException> dispatch_(SimulationBatches batches, std::size_t count,
-                                                        auto&& invoke, std::stop_token const& stop) {
+    static std::expected<void, StarException> dispatch_(SimulationBatches batches,
+                                                        std::size_t count, auto&& invoke,
+                                                        std::stop_token const& stop) {
 #if defined(STAR_ENABLE_STDEXEC)
         // This sender joins the borrowed pool before start returns. Never move
         // the continuation (especially the next owner wave) to a worker.
@@ -226,14 +246,15 @@ private:
         // Match the sender: only skipped partitions acknowledge cancellation,
         // and a joined error always outranks a concurrent stop.
         std::atomic<bool> skipped{false};
-        auto result = batches.run(count, 1, [&](auto first, auto end, auto slot)
-            -> std::expected<void, StarException> {
-            if (stop.stop_requested()) {
-                skipped.store(true, std::memory_order_relaxed);
-                return {};
-            }
-            return invoke(first, end, slot);
-        });
+        auto result =
+            batches.run(count, 1,
+                        [&](auto first, auto end, auto slot) -> std::expected<void, StarException> {
+                            if (stop.stop_requested()) {
+                                skipped.store(true, std::memory_order_relaxed);
+                                return {};
+                            }
+                            return invoke(first, end, slot);
+                        });
         if (result && skipped.load(std::memory_order_relaxed))
             return std::unexpected(StarException("Simulation wave cancelled"));
         return result;
@@ -271,7 +292,8 @@ consteval SimulationGraph world_graph(std::initializer_list<TickPhase> phases) {
                 node.reads |= resources<R::Entities, R::Tiles, R::Scripts>;
                 node.writes = resources<R::Clock, R::Presentation>;
                 break;
-            case P::Count: std::abort();
+            case P::Count:
+                std::abort();
         }
         return node;
     };

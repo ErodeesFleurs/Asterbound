@@ -436,26 +436,27 @@ const GameTestRegistration PROMISE_COMPLETION(
         expectPhase("remote failure");
     });
 
-const GameTestRegistration PROMISE_RETIREMENT(
-    "LuaComponentLifecycle", "CompletionRetirementDropsRemainingCallbacks", [](GameTest& fixture) {
-        auto luaRoot = LuaRoot::create(fixture.root());
-        ASSERT_TRUE(luaRoot);
-        int calls = 0;
-        LuaMessageScript component(fixture.root());
-        ASSERT_TRUE(component.set_lua_root(*luaRoot));
-        auto stop = make_scope_exit([&] { EXPECT_TRUE(component.uninit()); });
-        LuaCallbacks host;
-        ASSERT_TRUE(host.register_callback("retire", [&] {
-            ++calls;
-            return component.uninit();
-        }));
-        ASSERT_TRUE(component.add_callbacks("host", std::move(host)));
-        ASSERT_TRUE(component.init());
-        auto producer = RpcPromise<Json>::make_pair();
-        auto late = RpcPromise<Json>::make_pair();
-        ASSERT_TRUE(component.context()->set("request", producer.first));
-        ASSERT_TRUE(component.context()->set("late", late.first));
-        ASSERT_TRUE(component.eval<LuaValue>(R"LUA(
+const GameTestRegistration
+    PROMISE_RETIREMENT("LuaComponentLifecycle", "CompletionRetirementDropsRemainingCallbacks",
+                       [](GameTest& fixture) {
+                           auto luaRoot = LuaRoot::create(fixture.root());
+                           ASSERT_TRUE(luaRoot);
+                           int calls = 0;
+                           LuaMessageScript component(fixture.root());
+                           ASSERT_TRUE(component.set_lua_root(*luaRoot));
+                           auto stop = make_scope_exit([&] { EXPECT_TRUE(component.uninit()); });
+                           LuaCallbacks host;
+                           ASSERT_TRUE(host.register_callback("retire", [&] {
+                               ++calls;
+                               return component.uninit();
+                           }));
+                           ASSERT_TRUE(component.add_callbacks("host", std::move(host)));
+                           ASSERT_TRUE(component.init());
+                           auto producer = RpcPromise<Json>::make_pair();
+                           auto late = RpcPromise<Json>::make_pair();
+                           ASSERT_TRUE(component.context()->set("request", producer.first));
+                           ASSERT_TRUE(component.context()->set("late", late.first));
+                           ASSERT_TRUE(component.eval<LuaValue>(R"LUA(
           local function retire(p)
             assert(p:cancelled())
             host.retire()
@@ -465,16 +466,16 @@ const GameTestRegistration PROMISE_RETIREMENT(
           script.onCompletion(late, function() host.retire() end)
           function update() error("retired") end
         )LUA"));
-        ASSERT_TRUE(producer.second.cancel("cancelled"));
-        ASSERT_TRUE(component.update());
-        EXPECT_EQ(calls, 1);
-        EXPECT_FALSE(component.initialized());
-        ASSERT_TRUE(component.init());
-        ASSERT_TRUE(late.second.fulfill(Json(1)));
-        ASSERT_TRUE(component.update());
-        EXPECT_TRUE(component.initialized());
-        EXPECT_EQ(calls, 1);
-    });
+                           ASSERT_TRUE(producer.second.cancel("cancelled"));
+                           ASSERT_TRUE(component.update());
+                           EXPECT_EQ(calls, 1);
+                           EXPECT_FALSE(component.initialized());
+                           ASSERT_TRUE(component.init());
+                           ASSERT_TRUE(late.second.fulfill(Json(1)));
+                           ASSERT_TRUE(component.update());
+                           EXPECT_TRUE(component.initialized());
+                           EXPECT_EQ(calls, 1);
+                       });
 
 const GameTestRegistration DEFERRED_ACTOR_UPDATE(
     "LuaComponentLifecycle", "ThreadMessageCanRescheduleTheCurrentActorUpdate",

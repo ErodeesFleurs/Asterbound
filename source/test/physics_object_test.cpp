@@ -871,12 +871,10 @@ const GameTestRegistration WRAPPED_VEHICLE_REACH(
 
         // Seen from the source, the box spans x = [-7.5, -1.5]. Its far side is
         // the planar projection; the near side is exactly six tiles away.
-        for (Vec2I wall : {Vec2I(124, 64), Vec2I(0, 60), Vec2I(0, 62), Vec2I(0, 66),
-                           Vec2I(0, 68)})
+        for (Vec2I wall : {Vec2I(124, 64), Vec2I(0, 60), Vec2I(0, 62), Vec2I(0, 66), Vec2I(0, 68)})
             ASSERT_NO_FATAL_FAILURE(set_interaction_collision(world, wall, CollisionKind::Block));
-        for (Vec2F endpoint : {Vec2F(120.5f, 64.5f), Vec2F(120.5f, 58.5f),
-                               Vec2F(120.5f, 70.5f), Vec2F(126.5f, 70.5f),
-                               Vec2F(126.5f, 58.5f)}) {
+        for (Vec2F endpoint : {Vec2F(120.5f, 64.5f), Vec2F(120.5f, 58.5f), Vec2F(120.5f, 70.5f),
+                               Vec2F(126.5f, 70.5f), Vec2F(126.5f, 58.5f)}) {
             auto blocked = world.line_tile_collision(source, endpoint);
             ASSERT_TRUE(blocked) << blocked.error().what();
             ASSERT_TRUE(*blocked) << "endpoint (" << endpoint[0] << ", " << endpoint[1] << ')';
@@ -890,8 +888,7 @@ const GameTestRegistration WRAPPED_VEHICLE_REACH(
 
         // Non-tile reach includes the final tile. The last corner can still
         // make the vehicle reachable when the midpoint and other corners fail.
-        ASSERT_NO_FATAL_FAILURE(
-            set_interaction_collision(world, {126, 64}, CollisionKind::Block));
+        ASSERT_NO_FATAL_FAILURE(set_interaction_collision(world, {126, 64}, CollisionKind::Block));
         expectReach(6.f, false);
         ASSERT_NO_FATAL_FAILURE(set_interaction_collision(world, {0, 60}, CollisionKind::None));
         expectReach(6.f, true);

@@ -215,10 +215,12 @@ std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(Data
     return read_net_tile_layer(ds, tile.background, tile.backgroundHueShift,
                                tile.backgroundColorVariant, tile.backgroundMod,
                                tile.backgroundModHueShift, [&] {
-                                   return read_net_tile_layer(
-                                       ds, tile.foreground, tile.foregroundHueShift,
-                                       tile.foregroundColorVariant, tile.foregroundMod,
-                                       tile.foregroundModHueShift, readState);
+                                   return read_net_tile_layer(ds, tile.foreground,
+                                                              tile.foregroundHueShift,
+                                                              tile.foregroundColorVariant,
+                                                              tile.foregroundMod,
+                                                              tile.foregroundModHueShift,
+                                                              readState);
                                });
 }
 

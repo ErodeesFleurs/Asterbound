@@ -46,12 +46,14 @@ enum class Stage { Plan, Gather, Reduce, Publish, Count };
 using Graph = SystemGraph<Stage>;
 using Resource = TickResource;
 constexpr auto WORKER = SystemThread::Worker;
-constexpr Graph PREPARE{
-    {Stage::Plan, 0, resources<Resource::Motion>, resources<Resource::Plans>, WORKER},
-    {Stage::Gather, 0, resources<Resource::Spatial>, resources<Resource::Entries>, WORKER},
-    {Stage::Reduce, 0, resources<Resource::Plans>, resources<Resource::Entries>, WORKER},
-    {Stage::Publish, 0, resources<Resource::Entries>, resources<Resource::World>,
-     SystemThread::Owner, true}};
+constexpr Graph PREPARE{{Stage::Plan, 0, resources<Resource::Motion>, resources<Resource::Plans>,
+                         WORKER},
+                        {Stage::Gather, 0, resources<Resource::Spatial>,
+                         resources<Resource::Entries>, WORKER},
+                        {Stage::Reduce, 0, resources<Resource::Plans>, resources<Resource::Entries>,
+                         WORKER},
+                        {Stage::Publish, 0, resources<Resource::Entries>,
+                         resources<Resource::World>, SystemThread::Owner, true}};
 static_assert(PREPARE.waves == 3 && PREPARE.offsets[1] == 2 && !PREPARE.worker_wave(2));
 static_assert(!Graph::valid({Stage::Plan, 0, 0, resources<Resource::World>, WORKER}));
 static_assert(!Graph::valid({Stage::Plan, 0, 0, resources<Resource::FlightState>, WORKER}));
@@ -82,7 +84,8 @@ TEST(SimulationDifferential, JoinedWavesPublishOnOwnerAndRecoverAfterFailureAndS
                     EXPECT_EQ(owner, std::this_thread::get_id());
                     published = entries;
                     break;
-                default: std::unreachable();
+                default:
+                    std::unreachable();
             }
             return {};
         };
@@ -92,11 +95,14 @@ TEST(SimulationDifferential, JoinedWavesPublishOnOwnerAndRecoverAfterFailureAndS
         EXPECT_EQ(published, 0);
         fail = false;
         std::stop_source stop;
-        auto cancelled = PREPARE.run(batches, [&](Stage stage) {
-            if (stage == Stage::Reduce)
-                stop.request_stop();
-            return compute(stage);
-        }, stop.get_token());
+        auto cancelled = PREPARE.run(
+            batches,
+            [&](Stage stage) {
+                if (stage == Stage::Reduce)
+                    stop.request_stop();
+                return compute(stage);
+            },
+            stop.get_token());
         EXPECT_FALSE(cancelled);
         EXPECT_EQ(published, 0);
         ASSERT_TRUE(PREPARE.run(batches, compute));
@@ -106,14 +112,19 @@ TEST(SimulationDifferential, JoinedWavesPublishOnOwnerAndRecoverAfterFailureAndS
 
 TEST(SimulationDifferential, WorkerWaveStopSkipsUnstartedJobsAndPreservesErrors) {
     enum class Job { Classify, Bounds, Sample, Contacts, Commit, Count };
-    constexpr SystemGraph<Job> graph{
-        {Job::Classify, 0, resources<Resource::Motion>, resources<Resource::Classification>, WORKER},
-        {Job::Bounds, 0, resources<Resource::Motion>, resources<Resource::LocalBounds>, WORKER},
-        {Job::Sample, 0, resources<Resource::Tiles>, resources<Resource::EnvironmentSamples>, WORKER},
-        {Job::Contacts, 0, resources<Resource::Spatial>, resources<Resource::ContactCandidates>, WORKER},
-        {Job::Commit, 0, resources<Resource::Classification, Resource::LocalBounds,
-                                   Resource::EnvironmentSamples, Resource::ContactCandidates>,
-         resources<Resource::FlightState>}};
+    constexpr SystemGraph<Job>
+        graph{{Job::Classify, 0, resources<Resource::Motion>, resources<Resource::Classification>,
+               WORKER},
+              {Job::Bounds, 0, resources<Resource::Motion>, resources<Resource::LocalBounds>,
+               WORKER},
+              {Job::Sample, 0, resources<Resource::Tiles>, resources<Resource::EnvironmentSamples>,
+               WORKER},
+              {Job::Contacts, 0, resources<Resource::Spatial>,
+               resources<Resource::ContactCandidates>, WORKER},
+              {Job::Commit, 0,
+               resources<Resource::Classification, Resource::LocalBounds,
+                         Resource::EnvironmentSamples, Resource::ContactCandidates>,
+               resources<Resource::FlightState>}};
     static_assert(graph.waves == 2 && graph.offsets[1] == 4);
 
     ExecutionRuntime runtime("wave stop", 1);
@@ -159,9 +170,12 @@ TEST(SimulationDifferential, WorkerWaveStopSkipsUnstartedJobsAndPreservesErrors)
     // Pre-start stop must not try to acquire the retired pool.
     std::stop_source stopped;
     stopped.request_stop();
-    auto cancelled = graph.run(batches, [](Job) -> std::expected<void, StarException> {
-        return std::unexpected(StarException("unexpected wave execution"));
-    }, stopped.get_token());
+    auto cancelled = graph.run(
+        batches,
+        [](Job) -> std::expected<void, StarException> {
+            return std::unexpected(StarException("unexpected wave execution"));
+        },
+        stopped.get_token());
     ASSERT_FALSE(cancelled);
     EXPECT_EQ(cancelled.error().what(), StarException("Simulation wave cancelled").what());
 }
@@ -177,12 +191,13 @@ TEST(SimulationDifferential, ConcurrentWorldsDrainNestedWorkWithoutSharingResult
         start.arrive_and_wait();
         auto result = PREPARE.run(batches, [&](Stage stage) -> std::expected<void, StarException> {
             if (stage == Stage::Gather)
-                return batches.run(parts.size(), 1, [&](auto first, auto end, auto)
-                    -> std::expected<void, StarException> {
-                    for (auto i = first; i != end; ++i)
-                        parts[i] += id + 1;
-                    return {};
-                });
+                return batches.run(parts.size(), 1,
+                                   [&](auto first, auto end,
+                                       auto) -> std::expected<void, StarException> {
+                                       for (auto i = first; i != end; ++i)
+                                           parts[i] += id + 1;
+                                       return {};
+                                   });
             if (stage == Stage::Plan)
                 total = 2;
             if (stage == Stage::Reduce)
@@ -210,12 +225,13 @@ TEST(SimulationDifferential, SharedHelpersDrainSurplusPartitionsBeforeSelectingE
     // One admitted helper, six unassigned slots. Neither a failure on
     // a claimed slot nor its completion order may lose subsequent work.
     std::array<unsigned, 8> calls{};
-    auto result = batches.run(8, 1, [&](auto first, auto, auto) -> std::expected<void, StarException> {
-        ++calls[first];
-        if (first == 2 || first == 6)
-            return std::unexpected(StarException(first == 2 ? "earlier" : "later"));
-        return {};
-    });
+    auto result =
+        batches.run(8, 1, [&](auto first, auto, auto) -> std::expected<void, StarException> {
+            ++calls[first];
+            if (first == 2 || first == 6)
+                return std::unexpected(StarException(first == 2 ? "earlier" : "later"));
+            return {};
+        });
     ASSERT_FALSE(result);
     EXPECT_EQ(result.error().what(), StarException("earlier").what());
     EXPECT_EQ(calls, (std::array<unsigned, 8>{1, 1, 1, 1, 1, 1, 1, 1}));
@@ -247,8 +263,8 @@ struct BatchObservation {
     std::vector<std::array<std::size_t, SimulationBatches::MAX_PARTITIONS>> nestedInvocations;
 };
 
-BatchObservation run_batch_observation(SimulationBatches batches, BatchCase test, std::uint64_t seed,
-                                       bool nested) {
+BatchObservation run_batch_observation(SimulationBatches batches, BatchCase test,
+                                       std::uint64_t seed, bool nested) {
     BatchObservation observation;
     observation.slots = SimulationBatches::partition_count(test.count, test.grain);
     auto const slots = observation.slots;
@@ -256,44 +272,47 @@ BatchObservation run_batch_observation(SimulationBatches batches, BatchCase test
     observation.logs.resize(slots);
     observation.ranges.assign(slots, {0, 0});
     observation.invocations.assign(slots, 0);
-    observation.nestedParts.assign(
-        slots, std::array<std::uint64_t, SimulationBatches::MAX_PARTITIONS>{});
-    observation.nestedInvocations.assign(
-        slots, std::array<std::size_t, SimulationBatches::MAX_PARTITIONS>{});
+    observation.nestedParts.assign(slots,
+                                   std::array<std::uint64_t, SimulationBatches::MAX_PARTITIONS>{});
+    observation.nestedInvocations
+        .assign(slots, std::array<std::size_t, SimulationBatches::MAX_PARTITIONS>{});
 
-    auto ran = batches.run(
-        test.count, test.grain,
-        [&](std::size_t first, std::size_t last,
-            std::size_t slot) -> std::expected<void, StarException> {
-            if (slot >= slots)
-                return std::unexpected(StarException("batch slot out of range"));
-            ++observation.invocations[slot];
-            observation.ranges[slot] = {first, last};
-            if (nested) {
-                auto inner = batches.run(
-                    7, 3,
-                    [&](std::size_t innerFirst, std::size_t innerLast, std::size_t innerSlot)
-                        -> std::expected<void, StarException> {
-                        if (innerSlot >= SimulationBatches::MAX_PARTITIONS)
-                            return std::unexpected(StarException("nested slot out of range"));
-                        ++observation.nestedInvocations[slot][innerSlot];
-                        auto value = mix64(seed ^ (std::uint64_t(slot) << 40) ^
-                                           (std::uint64_t(innerSlot) << 32) ^ innerFirst);
-                        for (auto i = innerFirst + 1; i < innerLast; ++i)
-                            value = mix64(value ^ i);
-                        observation.nestedParts[slot][innerSlot] = value;
+    auto ran =
+        batches.run(test.count, test.grain,
+                    [&](std::size_t first, std::size_t last,
+                        std::size_t slot) -> std::expected<void, StarException> {
+                        if (slot >= slots)
+                            return std::unexpected(StarException("batch slot out of range"));
+                        ++observation.invocations[slot];
+                        observation.ranges[slot] = {first, last};
+                        if (nested) {
+                            auto inner =
+                                batches.run(7, 3,
+                                            [&](std::size_t innerFirst, std::size_t innerLast,
+                                                std::size_t innerSlot)
+                                                -> std::expected<void, StarException> {
+                                                if (innerSlot >= SimulationBatches::MAX_PARTITIONS)
+                                                    return std::unexpected(
+                                                        StarException("nested slot out of range"));
+                                                ++observation.nestedInvocations[slot][innerSlot];
+                                                auto value = mix64(
+                                                    seed ^ (std::uint64_t(slot) << 40) ^
+                                                    (std::uint64_t(innerSlot) << 32) ^ innerFirst);
+                                                for (auto i = innerFirst + 1; i < innerLast; ++i)
+                                                    value = mix64(value ^ i);
+                                                observation.nestedParts[slot][innerSlot] = value;
+                                                return {};
+                                            });
+                            if (!inner)
+                                return inner;
+                        }
+                        for (auto i = first; i < last; ++i) {
+                            auto value = mix64(seed ^ (std::uint64_t(slot) << 40) ^ i);
+                            observation.values[i] = value;
+                            observation.logs[slot].push_back({i, value});
+                        }
                         return {};
                     });
-                if (!inner)
-                    return inner;
-            }
-            for (auto i = first; i < last; ++i) {
-                auto value = mix64(seed ^ (std::uint64_t(slot) << 40) ^ i);
-                observation.values[i] = value;
-                observation.logs[slot].push_back({i, value});
-            }
-            return {};
-        });
     observation.ok = bool(ran);
     if (!ran)
         observation.error = ran.error().what();
@@ -308,7 +327,7 @@ BatchObservation run_batch_observation(SimulationBatches batches, BatchCase test
 }
 
 std::vector<std::pair<std::size_t, std::size_t>> expected_batch_ranges(std::size_t count,
-                                                                      std::size_t grain) {
+                                                                       std::size_t grain) {
     std::vector<std::pair<std::size_t, std::size_t>> result;
     auto slots = SimulationBatches::partition_count(count, grain);
     if (!slots)
@@ -374,8 +393,8 @@ TEST(SimulationDifferential, BatchesRangesStatesAndCallbacksMatchSerial) {
     std::vector<BatchObservation> references;
     references.reserve(cases.size());
     for (std::size_t i = 0; i < cases.size(); ++i)
-        references.push_back(
-            run_batch_observation(SimulationBatches{}, cases[i], TEST_SEED + i, cases[i].count > 0));
+        references.push_back(run_batch_observation(SimulationBatches{}, cases[i], TEST_SEED + i,
+                                                   cases[i].count > 0));
 
     for (std::size_t i = 0; i < cases.size(); ++i) {
         SCOPED_TRACE(Star::format("serial case {}", i));
@@ -434,30 +453,29 @@ ErrorBatchObservation run_error_batch(SimulationBatches batches, unsigned worker
     std::mutex completionMutex;
     std::binary_semaphore higherDone{0};
 
-    auto ran = batches.run(
-        test.count, test.grain,
-        [&](std::size_t, std::size_t last, std::size_t slot)
-            -> std::expected<void, StarException> {
-            ++observation.invocations[slot];
-            if (slot == 1 && workers >= 2) {
-                if (!higherDone.try_acquire_for(std::chrono::seconds(10)))
-                    return std::unexpected(
-                        StarException("higher failing slot did not complete concurrently"));
-            }
-            observation.slotValues[slot] =
-                mix64(TEST_SEED ^ (std::uint64_t(slot) << 32) ^ (last - 1));
-            {
-                std::lock_guard lock(completionMutex);
-                observation.completionOrder.push_back(slot);
-            }
-            if (slot == 1)
-                return std::unexpected(StarException("slot 1 failure"));
-            if (slot == test.higherFailureSlot) {
-                higherDone.release();
-                return std::unexpected(StarException("higher slot failure"));
-            }
-            return {};
-        });
+    auto ran = batches.run(test.count, test.grain,
+                           [&](std::size_t, std::size_t last,
+                               std::size_t slot) -> std::expected<void, StarException> {
+                               ++observation.invocations[slot];
+                               if (slot == 1 && workers >= 2) {
+                                   if (!higherDone.try_acquire_for(std::chrono::seconds(10)))
+                                       return std::unexpected(StarException(
+                                           "higher failing slot did not complete concurrently"));
+                               }
+                               observation.slotValues[slot] =
+                                   mix64(TEST_SEED ^ (std::uint64_t(slot) << 32) ^ (last - 1));
+                               {
+                                   std::lock_guard lock(completionMutex);
+                                   observation.completionOrder.push_back(slot);
+                               }
+                               if (slot == 1)
+                                   return std::unexpected(StarException("slot 1 failure"));
+                               if (slot == test.higherFailureSlot) {
+                                   higherDone.release();
+                                   return std::unexpected(StarException("higher slot failure"));
+                               }
+                               return {};
+                           });
     observation.ok = bool(ran);
     if (!ran)
         observation.error = ran.error().what();
@@ -505,8 +523,7 @@ TEST(SimulationDifferential, BatchesErrorOrderAndDrainingAreDeterministic) {
             ASSERT_EQ(actual.invocations.size(), slots);
             for (std::size_t slot = 0; slot < slots; ++slot) {
                 EXPECT_EQ(actual.invocations[slot], 1u) << "slot " << slot;
-                EXPECT_EQ(actual.slotValues[slot], expectedSlotValue(slot))
-                    << "slot " << slot;
+                EXPECT_EQ(actual.slotValues[slot], expectedSlotValue(slot)) << "slot " << slot;
             }
             EXPECT_EQ(actual.completionOrder.size(), slots);
             std::vector<std::size_t> sorted = actual.completionOrder;
@@ -514,8 +531,7 @@ TEST(SimulationDifferential, BatchesErrorOrderAndDrainingAreDeterministic) {
             for (std::size_t slot = 0; slot < slots; ++slot)
                 EXPECT_EQ(sorted[slot], slot);
             if (workers >= 2) {
-                auto higher = std::ranges::find(actual.completionOrder,
-                                                test.higherFailureSlot);
+                auto higher = std::ranges::find(actual.completionOrder, test.higherFailureSlot);
                 auto first = std::ranges::find(actual.completionOrder, std::size_t{1});
                 ASSERT_NE(higher, actual.completionOrder.end());
                 ASSERT_NE(first, actual.completionOrder.end());
@@ -608,14 +624,10 @@ void expect_collision_observations_equal(CollisionObservation const& expected,
 
 TEST(SimulationDifferential, CollisionKernelCallbacksAndOutputsMatchAcrossSchedulers) {
     std::array<RectI, 8> const regions{
-        RectI::with_size({-5, 7}, {24, 24}),
-        RectI::with_size({0, 0}, {48, 32}),
-        RectI::with_size({3, -4}, {70, 33}),
-        RectI::with_size({-12, 9}, {96, 32}),
-        RectI::with_size({7, 11}, {130, 31}),
-        RectI::with_size({2, 5}, {150, 33}),
-        RectI::with_size({-20, 3}, {180, 31}),
-        RectI::with_size({10, 10}, {192, 32}),
+        RectI::with_size({-5, 7}, {24, 24}),   RectI::with_size({0, 0}, {48, 32}),
+        RectI::with_size({3, -4}, {70, 33}),   RectI::with_size({-12, 9}, {96, 32}),
+        RectI::with_size({7, 11}, {130, 31}),  RectI::with_size({2, 5}, {150, 33}),
+        RectI::with_size({-20, 3}, {180, 31}), RectI::with_size({10, 10}, {192, 32}),
     };
     struct CollisionCase {
         RectI region;
@@ -629,8 +641,8 @@ TEST(SimulationDifferential, CollisionKernelCallbacksAndOutputsMatchAcrossSchedu
     std::vector<CollisionObservation> references;
     references.reserve(cases.size());
     for (auto const& test : cases)
-        references.push_back(run_collision_observation(SimulationBatches{}, test.region,
-                                                       test.failAt));
+        references.push_back(
+            run_collision_observation(SimulationBatches{}, test.region, test.failAt));
 
     for (std::size_t index = 0; index < cases.size(); ++index) {
         SCOPED_TRACE(Star::format("serial case {}", index));
@@ -666,10 +678,10 @@ TEST(SimulationDifferential, CollisionKernelCallbacksAndOutputsMatchAcrossSchedu
     for_each_parallel_runtime([&](unsigned workers, SimulationBatches batches) {
         for (std::size_t index = 0; index < cases.size(); ++index) {
             SCOPED_TRACE(Star::format("workers={} case={}", workers, index));
-            auto actual = run_collision_observation(batches, cases[index].region,
-                                                    cases[index].failAt);
-            expect_collision_observations_equal(
-                references[index], actual, Star::format("workers={} case={}", workers, index));
+            auto actual =
+                run_collision_observation(batches, cases[index].region, cases[index].failAt);
+            expect_collision_observations_equal(references[index], actual,
+                                                Star::format("workers={} case={}", workers, index));
         }
     });
 }
@@ -700,7 +712,9 @@ struct DifferentialLiquidBasin final : CellularLiquidWorld<TestLiquidId> {
     };
 
     DifferentialLiquidBasin(int width, int height)
-        : width(width), height(height), cells(static_cast<std::size_t>(width) * height) {
+        : width(width),
+          height(height),
+          cells(static_cast<std::size_t>(width) * height) {
         for (auto& cell : cells)
             cell = CellularLiquidFlowCell<TestLiquidId>{std::nullopt, 0.0f, 0.0f};
     }
@@ -726,32 +740,29 @@ struct DifferentialLiquidBasin final : CellularLiquidWorld<TestLiquidId> {
     }
 
     std::expected<void, StarException>
-    set_flow(Vec2I const& position,
-             CellularLiquidFlowCell<TestLiquidId> const& flow) override {
+    set_flow(Vec2I const& position, CellularLiquidFlowCell<TestLiquidId> const& flow) override {
         auto point = unique_location(position);
         if (point[1] < 0 || point[1] >= height)
             return std::unexpected(StarException("Differential liquid flow outside basin"));
         auto& target = cells[static_cast<std::size_t>(point[1] * width + point[0])];
         if (!std::holds_alternative<CellularLiquidFlowCell<TestLiquidId>>(target)) {
             ++invalidWrites;
-            return std::unexpected(
-                StarException("Differential liquid wrote a non-flow cell"));
+            return std::unexpected(StarException("Differential liquid wrote a non-flow cell"));
         }
         writes.push_back(Write{point, flow.liquid, flow.level, flow.pressure});
         target = flow;
         return {};
     }
 
-    std::expected<void, StarException>
-    liquid_interaction(Vec2I const& a, TestLiquidId aLiquid, Vec2I const& b,
-                       TestLiquidId bLiquid) override {
+    std::expected<void, StarException> liquid_interaction(Vec2I const& a, TestLiquidId aLiquid,
+                                                          Vec2I const& b,
+                                                          TestLiquidId bLiquid) override {
         interactions.push_back(Interaction{a, aLiquid, b, bLiquid});
         return {};
     }
 
-    std::expected<void, StarException>
-    liquid_collision(Vec2I const& position, TestLiquidId liquid,
-                     Vec2I const& block) override {
+    std::expected<void, StarException> liquid_collision(Vec2I const& position, TestLiquidId liquid,
+                                                        Vec2I const& block) override {
         collisions.push_back(Collision{position, liquid, block});
         return {};
     }
@@ -796,8 +807,8 @@ std::shared_ptr<DifferentialLiquidBasin> make_flow_basin(int width, int height,
     auto flow_cell = [&](int x, int y) {
         auto liquid = x < width / 2 + static_cast<int>(variant % 3) ? WATER : LAVA;
         auto level =
-            0.35f + static_cast<float>((x * 13 + y * 7 + static_cast<int>(variant) * 3) % 13) *
-                        0.09f;
+            0.35f +
+            static_cast<float>((x * 13 + y * 7 + static_cast<int>(variant) * 3) % 13) * 0.09f;
         auto pressure =
             0.1f + static_cast<float>((x * 5 + y * 3 + static_cast<int>(variant)) % 9) * 0.17f;
         return CellularLiquidFlowCell<TestLiquidId>{liquid, level, pressure};
@@ -912,8 +923,7 @@ LiquidSnapshot capture_liquid_state(LiquidCellEngine<TestLiquidId> const& engine
             auto const& cell = basin.cells[index];
             LiquidCellObservation observation;
             observation.index = index;
-            if (auto const* flow =
-                    std::get_if<CellularLiquidFlowCell<TestLiquidId>>(&cell)) {
+            if (auto const* flow = std::get_if<CellularLiquidFlowCell<TestLiquidId>>(&cell)) {
                 observation.kind = 1;
                 observation.liquid = flow->liquid;
                 observation.levelBits = std::bit_cast<std::uint32_t>(flow->level);
@@ -942,8 +952,7 @@ LiquidSnapshot capture_liquid_state(LiquidCellEngine<TestLiquidId> const& engine
     }
     snapshot.collisions.reserve(basin.collisions.size());
     for (auto const& collision : basin.collisions) {
-        snapshot.collisions.push_back(
-            {collision.position, collision.liquid, collision.block});
+        snapshot.collisions.push_back({collision.position, collision.liquid, collision.block});
     }
     basin.reads = 0;
     basin.writes.clear();
@@ -1062,8 +1071,8 @@ std::shared_ptr<DifferentialLiquidBasin> make_apply_pressure_basin(std::size_t c
         basin->cells[static_cast<std::size_t>(width + x)] =
             CellularLiquidFlowCell<TestLiquidId>{WATER, value.level, value.pressure};
         basin->cells[static_cast<std::size_t>(2 * width + x)] =
-            CellularLiquidFlowCell<TestLiquidId>{
-                WATER, 0.75f, 0.5f + static_cast<float>((k * 3) % 11) * 0.2f};
+            CellularLiquidFlowCell<TestLiquidId>{WATER, 0.75f,
+                                                 0.5f + static_cast<float>((k * 3) % 11) * 0.2f};
     }
     return basin;
 }
@@ -1141,10 +1150,9 @@ TEST(SimulationDifferential, LiquidPressureSimdAndScalarMatchAcrossSchedulersAnd
             for (std::size_t index = 0; index < scenarios.size(); ++index) {
                 SCOPED_TRACE(Star::format("workers={} grain={} scenario={}", workers, grain,
                                           scenarios[index].name));
-                auto actual =
-                    scenarios[index].apply
-                        ? run_apply_pressure_case(scenarios[index].amount, batches, grain)
-                        : run_open_pressure_case(scenarios[index].amount, batches, grain);
+                auto actual = scenarios[index].apply
+                                  ? run_apply_pressure_case(scenarios[index].amount, batches, grain)
+                                  : run_open_pressure_case(scenarios[index].amount, batches, grain);
                 expect_liquid_runs_equal(references[index], actual,
                                          Star::format("{} workers={} grain={}",
                                                       scenarios[index].name, workers, grain));
@@ -1316,40 +1324,43 @@ ExecutorObservation run_executor_scenario(SimulationBatches batches, std::size_t
     };
     for (unsigned tickIndex = 0; tickIndex < scenario.ticks; ++tickIndex) {
         TickContext tickContext(tickIndex + 1, tickIndex + 10, 0.25f);
-        failCollision = static_cast<int>(scenario.failCollisionTick) ==
-                        static_cast<int>(tickIndex);
-        auto result = executor.execute(
-            graph, tickContext, [&](P phase) -> std::expected<void, StarException> {
-                observation.phaseCallbacks.push_back(phase);
-                switch (phase) {
-                    case P::Timers:
-                        ++observation.timers;
-                        return {};
-                    case P::Entities: {
-                        engine.visit_region(liquidRegion);
-                        if (auto updated = engine.update(); !updated)
-                            return updated;
-                        observation.liquidSnapshots.push_back(
-                            capture_liquid_state(engine, *basin, WATER, LAVA));
-                        if (static_cast<int>(scenario.interruptEntitiesTick) ==
-                            static_cast<int>(tickIndex))
-                            tickContext.interrupt();
-                        return {};
-                    }
-                    case P::Damage: {
-                        auto blocks = generator.get_blocks(collisionRegion);
-                        if (!blocks)
-                            return std::unexpected(std::move(blocks.error()));
-                        observation.collisionOutputs.emplace_back(std::move(*blocks));
-                        return {};
-                    }
-                    case P::Environment:
-                    case P::Finish:
-                        return {};
-                    default:
-                        std::unreachable();
-                }
-            });
+        failCollision = static_cast<int>(scenario.failCollisionTick) == static_cast<int>(tickIndex);
+        auto result =
+            executor.execute(graph, tickContext,
+                             [&](P phase) -> std::expected<void, StarException> {
+                                 observation.phaseCallbacks.push_back(phase);
+                                 switch (phase) {
+                                     case P::Timers:
+                                         ++observation.timers;
+                                         return {};
+                                     case P::Entities:
+                                         {
+                                             engine.visit_region(liquidRegion);
+                                             if (auto updated = engine.update(); !updated)
+                                                 return updated;
+                                             observation.liquidSnapshots.push_back(
+                                                 capture_liquid_state(engine, *basin, WATER, LAVA));
+                                             if (static_cast<int>(scenario.interruptEntitiesTick) ==
+                                                 static_cast<int>(tickIndex))
+                                                 tickContext.interrupt();
+                                             return {};
+                                         }
+                                     case P::Damage:
+                                         {
+                                             auto blocks = generator.get_blocks(collisionRegion);
+                                             if (!blocks)
+                                                 return std::unexpected(std::move(blocks.error()));
+                                             observation.collisionOutputs.emplace_back(
+                                                 std::move(*blocks));
+                                             return {};
+                                         }
+                                     case P::Environment:
+                                     case P::Finish:
+                                         return {};
+                                     default:
+                                         std::unreachable();
+                                 }
+                             });
         failCollision = false;
         if (!result)
             observation.tickErrors.push_back(result.error().what());
@@ -1385,8 +1396,7 @@ void expect_executor_observations_equal(ExecutorObservation const& expected,
     EXPECT_EQ(actual.observedInterrupted, expected.observedInterrupted) << context;
     ASSERT_EQ(actual.observedFailed.size(), expected.observedFailed.size()) << context;
     for (std::size_t i = 0; i < expected.observedFailed.size(); ++i) {
-        EXPECT_EQ(actual.observedFailed[i].has_value(),
-                  expected.observedFailed[i].has_value())
+        EXPECT_EQ(actual.observedFailed[i].has_value(), expected.observedFailed[i].has_value())
             << context << " observer " << i;
         if (expected.observedFailed[i] && actual.observedFailed[i])
             EXPECT_EQ(*actual.observedFailed[i], *expected.observedFailed[i])
@@ -1397,8 +1407,7 @@ void expect_executor_observations_equal(ExecutorObservation const& expected,
         EXPECT_EQ(actual.tickErrors[i].has_value(), expected.tickErrors[i].has_value())
             << context << " tick " << i;
         if (expected.tickErrors[i] && actual.tickErrors[i])
-            EXPECT_EQ(*actual.tickErrors[i], *expected.tickErrors[i])
-                << context << " tick " << i;
+            EXPECT_EQ(*actual.tickErrors[i], *expected.tickErrors[i]) << context << " tick " << i;
     }
     EXPECT_EQ(actual.executedMasks, expected.executedMasks) << context;
     EXPECT_EQ(actual.interruptedFlags, expected.interruptedFlags) << context;
@@ -1448,8 +1457,7 @@ TEST(SimulationDifferential, ExecutorPhaseCallbacksAndFailuresMatchAcrossSchedul
     std::vector<ExecutorObservation> references;
     references.reserve(scenarios.size());
     for (std::size_t index = 0; index < scenarios.size(); ++index) {
-        references.push_back(
-            run_executor_scenario(SimulationBatches{}, 1, scenarios[index]));
+        references.push_back(run_executor_scenario(SimulationBatches{}, 1, scenarios[index]));
         auto const& reference = references[index];
         SCOPED_TRACE(Star::format("serial scenario {}", index));
         EXPECT_EQ(reference.tickErrors.size(), scenarios[index].ticks);
@@ -1472,9 +1480,9 @@ TEST(SimulationDifferential, ExecutorPhaseCallbacksAndFailuresMatchAcrossSchedul
             EXPECT_EQ(*reference.tickErrors[1], StarException("collision phase failure").what());
             EXPECT_FALSE(reference.tickErrors[0].has_value());
             EXPECT_FALSE(reference.tickErrors[2].has_value());
-            EXPECT_EQ(reference.executedMasks[1],
-                      SimulationGraph::bit(P::Timers) | SimulationGraph::bit(P::Entities) |
-                          SimulationGraph::bit(P::Damage));
+            EXPECT_EQ(reference.executedMasks[1], SimulationGraph::bit(P::Timers) |
+                                                      SimulationGraph::bit(P::Entities) |
+                                                      SimulationGraph::bit(P::Damage));
             ASSERT_TRUE(reference.failedPhases[1].has_value());
             EXPECT_EQ(*reference.failedPhases[1], P::Damage);
             EXPECT_EQ(reference.observedPhases, reference.phaseCallbacks);
@@ -1488,9 +1496,9 @@ TEST(SimulationDifferential, ExecutorPhaseCallbacksAndFailuresMatchAcrossSchedul
                     EXPECT_FALSE(reference.observedFailed[i].has_value()) << i;
                 }
             }
-            EXPECT_EQ(reference.observedExecuted[7],
-                      SimulationGraph::bit(P::Timers) | SimulationGraph::bit(P::Entities) |
-                          SimulationGraph::bit(P::Damage));
+            EXPECT_EQ(reference.observedExecuted[7], SimulationGraph::bit(P::Timers) |
+                                                         SimulationGraph::bit(P::Entities) |
+                                                         SimulationGraph::bit(P::Damage));
             EXPECT_EQ(reference.executedMasks[0], FULL_MASK);
             EXPECT_EQ(reference.executedMasks[2], FULL_MASK);
         } else {
@@ -1517,12 +1525,12 @@ TEST(SimulationDifferential, ExecutorPhaseCallbacksAndFailuresMatchAcrossSchedul
     for_each_parallel_runtime([&](unsigned workers, SimulationBatches batches) {
         for (auto grain : grains) {
             for (std::size_t index = 0; index < scenarios.size(); ++index) {
-                SCOPED_TRACE(Star::format("workers={} grain={} scenario={}", workers, grain,
-                                          index));
-                auto actual = run_executor_scenario(batches, grain, scenarios[index]);
-                expect_executor_observations_equal(
-                    references[index], actual,
+                SCOPED_TRACE(
                     Star::format("workers={} grain={} scenario={}", workers, grain, index));
+                auto actual = run_executor_scenario(batches, grain, scenarios[index]);
+                expect_executor_observations_equal(references[index], actual,
+                                                   Star::format("workers={} grain={} scenario={}",
+                                                                workers, grain, index));
             }
         }
     });
@@ -1604,10 +1612,12 @@ TEST(SimulationDifferential, ColdWaveSenderDrainsBeforeContinuationAndRespectsSt
     std::array<int, 2> values{};
     auto makeSender = [&] {
         return as_stdexec_sender<PREPARE, 0>(SimulationBatches(runtime).shared_world(),
-            [&](Stage stage) -> std::expected<void, StarException> {
-                ++values[std::size_t(stage)];
-                return {};
-            }) | stdexec::then([&]() noexcept { return values[0] + values[1]; });
+                                             [&](Stage stage)
+                                                 -> std::expected<void, StarException> {
+                                                 ++values[std::size_t(stage)];
+                                                 return {};
+                                             }) |
+               stdexec::then([&]() noexcept { return values[0] + values[1]; });
     };
     stdexec::inplace_stop_source stop;
     StdexecObservation cancelled;
@@ -1628,8 +1638,7 @@ TEST(SimulationDifferential, StdexecBatchSenderMatchesSerialLiquidKernel) {
     std::vector<LiquidRunResult> references;
     references.reserve(STDEXEC_PARTITIONS);
     for (std::size_t partition = 0; partition < STDEXEC_PARTITIONS; ++partition) {
-        references.push_back(
-            run_liquid_partition(partition, SimulationBatches{}, 1, std::nullopt));
+        references.push_back(run_liquid_partition(partition, SimulationBatches{}, 1, std::nullopt));
         ASSERT_FALSE(first_liquid_error(references.back()).has_value());
     }
 
@@ -1640,23 +1649,22 @@ TEST(SimulationDifferential, StdexecBatchSenderMatchesSerialLiquidKernel) {
             std::vector<LiquidRunResult> actual(STDEXEC_PARTITIONS);
             std::array<std::size_t, STDEXEC_PARTITIONS> invocations{};
             auto sender =
-                as_stdexec_sender(
-                    batches, STDEXEC_PARTITIONS, grain,
-                    [&](std::size_t first, std::size_t last, std::size_t)
-                        -> std::expected<void, StarException> {
-                        for (auto partition = first; partition < last; ++partition) {
-                            ++invocations[partition];
-                            actual[partition] = run_liquid_partition(
-                                partition, SimulationBatches{}, 1, std::nullopt);
-                            if (auto error = first_liquid_error(actual[partition]))
-                                return std::unexpected(StarException(*error));
-                        }
-                        return {};
-                    }) |
+                as_stdexec_sender(batches, STDEXEC_PARTITIONS, grain,
+                                  [&](std::size_t first, std::size_t last,
+                                      std::size_t) -> std::expected<void, StarException> {
+                                      for (auto partition = first; partition < last; ++partition) {
+                                          ++invocations[partition];
+                                          actual[partition] =
+                                              run_liquid_partition(partition, SimulationBatches{},
+                                                                   1, std::nullopt);
+                                          if (auto error = first_liquid_error(actual[partition]))
+                                              return std::unexpected(StarException(*error));
+                                      }
+                                      return {};
+                                  }) |
                 stdexec::then([]() noexcept { return 7; });
             StdexecObservation observation;
-            auto operation =
-                stdexec::connect(std::move(sender), StdexecReceiver{observation});
+            auto operation = stdexec::connect(std::move(sender), StdexecReceiver{observation});
             stdexec::start(operation);
             EXPECT_EQ(observation.calls, 1u);
             EXPECT_EQ(observation.value, 7);
@@ -1664,35 +1672,34 @@ TEST(SimulationDifferential, StdexecBatchSenderMatchesSerialLiquidKernel) {
             EXPECT_FALSE(observation.stopped);
             for (std::size_t partition = 0; partition < STDEXEC_PARTITIONS; ++partition) {
                 EXPECT_EQ(invocations[partition], 1u) << "partition " << partition;
-                expect_liquid_runs_equal(
-                    references[partition], actual[partition],
-                    Star::format("workers={} grain={} partition={}", workers, grain,
-                                 partition));
+                expect_liquid_runs_equal(references[partition], actual[partition],
+                                         Star::format("workers={} grain={} partition={}", workers,
+                                                      grain, partition));
             }
         }
 
         for (auto grain : grains) {
             SCOPED_TRACE(Star::format("error workers={} grain={}", workers, grain));
-            auto sender = as_stdexec_sender(
-                batches, STDEXEC_PARTITIONS, grain,
-                [&](std::size_t first, std::size_t last, std::size_t)
-                    -> std::expected<void, StarException> {
-                    for (auto partition = first; partition < last; ++partition) {
-                        std::optional<std::string> failure;
-                        if (partition == 3)
-                            failure = "partition 3 failure";
-                        else if (partition == 7)
-                            failure = "partition 7 failure";
-                        auto ran = run_liquid_partition(partition, SimulationBatches{}, 1,
-                                                        failure);
-                        if (auto error = first_liquid_error(ran))
-                            return std::unexpected(StarException(*error));
-                    }
-                    return {};
-                });
+            auto sender =
+                as_stdexec_sender(batches, STDEXEC_PARTITIONS, grain,
+                                  [&](std::size_t first, std::size_t last,
+                                      std::size_t) -> std::expected<void, StarException> {
+                                      for (auto partition = first; partition < last; ++partition) {
+                                          std::optional<std::string> failure;
+                                          if (partition == 3)
+                                              failure = "partition 3 failure";
+                                          else if (partition == 7)
+                                              failure = "partition 7 failure";
+                                          auto ran =
+                                              run_liquid_partition(partition, SimulationBatches{},
+                                                                   1, failure);
+                                          if (auto error = first_liquid_error(ran))
+                                              return std::unexpected(StarException(*error));
+                                      }
+                                      return {};
+                                  });
             StdexecObservation observation;
-            auto operation =
-                stdexec::connect(std::move(sender), StdexecReceiver{observation});
+            auto operation = stdexec::connect(std::move(sender), StdexecReceiver{observation});
             stdexec::start(operation);
             EXPECT_EQ(observation.calls, 1u);
             ASSERT_TRUE(observation.error.has_value());
@@ -1707,14 +1714,14 @@ TEST(SimulationDifferential, StdexecBatchSenderMatchesSerialLiquidKernel) {
         stdexec::inplace_stop_source stop;
         stop.request_stop();
         std::array<std::size_t, STDEXEC_PARTITIONS> invoked{};
-        auto stoppedSender = as_stdexec_sender(
-            batches, STDEXEC_PARTITIONS, 1,
-            [&](std::size_t first, std::size_t last, std::size_t)
-                -> std::expected<void, StarException> {
-                for (auto partition = first; partition < last; ++partition)
-                    ++invoked[partition];
-                return {};
-            });
+        auto stoppedSender =
+            as_stdexec_sender(batches, STDEXEC_PARTITIONS, 1,
+                              [&](std::size_t first, std::size_t last,
+                                  std::size_t) -> std::expected<void, StarException> {
+                                  for (auto partition = first; partition < last; ++partition)
+                                      ++invoked[partition];
+                                  return {};
+                              });
         StdexecObservation stoppedObservation;
         auto stoppedOperation =
             stdexec::connect(std::move(stoppedSender),
@@ -1746,15 +1753,15 @@ TEST(SimulationDifferential, StdexecSchedulerRunsKernelAndPropagatesFailure) {
             std::thread::id executionThread{};
             LiquidRunResult actual;
             auto sender =
-                stdexec::schedule(StdexecScheduler(scope)) |
-                stdexec::then([&]() noexcept {
+                stdexec::schedule(StdexecScheduler(scope)) | stdexec::then([&]() noexcept {
                     executionThread = std::this_thread::get_id();
                     actual = run_liquid_partition(0, batches, 1, std::nullopt);
                     return 42;
                 });
-            auto operation = stdexec::connect(
-                std::move(sender),
-                StdexecReceiver{observation, stdexec::inplace_stop_token{}, std::ref(terminal)});
+            auto operation =
+                stdexec::connect(std::move(sender),
+                                 StdexecReceiver{observation, stdexec::inplace_stop_token{},
+                                                 std::ref(terminal)});
             stdexec::start(operation);
             terminal.wait();
             EXPECT_TRUE(scope.join());
@@ -1763,8 +1770,7 @@ TEST(SimulationDifferential, StdexecSchedulerRunsKernelAndPropagatesFailure) {
             EXPECT_FALSE(observation.error.has_value());
             EXPECT_FALSE(observation.stopped);
             EXPECT_NE(executionThread, std::this_thread::get_id());
-            expect_liquid_runs_equal(reference, actual,
-                                     Star::format("workers={}", workers));
+            expect_liquid_runs_equal(reference, actual, Star::format("workers={}", workers));
         }
 
         {
@@ -1772,16 +1778,16 @@ TEST(SimulationDifferential, StdexecSchedulerRunsKernelAndPropagatesFailure) {
             std::latch terminal{1};
             StdexecObservation observation;
             auto failure =
-                stdexec::schedule(StdexecScheduler(scope)) |
-                stdexec::let_value([&]() noexcept {
-                    return as_stdexec_sender(schedule<void>(
-                        scope, [](std::stop_token) -> TaskResult<void> {
+                stdexec::schedule(StdexecScheduler(scope)) | stdexec::let_value([&]() noexcept {
+                    return as_stdexec_sender(
+                        schedule<void>(scope, [](std::stop_token) -> TaskResult<void> {
                             return std::unexpected(StarException("scheduler failure"));
                         }));
                 });
-            auto operation = stdexec::connect(
-                std::move(failure),
-                StdexecReceiver{observation, stdexec::inplace_stop_token{}, std::ref(terminal)});
+            auto operation =
+                stdexec::connect(std::move(failure),
+                                 StdexecReceiver{observation, stdexec::inplace_stop_token{},
+                                                 std::ref(terminal)});
             stdexec::start(operation);
             terminal.wait();
             auto joined = scope.join();

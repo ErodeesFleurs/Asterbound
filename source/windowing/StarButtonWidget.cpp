@@ -614,8 +614,8 @@ std::expected<void, StarException> ButtonWidget::update_size_(ImageUpdate normal
         if (!revision)
             continue;
         auto const& disabled = change.generated.empty() ? paths.disabled : change.generated;
-        for (auto image : {std::cref(paths.base), std::cref(paths.hover),
-                           std::cref(paths.pressed), std::cref(disabled)}) {
+        for (auto image : {std::cref(paths.base), std::cref(paths.hover), std::cref(paths.pressed),
+                           std::cref(disabled)}) {
             if (image.get().empty())
                 continue;
             auto imageSize = context().texture_size(image.get());

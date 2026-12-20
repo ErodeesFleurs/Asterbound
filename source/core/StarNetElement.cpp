@@ -19,20 +19,20 @@ void NetElement::bind_net_child(
     if (version) {
         auto const& clock = version->get();
         switch (element.delta_tracking()) {
-        case DeltaTracking::Untracked:
-            // Even a callback installed deep in an existing group must force
-            // traversal from the root. Keep this conservative after removal.
-            clock.requiresVisit_ = true;
-            break;
-        case DeltaTracking::Field:
-            // Excess fields share the last bit. Their exact versions still
-            // decide what is written, including after dynamic replacements.
-            element.deltaMask_ = std::uint32_t{1} << clock.nextBit_;
-            if (clock.nextBit_ < 31)
-                ++clock.nextBit_;
-            break;
-        case DeltaTracking::Group:
-            break;
+            case DeltaTracking::Untracked:
+                // Even a callback installed deep in an existing group must force
+                // traversal from the root. Keep this conservative after removal.
+                clock.requiresVisit_ = true;
+                break;
+            case DeltaTracking::Field:
+                // Excess fields share the last bit. Their exact versions still
+                // decide what is written, including after dynamic replacements.
+                element.deltaMask_ = std::uint32_t{1} << clock.nextBit_;
+                if (clock.nextBit_ < 31)
+                    ++clock.nextBit_;
+                break;
+            case DeltaTracking::Group:
+                break;
         }
     }
     element.init_net_version(version);

@@ -363,11 +363,12 @@ TEST(MixerTest, VirtualLoopSkipsDeviceAndAcceptsControlsDuringRead) {
     Logger logger;
     Mixer mixer(logger, 8, 1);
     ASSERT_TRUE(mixer.play(*voice));
-    ASSERT_TRUE(mixer.update(0, [](Vec2F, float, std::span<float> attenuation)
-                                   -> std::expected<void, StarException> {
-        attenuation.front() = 1;
-        return {};
-    }));
+    ASSERT_TRUE(mixer.update(0,
+                             [](Vec2F, float, std::span<float> attenuation)
+                                 -> std::expected<void, StarException> {
+                                 attenuation.front() = 1;
+                                 return {};
+                             }));
     onRead = [] { ADD_FAILURE() << "silent voice read the stream"; };
     std::array<std::int16_t, 5> silent{};
     ASSERT_TRUE(mixer.read(silent, 5));

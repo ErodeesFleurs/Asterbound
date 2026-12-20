@@ -102,11 +102,13 @@ public:
     void set_compatibility_version(VersionNumber version);
     bool check_with_rules(NetCompatibilityRules const& rules) const;
 protected:
-    static void bind_net_child(NetElement& element,
-                               std::optional<std::reference_wrapper<NetElementVersion const>> version);
+    static void
+    bind_net_child(NetElement& element,
+                   std::optional<std::reference_wrapper<NetElementVersion const>> version);
 
-    std::uint64_t mark_net_update(
-        std::optional<std::reference_wrapper<NetElementVersion const>> const& version) const noexcept {
+    std::uint64_t
+    mark_net_update(std::optional<std::reference_wrapper<NetElementVersion const>> const& version)
+        const noexcept {
         if (!version)
             return 0;
         auto const& clock = version->get();

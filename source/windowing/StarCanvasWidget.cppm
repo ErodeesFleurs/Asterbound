@@ -151,8 +151,8 @@ private:
         Drawable drawable;
         Vec2F screenPos;
 
-        DrawableOp(Drawable&& source, Vec2F const& position, float scale,
-                   Vec2F const& translation, float finalScale);
+        DrawableOp(Drawable&& source, Vec2F const& position, float scale, Vec2F const& translation,
+                   float finalScale);
     };
     struct TiledImageOp {
         String image;

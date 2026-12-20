@@ -39,8 +39,8 @@ public:
     [[nodiscard]] std::expected<List<CollisionBlock>, StarException>
     get_blocks(RectI const& region) const;
 private:
-    void append_platforms_(List<CollisionBlock>& output, RectI const& region,
-                           std::size_t first, std::size_t last) const;
+    void append_platforms_(List<CollisionBlock>& output, RectI const& region, std::size_t first,
+                           std::size_t last) const;
     void append_marching_squares_(List<CollisionBlock>& output, RectI const& region,
                                   std::size_t first, std::size_t last) const;
 

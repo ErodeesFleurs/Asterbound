@@ -107,9 +107,8 @@ public:
     [[nodiscard]] std::expected<void, StarException>
     collect_render_events(RenderCallback& renderCallback);
 
-    [[nodiscard]] std::expected<void, StarException> render(RenderCallback& renderCallback,
-                                                            bool shifting,
-                                                            EntityRenderLayer renderLayer);
+    [[nodiscard]] std::expected<void, StarException>
+    render(RenderCallback& renderCallback, bool shifting, EntityRenderLayer renderLayer);
 
     [[nodiscard]] std::expected<void, StarException>
     set_items(std::shared_ptr<Item> primaryHandItem, std::shared_ptr<Item> altHandItem);

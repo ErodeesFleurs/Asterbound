@@ -160,8 +160,8 @@ private:
     [[nodiscard]] std::expected<void, StarException> sync_scale_();
     [[nodiscard]] std::expected<void, StarException>
     render_contents_(PaneLayer front, PaneLayer back, bool withBackground);
-    [[nodiscard]] std::expected<void, StarException>
-    render_layers_(PaneLayer front, PaneLayer back, bool withBackground);
+    [[nodiscard]] std::expected<void, StarException> render_layers_(PaneLayer front, PaneLayer back,
+                                                                    bool withBackground);
 
     GuiContext& context_;
     float commonScale_{};  // Zero while displayed positions use different coordinate scales.

@@ -4790,12 +4790,13 @@ TEST_F(VulkanRendererRegression, WorldWaterSurfacePreservesForegroundAndNonOpted
         EXPECT_GE(timing->total, 0.0);
         EXPECT_EQ(timing->water, 0.0);
         EXPECT_EQ(timing->worldReflection, 0.0);
-        EXPECT_NEAR(timing->total, timing->terrainShadow + timing->terrainBounce +
-                                       timing->waterSpriteMask + timing->world + timing->other,
+        EXPECT_NEAR(timing->total,
+                    timing->terrainShadow + timing->terrainBounce + timing->waterSpriteMask +
+                        timing->world + timing->other,
                     1.0e-5);
-        RecordProperty("gpu_surface_ms", std::format("bounce={} shadow={} mask={} total={}",
-                                                     timing->terrainBounce, timing->terrainShadow,
-                                                     timing->waterSpriteMask, timing->total));
+        RecordProperty("gpu_surface_ms",
+                       std::format("bounce={} shadow={} mask={} total={}", timing->terrainBounce,
+                                   timing->terrainShadow, timing->waterSpriteMask, timing->total));
     }
     ASSERT_TRUE(renderer->can_cache_terrain_pass(false));
     ASSERT_TRUE(renderer->can_cache_terrain_pass(true));
@@ -4965,7 +4966,8 @@ TEST_F(VulkanRendererRegression, WorldWaterSurfacePreservesForegroundAndNonOpted
         "includeVBTextures": false,
         "frameBufferTextures": [{"framebuffer":"terrainShadow", "texture":"rawMap"}],
         "effectTextures": {"rawMap":{"textureUniform":"rawMap"}}
-    })"), "outColor = texture(rawMap, uv);");
+    })"),
+           "outColor = texture(rawMap, uv);");
     EXPECT_FALSE(renderer->can_cache_terrain_pass(false));
     load_water_surface_config();
     load_water_surface_effects();
@@ -5011,8 +5013,8 @@ TEST_F(VulkanRendererRegression, ShadowUpsamplingRejectsSamplesAcrossSolidEdges)
     select("shadowStep");
     quad(ODD.x() / 2, ODD.y() / 2);
     select("world");
-    for (String const& name : std::array<String, 3>{"materialForeground", "materialBackground",
-                                                     "materialResponse"})
+    for (String const& name :
+         std::array<String, 3>{"materialForeground", "materialBackground", "materialResponse"})
         checked(renderer->set_effect_texture(name, ImageView(map)));
     checked(renderer->set_effect_texture("lightMap", ImageView(light)));
     checked(renderer->set_effect_parameter("surfaceMapScale", Vec2F(8, 8)));

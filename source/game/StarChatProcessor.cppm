@@ -27,7 +27,8 @@ public:
         std::function<std::expected<ServerCommandResult, StarException>(ConnectionId, String,
                                                                         String)>;
 
-    using CreationTime = std::chrono::time_point<std::chrono::steady_clock, std::chrono::milliseconds>;
+    using CreationTime =
+        std::chrono::time_point<std::chrono::steady_clock, std::chrono::milliseconds>;
     using PlayerList = List<std::pair<String, CreationTime>>;
 
     [[nodiscard]] std::expected<String, StarException>

@@ -23,4 +23,4 @@ export namespace Star {
 using ::Star::register_stress_liquid_benchmarks;
 using ::Star::register_stress_network_benchmarks;
 using ::Star::register_stress_save_benchmarks;
-}
+}  // namespace Star

@@ -200,9 +200,8 @@ const GameTestRegistration COMPONENT_BATCH(
         struct History {
             EntityId previous = NULL_ENTITY_ID;
         };
-        ASSERT_TRUE(registry.each_registered<History>([](Entity& entity, History& history) {
-            history.previous = entity.entity_id();
-        }));
+        ASSERT_TRUE(registry.each_registered<History>(
+            [](Entity& entity, History& history) { history.previous = entity.entity_id(); }));
         for (auto handle : {a, b, c})
             ASSERT_TRUE(registry.ensure<int>(handle, handle.id * 10));
         ASSERT_TRUE(registry.erase<int>(b));
@@ -490,12 +489,22 @@ const GameTestRegistration ORDERED_BOUNDS_REFRESH(
 class MotionSource final : public PhysicsEntity {
 public:
     MotionSource(Root& root, float x, bool source)
-        : Entity(root), center(x, 1024), source_(source) {}
+        : Entity(root),
+          center(x, 1024),
+          source_(source) {}
 
-    EntityType entity_type() const override { return EntityType::Stagehand; }
-    Vec2F position() const override { return center; }
-    RectF meta_bound_box() const override { return {-1, -1, 1, 1}; }
-    bool can_affect_motion() const override { return source_; }
+    EntityType entity_type() const override {
+        return EntityType::Stagehand;
+    }
+    Vec2F position() const override {
+        return center;
+    }
+    RectF meta_bound_box() const override {
+        return {-1, -1, 1, 1};
+    }
+    bool can_affect_motion() const override {
+        return source_;
+    }
 
     Vec2F center;
 private:
@@ -596,12 +605,13 @@ const GameTestRegistration PHYSICS_REENTRANCY(
         RectF window(-1, 1023, 1, 1025);
         auto reference = [&] {
             std::vector<EntityHandle> result;
-            EXPECT_TRUE(map.for_each_live_in(
-                window, [&](EntityHandle h, auto const&) -> std::expected<void, StarException> {
-                    if (h.id % 2 == 0)
-                        result.push_back(h);
-                    return {};
-                }));
+            EXPECT_TRUE(map.for_each_live_in(window,
+                                             [&](EntityHandle h, auto const&)
+                                                 -> std::expected<void, StarException> {
+                                                 if (h.id % 2 == 0)
+                                                     result.push_back(h);
+                                                 return {};
+                                             }));
             return result;
         };
         auto expected = reference();
@@ -727,9 +737,8 @@ const GameTestRegistration SHARED_PERCEPTION(
         auto mover = std::make_shared<MotionSource>(fixture.root(), 40, true);
         for (EntityId id = 1; id <= 34; ++id) {
             float x = id <= 31 ? 2 : id == 32 ? 2047 : 90;
-            auto actor = id == 33
-                             ? mover
-                             : std::make_shared<MotionSource>(fixture.root(), x, id % 2 == 0);
+            auto actor =
+                id == 33 ? mover : std::make_shared<MotionSource>(fixture.root(), x, id % 2 == 0);
             ASSERT_TRUE(actor->init(**world, id, EntityMode::Master));
             ASSERT_TRUE(map.add_entity(actor));
         }
@@ -761,8 +770,9 @@ const GameTestRegistration SHARED_PERCEPTION(
             check(edge, [&](EntityId id) { return id <= 31 || (moved && id == 33); });
             check(east, seam);
             check(remote, [&](EntityId id) { return !moved && id == 33; });
-            check(east, [&](EntityId id) { return seam(id) && (id % 2 == 0 || id == 33); },
-                  Capability::Physics);
+            check(
+                east, [&](EntityId id) { return seam(id) && (id % 2 == 0 || id == 33); },
+                Capability::Physics);
         };
         // West overlaps the first window, not the most recent one. Entities on
         // the closed strip boundary occur in both the retained and exposed sets.
@@ -820,12 +830,14 @@ const GameTestRegistration NESTED_PERCEPTION(
                                          return done;
                                      if (auto added = add(retired.id); !added)
                                          return added;
-                                     auto collected = map.for_each_live_in(
-                                         region, [&](EntityHandle h, auto const&)
-                                                     -> std::expected<void, StarException> {
-                                             nested.push_back(h);
-                                             return {};
-                                         });
+                                     auto collected =
+                                         map.for_each_live_in(region,
+                                                              [&](EntityHandle h, auto const&)
+                                                                  -> std::expected<void,
+                                                                                   StarException> {
+                                                                  nested.push_back(h);
+                                                                  return {};
+                                                              });
                                      if (!collected)
                                          return collected;
                                      // Displace the active window while its snapshot is borrowed.

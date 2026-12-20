@@ -177,12 +177,13 @@ struct SurfaceToggle {
     bool requiresOptics;
 };
 
-constexpr SurfaceToggle SURFACE_TOGGLES[] = {
-    {"enhancedLightingCheckbox", "enhancedLighting", false},
-    {"waterEffectsCheckbox", "waterEffects", false},
-    {"terrainShadowsCheckbox", "terrainShadows", true},
-    {"terrainBounceCheckbox", "terrainBounce", true},
-    {"materialReflectionCheckbox", "materialReflection", true}};
+constexpr SurfaceToggle SURFACE_TOGGLES[] = {{"enhancedLightingCheckbox", "enhancedLighting",
+                                              false},
+                                             {"waterEffectsCheckbox", "waterEffects", false},
+                                             {"terrainShadowsCheckbox", "terrainShadows", true},
+                                             {"terrainBounceCheckbox", "terrainBounce", true},
+                                             {"materialReflectionCheckbox", "materialReflection",
+                                              true}};
 }  // namespace
 
 GraphicsMenu::GraphicsMenu(GuiContext& guiContext, PaneManager& manager)

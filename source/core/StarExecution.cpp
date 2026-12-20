@@ -235,26 +235,26 @@ std::uint64_t ExecutionScope::submit_(std::shared_ptr<State> state, ExecutionWor
         return 0;
     }
     auto scheduler = state->scheduler;
-    scheduler.enqueue_(
-        [state = std::move(state), id, submitted = Clock::now(), work = std::move(work),
-         receiver = std::move(receiver)](std::optional<StarException> rejected) mutable {
-            auto const started = Clock::now();
-            ExecutionResult result = ExecutionStatus::Stopped;
-            if (!rejected && !state->stop.stop_requested())
-                result = work(state->stop.get_token());
-            ExecutionTrace trace{id, std::this_thread::get_id(),
-                                 std::chrono::duration_cast<Nanoseconds>(started - submitted),
-                                 std::chrono::duration_cast<Nanoseconds>(Clock::now() - started)};
-            if (Performance::enabled) {
-                Performance::duration(Performance::Metric::Queue, submitted, started, id);
-                Performance::record({Performance::Metric::Work, started, trace.elapsed.count(), id});
-            }
-            if (receiver)
-                (void)receiver(trace, result);
-            receiver = nullptr;
-            work = nullptr;
-            state->complete(trace, result);
-        });
+    scheduler.enqueue_([state = std::move(state), id, submitted = Clock::now(),
+                        work = std::move(work), receiver = std::move(receiver)](
+                           std::optional<StarException> rejected) mutable {
+        auto const started = Clock::now();
+        ExecutionResult result = ExecutionStatus::Stopped;
+        if (!rejected && !state->stop.stop_requested())
+            result = work(state->stop.get_token());
+        ExecutionTrace trace{id, std::this_thread::get_id(),
+                             std::chrono::duration_cast<Nanoseconds>(started - submitted),
+                             std::chrono::duration_cast<Nanoseconds>(Clock::now() - started)};
+        if (Performance::enabled) {
+            Performance::duration(Performance::Metric::Queue, submitted, started, id);
+            Performance::record({Performance::Metric::Work, started, trace.elapsed.count(), id});
+        }
+        if (receiver)
+            (void)receiver(trace, result);
+        receiver = nullptr;
+        work = nullptr;
+        state->complete(trace, result);
+    });
     return id;
 }
 

@@ -95,7 +95,8 @@ public:
                     errors[slot] = std::move(done.error());
             }
         };
-        auto lane = [&](std::size_t index, std::size_t helpers, std::optional<StarException> error) {
+        auto lane = [&](std::size_t index, std::size_t helpers,
+                        std::optional<StarException> error) {
             if (Performance::enabled)
                 Performance::duration(M::BatchQueue, published, Clock::now(), index + 1);
             if (error) {
@@ -122,13 +123,12 @@ public:
         if (Performance::enabled) {
             auto end = Clock::now();
             Performance::duration(M::BatchBarrier, wait, end);
-            if (result && end > start && std::ranges::none_of(errors, [](auto const& e) {
-                    return e.has_value();
-                })) {
+            if (result && end > start &&
+                std::ranges::none_of(errors, [](auto const& e) { return e.has_value(); })) {
                 auto work = std::accumulate(busy.begin(), busy.begin() + slots, Clock::duration{});
                 Performance::counter(M::BatchAssisted, slots - helpers - 1);
                 Performance::counter(M::BatchUtilization,
-                    work.count() * 1000 / ((end - start).count() * (helpers + 1)));
+                                     work.count() * 1000 / ((end - start).count() * (helpers + 1)));
             }
         }
         if (!result)

@@ -134,7 +134,8 @@ protected:
     [[nodiscard]] std::expected<void, StarException> initialize_pane();
     virtual std::shared_ptr<GuiReader> reader();
     [[nodiscard]] std::expected<void, StarException> render_impl() override;
-    [[nodiscard]] std::expected<bool, StarException> setup_draw_region(RectI const& region) override;
+    [[nodiscard]] std::expected<bool, StarException>
+    setup_draw_region(RectI const& region) override;
 
     bool paneDismissed{true};
     bool dragging{};
@@ -155,7 +156,6 @@ protected:
     PaneAnchor paneAnchor{PaneAnchor::None};
     Vec2I anchorOffset{};
     bool hasDisplayed{};
-
 private:
     friend class PaneManager;
     [[nodiscard]] std::expected<void, StarException>

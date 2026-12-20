@@ -102,7 +102,9 @@ public:
         auto index = static_cast<std::size_t>(action);
         return index < bits_.size() && bits_[index];
     }
-    [[nodiscard]] constexpr bool empty() const noexcept { return bits_.none(); }
+    [[nodiscard]] constexpr bool empty() const noexcept {
+        return bits_.none();
+    }
     bool operator==(InterfaceActions const&) const = default;
 
     // Preserve the original set's enum order for Lua and native dispatch.

@@ -785,12 +785,13 @@ plan_resample(Audio const& audio, unsigned destinationChannels, unsigned destina
 }
 }  // namespace
 
-std::expected<std::size_t, StarException>
-Audio::advance_silent(std::uint64_t& frame, unsigned destinationChannels,
-                      unsigned destinationSampleRate, std::size_t destinationSize,
-                      double velocity) const {
-    auto plan = plan_resample(*this, destinationChannels, destinationSampleRate, destinationSize,
-                              velocity);
+std::expected<std::size_t, StarException> Audio::advance_silent(std::uint64_t& frame,
+                                                                unsigned destinationChannels,
+                                                                unsigned destinationSampleRate,
+                                                                std::size_t destinationSize,
+                                                                double velocity) const {
+    auto plan =
+        plan_resample(*this, destinationChannels, destinationSampleRate, destinationSize, velocity);
     if (!plan)
         return std::unexpected(std::move(plan.error()));
     if (!plan->destinationSamples)
@@ -856,8 +857,7 @@ std::expected<std::size_t, StarException> Audio::resample(unsigned destinationCh
     }
 
     unsigned outputFrames = plan->output_frames(readSamples);
-    for (unsigned destinationSample = 0; destinationSample < outputFrames;
-         ++destinationSample) {
+    for (unsigned destinationSample = 0; destinationSample < outputFrames; ++destinationSample) {
         std::array<unsigned, SUPER_SAMPLE_FACTOR> sourceIndices;
         unsigned sampleCount = 0;
         int firstSample = 0;

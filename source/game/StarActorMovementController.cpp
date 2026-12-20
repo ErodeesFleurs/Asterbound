@@ -1749,8 +1749,8 @@ PathController::find_path(ActorMovementController& movementController,
     if (pathFinder_) {
         auto rate = movementController.base_parameters().pathExploreRate.value_or(100.0f);
         auto queue = world_.get().navigation_queue();
-        auto exploration = queue ? queue->get().poll(pathFinder_, rate)
-                                 : pathFinder_->explore(rate);
+        auto exploration =
+            queue ? queue->get().poll(pathFinder_, rate) : pathFinder_->explore(rate);
         if (!exploration)
             return std::unexpected(std::move(exploration.error()));
         auto explored = *exploration;

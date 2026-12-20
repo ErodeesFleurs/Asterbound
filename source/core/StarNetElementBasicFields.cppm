@@ -20,7 +20,9 @@ concept net_field_mutator = requires(Mutator& mutator, T& value) { mutator(value
 template <typename T, typename Storage = T>
 class NetElementBasicField : public NetElement {
 public:
-    NetElementBasicField() requires std::is_default_constructible_v<Storage> = default;
+    NetElementBasicField()
+    requires std::is_default_constructible_v<Storage>
+    = default;
     explicit NetElementBasicField(Storage storage) : storage_(std::move(storage)) {}
     ~NetElementBasicField() override = default;
 

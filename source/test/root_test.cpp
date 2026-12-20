@@ -1452,21 +1452,20 @@ const GameTestRegistration CONTENT_RELOAD_CONFIGURATION_CONFLICT(
         ASSERT_TRUE(before) << before.error().what();
 
         std::atomic<bool> conflict{true};
-        auto gate =
-            std::make_shared<CallbackListener>([&]() -> std::expected<void, StarException> {
-                if (!conflict.exchange(false))
-                    return {};
-                // A different thread binds the published generation, then advances
-                // its configuration revision while validation is preparing the candidate.
-                auto mutated =
-                    std::async(std::launch::async, [&]() -> std::expected<void, StarException> {
-                        auto config = root.configuration();
-                        if (!config)
-                            return std::unexpected(std::move(config.error()));
-                        return (*config)->set("reloadConflictProbe", 1);
-                    });
-                return mutated.get();
-            });
+        auto gate = std::make_shared<CallbackListener>([&]() -> std::expected<void, StarException> {
+            if (!conflict.exchange(false))
+                return {};
+            // A different thread binds the published generation, then advances
+            // its configuration revision while validation is preparing the candidate.
+            auto mutated =
+                std::async(std::launch::async, [&]() -> std::expected<void, StarException> {
+                    auto config = root.configuration();
+                    if (!config)
+                        return std::unexpected(std::move(config.error()));
+                    return (*config)->set("reloadConflictProbe", 1);
+                });
+            return mutated.get();
+        });
         auto validator = root.subscribe_validation(gate);
         ASSERT_TRUE(write_isolation_assets(source, "after"));
         TaskFuture requested(root.reload_async(StringList{}));

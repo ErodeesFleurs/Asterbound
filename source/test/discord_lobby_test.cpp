@@ -375,7 +375,7 @@ protected:
         std::promise<void> stopped;
         unsigned warnings = 0;
         std::expected<void, Star::StarException> log(std::string_view message,
-                                                    Star::LogLevel) override {
+                                                     Star::LogLevel) override {
             if (message.contains("Discord stopped") && ++warnings == 1)
                 stopped.set_value();
             return {};
@@ -668,9 +668,10 @@ TEST_F(DiscordLobbyTest, IdentityWarningSinkFailureIsReportedOnce) {
     class FailingIdentityWarningSink final : public Star::LogSink {
     public:
         std::expected<void, Star::StarException> log(std::string_view message,
-                                                    Star::LogLevel) override {
+                                                     Star::LogLevel) override {
             if (message.contains("Discord identity unavailable"))
-                return std::unexpected(Star::StarException("Could not log Discord identity", false));
+                return std::unexpected(
+                    Star::StarException("Could not log Discord identity", false));
             return {};
         }
     };

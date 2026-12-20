@@ -196,14 +196,12 @@ void benchmark_concurrent_save(benchmark::State& state, PerformanceBenchmarkSess
     }
     state.SetItemsProcessed(savedWorlds);
     state.counters["worlds"] = double(worldCount);
-    state.counters["saves"] = benchmark::Counter(double(savedWorlds),
-                                                 benchmark::Counter::kAvgIterations);
+    state.counters["saves"] =
+        benchmark::Counter(double(savedWorlds), benchmark::Counter::kAvgIterations);
     if (savedWorlds != 0) {
-        state.counters["sync_ns_per_world"] =
-            double(totalNs) / double(savedWorlds);
+        state.counters["sync_ns_per_world"] = double(totalNs) / double(savedWorlds);
         state.counters["sync_ms_max_world"] = double(maxNs) / 1000000.0;
-        state.counters["sync_ms_min_world"] =
-            double(minNs) / 1000000.0;
+        state.counters["sync_ms_min_world"] = double(minNs) / 1000000.0;
     }
 }
 
@@ -211,11 +209,12 @@ void benchmark_concurrent_save(benchmark::State& state, PerformanceBenchmarkSess
 
 std::expected<void, StarException>
 register_stress_save_benchmarks(PerformanceBenchmarkSession& session) {
-    benchmark::RegisterBenchmark(
-        "Stress/Save/ConcurrentWorlds",
-        [&session](benchmark::State& state) {
-            benchmark_concurrent_save(state, session, static_cast<unsigned>(state.range(0)));
-        })
+    benchmark::RegisterBenchmark("Stress/Save/ConcurrentWorlds",
+                                 [&session](benchmark::State& state) {
+                                     benchmark_concurrent_save(state, session,
+                                                               static_cast<unsigned>(
+                                                                   state.range(0)));
+                                 })
         ->Arg(1)
         ->Arg(4)
         ->Arg(16)

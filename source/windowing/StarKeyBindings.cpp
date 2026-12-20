@@ -109,8 +109,9 @@ static_assert([] {
 }());
 
 std::expected<KeyChord, StarException> parse_chord(Json const& json) {
-    auto type = json_detail::require_field(json, "type")
-                    .and_then([](auto field) { return field.get().string_ref(); });
+    auto type = json_detail::require_field(json, "type").and_then([](auto field) {
+        return field.get().string_ref();
+    });
     if (!type)
         return std::unexpected(std::move(type.error()));
     if (type->get() != "key")
@@ -174,33 +175,39 @@ JsonArray InterfaceActions::names() const {
     return names;
 }
 
-std::expected<KeyBindings, StarException>
-KeyBindings::create(Root& root, Json const& json, Mode mode) {
+std::expected<KeyBindings, StarException> KeyBindings::create(Root& root, Json const& json,
+                                                              Mode mode) {
     KeyBindings result;
     auto entries = json.iterate_object();
     if (!entries)
-        return std::unexpected(entries.error().with_context("Could not set keybindings from configuration"));
+        return std::unexpected(
+            entries.error().with_context("Could not set keybindings from configuration"));
     for (auto const& [name, descriptors] : *entries) {
         auto action = enum_value<INTERFACE_ACTION_NAMES>(name);
         if (!action)
-            return std::unexpected(action.error().with_context("Could not set keybindings from configuration"));
+            return std::unexpected(
+                action.error().with_context("Could not set keybindings from configuration"));
         auto inputs = descriptors.iterate_array();
         if (!inputs)
-            return std::unexpected(inputs.error().with_context(Star::format("Bindings for {}", name)));
+            return std::unexpected(
+                inputs.error().with_context(Star::format("Bindings for {}", name)));
         for (auto const& input : *inputs) {
             auto chord = parse_chord(input);
             if (!chord) {
                 if (mode == Mode::Strict)
-                    return std::unexpected(chord.error().with_context(Star::format("Binding for {}", name)));
-                auto logged = root.logger().warn("Could not load keybinding for {}: {}\n", name,
-                    Star::output_exception(ExceptionDiagnostic(chord.error()), false));
+                    return std::unexpected(
+                        chord.error().with_context(Star::format("Binding for {}", name)));
+                auto logged =
+                    root.logger().warn("Could not load keybinding for {}: {}\n", name,
+                                       Star::output_exception(ExceptionDiagnostic(chord.error()),
+                                                              false));
                 if (!logged)
                     return std::unexpected(std::move(logged.error()));
                 continue;
             }
             auto priority = std::popcount(std::to_underlying(chord->mods) & KEY_CHORD_MOD_MASK);
-            result.bindings_.push_back({chord->key, chord->mods, *action,
-                                        static_cast<std::uint8_t>(priority)});
+            result.bindings_.push_back(
+                {chord->key, chord->mods, *action, static_cast<std::uint8_t>(priority)});
         }
     }
     auto& bindings = result.bindings_;

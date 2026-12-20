@@ -76,7 +76,8 @@ public:
 
     [[nodiscard]] static std::expected<std::shared_ptr<ScrollBar>, StarException>
     create(GuiContext& context, GuiDirection direction, Json const& buttons, Json const& thumbs,
-           ButtonWidget::Defaults& defaults, WidgetCallbackFunc forward, WidgetCallbackFunc backward);
+           ButtonWidget::Defaults& defaults, WidgetCallbackFunc forward,
+           WidgetCallbackFunc backward);
     ScrollBar(ConstructionKey, GuiContext& context, GuiDirection direction);
 
     Vec2I size() const override;
@@ -86,7 +87,8 @@ public:
     ScrollThumb& thumb();
     ScrollThumb const& thumb() const;
 protected:
-    [[nodiscard]] std::expected<void, StarException> draw_children(ChildTraversal& children) override;
+    [[nodiscard]] std::expected<void, StarException>
+    draw_children(ChildTraversal& children) override;
 private:
     friend class ScrollArea;
     [[nodiscard]] std::expected<void, StarException>
@@ -152,7 +154,8 @@ public:
     [[nodiscard]] std::expected<void, StarException> cancel_pointer_input() override;
     [[nodiscard]] std::expected<void, StarException> update(float dt) override;
 protected:
-    [[nodiscard]] std::expected<void, StarException> draw_children(ChildTraversal& children) override;
+    [[nodiscard]] std::expected<void, StarException>
+    draw_children(ChildTraversal& children) override;
 private:
     friend class PaneManager;
     void reset_focus_state_() noexcept override;

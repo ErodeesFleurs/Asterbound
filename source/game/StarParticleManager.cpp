@@ -32,9 +32,9 @@ Pair load_pair(std::span<Vec2F const> column, std::size_t i) {
 Pair approach_pair(Pair goal, Pair current, Pair rate) {
     auto down = current - rate;
     auto up = current + rate;
-    return goal < current ? (down < goal ? goal : down)
-         : goal > current ? (goal < up ? goal : up)
-                          : current;
+    return goal < current   ? (down < goal ? goal : down)
+           : goal > current ? (goal < up ? goal : up)
+                            : current;
 }
 
 Vec2F collision_position(Vec2F const& position, Vec2F const& velocity) {
@@ -84,8 +84,10 @@ void ParticleManager::Columns::ensure(std::size_t count) {
 }
 
 Particle::PresentationState ParticleManager::Columns::state(std::size_t i) const {
-    return {position[i], velocity[i], rotation[i], size[i], color[i], light[i], lifetime[i],
-            flags[i].type, flags[i].destructionSet, std::nullopt};
+    return {position[i], velocity[i],   rotation[i],
+            size[i],     color[i],      light[i],
+            lifetime[i], flags[i].type, flags[i].destructionSet,
+            std::nullopt};
 }
 
 Particle::PresentationState ParticleManager::previous_state_(std::size_t i) const {
@@ -126,8 +128,12 @@ void ParticleManager::append_particle_(Particle&& particle, std::uint64_t identi
     current_.light[i] = particle.light;
     current_.destruction[i] = {particle.destructionAction, particle.destructionTime,
                                particle.baseSize};
-    current_.flags[i] = {particle.type, particle.destructionSet, particle.collidesForeground,
-                         particle.collidesLiquid, particle.underwaterOnly, particle.ignoreWind,
+    current_.flags[i] = {particle.type,
+                         particle.destructionSet,
+                         particle.collidesForeground,
+                         particle.collidesLiquid,
+                         particle.underwaterOnly,
+                         particle.ignoreWind,
                          particle.trail};
     current_.history[i] = {particle.presentation_state(), 0.0f, identity};
     auto slot = acquire_payload_();
@@ -147,7 +153,8 @@ void ParticleManager::add_particles(List<Particle>&& particles) {
     current_.ensure(count_ + particles.size());
     if (count_ + particles.size() > payloads_.capacity())
         payloads_.reserve(std::max(count_ + particles.size(), payloads_.capacity() * 2));
-    auto identity = gNextPresentationIdentity.fetch_add(particles.size(), std::memory_order_relaxed);
+    auto identity =
+        gNextPresentationIdentity.fetch_add(particles.size(), std::memory_order_relaxed);
     for (auto& particle : particles)
         append_particle_(std::move(particle), identity++);
     particles.clear();
@@ -184,9 +191,10 @@ std::expected<void, StarException> ParticleManager::update(float dt, RectF const
     return update_(dt, cullRegion, wind, root_.simulation_batches(), GRAIN);
 }
 
-std::expected<void, StarException>
-ParticleManager::update_(float dt, RectF const& cullRegion, float wind,
-                         SimulationBatches const& batches, std::size_t grain) {
+std::expected<void, StarException> ParticleManager::update_(float dt, RectF const& cullRegion,
+                                                            float wind,
+                                                            SimulationBatches const& batches,
+                                                            std::size_t grain) {
     if (!tileSectorArray_)
         return {};
     auto cullRects = worldGeometry_.split_rect(cullRegion);
@@ -207,9 +215,8 @@ ParticleManager::update_(float dt, RectF const& cullRegion, float wind,
         Counts total{};
         auto visible = [&](std::size_t i) {
             auto position = worldGeometry_.xwrap(current_.position[i]);
-            if (std::ranges::any_of(*cullRects, [&](auto const& rect) {
-                    return rect.contains(position);
-                }))
+            if (std::ranges::any_of(*cullRects,
+                                    [&](auto const& rect) { return rect.contains(position); }))
                 return true;
             steps_[i].keep = steps_[i].trail = false;
             return false;
@@ -221,7 +228,8 @@ ParticleManager::update_(float dt, RectF const& cullRegion, float wind,
             float lifetime = step.motion.timeToLive;
             float duration = current_.destruction[i].time;
             if (step.tile == TileInteraction::Foreground) {
-                step.motion.position = collision_position(step.motion.position, step.motion.velocity);
+                step.motion.position =
+                    collision_position(step.motion.position, step.motion.velocity);
                 step.motion.velocity = {};
                 if (lifetime >= 0.0f)
                     lifetime = 0.0f;
@@ -239,9 +247,9 @@ ParticleManager::update_(float dt, RectF const& cullRegion, float wind,
             auto target = current_.finalVelocity[i];
             if (!current_.flags[i].ignoreWind)
                 target += windVelocity;
-            steps_[i].motion = Particle::next_motion_(
-                {current_.velocity[i], current_.position[i], current_.lifetime[i]}, target,
-                current_.approach[i], dt);
+            steps_[i].motion = Particle::next_motion_({current_.velocity[i], current_.position[i],
+                                                       current_.lifetime[i]},
+                                                      target, current_.approach[i], dt);
             finish(i);
         };
         auto i = first;
@@ -260,9 +268,11 @@ ParticleManager::update_(float dt, RectF const& cullRegion, float wind,
             auto next = approach_pair(load_pair(current_.finalVelocity, i) + drift, velocity,
                                       load_pair(current_.approach, i) * dt);
             auto position = load_pair(current_.position, i) + (velocity + next) * 0.5f * dt;
-            steps_[i].motion = {{next[0], next[1]}, {position[0], position[1]},
+            steps_[i].motion = {{next[0], next[1]},
+                                {position[0], position[1]},
                                 current_.lifetime[i] - dt};
-            steps_[i + 1].motion = {{next[2], next[3]}, {position[2], position[3]},
+            steps_[i + 1].motion = {{next[2], next[3]},
+                                    {position[2], position[3]},
                                     current_.lifetime[i + 1] - dt};
             finish(i);
             finish(i + 1);
@@ -278,12 +288,12 @@ ParticleManager::update_(float dt, RectF const& cullRegion, float wind,
         total = plan(0, count_);
     } else {
         std::array<Counts, SimulationBatches::MAX_PARTITIONS> counts;
-        auto planned = batches.run(count_, grain, [&](std::size_t first, std::size_t end,
-                                                      std::size_t slot)
-                                       -> std::expected<void, StarException> {
-            counts[slot] = plan(first, end);
-            return {};
-        });
+        auto planned = batches.run(count_, grain,
+                                   [&](std::size_t first, std::size_t end,
+                                       std::size_t slot) -> std::expected<void, StarException> {
+                                       counts[slot] = plan(first, end);
+                                       return {};
+                                   });
         if (!planned)
             return planned;
         auto const slots = SimulationBatches::partition_count(count_, grain);
@@ -360,8 +370,9 @@ void ParticleManager::commit_(float dt, std::size_t outputCount, std::size_t tra
                 Particle::activate_animation_(payload.display, std::move(prepared->animation));
                 ++prepared;
             }
-            Particle::Visual visual{state.size, state.color, state.type, angularVelocity,
-                                    state.rotation, state.destructionSet, payload.display};
+            Particle::Visual visual{state.size,      state.color,    state.type,
+                                    angularVelocity, state.rotation, state.destructionSet,
+                                    payload.display};
             if (state.timeToLive < 0.0f)
                 visual.destroy(destruction, state.timeToLive, payload.destructionImage);
             if (state.type == Particle::Type::Animated && payload.display.animation)

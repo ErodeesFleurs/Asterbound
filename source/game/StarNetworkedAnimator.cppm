@@ -206,7 +206,8 @@ public:
     [[nodiscard]] Sample sample(float interpolation) const;
     // Unposed portraits keep the current animation. Posed portraits apply the
     // local overrides first and evaluate one zero-duration update before drawing.
-    [[nodiscard]] std::expected<List<Drawable>, StarException> portrait_drawables(bool flipped) const;
+    [[nodiscard]] std::expected<List<Drawable>, StarException>
+    portrait_drawables(bool flipped) const;
     template <animator_pose<Sample> Pose>
     requires animator_pose<Pose, NetworkedAnimator>
     [[nodiscard]] std::expected<List<Drawable>, StarException>
@@ -487,8 +488,8 @@ private:
     bool requires_portrait_clone_() const;
     void stage_portrait_(Sample& staged) const;
     [[nodiscard]] std::expected<void, StarException> update_portrait_(Sample& staged) const;
-    [[nodiscard]] std::expected<List<Drawable>, StarException>
-    draw_portrait_(Sample& staged, bool flipped) const;
+    [[nodiscard]] std::expected<List<Drawable>, StarException> draw_portrait_(Sample& staged,
+                                                                              bool flipped) const;
     Mat3F global_transformation_(bool flipped, float center) const;
     void commit_local_reset_(Sample const& staged);
     [[nodiscard]] std::expected<String, StarException> query_state_(String const& stateType,

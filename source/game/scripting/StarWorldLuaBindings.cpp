@@ -753,8 +753,8 @@ entity_query_impl(World& world, LuaEngine& engine, LuaTable const& options,
         return {position, bounds};
     };
 
-    auto geometryMatches = [&](EntityQueryGeometrySnapshot const& snapshot)
-        -> std::expected<bool, StarException> {
+    auto geometryMatches =
+        [&](EntityQueryGeometrySnapshot const& snapshot) -> std::expected<bool, StarException> {
         if (boundMode == EntityBoundMode::MetaBoundBox) {
             if (radiusQuery)
                 return geometry.rect_intersects_circle(snapshot.bounds, radiusQuery->first,
@@ -828,8 +828,8 @@ entity_query_impl(World& world, LuaEngine& engine, LuaTable const& options,
     } else {
         // A selector can remove future candidates or fail mid-traversal. Only
         // defer pure geometry; keep type and ID checks inside the broad phase.
-        bool const defer = !selector && !callScript &&
-                           (boundMode != EntityBoundMode::MetaBoundBox || radiusQuery);
+        bool const defer =
+            !selector && !callScript && (boundMode != EntityBoundMode::MetaBoundBox || radiusQuery);
         auto filter = [&](std::shared_ptr<EntityT> const& entity) {
             return defer ? ownerAccepts(entity) : innerSelector(entity);
         };
@@ -842,7 +842,8 @@ entity_query_impl(World& world, LuaEngine& engine, LuaTable const& options,
                 return world.query<EntityT>(*rectQuery, filter);
             auto extent = Vec2F::filled(radiusQuery->second);
             return world.query<EntityT>(RectF(radiusQuery->first - extent,
-                                              radiusQuery->first + extent), filter);
+                                              radiusQuery->first + extent),
+                                        filter);
         };
         auto queried = query();
         if (!queried)
@@ -862,8 +863,8 @@ entity_query_impl(World& world, LuaEngine& engine, LuaTable const& options,
                 snapshots.reserve(entities.size());
                 for (auto const& entity : entities)
                     snapshots.push_back(snapshotGeometry(*entity));
-                auto compute = [&](std::size_t first, std::size_t last, std::size_t)
-                    -> std::expected<void, StarException> {
+                auto compute = [&](std::size_t first, std::size_t last,
+                                   std::size_t) -> std::expected<void, StarException> {
                     for (auto i = first; i < last; ++i) {
                         auto match = geometryMatches(snapshots[i]);
                         if (!match)
@@ -921,15 +922,14 @@ entity_query_impl(World& world, LuaEngine& engine, LuaTable const& options,
                 keys.reserve(entities.size());
                 for (auto const& entity : entities)
                     keys.push_back({entity->position(), 0.f});
-                auto compute = [&](std::size_t first, std::size_t last, std::size_t)
-                    -> std::expected<void, StarException> {
+                auto compute = [&](std::size_t first, std::size_t last,
+                                   std::size_t) -> std::expected<void, StarException> {
                     for (auto i = first; i < last; ++i)
                         keys[i].distance =
                             orderGeometry.diff(keys[i].position, nearestPosition).magnitude();
                     return {};
                 };
-                if (auto result = batches.run(keys.size(), DISTANCE_BATCH_GRAIN, compute);
-                    !result)
+                if (auto result = batches.run(keys.size(), DISTANCE_BATCH_GRAIN, compute); !result)
                     return std::unexpected(std::move(result.error()));
                 // The existing key sort reads once in input order and determines tie order.
                 sort_by_key(entities, [&, index = std::size_t{0}](auto const&) mutable {
@@ -1550,23 +1550,31 @@ make_world_callbacks(World& world, LuaCallbacks callbacks) {
                                        });
             !result)
             return std::unexpected(std::move(result.error()));
-        if (auto result = callbacks.register_callback_with_signature<LuaTable, LuaEngine&, List<RectF>>(
-                "visibleToPlayers", [serverWorld](LuaEngine& engine, List<RectF> const& regions)
-                    -> std::expected<LuaTable, StarException> {
-                    if (regions.size() > std::numeric_limits<int>::max())
-                        return std::unexpected(LuaException("Too many visibility regions"));
-                    auto flags = serverWorld->get().visible_to_players(
-                        std::span<RectF const>(regions.data(), regions.size()));
-                    if (!flags)
-                        return std::unexpected(std::move(flags.error()));
-                    auto table = engine.create_table(static_cast<int>(flags->size()), 0);
-                    if (!table)
-                        return std::unexpected(std::move(table.error()));
-                    for (std::size_t i = 0; i < flags->size(); ++i)
-                        if (auto set = table->set(static_cast<int>(i + 1), (*flags)[i] != 0); !set)
-                            return std::unexpected(std::move(set.error()));
-                    return table;
-                }); !result)
+        if (auto result =
+                callbacks.register_callback_with_signature<
+                    LuaTable, LuaEngine&,
+                    List<RectF>>("visibleToPlayers",
+                                 [serverWorld](LuaEngine& engine, List<RectF> const& regions)
+                                     -> std::expected<LuaTable, StarException> {
+                                     if (regions.size() > std::numeric_limits<int>::max())
+                                         return std::unexpected(
+                                             LuaException("Too many visibility regions"));
+                                     auto flags = serverWorld->get().visible_to_players(
+                                         std::span<RectF const>(regions.data(), regions.size()));
+                                     if (!flags)
+                                         return std::unexpected(std::move(flags.error()));
+                                     auto table =
+                                         engine.create_table(static_cast<int>(flags->size()), 0);
+                                     if (!table)
+                                         return std::unexpected(std::move(table.error()));
+                                     for (std::size_t i = 0; i < flags->size(); ++i)
+                                         if (auto set = table->set(static_cast<int>(i + 1),
+                                                                   (*flags)[i] != 0);
+                                             !set)
+                                             return std::unexpected(std::move(set.error()));
+                                     return table;
+                                 });
+            !result)
             return std::unexpected(std::move(result.error()));
         if (auto result =
                 callbacks.register_callback_with_signature<
@@ -1915,29 +1923,27 @@ make_world_callbacks(World& world, LuaCallbacks callbacks) {
             return std::unexpected(std::move(result.error()));
 
         if (auto result =
-                callbacks
-                    .register_callback("enqueuePlacement",
-                                       [serverWorld = serverWorld](List<Json> const& configs,
-                                                                   std::optional<DungeonId> id)
-                                           -> std::expected<RpcPromise<Vec2I>, StarException> {
-                                           auto& server = serverWorld->get();
-                                           List<BiomeItemDistribution> distributions;
-                                           distributions.reserve(configs.size());
-                                           for (auto const& config : configs) {
-                                               auto distribution =
-                                                   BiomeItemDistribution::create(server.root(),
-                                                                                 config,
-                                                                                 server.services()
-                                                                                     .random
-                                                                                     .next_u64());
-                                               if (!distribution)
-                                                   return std::unexpected(
-                                                       std::move(distribution.error()));
-                                               distributions.push_back(std::move(*distribution));
-                                           }
-                                           return serverWorld->get()
-                                               .enqueue_placement(std::move(distributions), id);
-                                       });
+                callbacks.register_callback("enqueuePlacement",
+                                            [serverWorld = serverWorld](List<Json> const& configs,
+                                                                        std::optional<DungeonId> id)
+                                                -> std::expected<RpcPromise<Vec2I>, StarException> {
+                                                auto& server = serverWorld->get();
+                                                List<BiomeItemDistribution> distributions;
+                                                distributions.reserve(configs.size());
+                                                for (auto const& config : configs) {
+                                                    auto distribution = BiomeItemDistribution::
+                                                        create(server.root(), config,
+                                                               server.services().random.next_u64());
+                                                    if (!distribution)
+                                                        return std::unexpected(
+                                                            std::move(distribution.error()));
+                                                    distributions.push_back(
+                                                        std::move(*distribution));
+                                                }
+                                                return serverWorld->get()
+                                                    .enqueue_placement(std::move(distributions),
+                                                                       id);
+                                            });
             !result)
             return std::unexpected(std::move(result.error()));
         if (auto result =
@@ -2397,15 +2403,20 @@ std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& call
                            });
         !result)
         return std::unexpected(std::move(result.error()));
-    if (auto result = callbacks.register_callback(
-            "entityPositions", [&world](LuaTable const& ids) {
-                return ids.map_array<EntityId>(4096, [&world](EntityId id)
-                    -> std::expected<std::variant<Vec2F, bool>, StarException> {
-                    if (auto entity = world.entity(id))
-                        return entity->position();
-                    return false;
-                });
-            });
+    if (auto result =
+            callbacks
+                .register_callback("entityPositions",
+                                   [&world](LuaTable const& ids) {
+                                       return ids.map_array<
+                                           EntityId>(4096,
+                                                     [&world](EntityId id)
+                                                         -> std::expected<std::variant<Vec2F, bool>,
+                                                                          StarException> {
+                                                         if (auto entity = world.entity(id))
+                                                             return entity->position();
+                                                         return false;
+                                                     });
+                                   });
         !result)
         return std::unexpected(std::move(result.error()));
     if (auto result = callbacks.register_callback_with_signature<
@@ -3249,11 +3260,14 @@ std::expected<void, StarException> add_world_environment_callbacks(LuaCallbacks&
                                                   });
         !result)
         return std::unexpected(std::move(result.error()));
-    if (auto result = callbacks.register_callback(
-            "gravitySamples", [&world](LuaTable const& positions) {
-                return positions.map_array<Vec2F>(
-                    4096, [&world](Vec2F position) { return world.gravity(position); });
-            });
+    if (auto result =
+            callbacks.register_callback("gravitySamples",
+                                        [&world](LuaTable const& positions) {
+                                            return positions
+                                                .map_array<Vec2F>(4096, [&world](Vec2F position) {
+                                                    return world.gravity(position);
+                                                });
+                                        });
         !result)
         return std::unexpected(std::move(result.error()));
     if (auto result = callbacks.register_callback_with_signature<

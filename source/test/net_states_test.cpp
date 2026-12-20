@@ -381,12 +381,12 @@ TEST(NetElements, LateNestedStoreCallbackRunsOnBlankAndRetriesFailure) {
 TEST(NetElements, EarlierCodecCanDirtyLaterFieldInSameDelta) {
     NetElementTop<NetElementGroup> sender;
     NetElementUInt later;
-    NetElementCustomData<std::uint8_t> first(
-        [](DataStream& ds, std::uint8_t& value) { return ds.read(value); },
-        [&](DataStream& ds, std::uint8_t const& value) {
-            later.set(value + 1);
-            return ds.write(value);
-        });
+    NetElementCustomData<std::uint8_t> first([](DataStream& ds,
+                                                std::uint8_t& value) { return ds.read(value); },
+                                             [&](DataStream& ds, std::uint8_t const& value) {
+                                                 later.set(value + 1);
+                                                 return ds.write(value);
+                                             });
     ASSERT_TRUE(sender.add_net_element(first));
     ASSERT_TRUE(sender.add_net_element(later));
     auto baseline = sender.write_net_state();

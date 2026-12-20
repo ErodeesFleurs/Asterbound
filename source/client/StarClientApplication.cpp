@@ -1084,9 +1084,10 @@ std::expected<void, StarException> ClientApplication::render() {
             return std::unexpected(std::move(cinematic.error()));
 
     } else if (state_ == MainAppState::Title) {
-        auto title = titleScreen_->render(
-            root_->timing().time_scale() == 0.0f ? 1.0f : app_controller()->render_interpolation(),
-            shaderFallback_);
+        auto title = titleScreen_->render(root_->timing().time_scale() == 0.0f
+                                              ? 1.0f
+                                              : app_controller()->render_interpolation(),
+                                          shaderFallback_);
         if (!title)
             return std::unexpected(std::move(title.error()));
         auto cinematic = cinematicOverlay_->render();
@@ -1136,17 +1137,20 @@ std::expected<void, StarException> ClientApplication::render() {
                 worldEmissionRequested_ = worldEmission;
             }
             auto clientStart = totalStart;
-            auto rendered = frames_.publish(worldClient->snapshot(), [&](WorldRenderData& data)
-                                                -> std::expected<void, StarException> {
-                if (auto result = worldClient->render(data, TilePainter::BORDER_TILE_SIZE,
-                                                      worldPainter_->tile_drawer(), presentation);
-                    !result)
-                    return result;
-                auto light = worldClient->wait_for_lighting(std::ref(data));
-                if (!light)
-                    return std::unexpected(std::move(light.error()));
-                return {};
-            });
+            auto rendered =
+                frames_.publish(worldClient->snapshot(),
+                                [&](WorldRenderData& data) -> std::expected<void, StarException> {
+                                    if (auto result =
+                                            worldClient->render(data, TilePainter::BORDER_TILE_SIZE,
+                                                                worldPainter_->tile_drawer(),
+                                                                presentation);
+                                        !result)
+                                        return result;
+                                    auto light = worldClient->wait_for_lighting(std::ref(data));
+                                    if (!light)
+                                        return std::unexpected(std::move(light.error()));
+                                    return {};
+                                });
             if (!rendered)
                 return std::unexpected(std::move(rendered.error()));
             root_->log_map()
@@ -1326,8 +1330,9 @@ std::expected<void, StarException> ClientApplication::render_reload_() {
                 return std::unexpected(std::move(buffers.error()));
             targets = targets->set_all(std::move(*buffers));
         } else if (surfaceEffects->spriteMask) {
-            auto mask = surfaces->get("frameBuffers").and_then(
-                [](Json const& buffers) { return buffers.get("waterSpriteOcclusion"); });
+            auto mask = surfaces->get("frameBuffers").and_then([](Json const& buffers) {
+                return buffers.get("waterSpriteOcclusion");
+            });
             if (!mask)
                 return std::unexpected(std::move(mask.error()));
             targets = targets->set("waterSpriteOcclusion", std::move(*mask));
@@ -2788,7 +2793,8 @@ std::expected<void, StarException> ClientApplication::update_running_(float dt) 
             auto const& gpu = *frame.gpu;
             logMap.set_value("gpu_surface_ms",
                              Star::format("bounce={:.3f} shadow={:.3f} mask={:.3f}",
-                                          gpu.terrainBounce, gpu.terrainShadow, gpu.waterSpriteMask));
+                                          gpu.terrainBounce, gpu.terrainShadow,
+                                          gpu.waterSpriteMask));
             logMap.set_value("gpu_frame_ms",
                              Star::format("{:.3f} world={:.3f} reflection={:.3f} water={:.3f} "
                                           "other={:.3f}",
