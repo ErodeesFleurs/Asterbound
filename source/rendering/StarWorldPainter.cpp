@@ -364,9 +364,9 @@ struct WorldPainter::TerrainDamage {
                 continue;
             auto strip = viewport;
             if (shift[axis] > 0)
-                strip.max()[axis] = shift[axis];
+                strip.max()[axis] = viewport.min()[axis] + shift[axis];
             else
-                strip.min()[axis] += shift[axis];
+                strip.min()[axis] = viewport.max()[axis] + shift[axis];
             add(strip);
         }
     }
