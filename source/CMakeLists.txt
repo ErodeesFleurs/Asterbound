@@ -78,6 +78,10 @@ if(NOT DEFINED CMAKE_BUILD_RPATH AND DEFINED ENV{ASTERBOUND_BUILD_RPATH})
     "Dependency runtime search paths"
   )
 endif()
+# Compiler probes and third-party sources don't import modules. Avoid pulling
+# in CMake 4.5's implicit std target before selecting the target manifest.
+# Engine importers opt in; module file sets are always scanned.
+set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 project(starbound)
 
 include("${PROJECT_SOURCE_DIR}/../cmake/AsterboundVersion.cmake")
@@ -109,18 +113,15 @@ check_cxx_source_compiles(
 #error Asterbound requires xclang's bundled libc++
 #endif
 int main() { return 0; }"
-  STAR_USES_LIBCXX
+  STAR_HAS_LIBCXX_HEADERS
 )
-if(NOT STAR_USES_LIBCXX)
+if(NOT STAR_HAS_LIBCXX_HEADERS)
   message(
     FATAL_ERROR
     "Asterbound requires xclang's bundled libc++; "
     "use nix develop or the xclang presets."
   )
 endif()
-# Only the targets that import modules opt into scanning; module file sets are
-# scanned regardless. Avoid scanning third-party translation units.
-set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 
 # Discover all the relevant environment / system information and place the
 # result in STAR_* cmake variables.
@@ -378,11 +379,11 @@ endif()
 include(StarBuildOptions)
 if(STAR_SYSTEM_LINUX)
   set(star_standard_headers "${PROJECT_SOURCE_DIR}/../cmake/standard_headers")
-  target_include_directories(
+  # CMake 4.5 copies compile options, but not include directories, to the
+  # synthetic std target. Its glibc declarations must match the importers'.
+  target_compile_options(
     star_build_config
-    SYSTEM
-    BEFORE
-    INTERFACE "$<$<COMPILE_LANGUAGE:CXX>:${star_standard_headers}>"
+    INTERFACE "$<$<COMPILE_LANGUAGE:CXX>:-isystem${star_standard_headers}>"
   )
 endif()
 include(StarStd)

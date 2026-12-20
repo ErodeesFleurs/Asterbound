@@ -80,6 +80,10 @@ in
   # Keep Nix's glibc, but use the archive's headers and hermetic static
   # libc++/libc++abi/libunwind. C++ dependencies must also be linked statically.
   extraBuildCommands = ''
+    # CMake 4.5 uses --precompile without -c for standalone module BMIs.
+    # The pinned cc-wrapper would otherwise inject linker flags into Clang.
+    substituteInPlace "$out/bin/clang++" \
+      --replace-fail '-[cSEM] | -MM)' '-[cSEM] | -MM | --precompile)'
     echo '--no-default-config -resource-dir=${toolchain}/lib/clang/23' >> "$out/nix-support/cc-cflags"
     # cc-wrapper also supplies C++ defaults when clang is used as a C driver.
     # Driver configuration keeps these includes C++-only, as in xclang's own
