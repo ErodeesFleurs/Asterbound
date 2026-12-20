@@ -179,12 +179,12 @@ private:
         std::vector<RectF> casterBounds;
     };
     struct TerrainDamage;
-    [[nodiscard]] std::expected<RectF, StarException>
-    update_casters_(List<EntityDrawables> const& entities);
+    [[nodiscard]] std::expected<void, StarException>
+    update_casters_(List<EntityDrawables> const& entities, TerrainDamage& damage);
     [[nodiscard]] std::expected<void, StarException> render_surface_sprite_mask_();
     [[nodiscard]] RectF light_changes_(LightingPass const& world, bool reuse);
-    [[nodiscard]] TerrainDamage terrain_damage_(LightingPass const& world, RectF const& casters,
-                                                bool reuseShadows, bool reuseBounce);
+    [[nodiscard]] TerrainDamage terrain_damage_(LightingPass const& world, bool reuseShadows,
+                                                bool reuseBounce);
 
     struct ParticleDrawState {
         RectF renderWindow;

@@ -2897,7 +2897,7 @@ Result<void> VulkanRenderer::load_effect_config(String const& name, Json const& 
         // The compact replacement for materialForeground is shadow-only.
         // A mod can override the fragment, its include or the config independently.
         bool const grid = !shadow || (fragment.contains("// @asterbound:shadow-grid-v1") &&
-                                      fragment.contains("// @asterbound:shadow-grid-receiver-v1") &&
+                                      fragment.contains("// @asterbound:shadow-grid-receiver-v2") &&
                                       fragment.contains("// @asterbound:shadow-scroll-writer-v1") &&
                                       effect.parameters.contains("shadowScroll") &&
                                       effect.parameters.contains("shadowGridEnabled"));

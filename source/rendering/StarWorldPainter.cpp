@@ -254,6 +254,14 @@ struct WorldPainter::TerrainDamage {
     Vec2U target;
     Vec2U step;
     Vec2F binSize;
+    struct Projection {
+        RectF area;
+        float span = 0;
+    };
+    std::array<Projection, 4> projections;
+    std::size_t projectionCount = 0;
+    Vec2F sunOffset{};
+    float sunSpan = 0;
 
     TerrainDamage(Vec2U screen, unsigned divisor)
         : target(std::max(1u, screen.x() / divisor), std::max(1u, screen.y() / divisor)),
@@ -322,16 +330,17 @@ struct WorldPainter::TerrainDamage {
         auto const box = blocker.padded(2.0f);
         auto const lo = box.min() - source - Vec2F::filled(span);
         auto const hi = box.max() - source + Vec2F::filled(span);
-        auto const distance = std::max({lo.x(), lo.y(), -hi.x(), -hi.y()});
+        // The endpoint is at most span from the source S. By the reverse
+        // triangle inequality |R-S| >= d + k*(d-span), where d is the
+        // distance to the closest point of the box, not its nearest axis.
+        auto const distance = (source - box.nearest_coord_to(source)).magnitude();
         if (distance > range)
             return;
-        if (distance <= 1.0f) {
+        if (distance <= span) {
             add_light(area);
             return;
         }
-        // Along the separating axis each additional unit of k advances at
-        // least distance pixels, and receivers cannot exceed the light range.
-        float const limit = range / distance;
+        float const limit = (range - distance) / (distance - span);
         light_rows(source, range,
                    [&](unsigned y, float bottom, float top, float left, float right) {
                        float first = 0.0f, last = limit;
@@ -356,6 +365,16 @@ struct WorldPainter::TerrainDamage {
                        if (left <= right)
                            mark(y, left, right);
                    });
+    }
+
+    // Union projections in the receiver mask, not before projection. Two
+    // actors on opposite sides of a lamp need not dirty the entire light.
+    void add_blocker(RectF const& bounds) {
+        if (sunSpan > 0)
+            add(bounds.combined(bounds.translated(sunOffset)).padded(sunSpan));
+        for (auto const& [area, span] : std::span(projections).first(projectionCount))
+            if (area.padded(span + 2).intersects(bounds))
+                project(bounds, area, span);
     }
 
     void expose(Vec2F shift, RectF const& viewport) {
@@ -534,16 +553,6 @@ WorldPainter::render(WorldRenderData const& renderData,
     }
     if (!reuseShadows)
         cache.scroll = {};
-    RectF casterChanges = RectF::null();
-    if (shadowReady_ || waterMask) {
-        auto changes = update_casters_(renderData.entityDrawables);
-        if (!changes)
-            return std::unexpected(std::move(changes.error()));
-        casterChanges = *changes;
-    } else {
-        cache.casters.clear();
-        cache.casterBounds.clear();
-    }
     // Each effect owns its binding. Plan all active uploads against the same publication,
     // but only commit a binding's revision after its own texture upload succeeds.
     auto prepared = tilePainter_->prepare_lighting(renderData, lightingEnabled);
@@ -571,8 +580,14 @@ WorldPainter::render(WorldRenderData const& renderData,
     auto const world = plan(worldLight_, true);
     auto const reflection = plan(reflectionLight_, reflectWater);
     auto const water = plan(waterLight_, surfaceWater);
-    auto const dirty =
-        terrain_damage_(world, casterChanges, reuseShadows, cacheBounce && hadBounce && sameRegion);
+    auto dirty = terrain_damage_(world, reuseShadows, cacheBounce && hadBounce && sameRegion);
+    if (shadowReady_ || waterMask) {
+        if (auto result = update_casters_(renderData.entityDrawables, dirty); !result)
+            return result;
+    } else {
+        cache.casters.clear();
+        cache.casterBounds.clear();
+    }
     bool const drawShadow = dirty.has_shadow();
     auto const shadow = plan(shadowLight_, drawShadow);
     // The sprite target clears each frame. Rebuild it only for consumers
@@ -1009,8 +1024,7 @@ RectF WorldPainter::light_changes_(LightingPass const& world, bool reuse) {
 }
 
 WorldPainter::TerrainDamage WorldPainter::terrain_damage_(LightingPass const& world,
-                                                          RectF const& casters, bool reuseShadows,
-                                                          bool reuseBounce) {
+                                                          bool reuseShadows, bool reuseBounce) {
     auto& cache = terrainCache_;
     auto const& frame = world.uploads.renderData;
     TerrainDamage damage(camera_.screen_size(), shadowDivisor_);
@@ -1027,14 +1041,12 @@ WorldPainter::TerrainDamage WorldPainter::terrain_damage_(LightingPass const& wo
     else if (shadowReady_)
         damage.expose(cache.shift, viewport_);
 
-    if (shadowReady_ && !full && daylight > 0 && (!terrain.is_null() || !casters.is_null())) {
+    if (shadowReady_ && !full && daylight > 0) {
         auto direction = waterShadowDirection_.magnitude() > 1.0e-4f
                              ? waterShadowDirection_.normalized()
                              : Vec2F(0, 1);
-        auto offset = -direction * (4.0f * worldScale_);
-        for (auto const& blocker : {terrain, casters})
-            if (!blocker.is_null())
-                damage.add(blocker.combined(blocker.translated(offset)).padded(1.4f * worldScale_));
+        damage.sunOffset = -direction * (4.0f * worldScale_);
+        damage.sunSpan = 1.4f * worldScale_;
     }
 
     auto footprint = [&](SurfaceLightEmitter const& light, float radius) {
@@ -1075,26 +1087,23 @@ WorldPainter::TerrainDamage WorldPainter::terrain_damage_(LightingPass const& wo
             } else {
                 damage.add(lightChanges.limited(area));
                 float const span = std::min(2.0f, light.radius) * worldScale_ + 1;
-                for (auto const& blocker : {terrain, casters}) {
-                    if (blocker.is_null() || !area.padded(span + 2).intersects(blocker))
-                        continue;
-                    damage.project(blocker, area, span);
-                }
+                damage.projections[damage.projectionCount++] = {area, span};
             }
         }
         previous = light;
     }
     cache.lightCount = count;
+    if (!terrain.is_null())
+        damage.add_blocker(terrain);
     return damage;
 }
 
-std::expected<RectF, StarException>
-WorldPainter::update_casters_(List<EntityDrawables> const& entities) {
+std::expected<void, StarException>
+WorldPainter::update_casters_(List<EntityDrawables> const& entities, TerrainDamage& damage) {
     auto& previous = terrainCache_.casters;
     auto& previousBounds = terrainCache_.casterBounds;
     auto const shift = terrainCache_.shift;
     std::size_t count = 0;
-    RectF changed = RectF::null();
     for (auto const& entity : entities) {
         if (!entity.castsWaterSpriteShadow)
             continue;
@@ -1113,7 +1122,7 @@ WorldPainter::update_casters_(List<EntityDrawables> const& entities) {
                 if (count == previous.size()) {
                     previous.push_back({drawable, position});
                     previousBounds.push_back(*bounds);
-                    changed.combine(*bounds);
+                    damage.add_blocker(*bounds);
                 } else {
                     auto& old = previous[count];
                     // Include both ends of a move. Frame/directive changes can
@@ -1124,8 +1133,9 @@ WorldPainter::update_casters_(List<EntityDrawables> const& entities) {
                     auto const prior = oldBounds.limited(viewport_).translated(shift);
                     if (old.position + shift != position || prior != bounds->limited(viewport_) ||
                         old.drawable != drawable) {
-                        changed.combine(prior);
-                        changed.combine(*bounds);
+                        damage.add_blocker(prior);
+                        if (prior != *bounds)
+                            damage.add_blocker(*bounds);
                         old.drawable = drawable;
                     }
                     oldBounds = *bounds;
@@ -1136,10 +1146,10 @@ WorldPainter::update_casters_(List<EntityDrawables> const& entities) {
         }
     }
     for (auto const& removed : std::span(previousBounds).subspan(count))
-        changed.combine(removed.translated(shift));
+        damage.add_blocker(removed.translated(shift));
     previous.resize(count);
     previousBounds.resize(count);
-    return changed;
+    return {};
 }
 
 std::expected<void, StarException> WorldPainter::render_surface_sprite_mask_() {

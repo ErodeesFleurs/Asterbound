@@ -4931,6 +4931,15 @@ TEST_F(VulkanRendererRegression, WorldWaterSurfacePreservesForegroundAndNonOpted
         auto before = paint();
         placeActor(9.5f);
         EXPECT_NE(compareFull(), before);
+        // Disjoint silhouettes change together, then the second disappears.
+        // Both old projections must be cleared, including across the lamp.
+        caster.layers.append(RENDER_LAYER_PLAYER, sprite({5.5f, 11.0f}));
+        auto separated = compareFull();
+        placeActor(10.25f);
+        caster.layers.append(RENDER_LAYER_PLAYER, sprite({6.25f, 11.0f}));
+        EXPECT_NE(compareFull(), separated);
+        placeActor(9.5f);
+        compareFull();
         caster.castsWaterSpriteShadow = false;
         compareFull();
         caster.castsWaterSpriteShadow = true;

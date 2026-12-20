@@ -123,27 +123,33 @@ float rayVisibility(sampler2D geometryMap, bool materialGeometry, bool skipRecei
     if (any(lessThan(cell, ivec2(0))) || any(greaterThanEqual(cell, size))) break;
     float end = min(1.0, min(next.x, next.y));
     if (end > entry) {
-      float fade = 1.0 - smoothstep(0.55, 1.0, entry);
       vec4 geometry = texelFetch(geometryMap, cell, 0);
       bool sampleSprite = spriteOcclusionEnabled;
 #ifdef STAR_SHADOW_GRID
-      // @asterbound:shadow-grid-receiver-v1
+      // @asterbound:shadow-grid-receiver-v2
       bool solid = shadowGridEnabled ? geometry.r >= 0.5 : !foregroundOpen(geometry.a);
       sampleSprite = sampleSprite && (!shadowGridEnabled || geometry.g > 0.0);
 #else
       bool solid = materialGeometry ? !foregroundOpen(geometry.a) : geometry.r >= 0.5;
 #endif
-      if (solid && (i != 0 || !skipReceiverCell)) {
-        float coverage = clamp((end - entry) * lengthInPixels, 0.0, 1.0);
-        visibility = min(visibility, 1.0 - coverage * fade);
-        if (visibility <= 0.0) break;
-      }
-      if (sampleSprite) {
-        // These are sprite alpha samples, not entity hitboxes or scene color.
-        float a = spriteCoverage(start + segment * mix(entry, end, 0.25));
-        float b = spriteCoverage(start + segment * mix(entry, end, 0.75));
-        visibility = min(visibility, 1.0 - max(a, b) * fade);
-        if (visibility <= 0.0) break;
+      solid = solid && (i != 0 || !skipReceiverCell);
+      if (solid || sampleSprite) {
+        float fade = 1.0 - smoothstep(0.55, 1.0, entry);
+        // Fade decreases along the ray. Even an opaque hit farther on
+        // cannot darken a ray below this interval's visibility floor.
+        float floorVisibility = 1.0 - fade;
+        if (visibility <= floorVisibility) break;
+        if (solid) {
+          float coverage = min((end - entry) * lengthInPixels, 1.0);
+          visibility = min(visibility, 1.0 - coverage * fade);
+          if (visibility <= floorVisibility) break;
+        }
+        if (sampleSprite) {
+          float a = spriteCoverage(start + segment * mix(entry, end, 0.25));
+          float b = spriteCoverage(start + segment * mix(entry, end, 0.75));
+          visibility = min(visibility, 1.0 - max(a, b) * fade);
+          if (visibility <= floorVisibility) break;
+        }
       }
     }
     if (end >= 1.0) break;
@@ -155,10 +161,34 @@ float rayVisibility(sampler2D geometryMap, bool materialGeometry, bool skipRecei
   return visibility;
 }
 
+#ifdef STAR_SHADOW_GRID
+// Inclusive summed occupancy, modulo 2^16. The entire five-ray footprint
+// fits inside 16x16 tiles, so a nonempty rectangle cannot wrap to zero.
+int blockerPrefix(sampler2D grid, ivec2 p) {
+  if (any(lessThan(p, ivec2(0)))) return 0;
+  vec2 bytes = texelFetch(grid, p, 0).ba;
+  return int(round(dot(bytes, vec2(255.0, 65280.0))));
+}
+
+bool emptyRayFan(sampler2D grid, vec2 start, vec2 axis, vec2 span) {
+  vec2 endpoint = start + axis;
+  // Include both sides of grid lines at a grazing endpoint.
+  vec2 extent = abs(span) * 0.8 + 0.001;
+  ivec2 lo = ivec2(floor(min(start, endpoint - extent))) - 1;
+  ivec2 hi = min(ivec2(floor(max(start, endpoint + extent))), textureSize(grid, 0) - 1);
+  int count = blockerPrefix(grid, hi) + blockerPrefix(grid, lo)
+            - blockerPrefix(grid, ivec2(lo.x, hi.y)) - blockerPrefix(grid, ivec2(hi.x, lo.y));
+  return (count & 65535) == 0;
+}
+#endif
+
 float areaVisibility(sampler2D geometryMap, bool materialGeometry, bool skipReceiverCell,
                      vec2 start, vec2 direction, float reach, float radius) {
   vec2 axis = direction * min(reach, 12.0);
   vec2 span = vec2(-direction.y, direction.x) * min(radius, 2.0);
+#ifdef STAR_SHADOW_GRID
+  if (shadowGridEnabled && emptyRayFan(geometryMap, start, axis, span)) return 1.0;
+#endif
   float total = 0.0;
   // Fixed world-space stratification: no per-frame or per-pixel jitter.
   for (int ray = -2; ray <= 2; ++ray)

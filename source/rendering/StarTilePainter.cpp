@@ -823,7 +823,7 @@ TilePainter::bind_terrain_pass(bool bounce, std::span<RectF const> casterBounds)
             float code;
             std::memcpy(&code, material.data() + (i + 3) * sizeof(float), sizeof(float));
             pixels[i] = code < -1.0f || code >= 2.0f ? 255 : 0;
-            pixels[i + 1] = pixels[i + 2] = pixels[i + 3] = 0;
+            pixels[i + 1] = 0;
         }
         auto const extent = RectF::with_size({}, Vec2F(shadowGrid_.size()));
         auto toCell = [&](Vec2F pixel) {
@@ -839,6 +839,20 @@ TilePainter::bind_terrain_pass(bool bounce, std::span<RectF const> casterBounds)
             for (int y = cells.min().y(); y < cells.max().y(); ++y)
                 for (int x = cells.min().x(); x < cells.max().x(); ++x)
                     pixels[(y * shadowGrid_.width() + x) * 4 + 1] = 255;
+        }
+        // B/A hold an inclusive tile prefix. Test a whole fan of rays for
+        // emptiness with four fetches, without another texture or upload.
+        auto const stride = std::size_t(shadowGrid_.width()) * 4;
+        for (std::size_t row = 0; row < pixels.size(); row += stride) {
+            unsigned occupied = 0;
+            for (auto i = row; i < row + stride; i += 4) {
+                occupied += pixels[i] != 0 || pixels[i + 1] != 0;
+                auto sum = occupied;
+                if (row)
+                    sum += pixels[i - stride + 2] + (pixels[i - stride + 3] << 8);
+                pixels[i + 2] = static_cast<std::uint8_t>(sum);
+                pixels[i + 3] = static_cast<std::uint8_t>(sum >> 8);
+            }
         }
     }
     if (!bounce) {
