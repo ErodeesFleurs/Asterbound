@@ -353,6 +353,10 @@ public:
 
     virtual List<RenderPrimitive>& immediate_primitives() = 0;
     virtual void render(RenderPrimitive primitive) = 0;
+    // The surface graph owns four independent 96x96 direct-light patches.
+    // A backend may dispatch the selected patches instead of rasterizing them.
+    [[nodiscard]] virtual std::expected<void, StarException>
+    render_terrain_bounce(unsigned dirtyMask);
     [[nodiscard]] virtual std::expected<void, StarException>
     render_buffer(std::shared_ptr<RenderBuffer> const& renderBuffer,
                   Mat3F const& transformation = Mat3F::identity()) = 0;

@@ -737,12 +737,8 @@ WorldPainter::render_(WorldRenderData const& renderData,
                 return result;
             if (auto result = tilePainter_->bind_terrain_pass(true); !result)
                 return result;
-            // Each emitter owns one independent receiver patch.
-            constexpr float PATCH = 96;
-            for (unsigned i = 0; i < renderData.surfaceLightEmitterCount; ++i)
-                if (dirty.bounceMask & (1u << i))
-                    renderer_->render(render_flat_rect(RectF(0, PATCH * i, PATCH, PATCH * (i + 1)),
-                                                       Vec4B::filled(255)));
+            if (auto result = renderer_->render_terrain_bounce(dirty.bounceMask); !result)
+                return result;
         } else if (pass == WorldPass::Shadow) {
             if (auto result = select_effect_("terrainShadow"); !result)
                 return result;

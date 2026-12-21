@@ -457,6 +457,18 @@ omitted when no active effect needs it. Transparent layers, custom post-process
 repetitions, UI and cinematics retain their authored order. See
 [render graph diagnostics](testing.md) for inspecting the dependencies.
 
+Terrain bounce lighting uses compute on Vulkan queues that support the
+floating-point storage target. The built-in shader shares wall-light samples
+within each workgroup and updates only the patches belonging to changed
+emitters. Replacing the effect without opting into that contract keeps the
+raster path. Neither path reads light back from the GPU for gameplay queries.
+
+The client can reuse the spread field while point lights move. Moving or
+removing a lamp updates both its former and current footprint. Overlapping
+lights retain source order, including in monochrome mode. Changes to tiles or
+lighting settings can require fresh propagation. A retained GPU light map
+only needs the rectangle that differs from its own last upload.
+
 A sky frame retains the definition it sampled. Changing the world's sky cannot
 replace the moons, horizon images, or star atlas of a frame already in flight.
 Stars and debris prepare their caches independently: daylight can hide stars

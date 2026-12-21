@@ -13,6 +13,7 @@ import star.multi_array;
 import star.performance_benchmarks;
 import star.rect;
 import star.root;
+import star.simulation_batches;
 import star.string;
 import star.tile_sector_array;
 import star.vector;
@@ -260,6 +261,9 @@ void lighting_benchmark(benchmark::State& state, PerformanceBenchmarkSession& se
     };
     auto calculationRegion = calculator.calculation_region();
     state.counters["gather_cells"] = calculationRegion.width() * calculationRegion.height();
+    CellularLightingCalculator::Cache cache;
+    auto batches = session.root.simulation_batches().shared_world();
+    std::size_t spreadHits = 0;
     for (auto _ : state) {
         (void)_;
         state.PauseTiming();
@@ -287,19 +291,123 @@ void lighting_benchmark(benchmark::State& state, PerformanceBenchmarkSession& se
             state.PauseTiming();
         if (work != LightingWork::Propagate)
             add_fixture_lights(calculator, query, sourceKind);
-        auto calculated = calculator.calculate(output);
+        auto calculated = calculator.calculate(output, cache, batches);
         if (!calculated) {
             session.fail(state, calculated.error());
             break;
         }
         if (work != LightingWork::Gather)
             state.PauseTiming();
+        spreadHits += calculated->reusedSpread;
         if (!same_lightmap(output, reference, query)) {
             session.fail(state, "Lighting output differs from the serial tile snapshot");
             break;
         }
         benchmark::DoNotOptimize(output.span().data());
         state.ResumeTiming();
+    }
+    if (work != LightingWork::Gather)
+        state.counters["spread_hit_rate"] = double(spreadHits) / state.iterations();
+    state.SetItemsProcessed(state.iterations() * query.width() * query.height());
+}
+
+enum class FrameChange { Stable, Move, Withdraw, Tile };
+enum class FramePath { Serial, Cached, Parallel };
+
+// Pair each prepared frame with a full serial oracle. The timer covers
+// propagation, pixel conversion and publication copy; not gathering or checks.
+void frame_lighting(benchmark::State& state, PerformanceBenchmarkSession& session,
+                    LightingFixture const& fixture, bool monochrome, FrameChange change,
+                    FramePath path) {
+    RectI query(-12, -6, 148, 90);
+    CellularLightingCalculator calculator(monochrome);
+    CellularLightingCalculator::Cache cache;
+    auto batches = path == FramePath::Parallel ? session.root.simulation_batches().shared_world()
+                                                : SimulationBatches{};
+    auto configured = calculator.set_parameters(fixture.parameters);
+    if (!configured) {
+        session.fail(state, configured.error());
+        return;
+    }
+    auto prepare = [&](bool phase) -> std::expected<void, StarException> {
+        if (auto begun = calculator.begin(query); !begun)
+            return begun;
+        if (auto gathered = gather_reference(fixture, calculator); !gathered)
+            return gathered;
+        add_fixture_lights(calculator, query, 2);
+        if (phase && change == FrameChange::Tile)
+            calculator.set_cell_index(calculator.base_index_for({48, 42}), {1, 0.75f, 0.25f}, true);
+        if (!phase || change != FrameChange::Withdraw) {
+            Vec2F lamp{phase && change == FrameChange::Move ? 77.75f : 71.5f, 34.5f};
+            calculator.add_point_light(lamp, {0.95f, 0.25f, 0.75f}, 1.15f, 0.875f, 0.25f);
+        }
+        return {};
+    };
+    Lightmap output;
+    std::array<std::vector<float>, 2> reference;
+    for (bool phase : {false, true}) {
+        auto computed = prepare(phase).and_then([&] { return calculator.calculate(output); });
+        if (!computed) {
+            session.fail(state, computed.error());
+            return;
+        }
+        reference[phase].assign_range(output.span());
+    }
+    state.SetLabel(std::format("snapshots={:016x}/{:016x}", light_digest(reference[0]),
+                               light_digest(reference[1])));
+    auto propagate = [&]() -> std::expected<CellularLightingCalculator::Work, StarException> {
+        if (path != FramePath::Serial)
+            return calculator.calculate(output, cache, batches);
+        if (auto computed = calculator.calculate(output); !computed)
+            return std::unexpected(std::move(computed.error()));
+        return CellularLightingCalculator::Work{
+            .updatedPixels = std::size_t(query.width()) * query.height(), .partitions = 1};
+    };
+    // Exercise both rotating index buffers before the first measured transition.
+    for (bool phase : {true, false}) {
+        auto result = prepare(phase).and_then(propagate);
+        if (!result) {
+            session.fail(state, result.error());
+            return;
+        }
+        if (!same_lightmap(output, reference[phase], query)) {
+            session.fail(state, "Warm lighting replay differs from full serial propagation");
+            return;
+        }
+    }
+    bool phase = false;
+    std::size_t pixels = 0, candidates = 0, partitions = 0, spreadHits = 0;
+    for (auto _ : state) {
+        (void)_;
+        state.PauseTiming();
+        phase = !phase;
+        if (auto prepared = prepare(phase); !prepared) {
+            session.fail(state, prepared.error());
+            return;
+        }
+        state.ResumeTiming();
+        auto result = propagate();
+        state.PauseTiming();
+        if (!result) {
+            session.fail(state, result.error());
+            return;
+        }
+        if (!same_lightmap(output, reference[phase], query)) {
+            session.fail(state, "Lighting replay differs from full serial propagation");
+            return;
+        }
+        pixels += result->updatedPixels;
+        candidates += result->pointCandidates;
+        partitions += result->partitions;
+        spreadHits += result->reusedSpread;
+        state.ResumeTiming();
+    }
+    auto iterations = static_cast<double>(state.iterations());
+    state.counters["updated_pixels"] = pixels / iterations;
+    state.counters["partitions"] = partitions / iterations;
+    if (path != FramePath::Serial) {
+        state.counters["point_candidates"] = candidates / iterations;
+        state.counters["spread_hit_rate"] = spreadHits / iterations;
     }
     state.SetItemsProcessed(state.iterations() * query.width() * query.height());
 }
@@ -368,6 +476,21 @@ register_lighting_performance_benchmarks(PerformanceBenchmarkSession& session) {
         }
     }
     for (bool monochrome : {false, true}) {
+        for (auto [scenario, change] : std::array{std::pair{"Stable", FrameChange::Stable},
+                                                 std::pair{"Move", FrameChange::Move},
+                                                 std::pair{"Withdraw", FrameChange::Withdraw},
+                                                 std::pair{"Tile", FrameChange::Tile}}) {
+            for (auto [mode, path] : std::array{std::pair{"Serial", FramePath::Serial},
+                                                std::pair{"Cached", FramePath::Cached},
+                                                std::pair{"Parallel", FramePath::Parallel}}) {
+                auto name = std::format("Lighting/Frame/{}/{}/{}",
+                                        monochrome ? "Monochrome" : "Colored", scenario, mode);
+                benchmark::RegisterBenchmark(name.c_str(), [&, fixture = *fixture, monochrome,
+                                                             change, path](benchmark::State& state) {
+                    frame_lighting(state, session, *fixture, monochrome, change, path);
+                })->UseRealTime();
+            }
+        }
         for (bool edge : {false, true}) {
             for (bool caller : {false, true}) {
                 auto name =

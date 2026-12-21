@@ -312,6 +312,15 @@ RenderTriangle::RenderTriangle(Vec2F posA, Vec2F posB, Vec2F posC, Vec4B color, 
     c = {posC, {0, 0}, color, param1};
 }
 
+std::expected<void, StarException> Renderer::render_terrain_bounce(unsigned dirtyMask) {
+    constexpr float PATCH = 96;
+    for (unsigned i = 0; i < 4; ++i)
+        if (dirtyMask & (1u << i))
+            render(
+                render_flat_rect(RectF(0, PATCH * i, PATCH, PATCH * (i + 1)), Vec4B::filled(255)));
+    return {};
+}
+
 RenderQuad render_flat_rect(RectF const& rect, Vec4B color, float param1) {
     return RenderQuad(rect, color, param1);
 }

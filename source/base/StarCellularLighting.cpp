@@ -12,6 +12,7 @@ import star.cellular_light_array;
 import star.thread;
 import star.math_common;
 import star.cellular_lighting;
+import star.simulation_batches;
 
 import star.algorithm;
 namespace Star {
@@ -287,46 +288,277 @@ void CellularLightingCalculator::calculate(Image& output) {
         lightArray_);
 }
 
+namespace {
+// Source cells are column-major, the RGB image row-major. Keep the same
+// conversion for full serial queries and for independently replayed tiles.
+template <lighting_array Array>
+void write_pixels(Array const& array, Lightmap& output, float limit, Vec2I const& origin,
+                  RectI const& bounds) {
+    auto channels = output.span();
+    auto rowStride = std::size_t(output.width()) * 3;
+    for (int x = bounds.x_min(); x < bounds.x_max(); ++x) {
+        auto index = std::size_t(x - origin[0]) * 3 + (bounds.y_min() - origin[1]) * rowStride;
+        for (int y = bounds.y_min(); y < bounds.y_max(); ++y, index += rowStride) {
+            auto light = array.get_light(x, y);
+            if constexpr (std::same_as<Array, ScalarCellularLightArray>) {
+                light = std::min(light, limit);
+                channels[index] = channels[index + 1] = channels[index + 2] = light;
+            } else {
+                float intensity = ColoredLightTraits::max_intensity(light);
+                if (intensity > limit) {
+                    double scale = static_cast<double>(limit) / intensity;
+                    for (auto& channel : light)
+                        channel = static_cast<float>(channel * scale);
+                }
+                channels[index] = light.x();
+                channels[index + 1] = light.y();
+                channels[index + 2] = light.z();
+            }
+        }
+    }
+}
+
+template <typename Value>
+auto light_bits(Value const& value) {
+    return std::bit_cast<std::array<std::uint32_t, sizeof(Value) / sizeof(float)>>(value);
+}
+
+// Compare the complete seeded halo, not a hash or a dirty flag. Ignore Cell
+// padding, and reduce independent lanes as integers so the loop can vectorize
+// without reassociation of any lighting arithmetic under finite-math builds.
+template <typename Array, typename State>
+bool same_seeds(std::vector<typename Array::Cell> const& cells, State const& state) {
+    std::uint32_t changed = 0;
+    for (std::size_t i = 0; i < cells.size(); ++i) {
+        auto current = light_bits(cells[i].light);
+        auto previous = light_bits(state.seeds[i]);
+        for (std::size_t c = 0; c < current.size(); ++c)
+            changed |= current[c] ^ previous[c];
+        changed |= cells[i].obstacle ^ state.obstacles[i];
+    }
+    return changed == 0;
+}
+
+bool same_point(auto const& a, auto const& b) {
+    auto const& left = a.source;
+    auto const& right = b.source;
+    return light_bits(left.position) == light_bits(right.position) &&
+           light_bits(left.value) == light_bits(right.value) &&
+           light_bits(left.beam) == light_bits(right.beam) &&
+           light_bits(left.beamAngle) == light_bits(right.beamAngle) &&
+           light_bits(left.beamAmbience) == light_bits(right.beamAmbience) &&
+           left.asSpread == right.asSpread && a.traceObstacles == b.traceObstacles;
+}
+
+constexpr int TILE_SIZE = 16;
+
+struct LightingTiles {
+    explicit LightingTiles(RectI query)
+        : region(query),
+          rows((query.height() + TILE_SIZE - 1) / TILE_SIZE),
+          count(std::size_t((query.width() + TILE_SIZE - 1) / TILE_SIZE) * rows) {}
+
+    RectI tile(std::size_t index) const {
+        int x = region.x_min() + int(index / rows) * TILE_SIZE;
+        int y = region.y_min() + int(index % rows) * TILE_SIZE;
+        return {x, y, std::min(x + TILE_SIZE, region.x_max()),
+                std::min(y + TILE_SIZE, region.y_max())};
+    }
+
+    void each(RectI const& bounds, auto&& visit) const {
+        int xEnd = (bounds.x_max() - 1 - region.x_min()) / TILE_SIZE;
+        int yEnd = (bounds.y_max() - 1 - region.y_min()) / TILE_SIZE;
+        for (int x = (bounds.x_min() - region.x_min()) / TILE_SIZE; x <= xEnd; ++x)
+            for (int y = (bounds.y_min() - region.y_min()) / TILE_SIZE; y <= yEnd; ++y)
+                visit(std::size_t(x) * rows + y);
+    }
+
+    // Prefix sums produce exclusive ends. Fill backwards so they become
+    // starts, preserving the original order even for coincident sources.
+    bool index_sources(auto& sources) const {
+        constexpr std::size_t MAX_REFERENCES = 256 * 1024;
+        sources.offsets.assign(count + 1, 0);
+        std::size_t refs = 0;
+        for (auto const& plan : sources.plans) {
+            each(plan.bounds, [&](auto i) {
+                ++sources.offsets[i];
+                ++refs;
+            });
+            if (refs > MAX_REFERENCES)
+                return false;
+        }
+        std::partial_sum(sources.offsets.begin(), sources.offsets.end(), sources.offsets.begin());
+        sources.indices.resize(refs);
+        for (std::size_t i = sources.plans.size(); i > 0; --i)
+            each(sources.plans[i - 1].bounds, [&](auto tile) {
+                sources.indices[--sources.offsets[tile]] = static_cast<std::uint32_t>(i - 1);
+            });
+        return true;
+    }
+
+    RectI region;
+    int rows;
+    std::size_t count;
+};
+
+RectI clip_point(RectI const& bounds, RectI const& tile) {
+    return {std::max(bounds.x_min(), tile.x_min()), std::max(bounds.y_min(), tile.y_min()),
+            std::min(bounds.x_max(), tile.x_max()), std::min(bounds.y_max(), tile.y_max())};
+}
+
+auto tile_sources(auto const& sources, std::size_t i) {
+    return std::span(sources.indices).subspan(sources.offsets[i],
+                                              sources.offsets[i + 1] - sources.offsets[i]);
+}
+}  // namespace
+
 std::expected<void, StarException> CellularLightingCalculator::calculate(Lightmap& output) {
-    Vec2S arrayMin = Vec2S(queryRegion_.min() - calculationRegion_.min());
-    Vec2S arrayMax = Vec2S(queryRegion_.max() - calculationRegion_.min());
+    if (!brightnessLimit_)
+        return std::unexpected(LightmapException("Lightmap output requires brightnessLimit"));
+    RectI query(queryRegion_.min() - calculationRegion_.min(),
+                queryRegion_.max() - calculationRegion_.min());
+    auto resized = output.resize_for_overwrite_(query.width(), query.height());
+    if (!resized)
+        return resized;
+    std::visit([&](lighting_array auto& array) {
+        array.calculate(query.x_min(), query.y_min(), query.x_max(), query.y_max());
+        write_pixels(array, output, *brightnessLimit_, query.min(), query);
+    }, lightArray_);
+    return {};
+}
 
-    return std::visit(
-        [&]<lighting_array Array>(Array& array) -> std::expected<void, StarException> {
-            if (!brightnessLimit_)
-                return std::unexpected(
-                    LightmapException("Lightmap output requires brightnessLimit"));
-            array.calculate(arrayMin[0], arrayMin[1], arrayMax[0], arrayMax[1]);
-            auto resized =
-                output.resize_for_overwrite_(arrayMax[0] - arrayMin[0], arrayMax[1] - arrayMin[1]);
+auto CellularLightingCalculator::calculate(Lightmap& output, Cache& cache, SimulationBatches batches)
+    -> std::expected<Work, StarException> {
+    if (!brightnessLimit_)
+        return std::unexpected(LightmapException("Lightmap output requires brightnessLimit"));
+    RectI query(queryRegion_.min() - calculationRegion_.min(),
+                queryRegion_.max() - calculationRegion_.min());
+    auto const pixels = std::size_t(query.width()) * query.height();
+    auto serial = [&]() -> std::expected<Work, StarException> {
+        cache = {};
+        if (auto result = calculate(output); !result)
+            return std::unexpected(std::move(result.error()));
+        return Work{.updatedPixels = pixels, .partitions = 1};
+    };
+    return std::visit([&]<lighting_array Array>(Array& array) -> std::expected<Work, StarException> {
+        // Bound auxiliary storage independently of authored ranges, source
+        // counts and zoom. Larger requests retain the exact streaming path.
+        constexpr std::size_t MAX_CELLS = 256 * 1024;
+        constexpr std::size_t MAX_POINTS = 8192;
+        if (!pixels || array.cells_.size() > MAX_CELLS || array.pointLights_.size() > MAX_POINTS)
+            return serial();
+
+        using State = Cache::State<Array>;
+        if (!std::holds_alternative<State>(cache.state_)) {
+            cache.state_.emplace<State>();
+            cache.parameters_.reset();
+        }
+        auto& state = std::get<State>(cache.state_);
+        auto& current = state.current;
+        auto& previous = state.previous;
+        current.plans.clear();
+        std::optional<bool> hasObstacles;
+        for (auto const& source : array.pointLights_)
+            if (auto plan = array.plan_point_(source, query, hasObstacles))
+                current.plans.push_back(*plan);
+
+        LightingTiles tiles(query);
+        if (!tiles.index_sources(current))
+            return serial();
+
+        Work work;
+        // The spread recurrence is ordered in both axes. Only after it has
+        // finished can we give disjoint destinations to independent tasks.
+        array.set_spread_lighting_points_();
+        work.reusedSpread = cache.parameters_ == array.parameters_ && cache.query_ == queryRegion_ &&
+                            cache.region_ == calculationRegion_ &&
+                            light_bits(cache.limit_) == light_bits(*brightnessLimit_) &&
+                            same_seeds<Array>(array.cells_, state);
+        // A rejected batch must never validate a partially written cache.
+        cache.parameters_.reset();
+        if (!work.reusedSpread) {
+            auto resized = cache.result_.resize_for_overwrite_(query.width(), query.height());
             if (!resized)
-                return resized;
+                return std::unexpected(std::move(resized.error()));
+            state.seeds.resize(array.cells_.size());
+            state.obstacles.resize(array.cells_.size());
+            for (std::size_t i = 0; i < array.cells_.size(); ++i) {
+                state.seeds[i] = array.cells_[i].light;
+                state.obstacles[i] = array.cells_[i].obstacle;
+            }
+            array.calculate_light_spread_(query.x_min(), query.y_min(), query.x_max(), query.y_max());
+            state.spread.resize(pixels);
+            std::size_t dest = 0;
+            for (int x = query.x_min(); x < query.x_max(); ++x)
+                for (int y = query.y_min(); y < query.y_max(); ++y)
+                    state.spread[dest++] = array.get_light(x, y);
+        }
 
-            auto channels = output.span();
-            auto rowStride = std::size_t(output.width()) * 3;
-            for (std::size_t x = arrayMin[0]; x < arrayMax[0]; ++x) {
-                auto index = (x - arrayMin[0]) * 3;
-                for (std::size_t y = arrayMin[1]; y < arrayMax[1]; ++y, index += rowStride) {
-                    auto light = array.get_light(x, y);
-                    if constexpr (std::same_as<Array, ScalarCellularLightArray>) {
-                        light = std::min(light, *brightnessLimit_);
-                        channels[index] = channels[index + 1] = channels[index + 2] = light;
-                    } else {
-                        float intensity = ColoredLightTraits::max_intensity(light);
-                        if (intensity > *brightnessLimit_) {
-                            double scale = static_cast<double>(*brightnessLimit_) / intensity;
-                            for (auto& channel : light)
-                                channel = static_cast<float>(channel * scale);
-                        }
-                        channels[index] = light.x();
-                        channels[index + 1] = light.y();
-                        channels[index + 2] = light.z();
-                    }
+        // Compare *local* ordered lists: insertions, removals, moves and
+        // reordering only invalidate tiles whose actual inputs changed.
+        state.dirty.clear();
+        for (std::size_t i = 0; i < tiles.count; ++i) {
+            auto sources = tile_sources(current, i);
+            if (work.reusedSpread &&
+                std::ranges::equal(sources, tile_sources(previous, i), [&](auto a, auto b) {
+                    return same_point(current.plans[a], previous.plans[b]);
+                }))
+                continue;
+            state.dirty.push_back(i);
+            auto tile = tiles.tile(i);
+            work.updatedPixels += tile.width() * tile.height();
+            for (auto source : sources) {
+                auto bounds = clip_point(current.plans[source].bounds, tile);
+                work.pointCandidates += bounds.width() * bounds.height();
+            }
+        }
+
+        auto replay = [&](std::size_t i) {
+            auto tile = tiles.tile(i);
+            if (work.reusedSpread) {
+                for (int x = tile.x_min(); x < tile.x_max(); ++x) {
+                    auto offset = std::size_t(x - query.x_min()) * query.height() +
+                                  (tile.y_min() - query.y_min());
+                    for (int y = tile.y_min(); y < tile.y_max(); ++y)
+                        array.cell(x, y).light = state.spread[offset++];
                 }
             }
-            return {};
-        },
-        lightArray_);
+            for (auto source : tile_sources(current, i)) {
+                auto const& plan = current.plans[source];
+                array.apply_point_(plan, clip_point(plan.bounds, tile), state.obstacles);
+            }
+            write_pixels(array, cache.result_, *brightnessLimit_, query.min(), tile);
+        };
+
+        // Charge ray candidates, not viewport size. Interleave neighboring
+        // dirty tiles across lanes so clustered lights also share the work.
+        constexpr std::size_t GRAIN = 2048;
+        auto slots = std::min(state.dirty.size(),
+                              SimulationBatches::partition_count(work.pointCandidates, GRAIN));
+        if (batches.parallel(slots, 1)) {
+            work.partitions = slots;
+            auto finished = batches.run(slots, 1, [&](auto, auto, std::size_t slot)
+                -> std::expected<void, StarException> {
+                for (std::size_t i = slot; i < state.dirty.size(); i += slots)
+                    replay(state.dirty[i]);
+                return {};
+            });
+            if (!finished)
+                return std::unexpected(std::move(finished.error()));
+        } else {
+            work.partitions = !state.dirty.empty();
+            for (auto i : state.dirty)
+                replay(i);
+        }
+        std::swap(current, previous);
+        cache.parameters_ = array.parameters_;
+        cache.query_ = queryRegion_;
+        cache.region_ = calculationRegion_;
+        cache.limit_ = *brightnessLimit_;
+        // Published buffers rotate independently and can still be displayed.
+        output = cache.result_;
+        return work;
+    }, lightArray_);
 }
 
 std::expected<void, StarException>

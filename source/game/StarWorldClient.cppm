@@ -594,6 +594,7 @@ private:
     // and has no access to the live world, even while a world is being retired.
     class LightingPipeline {
     public:
+        explicit LightingPipeline(SimulationBatches batches) : batches_(batches) {}
         [[nodiscard]] std::expected<void, StarException> submit(LightingFrame& frame,
                                                                 bool asynchronous, LogMap& log);
         void validate_display(WorldRenderData& renderData) const;
@@ -618,6 +619,9 @@ private:
         ClientLightingResult completed_;
         std::optional<StarException> error_;
         // Used by the worker, or by the owner after the worker has joined.
+        SimulationBatches batches_;
+        std::uint64_t cacheGeneration_ = 0;
+        CellularLightingCalculator::Cache cache_;
         Lightmap output_;
         ThreadFunction<void> worker_;
     };

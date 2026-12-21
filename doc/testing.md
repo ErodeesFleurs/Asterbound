@@ -164,6 +164,12 @@ also records CPU submission samples on a fixed sprite grid. Compare the same
 fixture and driver across builds. Exclude first-use pipeline compilation;
 report the GPU timestamps separately from CPU recording and presentation.
 
+`VulkanRendererRegression.SparseBounceDispatchMatchesRasterAndPreservesCleanPatches`
+uses the same flag to print `bounce_ms` for four emitters, first with a custom
+vertex (raster), then with the built-in pair. A nonzero `bounce_dispatches`
+confirms compute actually ran. Compare on one device; these timestamps cover
+the bounce pass, not CPU propagation, presentation or overall frame rate.
+
 For pipeline persistence run the same scene twice in one isolated profile.
 The SDL preference directory holds `vulkan-pipelines.cache`. Check a cold
 start, reload, and recovery after truncating the private copy. Loading the
@@ -1218,6 +1224,13 @@ to include input gathering. Compare scalar and RGB separately for spread-only,
 point-only and mixed scenes. Wu rays use fractional obstacle coverage rather
 than grid traversal; samples outside the array contribute no obstruction.
 Retained mutable cell references may change obstacles between calculations.
+
+Use `Lighting/Frame/` for per-frame changes. Compare serial, cached and
+parallel output for stationary lights, movement, removal and tile edits.
+A repeated identical input measures cache hits, not a full propagation.
+Compare updated pixels and candidate counts alongside elapsed time. For
+Vulkan upload volume, run `VulkanRendererRegression.LightMap*` with
+`ASTERBOUND_VK_STATS=1`; compare `lightmap_upload_bytes` with `full_bytes`.
 
 ### Grid line traversal
 

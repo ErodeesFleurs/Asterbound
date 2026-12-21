@@ -9,6 +9,7 @@ import star.color;
 import star.list;
 import star.vector;
 import star.cellular_light_array;
+import star.simulation_batches;
 import star.thread;
 
 namespace Star {
@@ -171,6 +172,42 @@ public:
     void calculate(Image& output);
     // Same as above, but the color data in a float buffer instead.
     [[nodiscard]] std::expected<void, StarException> calculate(Lightmap& output);
+
+    // One cache per presentation pipeline, not per rotating input or output.
+    // A cache never borrows the calculator, worker pool or a published image.
+    class Cache {
+        friend class CellularLightingCalculator;
+        template <typename Array>
+        struct State {
+            struct Sources {
+                std::vector<typename Array::PointPlan> plans;
+                // Ordered source indices per tile, [offsets[i], offsets[i+1]).
+                std::vector<std::uint32_t> offsets;
+                std::vector<std::uint32_t> indices;
+            };
+            Sources previous;
+            Sources current;
+            std::vector<std::size_t> dirty;
+            std::vector<typename Array::LightValue> seeds;
+            std::vector<std::uint8_t> obstacles;
+            std::vector<typename Array::LightValue> spread;
+        };
+        std::variant<State<ColoredCellularLightArray>, State<ScalarCellularLightArray>> state_;
+        std::optional<LightParameters> parameters_;
+        RectI query_;
+        RectI region_;
+        float limit_ = 0;
+        Lightmap result_;
+    };
+
+    struct Work {
+        bool reusedSpread = false;
+        std::size_t updatedPixels = 0;
+        std::size_t pointCandidates = 0;
+        std::size_t partitions = 0;
+    };
+    [[nodiscard]] std::expected<Work, StarException>
+    calculate(Lightmap& output, Cache& cache, SimulationBatches batches);
 private:
     struct CachedConfiguration {
         bool monochrome;

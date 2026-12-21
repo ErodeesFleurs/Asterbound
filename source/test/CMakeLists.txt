@@ -395,6 +395,8 @@ if(STAR_BUILD_GUI AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
       "LINKER:--wrap=vkDestroySampler"
       "LINKER:--wrap=vkAllocateMemory"
       "LINKER:--wrap=vkCmdBlitImage"
+      "LINKER:--wrap=vkCmdCopyBufferToImage"
+      "LINKER:--wrap=vkCmdDispatch"
   )
   set_target_properties(
     renderer_regression_tests

@@ -258,8 +258,16 @@ struct VulkanCapture {
     std::string failure;
     bool failDeviceAllocations = false;
     unsigned failedDeviceAllocations = 0;
+    bool computeQueue = false;
+    unsigned dispatches = 0;
+    unsigned dispatchDepth = 0;
     bool failNextSampler = false;
     unsigned failedSamplers = 0, createdSamplers = 0, destroyedSamplers = 0;
+    struct ImageUpload {
+        VkImage image;
+        VkBufferImageCopy region;
+    };
+    std::optional<std::vector<ImageUpload>> lightMapUploads;
 
     bool allocate() {
         VkBufferCreateInfo info{};
@@ -330,6 +338,9 @@ VKAPI_ATTR VkResult VKAPI_CALL __real_vkCreateSampler(VkDevice, VkSamplerCreateI
                                                       VkAllocationCallbacks const*, VkSampler*);
 VKAPI_ATTR void VKAPI_CALL __real_vkDestroySampler(VkDevice, VkSampler,
                                                    VkAllocationCallbacks const*);
+VKAPI_ATTR void VKAPI_CALL __real_vkCmdCopyBufferToImage(VkCommandBuffer, VkBuffer, VkImage,
+                                                         VkImageLayout, uint32_t,
+                                                         VkBufferImageCopy const*);
 VKAPI_ATTR void VKAPI_CALL __real_vkCmdBlitImage(VkCommandBuffer, VkImage, VkImageLayout, VkImage,
                                                  VkImageLayout, uint32_t, VkImageBlit const*,
                                                  VkFilter);
@@ -404,6 +415,12 @@ VKAPI_ATTR VkResult VKAPI_CALL __wrap_vkCreateDevice(VkPhysicalDevice physical,
     if (gCapture && result == VK_SUCCESS) {
         gCapture->physical = physical;
         gCapture->device = *device;
+        std::uint32_t count = 0;
+        vkGetPhysicalDeviceQueueFamilyProperties(physical, &count, nullptr);
+        std::vector<VkQueueFamilyProperties> families(count);
+        vkGetPhysicalDeviceQueueFamilyProperties(physical, &count, families.data());
+        gCapture->computeQueue =
+            families[info->pQueueCreateInfos[0].queueFamilyIndex].queueFlags & VK_QUEUE_COMPUTE_BIT;
     }
     return result;
 }
@@ -444,11 +461,31 @@ VKAPI_ATTR VkResult VKAPI_CALL __wrap_vkCreateSampler(VkDevice device,
     return result;
 }
 
+VKAPI_ATTR void VKAPI_CALL __real_vkCmdDispatch(VkCommandBuffer, uint32_t, uint32_t, uint32_t);
+VKAPI_ATTR void VKAPI_CALL __wrap_vkCmdDispatch(VkCommandBuffer command, uint32_t x, uint32_t y,
+                                                uint32_t z) {
+    if (gCapture) {
+        ++gCapture->dispatches;
+        gCapture->dispatchDepth = z;
+    }
+    __real_vkCmdDispatch(command, x, y, z);
+}
+
 VKAPI_ATTR void VKAPI_CALL __wrap_vkDestroySampler(VkDevice device, VkSampler sampler,
                                                    VkAllocationCallbacks const* allocator) {
     if (gCapture && gCapture->device == device && sampler)
         ++gCapture->destroyedSamplers;
     __real_vkDestroySampler(device, sampler, allocator);
+}
+
+VKAPI_ATTR void VKAPI_CALL __wrap_vkCmdCopyBufferToImage(VkCommandBuffer command, VkBuffer buffer,
+                                                         VkImage image, VkImageLayout layout,
+                                                         uint32_t count,
+                                                         VkBufferImageCopy const* regions) {
+    __real_vkCmdCopyBufferToImage(command, buffer, image, layout, count, regions);
+    if (gCapture && gCapture->lightMapUploads)
+        for (auto const& region : std::span(regions, count))
+            gCapture->lightMapUploads->push_back({image, region});
 }
 
 VKAPI_ATTR void VKAPI_CALL __wrap_vkCmdBlitImage(VkCommandBuffer command, VkImage source,
@@ -3752,6 +3789,191 @@ TEST_F(VulkanRendererRegression, EffectTextureReplacementPreservesTheEarlierBatc
     expect_pixel(image, WIDTH, 3 * WIDTH / 4, HEIGHT / 2, {0, 0, 255, 255});
 }
 
+TEST_F(VulkanRendererRegression, LightMapUploadsTrackPhysicalImageHistory) {
+    effect("lighting", json(R"({"effectTextures":{"lightMap":{"textureUniform":"map"}}})"),
+           "outColor = texture(map, uv);");
+    constexpr unsigned W = 12, H = 8;
+    constexpr RgbF RED{1, 0, 0}, GREEN{0, 1, 0}, BLUE{0, 0, 1};
+    std::array<RgbF, W * H> texels;
+    texels.fill(RED);
+    texels[0] = BLUE;
+    texels[W * H - 1] = GREEN;
+    auto& copies = vk.lightMapUploads.emplace();
+    std::size_t uploaded = 0, full = 0;
+    auto draw = [&](unsigned x, unsigned y, unsigned w, unsigned h) {
+        SCOPED_TRACE(testing::Message() << x << ',' << y << " + " << w << 'x' << h);
+        checked(renderer->start_frame());
+        select("lighting");
+        copies.clear();
+        checked(renderer->set_effect_texture("lightMap", float_image({W, H}, texels)));
+        EXPECT_EQ(copies.size(), w ? 1u : 0u);
+        VkImage target = VK_NULL_HANDLE;
+        if (!copies.empty()) {
+            target = copies.front().image;
+            auto const& region = copies.front().region;
+            EXPECT_EQ(region.imageOffset.x, static_cast<int>(x));
+            EXPECT_EQ(region.imageOffset.y, static_cast<int>(y));
+            EXPECT_EQ(region.imageExtent.width, w);
+            EXPECT_EQ(region.imageExtent.height, h);
+            uploaded += region.imageExtent.width * region.imageExtent.height * sizeof(RgbaF);
+        }
+        full += W * H * sizeof(RgbaF);
+        quad(WIDTH, HEIGHT);
+        auto frame = pixels();
+        for (unsigned row = 0; row < H; ++row)
+            for (unsigned col = 0; col < W; ++col) {
+                auto const& rgb = texels[row * W + col];
+                expect_pixel(frame, WIDTH, col * 8 + 4, row * 8 + 4,
+                             {quantize_byte(rgb[0]), quantize_byte(rgb[1]), quantize_byte(rgb[2]),
+                              255});
+            }
+        return target;
+    };
+
+    auto first = draw(0, 0, W, H);
+    texels[2 * W + 6] = GREEN;
+    auto second = draw(0, 0, W, H);
+    EXPECT_NE(first, second);
+    texels[4 * W + 4] = BLUE;
+    texels[3 * W + 5] = GREEN;
+    // The first image also needs the previous frame's edit at (6, 2).
+    EXPECT_EQ(draw(4, 2, 3, 3), first);
+    texels[4 * W + 4] = texels[3 * W + 5] = texels[2 * W + 6] = RED;
+    EXPECT_EQ(draw(6, 2, 1, 1), second);
+    draw(0, 0, 0, 0);  // Identical to the pinned binding.
+    texels[2 * W + 6] = texels[3 * W + 5] = GREEN;
+    texels[4 * W + 4] = BLUE;
+    draw(0, 0, 0, 0);  // Identical only to the recycled first image.
+    texels[4 * W + 4] = texels[3 * W + 5] = texels[2 * W + 6] = RED;
+    texels[W * (H - 1)] = texels[W * H - 1] = BLUE;
+    EXPECT_EQ(draw(0, H - 1, W, 1), second);
+    if (std::getenv("ASTERBOUND_VK_STATS"))
+        std::fprintf(stderr, "lightmap_upload_bytes=%zu full_bytes=%zu\n", uploaded, full);
+}
+
+TEST_F(VulkanRendererRegression, LightMapReplacementRetriesAndHonorsBudgets) {
+    effect("lighting", json(R"({
+        "effectTextures":{"lightMap":{"textureUniform":"map","textureAddressing":"wrap"}}
+    })"),
+           "outColor = texture(map, uv);");
+    ResourceBudget budget;
+    auto ledger = std::make_shared<ResourceLedger>();
+    checked(renderer->set_resource_budget(budget, ledger));
+    auto red = float_image({2, 1}, std::array<RgbF, 2>{{{1, 0, 0}, {1, 0, 0}}});
+    auto blue = float_image({2, 1}, std::array<RgbF, 2>{{{0, 0, 1}, {0, 0, 1}}});
+    checked(renderer->start_frame());
+    select("lighting");
+    vk.failNextSampler = true;
+    EXPECT_FALSE(renderer->set_effect_texture("lightMap", red));
+    EXPECT_EQ(vk.failedSamplers, 1u);
+    EXPECT_EQ(ledger->usage().imageBytes, 0u);
+    checked(renderer->set_effect_texture("lightMap", red));
+    ImageView invalid(blue);
+    invalid.data = invalid.data.first(invalid.data.size() - 1);
+    EXPECT_FALSE(renderer->set_effect_texture("lightMap", invalid));
+    quad(WIDTH / 2, HEIGHT);
+    checked(renderer->set_effect_texture("lightMap", blue));
+    renderer->render(RenderQuad(RectF(WIDTH / 2, 0, WIDTH, HEIGHT), Vec4B::filled(255)));
+    auto frame = pixels();
+    expect_pixel(frame, WIDTH, WIDTH / 4, HEIGHT / 2, {255, 0, 0, 255});
+    expect_pixel(frame, WIDTH, 3 * WIDTH / 4, HEIGHT / 2, {0, 0, 255, 255});
+    EXPECT_EQ(ledger->usage().imageBytes, red.size_bytes() + blue.size_bytes());
+
+    auto replacement = std::make_shared<ResourceLedger>();
+    budget.imageBytes = 0;
+    checked(renderer->set_resource_budget(budget, replacement));
+    EXPECT_EQ(ledger->usage().imageBytes, 0u);
+    checked(renderer->start_frame());
+    select("lighting");
+    auto& copies = vk.lightMapUploads.emplace();
+    checked(renderer->set_effect_texture("lightMap", blue));
+    ASSERT_EQ(copies.size(), 1u);
+    EXPECT_EQ(copies.front().region.imageExtent.width, 2u);
+    EXPECT_EQ(replacement->usage().imageBytes, 0u);
+    quad(WIDTH, HEIGHT);
+    expect_pixel(pixels(), WIDTH, 4, 4, {0, 0, 255, 255});
+}
+
+TEST_F(VulkanRendererRegression, LightMapPendingAndRgbaWritesInvalidateTheSameImage) {
+    effect("lighting", json(R"({"effectTextures":{"lightMap":{"textureUniform":"map"}}})"),
+           "vec4 v = texture(map, uv); outColor = vec4(v.r, v.g, 1.0 - v.a, 1);");
+    auto red = float_image({1, 1}, std::array<RgbF, 1>{RgbF{1, 0, 0}});
+    auto green = float_image({1, 1}, std::array<RgbF, 1>{RgbF{0, 1, 0}});
+    auto transparent = float_image({1, 1}, std::array<RgbaF, 1>{RgbaF{0, 0, 0, 0}});
+    auto show = [&](Image const& image, Pixel color) {
+        checked(renderer->start_frame());
+        select("lighting");
+        checked(renderer->set_effect_texture("lightMap", image));
+        quad(WIDTH, HEIGHT);
+        expect_pixel(pixels(), WIDTH, 4, 4, color);
+        // Leave the effect unbound on the other slot so the next setter can reuse the image.
+        checked(renderer->start_frame());
+        pixels();
+    };
+    show(red, {255, 0, 0, 255});
+    checked(renderer->set_screen_size({0, 0}));
+    checked(renderer->start_frame());
+    select("lighting");
+    checked(renderer->set_effect_texture("lightMap", green));
+    checked(renderer->finish_frame());
+    ImDrawData empty;
+    EXPECT_FALSE(checked(static_cast<VulkanRenderer&>(*renderer).present(empty)));
+    checked(renderer->set_screen_size({WIDTH, HEIGHT}));
+    // An old red shadow must not skip replacing the queued green upload.
+    show(red, {255, 0, 0, 255});
+    show(transparent, {0, 0, 255, 255});
+    show(red, {255, 0, 0, 255});
+}
+
+TEST_F(VulkanRendererRegression, LightMapSkippedFramesOwnAndReplacePendingPixels) {
+    MainThreadDispatcher dispatcher;
+    ThreadedRenderer threaded(renderer, dispatcher);
+    effect(threaded, "lighting",
+           json(R"({"effectTextures":{"lightMap":{"textureUniform":"map"}}})"),
+           "outColor = texture(map, uv);");
+    auto begin = [&] {
+        checked(threaded.start_frame());
+        EXPECT_TRUE(checked(threaded.switch_effect_config("lighting")));
+    };
+    auto consume = [&] {
+        checked(threaded.finish_frame());
+        auto ticket = threaded.frame_ticket();
+        checked(threaded.consume_frame(ticket));
+        return ticket;
+    };
+    auto show = [&](Pixel bottom, Pixel top) {
+        threaded.render(RenderQuad(RectF(0, 0, WIDTH, HEIGHT), Vec4B::filled(255)));
+        auto ticket = consume();
+        auto frame = present_pixels();
+        checked(threaded.retire(ticket));
+        expect_pixel(frame, WIDTH, WIDTH / 2, HEIGHT / 4, bottom);
+        expect_pixel(frame, WIDTH, WIDTH / 2, 3 * HEIGHT / 4, top);
+    };
+    auto red = float_image({2, 1}, std::array<RgbF, 2>{{{1, 0, 0}, {1, 0, 0}}});
+    begin();
+    checked(threaded.set_effect_texture("lightMap", red));
+    show({255, 0, 0, 255}, {255, 0, 0, 255});
+
+    checked(threaded.set_screen_size({0, 0}));
+    begin();
+    ImageView tall(red);
+    tall.size = {1, 2};
+    checked(threaded.set_effect_texture("lightMap", tall));
+    checked(threaded.set_effect_texture("lightMap",
+                                        float_image({1, 2},
+                                                    std::array<RgbF, 2>{{{0, 1, 0}, {0, 0, 1}}})));
+    auto ticket = consume();
+    ImDrawData empty;
+    EXPECT_FALSE(checked(static_cast<VulkanRenderer&>(*renderer).present(empty)));
+    checked(threaded.retire(ticket));
+
+    checked(threaded.set_screen_size({WIDTH, HEIGHT}));
+    begin();
+    // No new upload command: the last skipped replacement must survive slot reuse.
+    show({0, 255, 0, 255}, {0, 0, 255, 255});
+    checked(threaded.release_resources());
+}
+
 TEST_F(VulkanRendererRegression, PrimitiveCornersKeepPixelUvsVertexColorsAndBlendOrder) {
     checked(renderer->load_config(json(R"({"frameBuffers":{"main":{"hdr":"Disabled"}}})")));
     bundled_effect("interface", bundled_effect_config("interface"));
@@ -5640,6 +5862,139 @@ TEST_F(VulkanRendererRegression, ShadowUpsamplingRejectsSamplesAcrossSolidEdges)
     expect_pixel(frame, ODD.x(), 46, 20, {0, 0, 0, 255}, 0);
     expect_pixel(frame, ODD.x(), 47, 20, {255, 255, 255, 255}, 0);
     expect_pixel(frame, ODD.x(), 94, 62, {255, 255, 255, 255}, 0);
+}
+
+TEST_F(VulkanRendererRegression, SparseBounceDispatchMatchesRasterAndPreservesCleanPatches) {
+    load_water_surface_config();
+    auto config = bundled_effect_config("terrainBounce");
+    auto fragment = checked(bundled_shader("vulkan/terrainBounce.frag")
+                                .replace("#include \"surface_receiver.glsl\"",
+                                         bundled_shader("vulkan/surface_receiver.glsl")));
+    MainThreadDispatcher dispatcher;
+    ThreadedRenderer threaded(renderer, dispatcher);
+    effect(threaded, "inspectBounce", json(R"({
+      "includeVBTextures":false,
+      "frameBufferTextures":[{"framebuffer":"terrainBounce","texture":"atlas"}],
+      "effectTextures":{"atlas":{"textureUniform":"atlas"}},
+      "effectParameters":{"row":{"type":"int","uniform":"row","default":0}}
+    })"),
+           "outColor = vec4(4.0 * texelFetch(atlas, ivec2(gl_FragCoord.xy) + ivec2(0,row), 0).rgb, "
+           "1);");
+    constexpr Vec2U SIZE{32, 32};
+    std::vector<RgbaF> geometry(32 * 32, {0, 0, 0, -1});
+    for (unsigned y = 0; y < 32; ++y)
+        for (unsigned x = 0; x < 32; ++x) {
+            if ((x + 2) % 7 == 0 || (y == 14 && x % 3))
+                geometry[y * 32 + x] = {0, 0, 0, -2};
+            if (x == 11)
+                geometry[y * 32 + x] = {0.25f, 0.1f, 0.05f, 2.25f};
+            if (y == 22)
+                geometry[y * 32 + x] = {0, 0, 0, -3};
+        }
+    auto cells = float_image(SIZE, std::span<RgbaF const>(geometry));
+    std::ranges::fill(geometry, RgbaF{0, 0.9f, 0, 0});
+    auto response = float_image(SIZE, std::span<RgbaF const>(geometry));
+    std::array<RgbaF, 12> lights{{{0.5f, 12.25f, 12, 1},
+                                  {1, 0, 0, 0},
+                                  {0, 0, 1, 0},
+                                  {7.5f, 15.75f, 9, 1},
+                                  {0, 1, 0, 1},
+                                  {-1, 0, 0.5f, 0},
+                                  {16.25f, 18.5f, 8, 1},
+                                  {0, 0, 1, 0},
+                                  {0, 0, 1, 0},
+                                  {31.5f, 10.5f, 11, 1},
+                                  {1, 1, 1, 0},
+                                  {0, 0, 1, 0}}};
+    auto emitters = float_image({3, 4}, std::span<RgbaF const>(lights));
+    for (unsigned i = 0; i < 4; ++i)
+        lights[3 * i + 1] = {0, 0, 0, 0};
+    auto dark = float_image({3, 4}, std::span<RgbaF const>(lights));
+    auto& native = static_cast<VulkanRenderer&>(*renderer);
+    auto capture = [&](unsigned mask, Image const& sources, bool measure = false) {
+        std::vector<Pixel> atlas;
+        for (unsigned row = 0; row < 384; row += HEIGHT) {
+            checked(threaded.start_frame());
+            if (!row) {
+                EXPECT_TRUE(checked(threaded.switch_effect_config("terrainBounce")));
+                checked(threaded.set_effect_texture("materialForeground", ImageView(cells)));
+                checked(threaded.set_effect_texture("materialResponse", ImageView(response)));
+                checked(threaded.set_effect_texture("waterEmitters", ImageView(sources)));
+                checked(threaded.set_effect_parameter("waterEmitterCount", 4));
+                checked(threaded.set_effect_parameter("surfaceWorldWidth", 32.f));
+                checked(threaded.render_terrain_bounce(mask));
+            }
+            EXPECT_TRUE(checked(threaded.switch_effect_config("inspectBounce")));
+            checked(threaded.set_effect_parameter("row", int(row)));
+            threaded.render(RenderQuad(RectF(0, 0, WIDTH, HEIGHT)));
+            checked(threaded.finish_frame());
+            auto ticket = threaded.frame_ticket();
+            checked(threaded.consume_frame(ticket));
+            auto slice = present_pixels();
+            checked(threaded.retire(ticket));
+            if (measure) {
+                if (auto timing = native.gpu_timings())
+                    std::fprintf(stderr, "bounce_dispatches=%u bounce_ms=%.6f\n", vk.dispatches,
+                                 timing->terrainBounce);
+                return slice;
+            }
+            atlas.insert(atlas.end(), slice.begin(), slice.end());
+        }
+        return atlas;
+    };
+
+    // A replacement vertex must stay on the original authored draw path.
+    checked(threaded.load_effect_config("terrainBounce", config,
+                                        {{"vertex", String(std::string_view(gVkVertex))},
+                                         {"fragment", fragment}}));
+    auto reference = capture(15, emitters);
+    auto measure = [&] {
+        if (std::getenv("ASTERBOUND_VK_STATS") && native.gpu_timing_supported()) {
+            native.set_gpu_timing_enabled(true);
+            for (unsigned i = 0; i < 12; ++i)
+                EXPECT_TRUE(std::ranges::equal(capture(15, emitters, true),
+                                               std::span(reference).first(WIDTH * HEIGHT)));
+            native.set_gpu_timing_enabled(false);
+        }
+    };
+    measure();
+    EXPECT_EQ(vk.dispatches, 0u);
+    auto empty = capture(15, dark);
+    checked(threaded.load_effect_config("terrainBounce", config,
+                                        {{"vertex", bundled_shader("vulkan/water.vert")},
+                                         {"fragment", fragment}}));
+    auto full = capture(15, emitters);
+    EXPECT_EQ(full, reference);
+    VkImageFormatProperties properties{};
+    bool available =
+        vk.computeQueue &&
+        vkGetPhysicalDeviceImageFormatProperties(vk.physical, VK_FORMAT_R16G16B16A16_SFLOAT,
+                                                 VK_IMAGE_TYPE_2D, VK_IMAGE_TILING_OPTIMAL,
+                                                 VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
+                                                     VK_IMAGE_USAGE_SAMPLED_BIT |
+                                                     VK_IMAGE_USAGE_STORAGE_BIT |
+                                                     VK_IMAGE_USAGE_TRANSFER_DST_BIT |
+                                                     VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
+                                                 0, &properties) == VK_SUCCESS;
+    if (available) {
+        EXPECT_EQ(vk.dispatches, 1u);
+        EXPECT_EQ(vk.dispatchDepth, 4u);
+    }
+    measure();
+    auto sparse = capture(0b1010, dark);
+    if (available)
+        EXPECT_EQ(vk.dispatchDepth, 2u);
+    for (unsigned i = 0; i < 4; ++i) {
+        auto patch = [i](auto const& atlas) {
+            return std::span(atlas).subspan(i * 96 * WIDTH, 96 * WIDTH);
+        };
+        EXPECT_FALSE(std::ranges::equal(patch(reference), patch(empty)));
+        EXPECT_TRUE(std::ranges::equal(patch(sparse), patch(i % 2 ? empty : reference)));
+    }
+    auto submitted = vk.dispatches;
+    EXPECT_EQ(capture(0, emitters), sparse);
+    EXPECT_EQ(vk.dispatches, submitted);
+    EXPECT_EQ(capture(0b1010, emitters), reference);
 }
 
 TEST_F(VulkanRendererRegression, TerrainBounceUsesDirectEmittersAndRespectsCaveWalls) {

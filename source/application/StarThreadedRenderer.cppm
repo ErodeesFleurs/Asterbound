@@ -93,6 +93,7 @@ public:
     create_render_buffer() override;
     List<RenderPrimitive>& immediate_primitives() override;
     void render(RenderPrimitive primitive) override;
+    std::expected<void, StarException> render_terrain_bounce(unsigned dirtyMask) override;
     [[nodiscard]] std::expected<void, StarException>
     render_buffer(std::shared_ptr<RenderBuffer> const& buffer,
                   Mat3F const& transform = Mat3F::identity()) override;

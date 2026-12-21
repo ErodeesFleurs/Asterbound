@@ -35,6 +35,7 @@ enum class Operation {
     BufferSet,
     Immediate,
     DrawBuffer,
+    TerrainBounce,
     Flush,
     SizeLimit,
     MultiTexture,
@@ -92,11 +93,9 @@ struct EffectImage {
     std::vector<std::uint8_t> pixels;
 
     void capture(ImageView const& source) {
-        // Reuse by byte count, including equal-size changes in dimensions or format.
-        if (pixels.size() == source.data.size())
-            std::ranges::copy(source.data, pixels.begin());
-        else
-            pixels = std::vector(source.data.begin(), source.data.end());
+        // Slot storage is independent of the backend's rotating images. Capture all
+        // bytes, but reuse capacity as the visible light map grows and shrinks.
+        pixels.assign(source.data.begin(), source.data.end());
         size = source.size;
         format = source.format;
     }
@@ -576,6 +575,8 @@ std::expected<void, StarException> ThreadedRendererState::execute(CommandSlot& s
                                 RendererException("Missing detached render buffer"));
                         return backend->render_buffer(buffer->second, command.transform);
                     }
+                case Operation::TerrainBounce:
+                    return backend->render_terrain_bounce(command.number);
                 case Operation::Flush:
                     return backend->flush(command.transform);
                 case Operation::SizeLimit:
@@ -950,6 +951,13 @@ ThreadedRenderer::render_buffer(std::shared_ptr<RenderBuffer> const& buffer,
         return std::unexpected(std::move(command.error()));
     command->get().id = proxy->get().resource;
     command->get().transform = transform;
+    return {};
+}
+std::expected<void, StarException> ThreadedRenderer::render_terrain_bounce(unsigned dirtyMask) {
+    auto command = state_->append(Operation::TerrainBounce);
+    if (!command)
+        return std::unexpected(std::move(command.error()));
+    command->get().number = dirtyMask;
     return {};
 }
 std::expected<void, StarException> ThreadedRenderer::flush(Mat3F const& transform) {

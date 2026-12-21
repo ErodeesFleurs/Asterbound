@@ -3,6 +3,7 @@ module;
 import std;
 import star.format;
 import star.list;
+import star.rect;
 import star.vector;
 
 import star.math_common;
@@ -46,6 +47,7 @@ public:
     [[nodiscard]] static std::expected<LightParameters, StarException>
     create(std::int64_t passes, float spreadAir, float spreadObstacle, float pointAir,
            float pointObstacle, float boost, bool additive);
+    bool operator==(LightParameters const&) const = default;
 private:
     template <light_traits>
     friend class CellularLightArray;
@@ -141,8 +143,24 @@ private:
     void calculate_light_spread_(std::size_t xMin, std::size_t yMin, std::size_t xMax,
                                  std::size_t yMax);
 
-    // Loops through each light and adds light strength based on distance and
-    // obstacle attenuation.  Calculates within the given sub-rect
+    friend class CellularLightingCalculator;
+    // Classify rays against the whole query once, before clipping independent
+    // destinations to work tiles. Splitting a footprint must not change its math.
+    struct PointPlan {
+        PointLight source;
+        RectI bounds;
+        Vec2F beamDirection;
+        float maxIntensity;
+        float perBlockAir;
+        float obstacleRange;
+        bool beamed;
+        bool interior;
+        bool traceObstacles;
+    };
+    std::optional<PointPlan> plan_point_(PointLight const& light, RectI const& query,
+                                         std::optional<bool>& hasObstacles) const;
+    void apply_point_(PointPlan const& plan, RectI const& bounds,
+                      std::span<std::uint8_t const> obstacles);
     void calculate_point_lighting_(std::size_t xMin, std::size_t yMin, std::size_t xMax,
                                    std::size_t yMax);
 

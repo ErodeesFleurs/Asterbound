@@ -124,19 +124,23 @@ struct Device {
     std::uint64_t pipelineCacheHits = 0;
     VmaAllocator allocator = VK_NULL_HANDLE;
     bool sampleShading = false;
+    bool computeQueue = false;
+    bool bounceStorage = false;
     bool portability = false;
     bool swapchainColorspace = false;
     bool hdrMetadata = false;
     std::array<VkSampler, 4> samplers{};
     ResourceBudget budget;
     std::shared_ptr<ResourceLedger> ledger;
+    std::uint64_t lightMapBytes = 0;
     std::uint64_t textureBytes = 0;
     std::uint64_t atlasBytes = 0;
     std::deque<RetiredStorage> pending;
     bool shuttingDown = false;
 
     ResourceUsage residency() const {
-        return {.textureBytes = textureBytes,
+        return {.imageBytes = lightMapBytes,
+                .textureBytes = textureBytes,
                 .atlasBytes = atlasBytes,
                 .pendingRetirements = pending.size()};
     }
@@ -425,6 +429,11 @@ constexpr ImageUse SAMPLE_TEXTURE{VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                                   VK_PIPELINE_STAGE_VERTEX_SHADER_BIT |
                                       VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
                                   VK_ACCESS_SHADER_READ_BIT};
+constexpr ImageUse COMPUTE_WRITE{VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                                 VK_ACCESS_SHADER_WRITE_BIT};
+constexpr VkImageUsageFlags IMAGE_USAGE =
+    VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+    VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
 constexpr ImageUse COLOR_WRITE{VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
                                VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
                                VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT};
@@ -491,15 +500,43 @@ struct GpuImage : ImageStorage {
     Vec2U size;
     VkFormat format = VK_FORMAT_R8G8B8A8_UNORM;
     VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT;
+    bool storage = false;
     ImageUse use;
     TextureFiltering filtering = TextureFiltering::Nearest;
     TextureAddressing addressing = TextureAddressing::Clamp;
     std::vector<Upload> pending;
+    // This physical image may be several publications behind the effect's current binding.
+    // Only recorded RGB_F uploads have a shadow; pending replacements own their bytes instead.
+    std::unique_ptr<std::uint8_t[]> lightMap;
+
+    void retain_light_map(std::size_t bytes) {
+        if (lightMap || !device->budget.textureBytes || !device->budget.imageBytes)
+            return;
+        auto limit = device->budget.imageBytes;
+        auto used = device->ledger ? device->ledger->usage().imageBytes : device->lightMapBytes;
+        if (used >= limit || bytes > limit - used)
+            return;
+        lightMap = std::make_unique_for_overwrite<std::uint8_t[]>(bytes);
+        device->lightMapBytes += bytes;
+        if (device->ledger)
+            device->ledger->add({.imageBytes = bytes});
+    }
+    std::uint64_t forget_light_map() {
+        if (!lightMap)
+            return 0;
+        auto bytes = std::uint64_t(size[0]) * size[1] * bytes_per_pixel(PixelFormat::RGB_F);
+        lightMap.reset();
+        device->lightMapBytes -= bytes;
+        if (device->ledger)
+            device->ledger->remove({.imageBytes = bytes});
+        return bytes;
+    }
     std::uint64_t payload_bytes() const {
         return std::uint64_t(size[0]) * size[1] *
                (format == VK_FORMAT_R32G32B32A32_SFLOAT ? 16 : 4);
     }
     ~GpuImage() {
+        forget_light_map();
         if (allocation)
             device->defer(static_cast<ImageStorage const&>(*this));
     }
@@ -507,7 +544,7 @@ struct GpuImage : ImageStorage {
 Result<std::shared_ptr<GpuImage>> make_image(std::shared_ptr<Device> const& device, Vec2U size,
                                              VkFormat format, VkSampleCountFlagBits samples,
                                              TextureAddressing addressing,
-                                             TextureFiltering filtering) {
+                                             TextureFiltering filtering, bool storage = false) {
     if (!size[0] || !size[1] || size[0] > device->properties.limits.maxImageDimension2D ||
         size[1] > device->properties.limits.maxImageDimension2D)
         return std::unexpected(
@@ -515,14 +552,10 @@ Result<std::shared_ptr<GpuImage>> make_image(std::shared_ptr<Device> const& devi
     auto flags = format == VK_FORMAT_R8G8B8A8_UNORM ? VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT
                                                     : VkImageCreateFlags(0);
     VkImageFormatProperties supported{};
+    auto usage = IMAGE_USAGE | (storage ? VK_IMAGE_USAGE_STORAGE_BIT : VkImageUsageFlags{});
     auto support =
         vkGetPhysicalDeviceImageFormatProperties(device->physical, format, VK_IMAGE_TYPE_2D,
-                                                 VK_IMAGE_TILING_OPTIMAL,
-                                                 VK_IMAGE_USAGE_SAMPLED_BIT |
-                                                     VK_IMAGE_USAGE_TRANSFER_DST_BIT |
-                                                     VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
-                                                     VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
-                                                 flags, &supported);
+                                                 VK_IMAGE_TILING_OPTIMAL, usage, flags, &supported);
     if (support != VK_SUCCESS || !(supported.sampleCounts & samples))
         return std::unexpected(
             RendererException::format("Vulkan format {} does not support {} samples",
@@ -551,8 +584,8 @@ Result<std::shared_ptr<GpuImage>> make_image(std::shared_ptr<Device> const& devi
     info.arrayLayers = 1;
     info.samples = samples;
     info.tiling = VK_IMAGE_TILING_OPTIMAL;
-    info.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
-                 VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+    info.usage = usage;
+    image->storage = storage;
     VmaAllocationCreateInfo allocation{};
     allocation.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
     allocation.requiredFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
@@ -571,6 +604,57 @@ Result<std::shared_ptr<GpuImage>> make_image(std::shared_ptr<Device> const& devi
     image->sampler = *sampler;
     return image;
 }
+constexpr auto RGB_FLOAT_BYTES = bytes_per_pixel(PixelFormat::RGB_F);
+
+struct UploadRegion {
+    Vec2U offset;
+    Vec2U size;
+};
+
+UploadRegion changed_light_map(ImageView const& pixels, std::span<std::uint8_t const> previous) {
+    // Compare representations, not floats: custom effects can observe even signed zero.
+    auto width = pixels.size[0];
+    auto rowBytes = std::size_t(width) * RGB_FLOAT_BYTES;
+    auto equal = [&](unsigned y, unsigned x, unsigned count) {
+        auto offset = std::size_t(y) * rowBytes + std::size_t(x) * RGB_FLOAT_BYTES;
+        return std::memcmp(previous.subspan(offset).data(), pixels.data.subspan(offset).data(),
+                           std::size_t(count) * RGB_FLOAT_BYTES) == 0;
+    };
+    unsigned bottom = 0, top = pixels.size[1];
+    while (bottom < top && equal(bottom, 0, width))
+        ++bottom;
+    if (bottom == top)
+        return {{0, 0}, {0, 0}};
+    while (top > bottom + 1 && equal(top - 1, 0, width))
+        --top;
+
+    // Only the columns outside the growing box can expand it. Stop scanning as soon as
+    // both edges are dirty (the common case when the whole view scrolls).
+    unsigned left = width, right = 0;
+    for (unsigned y = bottom; y < top && (left || right < width); ++y) {
+        if (left && !equal(y, 0, left)) {
+            left = 0;
+            while (equal(y, left, 1))
+                ++left;
+        }
+        if (right < width && !equal(y, right, width - right)) {
+            right = width;
+            while (equal(y, right - 1, 1))
+                --right;
+        }
+    }
+    return {{left, bottom}, {right - left, top - bottom}};
+}
+
+void expand_rgb_float(std::span<std::uint8_t const> source, std::span<std::uint8_t> destination) {
+    auto count = source.size() / RGB_FLOAT_BYTES;
+    for (std::size_t i = 0; i < count; ++i) {
+        std::array<float, 4> pixel{0, 0, 0, 1};
+        std::memcpy(pixel.data(), source.data() + i * RGB_FLOAT_BYTES, RGB_FLOAT_BYTES);
+        std::memcpy(destination.data() + i * 16, pixel.data(), 16);
+    }
+}
+
 Result<void> copy_pixels(ImageView const& source, std::span<std::uint8_t> destination) {
     bool floating = source.format == PixelFormat::RGB_F || source.format == PixelFormat::RGBA_F;
     bool rgb = source.format == PixelFormat::RGB24 || source.format == PixelFormat::BGR24 ||
@@ -586,19 +670,17 @@ Result<void> copy_pixels(ImageView const& source, std::span<std::uint8_t> destin
         std::memcpy(destination.data(), source.data.data(), destination.size());
         return {};
     }
+    if (floating) {
+        expand_rgb_float(source.data, destination);
+        return {};
+    }
     for (std::size_t i = 0; i < count; ++i) {
-        if (floating) {
-            std::array<float, 4> pixel{0, 0, 0, 1};
-            std::memcpy(pixel.data(), source.data.data() + i * sourceStride, sourceStride);
-            std::memcpy(destination.data() + i * 16, pixel.data(), 16);
-        } else {
-            auto input = source.data.subspan(i * sourceStride, sourceStride);
-            auto output = destination.subspan(i * 4, 4);
-            output[0] = input[bgr ? 2 : 0];
-            output[1] = input[1];
-            output[2] = input[bgr ? 0 : 2];
-            output[3] = rgb ? 255 : input[3];
-        }
+        auto input = source.data.subspan(i * sourceStride, sourceStride);
+        auto output = destination.subspan(i * 4, 4);
+        output[0] = input[bgr ? 2 : 0];
+        output[1] = input[1];
+        output[2] = input[bgr ? 0 : 2];
+        output[3] = rgb ? 255 : input[3];
     }
     return {};
 }
@@ -1083,6 +1165,8 @@ struct Effect {
     VkDescriptorSetLayout descriptors = VK_NULL_HANDLE;
     VkPipelineLayout layout = VK_NULL_HANDLE;
     std::map<PipelineKey, VkPipeline> pipelines;
+    EffectStorage bounceLayout{};
+    VkPipeline bouncePipeline = VK_NULL_HANDLE;
     std::map<String, Parameter> parameters;
     std::map<String, EffectTexture> textures;
     std::optional<String> output, blit;
@@ -1103,6 +1187,10 @@ struct Effect {
     std::optional<EmissionWriter> emissionWriter;
     bool emissionReader = false;
     ~Effect() {
+        if (bouncePipeline)
+            device->defer(PipelineStorage{bouncePipeline});
+        if (bounceLayout.descriptors)
+            device->defer(bounceLayout);
         for (auto const& [key, pipeline] : pipelines)
             device->defer(PipelineStorage{pipeline});
         EffectStorage storage{layout, descriptors, {vertex, fragment}};
@@ -1152,13 +1240,13 @@ struct TargetPool {
     }
 
     std::optional<Target> take(Vec2U size, VkFormat format, VkSampleCountFlagBits samples,
-                               TextureAddressing addressing, TextureFiltering filtering,
-                               bool alpha) {
+                               TextureAddressing addressing, TextureFiltering filtering, bool alpha,
+                               bool storage) {
         for (auto it = entries.begin(); it != entries.end(); ++it) {
             auto& [color, resolve] = it->target;
             if (color->size != size || color->format != format || color->samples != samples ||
                 color->addressing != addressing || color->filtering != filtering ||
-                resolve->opaque == alpha)
+                resolve->opaque == alpha || color->storage != storage)
                 continue;
             if (color == resolve ? color.use_count() != 2
                                  : color.use_count() != 1 || resolve.use_count() != 1)
@@ -1380,6 +1468,10 @@ struct Frame {
             collect_timings(latest);
             uploads.tail = uploadEnd;
             submission = 0;
+        } else {
+            // A recording discarded before queue submission never changed GPU contents.
+            for (auto const& image : imagePins)
+                image->forget_light_map();
         }
         VK_REQUIRE(vkResetCommandPool(device->logical, pool, 0));
         bindings = {};
@@ -1481,9 +1573,10 @@ struct Frame {
                                                 std::uint32_t samplerCount) {
         for (;;) {
             if (descriptorPool == descriptors.size()) {
-                std::array<VkDescriptorPoolSize, 2> sizes{
+                std::array<VkDescriptorPoolSize, 3> sizes{
                     {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 512},
-                     {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, std::max(8192u, samplerCount)}}};
+                     {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, std::max(8192u, samplerCount)},
+                     {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 16}}};
                 VkDescriptorPoolCreateInfo info{};
                 info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
                 info.maxSets = 512;
@@ -1653,11 +1746,11 @@ struct VulkanRenderer::State {
     void install_targets(Json const&, std::map<String, Framebuffer>);
     Result<void> rebuild_targets(Json const&);
     Result<Target> make_target(Vec2U, VkFormat, VkSampleCountFlagBits, TextureAddressing,
-                               TextureFiltering, bool alpha = true);
+                               TextureFiltering, bool alpha = true, bool storage = false);
     Result<void> initialize_gui(VkFormat = VK_FORMAT_UNDEFINED, bool hdrOutput = false);
     Result<void> load_effect(String const&, Json const&, StringMap<String> const&);
     Result<void> upload(std::shared_ptr<GpuImage> const&);
-    Result<void> replace_pixels(std::shared_ptr<GpuImage> const&, ImageView const&);
+    Result<void> replace_pixels(std::shared_ptr<GpuImage> const&, ImageView const&, bool lightMap);
     void barrier(GpuImage&, ImageUse);
     void end_rendering();
     Result<void> begin_rendering(Target const&, bool alpha,
@@ -1816,6 +1909,7 @@ Result<void> VulkanRenderer::State::initialize() {
                 device->properties = properties;
                 enabled12.timelineSemaphore = features12.timelineSemaphore;
                 device->sampleShading = features.features.sampleRateShading;
+                device->computeQueue = queues[family].queueFlags & VK_QUEUE_COMPUTE_BIT;
                 device->portability = has("VK_KHR_portability_subset");
                 device->hdrMetadata = has(VK_EXT_HDR_METADATA_EXTENSION_NAME);
             }
@@ -1824,6 +1918,16 @@ Result<void> VulkanRenderer::State::initialize() {
     if (!device->physical)
         return std::unexpected(RendererException("Vulkan requires a Vulkan 1.3 device with dynamic "
                                                  "rendering and a graphics/present queue"));
+    // Compute is optional. Keep the graphics-only path for portability devices
+    // and formats that cannot combine attachment, sampling and storage uses.
+    VkImageFormatProperties bounce{};
+    device->bounceStorage =
+        device->computeQueue &&
+        vkGetPhysicalDeviceImageFormatProperties(device->physical, VK_FORMAT_R16G16B16A16_SFLOAT,
+                                                 VK_IMAGE_TYPE_2D, VK_IMAGE_TILING_OPTIMAL,
+                                                 IMAGE_USAGE | VK_IMAGE_USAGE_STORAGE_BIT, 0,
+                                                 &bounce) == VK_SUCCESS &&
+        bounce.maxExtent.width >= 96 && bounce.maxExtent.height >= 384;
     float priority = 1;
     VkDeviceQueueCreateInfo queue{};
     queue.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
@@ -1935,7 +2039,8 @@ Result<void> VulkanRenderer::State::initialize() {
 Result<Target> VulkanRenderer::State::make_target(Vec2U dimensions, VkFormat format,
                                                   VkSampleCountFlagBits sampleCount,
                                                   TextureAddressing addressing,
-                                                  TextureFiltering filtering, bool alpha) {
+                                                  TextureFiltering filtering, bool alpha,
+                                                  bool storage) {
     if (dimensions[0] > device->properties.limits.maxViewportDimensions[0] ||
         dimensions[1] > device->properties.limits.maxViewportDimensions[1])
         return std::unexpected(
@@ -1948,9 +2053,10 @@ Result<Target> VulkanRenderer::State::make_target(Vec2U dimensions, VkFormat for
                 format("Vulkan framebuffer format {} does not support alpha blending",
                        static_cast<int>(format)));
     if (auto cached =
-            targetPool.take(dimensions, format, sampleCount, addressing, filtering, alpha))
+            targetPool.take(dimensions, format, sampleCount, addressing, filtering, alpha, storage))
         return std::move(*cached);
-    auto color = make_image(device, dimensions, format, sampleCount, addressing, filtering);
+    auto color =
+        make_image(device, dimensions, format, sampleCount, addressing, filtering, storage);
     if (!color)
         return std::unexpected(std::move(color.error()));
     Target target{*color, *color};
@@ -2425,6 +2531,52 @@ compile_shader(std::shared_ptr<Device> const& device, String const& name, String
         retainedWords->get() = std::move(words);
     return module;
 }
+
+struct BounceDispatch {
+    float worldWidth;
+    std::int32_t emitters;
+    std::uint32_t patches = 0;
+};
+
+Result<void> prepare_bounce_compute(Effect& effect, String const& source) {
+    auto& device = *effect.device;
+    auto& layout = effect.bounceLayout;
+    std::array<VkDescriptorSetLayoutBinding, 4> bindings{};
+    bindings[0] = {0, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
+    for (unsigned i = 1; i < bindings.size(); ++i)
+        bindings[i] = {i, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT,
+                       nullptr};
+    VkDescriptorSetLayoutCreateInfo descriptors{};
+    descriptors.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+    descriptors.bindingCount = bindings.size();
+    descriptors.pBindings = bindings.data();
+    VK_REQUIRE(
+        vkCreateDescriptorSetLayout(device.logical, &descriptors, nullptr, &layout.descriptors));
+    VkPushConstantRange range{VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(BounceDispatch)};
+    VkPipelineLayoutCreateInfo pipelineLayout{};
+    pipelineLayout.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+    pipelineLayout.setLayoutCount = 1;
+    pipelineLayout.pSetLayouts = &layout.descriptors;
+    pipelineLayout.pushConstantRangeCount = 1;
+    pipelineLayout.pPushConstantRanges = &range;
+    VK_REQUIRE(vkCreatePipelineLayout(device.logical, &pipelineLayout, nullptr, &layout.layout));
+    auto shader = compile_shader(effect.device, "terrainBounce.compute", source,
+                                 "#define STAR_BOUNCE_COMPUTE 1\n", shaderc_compute_shader);
+    if (!shader)
+        return std::unexpected(std::move(shader.error()));
+    layout.shaders[0] = *shader;
+    VkComputePipelineCreateInfo info{};
+    info.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
+    info.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+    info.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+    info.stage.module = *shader;
+    info.stage.pName = "main";
+    info.layout = layout.layout;
+    VK_REQUIRE(vkCreateComputePipelines(device.logical, device.pipelineCache, 1, &info, nullptr,
+                                        &effect.bouncePipeline));
+    ++device.pipelinesCreated;
+    return {};
+}
 }  // namespace
 
 #define JSON_REQUIRE(name, expression)                                                             \
@@ -2616,6 +2768,27 @@ vec4 starVertexColor(vec4 c) { return vec4(starColorState.x!=0.0?starSrgbToLinea
     if (!fragment)
         return std::unexpected(std::move(fragment.error()));
     effect->fragment = *fragment;
+    // A mod may replace any stage, the shared receiver or the binding ABI
+    // independently. Only the complete patch contract bypasses rasterization.
+    if (name == "terrainBounce" && device->bounceStorage && effect->output == name &&
+        !effect->blit && !effect->includeTextures && effect->inputs.empty() &&
+        !effect->emissionReader &&
+        vertexSource->get().utf8().contains("// @asterbound:bounce-compute-v1") &&
+        fragmentSource->get().utf8().contains("// @asterbound:bounce-compute-v1") &&
+        fragmentSource->get().utf8().contains("// @asterbound:surface-receiver-culling-v1") &&
+        effect->textures.size() == 3 && effect->textures.contains("materialForeground") &&
+        effect->textures.contains("materialResponse") &&
+        effect->textures.contains("waterEmitters") && effect->parameters.size() == 2 &&
+        effect->parameters.contains("surfaceWorldWidth") &&
+        effect->parameters.contains("waterEmitterCount") &&
+        effect->parameters.at("surfaceWorldWidth").type == 0 &&
+        effect->parameters.at("waterEmitterCount").type == 1 &&
+        std::ranges::all_of(effect->textures,
+                            [](auto const& item) { return item.first == item.second.uniform; }) &&
+        std::ranges::all_of(effect->parameters, [](auto const& item) {
+            return !item.second.scriptable && item.first == item.second.uniform;
+        }))
+        RENDER_REQUIRE(prepare_bounce_compute(*effect, fragmentSource->get()));
     if (effect->includeTextures &&
         vertexSource->get().utf8().contains("#ifndef STAR_QUAD_INSTANCE") &&
         fragmentSource->get().utf8().contains("// @asterbound:quad-instance-v1")) {
@@ -2720,7 +2893,10 @@ VulkanRenderer::State::create_targets(Json const& definition) {
             auto target =
                 make_target(dimensions,
                             floating ? VK_FORMAT_R16G16B16A16_SFLOAT : VK_FORMAT_R8G8B8A8_UNORM,
-                            sampleBits, *addressing, *filtering, framebuffer.alpha);
+                            sampleBits, *addressing, *filtering, framebuffer.alpha,
+                            device->bounceStorage && name == "terrainBounce" && floating &&
+                                sampleBits == VK_SAMPLE_COUNT_1_BIT &&
+                                !framebuffer.doubleBuffered && dimensions == Vec2U(96, 384));
             if (!target)
                 return std::unexpected(std::move(target.error()));
             framebuffer.targets[i] = std::move(*target);
@@ -2773,8 +2949,13 @@ void VulkanRenderer::State::end_rendering() {
 void VulkanRenderer::State::barrier(GpuImage& image, ImageUse next) {
     // Repeated sampling is read-only. Attachment loads and stores still
     // depend on the preceding rendering instance even without a layout change.
-    if (next.layout == SAMPLE_TEXTURE.layout && image.use.layout == next.layout)
-        return;
+    if (next.layout == SAMPLE_TEXTURE.layout) {
+        if (image.use.layout == next.layout)
+            return;
+        // The same upload can feed both stages without another layout change.
+        if (device->bounceStorage)
+            next.stage |= VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
+    }
     end_rendering();
     transition(active->get().command, image.handle, image.use, next);
     image.use = next;
@@ -2807,10 +2988,20 @@ Result<void> VulkanRenderer::State::upload(std::shared_ptr<GpuImage> const& imag
 }
 
 Result<void> VulkanRenderer::State::replace_pixels(std::shared_ptr<GpuImage> const& image,
-                                                   ImageView const& pixels) {
+                                                   ImageView const& pixels, bool lightMap) {
     auto stride = image->format == VK_FORMAT_R32G32B32A32_SFLOAT ? 16u : 4u;
-    auto bytes = std::size_t(image->size[0]) * image->size[1] * stride;
+    UploadRegion region{{0, 0}, image->size};
+    if (active && lightMap && image->lightMap) {
+        region = changed_light_map(pixels, {image->lightMap.get(), pixels.data.size()});
+        if (!region.size[0])
+            return {};
+    }
+    auto bytes = std::size_t(region.size[0]) * region.size[1] * stride;
     if (!active) {
+        // Skipped frames may replace the same unrecorded upload repeatedly. Never use
+        // their bytes as the base for a partial copy into an older physical image.
+        if (lightMap && !image->pending.empty())
+            return copy_pixels(pixels, image->pending.front().bytes);
         Upload replacement;
         if (pixels.empty())
             replacement = {Vec2U(0, 0), image->size, std::vector<std::uint8_t>(bytes, 0)};
@@ -2820,6 +3011,7 @@ Result<void> VulkanRenderer::State::replace_pixels(std::shared_ptr<GpuImage> con
                 return std::unexpected(std::move(packed.error()));
             replacement = std::move(*packed);
         }
+        image->forget_light_map();
         image->pending.clear();
         image->pending.push_back(std::move(replacement));
         return {};
@@ -2830,16 +3022,42 @@ Result<void> VulkanRenderer::State::replace_pixels(std::shared_ptr<GpuImage> con
         return std::unexpected(std::move(slice.error()));
     auto storage =
         std::span(static_cast<std::uint8_t*>(slice->buffer->mapped) + slice->offset, bytes);
-    if (pixels.empty())
-        std::ranges::fill(storage, 0);
-    else
-        RENDER_REQUIRE(copy_pixels(pixels, storage));
+    if (lightMap) {
+        // The frame pins this image through completion. A replacement can only write
+        // it again after slot reset, and no fallible operation follows the shadow update.
+        image->retain_light_map(pixels.data.size());
+        auto width = std::size_t(region.size[0]);
+        auto rows = region.size[1];
+        if (width == pixels.size[0]) {
+            width *= rows;
+            rows = 1;
+        }
+        auto sourceOffset =
+            (std::size_t(region.offset[1]) * pixels.size[0] + region.offset[0]) * RGB_FLOAT_BYTES;
+        for (unsigned y = 0; y < rows; ++y) {
+            auto row = pixels.data.subspan(sourceOffset, width * RGB_FLOAT_BYTES);
+            expand_rgb_float(row, storage.subspan(y * width * stride, width * stride));
+            if (image->lightMap) {
+                auto shadow = std::span(image->lightMap.get(), pixels.data.size());
+                std::ranges::copy(row, shadow.subspan(sourceOffset, row.size()).begin());
+            }
+            sourceOffset += std::size_t(pixels.size[0]) * RGB_FLOAT_BYTES;
+        }
+    } else {
+        if (pixels.empty())
+            std::ranges::fill(storage, 0);
+        else
+            RENDER_REQUIRE(copy_pixels(pixels, storage));
+        image->forget_light_map();
+    }
     image->pending.clear();
     barrier(*image, TRANSFER_WRITE);
     VkBufferImageCopy copy{};
     copy.bufferOffset = slice->offset;
     copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-    copy.imageExtent = {image->size[0], image->size[1], 1};
+    copy.imageOffset = {static_cast<std::int32_t>(region.offset[0]),
+                        static_cast<std::int32_t>(region.offset[1]), 0};
+    copy.imageExtent = {region.size[0], region.size[1], 1};
     vkCmdCopyBufferToImage(frame.command, slice->buffer->handle, image->handle,
                            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
     frame.imagePins.push_back(image);
@@ -3713,6 +3931,17 @@ Result<void> VulkanRenderer::set_effect_texture(String const& name, ImageView co
         return image && image->size == dimensions && image->format == format &&
                image->samples == VK_SAMPLE_COUNT_1_BIT && !image->opaque;
     };
+    bool lightMap = name == "lightMap" && pixels.format == PixelFormat::RGB_F && !pixels.empty();
+    if (lightMap) {
+        auto bytes = Image::size_bytes(dimensions, pixels.format);
+        if (!bytes || pixels.data.size() != *bytes)
+            return std::unexpected(RendererException("Invalid Vulkan texture image byte count"));
+        // An exact repeat can keep even a pinned binding: no write or layout change.
+        if (matches(texture.image) && texture.image->lightMap &&
+            (!state_->active || texture.image.use_count() != 1) &&
+            std::memcmp(texture.image->lightMap.get(), pixels.data.data(), *bytes) == 0)
+            return {};
+    }
     std::erase_if(texture.reusable, [&](auto const& image) { return !matches(image); });
     std::shared_ptr<GpuImage> selected;
     if (matches(texture.image) && texture.image.use_count() == 1)
@@ -3733,7 +3962,7 @@ Result<void> VulkanRenderer::set_effect_texture(String const& name, ImageView co
         state_->device->charge(**image, (*image)->payload_bytes(), 0);
         selected = std::move(*image);
     }
-    RENDER_REQUIRE(state_->replace_pixels(selected, pixels));
+    RENDER_REQUIRE(state_->replace_pixels(selected, pixels, lightMap));
     if (state_->device->budget.textureBytes && texture.image != selected && matches(texture.image))
         texture.reusable.push_back(std::move(texture.image));
     texture.image = std::move(selected);
@@ -3909,6 +4138,71 @@ Result<void> VulkanRenderer::render_buffer(std::shared_ptr<RenderBuffer> const& 
     RENDER_REQUIRE(state_->flush());
     return state_->draw(buffer->get().geometry, transform, true);
 }
+Result<void> VulkanRenderer::render_terrain_bounce(unsigned dirtyMask) {
+    if (!dirtyMask || !state_->active)
+        return {};
+    auto const& effect = state_->effects.at(state_->currentEffect);
+    if (!effect->bouncePipeline || state_->scissor)
+        return Renderer::render_terrain_bounce(dirtyMask);
+    auto target = state_->target();
+    if (!target)
+        return std::unexpected(std::move(target.error()));
+    auto const& output = target->get().color;
+    if (!output->storage)
+        return Renderer::render_terrain_bounce(dirtyMask);
+
+    RENDER_REQUIRE(state_->flush());
+    state_->end_rendering();
+    auto& frame = state_->active->get();
+    frame.time_group(effect->timingGroup);
+    frame.effectPins.push_back(effect);
+    frame.imagePins.push_back(output);
+    auto const& layout = effect->bounceLayout;
+    auto set = frame.allocate_descriptor(layout.descriptors, 3);
+    if (!set)
+        return std::unexpected(std::move(set.error()));
+    std::array<VkDescriptorImageInfo, 3> inputs{};
+    unsigned index = 0;
+    for (auto const& [name, texture] : effect->textures) {
+        auto const& image =
+            texture.image ? texture.image : as_ref<VkTexture>(*state_->white)->get().image;
+        RENDER_REQUIRE(state_->upload(image));
+        inputs[index++] = {image->sampler, image->sampledView ? image->sampledView : image->view,
+                           SAMPLE_TEXTURE.layout};
+    }
+    state_->barrier(*output, COMPUTE_WRITE);
+    VkDescriptorImageInfo destination{VK_NULL_HANDLE, output->view, COMPUTE_WRITE.layout};
+    std::array<VkWriteDescriptorSet, 2> writes{};
+    for (auto& write : writes) {
+        write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        write.dstSet = *set;
+    }
+    writes[0].descriptorCount = 1;
+    writes[0].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+    writes[0].pImageInfo = &destination;
+    writes[1].dstBinding = 1;
+    writes[1].descriptorCount = inputs.size();
+    writes[1].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    writes[1].pImageInfo = inputs.data();
+    vkUpdateDescriptorSets(state_->device->logical, writes.size(), writes.data(), 0, nullptr);
+
+    auto const& width = effect->parameters.at("surfaceWorldWidth").value;
+    auto const& count = effect->parameters.at("waterEmitterCount").value;
+    BounceDispatch dispatch{width ? std::get<float>(*width) : 0.f,
+                            count ? std::get<int>(*count) : 0};
+    unsigned groups = 0;
+    for (unsigned i = 0; i < 4; ++i)
+        if (dirtyMask & (1u << i))
+            dispatch.patches |= i << (2 * groups++);
+    vkCmdBindPipeline(frame.command, VK_PIPELINE_BIND_POINT_COMPUTE, effect->bouncePipeline);
+    vkCmdBindDescriptorSets(frame.command, VK_PIPELINE_BIND_POINT_COMPUTE, layout.layout, 0, 1,
+                            &*set, 0, nullptr);
+    vkCmdPushConstants(frame.command, layout.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0,
+                       sizeof(dispatch), &dispatch);
+    vkCmdDispatch(frame.command, 4, 4, groups);
+    return {};
+}
+
 Result<void> VulkanRenderer::flush(Mat3F const& transform) {
     return state_->flush(transform);
 }
@@ -3931,16 +4225,26 @@ Result<void> VulkanRenderer::start_frame() {
     auto& frame = *state.frames[state.frameIndex];
     RENDER_REQUIRE(frame.reset(state.gpuTimings));
     auto& device = *state.device;
-    auto bytes = device.ledger ? device.ledger->usage().textureBytes : device.textureBytes;
-    if (bytes > device.budget.textureBytes) {
+    auto usage = device.ledger ? device.ledger->usage() : device.residency();
+    bool trimMaps = device.lightMapBytes &&
+                    (!device.budget.textureBytes || usage.imageBytes > device.budget.imageBytes);
+    if (trimMaps || usage.textureBytes > device.budget.textureBytes) {
+        auto trim = [&](auto const& image) {
+            if (image &&
+                (!device.budget.textureBytes || usage.imageBytes > device.budget.imageBytes))
+                usage.imageBytes -= image->forget_light_map();
+        };
         for (auto& [name, effect] : state.effects)
-            for (auto& [slot, texture] : effect->textures)
+            for (auto& [slot, texture] : effect->textures) {
+                trim(texture.image);
                 std::erase_if(texture.reusable, [&](auto const& image) {
-                    if (bytes <= device.budget.textureBytes || image.use_count() != 1)
+                    trim(image);
+                    if (usage.textureBytes <= device.budget.textureBytes || image.use_count() != 1)
                         return false;
-                    bytes -= image->textureBytes;
+                    usage.textureBytes -= image->textureBytes;
                     return true;
                 });
+            }
     }
     device.collect(device.budget.retirePerFrame);
     if (!state.size[0] || !state.size[1] ||

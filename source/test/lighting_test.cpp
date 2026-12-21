@@ -32,6 +32,7 @@ import star.player_factory;
 import star.random;
 import star.rect;
 import star.root;
+import star.simulation_batches;
 import star.sky;
 import star.sky_parameters;
 import star.string;
@@ -967,6 +968,120 @@ const GameTestRegistration CLIENT_LIGHTING_REUSED_OUTPUT(
             }
         }
     });
+
+const GameTestRegistration CLIENT_LIGHTING_INCREMENTAL(
+    "ClientLighting", "TiledReplayMatchesSerialAcrossMovesRemovalWrapAndInvalidation",
+    [](GameTest& fixture) {
+        Json config = JsonObject{{"spreadPasses", 2},   {"spreadMaxAir", 8},
+                                 {"spreadMaxObstacle", 2}, {"pointMaxAir", 18},
+                                 {"pointMaxObstacle", 4}, {"pointObstacleBoost", 0.25},
+                                 {"brightnessLimit", 2.5}};
+        auto dim = config.set("brightnessLimit", 0.375);
+        ASSERT_TRUE(dim);
+        WorldGeometry geometry(1024, 512);
+        RectI query(960, 32, 1093, 125);
+        auto const pixels = std::size_t(query.width()) * query.height();
+        auto batches = fixture.root().simulation_batches().shared_world();
+        CellularLightingCalculator::Cache cache;
+        std::array<CellularLightingCalculator, 3> frames;
+        std::array<Lightmap, 3> outputs;
+        for (bool monochrome : {false, true}) {
+            for (bool additive : {false, true}) {
+                std::vector<LightSource> lights;
+                for (int i = 0; i < 19; ++i) {
+                    LightSource light{.position = {float((967 + 53 * i % 117) % 1024) + 0.5f,
+                                                    float(39 + 31 * i % 80) + 0.375f},
+                                      .color = {0.95f, 0.35f, 0.16f},
+                                      .type = LightType::Point};
+                    light.pointBeam = i % 2 ? 1.75f : 0;
+                    light.beamAngle = 0.375f * i;
+                    light.beamAmbience = 0.2f;
+                    lights.push_back(light);
+                }
+                lights[0].position = {1023.75f, 81.5f};
+                lights[1].position = {0.5f, 81.5f};
+                lights[2].position = lights[1].position;
+                lights[2].color = {0.125f, 0.7f, 0.3f};
+                lights.back().type = LightType::PointAsSpread;
+                Lightmap prior;
+                for (int step = 0; step < 9; ++step) {
+                    SCOPED_TRACE(std::format("mono={} additive={} step={}", monochrome, additive,
+                                             step));
+                    if (step == 2)
+                        lights[0].position = {0.25f, 81.5f};
+                    if (step == 3)
+                        lights.erase(lights.begin());
+                    if (step == 4)
+                        std::swap(lights[0], lights[1]);
+                    if (step == 5)
+                        lights[0].position = {48.5f, 119.5f};
+                    auto& frame = frames[step % frames.size()];
+                    auto& output = outputs[step % outputs.size()];
+                    CellularLightingCalculator reference;
+                    for (CellularLightingCalculator& calculator :
+                         {std::ref(frame), std::ref(reference)}) {
+                        ASSERT_TRUE(calculator.begin(query, monochrome, step == 8 ? *dim : config,
+                                                     additive));
+                        auto seed = [&](Vec2I pos, Vec3F value, bool solid) {
+                            calculator.set_cell_index(calculator.base_index_for(pos), value, solid);
+                        };
+                        // Include a change only in the halo, and a blocker on
+                        // the other side of a task boundary from lit pixels.
+                        seed({959, 62}, {0.35f, 0.8f, 0.45f}, step >= 6);
+                        for (int y = 50; y <= 74; ++y)
+                            seed({1024, y}, {}, true);
+                        calculator.add_spread_light({step >= 7 ? 999.5f : 995.5f, 63.5f},
+                                                    {0.6f, 0.25f, 0.5f});
+                        submit_client_lighting_sources(calculator, geometry, lights, additive);
+                    }
+                    Lightmap expected;
+                    ASSERT_TRUE(reference.calculate(expected));
+                    std::ranges::fill(output.span(), -1.0f);
+                    auto result = frame.calculate(output, cache, batches);
+                    ASSERT_TRUE(result) << result.error().what();
+                    ASSERT_EQ(output.size(), expected.size());
+                    EXPECT_EQ(std::memcmp(output.span().data(), expected.span().data(),
+                                          expected.span().size_bytes()), 0);
+                    if (step == 1) {
+                        EXPECT_TRUE(result->reusedSpread);
+                        EXPECT_EQ(result->updatedPixels, 0u);
+                        EXPECT_EQ(result->partitions, 0u);
+                    } else if (step >= 2 && step <= 5) {
+                        EXPECT_TRUE(result->reusedSpread);
+                        EXPECT_GT(result->updatedPixels, 0u);
+                        EXPECT_LT(result->updatedPixels, pixels);
+                        if (step != 4)
+                            EXPECT_NE(std::memcmp(output.span().data(), prior.span().data(),
+                                                  prior.span().size_bytes()), 0);
+                    } else {
+                        EXPECT_FALSE(result->reusedSpread);
+                        EXPECT_EQ(result->updatedPixels, pixels);
+                        EXPECT_GT(result->partitions, 1u);
+                    }
+                    prior = output;
+                }
+            }
+        }
+    });
+
+TEST(CellularLightingParameters, OversizedSourceListFallsBackWithoutTruncatingVisibleLights) {
+    auto config = scalar_tile_seed_config().set("brightnessLimit", 1.0);
+    ASSERT_TRUE(config);
+    CellularLightingCalculator calculator;
+    CellularLightingCalculator::Cache cache;
+    Lightmap output;
+    for (int count : {0, 10000, 0}) {
+        ASSERT_TRUE(calculator.begin(RectI(0, 0, 5, 5), false, *config, true));
+        for (int i = 0; i < count; ++i)
+            calculator.add_point_light({-900, 0}, {1, 1, 1}, 0, 0, 0);
+        if (count)
+            calculator.add_point_light({2.5f, 2.5f}, {1, 0.5f, 0.25f}, 0, 0, 0);
+        ASSERT_TRUE(calculator.calculate(output, cache, SimulationBatches{}));
+        auto center = output.get(2, 2);
+        ASSERT_TRUE(center);
+        EXPECT_EQ(*center, count ? Vec3F(1, 0.5f, 0.25f) : Vec3F{});
+    }
+}
 
 const GameTestRegistration CLIENT_LIGHTING_GATHER_MATCHES_TILE_SNAPSHOT(
     "ClientLighting", "GatherMatchesTileSnapshot", [](GameTest& fixture) {

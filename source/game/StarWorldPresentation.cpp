@@ -118,7 +118,8 @@ bool damage_number_in_display_range(float amount) {
 }  // namespace
 
 WorldClient::WorldPresentation::WorldPresentation(Root& root)
-    : ambientSounds_(root),
+    : lighting(root.simulation_batches().shared_world()),
+      ambientSounds_(root),
       musicTrack_(root),
       altMusicTrack_(root) {}
 
@@ -1799,8 +1800,13 @@ std::expected<void, StarException> WorldClient::WorldPresentation::prepare_light
 
 std::expected<void, StarException>
 WorldClient::LightingPipeline::submit(LightingFrame& frame, bool asynchronous, LogMap& log) {
-    if (!asynchronous)
+    if (!asynchronous) {
+        // A mode change retires publication immediately, but the previous
+        // generation may still be using the output and propagation cache.
+        if (auto stopped = stop(); !stopped)
+            return stopped;
         return calculate_(frame, log, {});
+    }
 
     if (!worker_) {
         // An unstarted or joined worker cannot be reading the stop predicate.
@@ -1891,8 +1897,16 @@ std::expected<void, StarException>
 WorldClient::LightingPipeline::calculate_(LightingFrame& frame, LogMap& log,
                                           std::optional<std::uint64_t> generation) {
     auto const start = LightingClock::now();
-    if (auto calculated = frame.calculator.calculate(output_); !calculated)
-        return calculated;
+    // Only the consumer touches this cache. Never read the owner's generation
+    // outside the lock on the worker; a reset may race a retired calculation.
+    auto const current = generation ? *generation : generation_;
+    if (current != cacheGeneration_) {
+        cache_ = {};
+        cacheGeneration_ = current;
+    }
+    auto calculated = frame.calculator.calculate(output_, cache_, batches_);
+    if (!calculated)
+        return std::unexpected(std::move(calculated.error()));
     auto const propagationEnd = LightingClock::now();
 
     std::unique_lock lock(mutex_);
