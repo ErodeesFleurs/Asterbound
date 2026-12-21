@@ -239,6 +239,36 @@ TEST(Task, FailureResumesOnOwnerAndNestedWorkWaitsForNextFrame) {
     EXPECT_EQ(events, (std::vector{1, 2}));
 }
 
+TEST(Task, OwnerCancellationDoesNotEraseAnEarlierFailure) {
+    OwnerQueue owner(OwnerDomain::Main);
+    std::stop_source cancel;
+    auto task = Task<int>::defer([](TaskReceiver<int> done) {
+        (void)done(std::unexpected(StarException("decode failed")));
+    });
+    unsigned calls = 0;
+    continues_on(std::move(task), owner.scheduler())
+        .start(
+            [&](TaskResult<int> result) {
+                ++calls;
+                ASSERT_FALSE(result);
+                ASSERT_TRUE(std::holds_alternative<StarException>(result.error()));
+                EXPECT_EQ(std::get<StarException>(result.error()).what(),
+                          StarException("decode failed").what());
+            },
+            cancel.get_token());
+    bool stopped = false;
+    owner.scheduler().resume().start(
+        [&](TaskResult<void> result) {
+            stopped = !result && std::holds_alternative<TaskStopped>(result.error());
+        },
+        cancel.get_token());
+    cancel.request_stop();
+    EXPECT_EQ(calls, 0u);
+    ASSERT_TRUE(owner.drain());
+    EXPECT_TRUE(stopped);
+    EXPECT_EQ(calls, 1u);
+}
+
 TEST(Task, CancellationAndClosedOwnerNeverExecuteQueuedWork) {
     unsigned stopped = 0;
     auto receive = [&](TaskResult<void> result) {

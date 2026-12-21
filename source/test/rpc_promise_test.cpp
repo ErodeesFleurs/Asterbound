@@ -505,6 +505,25 @@ TEST(JsonRpcTest, ColdTasksResumeReentrantlyAndDistinguishFailureFromNull) {
     EXPECT_EQ(legacy->result().value_or(std::nullopt), Json());
 }
 
+TEST(JsonRpcTest, InheritedAndExplicitStopWithdrawExactlyOnce) {
+    Logger logger;
+    JsonRpc client(logger);
+    std::stop_source explicitStop, inherited;
+    unsigned calls = 0;
+    client.invoke_remote_task("pending", {}, explicitStop.get_token())
+        .start(
+            [&](TaskResult<Json> result) {
+                ++calls;
+                EXPECT_TRUE(!result && std::holds_alternative<TaskStopped>(result.error()));
+            },
+            inherited.get_token());
+    ASSERT_TRUE(client.has_pending());
+    inherited.request_stop();
+    EXPECT_FALSE(client.has_pending());
+    explicitStop.request_stop();
+    EXPECT_EQ(calls, 1u);
+}
+
 TEST(JsonRpcTest, StopWithdrawsOnlyUnsentRequestsAndDiscardsLateReplies) {
     Logger logger;
     int stopped = 0;

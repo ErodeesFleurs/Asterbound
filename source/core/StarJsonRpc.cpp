@@ -32,6 +32,7 @@ struct JsonRpc::Transport {
         explicit Response(TaskReceiver<Json> receiver) : receiver(std::move(receiver)) {}
         TaskReceiver<Json> receiver;
         std::optional<std::stop_callback<Cancel>> stop;
+        std::optional<std::stop_callback<Cancel>> inherited;
     };
 
     explicit Transport(Logger& logger) : logger(logger) {}
@@ -135,43 +136,46 @@ void JsonRpc::clear_handlers() {
 }
 
 Task<Json> JsonRpc::invoke_remote_task(String handler, Json arguments, std::stop_token stop) {
-    return Task<Json>::defer([endpoint = std::weak_ptr(transport_), handler = std::move(handler),
-                              arguments = std::move(arguments),
-                              stop = std::move(stop)](TaskReceiver<Json> receiver) mutable {
-        auto active = endpoint.lock();
-        if (!active || stop.stop_requested()) {
-            (void)receiver(std::unexpected(TaskStopped{}));
-            return;
-        }
+    return Task<Json>::defer(
+        [endpoint = std::weak_ptr(transport_), handler = std::move(handler),
+         arguments = std::move(arguments),
+         stop = std::move(stop)](TaskReceiver<Json> receiver, std::stop_token inherited) mutable {
+            auto active = endpoint.lock();
+            if (!active || stop.stop_requested()) {
+                (void)receiver(std::unexpected(TaskStopped{}));
+                return;
+            }
 
-        auto id = active->nextId.fetch_add(1, std::memory_order_relaxed);
-        auto response = std::make_unique<Transport::Response>(std::move(receiver));
-        // Registration can call Cancel inline. Recheck the token under the
-        // publication lock in case the callback ran before insertion.
-        if (stop.stop_possible())
-            response->stop.emplace(stop, Transport::Cancel{std::move(endpoint), id});
+            auto id = active->nextId.fetch_add(1, std::memory_order_relaxed);
+            auto response = std::make_unique<Transport::Response>(std::move(receiver));
+            // Registration can call Cancel inline. Recheck the token under the
+            // publication lock in case the callback ran before insertion.
+            if (stop.stop_possible())
+                response->stop.emplace(stop, Transport::Cancel{endpoint, id});
+            if (inherited.stop_possible() && inherited != stop)
+                response->inherited.emplace(inherited, Transport::Cancel{std::move(endpoint), id});
 
-        JsonObject envelope;
-        // Keep the legacy reservation and insertion order on the wire.
-        envelope.reserve(4);
-        envelope.emplace("command", "request");
-        envelope.emplace("id", id);
-        envelope.emplace("handler", std::move(handler));
-        envelope.emplace("arguments", std::move(arguments));
+            JsonObject envelope;
+            // Keep the legacy reservation and insertion order on the wire.
+            envelope.reserve(4);
+            envelope.emplace("command", "request");
+            envelope.emplace("id", id);
+            envelope.emplace("handler", std::move(handler));
+            envelope.emplace("arguments", std::move(arguments));
 
-        std::unique_lock lock(active->mutex);
-        if (active->closed || stop.stop_requested()) {
-            lock.unlock();
-            (void)response->receiver(std::unexpected(TaskStopped{}));
-            return;
-        }
-        if (!active->responses.try_emplace(id, std::move(response)).second) {
-            lock.unlock();
-            (void)response->receiver(std::unexpected(MapException("Duplicate RPC request id")));
-            return;
-        }
-        active->pending.emplace_back(std::move(envelope));
-    });
+            std::unique_lock lock(active->mutex);
+            if (active->closed || stop.stop_requested() || inherited.stop_requested()) {
+                lock.unlock();
+                (void)response->receiver(std::unexpected(TaskStopped{}));
+                return;
+            }
+            if (!active->responses.try_emplace(id, std::move(response)).second) {
+                lock.unlock();
+                (void)response->receiver(std::unexpected(MapException("Duplicate RPC request id")));
+                return;
+            }
+            active->pending.emplace_back(std::move(envelope));
+        });
 }
 
 std::expected<RpcPromise<Json>, StarException> JsonRpc::invoke_remote(String const& handler,

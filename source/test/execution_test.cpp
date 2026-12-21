@@ -195,6 +195,36 @@ TEST(SimulationBatches, DrainsBorrowedWorkAndReturnsFirstLogicalFailure) {
     EXPECT_EQ(calls, 1u);
 }
 
+TEST(ExecutionScope, ExternalStopReachesDescendantsWithoutJoiningInsideCallback) {
+    ExecutionRuntime runtime("parent lifetime", 1);
+    auto worker = runtime.scheduler();
+    ASSERT_TRUE(worker);
+    std::stop_source lifetime;
+    ExecutionScope root(*worker, lifetime.get_token());
+    auto child = root.child();
+    std::binary_semaphore entered{0}, release{0};
+    bool refused = false;
+    child.submit([&](std::stop_token stop) {
+        std::stop_callback callback(stop, [&] {
+            refused = !root.join();
+            release.release();
+        });
+        entered.release();
+        if (!release.try_acquire_for(std::chrono::seconds(5)))
+            return ExecutionStatus::Succeeded;
+        return ExecutionStatus::Stopped;
+    });
+    entered.acquire();
+    lifetime.request_stop();
+    ASSERT_TRUE(root.join());
+    EXPECT_TRUE(refused);
+    EXPECT_EQ(child.submit(succeed), 0u);
+    EXPECT_EQ(root.stats().stopped, 1u);
+    EXPECT_EQ(root.stats().pending, 0u);
+    ExecutionScope late(*worker, lifetime.get_token());
+    EXPECT_EQ(late.submit(succeed), 0u);
+}
+
 TEST(ExecutionScope, JoinsDescendantsAndKeepsSubmissionOrderOnFailure) {
     ExecutionRuntime runtime("descendants", 2);
     auto scheduler = runtime.scheduler();

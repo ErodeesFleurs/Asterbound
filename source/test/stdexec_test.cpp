@@ -84,6 +84,63 @@ Task<T> collect_sender(Sender sender) {
     co_return co_await await_sender<T>(std::move(sender));
 }
 
+TEST(Stdexec, ReceiverStopCrossesCoroutineAndJoinButLeavesSiblingRunning) {
+    ExecutionRuntime runtime("local cancellation", 1);
+    auto worker = runtime.scheduler();
+    ASSERT_TRUE(worker);
+    ExecutionScope scope(*worker);
+    std::binary_semaphore entered{0}, release{0};
+    std::vector<Task<void>> tasks;
+    tasks.push_back(schedule<void>(scope, [&](std::stop_token stop) -> TaskResult<void> {
+        std::stop_callback wake(stop, [&] { release.release(); });
+        entered.release();
+        if (!release.try_acquire_for(std::chrono::seconds(5)))
+            return std::unexpected(StarException("stop not delivered"));
+        return std::unexpected(TaskStopped{});
+    }));
+    unsigned skipped = 0;
+    tasks.push_back(schedule<void>(scope, [&](std::stop_token) -> TaskResult<void> {
+        ++skipped;
+        return {};
+    }));
+    auto nested = collect_sender<void>(as_stdexec_sender(when_all(std::move(tasks))));
+    stdexec::inplace_stop_source stop;
+    Observation result;
+    auto op =
+        stdexec::connect(as_stdexec_sender(std::move(nested)), Receiver{result, stop.get_token()});
+    stdexec::start(op);
+    entered.acquire();
+    TaskFuture sibling(schedule<int>(scope, [](std::stop_token) -> TaskResult<int> { return 42; }));
+    stop.request_stop();
+    ASSERT_TRUE(scope.join());
+    EXPECT_EQ(skipped, 0u);
+    EXPECT_EQ(result.calls, 1u);
+    EXPECT_TRUE(result.stopped);
+    EXPECT_EQ(scope.stats().stopped, 2u);
+    ASSERT_TRUE(sibling.get());
+    EXPECT_EQ(sibling.get()->get(), 42);
+}
+
+TEST(Stdexec, RunningFailureOutranksReceiverStop) {
+    ExecutionRuntime runtime("failure after stop", 1);
+    ExecutionScope scope(runtime.scheduler().value());
+    stdexec::inplace_stop_source stop;
+    auto task = schedule<int>(scope, [&](std::stop_token token) -> TaskResult<int> {
+        stop.request_stop();
+        EXPECT_TRUE(token.stop_requested());
+        return std::unexpected(StarException("write failed"));
+    });
+    Observation result;
+    auto op =
+        stdexec::connect(as_stdexec_sender(std::move(task)), Receiver{result, stop.get_token()});
+    stdexec::start(op);
+    EXPECT_FALSE(scope.join());
+    ASSERT_TRUE(result.error);
+    EXPECT_EQ(result.error->what(), StarException("write failed").what());
+    EXPECT_FALSE(result.stopped);
+    EXPECT_EQ(result.calls, 1u);
+}
+
 TEST(Stdexec, AwaitPipelineTransfersMoveOnlyValuesAcrossCpuAndIo) {
     ExecutionRuntime runtime("sender pipeline", 1);
     auto cpu = runtime.scheduler();

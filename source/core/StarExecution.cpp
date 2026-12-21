@@ -36,9 +36,12 @@ public:
 };
 
 struct ForwardStop {
+    WorkerScheduler scheduler;
     std::stop_source source;
     void operator()() noexcept {
-        source.request_stop();
+        StopContext context(scheduler);
+        auto keepAlive = source;
+        keepAlive.request_stop();
     }
 };
 }  // namespace
@@ -219,14 +222,17 @@ struct ExecutionScope::State {
         std::uint64_t nextId = 1;
     };
 
-    explicit State(WorkerScheduler scheduler)
+    State(WorkerScheduler scheduler, std::stop_token token)
         : scheduler(scheduler),
-          tree(std::make_shared<Tree>()) {}
+          tree(std::make_shared<Tree>()) {
+        if (token.stop_possible())
+            propagate.emplace(token, ForwardStop{scheduler, stop});
+    }
     explicit State(std::shared_ptr<State> owner)
         : scheduler(owner->scheduler),
           tree(owner->tree),
           parent(std::move(owner)) {
-        propagate.emplace(parent->stop.get_token(), ForwardStop{stop});
+        propagate.emplace(parent->stop.get_token(), ForwardStop{scheduler, stop});
     }
 
     WorkerScheduler scheduler;
@@ -285,8 +291,8 @@ struct ExecutionScope::State {
     }
 };
 
-ExecutionScope::ExecutionScope(WorkerScheduler scheduler)
-    : state_(std::make_shared<State>(scheduler)) {}
+ExecutionScope::ExecutionScope(WorkerScheduler scheduler, std::stop_token parent)
+    : state_(std::make_shared<State>(scheduler, std::move(parent))) {}
 
 ExecutionScope::ExecutionScope(std::shared_ptr<State> state) : state_(std::move(state)) {}
 
@@ -316,7 +322,7 @@ std::uint64_t ExecutionScope::submit(ExecutionWork work, ExecutionReceiver recei
 }
 
 std::uint64_t ExecutionScope::submit_(std::shared_ptr<State> state, ExecutionWork work,
-                                      ExecutionReceiver receiver) {
+                                      ExecutionReceiver receiver, std::stop_token stop) {
     auto const id = state ? state->admit() : 0;
     if (!id) {
         if (receiver)
@@ -325,12 +331,25 @@ std::uint64_t ExecutionScope::submit_(std::shared_ptr<State> state, ExecutionWor
     }
     auto scheduler = state->scheduler;
     scheduler.enqueue_([state = std::move(state), id, submitted = Clock::now(),
-                        work = std::move(work), receiver = std::move(receiver)](
-                           std::optional<StarException> rejected) mutable {
+                        stop = std::move(stop), work = std::move(work),
+                        receiver =
+                            std::move(receiver)](std::optional<StarException> rejected) mutable {
         auto const started = Clock::now();
         ExecutionResult result = ExecutionStatus::Stopped;
-        if (!rejected && !state->stop.stop_requested())
-            result = work(state->stop.get_token());
+        if (!rejected && !state->stop.stop_requested() && !stop.stop_requested()) {
+            if (!stop.stop_possible()) {
+                result = work(state->stop.get_token());
+            } else {
+                // A receiver can stop this invocation, never its siblings.
+                // Disconnect both callbacks before publishing the outcome.
+                std::stop_source local;
+                ForwardStop forward{state->scheduler, local};
+                std::stop_callback scopeStop(state->stop.get_token(), forward);
+                std::stop_callback receiverStop(stop, forward);
+                if (!local.stop_requested())
+                    result = work(local.get_token());
+            }
+        }
         ExecutionTrace trace{id, std::this_thread::get_id(),
                              std::chrono::duration_cast<Nanoseconds>(started - submitted),
                              std::chrono::duration_cast<Nanoseconds>(Clock::now() - started)};

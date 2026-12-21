@@ -15,6 +15,7 @@ class OwnerScheduler {
     struct Entry {
         TaskReceiver<void> receiver;
         std::stop_token stop;
+        std::stop_token inherited;
     };
     struct State {
         std::mutex mutex;
@@ -41,25 +42,26 @@ public:
     // Always defer, even on the owner. Expired handles report stopped inline;
     // only a successful result guarantees that the caller is on the owner.
     [[nodiscard]] Task<void> resume(std::stop_token stop = {}) const {
-        return Task<void>::defer([weak = state_, stop](TaskReceiver<void> receiver) {
-            auto state = weak.lock();
-            if (!state || stop.stop_requested()) {
-                (void)receiver(std::unexpected(TaskStopped{}));
-                return;
-            }
-            // Never move or destroy user captures under the queue lock.
-            std::list<Entry> entry;
-            entry.emplace_back(std::move(receiver), stop);
-            {
-                std::lock_guard lock(state->mutex);
-                if (!state->closed) {
-                    state->pending.splice(state->pending.end(), entry);
-                    state->ready.store(true, std::memory_order_release);
+        return Task<void>::defer(
+            [weak = state_, stop](TaskReceiver<void> receiver, std::stop_token inherited) {
+                auto state = weak.lock();
+                if (!state || stop.stop_requested()) {
+                    (void)receiver(std::unexpected(TaskStopped{}));
                     return;
                 }
-            }
-            (void)entry.front().receiver(std::unexpected(TaskStopped{}));
-        });
+                // Never move or destroy user captures under the queue lock.
+                std::list<Entry> entry;
+                entry.emplace_back(std::move(receiver), stop, std::move(inherited));
+                {
+                    std::lock_guard lock(state->mutex);
+                    if (!state->closed) {
+                        state->pending.splice(state->pending.end(), entry);
+                        state->ready.store(true, std::memory_order_release);
+                        return;
+                    }
+                }
+                (void)entry.front().receiver(std::unexpected(TaskStopped{}));
+            });
     }
 };
 
@@ -95,7 +97,7 @@ public:
         }
         state->draining = true;
         for (auto& entry : batch) {
-            if (state->closed || entry.stop.stop_requested())
+            if (state->closed || entry.stop.stop_requested() || entry.inherited.stop_requested())
                 (void)entry.receiver(std::unexpected(TaskStopped{}));
             else
                 (void)entry.receiver(TaskResult<void>{});
@@ -121,7 +123,7 @@ template <typename T>
 Task<T> continues_on(Task<T> source, OwnerScheduler destination, std::stop_token stop = {}) {
     auto result = co_await std::move(source);
     auto resumed = co_await destination.resume(stop);
-    if (!resumed)
+    if (!resumed && (result || std::holds_alternative<TaskStopped>(result.error())))
         co_return std::unexpected(std::move(resumed.error()));
     co_return std::move(result);
 }

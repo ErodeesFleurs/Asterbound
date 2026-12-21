@@ -143,8 +143,9 @@ public:
     // construction; an expired scope delivers stopped without touching its pool.
     class Submission {
     public:
-        std::uint64_t submit(ExecutionWork work, ExecutionReceiver receiver = {}) const {
-            return submit_(state_.lock(), std::move(work), std::move(receiver));
+        std::uint64_t submit(ExecutionWork work, ExecutionReceiver receiver = {},
+                             std::stop_token stop = {}) const {
+            return submit_(state_.lock(), std::move(work), std::move(receiver), std::move(stop));
         }
         bool operator==(Submission const& other) const noexcept {
             return !state_.owner_before(other.state_) && !other.state_.owner_before(state_);
@@ -155,7 +156,7 @@ public:
         std::weak_ptr<State> state_;
     };
 
-    explicit ExecutionScope(WorkerScheduler scheduler);
+    explicit ExecutionScope(WorkerScheduler scheduler, std::stop_token parent = {});
     ExecutionScope(ExecutionScope const&) = delete;
     ExecutionScope& operator=(ExecutionScope const&) = delete;
     ~ExecutionScope();
@@ -170,10 +171,14 @@ public:
     std::uint64_t submit(ExecutionWork work, ExecutionReceiver receiver = {}) const;
     void request_stop() const;
     [[nodiscard]] std::expected<void, StarException> join() const;
+    [[nodiscard]] std::expected<void, StarException> stop_and_join() const {
+        request_stop();
+        return join();
+    }
     [[nodiscard]] ExecutionStats stats() const;
 private:
     static std::uint64_t submit_(std::shared_ptr<State> state, ExecutionWork work,
-                                 ExecutionReceiver receiver);
+                                 ExecutionReceiver receiver, std::stop_token stop = {});
     explicit ExecutionScope(std::shared_ptr<State> state);
     std::shared_ptr<State> state_;
 };

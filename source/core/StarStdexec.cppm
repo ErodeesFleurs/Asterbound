@@ -32,6 +32,16 @@ struct TaskSender {
         using operation_state_concept = stdexec::operation_state_tag;
         Task<T> task;
         Receiver receiver;
+        struct Forward {
+            std::stop_source source;
+            void operator()() noexcept {
+                auto keepAlive = source;
+                keepAlive.request_stop();
+            }
+        };
+        using Token = std::remove_cvref_t<decltype(stdexec::get_stop_token(
+            stdexec::get_env(std::declval<Receiver const&>())))>;
+        std::optional<stdexec::stop_callback_for_t<Token, Forward>> cancel;
 
         Operation(Task<T>&& task, Receiver&& receiver) noexcept
             : task(std::move(task)),
@@ -39,27 +49,36 @@ struct TaskSender {
         Operation(Operation&&) = delete;
 
         void start() noexcept {
-            // Once started, the task owns cancellation. Never turn a committed
-            // value or error into stopped because of a late receiver request.
-            if (stdexec::get_stop_token(stdexec::get_env(receiver)).stop_requested()) {
-                stdexec::set_stopped(std::move(receiver));
-                return;
+            auto token = stdexec::get_stop_token(stdexec::get_env(receiver));
+            std::stop_token stop;
+            if constexpr (std::same_as<Token, std::stop_token>) {
+                stop = token;
+            } else if constexpr (!stdexec::unstoppable_token<Token>) {
+                if (token.stop_possible()) {
+                    std::stop_source local;
+                    stop = local.get_token();
+                    cancel.emplace(token, Forward{std::move(local)});
+                }
             }
             // The caller keeps the operation alive until the terminal signal,
             // which may destroy it before start returns.
-            std::move(task).start([&out = receiver](TaskResult<T> result) noexcept {
-                if (!result) {
-                    if (std::holds_alternative<TaskStopped>(result.error()))
-                        stdexec::set_stopped(std::move(out));
-                    else
-                        stdexec::set_error(std::move(out),
-                                           std::get<StarException>(std::move(result.error())));
-                } else if constexpr (std::is_void_v<T>) {
-                    stdexec::set_value(std::move(out));
-                } else {
-                    stdexec::set_value(std::move(out), std::move(*result));
-                }
-            });
+            std::move(task).start(
+                [this](TaskResult<T> result) noexcept {
+                    cancel.reset();
+                    auto& out = receiver;
+                    if (!result) {
+                        if (std::holds_alternative<TaskStopped>(result.error()))
+                            stdexec::set_stopped(std::move(out));
+                        else
+                            stdexec::set_error(std::move(out),
+                                               std::get<StarException>(std::move(result.error())));
+                    } else if constexpr (std::is_void_v<T>) {
+                        stdexec::set_value(std::move(out));
+                    } else {
+                        stdexec::set_value(std::move(out), std::move(*result));
+                    }
+                },
+                std::move(stop));
         }
     };
 
@@ -77,6 +96,10 @@ class SenderAwaitable {
     struct Receiver {
         using receiver_concept = stdexec::receiver_tag;
         TaskReceiver<T>& continuation;
+        std::stop_token const& stop;
+        auto get_env() const noexcept {
+            return stdexec::prop{stdexec::get_stop_token, stop};
+        }
 
         void finish(TaskResult<T> result) noexcept {
             auto deliver = std::move(continuation);
@@ -97,14 +120,17 @@ class SenderAwaitable {
     };
 
     TaskReceiver<T> continuation_;
+    std::stop_token stop_;
     stdexec::connect_result_t<Sender, Receiver> operation_;
 public:
     explicit SenderAwaitable(Sender&& sender)
-        : operation_(stdexec::connect(std::forward<Sender>(sender), Receiver{continuation_})) {}
+        : operation_(
+              stdexec::connect(std::forward<Sender>(sender), Receiver{continuation_, stop_})) {}
     SenderAwaitable(SenderAwaitable&&) = delete;
 
     auto operator co_await() && noexcept {
-        return Task<T>::defer([this](TaskReceiver<T> continuation) {
+        return Task<T>::defer([this](TaskReceiver<T> continuation, std::stop_token stop) {
+                   stop_ = std::move(stop);
                    continuation_ = std::move(continuation);
                    stdexec::start(operation_);
                })

@@ -315,7 +315,7 @@ std::expected<void, StarException> UniverseServer::initialize_() {
     auto scheduler = WorkerScheduler::from(workerPool_);
     if (!scheduler)
         return std::unexpected(std::move(scheduler.error()));
-    worldLoads_.emplace(*scheduler);
+    worldLoads_.emplace(*scheduler, stopSource_.get_token());
     auto networkThreads = universeConfig->opt_uint("networkWorkerThreads");
     if (!networkThreads)
         return std::unexpected(std::move(networkThreads.error()));
@@ -1307,8 +1307,6 @@ std::expected<void, StarException> UniverseServer::shutdown_() {
     };
     if (initialized_)
         record(root_.logger().info("UniverseServer: Stopping UniverseServer"));
-    if (worldLoads_)
-        worldLoads_->request_stop();
     record(workerPool_.stop());
     bool producersJoined = workerPool_.worker_count() == 0;
     // Scope failures include loads already retired by polling and previously

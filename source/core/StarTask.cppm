@@ -76,8 +76,9 @@ struct ColdFrame {
         if (handle)
             handle.destroy();
     }
-    void operator()(typename Promise::Receiver receiver) {
+    void operator()(typename Promise::Receiver receiver, std::stop_token stop) {
         auto active = std::exchange(handle, {});
+        active.promise().taskStop = std::move(stop);
         active.promise().receiver = std::move(receiver);
         active.resume();
     }
@@ -98,16 +99,20 @@ struct FinalTransfer : std::suspend_always {
 // until exactly one terminal signal. Cancellation is data, never an exception.
 template <typename T>
 class [[nodiscard]] Task {
-    using Start = UniqueFunction<void(TaskReceiver<T>)>;
+    using Start = UniqueFunction<void(TaskReceiver<T>, std::stop_token)>;
     Task(std::in_place_t, Start start) : start_(std::move(start)) {}
     Start start_;
 
-    static void launch_(Start operation, TaskReceiver<T> receiver) {
+    static void launch_(Start operation, TaskReceiver<T> receiver, std::stop_token stop) {
+        if (stop.stop_requested()) {
+            (void)receiver(std::unexpected(TaskStopped{}));
+            return;
+        }
         if (!operation) {
             (void)receiver(std::unexpected(StarException("Task has no start operation")));
             return;
         }
-        (void)operation(std::move(receiver));
+        (void)operation(std::move(receiver), std::move(stop));
     }
 
     struct Awaiter {
@@ -117,15 +122,22 @@ class [[nodiscard]] Task {
         bool await_ready() const noexcept {
             return false;
         }
-        bool await_suspend(std::coroutine_handle<> continuation) noexcept {
+        template <typename Promise>
+        bool await_suspend(std::coroutine_handle<Promise> continuation) noexcept {
+            std::stop_token stop;
+            if constexpr (requires { continuation.promise().taskStop; })
+                stop = continuation.promise().taskStop;
             auto const previous = std::exchange(task_detail::gStarting, continuation);
-            launch_(std::move(std::get<0>(state)), [this, continuation](TaskResult<T> outcome) {
-                state.template emplace<1>(std::move(outcome));
-                if (task_detail::gStarting == continuation)
-                    task_detail::gStarting = {};
-                else
-                    continuation.resume();
-            });
+            launch_(
+                std::move(std::get<0>(state)),
+                [this, continuation](TaskResult<T> outcome) {
+                    state.template emplace<1>(std::move(outcome));
+                    if (task_detail::gStarting == continuation)
+                        task_detail::gStarting = {};
+                    else
+                        continuation.resume();
+                },
+                std::move(stop));
             // Another thread may already have destroyed the frame.
             return static_cast<bool>(std::exchange(task_detail::gStarting, previous));
         }
@@ -137,6 +149,7 @@ public:
     struct PromiseType : task_detail::FrameStorage {
         using Receiver = TaskReceiver<T>;
         Receiver receiver;
+        std::stop_token taskStop;
         std::optional<TaskResult<T>> result;
         PromiseType() noexcept = default;
         Task get_return_object() noexcept {
@@ -158,11 +171,18 @@ public:
     };
     using promise_type = PromiseType;
 
-    static Task defer(Start start) {
-        return Task(std::in_place, std::move(start));
+    template <typename F>
+    static Task defer(F start) {
+        if constexpr (std::invocable<F&, TaskReceiver<T>, std::stop_token>)
+            return Task(std::in_place, std::move(start));
+        else
+            return Task(std::in_place, [start = std::move(start)](TaskReceiver<T> receiver,
+                                                                  std::stop_token) mutable {
+                start(std::move(receiver));
+            });
     }
-    void start(TaskReceiver<T> receiver) && {
-        launch_(std::move(start_), std::move(receiver));
+    void start(TaskReceiver<T> receiver, std::stop_token stop = {}) && {
+        launch_(std::move(start_), std::move(receiver), std::move(stop));
     }
     auto operator co_await() && noexcept {
         return Awaiter{std::move(start_)};
@@ -190,18 +210,20 @@ Task<T> schedule(ExecutionScope const& scope, Function&& function) {
     };
     // Both erased callbacks fit inline: the cold one holds the weak submission
     // and the operation, the completion owns that same operation after start.
-    return Task<T>::defer([target = scope.submission(), operation = std::make_unique<Operation>(
-                                                            std::forward<Function>(function))](
-                              TaskReceiver<T> receiver) mutable {
+    return Task<T>::defer([target = scope.submission(),
+                           operation = std::make_unique<Operation>(std::forward<Function>(
+                               function))](TaskReceiver<T> receiver, std::stop_token stop) mutable {
         operation->receiver = std::move(receiver);
         auto invoke = std::ref(*operation);
-        target.submit(invoke, [operation = std::move(operation)](ExecutionTrace const&,
-                                                                 ExecutionResult const&) {
-            if (operation->result)
-                (void)operation->receiver(std::move(*operation->result));
-            else
-                (void)operation->receiver(std::unexpected(TaskStopped{}));
-        });
+        target.submit(
+            invoke,
+            [operation = std::move(operation)](ExecutionTrace const&, ExecutionResult const&) {
+                if (operation->result)
+                    (void)operation->receiver(std::move(*operation->result));
+                else
+                    (void)operation->receiver(std::unexpected(TaskStopped{}));
+            },
+            std::move(stop));
     });
 }
 
@@ -264,15 +286,17 @@ auto when_all(std::vector<Task<T>> tasks) {
         if (tasks.size() == 1)
             return std::move(tasks.front());
     }
-    return Task<Output>::defer([tasks = std::move(tasks)](TaskReceiver<Output> receiver) mutable {
+    return Task<Output>::defer([tasks = std::move(tasks)](TaskReceiver<Output> receiver,
+                                                          std::stop_token stop) mutable {
         if (tasks.empty()) {
             (void)receiver(TaskResult<Output>{});
             return;
         }
         auto batch = std::make_shared<Batch>(tasks.size(), std::move(receiver));
         for (std::size_t i = 0; i < tasks.size(); ++i) {
-            std::move(tasks[i]).start(
-                [batch, i](TaskResult<T> result) { batch->complete(i, std::move(result)); });
+            std::move(tasks[i])
+                .start([batch, i](TaskResult<T> result) { batch->complete(i, std::move(result)); },
+                       stop);
         }
     });
 }

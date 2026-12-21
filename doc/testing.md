@@ -1464,6 +1464,13 @@ and `Congestion` temporarily withhold writes on real loopback connections;
 the final drain verifies delivery outside the timed region. `ConcurrentWorlds`
 times concurrent sync and checks the committed files before closing the worlds.
 
+For cancellation, run `core_tests` with `ExecutionScope.*:Task.*:JsonRpcTest.*:Stdexec.*`.
+Stopping a receiver cancels its own pending work, not sibling submissions.
+Running work must acknowledge cancellation; a committed result or error wins.
+`ResourceLoader.StopDrainsActiveLoadAndSkipsNewWork` and
+`ContentRuntime.SupersededRequestsMergeCancelAndDrainWithoutLatePublication`
+cover the shutdown and reload boundaries in `game_tests`.
+
 With `STAR_ENABLE_STDEXEC=ON`, run `core_tests` with `Stdexec.*:Task.*`
 and `game_tests` with `WorldStoragePersistence.*:WorldStorageLifecycle.*`.
 These cover cross-domain continuations, cancellation, ordered failures,

@@ -775,8 +775,7 @@ private:
         auto scheduler = queue_.workers.scheduler();
         if (!scheduler)
             return std::unexpected(std::move(scheduler.error()));
-        ExecutionScope scope(*scheduler);
-        std::stop_callback cancel(stop_, [&] { scope.request_stop(); });
+        ExecutionScope scope(*scheduler, stop_);
         {
             std::lock_guard lock(queue_.mutex);
             queue_.progress.phase = ReloadPhase::Building;

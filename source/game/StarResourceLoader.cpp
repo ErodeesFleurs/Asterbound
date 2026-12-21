@@ -85,7 +85,8 @@ public:
           loaded_(ALL_RESOURCES & ~context_.requested),
           pending_(initial(context_.requested)) {}
 
-    void start(TaskReceiver<void> receiver) {
+    void start(TaskReceiver<void> receiver, std::stop_token inherited) {
+        inherited_ = std::move(inherited);
         receiver_ = std::move(receiver);
         report_ = {};
         started_ = Clock::now();
@@ -126,7 +127,8 @@ private:
                 },
                 [self, key](ExecutionTrace const& trace, ExecutionResult const& result) {
                     self->complete_(key, trace, result);
-                });
+                },
+                inherited_);
         }
     }
 
@@ -153,7 +155,8 @@ private:
             std::lock_guard lock(mutex_);
             // Only the final successful prerequisite can release a consumer.
             // Failed nodes never enter loaded_; independent branches continue.
-            if (record.status == ResourceLoadStatus::Loaded && !stop_.stop_requested()) {
+            if (record.status == ResourceLoadStatus::Loaded && !stop_.stop_requested() &&
+                !inherited_.stop_requested()) {
                 loaded_ |= resource_bit(key);
                 for (auto next = RESOURCE_CONSUMERS[index] & context_.requested; next;
                      next &= next - 1) {
@@ -175,6 +178,7 @@ private:
 
     ExecutionScope::Submission target_;
     std::stop_token stop_;
+    std::stop_token inherited_;
     ContentBuildContext context_;
     ResourceLoadReport& report_;
     TaskReceiver<void> receiver_;
@@ -188,7 +192,9 @@ private:
 Task<void> load_resources(ExecutionScope const& scope, ContentBuildContext context,
                           ResourceLoadReport& report) {
     return Task<void>::defer(
-        [load = std::make_shared<Load>(scope, std::move(context), report)](
-            TaskReceiver<void> receiver) { load->start(std::move(receiver)); });
+        [load = std::make_shared<Load>(scope, std::move(context),
+                                       report)](TaskReceiver<void> receiver, std::stop_token stop) {
+            load->start(std::move(receiver), std::move(stop));
+        });
 }
 }  // namespace Star

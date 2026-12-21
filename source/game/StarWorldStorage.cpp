@@ -883,8 +883,7 @@ std::expected<void, StarException> WorldStorage::drain_prefetches_() {
     for (auto& slot : state.slots)
         if (slot)
             slot->retire();
-    state.scope->request_stop();
-    auto joined = state.scope->join();
+    auto joined = state.scope->stop_and_join();
     state.scope.reset();
     state.slots = {};
     return joined;
@@ -1578,8 +1577,7 @@ void WorldStorage::discard_pending_saves_() {
     }
     pendingTileSaves_.clear();
     if (saveScope_) {
-        saveScope_->request_stop();
-        (void)saveScope_->join();
+        (void)saveScope_->stop_and_join();
         saveScope_.reset();
     }
     if (tileArray_)
