@@ -532,7 +532,7 @@ const GameTestRegistration ASSETS_JSON_OVERCOMMITTED(
         auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         ASSERT_TRUE(File::write_file(String(R"([{"type":"json","path":"/pinned.json"}])"),
                                      File::relative_to(*directory, "preload.config")));
-        ASSERT_TRUE(File::write_file(String("\"" + std::string(8192, 'x') + "\""),
+        ASSERT_TRUE(File::write_file(String("[\"" + std::string(8192, 'x') + "\"]"),
                                      File::relative_to(*directory, "pinned.json")));
         ASSERT_TRUE(File::write_file(String(R"({"nested":{"value":3}})"),
                                      File::relative_to(*directory, "hot.json")));
