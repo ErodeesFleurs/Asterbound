@@ -782,6 +782,42 @@ const GameTestRegistration WORLD_JOIN_HOOK_FAILURE(
         }
     });
 
+const GameTestRegistration WORKER_MULTIWORLD_DRAIN(
+    "WorldServerThread", "IdleOwnersProgressAndRetireIndependently", [](GameTest& fixture) {
+        using namespace std::chrono_literals;
+        using Progress = std::counting_semaphore<>;
+        std::array progress{Progress(0), Progress(0), Progress(0)};
+        std::vector<std::shared_ptr<WorldServerThread>> workers;
+        auto close = make_scope_exit([&] {
+            for (auto& worker : workers)
+                EXPECT_TRUE(worker->close());
+        });
+        for (unsigned i = 0; i < progress.size(); ++i) {
+            auto world = create_scheduling_world(fixture.root());
+            ASSERT_TRUE(world) << world.error().what();
+            (*world)->set_expiry_time(0);
+            auto thread =
+                WorldServerThread::create(*world, ClientShipWorldId(Uuid(fixture.root().random())));
+            ASSERT_TRUE(thread) << thread.error().what();
+            workers.push_back(*thread);
+            (*thread)->set_update_action(
+                [&, i](WorldServerThread&, WorldServer&) -> std::expected<void, StarException> {
+                    progress[i].release();
+                    return {};
+                });
+            ASSERT_TRUE((*thread)->start());
+        }
+        for (auto& ticks : progress)
+            ASSERT_TRUE(ticks.try_acquire_for(5s));
+        ASSERT_TRUE(workers.front()->stop());
+        auto stopped = workers.front()->snapshot().publication;
+        auto active = workers.back()->snapshot().publication;
+        do {
+            ASSERT_TRUE(progress.back().try_acquire_for(5s));
+        } while (workers.back()->snapshot().publication == active);
+        EXPECT_EQ(workers.front()->snapshot().publication, stopped);
+    });
+
 const GameTestRegistration WORKER_PACKET_QUEUE_ORDER(
     "WorldServerThread", "PreservesPacketOrderAndFinalBatchesAcrossWorkerTicks",
     [](GameTest& fixture) {

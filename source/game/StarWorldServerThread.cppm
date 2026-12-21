@@ -138,6 +138,7 @@ private:
 
     mutable std::mutex snapshotMutex_;
     Snapshot published_;
+    bool hasLiveClients_ = false;
     std::uint64_t membershipRevision_ = 0;
     HashSet<ConnectionId> clients_;
     // A failed removal may be retried, but its incoming packets must not run again.

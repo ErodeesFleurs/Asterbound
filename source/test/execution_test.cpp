@@ -38,6 +38,47 @@ TEST(SimulationBatches, CoversUnevenRangesAndRunsNestedWorkOnSingleWorker) {
         EXPECT_EQ(values[i], i < 13 ? 1u : i < 25 ? 2u : 3u);
 }
 
+TEST(SimulationBatches, WorldOwnerConsumesLastLaneWithoutChangingLogicalRanges) {
+    ExecutionRuntime runtime("single lane", 1);
+    WorldBudget::Turn turn(runtime.world_budget(), true, {});
+    ASSERT_TRUE(turn);
+    auto batches = SimulationBatches(runtime).shared_world();
+    auto owner = std::this_thread::get_id();
+    std::array<unsigned, 17> values{};
+    auto result = batches.run(values.size(), 2, [&](auto first, auto last,
+                                                   auto slot) -> std::expected<void, StarException> {
+        if (std::this_thread::get_id() != owner)
+            return std::unexpected(StarException("world exceeded its lane budget"));
+        for (auto i = first; i < last; ++i)
+            values[i] += slot + 1;
+        return {};
+    });
+    ASSERT_TRUE(result) << result.error().what();
+    EXPECT_EQ(values, (std::array<unsigned, 17>{1, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8}));
+}
+
+TEST(SimulationBatches, NestedOwnerCannotBorrowWorldHelpersTwice) {
+    ExecutionRuntime runtime("nested owner", 2);
+    WorldBudget::Turn turn(runtime.world_budget(), true, {});
+    ASSERT_TRUE(turn);
+    auto batches = SimulationBatches(runtime).shared_world();
+    std::array<std::thread::id, 8> threads{};
+    auto result = batches.run(threads.size(), 1, [&](auto, auto, auto slot) {
+        auto lane = std::this_thread::get_id();
+        threads[slot] = lane;
+        return batches.run(4, 1, [&](auto, auto, auto) -> std::expected<void, StarException> {
+            if (std::this_thread::get_id() != lane)
+                return std::unexpected(StarException("nested batch borrowed another helper"));
+            return {};
+        });
+    });
+    ASSERT_TRUE(result) << result.error().what();
+    EXPECT_EQ(threads[0], std::this_thread::get_id());
+    EXPECT_NE(threads[1], threads[0]);
+    for (auto thread : threads)
+        EXPECT_TRUE(thread == threads[0] || thread == threads[1]);
+}
+
 TEST(SimulationBatches, SaturatedPoolUsesCallerWithoutWaitingForUnrelatedWork) {
     ExecutionRuntime runtime("busy", 1);
     auto pool = runtime.workers();

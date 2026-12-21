@@ -80,6 +80,7 @@ import star.biome_placement;
 import star.lua_root;
 import star.world_storage;
 import star.execution;
+import star.world_pressure;
 import star.task;
 import star.asset_source;
 import star.assets;
@@ -104,6 +105,8 @@ struct WorldStorage::PrefetchState {
     // until completion; rapidly changing player windows cannot grow the queue.
     enum class Phase { Loading, Ready, Retiring };
     struct Request {
+        explicit Request(WorldPressure& pressure) : memory(pressure, SLOT_BYTES) {}
+        WorldPressure::Reservation memory;
         SectorHandle handle;
         std::uint64_t publication;
         std::stop_source stop;
@@ -235,6 +238,13 @@ struct WorldStorage::SaveState {
 
     // Keep a bounded exact baseline, never a hash-only dirty decision. The
     // budget excludes transient codec scratch and an indivisible large record.
+    explicit SaveState(WorldPressure& shared)
+        : pressure(shared),
+          memory(shared),
+          encodedMemory(shared) {}
+    WorldPressure& pressure;
+    WorldPressure::Reservation memory;
+    WorldPressure::Reservation encodedMemory;
     std::size_t budget = 16u << 20;
     std::size_t cachedBytes = 0;
     std::size_t batchBytes = 0;
@@ -256,19 +266,27 @@ struct WorldStorage::SaveState {
         if (previous != baseline.end()) {
             cachedBytes -= sizeof(Image) + previous->second.bytes();
             baseline.erase(previous);
+            memory.resize(cachedBytes + batchBytes);
         }
+    }
+    void clear_cache() {
+        baseline.clear();
+        cachedBytes = 0;
+        memory.resize(batchBytes);
     }
     void acknowledge() {
         for (auto& record : records) {
             forget(record.key);
             auto bytes = sizeof(Image) + record.image.bytes();
-            if (bytes + cachedBytes <= budget) {
+            if (bytes + cachedBytes <= budget && !pressure.memory_pressure()) {
                 cachedBytes += bytes;
                 baseline.insert(std::move(record.key), std::move(record.image));
             }
         }
         records.clear();
+        encodedMemory.resize(0);
         batchBytes = 0;
+        memory.resize(cachedBytes);
     }
     static Performance::Metric clean_metric(StoreType type) {
         return type == StoreType::TileSector     ? M::SaveCleanTiles
@@ -291,6 +309,7 @@ struct WorldStorage::SaveState {
     }
     void append(Record record) {
         batchBytes += sizeof(Record) + record.image.bytes();
+        memory.resize(cachedBytes + batchBytes);
         records.push_back(std::move(record));
     }
     void capture_raw(StoreType type, ByteArray key, ByteArray bytes, Sector sector = {},
@@ -337,10 +356,15 @@ struct WorldStorage::SaveState {
             append({StoreType::TileSector, std::move(key), sector, std::move(image), {}});
     }
 
-    static Task<void> publish(Task<void> encoders, Task<void> writer) {
+    Task<void> publish(Task<void> encoders, Task<void> writer) {
+        WorldPressure::Save pending(pressure);
         auto encoded = co_await std::move(encoders);
         if (!encoded)
             co_return std::unexpected(std::move(encoded.error()));
+        std::size_t encodedBytes = 0;
+        for (auto const& record : records)
+            encodedBytes += record.encoded.size();
+        encodedMemory.resize(encodedBytes);
         co_return co_await std::move(writer);
     }
 
@@ -360,13 +384,21 @@ struct WorldStorage::SaveState {
         report_skipped();
         Performance::counter(M::SaveSnapshotBytes, batchBytes, revision);
         std::vector<Task<void>> work;
-        work.reserve(records.size());
-        for (auto& record : records) {
-            auto encode = [&record](std::stop_token stop) -> TaskResult<void> {
-                auto data = record.image.encode(stop);
-                if (!data)
-                    return std::unexpected(std::move(data.error()));
-                record.encoded = std::move(*data);
+        // Coarsen submissions under pressure without serializing a whole
+        // world's compression behind a single worker. Keep input error order.
+        std::size_t width = pressure.storage_pressure() ? 8 : 1;
+        work.reserve((records.size() + width - 1) / width);
+        std::span remaining(records);
+        while (!remaining.empty()) {
+            auto group = remaining.first(std::min(width, remaining.size()));
+            remaining = remaining.subspan(group.size());
+            auto encode = [group](std::stop_token stop) -> TaskResult<void> {
+                for (auto& record : group) {
+                    auto data = record.image.encode(stop);
+                    if (!data)
+                        return std::unexpected(std::move(data.error()));
+                    record.encoded = std::move(*data);
+                }
                 return {};
             };
             if (cpu->is_current() || disk->is_current()) {
@@ -641,6 +673,7 @@ std::expected<void, StarException> WorldStorage::close() {
         if (auto flushed = flush_pending_saves_(); !flushed)
             return std::unexpected(
                 invalidate_(std::move(flushed.error()), "WorldStorage flush failed after unload"));
+        saves_->clear_cache();
         return db_.close(true);
     }
     return {};
@@ -747,7 +780,8 @@ struct WorldStorage::SectorResources {
 
 std::expected<void, StarException> WorldStorage::prefetch_sector_(Sector sector) {
     auto& state = *prefetch_;
-    if (state.closed || saves_->active)
+    auto& pressure = services_.execution.world_budget();
+    if (state.closed || saves_->active || pressure.storage_pressure())
         return {};
     auto slot = state.slots.end();
     for (auto it = state.slots.begin(); it != state.slots.end(); ++it) {
@@ -772,7 +806,7 @@ std::expected<void, StarException> WorldStorage::prefetch_sector_(Sector sector)
     if (!key)
         return std::unexpected(std::move(key.error()));
     auto snapshot = services_.content.capture();
-    auto request = std::make_shared<PrefetchState::Request>();
+    auto request = std::make_shared<PrefetchState::Request>(pressure);
     request->handle = {sector, state.nextGeneration++};
     request->publication = snapshot.publication();
     // BTreeDatabase::find holds the database shared lock. The scope must
@@ -1044,11 +1078,13 @@ std::expected<void, StarException> WorldStorage::generate_queue(
                                    ? collectPredictions()
                                    : GenerationPriorityPositions{};
             WorldGeometry geometry(tileArray_->size());
-            auto capacity = prefetch_->allowance((tileArray_->loaded_sector_count() +
-                                                  pendingTileSaves_.size()) *
-                                                         sizeof(TileArray) +
-                                                     saves_->cachedBytes + saves_->batchBytes,
-                                                 !predictions.empty());
+            auto capacity = services_.execution.world_budget().storage_pressure()
+                                ? 0
+                                : prefetch_->allowance((tileArray_->loaded_sector_count() +
+                                                        pendingTileSaves_.size()) *
+                                                               sizeof(TileArray) +
+                                                           saves_->cachedBytes + saves_->batchBytes,
+                                                       !predictions.empty());
             auto immediate = predictions.empty() ? capacity : std::min<std::size_t>(2, capacity);
             std::array<Sector, PrefetchState::CAPACITY> plan;
             std::array<float, PrefetchState::CAPACITY> scores;
@@ -1134,10 +1170,14 @@ WorldStorage::tick(float dt, std::optional<std::reference_wrapper<String const>>
             return true;
         });
 
+        auto& pressure = services_.execution.world_budget();
+        if (!saves_->active && saves_->cachedBytes && pressure.memory_pressure())
+            saves_->clear_cache();
         auto resident = tileArray_->loaded_sector_count() * sizeof(TileArray);
         auto pending =
             pendingTileSaves_.size() * sizeof(TileArray) + saves_->batchBytes + saves_->cachedBytes;
-        if (generationQueue_.empty() || resident + pending >= prefetch_->residentBudget)
+        if (generationQueue_.empty() || resident + pending >= prefetch_->residentBudget ||
+            pressure.storage_pressure())
             prefetch_->reconcile({}, resources.content.publication());
         if (Performance::enabled) {
             using M = Performance::Metric;
@@ -1490,6 +1530,8 @@ std::expected<void, StarException> WorldStorage::flush_pending_saves_() {
             !stored)
             return stored;
         pendingTileSaves_.pop_front();
+        tileMemory_.resize((tileArray_->loaded_sector_count() + pendingTileSaves_.size()) *
+                           sizeof(TileArray));
     }
     return {};
 }
@@ -1500,6 +1542,9 @@ void WorldStorage::discard_pending_saves_() {
         saves_->active.reset();
     }
     saves_->records.clear();
+    saves_->encodedMemory.resize(0);
+    saves_->batchBytes = 0;
+    saves_->clear_cache();
     saves_->nextMetadata.reset();
     saves_->again = false;
     if (saves_->io) {
@@ -1512,6 +1557,8 @@ void WorldStorage::discard_pending_saves_() {
         (void)saveScope_->join();
         saveScope_.reset();
     }
+    if (tileArray_)
+        tileMemory_.resize(tileArray_->loaded_sector_count() * sizeof(TileArray));
 }
 
 std::expected<void, StarException> WorldStorage::sync() {
@@ -1996,7 +2043,8 @@ WorldStorage::store_tile_sector_(Sector const& sector, SectorGenerationLevel gen
     // Bound retained snapshots while still letting the executor compress a
     // group of sectors in parallel.
     constexpr std::size_t MAX_PENDING_TILE_SAVES = 8;
-    if (pendingTileSaves_.size() >= MAX_PENDING_TILE_SAVES ||
+    auto limit = services_.execution.world_budget().storage_pressure() ? 1 : MAX_PENDING_TILE_SAVES;
+    if (pendingTileSaves_.size() >= limit ||
         (!pendingTileSaves_.empty() &&
          (tileArray_->loaded_sector_count() + pendingTileSaves_.size() + 1) * sizeof(TileArray) >
              prefetch_->residentBudget)) {
@@ -2034,6 +2082,8 @@ WorldStorage::store_tile_sector_(Sector const& sector, SectorGenerationLevel gen
               })
             : schedule<ByteArray>(*saveScope_, std::move(encode));
     pendingTileSaves_.push_back({sector, std::move(*key), TaskFuture<ByteArray>(std::move(task))});
+    tileMemory_.resize((tileArray_->loaded_sector_count() + pendingTileSaves_.size()) *
+                       sizeof(TileArray));
     return {};
 }
 
@@ -2178,9 +2228,10 @@ std::expected<void, StarException> WorldStorage::open_database_(BTreeDatabase& d
 
 WorldStorage::WorldStorage(WorldServices const& services)
     : services_(services),
+      tileMemory_(services_.execution.world_budget()),
       db_(services.logger),
       prefetch_(std::make_unique<PrefetchState>()),
-      saves_(std::make_unique<SaveState>()) {}
+      saves_(std::make_unique<SaveState>(services_.execution.world_budget())) {}
 
 std::expected<void, StarException> WorldStorage::initialize_() {
     auto assets = services_.content.get<Assets>();
@@ -2391,6 +2442,8 @@ WorldStorage::load_sector_to_level_(SectorResources& resources, Sector const& se
                                                            tileArray_->sector_region(sector));
                 }
             }
+            tileMemory_.resize((tileArray_->loaded_sector_count() + pendingTileSaves_.size()) *
+                               sizeof(TileArray));
             metadata.loadLevel = currentLoad;
             {
                 auto operationResult1 =

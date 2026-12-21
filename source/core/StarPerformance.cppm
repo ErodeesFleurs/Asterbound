@@ -64,6 +64,8 @@ enum class Metric : std::uint8_t {
     SaveWrite,
     SaveCommit,
     SaveWait,
+    WorldAdmission,
+    WorldTurn,
     PendingBytes,
     Allocations,
     ScratchBytes,
@@ -92,6 +94,9 @@ enum class Metric : std::uint8_t {
     SaveInsertedBytes,
     SaveSnapshotBytes,
     SaveSpill,
+    WorldDemand,
+    WorldIo,
+    WorldMemory,
     Count
 };
 

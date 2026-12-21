@@ -176,13 +176,17 @@ void WorldServerThread::publish_(WorldServer const& world, bool registrationChan
     if (!roster && !tickExpiry)
         return;
 
+    // Registration may outlive a failed client or omit an attached subworld.
+    bool live = roster && !world.client_ids().empty();
     // A failed turn can commit a disconnect, but never advances the published clock.
     auto state = tickExpiry ? world.snapshot() : WorldSnapshot{};
     std::shared_ptr<Roster const> retired;
     {
         std::lock_guard lock(snapshotMutex_);
-        if (roster)
+        if (roster) {
+            hasLiveClients_ = live;
             retired = std::exchange(published_.roster, std::move(roster));
+        }
         if (tickExpiry) {
             published_.world = state;
             published_.shouldExpire = *tickExpiry;
@@ -220,6 +224,8 @@ std::expected<bool, StarException> WorldServerThread::add_client(ConnectionId cl
     }
     bool const changed = *added && clients_.add(clientId);
     publish_(turn.world(), changed, {});
+    if (changed)
+        actor_.runtime().signal_activity();
     return *added;
 }
 
@@ -360,7 +366,10 @@ void WorldServerThread::set_update_action(WorldServerAction updateAction) {
 
 std::expected<void, StarException>
 WorldServerThread::pass_messages(List<WorldRequest<WorldServer>> messages) {
-    return actor_.post(std::move(messages));
+    auto posted = actor_.post(std::move(messages));
+    if (posted)
+        actor_.runtime().signal_activity();
+    return posted;
 }
 
 std::expected<void, StarException> WorldServerThread::unload_all(bool force) {
@@ -507,8 +516,12 @@ std::expected<void, StarException> WorldServerThread::run_loop_() {
             fidelityScore = 0.0;
         }
     };
+    auto activity = [&] {
+        std::lock_guard lock(snapshotMutex_);
+        return std::pair{hasLiveClients_, published_.shouldExpire};
+    };
     return actor_.runtime().run_server(services, *rate, errorOccurred_, update, sync,
-                                       adjustFidelity);
+                                       adjustFidelity, activity);
 }
 
 std::expected<void, StarException> WorldServerThread::update_(WorldServerFidelity fidelity) {

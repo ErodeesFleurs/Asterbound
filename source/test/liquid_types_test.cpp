@@ -49,6 +49,7 @@ import star.lua_root;
 import star.world_impl;
 import star.world_lua_bindings;
 import star.execution;
+import star.world_pressure;
 import star.simulation_batches;
 #include "gtest/gtest.h"
 
@@ -926,6 +927,13 @@ const GameTestRegistration STORAGE_AUTOSAVE(
         auto path = (*file)->file_name();
         ASSERT_TRUE((*file)->close());
         auto removeFile = make_scope_exit([&] { EXPECT_TRUE(File::remove(path)); });
+        auto& pressure = services.execution.world_budget();
+        auto initialBytes = pressure.resident_bytes();
+        auto initialIo = pressure.pending_io();
+        auto checkReleased = make_scope_exit([&] {
+            EXPECT_EQ(pressure.pending_io(), initialIo);
+            EXPECT_EQ(pressure.resident_bytes(), initialBytes);
+        });
         StorageFaultFile::WriteGate gate;
         auto device = open_storage_fault_file(path);
         ASSERT_TRUE(device);
@@ -939,16 +947,24 @@ const GameTestRegistration STORAGE_AUTOSAVE(
         ASSERT_TRUE(tiles);
         auto& tile = tiles->get()(0, 0);
         tile.dungeonId = 11;
+        EXPECT_GE(pressure.resident_bytes(), initialBytes + sizeof(WorldStorage::TileArray));
         ASSERT_TRUE(storage.sync());
+        auto cachedBytes = pressure.resident_bytes();
         auto baseline = WorldStorage::get_world_chunks_from_file(root.logger(), path);
         ASSERT_TRUE(baseline) << baseline.error().what();
 
         {
+            // Charge a second world's working set without allocating it. A
+            // pressured transaction must still survive edits and commit in order.
+            WorldPressure::Reservation otherWorld(pressure, 512u << 20);
+            ASSERT_TRUE(pressure.memory_pressure());
             auto unblock = make_scope_exit([&] { gate.resume.release(); });
             fault.nextWriteGate = gate;
             tile.dungeonId = 22;
             ASSERT_TRUE(storage.request_save());
             ASSERT_TRUE(gate.entered.try_acquire_for(std::chrono::seconds(5)));
+            EXPECT_EQ(pressure.pending_io(), initialIo + 1);
+            EXPECT_GT(pressure.resident_bytes(), cachedBytes + (512u << 20));
             tile.dungeonId = 33;
             ASSERT_TRUE(storage.request_save());
             // Revert to the previously committed value. Comparing against the
@@ -962,6 +978,7 @@ const GameTestRegistration STORAGE_AUTOSAVE(
         auto drained = drain_storage_save(storage);
         ASSERT_TRUE(drained) << drained.error().what();
         ASSERT_TRUE(*drained);
+        EXPECT_EQ(pressure.pending_io(), initialIo);
         // Inspect disk before close can mask a dropped follow-up transaction.
         auto saved = WorldStorage::get_world_chunks_from_file(root.logger(), path);
         ASSERT_TRUE(saved) << saved.error().what();

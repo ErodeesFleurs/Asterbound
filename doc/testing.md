@@ -1372,6 +1372,16 @@ capture of an already running multiplayer session.
 
 ### Opt-in stress scenarios
 
+Run `WorldBudget.*` in `core_tests` for competing active and background owners,
+queued cancellation and bounded concurrency. `WorldServerThread.*` in
+`game_tests` covers real owner retirement and packet order. With `ASTERBOUND_TRACE`
+compare `world.admission` (wait), `world.turn` (elapsed owner occupancy, not CPU
+instructions), `world.demand` (running plus waiting), `world.pending_io` (save
+batches) and `world.memory` (tracked storage reservations, not process RSS).
+The admission budget is shared within one execution runtime. Under contention
+three foreground admissions give way to one waiting background world; parked
+worlds retain fixed simulation steps and can wake on client or message arrival.
+
 Run `stress_benchmarks -bootconfig "$BOOT" --benchmark_filter='^Stress/'`
 with an isolated profile. For a small run use
 `'^Stress/(Save/ConcurrentWorlds/1|Network/Clients/4|Liquid/Cells/4096)/'`.

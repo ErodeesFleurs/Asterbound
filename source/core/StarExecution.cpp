@@ -5,6 +5,7 @@ import star.format;
 import star.string;
 import star.unique_function;
 import star.worker_pool;
+import star.world_pressure;
 
 namespace Star {
 namespace {
@@ -48,9 +49,84 @@ std::expected<WorkerScheduler, StarException> WorkerScheduler::from(WorkerPool& 
     return WorkerScheduler(pool);
 }
 
+// Budget owner-lane seconds, not simulation dt. Include blocking work: a
+// stalled turn still occupies a lane. Cap both bursts and debt at one window.
+void WorldBudget::refill_(Clock::time_point now) {
+    auto elapsed = std::chrono::duration<double>(now - sampled_).count();
+    credit_ = std::min(0.016 * lanes_, credit_ + elapsed * lanes_ * 0.9);
+    sampled_ = now;
+}
+
+WorldBudget::Turn::Turn(WorldBudget& budget, bool foreground, std::stop_token stop)
+    : budget_(budget) {
+    if (stop.stop_requested())
+        return;
+    auto before = Clock::now();
+    std::unique_lock lock(budget.mutex_);
+    auto const ticket = budget.next_++;
+    auto& queue = budget.queues_[foreground ? 0 : 1];
+    queue.push_back(ticket);
+    budget.demand_.fetch_add(1, std::memory_order_relaxed);
+    auto eligible = [&] {
+        auto const& active = budget.queues_[0];
+        auto const& idle = budget.queues_[1];
+        bool preferActive = idle.empty() || (!active.empty() && budget.streak_ < 3);
+        return budget.running_ < budget.lanes_ && foreground == preferActive &&
+               queue.front() == ticket;
+    };
+    while (!stop.stop_requested()) {
+        if (!budget.wake_.wait(lock, stop, eligible))
+            break;
+        auto now = Clock::now();
+        budget.refill_(now);
+        if (budget.credit_ >= 0) {
+            if (stop.stop_requested())
+                break;
+            queue.pop_front();
+            ++budget.running_;
+            budget.streak_ = foreground && !budget.queues_[1].empty() ? budget.streak_ + 1 : 0;
+            admitted_ = true;
+            start_ = now;
+            lock.unlock();
+            budget.wake_.notify_all();
+            using M = Performance::Metric;
+            if (Performance::enabled) {
+                Performance::duration(M::WorldAdmission, before, now);
+                Performance::counter(M::WorldDemand, budget.demand());
+                Performance::counter(M::WorldIo, budget.pending_io());
+                Performance::counter(M::WorldMemory, budget.resident_bytes());
+            }
+            return;
+        }
+        auto delay = std::chrono::duration<double>(-budget.credit_ / (budget.lanes_ * 0.9));
+        budget.wake_.wait_until(lock, stop, now + delay, [&] { return !eligible(); });
+    }
+    queue.erase(std::find(queue.begin(), queue.end(), ticket));
+    budget.demand_.fetch_sub(1, std::memory_order_relaxed);
+    lock.unlock();
+    budget.wake_.notify_all();
+}
+
+WorldBudget::Turn::~Turn() {
+    if (!admitted_)
+        return;
+    auto end = Clock::now();
+    {
+        std::lock_guard lock(budget_.mutex_);
+        budget_.refill_(Clock::now());
+        auto seconds = std::chrono::duration<double>(end - start_).count();
+        budget_.credit_ = std::max(-0.016 * budget_.lanes_, budget_.credit_ - seconds);
+        --budget_.running_;
+        budget_.demand_.fetch_sub(1, std::memory_order_relaxed);
+    }
+    budget_.wake_.notify_all();
+    Performance::duration(Performance::Metric::WorldTurn, start_, end);
+}
+
 ExecutionRuntime::ExecutionRuntime(String name, unsigned threads)
     : pool_(std::move(name)),
-      threads_(std::max(1u, threads)) {}
+      threads_(std::max(1u, threads)),
+      worldBudget_(threads_) {}
 
 ExecutionRuntime::~ExecutionRuntime() {
     if (!finish())

@@ -4,6 +4,7 @@ import star.format;
 import star.string;
 import star.unique_function;
 import star.worker_pool;
+import star.world_pressure;
 
 namespace Star {
 
@@ -34,12 +35,61 @@ private:
     WorkerPool& pool_;
 };
 
+// Owner threads retain their queues and affinity. Admission happens before
+// acquiring world/content locks, never inside a worker or a simulation stage.
+class WorldBudget final : public WorldPressure {
+    using Clock = std::chrono::steady_clock;
+public:
+    explicit WorldBudget(unsigned lanes) : lanes_(std::max(1u, lanes)) {}
+    class Turn {
+    public:
+        Turn(WorldBudget& budget, bool foreground, std::stop_token stop);
+        Turn(Turn const&) = delete;
+        Turn& operator=(Turn const&) = delete;
+        ~Turn();
+        explicit operator bool() const {
+            return admitted_;
+        }
+    private:
+        WorldBudget& budget_;
+        Clock::time_point start_;
+        bool admitted_ = false;
+    };
+
+    std::size_t demand() const {
+        return demand_.load(std::memory_order_relaxed);
+    }
+    std::size_t helper_limit() const {
+        auto worlds = demand();
+        return worlds ? std::max<std::size_t>(1, lanes_ / worlds) - 1
+                      : std::numeric_limits<std::size_t>::max();
+    }
+    bool saturated() const {
+        return demand() >= lanes_;
+    }
+private:
+    void refill_(Clock::time_point now);
+    unsigned const lanes_;
+    std::atomic<std::size_t> demand_{0};
+    std::mutex mutex_;
+    std::condition_variable_any wake_;
+    std::array<std::deque<std::uint64_t>, 2> queues_;
+    std::uint64_t next_ = 0;
+    unsigned running_ = 0;
+    unsigned streak_ = 0;
+    Clock::time_point sampled_ = Clock::now();
+    double credit_ = 0;
+};
+
 // Owns a lazily started pool. Borrowers must retire before this runtime dies.
 // Shutdown is terminal: a stale scheduler cannot enqueue into a new generation.
 class ExecutionRuntime final {
 public:
     explicit ExecutionRuntime(String name, unsigned threads = std::thread::hardware_concurrency());
     ~ExecutionRuntime();
+    WorldBudget& world_budget() & {
+        return worldBudget_;
+    }
     [[nodiscard]] std::expected<WorkerScheduler, StarException>
     scheduler(ExecutionDomain domain = ExecutionDomain::Cpu) &;
     [[nodiscard]] std::expected<std::reference_wrapper<WorkerPool>, StarException> workers() &;
@@ -51,6 +101,7 @@ private:
     std::unique_ptr<WorkerPool> io_;
     std::unique_ptr<WorkerPool> background_;
     unsigned const threads_;
+    WorldBudget worldBudget_;
     std::mutex mutex_;
     Phase phase_ = Phase::Cold;
 };
@@ -132,6 +183,7 @@ using ::Star::ExecutionDomain;
 using ::Star::ExecutionReceiver;
 using ::Star::ExecutionResult;
 using ::Star::ExecutionRuntime;
+using ::Star::WorldBudget;
 using ::Star::ExecutionScope;
 using ::Star::ExecutionStats;
 using ::Star::ExecutionStatus;

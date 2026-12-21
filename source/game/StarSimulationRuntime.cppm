@@ -3,6 +3,7 @@ import std;
 import star.algorithm;
 import star.content_runtime;
 import star.format;
+import star.execution;
 import star.game_types;
 import star.simulation_graph;
 import star.logging;
@@ -80,10 +81,17 @@ public:
         return {};
     }
 
-    template <typename Update, typename Sync, typename Adjust>
+    void signal_activity() {
+        std::lock_guard lock(control_);
+        activity_ = true;
+        wake_.notify_one();
+    }
+
+    template <typename Update, typename Sync, typename Adjust, typename Activity>
     [[nodiscard]] std::expected<void, StarException>
     run_server(WorldServices const& services, TickRateApproacher& rate,
-               std::atomic<bool> const& failed, Update&& update, Sync&& sync, Adjust&& adjust) {
+               std::atomic<bool> const& failed, Update&& update, Sync&& sync, Adjust&& adjust,
+               Activity&& activity) {
         auto stop = stopSource_.get_token();
         // Close pending continuations outside the lock before withdrawing the
         // handle. A subsequent launch constructs a new queue on its own worker.
@@ -98,7 +106,12 @@ public:
         }
         while (!stop.stop_requested() && !failed) {
             double spareTime;
+            auto& budget = services.execution.world_budget();
+            auto [foreground, expired] = activity();
             {
+                WorldBudget::Turn turn(budget, foreground, stop);
+                if (!turn || failed)
+                    break;
                 auto binding = services.content.pin();
                 if (auto drained = queue.drain(); !drained)
                     return drained;
@@ -114,7 +127,16 @@ public:
                 spareTime = rate.spare_time();
             }
             adjust(spareTime);
-            if (wait_(spareTime, stop))
+            // Retain fixed simulation steps. Only park worlds with no clients;
+            // an expired world still services owner continuations periodically.
+            if (!foreground && (expired || budget.saturated())) {
+                std::unique_lock lock(control_);
+                wake_.wait_for(lock, std::chrono::milliseconds(expired ? 100 : 33),
+                               [&] { return activity_ || stop.stop_requested(); });
+                activity_ = false;
+                if (stop.stop_requested())
+                    break;
+            } else if (wait_(spareTime, stop))
                 break;
         }
         return {};
@@ -126,6 +148,7 @@ private:
 
     mutable std::recursive_mutex control_;
     std::condition_variable_any wake_;
+    bool activity_ = false;
     std::stop_source stopSource_;
     std::shared_ptr<std::atomic<bool> const> pause_;
     std::optional<ContentSnapshot> startup_;

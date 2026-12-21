@@ -95,6 +95,7 @@ target_sources(
         StarOptionParser.cppm
         StarNumericOption.cppm
         StarShellParser.cppm
+        StarWorldPressure.cppm
         StarExecution.cppm
         StarTask.cppm
         StarOwnerScheduler.cppm

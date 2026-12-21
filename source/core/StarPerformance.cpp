@@ -61,6 +61,8 @@ constexpr std::array names{"tick",
                            "save.write",
                            "save.commit",
                            "save.wait",
+                           "world.admission",
+                           "world.turn",
                            "net.pending_bytes",
                            "tick.allocations",
                            "tick.scratch_peak_bytes",
@@ -88,7 +90,10 @@ constexpr std::array names{"tick",
                            "save.encoded_bytes",
                            "save.inserted_bytes",
                            "save.snapshot_bytes",
-                           "save.spill"};
+                           "save.spill",
+                           "world.demand",
+                           "world.pending_io",
+                           "world.memory"};
 static_assert(names.size() == std::size_t(Metric::Count));
 
 constexpr std::string_view unit(Metric metric) {
@@ -102,6 +107,7 @@ constexpr std::string_view unit(Metric metric) {
         case Metric::SaveEncodedBytes:
         case Metric::SaveInsertedBytes:
         case Metric::SaveSnapshotBytes:
+        case Metric::WorldMemory:
             return "bytes";
         case Metric::Allocations:
         case Metric::LuaAllocations:

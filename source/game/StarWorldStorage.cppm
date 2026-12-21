@@ -75,6 +75,7 @@ import star.lua_root;
 import star.versioning_database;
 
 import star.execution;
+import star.world_pressure;
 import star.task;
 
 import star.byte_array;
@@ -173,6 +174,7 @@ struct WorldGeneratorFacade {
 // initiates a commit and must retire any outstanding database borrower.
 class WorldStorage {
     WorldServices services_;
+    WorldPressure::Reservation tileMemory_;
     struct SectorResources;
     struct PrefetchState;
     struct SaveState;

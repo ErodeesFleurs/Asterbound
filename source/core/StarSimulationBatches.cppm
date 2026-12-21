@@ -74,9 +74,16 @@ public:
         auto pool = runtime_->get().workers();
         if (!pool)
             return std::unexpected(std::move(pool.error()));
-        // Even a one-worker pool must be able to invoke nested batches.
-        if (pool->get().is_worker_thread())
+        // A nested fork on the world owner must not borrow the same helper
+        // allowance twice. Pool callbacks already run nested batches inline.
+        if (gSharingHelpers || pool->get().is_worker_thread())
             return serial();
+        auto requested = slots - 1;
+        if (sharedWorld_) {
+            requested = std::min(requested, runtime_->get().world_budget().helper_limit());
+            if (!requested)
+                return serial();
+        }
 
         // The queue borrows one stack frame. No per-partition promise, shared
         // ownership or completion mutex. A lane may service several logical slots.
@@ -85,14 +92,19 @@ public:
         alignas(64) std::atomic<std::size_t> extraSlot{0};
         Clock::time_point published{};
         auto assist = [&](std::size_t helpers) {
-            if (helpers + 1 == slots)
+            auto const lanes = helpers + 1;
+            auto const surplus = slots - lanes;
+            if (!surplus)
                 return;
-            while (extraSlot.load(std::memory_order_relaxed) < slots - helpers - 1) {
-                auto slot = helpers + 1 + extraSlot.fetch_add(1, std::memory_order_relaxed);
-                if (slot >= slots)
-                    break;
-                if (auto done = invoke(slot); !done)
-                    errors[slot] = std::move(done.error());
+            // Coalesce surplus slots on narrow grants, retaining roughly two
+            // claims per lane for load balancing. Slot boundaries never change.
+            auto const chunk = (surplus + 2 * lanes - 1) / (2 * lanes);
+            while (extraSlot.load(std::memory_order_relaxed) < surplus) {
+                auto first = lanes + extraSlot.fetch_add(chunk, std::memory_order_relaxed);
+                auto end = std::min(first + chunk, slots);
+                for (auto slot = first; slot < end; ++slot)
+                    if (auto done = invoke(slot); !done)
+                        errors[slot] = std::move(done.error());
             }
         };
         auto lane = [&](std::size_t index, std::size_t helpers,
@@ -109,15 +121,17 @@ public:
             joined.count_down();
         };
         auto start = Performance::enabled ? Clock::now() : Clock::time_point{};
-        auto helpers = pool->get().admit_batch_(slots - 1, lane, sharedWorld_, published);
+        auto helpers = pool->get().admit_batch_(requested, lane, sharedWorld_, published);
         if (Performance::enabled) {
             Performance::duration(M::BatchSubmit, start, Clock::now());
             Performance::counter(M::BatchHelpers, helpers);
         }
         if (!helpers)
             return serial();
+        gSharingHelpers = sharedWorld_;
         auto result = invoke(0);
         assist(helpers);
+        gSharingHelpers = false;
         auto wait = Performance::enabled ? Clock::now() : Clock::time_point{};
         joined.arrive_and_wait(static_cast<std::ptrdiff_t>(slots - helpers));
         if (Performance::enabled) {
@@ -139,6 +153,7 @@ public:
         return {};
     }
 private:
+    static inline thread_local constinit bool gSharingHelpers = false;
     std::optional<std::reference_wrapper<ExecutionRuntime>> runtime_;
     bool sharedWorld_ = false;
 };
