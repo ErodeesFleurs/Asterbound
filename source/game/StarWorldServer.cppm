@@ -451,6 +451,9 @@ public:
 
     void set_property_listener(String const& propertyName, WorldPropertyListener listener);
 
+    // Periodic saves capture on the world thread; explicit sync remains a barrier.
+    [[nodiscard]] std::expected<void, StarException> request_save();
+    [[nodiscard]] std::expected<bool, StarException> poll_save();
     // Write all active sectors to disk without unloading them
     [[nodiscard]] std::expected<void, StarException> sync();
     // Unload all sectors
@@ -549,6 +552,7 @@ private:
 
     struct WorldPersistence {
         std::unique_ptr<WorldStorage> storage;
+        bool saveRequested = false;
 
         void mark_ready() {
             initialized_ = true;
@@ -567,7 +571,8 @@ private:
                       std::shared_ptr<WorldTemplate>& worldTemplate, Spawner& spawner);
         [[nodiscard]] std::expected<void, StarException>
         write_metadata(ContentSnapshot const& content, Metadata const& state,
-                       WorldTemplate const& worldTemplate, Spawner const& spawner);
+                       WorldTemplate const& worldTemplate, Spawner const& spawner,
+                       bool autosave = false);
         [[nodiscard]] std::expected<void, StarException> sync(WorldServer const& world,
                                                               ContentSnapshot const& content);
         [[nodiscard]] std::expected<WorldChunks, StarException>

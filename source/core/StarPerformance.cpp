@@ -56,6 +56,11 @@ constexpr std::array names{"tick",
                            "lua.callback",
                            "lua.gc_step",
                            "lua.gc_full",
+                           "save.capture",
+                           "save.encode",
+                           "save.write",
+                           "save.commit",
+                           "save.wait",
                            "net.pending_bytes",
                            "tick.allocations",
                            "tick.scratch_peak_bytes",
@@ -75,7 +80,15 @@ constexpr std::array names{"tick",
                            "navigation.cache_hit",
                            "navigation.deferred",
                            "lua.allocations",
-                           "lua.growth_bytes"};
+                           "lua.growth_bytes",
+                           "save.coalesced",
+                           "save.clean_tiles",
+                           "save.clean_entities",
+                           "save.clean_metadata",
+                           "save.encoded_bytes",
+                           "save.inserted_bytes",
+                           "save.snapshot_bytes",
+                           "save.spill"};
 static_assert(names.size() == std::size_t(Metric::Count));
 
 constexpr std::string_view unit(Metric metric) {
@@ -86,6 +99,9 @@ constexpr std::string_view unit(Metric metric) {
         case Metric::PendingTileSaveBytes:
         case Metric::PrefetchReservedBytes:
         case Metric::LuaGrowthBytes:
+        case Metric::SaveEncodedBytes:
+        case Metric::SaveInsertedBytes:
+        case Metric::SaveSnapshotBytes:
             return "bytes";
         case Metric::Allocations:
         case Metric::LuaAllocations:

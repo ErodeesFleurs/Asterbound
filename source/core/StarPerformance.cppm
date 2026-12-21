@@ -59,6 +59,11 @@ enum class Metric : std::uint8_t {
     LuaCallback,
     LuaGCStep,
     LuaGCFull,
+    SaveCapture,
+    SaveEncode,
+    SaveWrite,
+    SaveCommit,
+    SaveWait,
     PendingBytes,
     Allocations,
     ScratchBytes,
@@ -79,6 +84,14 @@ enum class Metric : std::uint8_t {
     NavigationDeferred,
     LuaAllocations,
     LuaGrowthBytes,
+    SaveCoalesced,
+    SaveCleanTiles,
+    SaveCleanEntities,
+    SaveCleanMetadata,
+    SaveEncodedBytes,
+    SaveInsertedBytes,
+    SaveSnapshotBytes,
+    SaveSpill,
     Count
 };
 

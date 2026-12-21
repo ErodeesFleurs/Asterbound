@@ -169,11 +169,13 @@ struct WorldGeneratorFacade {
 // during loading, unloading, or generation that would result in an
 // indeterminate world state cause the underlying database to be rolled back
 // and then immediately closed.  The underlying database is committed by
-// explicit close() or sync(); destruction never commits.
+// explicit close(), sync() or an admitted periodic save. Destruction never
+// initiates a commit and must retire any outstanding database borrower.
 class WorldStorage {
     WorldServices services_;
     struct SectorResources;
     struct PrefetchState;
+    struct SaveState;
 public:
     using Sector = ServerTileSectorArray::Sector;
     using TileArray = ServerTileSectorArray::Array;
@@ -278,6 +280,11 @@ public:
     // unloads all sectors)
     [[nodiscard]] std::expected<void, StarException> unload_all(bool force = false);
 
+    // Owner-only. Requests arriving during a save collapse to one fresh capture.
+    [[nodiscard]] std::expected<void, StarException>
+    request_save(std::optional<VersionedJson> metadata = {});
+    [[nodiscard]] std::expected<bool, StarException> poll_save();
+
     // Sync all active sectors without unloading them, and commits the underlying
     // database.
     [[nodiscard]] std::expected<void, StarException> sync();
@@ -357,6 +364,8 @@ private:
     read_world_metadata_(ByteArray const& data);
     [[nodiscard]] static std::expected<ByteArray, StarException>
     write_world_metadata_(WorldMetadataStore const& metadata);
+    [[nodiscard]] static std::expected<ByteArray, StarException>
+    serialize_metadata_(WorldMetadataStore const& metadata);
 
     [[nodiscard]] static std::expected<ByteArray, StarException>
     entity_sector_key_(Sector const& sector);
@@ -364,6 +373,8 @@ private:
     read_entity_sector_(ByteArray const& data);
     [[nodiscard]] static std::expected<ByteArray, StarException>
     write_entity_sector_(EntitySectorStore const& store);
+    [[nodiscard]] static std::expected<ByteArray, StarException>
+    serialize_entities_(EntitySectorStore const& store);
 
     [[nodiscard]] static std::expected<ByteArray, StarException>
     tile_sector_key_(Sector const& sector);
@@ -436,7 +447,11 @@ private:
     // Sync this sector to disk without unloading it.
     [[nodiscard]] std::expected<void, StarException> sync_sector_(SectorResources& resources,
                                                                   Sector const& sector);
-    [[nodiscard]] std::expected<void, StarException> sync_sectors_();
+    [[nodiscard]] std::expected<void, StarException>
+    sync_sectors_(bool background, std::optional<VersionedJson> metadata);
+    [[nodiscard]] std::expected<void, StarException> await_save_();
+    [[nodiscard]] std::expected<void, StarException>
+    write_changed_(StoreType type, ByteArray const& key, ByteArray const& data);
     // Wait for background tile serialization and apply queued tile writes in
     // submission order. A failure discards the batch without inserting it.
     [[nodiscard]] std::expected<void, StarException> flush_pending_saves_();
@@ -491,6 +506,7 @@ private:
     OrderedHashMap<Sector, GenerationQueueEntry> generationQueue_;
     BTreeDatabase db_;
     std::unique_ptr<PrefetchState> prefetch_;
+    std::unique_ptr<SaveState> saves_;
 };
 
 }  // namespace Star

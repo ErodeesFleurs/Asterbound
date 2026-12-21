@@ -192,6 +192,223 @@ struct WorldStorage::PrefetchState {
     }
 };
 
+// One owner capture, one ordered writer. Nothing in an encoder refers to live
+// tiles, Lua, a content binding or an entity. The owner may continue editing
+// while the writer exclusively borrows the transaction and the sealed records.
+struct WorldStorage::SaveState {
+    using M = Performance::Metric;
+    struct Image {
+        SectorGenerationLevel level = SectorGenerationLevel::None;
+        std::vector<ServerTile::Snapshot> tiles;
+        ByteArray raw;
+        UniqueIndexStore uniques;
+        std::size_t indexBytes = 0;
+
+        std::size_t bytes() const {
+            return tiles.size() * sizeof(ServerTile::Snapshot) + raw.size() + indexBytes;
+        }
+        [[nodiscard]] TaskResult<ByteArray> encode(std::stop_token stop) const {
+            Performance::Span span(M::SaveEncode);
+            if (tiles.empty())
+                return compress(raw);
+            DataStreamBuffer stream;
+            if (auto written = stream.vuwrite(level); !written)
+                return std::unexpected(std::move(written.error()));
+            if (auto written = stream.vuwrite(ServerTile::CURRENT_SERIALIZATION_VERSION); !written)
+                return std::unexpected(std::move(written.error()));
+            for (auto const& tile : tiles) {
+                if (stop.stop_requested())
+                    return std::unexpected(TaskStopped{});
+                if (auto written = tile.write(stream); !written)
+                    return std::unexpected(std::move(written.error()));
+            }
+            return compress(stream.take_data());
+        }
+    };
+    struct Record {
+        StoreType type;
+        ByteArray key;
+        Sector sector;
+        Image image;
+        ByteArray encoded;
+    };
+
+    // Keep a bounded exact baseline, never a hash-only dirty decision. The
+    // budget excludes transient codec scratch and an indivisible large record.
+    std::size_t budget = 16u << 20;
+    std::size_t cachedBytes = 0;
+    std::size_t batchBytes = 0;
+    HashMap<ByteArray, Image> baseline;
+    List<Sector> orderedSectors;
+    bool orderInvalidated = false;
+    // Per-record trace events can evict the timing samples of the very same
+    // save from the owner's ring. Publish one clean count per kind per batch.
+    std::array<std::int64_t, 3> skipped{};
+    std::vector<Record> records;
+    std::optional<ExecutionScope> io;
+    std::optional<TaskFuture<void>> active;
+    std::uint64_t revision = 0;
+    bool again = false;
+    std::optional<VersionedJson> nextMetadata;
+
+    void forget(ByteArray const& key) {
+        auto previous = baseline.find(key);
+        if (previous != baseline.end()) {
+            cachedBytes -= sizeof(Image) + previous->second.bytes();
+            baseline.erase(previous);
+        }
+    }
+    void acknowledge() {
+        for (auto& record : records) {
+            forget(record.key);
+            auto bytes = sizeof(Image) + record.image.bytes();
+            if (bytes + cachedBytes <= budget) {
+                cachedBytes += bytes;
+                baseline.insert(std::move(record.key), std::move(record.image));
+            }
+        }
+        records.clear();
+        batchBytes = 0;
+    }
+    static Performance::Metric clean_metric(StoreType type) {
+        return type == StoreType::TileSector     ? M::SaveCleanTiles
+               : type == StoreType::EntitySector ? M::SaveCleanEntities
+                                                 : M::SaveCleanMetadata;
+    }
+    void skip(StoreType type) {
+        if (Performance::enabled)
+            ++skipped[static_cast<std::size_t>(type)];
+    }
+    void report_skipped() {
+        if (Performance::enabled) {
+            for (auto type :
+                 {StoreType::Metadata, StoreType::TileSector, StoreType::EntitySector}) {
+                auto count = std::exchange(skipped[static_cast<std::size_t>(type)], 0);
+                if (count)
+                    Performance::counter(clean_metric(type), count, revision);
+            }
+        }
+    }
+    void append(Record record) {
+        batchBytes += sizeof(Record) + record.image.bytes();
+        records.push_back(std::move(record));
+    }
+    void capture_raw(StoreType type, ByteArray key, ByteArray bytes, Sector sector = {},
+                     UniqueIndexStore uniques = {}) {
+        // A stationary serialized body does not imply a stationary unique ID.
+        auto previous = baseline.find(key);
+        if (previous != baseline.end() && previous->second.raw == bytes &&
+            previous->second.uniques == uniques) {
+            skip(type);
+            return;
+        }
+        Image image{.raw = std::move(bytes), .uniques = std::move(uniques)};
+        for (auto const& [id, location] : image.uniques)
+            image.indexBytes += sizeof(location) + sizeof(String) + id.utf8_size();
+        append({type, std::move(key), sector, std::move(image), {}});
+    }
+    void capture_tiles(Sector sector, ByteArray key, SectorGenerationLevel level,
+                       TileArray const& block) {
+        auto previous = baseline.find(key);
+        bool same = previous != baseline.end() && previous->second.level == level;
+        Image image{.level = level};
+        // A caller may retain a mutable sector reference across saves. Compare
+        // every persisted field, including the backing cells of clipped sectors.
+        for (std::size_t y = 0; y < WORLD_SECTOR_SIZE; ++y) {
+            for (std::size_t x = 0; x < WORLD_SECTOR_SIZE; ++x) {
+                auto tile = block(x, y).snapshot();
+                if (same) {
+                    auto index = y * WORLD_SECTOR_SIZE + x;
+                    auto const& old = previous->second.tiles;
+                    if (tile == old[index])
+                        continue;
+                    image.tiles.reserve(old.size());
+                    image.tiles.insert(image.tiles.end(), old.begin(), old.begin() + index);
+                    same = false;
+                } else if (image.tiles.empty()) {
+                    image.tiles.reserve(WORLD_SECTOR_SIZE * WORLD_SECTOR_SIZE);
+                }
+                image.tiles.push_back(tile);
+            }
+        }
+        if (same)
+            skip(StoreType::TileSector);
+        else
+            append({StoreType::TileSector, std::move(key), sector, std::move(image), {}});
+    }
+
+    static Task<void> publish(Task<void> encoders, Task<void> writer) {
+        auto encoded = co_await std::move(encoders);
+        if (!encoded)
+            co_return std::unexpected(std::move(encoded.error()));
+        co_return co_await std::move(writer);
+    }
+
+    // Spills stage a prefix without publishing the root. Only the last task of
+    // an autosave may commit, after all prior batches have succeeded.
+    [[nodiscard]] std::expected<void, StarException> submit(WorldStorage& owner, bool commit) {
+        auto cpu = owner.services_.execution.scheduler();
+        if (!cpu)
+            return std::unexpected(std::move(cpu.error()));
+        auto disk = owner.services_.execution.scheduler(ExecutionDomain::Io);
+        if (!disk)
+            return std::unexpected(std::move(disk.error()));
+        if (!owner.saveScope_)
+            owner.saveScope_.emplace(*cpu);
+        if (!io)
+            io.emplace(*disk);
+        report_skipped();
+        Performance::counter(M::SaveSnapshotBytes, batchBytes, revision);
+        std::vector<Task<void>> work;
+        work.reserve(records.size());
+        for (auto& record : records) {
+            auto encode = [&record](std::stop_token stop) -> TaskResult<void> {
+                auto data = record.image.encode(stop);
+                if (!data)
+                    return std::unexpected(std::move(data.error()));
+                record.encoded = std::move(*data);
+                return {};
+            };
+            if (cpu->is_current() || disk->is_current()) {
+                work.push_back(Task<void>::defer(
+                    [encode](TaskReceiver<void> done) { (void)done(encode({})); }));
+            } else {
+                work.push_back(schedule<void>(*owner.saveScope_, encode));
+            }
+        }
+        auto write = [this, &owner, commit](std::stop_token stop) -> TaskResult<void> {
+            {
+                Performance::Span span(M::SaveWrite);
+                for (auto const& record : records) {
+                    if (stop.stop_requested())
+                        return std::unexpected(TaskStopped{});
+                    if (auto stored = owner.write_changed_(record.type, record.key, record.encoded);
+                        !stored)
+                        return std::unexpected(std::move(stored.error()));
+                    if (record.type == StoreType::EntitySector) {
+                        auto updated =
+                            owner.update_sector_uniques_(record.sector, record.image.uniques);
+                        if (!updated)
+                            return std::unexpected(std::move(updated.error()));
+                    }
+                }
+            }
+            if (commit) {
+                Performance::Span span(M::SaveCommit);
+                if (auto result = owner.db_.commit(); !result)
+                    return std::unexpected(std::move(result.error()));
+            }
+            return {};
+        };
+        auto writer =
+            disk->is_current()
+                ? Task<void>::defer([write](TaskReceiver<void> done) { (void)done(write({})); })
+                : schedule<void>(*io, write);
+        active.emplace(publish(when_all(std::move(work)), std::move(writer)));
+        return {};
+    }
+};
+
 WorldChunks WorldStorage::get_world_chunks_update(WorldChunks const& oldChunks,
                                                   WorldChunks const& newChunks) {
     WorldChunks update;
@@ -404,6 +621,14 @@ WorldStorage::~WorldStorage() {
 }
 
 std::expected<void, StarException> WorldStorage::close() {
+    if (auto drained = await_save_(); !drained)
+        return std::unexpected(invalidate_(std::move(drained.error()), "Autosave before close"));
+    if (saves_->nextMetadata) {
+        auto metadata = std::exchange(saves_->nextMetadata, {});
+        if (auto stored = set_world_metadata(*metadata); !stored)
+            return std::unexpected(invalidate_(std::move(stored.error()), "Metadata before close"));
+    }
+    saves_->again = false;
     if (auto drained = drain_prefetches_(); !drained)
         return std::unexpected(std::move(drained.error()));
     if (db_.is_open()) {
@@ -422,6 +647,9 @@ std::expected<void, StarException> WorldStorage::close() {
 }
 
 std::expected<VersionedJson, StarException> WorldStorage::world_metadata() {
+    if (auto drained = await_save_(); !drained)
+        return std::unexpected(
+            invalidate_(std::move(drained.error()), "Autosave before metadata read"));
     auto autofoundResult1 = metadata_key_();
     if (!autofoundResult1)
         return std::unexpected(std::move(autofoundResult1.error()));
@@ -439,6 +667,10 @@ std::expected<VersionedJson, StarException> WorldStorage::world_metadata() {
 }
 
 std::expected<void, StarException> WorldStorage::set_world_metadata(VersionedJson const& metadata) {
+    if (auto drained = await_save_(); !drained)
+        return std::unexpected(
+            invalidate_(std::move(drained.error()), "Autosave before metadata write"));
+    saves_->nextMetadata.reset();
     auto metadataRecordKey = metadata_key_();
     if (!metadataRecordKey)
         return std::unexpected(std::move(metadataRecordKey.error()));
@@ -446,10 +678,8 @@ std::expected<void, StarException> WorldStorage::set_world_metadata(VersionedJso
         write_world_metadata_({.worldSize = Vec2U(tileArray_->size()), .userMetadata = metadata});
     if (!serializedMetadata)
         return std::unexpected(std::move(serializedMetadata.error()));
-    auto metadataInserted = db_.insert((*metadataRecordKey), (*serializedMetadata));
-    if (!metadataInserted)
-        return std::unexpected(std::move(metadataInserted.error()));
-    return {};
+    saves_->forget(*metadataRecordKey);
+    return write_changed_(StoreType::Metadata, *metadataRecordKey, *serializedMetadata);
 }
 
 std::shared_ptr<ServerTileSectorArray> const& WorldStorage::tile_array() const {
@@ -517,7 +747,7 @@ struct WorldStorage::SectorResources {
 
 std::expected<void, StarException> WorldStorage::prefetch_sector_(Sector sector) {
     auto& state = *prefetch_;
-    if (state.closed)
+    if (state.closed || saves_->active)
         return {};
     auto slot = state.slots.end();
     for (auto it = state.slots.begin(); it != state.slots.end(); ++it) {
@@ -816,7 +1046,8 @@ std::expected<void, StarException> WorldStorage::generate_queue(
             WorldGeometry geometry(tileArray_->size());
             auto capacity = prefetch_->allowance((tileArray_->loaded_sector_count() +
                                                   pendingTileSaves_.size()) *
-                                                     sizeof(TileArray),
+                                                         sizeof(TileArray) +
+                                                     saves_->cachedBytes + saves_->batchBytes,
                                                  !predictions.empty());
             auto immediate = predictions.empty() ? capacity : std::min<std::size_t>(2, capacity);
             std::array<Sector, PrefetchState::CAPACITY> plan;
@@ -904,7 +1135,8 @@ WorldStorage::tick(float dt, std::optional<std::reference_wrapper<String const>>
         });
 
         auto resident = tileArray_->loaded_sector_count() * sizeof(TileArray);
-        auto pending = pendingTileSaves_.size() * sizeof(TileArray);
+        auto pending =
+            pendingTileSaves_.size() * sizeof(TileArray) + saves_->batchBytes + saves_->cachedBytes;
         if (generationQueue_.empty() || resident + pending >= prefetch_->residentBudget)
             prefetch_->reconcile({}, resources.content.publication());
         if (Performance::enabled) {
@@ -1004,10 +1236,13 @@ WorldStorage::tick(float dt, std::optional<std::reference_wrapper<String const>>
                 }
 
                 if (!zombiesToStore.empty()) {
+                    if (auto drained = await_save_(); !drained)
+                        return std::unexpected(std::move(drained.error()));
                     EntitySectorStore sectorStore;
                     auto autofoundResult1 = entity_sector_key_(sector);
                     if (!autofoundResult1)
                         return std::unexpected(std::move(autofoundResult1.error()));
+                    saves_->forget(*autofoundResult1);
                     auto autofoundResult2 = db_.find((*autofoundResult1));
                     if (!autofoundResult2)
                         return std::unexpected(std::move(autofoundResult2.error()));
@@ -1046,7 +1281,8 @@ WorldStorage::tick(float dt, std::optional<std::reference_wrapper<String const>>
                         if (!operationResult2)
                             return std::unexpected(std::move(operationResult2.error()));
                         auto operationResult3 =
-                            db_.insert((*operationResult1), (*operationResult2));
+                            write_changed_(StoreType::EntitySector, *operationResult1,
+                                           *operationResult2);
                         if (!operationResult3)
                             return std::unexpected(std::move(operationResult3.error()));
                     }
@@ -1127,25 +1363,115 @@ std::expected<void, StarException> WorldStorage::unload_all(bool force) {
     return result;
 }
 
-std::expected<void, StarException> WorldStorage::sync_sectors_() {
-    auto binding = services_.content.pin();
-    SectorResources resources{binding.snapshot()};
-    if (auto flushed = flush_pending_saves_(); !flushed)
-        return std::unexpected(std::move(flushed.error()));
-    auto sectors = sectorMetadata_.keys();
-    sectors.sort([](Sector const& a, Sector const& b) {
-        if (a[0] != b[0])
-            return a[0] < b[0];
-        return a[1] < b[1];
-    });
-    for (auto const& sector : sectors) {
-        auto synced = sync_sector_(resources, sector);
-        if (!synced) {
-            pendingTileSaves_.clear();
-            return std::unexpected(std::move(synced.error()));
-        }
+std::expected<void, StarException> WorldStorage::await_save_() {
+    if (!saves_->active)
+        return {};
+    Performance::Span wait(Performance::Metric::SaveWait);
+    if (auto result = saves_->active->get(); !result)
+        return result;
+    saves_->active.reset();
+    saves_->acknowledge();
+    return {};
+}
+
+std::expected<void, StarException>
+WorldStorage::request_save(std::optional<VersionedJson> metadata) {
+    if (saves_->active) {
+        saves_->again = true;
+        if (metadata)
+            saves_->nextMetadata = std::move(metadata);
+        Performance::counter(Performance::Metric::SaveCoalesced, 1);
+        return {};
     }
-    return flush_pending_saves_();
+    if (auto saved = sync_sectors_(true, std::move(metadata)); !saved)
+        return std::unexpected(invalidate_(std::move(saved.error()), "WorldStorage autosave"));
+    return {};
+}
+
+std::expected<bool, StarException> WorldStorage::poll_save() {
+    if (saves_->active && !saves_->active->done())
+        return false;
+    if (auto result = await_save_(); !result)
+        return std::unexpected(invalidate_(std::move(result.error()), "WorldStorage autosave"));
+    if (!saves_->again)
+        return true;
+    if (auto saved = request_save(std::nullopt); !saved)
+        return std::unexpected(std::move(saved.error()));
+    return false;
+}
+
+std::expected<void, StarException>
+WorldStorage::write_changed_(StoreType type, ByteArray const& key, ByteArray const& data) {
+    Performance::counter(Performance::Metric::SaveEncodedBytes, data.size());
+    auto previous = db_.find(key);
+    if (!previous)
+        return std::unexpected(std::move(previous.error()));
+    if (*previous && **previous == data) {
+        Performance::counter(SaveState::clean_metric(type), 1);
+        return {};
+    }
+    if (auto written = db_.insert(key, data); !written)
+        return std::unexpected(std::move(written.error()));
+    Performance::counter(Performance::Metric::SaveInsertedBytes, data.size());
+    return {};
+}
+
+std::expected<void, StarException>
+WorldStorage::sync_sectors_(bool background, std::optional<VersionedJson> metadata) {
+    if (auto drained = await_save_(); !drained)
+        return drained;
+    if (auto flushed = flush_pending_saves_(); !flushed)
+        return flushed;
+    auto& state = *saves_;
+    ++state.revision;
+    state.again = false;
+    if (!metadata)
+        metadata = std::move(state.nextMetadata);
+    state.nextMetadata.reset();
+    auto capture = [&]() -> std::expected<void, StarException> {
+        Performance::Span span(Performance::Metric::SaveCapture);
+        auto binding = services_.content.pin();
+        SectorResources resources{binding.snapshot()};
+        if (metadata) {
+            auto key = metadata_key_();
+            if (!key)
+                return std::unexpected(std::move(key.error()));
+            auto raw = serialize_metadata_({Vec2U(tileArray_->size()), std::move(*metadata)});
+            if (!raw)
+                return std::unexpected(std::move(raw.error()));
+            state.capture_raw(StoreType::Metadata, std::move(*key), std::move(*raw));
+        }
+        // Additions change the size; a removal or replay restore can replace
+        // keys without changing the count between two captures.
+        if (state.orderInvalidated || state.orderedSectors.size() != sectorMetadata_.size()) {
+            state.orderedSectors = sectorMetadata_.keys();
+            state.orderedSectors.sort([](Sector const& a, Sector const& b) {
+                return a[0] != b[0] ? a[0] < b[0] : a[1] < b[1];
+            });
+            state.orderInvalidated = false;
+        }
+        for (auto const& sector : state.orderedSectors) {
+            if (state.batchBytes >= state.budget) {
+                Performance::counter(Performance::Metric::SaveSpill, 1);
+                if (auto staged = state.submit(*this, false); !staged)
+                    return staged;
+                if (auto drained = await_save_(); !drained)
+                    return drained;
+            }
+            if (auto synced = sync_sector_(resources, sector); !synced)
+                return synced;
+        }
+        return {};
+    };
+    if (auto captured = capture(); !captured)
+        return captured;
+    if (state.records.empty() && !background) {
+        state.report_skipped();
+        return {};
+    }
+    if (auto submitted = state.submit(*this, background); !submitted)
+        return submitted;
+    return background ? std::expected<void, StarException>{} : await_save_();
 }
 
 std::expected<void, StarException> WorldStorage::flush_pending_saves_() {
@@ -1159,21 +1485,27 @@ std::expected<void, StarException> WorldStorage::flush_pending_saves_() {
             return std::unexpected(
                 std::move(encoded.error())
                     .with_context(Star::format("Failed to save tile sector {}", pending.sector)));
-        // Tile edits may bypass explicit dirty tracking. Compare exact wire
-        // bytes, not a hash or a subset of the mutable tile fields.
-        auto previous = db_.find(pending.key);
-        if (!previous)
-            return std::unexpected(std::move(previous.error()));
-        if (!*previous || **previous != encoded->get()) {
-            if (auto inserted = db_.insert(pending.key, encoded->get()); !inserted)
-                return std::unexpected(std::move(inserted.error()));
-        }
+        saves_->forget(pending.key);
+        if (auto stored = write_changed_(StoreType::TileSector, pending.key, encoded->get());
+            !stored)
+            return stored;
         pendingTileSaves_.pop_front();
     }
     return {};
 }
 
 void WorldStorage::discard_pending_saves_() {
+    if (saves_->active) {
+        (void)saves_->active->get();
+        saves_->active.reset();
+    }
+    saves_->records.clear();
+    saves_->nextMetadata.reset();
+    saves_->again = false;
+    if (saves_->io) {
+        (void)saves_->io->join();
+        saves_->io.reset();
+    }
     pendingTileSaves_.clear();
     if (saveScope_) {
         saveScope_->request_stop();
@@ -1183,9 +1515,11 @@ void WorldStorage::discard_pending_saves_() {
 }
 
 std::expected<void, StarException> WorldStorage::sync() {
-    auto result = sync_sectors_();
-    if (result)
+    auto result = sync_sectors_(false, std::nullopt);
+    if (result) {
+        Performance::Span span(Performance::Metric::SaveCommit);
         result = db_.commit();
+    }
     if (!result)
         return std::unexpected(
             invalidate_(std::move(result.error()), "WorldStorage exception during sync"));
@@ -1194,9 +1528,13 @@ std::expected<void, StarException> WorldStorage::sync() {
 
 std::expected<WorldChunks, StarException> WorldStorage::read_chunks() {
     auto result = [&]() -> std::expected<WorldChunks, StarException> {
-        auto synced = sync_sectors_();
+        // Export stages a complete view but does not commit. A previously
+        // coalesced periodic request still owes the caller a durable save.
+        bool again = saves_->again;
+        auto synced = sync_sectors_(false, std::nullopt);
         if (!synced)
             return std::unexpected(std::move(synced.error()));
+        saves_->again = again;
 
         WorldChunks chunks;
         auto read =
@@ -1356,6 +1694,7 @@ std::expected<void, StarException> WorldStorage::restore_replay_state(ByteArray 
         return std::unexpected(WorldStorageException("Replay storage state has trailing bytes"));
     prefetch_->reconcile({}, services_.content.capture().publication());
     sectorMetadata_ = std::move(metadata);
+    saves_->orderInvalidated = true;
     generationQueue_ = std::move(queue);
     floatingDungeonWorld_ = floatingDungeon;
     sectorTimeToLive_ = sectorTtl;
@@ -1448,6 +1787,14 @@ WorldStorage::read_world_metadata_(ByteArray const& data) {
 
 std::expected<ByteArray, StarException>
 WorldStorage::write_world_metadata_(WorldMetadataStore const& metadata) {
+    auto bytes = serialize_metadata_(metadata);
+    if (!bytes)
+        return std::unexpected(std::move(bytes.error()));
+    return compress(*bytes);
+}
+
+std::expected<ByteArray, StarException>
+WorldStorage::serialize_metadata_(WorldMetadataStore const& metadata) {
     DataStreamBuffer ds;
     {
         auto operationResult1 = ds.write(metadata.worldSize);
@@ -1464,7 +1811,7 @@ WorldStorage::write_world_metadata_(WorldMetadataStore const& metadata) {
         if (!operationResult1)
             return std::unexpected(std::move(operationResult1.error()));
     }
-    return compress(ds.data());
+    return ds.take_data();
 }
 
 std::expected<ByteArray, StarException> WorldStorage::entity_sector_key_(Sector const& sector) {
@@ -1510,6 +1857,14 @@ WorldStorage::read_entity_sector_(ByteArray const& data) {
 
 std::expected<ByteArray, StarException>
 WorldStorage::write_entity_sector_(EntitySectorStore const& store) {
+    auto bytes = serialize_entities_(store);
+    if (!bytes)
+        return std::unexpected(std::move(bytes.error()));
+    return compress(*bytes);
+}
+
+std::expected<ByteArray, StarException>
+WorldStorage::serialize_entities_(EntitySectorStore const& store) {
     DataStreamBuffer ds;
     {
         auto operationResult1 = ds.write(store);
@@ -1523,7 +1878,7 @@ WorldStorage::write_entity_sector_(EntitySectorStore const& store) {
                 return std::unexpected(std::move(operationResult1.error()));
         }
     }
-    return compress(ds.data());
+    return ds.take_data();
 }
 
 std::expected<ByteArray, StarException> WorldStorage::tile_sector_key_(Sector const& sector) {
@@ -1824,7 +2179,8 @@ std::expected<void, StarException> WorldStorage::open_database_(BTreeDatabase& d
 WorldStorage::WorldStorage(WorldServices const& services)
     : services_(services),
       db_(services.logger),
-      prefetch_(std::make_unique<PrefetchState>()) {}
+      prefetch_(std::make_unique<PrefetchState>()),
+      saves_(std::make_unique<SaveState>()) {}
 
 std::expected<void, StarException> WorldStorage::initialize_() {
     auto assets = services_.content.get<Assets>();
@@ -1849,6 +2205,7 @@ std::expected<void, StarException> WorldStorage::initialize_() {
     if (!budget)
         return std::unexpected(std::move(budget.error()));
     prefetch_->residentBudget = *budget;
+    saves_->budget = std::clamp<std::size_t>(*budget / 8, 64u << 10, saves_->budget);
     return {};
 }
 
@@ -1968,13 +2325,15 @@ WorldStorage::load_sector_to_level_(SectorResources& resources, Sector const& se
     Performance::Span span(Performance::Metric::Load);
     if (!tileArray_->sector_valid(sector))
         return {};
-    if (auto flushed = flush_pending_saves_(); !flushed)
-        return std::unexpected(std::move(flushed.error()));
-    if (auto loaded = resources.load_factory(); !loaded)
-        return std::unexpected(std::move(loaded.error()));
     auto& metadata = sectorMetadata_[sector];
     if (metadata.loadLevel >= targetLoadLevel)
         return {};
+    if (auto drained = await_save_(); !drained)
+        return drained;
+    if (auto flushed = flush_pending_saves_(); !flushed)
+        return flushed;
+    if (auto loaded = resources.load_factory(); !loaded)
+        return std::unexpected(std::move(loaded.error()));
     Performance::Span activation(Performance::Metric::SectorActivation);
     auto metadatatimeToLiveResult1 = randomized_sector_ttl_();
     if (!metadatatimeToLiveResult1)
@@ -2134,6 +2493,8 @@ WorldStorage::unload_sector_to_level_(SectorResources& resources, Sector const& 
     if (!tileArray_->sector_valid(sector) || targetLoadLevel == SectorLoadLevel::Loaded)
         return true;
 
+    if (auto drained = await_save_(); !drained)
+        return std::unexpected(std::move(drained.error()));
     auto& metadata = sectorMetadata_[sector];
     bool entitiesOverlap = false;
     if (entityMap_) {
@@ -2233,7 +2594,9 @@ WorldStorage::unload_sector_to_level_(SectorResources& resources, Sector const& 
                 auto operationResult2 = write_entity_sector_(sectorStore);
                 if (!operationResult2)
                     return std::unexpected(std::move(operationResult2.error()));
-                auto operationResult3 = db_.insert((*operationResult1), (*operationResult2));
+                saves_->forget(*operationResult1);
+                auto operationResult3 =
+                    write_changed_(StoreType::EntitySector, *operationResult1, *operationResult2);
                 if (!operationResult3)
                     return std::unexpected(std::move(operationResult3.error()));
             }
@@ -2288,6 +2651,7 @@ WorldStorage::unload_sector_to_level_(SectorResources& resources, Sector const& 
             if (!stored)
                 return std::unexpected(std::move(stored.error()));
             sectorMetadata_.remove(sector);
+            saves_->orderInvalidated = true;
             {
                 auto operationResult1 =
                     generatorFacade_->sector_load_level_changed(*this, sector,
@@ -2343,32 +2707,25 @@ std::expected<void, StarException> WorldStorage::sync_sector_(SectorResources& r
                 sectorStore.push_back(std::move(*stored));
             }
         }
-        {
-            auto operationResult1 = entity_sector_key_(sector);
-            if (!operationResult1)
-                return std::unexpected(std::move(operationResult1.error()));
-            auto operationResult2 = write_entity_sector_(sectorStore);
-            if (!operationResult2)
-                return std::unexpected(std::move(operationResult2.error()));
-            auto operationResult3 = db_.insert((*operationResult1), (*operationResult2));
-            if (!operationResult3)
-                return std::unexpected(std::move(operationResult3.error()));
-        }
-        {
-            auto operationResult1 = update_sector_uniques_(sector, storedUniques);
-            if (!operationResult1)
-                return std::unexpected(std::move(operationResult1.error()));
-        }
+        auto key = entity_sector_key_(sector);
+        if (!key)
+            return std::unexpected(std::move(key.error()));
+        auto raw = serialize_entities_(sectorStore);
+        if (!raw)
+            return std::unexpected(std::move(raw.error()));
+        saves_->capture_raw(StoreType::EntitySector, std::move(*key), std::move(*raw), sector,
+                            std::move(storedUniques));
     }
 
     if (metadata.loadLevel >= SectorLoadLevel::Tiles) {
-        auto tiles = std::as_const(*tileArray_).copy_sector(sector);
-        if constexpr (Star::DEBUG_ENABLED)
-            Star::star_assert_failed(tiles);
+        auto tiles = std::as_const(*tileArray_).sector_array(sector);
         if (!tiles)
             return std::unexpected(
                 StarException(WorldStorageException("Tile sector is marked loaded but missing")));
-        return store_tile_sector_(sector, metadata.generationLevel, std::move(tiles));
+        auto key = tile_sector_key_(sector);
+        if (!key)
+            return std::unexpected(std::move(key.error()));
+        saves_->capture_tiles(sector, std::move(*key), metadata.generationLevel, tiles->get());
     }
     return {};
 }
@@ -2459,6 +2816,9 @@ WorldStorage::merge_sector_uniques_(Sector const& sector, UniqueIndexStore const
 
 std::expected<std::optional<WorldStorage::SectorAndPosition>, StarException>
 WorldStorage::get_unique_index_entry_(String const& uniqueId) {
+    if (auto drained = await_save_(); !drained)
+        return std::unexpected(
+            invalidate_(std::move(drained.error()), "Autosave before index read"));
     auto autofoundResult1 = unique_index_key_(uniqueId);
     if (!autofoundResult1)
         return std::unexpected(std::move(autofoundResult1.error()));

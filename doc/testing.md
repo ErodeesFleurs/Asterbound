@@ -1382,6 +1382,32 @@ Compare a given scenario only against the same scale and mode. `SlowPeer`
 and `Congestion` temporarily withhold writes on real loopback connections;
 the final drain verifies delivery outside the timed region. `ConcurrentWorlds`
 times concurrent sync and checks the committed files before closing the worlds.
+
+For repeated autosaves, run
+`stress_benchmarks -bootconfig "$BOOT" --benchmark_filter='^Stress/Save/Autosave/'`.
+Each case warms up by saving one generated world, then drains 32 requests in
+sequence. `Unchanged` makes no edits; `Sparse` changes one tile per request,
+rotating among four probes. Both reopen the final committed file and check all
+four hues before closing the original world.
+
+- `request_us_mean`, `request_us_p95` and `request_us_max` measure owner time
+  inside `request_save()`. `poll_us_max` is the longest individual `poll_save()`.
+- `Time` (mean), `completion_us_p95` and `completion_us_max` measure wall time
+  from request start through observed completion. Polling starts immediately,
+  sleeps for 50 µs between incomplete polls and fails after five seconds pending.
+  This includes scheduling and polling delay, not just disk I/O. Neither case
+  measures simulation tick latency. Edits and readback are outside `Time`.
+
+Use `ASTERBOUND_TRACE=/absolute/path/save.json` on a separate run to compare
+`save.capture`, `save.encode`, `save.write`, `save.commit` and `save.wait`.
+`save.clean_tiles`, `save.clean_entities` and `save.clean_metadata` count
+unchanged records (use `sum`, not sample count). Compare sums of `save.encoded_bytes` and
+`save.inserted_bytes` for compressed record traffic, **not** physical filesystem
+writes or index pages. `save.snapshot_bytes` reports input payload per batch;
+`save.spill` counts synchronous backpressure and `save.coalesced` counts merged
+requests. A foreground sector load, export, explicit sync or shutdown can wait
+for an outstanding write; export alone does not publish a new database root.
+
 The `Performance regression` workflow instead runs asset-free simulation
 differentials and paired core/worker benchmarks. Full world replay needs
 owned assets and is not run on public CI.

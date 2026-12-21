@@ -8,6 +8,7 @@ import star.json_extra;
 import star.list;
 import star.map;
 import star.ordered_map;
+import star.performance;
 import star.rect;
 import star.set;
 import star.small_vector;
@@ -50,8 +51,33 @@ std::expected<void, StarException> WorldServer::WorldPersistence::finish_close(
     return storage->close();
 }
 
+std::expected<void, StarException> WorldServer::request_save() {
+    if (persistence_.saveRequested)
+        Performance::counter(Performance::Metric::SaveCoalesced, 1);
+    persistence_.saveRequested = true;
+    if (auto result = poll_save(); !result)
+        return std::unexpected(std::move(result.error()));
+    return {};
+}
+
+std::expected<bool, StarException> WorldServer::poll_save() {
+    auto idle = persistence_.storage->poll_save();
+    if (!idle || !*idle || !persistence_.saveRequested)
+        return idle;
+    // Sample metadata and sectors in the same owner turn, including on a
+    // coalesced request. Never pair a queued template with a newer entity set.
+    persistence_.saveRequested = false;
+    auto binding = services().content.pin();
+    if (auto saved = persistence_.write_metadata(binding.snapshot(), metadata_,
+                                                 *worldState_.worldTemplate, *spawner_, true);
+        !saved)
+        return std::unexpected(std::move(saved.error()));
+    return false;
+}
+
 std::expected<void, StarException>
 WorldServer::WorldPersistence::sync(WorldServer const& world, ContentSnapshot const& content) {
+    saveRequested = false;
     if (auto saved = write_metadata(content, world.metadata_, *world.worldState_.worldTemplate,
                                     *world.spawner_);
         !saved)
@@ -164,7 +190,7 @@ std::expected<void, StarException> WorldServer::WorldPersistence::read_metadata(
 std::expected<void, StarException>
 WorldServer::WorldPersistence::write_metadata(ContentSnapshot const& content, Metadata const& state,
                                               WorldTemplate const& worldTemplate,
-                                              Spawner const& spawner) {
+                                              Spawner const& spawner, bool autosave) {
     auto result504 = content.get<VersioningDatabase>();
     if (!result504)
         return std::unexpected(std::move(result504.error()));
@@ -207,10 +233,9 @@ WorldServer::WorldPersistence::write_metadata(ContentSnapshot const& content, Me
     auto result508 = versioningDatabase->make_current_versioned_json("WorldMetadata", metadata);
     if (!result508)
         return std::unexpected(std::move(result508.error()));
-    auto result509 = storage->set_world_metadata(std::move(*result508));
-    if (!result509)
-        return std::unexpected(std::move(result509.error()));
-    return {};
+    if (autosave)
+        return storage->request_save(std::move(*result508));
+    return storage->set_world_metadata(*result508);
 }
 
 std::expected<bool, StarException>
@@ -268,6 +293,8 @@ WorldServer::WorldPersistence::region_active(RectI const& region) {
 }
 
 std::expected<void, StarException> WorldServer::WorldPersistence::update(WorldServer& world) {
+    if (auto idle = world.poll_save(); !idle)
+        return std::unexpected(std::move(idle.error()));
     auto tick = world.should_run_this_step_(UpdateTiming::StorageTick);
     if (!tick)
         return std::unexpected(std::move(tick.error()));

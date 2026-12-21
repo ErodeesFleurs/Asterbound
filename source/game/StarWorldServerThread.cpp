@@ -587,7 +587,7 @@ std::expected<void, StarException> WorldServerThread::sync_() {
                                                  worldName_);
     if (!logged)
         return std::unexpected(std::move(logged.error()));
-    return turn.world().sync();
+    return turn.world().request_save();
 }
 
 }  // namespace Star

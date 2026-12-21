@@ -72,10 +72,14 @@ bool ServerTile::is_colliding(CollisionSet const& collisionSet) const {
 }
 
 std::expected<void, StarException> ServerTile::write(DataStream& ds) const {
+    return snapshot().write(ds);
+}
+
+std::expected<void, StarException> ServerTile::Snapshot::write(DataStream& ds) const {
     auto result = ds << foreground << foregroundHueShift << foregroundColorVariant << foregroundMod
                      << foregroundModHueShift << background << backgroundHueShift
-                     << backgroundColorVariant << backgroundMod << backgroundModHueShift
-                     << liquid.liquid << liquid.level << liquid.pressure << liquid.source
+                     << backgroundColorVariant << backgroundMod << backgroundModHueShift << liquid
+                     << std::bit_cast<float>(level) << std::bit_cast<float>(pressure) << source
                      << collision << dungeonId << blockBiomeIndex << environmentBiomeIndex
                      << biomeTransition << rootSource;
     if (!result)

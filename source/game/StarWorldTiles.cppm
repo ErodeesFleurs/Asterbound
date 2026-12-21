@@ -100,6 +100,57 @@ struct ServerTile : public WorldTile {
     ServerTile(ServerTile const&) = default;
     ServerTile& operator=(ServerTile const&) = default;
 
+    // Exactly the persisted fields, without collision geometry or runtime damage.
+    // Float bits distinguish signed zero and preserve NaN payloads on comparison.
+    struct Snapshot {
+        MaterialId foreground;
+        MaterialHue foregroundHueShift;
+        MaterialColorVariant foregroundColorVariant;
+        ModId foregroundMod;
+        MaterialHue foregroundModHueShift;
+        MaterialId background;
+        MaterialHue backgroundHueShift;
+        MaterialColorVariant backgroundColorVariant;
+        ModId backgroundMod;
+        MaterialHue backgroundModHueShift;
+        LiquidId liquid;
+        std::uint32_t level;
+        std::uint32_t pressure;
+        bool source;
+        CollisionKind collision;
+        DungeonId dungeonId;
+        BiomeIndex blockBiomeIndex;
+        BiomeIndex environmentBiomeIndex;
+        bool biomeTransition;
+        std::optional<Vec2I> rootSource;
+
+        bool operator==(Snapshot const&) const = default;
+        [[nodiscard]] std::expected<void, StarException> write(DataStream& ds) const;
+    };
+
+    Snapshot snapshot() const {
+        return {foreground,
+                foregroundHueShift,
+                foregroundColorVariant,
+                foregroundMod,
+                foregroundModHueShift,
+                background,
+                backgroundHueShift,
+                backgroundColorVariant,
+                backgroundMod,
+                backgroundModHueShift,
+                liquid.liquid,
+                std::bit_cast<std::uint32_t>(liquid.level),
+                std::bit_cast<std::uint32_t>(liquid.pressure),
+                liquid.source,
+                collision,
+                dungeonId,
+                blockBiomeIndex,
+                environmentBiomeIndex,
+                biomeTransition,
+                rootSource};
+    }
+
     bool is_colliding(CollisionSet const& collisionSet) const;
 
     [[nodiscard]]
