@@ -118,6 +118,52 @@ TEST(ImageStorageTest, CropsAndClippedCopiesPreserveRawChannelsAcrossByteFormats
     }
 }
 
+TEST(ImageStorageTest, FullWidthRowsPreserveRawChannelsAndClippedTail) {
+    for (auto from : {PixelFormat::BGR24, PixelFormat::BGRA32}) {
+        auto source = patterned_image({37, 4}, from);
+        for (auto to : {PixelFormat::RGB24, PixelFormat::RGBA32}) {
+            auto target = Image::filled({37, 4}, {5, 6, 7, 8}, to);
+            ASSERT_TRUE(target.copy_into({0, 1}, source));
+            auto crop = target.sub_image({0, 1}, {37, 3});
+            ASSERT_TRUE(crop);
+            for (unsigned x = 0; x < 37; ++x) {
+                EXPECT_EQ(*target.get(x, 0), Vec4B(5, 6, 7, to == PixelFormat::RGB24 ? 255 : 8));
+                for (unsigned y = 0; y < 3; ++y) {
+                    auto expected = *source.get(x, y);
+                    if (to == PixelFormat::RGB24)
+                        expected[3] = 255;
+                    EXPECT_EQ(*crop->get(x, y), expected);
+                }
+            }
+            if (from == PixelFormat::BGR24) {
+                Image drawn(37, 3, to);
+                ASSERT_TRUE(drawn.draw_into({0, 0}, source));
+                EXPECT_TRUE(std::ranges::equal(drawn.span(), crop->span()));
+            }
+        }
+    }
+}
+
+TEST(ImageStorageTest, ForwardSelfPasteRepeatsPartialPrefixesAndFeedsLaterRows) {
+    for (auto format : {PixelFormat::BGR24, PixelFormat::RGBA32}) {
+        auto original = patterned_image({37, 5}, format);
+        for (auto offset : {Vec2U(3, 0), Vec2U(23, 0), Vec2U(3, 1)}) {
+            auto expected = original;
+            for (unsigned y = offset[1]; y < 5; ++y)
+                for (unsigned x = offset[0]; x < 37; ++x)
+                    ASSERT_TRUE(expected.set(x, y, *expected.get(x - offset[0], y - offset[1])));
+            auto actual = original;
+            ASSERT_TRUE(actual.copy_into(offset, actual));
+            EXPECT_TRUE(std::ranges::equal(actual.span(), expected.span()));
+            if (format == PixelFormat::BGR24) {
+                actual = original;
+                ASSERT_TRUE(actual.draw_into(offset, actual));
+                EXPECT_TRUE(std::ranges::equal(actual.span(), expected.span()));
+            }
+        }
+    }
+}
+
 TEST(ImageStorageTest, AliasedPasteAndSourceOverRetainForwardFeedback) {
     Image paste(3, 1);
     for (unsigned x = 0; x < 3; ++x)

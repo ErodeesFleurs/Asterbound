@@ -12,6 +12,7 @@ import star.particle_manager;
 import star.rect;
 import star.root;
 import star.simulation_batches;
+import star.simd;
 import star.tile_sector_array;
 import star.vector;
 import star.world_geometry;
@@ -23,7 +24,7 @@ namespace {
 
 // Two adjacent XY rows fill a register without transposing the columns.
 // Keep the exact branch order of approach(), including equality at the goal.
-using Pair = float __attribute__((vector_size(16)));
+using Pair = simd::RawFloat4;
 
 Pair load_pair(std::span<Vec2F const> column, std::size_t i) {
     return std::bit_cast<Pair>(std::array{column[i], column[i + 1]});
@@ -91,9 +92,9 @@ Particle::PresentationState ParticleManager::Columns::state(std::size_t i) const
 }
 
 void ParticleManager::Columns::sample_pose(std::size_t i, ParticleSample& output,
-                                            WorldGeometry const& geometry, float alpha) const {
+                                           WorldGeometry const& geometry, float alpha) const {
     auto const& previous = history[i].previous;
-    if (!flags[i].visualOnly || !std::isfinite(alpha)) {
+    if (!simd::NATIVE_128 || !flags[i].visualOnly || !std::isfinite(alpha)) {
         output.sample_pose_(state(i), previous, destruction[i], geometry, alpha);
         return;
     }
@@ -293,7 +294,7 @@ std::expected<void, StarException> ParticleManager::update_(float dt, RectF cons
             finish(i);
         };
         auto i = first;
-        for (; i + 1 < end; i += 2) {
+        for (; simd::NATIVE_128 && i + 1 < end; i += 2) {
             bool a = visible(i), b = visible(i + 1);
             if (!a || !b) {
                 if (a)
@@ -317,8 +318,9 @@ std::expected<void, StarException> ParticleManager::update_(float dt, RectF cons
             finish(i);
             finish(i + 1);
         }
-        if (i != end && visible(i))
-            single(i);
+        for (; i < end; ++i)
+            if (visible(i))
+                single(i);
         return total;
     };
     // Lazy inputs stay on the owner: a missing asset must not be masked by a
@@ -398,7 +400,8 @@ void ParticleManager::commit_(float dt, std::size_t outputCount, std::size_t tra
             history.timestep = dt;
             history.previous.position = std::exchange(current_.position[i], step.motion.position);
             history.previous.velocity = std::exchange(current_.velocity[i], step.motion.velocity);
-            history.previous.timeToLive = std::exchange(current_.lifetime[i], step.motion.timeToLive);
+            history.previous.timeToLive =
+                std::exchange(current_.lifetime[i], step.motion.timeToLive);
             history.previous.rotation = current_.rotation[i];
             current_.rotation[i] += current_.angularVelocity[i] * dt;
             ++out;

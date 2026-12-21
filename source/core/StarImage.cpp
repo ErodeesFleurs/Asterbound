@@ -141,30 +141,39 @@ void copy_pixels(std::span<std::uint8_t const> input, std::size_t count,
     if constexpr (sourceChannels == destinationChannels) {
         std::ranges::copy(input.first(count * sourceChannels), output.begin());
     } else {
-        auto source = input.first(count * sourceChannels).begin();
-        auto destination = output.first(count * destinationChannels).begin();
         for (std::size_t pixel = 0; pixel != count; ++pixel) {
-            *destination++ = *source++;
-            *destination++ = *source++;
-            *destination++ = *source++;
-            if constexpr (sourceChannels == 4)
-                ++source;
+            auto src = pixel * sourceChannels;
+            auto dst = pixel * destinationChannels;
+            output[dst] = input[src];
+            output[dst + 1] = input[src + 1];
+            output[dst + 2] = input[src + 2];
             if constexpr (destinationChannels == 4)
-                *destination++ = 255;
+                output[dst + 3] = 255;
         }
     }
 }
 
-// Pixel ranges are disjoint, but rows may overlap: keep forward feedback.
-template <std::size_t channelCount>
-requires byte_pixel_channels<channelCount>
-void copy_forward_pixels(std::span<std::uint8_t const> input, std::size_t count,
-                         std::span<std::uint8_t> output) {
-    auto source = input.first(count * channelCount).begin();
-    auto destination = output.first(count * channelCount).begin();
-    for (std::size_t pixel = 0; pixel != count; ++pixel)
-        std::ranges::copy_n(std::next(source, pixel * channelCount), channelCount,
-                            std::next(destination, pixel * channelCount));
+template <std::size_t sourceChannels, std::size_t destinationChannels>
+void copy_rows(std::span<std::uint8_t const> input, std::span<std::uint8_t> output,
+               std::size_t inputStride, std::size_t outputStride, std::size_t width,
+               unsigned height) {
+    if (inputStride == width * sourceChannels && outputStride == width * destinationChannels) {
+        copy_pixels<sourceChannels, destinationChannels>(input, width * height, output);
+        return;
+    }
+    for (unsigned y = 0; y != height; ++y)
+        copy_pixels<sourceChannels, destinationChannels>(input.subspan(y * inputStride), width,
+                                                         output.subspan(y * outputStride));
+}
+
+// A forward self-paste repeats the untouched prefix. Each copy doubles the
+// available prefix without ever reading and writing overlapping byte ranges.
+void repeat_prefix(std::span<std::uint8_t> row, std::size_t filled) {
+    while (filled < row.size()) {
+        auto count = std::min(filled, row.size() - filled);
+        std::ranges::copy(row.first(count), row.subspan(filled).begin());
+        filled += count;
+    }
 }
 
 unsigned source_over_destination_weight(unsigned sourceAlpha, unsigned destinationAlpha) {
@@ -182,37 +191,27 @@ std::uint8_t source_over_alpha(unsigned sourceAlpha, unsigned destinationWeight)
     return static_cast<std::uint8_t>(sourceAlpha + destinationWeight / 255);
 }
 
-template <std::size_t sourceChannels, std::size_t destinationChannels>
-requires(byte_pixel_channels<sourceChannels> && byte_pixel_channels<destinationChannels>)
+template <std::size_t destinationChannels>
+requires byte_pixel_channels<destinationChannels>
 void draw_rows(std::span<std::uint8_t const> input, std::span<std::uint8_t> output,
                std::size_t inputStride, std::size_t outputStride, unsigned width, unsigned height) {
     for (unsigned y = 0; y != height; ++y) {
-        auto inputRow =
-            input.subspan(std::size_t(y) * inputStride, std::size_t(width) * sourceChannels);
+        auto inputRow = input.subspan(std::size_t(y) * inputStride, std::size_t(width) * 4);
         auto outputRow =
             output.subspan(std::size_t(y) * outputStride, std::size_t(width) * destinationChannels);
         for (unsigned x = 0; x != width; ++x) {
-            auto source = inputRow.subspan(std::size_t(x) * sourceChannels, sourceChannels);
+            auto source = inputRow.subspan(std::size_t(x) * 4, 4);
             auto destination =
                 outputRow.subspan(std::size_t(x) * destinationChannels, destinationChannels);
-            if constexpr (sourceChannels == 3) {
-                for (unsigned channel = 0; channel != 3; ++channel)
-                    destination[channel] = source[channel];
-                if constexpr (destinationChannels == 4)
-                    destination[3] = 255;
-            } else {
-                unsigned sourceAlpha = source[3];
-                unsigned destinationAlpha = destinationChannels == 4 ? destination[3] : 255;
-                auto sourceWeight = sourceAlpha * 255;
-                auto destinationWeight =
-                    source_over_destination_weight(sourceAlpha, destinationAlpha);
-                for (unsigned channel = 0; channel != 3; ++channel)
-                    destination[channel] =
-                        source_over_channel(source[channel], destination[channel], sourceWeight,
-                                            destinationWeight);
-                if constexpr (destinationChannels == 4)
-                    destination[3] = source_over_alpha(sourceAlpha, destinationWeight);
-            }
+            unsigned sourceAlpha = source[3];
+            unsigned destinationAlpha = destinationChannels == 4 ? destination[3] : 255;
+            auto sourceWeight = sourceAlpha * 255;
+            auto destinationWeight = source_over_destination_weight(sourceAlpha, destinationAlpha);
+            for (unsigned channel = 0; channel != 3; ++channel)
+                destination[channel] = source_over_channel(source[channel], destination[channel],
+                                                           sourceWeight, destinationWeight);
+            if constexpr (destinationChannels == 4)
+                destination[3] = source_over_alpha(sourceAlpha, destinationWeight);
         }
     }
 }
@@ -492,9 +491,10 @@ std::expected<Image, StarException> Image::sub_image(Vec2U const& pos, Vec2U con
         auto input =
             span().subspan(std::size_t(pos[1]) * sourceStride + std::size_t(pos[0]) * channels);
         auto output = sub.span();
-        for (unsigned y = 0; y != extent[1]; ++y)
-            std::ranges::copy(input.subspan(std::size_t(y) * sourceStride, rowBytes),
-                              output.subspan(std::size_t(y) * rowBytes, rowBytes).begin());
+        if (channels == 3)
+            copy_rows<3, 3>(input, output, sourceStride, rowBytes, extent[0], extent[1]);
+        else
+            copy_rows<4, 4>(input, output, sourceStride, rowBytes, extent[0], extent[1]);
     } else {
         for (unsigned y = 0; y != extent[1]; ++y)
             for (unsigned x = 0; x != extent[0]; ++x) {
@@ -522,21 +522,28 @@ std::expected<void, StarException> Image::copy_into(Vec2U const& pos, Image cons
         auto outputStride = std::size_t(width_) * to;
         auto input = image.span();
         auto output = span().subspan(std::size_t(pos[1]) * outputStride + std::size_t(pos[0]) * to);
-        for (unsigned y = 0; y != height; ++y) {
-            auto inputRow = input.subspan(std::size_t(y) * inputStride, std::size_t(width) * from);
-            auto outputRow = output.subspan(std::size_t(y) * outputStride, std::size_t(width) * to);
-            if (this == &image) {
-                if (from == 3)
-                    copy_forward_pixels<3>(inputRow, width, outputRow);
-                else
-                    copy_forward_pixels<4>(inputRow, width, outputRow);
-            } else if (from == to)
-                std::ranges::copy(inputRow, outputRow.begin());
-            else if (from == 3)
-                copy_pixels<3, 4>(inputRow, width, outputRow);
-            else
-                copy_pixels<4, 3>(inputRow, width, outputRow);
-        }
+        if (this == &image) {
+            // A vertical offset makes each row pair disjoint, but earlier
+            // writes may feed later rows. Never coalesce across that boundary.
+            if (pos[1] == 0) {
+                auto rows = span();
+                for (unsigned y = 0; y != height; ++y)
+                    repeat_prefix(rows.subspan(y * outputStride, outputStride),
+                                  std::size_t(pos[0]) * to);
+            } else {
+                auto rowBytes = std::size_t(width) * from;
+                for (unsigned y = 0; y != height; ++y)
+                    std::ranges::copy(input.subspan(y * inputStride, rowBytes),
+                                      output.subspan(y * outputStride).begin());
+            }
+        } else if (from == 3 && to == 3)
+            copy_rows<3, 3>(input, output, inputStride, outputStride, width, height);
+        else if (from == 3)
+            copy_rows<3, 4>(input, output, inputStride, outputStride, width, height);
+        else if (to == 3)
+            copy_rows<4, 3>(input, output, inputStride, outputStride, width, height);
+        else
+            copy_rows<4, 4>(input, output, inputStride, outputStride, width, height);
         return {};
     }
     // Retain legacy float getter/setter behavior.
@@ -553,24 +560,22 @@ std::expected<void, StarException> Image::copy_into(Vec2U const& pos, Image cons
 }
 
 std::expected<void, StarException> Image::draw_into(Vec2U const& pos, Image const& image) {
+    auto from = image.bytes_per_pixel(), to = bytes_per_pixel();
+    if (from == 3 && (to == 3 || to == 4))
+        return copy_into(pos, image);
     if (pos[0] >= width_ || pos[1] >= height_ || image.empty())
         return {};
     auto width = std::min(image.width(), width_ - pos[0]);
     auto height = std::min(image.height(), height_ - pos[1]);
-    auto from = image.bytes_per_pixel(), to = bytes_per_pixel();
-    if ((from == 3 || from == 4) && (to == 3 || to == 4)) {
+    if (from == 4 && (to == 3 || to == 4)) {
         auto inputStride = std::size_t(image.width()) * from;
         auto outputStride = std::size_t(width_) * to;
         auto input = image.span();
         auto output = span().subspan(std::size_t(pos[1]) * outputStride + std::size_t(pos[0]) * to);
-        if (from == 3 && to == 3)
-            draw_rows<3, 3>(input, output, inputStride, outputStride, width, height);
-        else if (from == 3)
-            draw_rows<3, 4>(input, output, inputStride, outputStride, width, height);
-        else if (to == 3)
-            draw_rows<4, 3>(input, output, inputStride, outputStride, width, height);
+        if (to == 3)
+            draw_rows<3>(input, output, inputStride, outputStride, width, height);
         else
-            draw_rows<4, 4>(input, output, inputStride, outputStride, width, height);
+            draw_rows<4>(input, output, inputStride, outputStride, width, height);
         return {};
     }
     for (unsigned y = 0; y != height; ++y)

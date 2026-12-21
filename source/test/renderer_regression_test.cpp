@@ -2545,7 +2545,7 @@ TEST_F(VulkanRendererRegression, WorldLightFollowsGenerationAndPreviewWithoutNew
                 auto mean = (texel[0] + texel[1] + texel[2]) / 3;
                 auto weight = basis(x - i) * basis(y - j);
                 for (unsigned c = 0; c != rgb.size(); ++c) {
-                    if (site == A || (site == B && previewLiquid)) {
+                    if (site.x() == A.x() || (site == B && previewLiquid)) {
                         auto const& tile = tileAt(site);
                         auto const& mix = tile.liquidId == 2 ? WARM : cool;
                         texel[c] *= 1 - (1 - mean) * (1 - mix[c]) * tile.liquidLevel / 255.0;
@@ -2597,6 +2597,16 @@ TEST_F(VulkanRendererRegression, WorldLightFollowsGenerationAndPreviewWithoutNew
     tileAt(B).liquidLevel = 255;
     draw("preview_b", false, true, B, true);
     draw("preview_b_idle", false, true, B, true);
+    // Vary levels inside a column and switch liquid IDs twice before the preview.
+    for (int y = 22; y <= 26; ++y) {
+        auto& tile = tileAt({A.x(), y});
+        tile.liquidId = y == 25 ? 2 : 1;
+        tile.liquidLevel = y == 24 ? 255 : 128;
+    }
+    draw("mixed_tint_runs", false, true, B, true);
+    for (int y = 22; y <= 26; ++y)
+        if (y != A.y())
+            tileAt({A.x(), y}) = air;
     frame.lightPreviews.front().color.reset();
     draw("liquid_only", false, true, std::nullopt, true);
     frame.lightPreviews.clear();

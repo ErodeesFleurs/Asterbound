@@ -1,5 +1,5 @@
-#include <version>
 import std;
+import star.simd;
 import star.motion_storage;
 import star.simulation_batches;
 import star.performance;
@@ -105,22 +105,22 @@ std::expected<void, StarException> MotionStorage::prepare(float dt, SimulationBa
 }
 
 namespace {
-#if defined(__cpp_lib_simd) && __cpp_lib_simd >= 202506L
-using Float4 = std::simd::vec<float, 4>;
+using simd::Float4;
 
-Float4 load4(auto const& column, std::size_t i) {
-    return Float4([&](auto lane) { return column[i + lane]; });
+bool safe_magnitude(auto u, auto v) {
+    if constexpr (simd::STANDARD) {
+        for (unsigned j = 0; j < 4; ++j)
+            if (!(std::abs(float(u[j])) < 0x1p63f && std::abs(float(v[j])) < 0x1p63f))
+                return false;
+        return true;
+    } else {
+        using Bits = std::uint32_t __attribute__((vector_size(16)));
+        auto absU = std::bit_cast<Bits>(u) & 0x7fffffffu;
+        auto absV = std::bit_cast<Bits>(v) & 0x7fffffffu;
+        constexpr auto TOO_LARGE = std::bit_cast<std::uint32_t>(0x1p63f);
+        return !simd::any((absU >= TOO_LARGE) | (absV >= TOO_LARGE));
+    }
 }
-#else
-using Float4 = float __attribute__((vector_size(16)));
-
-Float4 load4(auto const& column, std::size_t i) {
-    Float4 lanes;
-    // The four bits selected by prepare_range_ belong to one activity word.
-    std::memcpy(&lanes, std::addressof(column[i]), sizeof(lanes));
-    return lanes;
-}
-#endif
 
 // Keep sqrt, division and the boundary decision scalar. An approximate
 // reciprocal in a vector division can add or remove a whole substep.
@@ -153,24 +153,15 @@ std::size_t MotionStorage::prepare_range_(std::size_t first, std::size_t end, bo
         auto const& columns = tile_(i).scalars;
         auto lane = i % 64;
         auto load = [&](MotionScalar field) {
-            return load4(columns[std::to_underlying(field)], lane);
+            return simd::load(
+                std::span(columns[std::to_underlying(field)]).subspan(lane).first<4>());
         };
         auto u = load(MotionScalar::Vx);
         auto v = load(MotionScalar::Vy);
         // Non-finite or overflowing magnitudes need the original normalization
         // and validation at their own turn, not a speculative conversion.
-#if defined(__cpp_lib_simd) && __cpp_lib_simd >= 202506L
-        for (unsigned j = 0; j < 4; ++j)
-            if (!(std::abs(float(u[j])) < 0x1p63f && std::abs(float(v[j])) < 0x1p63f))
-                return false;
-#else
-        using Bits = std::uint32_t __attribute__((vector_size(16)));
-        auto absU = std::bit_cast<Bits>(u) & 0x7fffffffu;
-        auto absV = std::bit_cast<Bits>(v) & 0x7fffffffu;
-        constexpr auto TOO_LARGE = std::bit_cast<std::uint32_t>(0x1p63f);
-        if (__builtin_reduce_or((absU >= TOO_LARGE) | (absV >= TOO_LARGE)))
+        if (!safe_magnitude(u, v))
             return false;
-#endif
         auto steps = step_count({u[0], v[0]}, dt, limit[i]);
         if (!steps || steps > 64)
             return false;
@@ -225,12 +216,10 @@ std::size_t MotionStorage::prepare_range_(std::size_t first, std::size_t end, bo
             // Near the seam use the original floor-based modulus, including
             // rounding at the upper edge. The interior needs no division.
             auto outside = (px < 0.f) | (px >= width - 1.f) | (py < 0.f) | (py >= height);
-#if defined(__cpp_lib_simd) && __cpp_lib_simd >= 202506L
-            if (std::simd::any_of(outside)) {
-#else
-            if (__builtin_reduce_or(outside)) {
-#endif
+            if (simd::any(outside)) {
                 for (unsigned j = 0; j < 4; ++j) {
+                    if (!outside[j])
+                        continue;
                     auto p = geometry.limit({px[j], py[j]});
                     px[j] = p[0];
                     py[j] = p[1];
@@ -248,7 +237,7 @@ std::size_t MotionStorage::prepare_range_(std::size_t first, std::size_t end, bo
     };
 
     std::size_t packedRows = 0;
-    packed = packed && dt >= 0 && is_finite(dt);
+    packed = packed && (simd::STANDARD || simd::NATIVE_128) && dt >= 0 && is_finite(dt);
     for (auto i = first; i < end;) {
         auto const& word = activity_[i / 64];
         auto offset = i % 64;

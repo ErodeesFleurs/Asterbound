@@ -510,18 +510,15 @@ const GameTestRegistration COASTING_FLIGHTS(
         };
         // The first packet crosses both seams and clamps both vertical limits.
         // The second straddles exact step boundaries and includes a stationary row.
-        std::array lanes{Lane{{2047.875f, 800}, {4, 2}},
-                         Lane{{0.125f, 900}, {-4, 2}},
-                         Lane{{51, 2047.875f}, {2, 4}},
-                         Lane{{60, 0.125f}, {2, -4}},
-                         Lane{{11, 821}, {std::nextafter(2.f, 0.f), 0}},
-                         Lane{{51, 821}, {2, 0}},
-                         Lane{{31, 810}, {std::nextafter(2.f, 3.f), 0}},
-                         Lane{{12, 811}, {}},
-                         Lane{{11.125f, 400}, {1.5f, -0.75f}},
-                         Lane{{52.375f, 610}, {-1.5f, 0.25f}},
-                         Lane{{30, 910}, {-0.25f, -1.125f}},
-                         Lane{{1020, 850}, {0.625f, 1.375f}}};
+        std::array lanes{Lane{{2047.875f, 800}, {4, 2}}, Lane{{0.125f, 900}, {-4, 2}},
+                         Lane{{51, 2047.875f}, {2, 4}}, Lane{{60, 0.125f}, {2, -4}},
+                         Lane{{11, 821}, {std::nextafter(2.f, 0.f), 0}}, Lane{{51, 821}, {2, 0}},
+                         Lane{{31, 810}, {std::nextafter(2.f, 3.f), 0}}, Lane{{12, 811}, {}},
+                         Lane{{11.125f, 400}, {1.5f, -0.75f}}, Lane{{52.375f, 610}, {-1.5f, 0.25f}},
+                         Lane{{30, 910}, {-0.25f, -1.125f}}, Lane{{1020, 850}, {0.625f, 1.375f}},
+                         // Only the second lane needs the wrap correction.
+                         Lane{{21, 811}, {1, 0}}, Lane{{2047.9375f, 811}, {1, 0}},
+                         Lane{{23, 811}, {1, 0}}, Lane{{24, 811}, {1, 0}}};
         std::vector<std::shared_ptr<Projectile>> shots;
         auto release = make_scope_exit([&] {
             for (auto const& shot : shots) {

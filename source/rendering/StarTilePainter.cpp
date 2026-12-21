@@ -444,15 +444,23 @@ std::expected<void, StarException> TilePainter::upload_lighting(LightmapUploads&
         }
     }
 
-    for (auto const& tint : lightTints_) {
-        auto liquid = resources_.liquids.at(tint.id);
+    // Resolve each contiguous run once, without sorting edits or retaining
+    // catalog references across reloads. Levels still vary within a run.
+    auto tint = lightTints_.cbegin();
+    auto const end = lightTints_.cend();
+    while (tint != end) {
+        auto const id = tint->id;
+        auto liquid = resources_.liquids.at(id);
         if (!liquid)
             return std::unexpected(std::move(liquid.error()));
-        auto value = colorAt(tint.channel);
-        float darkness = (1.f - value.sum() / 3.0f) * tint.level;
-        edit(tint.channel, value,
-             value.piecewise_multiply(Vec3F::filled(1.f - darkness) +
-                                      liquid->get().bottomLightMix * darkness));
+        auto const& mix = liquid->get().bottomLightMix;
+        do {
+            auto value = colorAt(tint->channel);
+            float darkness = (1.f - value.sum() / 3.0f) * tint->level;
+            edit(tint->channel, value,
+                 value.piecewise_multiply(Vec3F::filled(1.f - darkness) + mix * darkness));
+            ++tint;
+        } while (tint != end && tint->id == id);
     }
     ImageView const image = copied ? composedLight_ : renderData.lightMap;
     auto uploaded = renderer_->set_effect_texture("lightMap", image);
@@ -930,11 +938,14 @@ void TilePainter::update_shadow_grid_(std::span<RectF const> casterBounds) {
         shadowGrid_.reset(size, PixelFormat::RGBA32);
         auto pixels = shadowGrid_.span();
         auto material = materialForeground_.span();
+        // A terrain change rebuilds both prefix bytes below. Emit whole
+        // independent RGBA lanes here instead of two strided byte stores.
         for (std::size_t i = 0; i < pixels.size(); i += 4) {
             float code;
             std::memcpy(&code, material.data() + (i + 3) * sizeof(float), sizeof(float));
-            pixels[i] = code < -1.0f || code >= 2.0f ? 255 : 0;
-            pixels[i + 1] = 0;
+            std::array<std::uint8_t, 4> cell{};
+            cell[0] = code < -1.0f || code >= 2.0f ? 255 : 0;
+            std::memcpy(pixels.data() + i, cell.data(), cell.size());
         }
         shadowCasterCells_.clear();
     }
@@ -1114,7 +1125,8 @@ bool TilePainter::VisibleChunks::matches(RectI const& chunks, WorldRenderData co
     auto compare = [&](Vec2I position, std::span<RenderTile const> column) {
         if (index == columns.size() || columns[index++] != std::pair{position, column.size()})
             return false;
-        auto const same = std::memcmp(tiles.data() + offset, column.data(), column.size_bytes()) == 0;
+        auto const same =
+            std::memcmp(tiles.data() + offset, column.data(), column.size_bytes()) == 0;
         offset += column.size();
         return same;
     };
@@ -1148,7 +1160,8 @@ std::expected<void, StarException> TilePainter::setup_chunks_(WorldCamera const&
 
     auto const now = std::chrono::steady_clock::now();
     auto const refreshInterval = resources_.chunkTimeout / 2;
-    auto const age = std::chrono::duration_cast<std::chrono::milliseconds>(now - visible_.refreshedAt);
+    auto const age =
+        std::chrono::duration_cast<std::chrono::milliseconds>(now - visible_.refreshedAt);
     bool const unchanged = visible_.matches(chunkRange, renderData);
     if (unchanged && age < refreshInterval) {
         framePrepared_ = true;
@@ -1176,10 +1189,12 @@ std::expected<void, StarException> TilePainter::setup_chunks_(WorldCamera const&
         preparedHashes_.resize(count);
         auto const height = static_cast<std::size_t>(chunkRange.height());
         auto compute = [&renderData, hashes = std::span(preparedHashes_), height,
-                        first = chunkRange.min()](std::size_t begin, std::size_t end,
-                                                  std::size_t) -> std::expected<void, StarException> {
+                        first =
+                            chunkRange.min()](std::size_t begin, std::size_t end,
+                                              std::size_t) -> std::expected<void, StarException> {
             for (auto i = begin; i < end; ++i) {
-                auto index = first + Vec2I(static_cast<int>(i / height), static_cast<int>(i % height));
+                auto index =
+                    first + Vec2I(static_cast<int>(i / height), static_cast<int>(i % height));
                 auto result = chunk_hashes_(renderData, index);
                 if (!result)
                     return std::unexpected(std::move(result.error()));
@@ -1194,8 +1209,9 @@ std::expected<void, StarException> TilePainter::setup_chunks_(WorldCamera const&
     for (int x = chunkRange.x_min(); x < chunkRange.x_max(); ++x) {
         for (int y = chunkRange.y_min(); y < chunkRange.y_max(); ++y) {
             Vec2I const index{x, y};
-            auto hashes = parallel ? std::expected<ChunkHashes, StarException>(preparedHashes_[cursor++])
-                                   : chunk_hashes_(renderData, index);
+            auto hashes = parallel
+                              ? std::expected<ChunkHashes, StarException>(preparedHashes_[cursor++])
+                              : chunk_hashes_(renderData, index);
             if (!hashes)
                 return std::unexpected(std::move(hashes.error()));
             auto terrain = get_terrain_chunk_(renderData, index, hashes->first);

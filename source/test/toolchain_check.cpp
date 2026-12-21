@@ -1,6 +1,7 @@
 #include <version>
 import std;
 import star.resource_budget;
+import star.simd;
 
 #if defined(__cpp_exceptions) || defined(__cpp_rtti)
 #error The toolchain check must use the engine ABI
@@ -27,15 +28,14 @@ int main() {
 #else
     std::puts("std::execution senders: not advertised");
 #endif
-#if defined(__cpp_lib_simd) && __cpp_lib_simd >= 202506L
-    using Float4 = std::simd::vec<float, 4>;
-    Float4 lanes([](auto lane) { return static_cast<float>(lane); });
-    if (!std::simd::any_of(lanes > Float4(2.0f)) || std::simd::any_of(lanes > Float4(3.0f)))
+    std::array<float, 5> values{-1, 0, 1, 2, 3};
+    auto lanes = Star::simd::load(std::span(values).subspan<1, 4>());
+    if (!Star::simd::any(lanes > 2.f) || Star::simd::any(lanes > 3.f) ||
+        (lanes * 2.f + lanes)[1] != 3.f)
         return 1;
-    std::puts("std::simd: available");
-#else
-    std::puts("std::simd: not advertised");
-#endif
+    std::printf("std::simd: %s; native 128-bit: %s\n",
+                Star::simd::STANDARD ? "available" : "not advertised",
+                Star::simd::NATIVE_128 ? "yes" : "no");
 
     // A stop may arrive before callback registration. Either ordering must
     // release the worker and retire its reservation exactly once.

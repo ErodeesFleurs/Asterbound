@@ -17,12 +17,13 @@ import star.block_allocator;
 import star.vector;
 import star.algorithm;
 import star.simulation_batches;
+import star.simd;
 namespace Star {
 
 namespace liquid_pressure_detail {
 
-using Float4 = float __attribute__((vector_size(16)));
-using Int4 = std::int32_t __attribute__((vector_size(16)));
+using Float4 = simd::RawFloat4;
+using simd::Int4;
 
 static_assert(sizeof(float) == sizeof(std::int32_t) && sizeof(Float4) == 16 && sizeof(Int4) == 16);
 
@@ -103,24 +104,6 @@ inline Int4 load_bits(std::int32_t const* source) noexcept {
 
 inline void store_bits(float* destination, Int4 value) noexcept {
     std::memcpy(destination, &value, sizeof(value));
-}
-
-inline Float4 load_floats(float const* source) noexcept {
-    Float4 result;
-    std::memcpy(&result, source, sizeof(result));
-    return result;
-}
-
-inline Float4 floats_of(Int4 bits) noexcept {
-    Float4 result;
-    std::memcpy(&result, &bits, sizeof(result));
-    return result;
-}
-
-inline Int4 bits_of(Float4 floats) noexcept {
-    Int4 result;
-    std::memcpy(&result, &floats, sizeof(result));
-    return result;
 }
 
 }  // namespace liquid_pressure_detail
@@ -297,23 +280,22 @@ private:
         std::vector<std::size_t> indices;
         std::vector<float> pressures;
         std::vector<float> levels;
-        std::vector<float> heads;
-        std::vector<std::int32_t> openMasks;
+        // The two passes never overlap. Store either the upstream pressure
+        // bits or the open-cell mask, not two full columns of reserved space.
+        std::vector<std::int32_t> top;
 
         void clear() noexcept {
             indices.clear();
             pressures.clear();
             levels.clear();
-            heads.clear();
-            openMasks.clear();
+            top.clear();
         }
 
         void reserve(std::size_t count) {
             indices.reserve(count);
             pressures.reserve(count);
             levels.reserve(count);
-            heads.reserve(count);
-            openMasks.reserve(count);
+            top.reserve(count);
         }
     };
     PressureScratch pressureScratch_;
@@ -852,18 +834,20 @@ void LiquidCellEngine<LiquidId>::compute_pressure_range_(PressureScratch& scratc
     Int4 const one = int4(0x3f800000);
     std::size_t i = first;
     if constexpr (phase == PressurePhase::Apply) {
-        auto const* heads = scratch.heads.data();
-        for (; last - i >= LANES; i += LANES) {
+        auto const* heads = scratch.top.data();
+        for (; simd::NATIVE_128 && last - i >= LANES; i += LANES) {
             Int4 const clamped = ordered_bits<false>(load_bits(levels + i), one);
-            Float4 const raised = load_floats(heads + i) + floats_of(clamped);
+            auto raised =
+                std::bit_cast<Float4>(load_bits(heads + i)) + std::bit_cast<Float4>(clamped);
             store_bits(pressures + i,
-                       ordered_bits<true>(load_bits(pressures + i), bits_of(raised)));
+                       ordered_bits<true>(load_bits(pressures + i), std::bit_cast<Int4>(raised)));
         }
         for (; i < last; ++i)
-            pressures[i] = compute_pressure_value_<phase>(pressures[i], levels[i], heads[i], false);
+            pressures[i] = compute_pressure_value_<phase>(pressures[i], levels[i],
+                                                          std::bit_cast<float>(heads[i]), false);
     } else {
-        auto const* openMasks = scratch.openMasks.data();
-        for (; last - i >= LANES; i += LANES) {
+        auto const* openMasks = scratch.top.data();
+        for (; simd::NATIVE_128 && last - i >= LANES; i += LANES) {
             Int4 const clamped = ordered_bits<false>(load_bits(levels + i), one);
             Int4 const raised = ordered_bits<true>(load_bits(pressures + i), clamped);
             Int4 const open = load_bits(openMasks + i);
@@ -927,7 +911,7 @@ std::expected<void, StarException> LiquidCellEngine<LiquidId>::pressure_phase_()
                 scratch.indices.push_back(i);
                 scratch.pressures.push_back(cell.pressure);
                 scratch.levels.push_back(above.level);
-                scratch.heads.push_back(above.pressure);
+                scratch.top.push_back(std::bit_cast<std::int32_t>(above.pressure));
             } else {
                 set_pressure_(compute_pressure_value_<phase>(cell.pressure, above.level,
                                                              above.pressure, false),
@@ -949,7 +933,7 @@ std::expected<void, StarException> LiquidCellEngine<LiquidId>::pressure_phase_()
                 scratch.indices.push_back(i);
                 scratch.pressures.push_back(cell.pressure);
                 scratch.levels.push_back(cell.level);
-                scratch.openMasks.push_back(open ? -1 : 0);
+                scratch.top.push_back(open ? -1 : 0);
             } else {
                 set_pressure_(compute_pressure_value_<phase>(cell.pressure, cell.level, 0.0f, open),
                               cell);

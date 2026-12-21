@@ -394,10 +394,8 @@ option(STAR_TOOLCHAIN_CHECK_ONLY "Build only the native C++ module check" OFF)
 if(STAR_TOOLCHAIN_CHECK_ONLY)
   enable_testing()
   add_executable(toolchain_check test/toolchain_check.cpp)
-  target_sources(
-    toolchain_check
-    PRIVATE FILE_SET CXX_MODULES FILES core/StarResourceBudget.cppm
-  )
+  target_sources(toolchain_check PRIVATE FILE_SET CXX_MODULES FILES
+                 core/StarResourceBudget.cppm core/StarSimd.cppm)
   target_link_libraries(toolchain_check PRIVATE star_build_config star_std)
   target_compile_definitions(
     toolchain_check

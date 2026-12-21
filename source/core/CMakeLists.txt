@@ -72,6 +72,7 @@ target_sources(
         StarXXHash.cppm
         StarDirectoryWatch.cppm
         StarResourceBudget.cppm
+        StarSimd.cppm
         StarJson.cppm
         StarLogging.cppm
         StarLua.cppm

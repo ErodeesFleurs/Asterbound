@@ -933,6 +933,12 @@ columns. `packed_rows` excludes scalar tails; the 1,027-row case deliberately
 leaves three. Each run checks the plans against scalar results outside the
 timer. Use `EntityTick` rather than these timings for whole-world throughput.
 
+`toolchain_check` reports standard SIMD and native 128-bit support separately.
+Use `MotionStorage.*`, `ParticlePresentation.*` and `LiquidEngine.*` for
+mixed wrapped lanes, scalar tails and ordered pressure comparisons, including
+signed zero and non-finite inputs. Run `ImageStorageTest.*` for channel
+conversion, clipping and overlapping copies.
+
 `EntityTick` and `EntityTickScalar` also accept 50000 and 100000. Run one
 scale per process; compare final movement, warm percentiles and startup
 separately. `motion.classify` measures dense dispatch selection;
