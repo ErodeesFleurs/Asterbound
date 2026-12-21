@@ -17,10 +17,10 @@ import star.player;
 import star.player_factory;
 import star.rebuilder;
 import star.resource_graph;
+import star.root;
 import star.status_types;
 
 namespace Star {
-class Root;
 
 namespace {
 
@@ -94,6 +94,7 @@ PlayerConfig::create(Root& root, Json const& json) {
         return std::unexpected(std::move(deployment.error()));
     auto config = std::make_shared<PlayerConfig>(ConstructionKey{}, std::move(*timing),
                                                  std::move(*deployment));
+    config->publication = root.content().publication();
     auto identityConfig = json.get("defaultHumanoidIdentity", {});
     if (!identityConfig)
         return std::unexpected(std::move(identityConfig.error()));
@@ -236,6 +237,24 @@ PlayerConfig::create(Root& root, Json const& json) {
             effects.push_back(std::move(*effect));
         }
     }
+
+    auto read = [&](String const& key, auto decode) -> decltype(decode(json)) {
+        auto value = json_detail::require_field(json, key);
+        if (!value)
+            return std::unexpected(AssetException(
+                Star::format("Could not read JSON value /player.config:{}", key), value.error()));
+        return decode(value->get()).transform_error([&](StarException error) {
+            return std::move(error).with_context(Star::format("Reading /player.config:{}", key));
+        });
+    };
+    auto message = [](Json const& value) { return value.to_string(); };
+    config->nametagColor = read("nametagColor", json_to_vec3b);
+    config->blueprintAlreadyKnown = read("blueprintAlreadyKnown", message);
+    config->blueprintUnlock = read("blueprintUnlock", message);
+    config->collectableUnlock = read("collectableUnlock", message);
+    config->teleportInStatusEffects = read("teleportInStatusEffects", [](Json const& value) {
+        return json_to_list<EphemeralStatusEffect>(value, json_to_ephemeral_status_effect);
+    });
     return config;
 }
 

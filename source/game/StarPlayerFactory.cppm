@@ -70,6 +70,7 @@ public:
     [[nodiscard]] static std::expected<std::shared_ptr<PlayerConfig const>, StarException>
     create(Root& root, Json const& json);
 
+    std::uint64_t publication;
     HumanoidIdentity defaultIdentity;
     Humanoid::HumanoidTiming humanoidTiming;
 
@@ -115,6 +116,13 @@ public:
     List<PersistentStatusEffect> foodLowStatusEffects;
     List<PersistentStatusEffect> foodEmptyStatusEffects;
     List<PersistentStatusEffect> inCinematicStatusEffects;
+
+    // Only the action using a field should report its failure.
+    std::expected<Vec3B, StarException> nametagColor;
+    std::expected<String, StarException> blueprintAlreadyKnown;
+    std::expected<String, StarException> blueprintUnlock;
+    std::expected<String, StarException> collectableUnlock;
+    std::expected<List<EphemeralStatusEffect>, StarException> teleportInStatusEffects;
 };
 
 class PlayerFactory {
@@ -126,6 +134,10 @@ public:
     create(ResourceInputs<PlayerFactory> const& inputs, Root& root);
     PlayerFactory(ConstructionKey, Root& root, std::shared_ptr<PlayerConfig const> config,
                   std::shared_ptr<Rebuilder> rebuilder);
+
+    std::shared_ptr<PlayerConfig const> config() const {
+        return config_;
+    }
 
     [[nodiscard]] std::expected<std::shared_ptr<Player>, StarException> create(
         std::optional<std::reference_wrapper<StringMap<String> const>> scriptContexts = {}) const;

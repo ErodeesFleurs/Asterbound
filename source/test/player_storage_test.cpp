@@ -3,6 +3,7 @@
 
 import std;
 import star.algorithm;
+import star.asset_dependencies;
 import star.assets;
 import star.byte_array;
 import star.codex;
@@ -34,9 +35,11 @@ import star.player_tech;
 import star.player_types;
 import star.root;
 import star.root_lua_bindings;
+import star.status_controller;
 import star.string;
 import star.tech_database;
 import star.uuid;
+import star.vector;
 import star.versioning_database;
 
 using namespace Star;
@@ -799,6 +802,83 @@ const GameTestRegistration FACTORY_DEFAULTS(
                           !parse("defaultItems", JsonObject{}),
                       "null lists use their empty defaults; a null blueprint container or a "
                       "non-array item list is invalid");
+    });
+
+const GameTestRegistration FACTORY_LIVE_SETTINGS(
+    "PlayerFactory", "LiveSettingsFollowBoundContentWithoutReadingEvictedAssets",
+    [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto overlay = File::relative_to(*directory, "assets");
+        ASSERT_TRUE(File::create_directory(overlay));
+        ASSERT_TRUE(File::write_file(String(R"({"name":"snapshot-arrival","defaultDuration":5})"),
+                                     File::relative_to(overlay, "arrival.statuseffect")));
+        auto patch = File::relative_to(overlay, "player.config.patch");
+        ASSERT_TRUE(File::write_file(String(R"([
+            {"op":"replace","path":"/nametagColor","value":false},
+            {"op":"replace","path":"/teleportInStatusEffects","value":["snapshot-arrival",false]},
+            {"op":"replace","path":"/blueprintUnlock","value":"Learn <ItemName>"},
+            {"op":"remove","path":"/blueprintAlreadyKnown"}
+        ])"), patch));
+        auto settings = fixture.root_settings();
+        settings.assetSources.push_back(overlay);
+        settings.assetsSettings.budget.jsonBytes = 0;
+        settings.storageDirectory = File::relative_to(*directory, "storage");
+        settings.runtimeConfigFile = {};
+        settings.logDirectory = {};
+        settings.logFile = {};
+        settings.includeUGC = false;
+        auto created = Root::create(std::move(settings));
+        ASSERT_TRUE(created) << created.error().what();
+        auto& root = **created;
+        auto factory = root.content().get<PlayerFactory>();
+        ASSERT_TRUE(factory) << factory.error().what();
+        auto made = (*factory)->create();
+        ASSERT_TRUE(made) << made.error().what();
+        auto& player = **made;
+        auto blueprint = ItemDescriptor::create("perfectlygenericitem", 1,
+                                                 JsonObject{{"shortdescription", "Snapshot"}});
+        ASSERT_TRUE(blueprint);
+        ASSERT_EQ(player.add_blueprint(*blueprint), true);
+        EXPECT_EQ(player.pull_queued_messages(), List<String>({"Learn Snapshot"}));
+        EXPECT_EQ(player.add_blueprint(*blueprint), false);
+        EXPECT_FALSE(player.add_blueprint(*blueprint, true));
+        EXPECT_TRUE(player.pull_queued_messages().empty());
+        auto color = player.nametag_color();
+        ASSERT_FALSE(color);
+        EXPECT_TRUE(color.error().is<JsonException>());
+        auto arrival = player.teleport_in();
+        ASSERT_FALSE(arrival);
+        EXPECT_TRUE(arrival.error().is<JsonException>());
+        EXPECT_FALSE(player.status_controller().unique_status_effect_active("snapshot-arrival"));
+
+        auto previous = root.content().capture();
+        ASSERT_TRUE(File::write_file(String(R"([
+            {"op":"replace","path":"/nametagColor","value":[11,22,33]},
+            {"op":"replace","path":"/teleportInStatusEffects","value":[{"effect":"snapshot-arrival"}]},
+            {"op":"replace","path":"/blueprintAlreadyKnown","value":"Known <ItemName>"}
+        ])"), patch));
+        ASSERT_TRUE(root.hot_reload());
+        auto assets = root.assets();
+        ASSERT_TRUE(assets);
+        (*assets)->clear_cache();
+        AssetReads reads;
+        {
+            AssetReadScope scope(reads);
+            EXPECT_EQ(player.nametag_color(), Vec3B(11, 22, 33));
+            EXPECT_EQ(player.nametag_color(), Vec3B(11, 22, 33));
+            {
+                auto binding = previous.bind();
+                EXPECT_FALSE(player.nametag_color());
+            }
+            EXPECT_EQ(player.nametag_color(), Vec3B(11, 22, 33));
+        }
+        EXPECT_TRUE(reads.paths.empty());
+        EXPECT_EQ(player.add_blueprint(*blueprint, true), false);
+        EXPECT_EQ(player.pull_queued_messages(), List<String>({"Known Snapshot"}));
+        ASSERT_TRUE(player.teleport_in());
+        EXPECT_TRUE(player.status_controller().unique_status_effect_active("snapshot-arrival"));
     });
 
 const GameTestRegistration FACTORY_REPAIR(

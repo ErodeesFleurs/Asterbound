@@ -743,6 +743,8 @@ private:
                        std::optional<std::reference_wrapper<bool>> effectsStarted);
     [[nodiscard]] std::expected<void, StarException> drop_item_(ItemDescriptor const& item);
     explicit Player(Root& root);
+    [[nodiscard]] std::expected<std::shared_ptr<PlayerConfig const>, StarException>
+    live_config_() const;
     [[nodiscard]] std::expected<std::optional<String>, StarException>
     process_radio_message_(Json const& config, float delay);
     void enqueue_radio_message_(RadioMessage&& message);
@@ -793,6 +795,8 @@ private:
 
     std::optional<std::reference_wrapper<Input>> input_;
     std::shared_ptr<PlayerConfig const> config_;
+    // Creation settings stay fixed; only formerly dynamic fields follow the bound publication.
+    mutable std::shared_ptr<PlayerConfig const> liveConfig_;
 
     NetElementTopGroup netGroup_;
 

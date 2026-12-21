@@ -3009,16 +3009,12 @@ std::expected<bool, StarException> Player::add_blueprint(ItemDescriptor const& d
     auto item = (*database)->item(descriptor);
     if (!item)
         return std::unexpected(std::move(item.error()));
-    auto assets = root().assets();
-    if (!assets)
-        return std::unexpected(std::move(assets.error()));
-    auto message = known ? (*assets)->json("/player.config:blueprintAlreadyKnown")
-                         : (*assets)->json("/player.config:blueprintUnlock");
-    if (!message)
-        return std::unexpected(std::move(message.error()));
-    auto text = message->to_string();
+    auto config = live_config_();
+    if (!config)
+        return std::unexpected(std::move(config.error()));
+    auto const& text = known ? (*config)->blueprintAlreadyKnown : (*config)->blueprintUnlock;
     if (!text)
-        return std::unexpected(std::move(text.error()));
+        return std::unexpected(text.error());
     auto formatted = text->replace("<ItemName>", (*item)->friendly_name());
     if (!formatted)
         return std::unexpected(std::move(formatted.error()));
@@ -3049,12 +3045,10 @@ std::expected<bool, StarException> Player::add_collectable(String const& collect
     auto entry = (*database)->collectable(collectionName, collectableName);
     if (!entry)
         return std::unexpected(std::move(entry.error()));
-    auto assets = root().assets();
-    if (!assets)
-        return std::unexpected(std::move(assets.error()));
-    auto message = (*assets)
-                       ->json("/player.config:collectableUnlock")
-                       .and_then([](Json const& value) { return value.to_string(); })
+    auto config = live_config_();
+    if (!config)
+        return std::unexpected(std::move(config.error()));
+    auto message = (*config)->collectableUnlock
                        .and_then([&](String const& text) {
                            return text.replace("<collectable>", entry->title);
                        })
@@ -4290,27 +4284,13 @@ std::expected<void, StarException> Player::teleport_in() {
         !result)
         return std::unexpected(std::move(result.error()));
     teleportTimer_ = deployment_->is_deployed() ? config_->deployInTime : config_->teleportInTime;
-    auto assetsResult = root().assets();
-    if (!assetsResult)
-        return std::unexpected(std::move(assetsResult.error()));
-    auto assets = std::move(*assetsResult);
-    auto jsonResult = assets->json("/player.config:teleportInStatusEffects");
-    if (!jsonResult)
-        return std::unexpected(std::move(jsonResult.error()));
-    auto json = std::move(*jsonResult);
-    auto arrayResult = json.to_array();
-    if (!arrayResult)
-        return std::unexpected(std::move(arrayResult.error()));
-    auto array = std::move(*arrayResult);
-    List<EphemeralStatusEffect> effects;
-    for (auto const& entry : array) {
-        auto effectResult = json_to_ephemeral_status_effect(entry);
-        if (!effectResult)
-            return std::unexpected(std::move(effectResult.error()));
-        auto effect = std::move(*effectResult);
-        effects.push_back(std::move(effect));
-    }
-    return statusController_->add_ephemeral_effects(effects);
+    auto config = live_config_();
+    if (!config)
+        return std::unexpected(std::move(config.error()));
+    auto const& effects = (*config)->teleportInStatusEffects;
+    if (!effects)
+        return std::unexpected(effects.error());
+    return statusController_->add_ephemeral_effects(*effects);
 }
 
 std::expected<void, StarException> Player::teleport_abort() {
@@ -4430,15 +4410,10 @@ bool Player::display_nametag() const {
 }
 
 std::expected<Vec3B, StarException> Player::nametag_color() const {
-    auto assetsResult = root().assets();
-    if (!assetsResult)
-        return std::unexpected(std::move(assetsResult.error()));
-    auto assets = std::move(*assetsResult);
-    auto colorResult = assets->json("/player.config:nametagColor");
-    if (!colorResult)
-        return std::unexpected(std::move(colorResult.error()));
-    auto color = std::move(*colorResult);
-    return json_to_vec3b(color);
+    auto config = live_config_();
+    if (!config)
+        return std::unexpected(std::move(config.error()));
+    return (*config)->nametagColor;
 }
 
 std::expected<Vec2F, StarException> Player::nametag_origin() const {
@@ -4767,6 +4742,24 @@ std::shared_ptr<ActorMovementController> Player::movement_controller_ptr() {
 
 std::shared_ptr<PlayerConfig const> Player::config() const {
     return config_;
+}
+
+std::expected<std::shared_ptr<PlayerConfig const>, StarException> Player::live_config_() const {
+    auto& content = root().content();
+    auto publication = content.publication();
+    if (config_->publication == publication)
+        return config_;
+    // Concurrent readers may be bound to different snapshots. Return our own
+    // resolved value even if a reader on another publication replaces the cache.
+    auto live = std::atomic_load(&liveConfig_);
+    if (live && live->publication == publication)
+        return live;
+    auto factory = content.get<PlayerFactory>();
+    if (!factory)
+        return std::unexpected(std::move(factory.error()));
+    live = (*factory)->config();
+    std::atomic_store(&liveConfig_, live);
+    return live;
 }
 
 std::shared_ptr<Songbook> Player::songbook() const {
