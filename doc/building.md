@@ -20,7 +20,7 @@ Run commands from the repository root unless a step changes directories.
 
 | Component | Requirement |
 |---|---|
-| Language | C++23 with named modules and `import std`; C++26 is opt-in |
+| Language | C++26 with named modules and `import std`; C++23 is available for comparison |
 | Compiler | [xclang 23.1.6.2](https://github.com/clice-io/xclang/releases/tag/23.1.6.2), LLVM 23.1.6, bundled libc++ |
 | Build tools | CMake 3.28+, Ninja 1.11+ |
 | Dependencies | Nix, or vcpkg with this repository's overlay ports/triplets |
@@ -76,23 +76,26 @@ build flags, GPU feature requirements, or on-disk pixel formats.
 
 Lua is fetched from the official [`lua/lua`](https://github.com/lua/lua) GitHub repository at the Lua 5.5.1 commit pinned by the [source URL and archive hash](../cmake/dependencies/lua.json), then receives the [project patch](../cmake/patches/lua-openstarbound.patch). Git is required unless using Nix or supplying prepatched Lua sources. Both CMake and Nix use the same lock and patch; prepatched source overrides must expose `lua.h` and the C sources directly at their root.
 
-### C++23 and experimental C++26
+### C++26 and C++23 comparison builds
 
-`-DSTAR_EXPERIMENTAL_CXX26=ON` selects C++26 for the engine and its standard
-library module. Use a separate build tree and runtime directory for each mode;
-never reuse BMIs between them. Release presets still default to C++23.
+CMake, release presets and Nix packages build the engine and its standard
+library module in C++26 mode by default. When upgrading, use a fresh build
+tree without the former `STAR_EXPERIMENTAL_CXX26` flag. Keep separate build
+and runtime directories for each mode; never reuse BMIs between them.
+Language mode alone does not enable stdexec or require native standard-library
+senders or SIMD.
 
 For a fast check with the pinned `XCLANG_ROOT` and native SDK, run from the
 repository root, without vcpkg, Lua, GoogleTest or game assets:
 
 ```sh
 cmake -S source -B build/check26 -G Ninja --toolchain "$PWD/triplets/toolchain.cmake" \
-  -DSTAR_TOOLCHAIN_CHECK_ONLY=ON -DSTAR_EXPERIMENTAL_CXX26=ON -DCMAKE_BUILD_TYPE=Release
+  -DSTAR_TOOLCHAIN_CHECK_ONLY=ON -DCMAKE_BUILD_TYPE=Release
 cmake --build build/check26
 ctest --test-dir build/check26 --no-tests=error -V
 ```
 
-Use `build/check23` and `-DSTAR_EXPERIMENTAL_CXX26=OFF` for the baseline. In
+Use `build/check23` and `-DSTAR_CXX_STANDARD=23` for the baseline. In
 `nix develop`, omit `--toolchain` and its argument to use the shell's native
 compiler and scanner wrappers. The manual [C++ toolchain matrix](../.github/workflows/toolchain.yml)
 runs both modes on Linux x64/ARM64, Windows x64 and macOS ARM64. It checks

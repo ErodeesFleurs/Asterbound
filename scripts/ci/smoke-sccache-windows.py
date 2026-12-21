@@ -5,12 +5,12 @@ import argparse
 import hashlib
 import json
 import os
-from pathlib import Path
 import shutil
 import socket
 import subprocess
 import tempfile
 import time
+from pathlib import Path
 
 
 def gnu_quote(argument):
@@ -24,8 +24,7 @@ def run(command, *, cwd, env):
         env=env,
         check=True,
         timeout=120,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        capture_output=True,
         text=True,
         encoding="utf-8",
         errors="replace",
@@ -68,7 +67,7 @@ def exercise(sccache, compiler, work, env):
     response = work / "incoming café.rsp"
     arguments = [
         "--target=x86_64-w64-mingw32",
-        "-std=c++23",
+        "-std=c++26",
         "-fno-exceptions",
         "-fno-rtti",
         "-c",
@@ -105,7 +104,7 @@ def exercise(sccache, compiler, work, env):
             cwd=work,
             env=env,
         )
-        result = subprocess.run([str(executable)], cwd=work, env=env, timeout=30)
+        result = subprocess.run([str(executable)], check=False, cwd=work, env=env, timeout=30)
         if result.returncode != value:
             raise RuntimeError(
                 f"compiled program returned {result.returncode}, expected {value}"

@@ -94,16 +94,18 @@ configure_file(
 
 list(APPEND CMAKE_MODULE_PATH "${PROJECT_SOURCE_DIR}/../cmake")
 
-option(
-  STAR_EXPERIMENTAL_CXX26
-  "Build the engine and its std module in experimental C++26 mode"
-  OFF
-)
-if(STAR_EXPERIMENTAL_CXX26)
-  set(CMAKE_CXX_STANDARD 26)
-else()
-  set(CMAKE_CXX_STANDARD 23)
+set(STAR_CXX_STANDARD "26" CACHE STRING
+    "C++ standard for the engine and its std module")
+set_property(CACHE STAR_CXX_STANDARD PROPERTY STRINGS 23 26)
+if(NOT STAR_CXX_STANDARD MATCHES "^(23|26)$")
+  message(FATAL_ERROR "STAR_CXX_STANDARD must be 23 or 26")
 endif()
+if(DEFINED STAR_EXPERIMENTAL_CXX26)
+  message(FATAL_ERROR
+    "STAR_EXPERIMENTAL_CXX26 was removed. Use a fresh build directory "
+    "for C++26 (default) or -DSTAR_CXX_STANDARD=23.")
+endif()
+set(CMAKE_CXX_STANDARD "${STAR_CXX_STANDARD}")
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 include(CheckCXXSourceCompiles)

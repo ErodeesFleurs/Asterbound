@@ -35,11 +35,14 @@ jobs:
           TARGET: ${{ matrix.target }}
           MACOSX_DEPLOYMENT_TARGET: '14.0'
         run: |
-          for standard in 23 26; do
+          for standard in 26 23; do
             build="build/check$standard"
+            flags=()
+            if [[ $standard == 23 ]]; then flags+=(-DSTAR_CXX_STANDARD=23); fi
             cmake -S source -B "$build" -G Ninja --toolchain "$GITHUB_WORKSPACE/triplets/toolchain.cmake" \
               -DXCLANG_TARGET="$TARGET" -DCMAKE_BUILD_TYPE=Release -DSTAR_TOOLCHAIN_CHECK_ONLY=ON \
-              -DSTAR_EXPERIMENTAL_CXX26="$([[ $standard == 26 ]] && echo ON || echo OFF)"
+              "${flags[@]}"
+            grep -Eq "^STAR_CXX_STANDARD:STRING=${standard}[[:space:]]*$" "$build/CMakeCache.txt"
             cmake --build "$build"
             ctest --test-dir "$build" --no-tests=error -V
           done

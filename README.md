@@ -51,7 +51,7 @@ ASTERBOUND_ASSETS=/path/to/Starbound/assets ./result/bin/asterbound
 ```
 
 See [NixOS setup](doc/building.md#nixos) for feature configuration and development shells.
-Native builds on other platforms require C++23, CMake, Ninja and the pinned xclang
+Native builds on other platforms default to C++26 with CMake, Ninja and the pinned xclang
 toolchain; see [platform instructions](doc/building.md#native-cmake-presets).
 GCC, Apple Clang and MSVC builds are unsupported.
 

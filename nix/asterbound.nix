@@ -374,6 +374,7 @@ stdenv.mkDerivation {
   '';
   cmakeFlags = [
     (lib.cmakeFeature "STAR_SOURCE_IDENTIFIER" sourceIdentifier)
+    (lib.cmakeFeature "STAR_CXX_STANDARD" "26")
     (lib.cmakeFeature "FETCHCONTENT_SOURCE_DIR_STAR_LUA" "${luaSource}")
     (lib.cmakeBool "STAR_BUILD_GUI" guiSupport)
     # Maintenance utilities are not part of the installed distribution.
