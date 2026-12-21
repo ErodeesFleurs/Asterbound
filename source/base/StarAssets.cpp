@@ -2825,7 +2825,7 @@ std::expected<void, StarException> Assets::publish_queued_assets_(std::span<Asse
         for (auto& id : ids) {
             if (auto entry = assetsCache_.find(id); entry != assetsCache_.end()) {
                 ++cacheUsage_.hits;
-                freshen_(entry);
+                freshen_(entry, true);
             } else if (!assetErrors_.contains(id)) {
                 ++cacheUsage_.misses;
                 queued += queue_.try_emplace(std::move(id), QueuePriority::Load).second;
@@ -2855,7 +2855,7 @@ Assets::try_asset_(AssetId const& id) const {
     }
     if (auto entry = assetsCache_.find(id); entry != assetsCache_.end()) {
         ++cacheUsage_.hits;
-        freshen_(entry);
+        freshen_(entry, true);
         if (id.type == AssetType::Audio)
             queue_hot_audio_(id, cached_data_ref<AudioData>(*entry->second)->get());
         AssetReadScope::replay(entry->second->reads);
@@ -3653,7 +3653,7 @@ Assets::load_asset_(AssetId const& id) const {
     if (auto error = assetErrors_.find_ref(id))
         return std::unexpected(error->get().error);
     if (auto entry = assetsCache_.find(id); entry != assetsCache_.end()) {
-        freshen_(entry);
+        freshen_(entry, true);
         return entry->second;
     }
     if (queue_.value(id, QueuePriority::None) == QueuePriority::Working)

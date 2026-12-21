@@ -604,7 +604,7 @@ private:
     WorkingSet& working_set_(AssetType type) const;
     static void move_to_(Tier& tier, Entry entry);
     void admit_(AssetId const& id, std::shared_ptr<AssetData> const& asset, bool expensive) const;
-    void freshen_(Entry entry, bool promote = true) const;
+    void freshen_(Entry entry, bool promote) const;
     void detach_(Entry entry) const;
     bool eligible_(Entry entry) const;
     void retire_(Entry entry, Retired& retired) const;
