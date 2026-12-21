@@ -7,6 +7,7 @@ import star.widget;
 namespace Star {
 
 class GuiContext;
+class LabelWidget;
 
 class Layout : public Widget {
 public:
@@ -22,6 +23,15 @@ public:
     }
 protected:
     [[nodiscard]] std::expected<void, StarException> refresh_labels_();
+    bool needs_layout_() const noexcept {
+        return childGeometryChanged || childPositionChanged;
+    }
+    void layout_complete_() noexcept {
+        childGeometryChanged = false;
+        childPositionChanged = false;
+    }
+private:
+    std::vector<std::reference_wrapper<LabelWidget>> labels_;
 };
 
 }  // namespace Star

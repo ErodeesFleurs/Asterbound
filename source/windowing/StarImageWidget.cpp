@@ -110,6 +110,13 @@ std::expected<String, StarException> ImageWidget::image() const {
 }
 
 std::expected<void, StarException> ImageWidget::set_image(String const& image) {
+    // A Lua override may have installed custom drawables with the same path or
+    // changed the measured size. Only reuse a plain source and recheck its epoch.
+    if (image.empty() && baseDrawables_.empty() && size() == Vec2I{})
+        return {};
+    if (imageSource_ && !image.empty() &&
+        matches_image(baseDrawables_.front().image_part().image, image))
+        return apply_layout_(layout_);
     return set_image(image, layout_);
 }
 
@@ -131,17 +138,6 @@ std::expected<void, StarException> ImageWidget::set_image(String const& image,
     baseDrawables_ = std::move(source);
     imageSource_ = true;
     return {};
-}
-
-std::expected<void, StarException> ImageWidget::set_list_background(String const& image) {
-    // Lua may have replaced the source (including a custom drawable with the
-    // same path) or overridden its size. Reuse only our own plain image.
-    if (image.empty() && baseDrawables_.empty() && size() == Vec2I{})
-        return {};
-    if (imageSource_ && !image.empty() &&
-        matches_image(baseDrawables_.front().image_part().image, image))
-        return apply_layout_(layout_);
-    return set_image(image);
 }
 
 std::expected<void, StarException> ImageWidget::set_drawables(List<Drawable> drawables) {

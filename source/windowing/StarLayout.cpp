@@ -9,13 +9,18 @@ import star.layout;
 namespace Star {
 
 std::expected<void, StarException> Layout::refresh_labels_() {
-    // Font and scale changes can affect intrinsic size even before the next draw.
-    for (auto const& child : members) {
-        if (auto label = as_ref<LabelWidget>(*child)) {
-            if (auto refreshed = label->get().refresh_layout(); !refreshed)
-                return refreshed;
-        }
+    // Attach/detach invalidates borrowed labels, including equal-size replacements.
+    if (childStructureChanged) {
+        labels_.clear();
+        for (auto const& child : members)
+            if (auto label = as_ref<LabelWidget>(*child))
+                labels_.push_back(*label);
+        childStructureChanged = false;
     }
+    // Font and scale changes can affect intrinsic size even before the next draw.
+    for (auto label : labels_)
+        if (auto refreshed = label.get().refresh_layout(); !refreshed)
+            return refreshed;
     return {};
 }
 

@@ -48,7 +48,6 @@ public:
     [[nodiscard]] std::expected<void, StarException> set_image(String const& image);
     [[nodiscard]] std::expected<void, StarException> set_image(String const& image,
                                                                Layout const& layout);
-    [[nodiscard]] std::expected<void, StarException> set_list_background(String const& image);
     [[nodiscard]] std::expected<String, StarException> image() const;
     [[nodiscard]] std::expected<void, StarException> set_drawables(List<Drawable> drawables);
     [[nodiscard]] std::expected<void, StarException> set_drawables(List<Drawable> drawables,

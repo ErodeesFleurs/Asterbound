@@ -9,6 +9,8 @@ import star.rect;
 import star.string;
 import star.text;
 import star.poly;
+import star.asset_path;
+import star.renderer;
 import star.text_painter;
 import star.drawable;
 import star.widget;
@@ -109,13 +111,13 @@ protected:
     [[nodiscard]] std::expected<void, StarException> render_impl() override;
 private:
     [[nodiscard]] std::expected<void, StarException>
-    render_image(Vec2F const& renderingOffset, String const& texName, Vec2F const& position,
+    render_image(Vec2F const& renderingOffset, AssetPath const& texName, Vec2F const& position,
                  float scale, Vec4B const& color, bool centered, float interfaceScale);
     [[nodiscard]] std::expected<void, StarException>
-    render_image_rect(Vec2F const& renderingOffset, String const& texName, RectF const& texCoords,
+    render_image_rect(Vec2F const& renderingOffset, AssetPath const& texName, RectF const& texCoords,
                       RectF const& screenCoords, Vec4B const& color, float interfaceScale);
     [[nodiscard]] std::expected<void, StarException>
-    render_tiled_image(Vec2F const& renderingOffset, String const& texName, float textureScale,
+    render_tiled_image(Vec2F const& renderingOffset, AssetPath const& texName, float textureScale,
                        Vec2D const& offset, RectF const& screenCoords, Vec4B const& color,
                        float interfaceScale);
     [[nodiscard]] std::expected<void, StarException> render_text(Vec2F const& renderingOffset,
@@ -135,14 +137,14 @@ private:
         Vec4B color;
     };
     struct ImageOp {
-        String image;
+        AssetPath image;
         Vec2F position;
         float scale;
         Vec4B color;
         bool centered;
     };
     struct ImageRectOp {
-        String image;
+        AssetPath image;
         RectF texCoords;
         RectF screenCoords;
         Vec4B color;
@@ -155,7 +157,7 @@ private:
                    float finalScale);
     };
     struct TiledImageOp {
-        String image;
+        AssetPath image;
         float textureScale;
         Vec2D offset;
         RectF screenCoords;
@@ -193,6 +195,20 @@ private:
                                   PolyOp, TrianglesOp, TextOp, PushClipOp, PopClipOp>;
     List<RenderOp> renderOps_;
     std::optional<std::size_t> clipHead_;
+
+    // Only untextured geometry can be replayed without consulting live asset and clip state.
+    struct GeometryRun {
+        std::size_t firstOp;
+        std::size_t endOp;
+        std::size_t firstPrimitive;
+        std::size_t endPrimitive;
+    };
+    List<GeometryRun> runs_;
+    List<RenderPrimitive> geometry_;
+    Vec2F replayOffset_{};
+    float replayScale_{};
+    std::size_t replayedOps_{};
+    std::size_t recordedOps_{};
 };
 
 }  // namespace Star

@@ -330,6 +330,16 @@ std::expected<Vec2U, StarException> GuiContext::texture_size(AssetPath const& te
     return (*texture)->size();
 }
 
+std::expected<void, StarException>
+GuiContext::draw_primitives(std::span<RenderPrimitive const> primitives) {
+    auto target = renderer();
+    if (!target)
+        return std::unexpected(std::move(target.error()));
+    auto& draws = target->get().immediate_primitives();
+    draws.insert(draws.end(), primitives.begin(), primitives.end());
+    return {};
+}
+
 std::expected<void, StarException> GuiContext::draw_quad(RectF const& screenCoords,
                                                          Vec4B const& color) {
     auto target = renderer();

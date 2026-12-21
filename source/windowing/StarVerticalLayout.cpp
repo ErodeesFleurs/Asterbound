@@ -3,8 +3,6 @@ import star.format;
 import star.vector;
 import star.rect;
 import star.list;
-import star.casting;
-import star.label_widget;
 import star.anchor_types;
 import star.widget;
 import star.layout;
@@ -21,37 +19,25 @@ VerticalLayout::VerticalLayout(GuiContext& context, VerticalLayoutConfig config)
 std::expected<void, StarException> VerticalLayout::update(float dt) {
     if (auto updated = Layout::update(dt); !updated)
         return updated;
-    if (members.empty()) {
-        placements_.clear();
-        bounds_ = {};
+    if (auto refreshed = refresh_labels_(); !refreshed)
+        return refreshed;
+    if (!needs_layout_())
         return {};
-    }
 
-    // Compare by slot, not identity: a replacement with the same geometry still
-    // needs its own position checked. Failed passes must never become cache hits.
-    if (placements_.size() != members.size()) {
-        valid_ = false;
-        placements_.resize(members.size());
-    }
+    placements_.resize(members.size());
     for (std::size_t i = 0; i < members.size(); ++i) {
-        auto& child = *members[i];
-        if (auto label = as_ref<LabelWidget>(child)) {
-            if (auto refreshed = label->get().refresh_layout(); !refreshed)
-                return refreshed;
-        }
-        auto& slot = placements_[i];
-        auto const size = child.size();
-        auto const local = child.local_bound_rect();
-        if (valid_ && slot.size == size && slot.local == local &&
-            slot.position == child.relative_position())
-            continue;
-        valid_ = false;
-        slot.size = size;
-        slot.local = local;
+        placements_[i].size = members[i]->size();
+        placements_[i].local = members[i]->local_bound_rect();
     }
-    if (valid_)
-        return {};
-    return arrange_();
+    auto const previous = bounds_;
+    if (members.empty())
+        bounds_ = {};
+    else if (auto arranged = arrange_(); !arranged)
+        return arranged;
+    if (bounds_ != previous)
+        geometry_changed();
+    layout_complete_();
+    return {};
 }
 
 std::expected<void, StarException> VerticalLayout::arrange_() {
@@ -105,7 +91,6 @@ std::expected<void, StarException> VerticalLayout::arrange_() {
                                {width, static_cast<int>(height)});
     for (auto i = members.size(); i-- > 0;)
         members[i]->set_position_if_changed(placements_[i].position);
-    valid_ = true;
     return {};
 }
 

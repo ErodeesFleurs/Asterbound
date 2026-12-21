@@ -1,6 +1,8 @@
 import std;
 import star.format;
 import star.memory;
+import star.casting;
+import star.type_identity;
 import star.json;
 import star.vector;
 import star.rect;
@@ -21,6 +23,16 @@ import star.image_widget;
 namespace Star {
 
 namespace {
+
+// Only template rows have the standard Widget scissor and no custom render hooks.
+// Rows supplied by callers can have arbitrary bounds and setup side effects.
+class TemplateRow final : public Widget {
+public:
+    using Widget::Widget;
+    void query_type(TypeQuery& query) const noexcept override {
+        query_type_of<TemplateRow, Widget>(*this, query);
+    }
+};
 
 std::expected<Vec2I, StarException> list_vector(Json const& schema, String const& field) {
     auto value = json_detail::require_field(schema, field);
@@ -80,6 +92,70 @@ std::expected<std::shared_ptr<ListWidget>, StarException> ListWidget::create(Gui
 RectI ListWidget::local_bound_rect() const {
     auto const extent = size();
     return RectI::with_size(Vec2I{0, fillDown_ ? -extent[1] : 0}, extent);
+}
+
+std::expected<void, StarException> ListWidget::draw_children(ChildTraversal& children) {
+    auto const step = memberSize_[1] + spacing_[1];
+    if (members.empty() || step <= 0 || memberSize_[1] <= 0 || childPositionChanged) {
+        // Manual row positions break the index-to-screen mapping until relayout.
+        childGeometryChanged = true;
+        return Widget::draw_children(children);
+    }
+
+    if (childGeometryChanged) {
+        childGeometryChanged = false;
+        uniformRows_ = !childPositionChanged && std::ranges::all_of(members, [&](auto const& row) {
+            return as_ref<TemplateRow>(*row) && uses_scissor_(*row) && row->size() == memberSize_ &&
+                   row->drawing_offset() == Vec2I{};
+        });
+        // Initialize every hit clip once, including rows previously rendered elsewhere.
+        lastBegin_ = 0;
+        lastEnd_ = members.size();
+    }
+    if (!uniformRows_)
+        return Widget::draw_children(children);
+
+    // Include touching edges: hit testing uses closed bounds, even for zero-area clips.
+    auto const firstY = std::int64_t{screen_position()[1]} + members.front()->position()[1];
+    auto const above = firstY - drawingArea.max()[1];
+    auto const below = firstY + memberSize_[1] - drawingArea.min()[1];
+    auto const rows = row_count(members.size(), columns_);
+    auto index = [&](std::int64_t row) {
+        if (row >= static_cast<std::int64_t>(rows))
+            return members.size();
+        return static_cast<std::size_t>(row) * columns_;
+    };
+    auto const begin = index(above <= 0 ? 0 : 1 + (above - 1) / step);
+    auto const end = index(below < 0 ? 0 : 1 + below / step);
+
+    // Retire the previous viewport's hit clips. Jump over the gap on page jumps.
+    auto draw = [&](std::size_t first, std::size_t limit) -> std::expected<void, StarException> {
+        if (!children.skip_to(first))
+            return Widget::draw_children(children);
+        for (; first < limit; ++first) {
+            auto child = children.next();
+            if (!child)
+                break;
+            if (auto rendered = child->get().render(drawingArea); !rendered)
+                return rendered;
+            if (childGeometryChanged || childPositionChanged) {
+                childGeometryChanged = true;
+                return Widget::draw_children(children);
+            }
+        }
+        return {};
+    };
+    auto left = std::pair{std::exchange(lastBegin_, begin), std::exchange(lastEnd_, end)};
+    auto right = std::pair{begin, end};
+    if (left.first > right.first)
+        std::swap(left, right);
+    bool const separated = left.second < right.first;
+    auto result = draw(left.first, separated ? left.second : std::max(left.second, right.second));
+    if (result && separated && !childGeometryChanged && !children.stopped())
+        result = draw(right.first, right.second);
+    if (!result || children.stopped())
+        childGeometryChanged = true;
+    return result;
 }
 
 void ListWidget::set_callback(WidgetCallbackFunc callback) {
@@ -314,7 +390,7 @@ ListWidget::construct_widget(RowDefaults& defaults) {
             return std::unexpected(std::move(value.error()));
         listTemplate_ = *value;
     }
-    auto item = std::make_shared<Widget>(context());
+    auto item = std::make_shared<TemplateRow>(context());
     auto constructed = reader_.construct_row(listTemplate_->get(), *item, defaults);
     if (!constructed)
         return std::unexpected(std::move(constructed.error()));
@@ -393,6 +469,7 @@ void ListWidget::update_size_and_position_(std::size_t first, std::size_t previo
             }
         }
     }
+    childGeometryChanged |= childPositionChanged;
     childPositionChanged = false;
     set_size({width, height});
 }
@@ -405,7 +482,7 @@ std::expected<void, StarException> ListWidget::set_background_(std::size_t pos,
     if (!background)
         return std::unexpected(std::move(background.error()));
     if (*background)
-        return (*background)->set_list_background(image);
+        return (*background)->set_image(image);
     return {};
 }
 
@@ -493,6 +570,7 @@ void ListWidget::set_fill_down(bool fillDown) {
     if (fillDown_ == fillDown)
         return;
     fillDown_ = fillDown;
+    geometry_changed();
     if (!members.empty())
         update_size_and_position_(0, members.size());
 }

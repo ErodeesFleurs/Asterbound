@@ -34,7 +34,7 @@ public:
 
     void set_fill_down(bool fillDown) {
         if (config_.fillDown != fillDown)
-            valid_ = false;
+            childGeometryChanged = true;
         config_.fillDown = fillDown;
     }
 private:
@@ -46,7 +46,6 @@ private:
         Vec2I position;
     };
     std::vector<Placement> placements_;
-    bool valid_{};
     [[nodiscard]] std::expected<void, StarException> arrange_();
 };
 

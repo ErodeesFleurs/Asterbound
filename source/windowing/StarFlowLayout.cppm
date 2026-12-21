@@ -35,6 +35,7 @@ public:
 private:
     std::vector<Vec2I> positions_;
     Vec2I spacing_{};
+    Vec2I arrangedSize_{};
     int occupiedHeight_{};
     bool wrap_{true};
     bool fitHeight_{};

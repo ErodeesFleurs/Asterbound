@@ -914,6 +914,32 @@ TEST_F(VulkanRendererRegression, ThreadedGetterRetainsAsynchronousFailure) {
     EXPECT_EQ(next.error().what(), firstError);
 }
 
+TEST_F(VulkanRendererRegression, ThreadedNestedClipsRespectPendingInterfaceDraws) {
+    MainThreadDispatcher dispatcher;
+    ThreadedRenderer threaded(renderer, dispatcher);
+    effect(threaded, "clips", json("{}"), "outColor = color;");
+    checked(threaded.start_frame());
+    ASSERT_TRUE(checked(threaded.switch_effect_config("clips")));
+    RectF screen(0, 0, WIDTH, HEIGHT);
+    for (unsigned i = 0; i < 3; ++i) {
+        checked(threaded.set_scissor_rect(RectI(0, 0, WIDTH, HEIGHT)));
+        checked(threaded.set_scissor_rect(RectI(i * 32, 0, (i + 1) * 32, HEIGHT)));
+        Vec4B color{0, 0, 0, 255};
+        color[i] = 255;
+        threaded.render(RenderQuad(screen, color));
+    }
+    checked(threaded.set_scissor_rect({}));
+    checked(threaded.finish_frame());
+    auto ticket = threaded.frame_ticket();
+    checked(threaded.consume_frame(ticket));
+    auto frame = present_pixels();
+    checked(threaded.retire(ticket));
+    expect_pixel(frame, WIDTH, 31, 32, {255, 0, 0, 255});
+    expect_pixel(frame, WIDTH, 32, 32, {0, 255, 0, 255});
+    expect_pixel(frame, WIDTH, 64, 32, {0, 0, 255, 255});
+    EXPECT_FALSE(renderer->scissor_rect());
+}
+
 TEST_F(VulkanRendererRegression, ThreadedGetterRejectsPendingFrame) {
     effect("probe", json(R"({
         "effectParameters":{

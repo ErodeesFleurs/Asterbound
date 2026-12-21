@@ -104,6 +104,8 @@ public:
     [[nodiscard]] std::expected<void, StarException> reset_interface_scissor_rect();
     [[nodiscard]] std::expected<Vec2U, StarException> texture_size(AssetPath const& texName);
     [[nodiscard]] std::expected<void, StarException>
+    draw_primitives(std::span<RenderPrimitive const> primitives);
+    [[nodiscard]] std::expected<void, StarException>
     draw_quad(RectF const& screenCoords, Vec4B const& color = Vec4B::filled(255));
     [[nodiscard]] std::expected<void, StarException>
     draw_quad(AssetPath const& texName, RectF const& screenCoords,

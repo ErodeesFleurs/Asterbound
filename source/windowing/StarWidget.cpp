@@ -99,7 +99,16 @@ std::optional<std::size_t> Widget::ChildTraversal::current_index() const {
     return current - children.begin();
 }
 
+bool Widget::ChildTraversal::skip_to(std::size_t index) noexcept {
+    if (snapshot_ || stopped_ || reverse_ || index < visited_ || index > widget_.members.size())
+        return false;
+    visited_ = index;
+    return true;
+}
+
 void Widget::changing_children_() {
+    childStructureChanged = true;
+    childGeometryChanged = true;
     // A callback can re-enter dispatch. Preserve each in-progress walk, not just the inner one.
     for (auto link = ChildTraversal::gActive; link; link = link->get().previous_) {
         auto& walk = link->get();
@@ -201,7 +210,10 @@ Vec2I Widget::drawing_offset() const {
 }
 
 void Widget::set_drawing_offset(Vec2I const& offset) {
-    drawingOffset = offset;
+    if (drawingOffset != offset) {
+        drawingOffset = offset;
+        geometry_changed();
+    }
 }
 
 RectI Widget::get_scissor_rect() const {
@@ -213,11 +225,13 @@ RectI Widget::no_scissor() const {
 }
 
 void Widget::disable_scissoring() {
-    doScissor = false;
+    if (std::exchange(doScissor, false))
+        geometry_changed();
 }
 
 void Widget::enable_scissoring() {
-    doScissor = true;
+    if (!std::exchange(doScissor, true))
+        geometry_changed();
 }
 
 void Widget::set_position(Vec2I const& position) {
@@ -231,7 +245,10 @@ Vec2I Widget::size() const {
 }
 
 void Widget::set_size(Vec2I const& size) {
-    widgetSize = size;
+    if (widgetSize != size) {
+        widgetSize = size;
+        geometry_changed();
+    }
 }
 
 RectI Widget::local_bound_rect() const {
@@ -403,14 +420,16 @@ void Widget::set_parent(std::optional<std::reference_wrapper<Widget>> parent) {
 }
 
 std::expected<void, StarException> Widget::show() {
-    visible = true;
+    if (!std::exchange(visible, true))
+        geometry_changed();
     return {};
 }
 
 std::expected<void, StarException> Widget::hide() {
     if (visible)
         stop_traversals_();
-    visible = false;
+    if (std::exchange(visible, false))
+        geometry_changed();
     return {};
 }
 

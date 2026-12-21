@@ -9,6 +9,7 @@ import star.string;
 import star.color;
 import star.font;
 import star.vector;
+import star.matrix3;
 import star.casting;
 import star.input_event;
 import star.text;
@@ -300,8 +301,47 @@ void ItemSlotWidget::set_highlight_enabled(bool highlight) {
         highlightAnimation_.reset();
 }
 
-static std::expected<void, StarException> draw_rarity_border(GuiContext& context, Item const& item,
-                                                             Vec2F position) {
+static AssetPath const& cooldown_frame(std::uint8_t frame) {
+    static auto const frames = [] {
+        std::array<AssetPath, 19> frames;
+        for (std::size_t i = 0; i < frames.size(); ++i)
+            frames[i] = AssetPath(String(Star::format("/interface/cooldown.png:{}", i)));
+        return frames;
+    }();
+    return frames[frame];
+}
+
+std::expected<bool, StarException> ItemSlotWidget::skip_empty_(RectI const& region) {
+    if (!visible)
+        return true;
+    if (item_ || highlightEnabled_ || doScissor || durabilityBar_->visibility() ||
+        members.size() != 1 || members.front() != durabilityBar_)
+        return false;
+    if (backingImage_ && drawBackingImageWhenEmpty_) {
+        auto const origin = screen_position();
+        if (region.contains(origin))
+            return false;
+        // Neither the draggable area nor the slot's original size bounds modded
+        // or reloaded art. Both quads grow from the lower-left corner.
+        if (origin.x() <= region.max().x() && origin.y() <= region.max().y()) {
+            for (auto const& path :
+                 {std::cref(*backingImage_), std::cref(cooldown_frame(cooldownFrame_))}) {
+                auto size = context().texture_size(path.get());
+                if (!size)
+                    return std::unexpected(std::move(size.error()));
+                if (RectF(region).padded(1.0f / context().interface_scale())
+                        .intersects(RectF::with_size(Vec2F(origin), Vec2F(*size))))
+                    return false;
+            }
+        }
+    }
+    drawingArea = region;
+    return true;
+}
+
+template <typename Draw>
+static std::expected<void, StarException> draw_rarity_border(Item const& item,
+                                                             Vec2F position, Draw const& draw) {
     static std::array const borders{
         AssetPath("/interface/inventory/itembordercommon.png"),
         AssetPath("/interface/inventory/itemborderuncommon.png"),
@@ -333,7 +373,7 @@ static std::expected<void, StarException> draw_rarity_border(GuiContext& context
                     if (std::ranges::equal(bytes, NAMES[i], {}, [](char c) {
                             return char(c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c);
                         }))
-                        return context.draw_interface_quad(borders[i], position);
+                        return draw(borders[i], position);
             }
             std::string path;
             path.reserve(bytes.size() + (absolute ? 0 : PREFIX.size() + SUFFIX.size()));
@@ -344,16 +384,15 @@ static std::expected<void, StarException> draw_rarity_border(GuiContext& context
             if (!absolute)
                 path.append(SUFFIX);
             if (path.find_first_of(":?") != std::string::npos)
-                return context.draw_interface_quad(AssetPath(std::string_view(path)), position);
-            return context.draw_interface_quad(AssetPath(String(std::move(path)), {}, {}),
-                                               position);
+                return draw(AssetPath(std::string_view(path)), position);
+            return draw(AssetPath(String(std::move(path)), {}, {}), position);
         }
     }
 
     auto index = static_cast<std::size_t>(item.rarity());
     if (index >= borders.size())
         return std::unexpected(GuiException("Invalid item rarity"));
-    return context.draw_interface_quad(borders[index], position);
+    return draw(borders[index], position);
 }
 
 std::expected<void, StarException> ItemSlotWidget::update_durability_() {
@@ -399,30 +438,62 @@ std::expected<void, StarException> ItemSlotWidget::render_impl() {
     auto const origin = screen_position();
     Vec2F const position(origin);
     Vec2F const center(origin + size() / 2);
+    // Slots normally disable their own scissor. Test actual art rather than
+    // dropping an offscreen cell whose transformed icon overlaps the viewport.
+    bool const outside = drawingArea.limited(RectI::with_size(origin, size())).is_empty();
+    auto drawQuad = [&](AssetPath const& path, Vec2F at) -> std::expected<void, StarException> {
+        if (outside) {
+            auto extent = gui.texture_size(path);
+            if (!extent)
+                return std::unexpected(std::move(extent.error()));
+            if (!RectF(drawingArea).padded(1.0f / gui.interface_scale())
+                     .intersects(RectF::with_size(at, Vec2F(*extent))))
+                return {};
+        }
+        return gui.draw_interface_quad(path, at);
+    };
+    auto drawIcon = [&](Drawable const& icon) -> std::expected<void, StarException> {
+        if (outside && icon.is_image()) {
+            auto const& image = icon.image_part();
+            auto extent = gui.texture_size(image.image);
+            if (!extent)
+                return std::unexpected(std::move(extent.error()));
+            Vec2F const dimensions(*extent);
+            auto const& transform = image.transformation;
+            RectF bounds;
+            for (auto corner : {Vec2F{}, Vec2F(dimensions.x(), 0), dimensions,
+                                Vec2F(0, dimensions.y())})
+                bounds.combine(transform.transform_point(corner));
+            if (!RectF(drawingArea).padded(1.0f / gui.interface_scale())
+                     .intersects(bounds.translated(center + icon.position)))
+                return {};
+        }
+        return gui.draw_interface_drawable(icon, center);
+    };
     auto drawAnimation = [&](Animation const& animation) -> std::expected<void, StarException> {
         auto drawable = animation.drawable(1.0f);
         if (!drawable)
             return std::unexpected(std::move(drawable.error()));
-        return gui.draw_interface_drawable(*drawable, center, Color::PALETTE_WHITE.to_rgba());
+        return drawIcon(*drawable);
     };
     if (backing)
-        if (auto drawn = gui.draw_interface_quad(*backingImage_, position); !drawn)
+        if (auto drawn = drawQuad(*backingImage_, position); !drawn)
             return drawn;
     if (item_) {
         if (showRarity_)
-            if (auto drawn = draw_rarity_border(gui, *item_, position); !drawn)
+            if (auto drawn = draw_rarity_border(*item_, position, drawQuad); !drawn)
                 return drawn;
         if (showLinkIndicator_) {
             static AssetPath const link{"/interface/inventory/itemlinkindicator.png"};
-            if (auto drawn = gui.draw_interface_quad(link, Vec2F(origin - Vec2I(1, 1))); !drawn)
+            if (auto drawn = drawQuad(link, Vec2F(origin - Vec2I(1, 1))); !drawn)
                 return drawn;
         }
         auto const icons = item_->display_icon(showSecondaryIcon_);
         if (icons.underlay)
-            if (auto drawn = gui.draw_interface_drawable(icons.underlay->get(), center); !drawn)
+            if (auto drawn = drawIcon(icons.underlay->get()); !drawn)
                 return drawn;
         for (auto const& icon : icons.layers)
-            if (auto drawn = gui.draw_interface_drawable(icon, center); !drawn)
+            if (auto drawn = drawIcon(icon); !drawn)
                 return drawn;
         if (indicating_new())
             if (auto drawn = drawAnimation(newItemIndicator_); !drawn)
@@ -431,13 +502,7 @@ std::expected<void, StarException> ItemSlotWidget::render_impl() {
     if (auto updated = update_durability_(); !updated)
         return updated;
     if (item_ || backing) {
-        static auto const frames = [] {
-            std::array<AssetPath, 19> frames;
-            for (std::size_t i = 0; i < frames.size(); ++i)
-                frames[i] = AssetPath(String(Star::format("/interface/cooldown.png:{}", i)));
-            return frames;
-        }();
-        if (auto drawn = gui.draw_interface_quad(frames[cooldownFrame_], position); !drawn)
+        if (auto drawn = drawQuad(cooldown_frame(cooldownFrame_), position); !drawn)
             return drawn;
     }
     if (item_ && showCount_)

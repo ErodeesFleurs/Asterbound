@@ -872,10 +872,19 @@ std::expected<void, StarException>
 ThreadedRenderer::set_scissor_rect(std::optional<RectI> const& rect) {
     if (rect == state_->scissor)
         return state_->status();
-    auto command = state_->append(Operation::Scissor);
-    if (!command)
-        return std::unexpected(std::move(command.error()));
-    command->get().rect = rect;
+    // Nested, non-painting containers can change clip several times before
+    // the first child draws. Never fold past pending primitives or a barrier.
+    if (auto ready = state_->status(); !ready)
+        return ready;
+    auto& slot = state_->writing();
+    if (state_->immediate.empty() && slot.commandCount &&
+        slot.commands[slot.commandCount - 1].operation == Operation::Scissor) {
+        slot.commands[slot.commandCount - 1].rect = rect;
+    } else {
+        if (auto captured = state_->capture_immediate(); !captured)
+            return captured;
+        slot.append(Operation::Scissor).rect = rect;
+    }
     state_->scissor = rect;
     return {};
 }

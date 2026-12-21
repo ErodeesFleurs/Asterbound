@@ -1,5 +1,6 @@
 import std;
 import star.memory;
+import star.casting;
 import star.math_common;
 import star.json;
 import star.json_extra;
@@ -388,6 +389,24 @@ RectI ItemGridWidget::get_scissor_rect() const {
 
 std::expected<void, StarException> ItemGridWidget::render_impl() {
     return update_all_item_slots();
+}
+
+std::expected<void, StarException> ItemGridWidget::draw_children(ChildTraversal& children) {
+    // Slots still own live item, animation, pointer and durability state. Only omit
+    // the render traversal when no child or decoration can contribute pixels.
+    while (auto child = children.next()) {
+        auto& widget = child->get();
+        if (auto slot = as_ref<ItemSlotWidget>(widget)) {
+            auto skipped = slot->get().skip_empty_(drawingArea);
+            if (!skipped)
+                return std::unexpected(std::move(skipped.error()));
+            if (*skipped)
+                continue;
+        }
+        if (auto drawn = widget.render(drawingArea); !drawn)
+            return drawn;
+    }
+    return {};
 }
 
 }  // namespace Star

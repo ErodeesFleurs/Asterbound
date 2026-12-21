@@ -290,7 +290,7 @@ template <typename Visit>
 std::expected<bool, StarException>
 TextPainter::split_lines_(StringView text,
                           std::optional<std::reference_wrapper<unsigned>> wrapWidth, Visit&& visit,
-                          PrefixWidths prefixes) {
+                          LayoutTarget target) {
     auto const& active = fontTextureGroup_.activeFont_;
     MeasurementFonts fonts{active, active};
     auto bytes = text.utf8();
@@ -304,13 +304,22 @@ TextPainter::split_lines_(StringView text,
 
     auto emit = [&](std::size_t end, std::size_t count, unsigned pixels) {
         // At a soft break, glyphs includes the separator and the pending suffix.
-        auto first = prefixes ? prefixes->get().size() - 1 - glyphs : 0;
+        auto first = target ? target->get().glyphs.size() - glyphs : 0;
         return visit(LayoutLine{start, end - start, first, {count, pixels}});
     };
     auto commands = [&](StringView part) -> std::expected<bool, StarException> {
         auto applied = apply_measurement_commands_(fonts, part.utf8());
         if (!applied)
             return std::unexpected(std::move(applied.error()));
+        if (target) {
+            auto& layout = target->get();
+            auto remaining = part.utf8();
+            while (!remaining.empty()) {
+                auto token = next_command(remaining);
+                auto offset = static_cast<std::size_t>(token.data() - bytes.data());
+                layout.commands.push_back({offset, token.size(), layout.glyphs.size(), {}});
+            }
+        }
         return true;
     };
     auto characters = [&](StringView part) -> std::expected<bool, StarException> {
@@ -375,10 +384,11 @@ TextPainter::split_lines_(StringView text,
                 return std::unexpected(StarException("Text line width out of range"));
             if (wrapWidth && space && glyphs)
                 separator = Separator{offset, glyphs + 1, width, static_cast<unsigned>(next)};
-            if (prefixes) {
-                auto& widths = prefixes->get();
+            if (target) {
+                auto& layout = target->get();
                 // Unsigned differences stay exact within each range-checked line.
-                widths.push_back(widths.back() + *advance);
+                auto end = layout.prefix(layout.glyphs.size()) + static_cast<unsigned>(*advance);
+                layout.glyphs.push_back({c, end});
             }
             ++glyphs;
             width = static_cast<unsigned>(next);
@@ -411,30 +421,35 @@ TextPainter::process_wrap_text(StringView text,
     return split_lines_(text, wrapWidth, visit, {});
 }
 
-std::expected<std::reference_wrapper<TextPainter::TextLayout const>, StarException>
+std::expected<std::reference_wrapper<TextPainter::TextLayout>, StarException>
 TextPainter::layout_lines_(StringView text, TextPositioning const& position,
                            std::optional<TextLayout>& transient) {
-    // Ordinary labels drawn between reveal steps must not evict the dialogue.
-    // Keep large, one-off inputs out of both retained buffers.
+    // Short labels alternate every frame. Bound both the slot count and the
+    // input per slot; keep long dialogue separate from ordinary paragraphs.
     constexpr std::size_t MAX_CACHED_BYTES = 16 * 1024;
     auto bytes = text.utf8();
-    auto& cache = position.charLimit ? revealLayout_ : fullLayout_;
     auto const& font = fontTextureGroup_.activeFont_;
+    auto select = [&]() -> CachedLayout& {
+        if (bytes.size() > 512)
+            return position.charLimit ? revealLayout_ : fullLayout_;
+        auto index = std::hash<std::string_view>{}(bytes) ^ renderSettings_.fontSize ^
+                     position.wrapWidth.value_or(0);
+        auto& slot = shortLayouts_[index % shortLayouts_.size()];
+        if (!slot)
+            slot = std::make_unique<CachedLayout>();
+        return *slot;
+    };
+    auto& cache = select();
     if (cache.font == font && cache.fontSize == renderSettings_.fontSize &&
         cache.wrapWidth == position.wrapWidth && cache.text == bytes)
-        return std::cref(cache.layout);
+        return std::ref(cache.layout);
 
     auto& layout = bytes.size() > MAX_CACHED_BYTES ? transient.emplace() : cache.layout;
     if (!transient) {
         cache.font.reset();
         layout.lines.clear();
-        layout.prefixWidths.clear();
-    }
-    PrefixWidths prefixes;
-    if (position.charLimit) {
-        layout.prefixWidths.reserve(bytes.size() + 1);
-        layout.prefixWidths.push_back(0);
-        prefixes = std::ref(layout.prefixWidths);
+        layout.glyphs.clear();
+        layout.commands.clear();
     }
 
     auto wrapWidth = position.wrapWidth;
@@ -443,7 +458,7 @@ TextPainter::layout_lines_(StringView text, TextPositioning const& position,
         return true;
     };
     // Validate even undisplayed text and font commands before publishing the key.
-    auto split = split_lines_(text, optional_ref(wrapWidth), collect, prefixes);
+    auto split = split_lines_(text, optional_ref(wrapWidth), collect, std::ref(layout));
     if (!split)
         return std::unexpected(std::move(split.error()));
     if (!transient) {
@@ -452,7 +467,7 @@ TextPainter::layout_lines_(StringView text, TextPositioning const& position,
         cache.fontSize = renderSettings_.fontSize;
         cache.wrapWidth = position.wrapWidth;
     }
-    return std::cref(layout);
+    return std::ref(layout);
 }
 
 std::expected<List<StringView>, StarException>
@@ -606,6 +621,8 @@ std::expected<void, StarException> TextPainter::reload_fonts() {
     if (replaced) {
         static std::atomic<std::uint64_t> gNextFontRevision{1};
         fontRevision_ = gNextFontRevision.fetch_add(1, std::memory_order_relaxed);
+        for (auto& slot : shortLayouts_)
+            slot.reset();
         fullLayout_.font.reset();
         revealLayout_.font.reset();
         fontPublication_ = content.publication();
@@ -617,47 +634,75 @@ void TextPainter::cleanup(std::int64_t timeout) {
     fontTextureGroup_.cleanup(timeout);
 }
 
+std::expected<TextPainter::Command, StarException>
+TextPainter::compile_command_(std::string_view command) {
+    using Kind = Command::Kind;
+    if (command == "reset")
+        return Command{Kind::Reset, {}};
+    if (command == "set")
+        return Command{Kind::Set, {}};
+    if (command == "noshadow")
+        return Command{Kind::Shadow, Color::PALETTE_CLEAR};
+    if (command == "shadow")
+        return Command{Kind::Shadow, Color::PALETTE_BLACK};
+    if (command.starts_with("font="))
+        return Command{Kind::Font, String(command.substr(5))};
+    if (command.starts_with("directives="))
+        return Command{Kind::Front, Directives(command.substr(11))};
+    if (command.starts_with("backdirectives="))
+        return Command{Kind::Back, Directives(command.substr(15))};
+    bool shadow = command.starts_with("shadow");
+    if (shadow && !command.starts_with("shadow="))
+        return Command{};
+    auto color = Color::create(StringView(shadow ? command.substr(7) : command));
+    if (!color) {
+        if (color.error().is<JsonException>() || color.error().is<ColorException>())
+            return Command{};
+        return std::unexpected(std::move(color.error()));
+    }
+    return Command{shadow ? Kind::Shadow : Kind::Tint, *color};
+}
+
+std::expected<void, StarException> TextPainter::apply_command_(Command const& command) {
+    using Kind = Command::Kind;
+    switch (command.kind) {
+    case Kind::Ignore:
+        break;
+    case Kind::Reset:
+        return set_text_style(savedRenderSettings_)
+            .transform([](std::reference_wrapper<TextStyle>) {});
+    case Kind::Set:
+        savedRenderSettings_ = renderSettings_;
+        break;
+    case Kind::Shadow:
+        renderSettings_.shadow = std::get<Color>(command.value).to_rgba();
+        break;
+    case Kind::Font:
+        return set_font(std::get<String>(command.value));
+    case Kind::Front:
+        renderSettings_.directives = std::get<Directives>(command.value);
+        break;
+    case Kind::Back:
+        renderSettings_.backDirectives = std::get<Directives>(command.value);
+        break;
+    case Kind::Tint: {
+        auto color = std::get<Color>(command.value);
+        color.set_alpha_f(color.alpha_f() * static_cast<float>(savedRenderSettings_.color[3]) / 255);
+        renderSettings_.color = color.to_rgba();
+        break;
+    }
+    }
+    return {};
+}
+
 std::expected<void, StarException> TextPainter::apply_commands(StringView unsplitCommands) {
     auto remaining = unsplitCommands.utf8();
     while (!remaining.empty()) {
-        auto command = next_command(remaining);
-        auto apply = [&]() -> std::expected<void, StarException> {
-            if (command == "reset") {
-                return set_text_style(savedRenderSettings_)
-                    .transform([](std::reference_wrapper<TextStyle>) {});
-            } else if (command == "set") {
-                savedRenderSettings_ = renderSettings_;
-            } else if (command.starts_with("shadow")) {
-                if (command.size() == 6) {
-                    renderSettings_.shadow = Color::PALETTE_BLACK.to_rgba();
-                } else if (command[6] == '=') {
-                    auto color = Color::create(StringView(command.substr(7)));
-                    if (!color)
-                        return std::unexpected(std::move(color.error()));
-                    renderSettings_.shadow = color->to_rgba();
-                }
-            } else if (command == "noshadow") {
-                renderSettings_.shadow = Color::PALETTE_CLEAR.to_rgba();
-            } else if (command.starts_with("font=")) {
-                return set_font(String(command.substr(5)));
-            } else if (command.starts_with("directives=")) {
-                return set_processing_directives(StringView(command.substr(11)), false);
-            } else if (command.starts_with("backdirectives=")) {
-                return set_processing_directives(StringView(command.substr(15)), true);
-            } else {
-                auto color = Color::create(StringView(command));
-                if (!color)
-                    return std::unexpected(std::move(color.error()));
-                color->set_alpha_f(color->alpha_f() *
-                                   (static_cast<float>(savedRenderSettings_.color[3])) / 255);
-                renderSettings_.color = color->to_rgba();
-            }
-            return {};
-        };
-        auto applied = apply();
-        if (!applied && !applied.error().is<JsonException>() &&
-            !applied.error().is<ColorException>())
-            return std::unexpected(std::move(applied.error()));
+        auto command = compile_command_(next_command(remaining));
+        if (!command)
+            return std::unexpected(std::move(command.error()));
+        if (auto result = apply_command_(*command); !result)
+            return result;
     }
     return {};
 }
@@ -690,6 +735,7 @@ TextPainter::do_render_text_(StringView s, TextPositioning const& position, bool
         if (!split)
             return std::unexpected(std::move(split.error()));
         auto const& lines = split->get().lines;
+        std::size_t command = 0;
         float advance = 0;
         if (lines.size() > 1) {
             float height = (lines.size() - 1) * spacing * size + size;
@@ -705,15 +751,9 @@ TextPainter::do_render_text_(StringView s, TextPositioning const& position, bool
 
         RectF bounds(pos, pos);
         for (auto const& line : lines) {
-            auto metrics = line.metrics;
-            if (charLimit && charLimit->get() < metrics.glyphs) {
-                metrics.glyphs = charLimit->get();
-                auto const& widths = split->get().prefixWidths;
-                metrics.width = widths[line.firstGlyph + metrics.glyphs] - widths[line.firstGlyph];
-            }
-            auto result = do_render_line_(StringView(bytes.substr(line.offset, line.length)),
-                                          {pos, position.hAnchor, position.vAnchor, {}, {}},
-                                          measure, charLimit, metrics);
+            auto result = layout_line_(split->get(), line, bytes,
+                                       {pos, position.hAnchor, position.vAnchor, {}, {}},
+                                       reallyRender, command, charLimit);
             if (!result)
                 return std::unexpected(std::move(result.error()));
             bounds.combine(*result);
@@ -787,13 +827,76 @@ struct TextPainter::GlyphRun {
     }
 
     [[nodiscard]] std::expected<unsigned, StarException>
-    draw(String::Char c, Vec2F pos, HorizontalAnchor anchor = HorizontalAnchor::LeftAnchor) const;
+    draw(String::Char c, Vec2F pos, HorizontalAnchor anchor = HorizontalAnchor::LeftAnchor,
+         std::optional<unsigned> advance = {}) const;
 };
 
 std::expected<RectF, StarException>
+TextPainter::layout_line_(TextLayout& layout, LayoutLine const& line, std::string_view bytes,
+                          TextPositioning const& position, bool draw, std::size_t& command,
+                          std::optional<std::reference_wrapper<unsigned>> charLimit) {
+    if (!line.length || (charLimit && !charLimit->get()))
+        return RectF(position.pos, position.pos);
+    auto count = line.metrics.glyphs;
+    if (charLimit) {
+        count = std::min<std::size_t>(count, charLimit->get());
+        charLimit->get() -= static_cast<unsigned>(count);
+    }
+    auto first = line.firstGlyph;
+    auto end = first + count;
+    auto base = layout.prefix(first);
+    auto width = count == line.metrics.glyphs ? line.metrics.width : layout.prefix(end) - base;
+    auto size = renderSettings_.fontSize;
+    auto bottom = GlyphRun::bottom(position, size);
+    auto left = GlyphRun::left(position, width);
+    if (draw) {
+        // Byte boundaries distinguish commands on adjacent empty lines and
+        // commands on either side of a discarded wrap separator.
+        auto pending = [&] {
+            return command < layout.commands.size() &&
+                   layout.commands[command].offset < line.offset + line.length;
+        };
+        auto index = first;
+        while (true) {
+            if (index == end && charLimit && !charLimit->get())
+                break;
+            while (pending() && layout.commands[command].glyph <= index) {
+                auto& op = layout.commands[command++];
+                if (!op.compiled) {
+                    auto parsed = compile_command_(bytes.substr(op.offset, op.length));
+                    if (!parsed)
+                        return std::unexpected(std::move(parsed.error()));
+                    op.compiled.emplace(std::move(*parsed));
+                }
+                if (auto applied = apply_command_(*op.compiled); !applied)
+                    return std::unexpected(std::move(applied.error()));
+            }
+            if (index == end)
+                break;
+            auto stop = pending() ? std::min(end, layout.commands[command].glyph) : end;
+            if (!size) {
+                index = stop;
+                continue;
+            }
+            GlyphRun run(*this);
+            for (; index < stop; ++index) {
+                auto const& glyph = layout.glyphs[index];
+                auto before = layout.prefix(index);
+                auto drawn = run.draw(glyph.character, {left + (before - base), bottom},
+                                      HorizontalAnchor::LeftAnchor, glyph.end - before);
+                if (!drawn)
+                    return std::unexpected(std::move(drawn.error()));
+            }
+        }
+    }
+    if (!count)
+        return RectF(position.pos, position.pos);
+    return RectF::with_size({left, bottom}, {static_cast<float>(width), static_cast<float>(size)});
+}
+
+std::expected<RectF, StarException>
 TextPainter::do_render_line_(StringView text, TextPositioning const& position, MeasureOnly measure,
-                             std::optional<std::reference_wrapper<unsigned>> charLimit,
-                             std::optional<LineMetrics> metrics) {
+                             std::optional<std::reference_wrapper<unsigned>> charLimit) {
     if (text.empty() || (charLimit && !charLimit->get()))
         return RectF(position.pos, position.pos);
 
@@ -803,14 +906,8 @@ TextPainter::do_render_line_(StringView text, TextPositioning const& position, M
         return RectF::with_size({GlyphRun::left(position, width), bottom},
                                 {static_cast<float>(width), static_cast<float>(size)});
     };
-    if (measure && metrics) {
-        if (charLimit)
-            charLimit->get() -= static_cast<unsigned>(metrics->glyphs);
-        return metrics->glyphs ? bounds(metrics->width) : RectF(position.pos, position.pos);
-    }
-
-    unsigned alignedWidth = metrics ? metrics->width : 0;
-    if (!measure && !metrics && position.hAnchor != HorizontalAnchor::LeftAnchor) {
+    unsigned alignedWidth = 0;
+    if (!measure && position.hAnchor != HorizontalAnchor::LeftAnchor) {
         auto saved = fontTextureGroup_.named_font_(savedRenderSettings_.font.utf8());
         if (!saved)
             return std::unexpected(std::move(saved.error()));
@@ -886,8 +983,9 @@ TextPainter::do_render_glyph_(String::Char c, TextPositioning const& position, b
                             {static_cast<float>(*advance), static_cast<float>(size)});
 }
 
-std::expected<unsigned, StarException> TextPainter::GlyphRun::draw(String::Char c, Vec2F pos,
-                                                                   HorizontalAnchor anchor) const {
+std::expected<unsigned, StarException>
+TextPainter::GlyphRun::draw(String::Char c, Vec2F pos, HorizontalAnchor anchor,
+                            std::optional<unsigned> advance) const {
     auto& group = painter.fontTextureGroup_;
     auto resolved = group.resolve_font_(group.activeFont_, c);
     if (!resolved)
@@ -901,13 +999,16 @@ std::expected<unsigned, StarException> TextPainter::GlyphRun::draw(String::Char 
     if (!glyph)
         return std::unexpected(std::move(glyph.error()));
     // Rasterizing a cold glyph also caches its advance.
-    auto measured = font->width(c, style.fontSize);
-    if (!measured)
-        return std::unexpected(std::move(measured.error()));
+    if (!advance) {
+        auto measured = font->width(c, style.fontSize);
+        if (!measured)
+            return std::unexpected(std::move(measured.error()));
+        advance = *measured;
+    }
     if (anchor == HorizontalAnchor::RightAnchor)
-        pos[0] -= *measured;
+        pos[0] -= *advance;
     else if (anchor == HorizontalAnchor::HMidAnchor)
-        pos[0] -= std::floor(static_cast<float>(*measured) / 2);
+        pos[0] -= std::floor(static_cast<float>(*advance) / 2);
 
     auto append = [](List<RenderPrimitive>& out, FontTextureGroup::GlyphTexture const& glyph,
                      Vec2F point, Vec4B color) {
@@ -930,7 +1031,7 @@ std::expected<unsigned, StarException> TextPainter::GlyphRun::draw(String::Char 
     }
     auto& output = hasShadow || hasBack ? painter.frontPrimitives_ : painter.directPrimitives_;
     append(output, glyph->get(), pos, style.color);
-    return *measured;
+    return *advance;
 }
 
 void TextPainter::render_primitives_() {

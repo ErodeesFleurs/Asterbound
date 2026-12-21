@@ -1722,6 +1722,25 @@ void exercise_gui_texture_reload(GameTest& fixture, Application const& applicati
         EXPECT_EQ(quad.c.screenCoordinate, Vec2F(14, 6) * gui.interface_scale());
     };
     checkStretch(original);
+    auto canvas = CanvasWidget::create(gui);
+    ASSERT_TRUE(canvas);
+    (*canvas)->set_size({32, 32});
+    (*canvas)->draw_rect({0, 0, 2, 2});
+    (*canvas)->draw_image(icon, {3, 4});
+    (*canvas)->draw_rect({8, 8, 10, 10});
+    auto checkCanvas = [&](TexturePtr const& expected) {
+        ASSERT_TRUE(application.renderer()->flush());
+        ASSERT_TRUE((*canvas)->render((*canvas)->screen_bound_rect()));
+        ASSERT_EQ(draws.size(), 3u);
+        auto const& image = std::get<RenderQuad>(draws[1]);
+        EXPECT_EQ(image.texture, expected);
+        EXPECT_EQ(image.c.screenCoordinate,
+                  (Vec2F(3, 4) + Vec2F(expected->size())) * gui.interface_scale());
+        EXPECT_EQ(std::get<RenderQuad>(draws[2]).a.screenCoordinate,
+                  Vec2F(8, 8) * gui.interface_scale());
+    };
+    checkCanvas(original);
+    checkCanvas(original);
     ImageStretchSet fill{{}, AssetPath(icon), {}};
     auto natural = ProgressWidget::create(gui, icon, {}, fill, GuiDirection::Horizontal);
     auto fixed = ProgressWidget::create(gui, {}, icon, fill, GuiDirection::Horizontal);
@@ -1764,6 +1783,7 @@ void exercise_gui_texture_reload(GameTest& fixture, Application const& applicati
               std::get<RenderQuad>(draws[first - 1]).texture);
     EXPECT_EQ(std::get<RenderQuad>(draws.back()).c.textureCoordinate, Vec2F(7, 3));
     auto refreshed = std::get<RenderQuad>(draws.back()).texture;
+    checkCanvas(refreshed);
     checkStretch(refreshed);
     ASSERT_TRUE((*natural)->render({5, 0, 7, 3}));
     ASSERT_TRUE((*fixed)->render({0, 0, 21, 8}));
@@ -2689,6 +2709,25 @@ void exercise_canvas_geometry(GameTest& fixture, Application const& application)
         auto const& line = std::get<RenderQuad>(draws.back());
         EXPECT_EQ(line.a.screenCoordinate, Vec2F(8 * scale, 12 * scale + 1));
     }
+    // An append extends the retained geometry without changing the original line/triangle order.
+    ASSERT_TRUE(canvas.render(canvas.screen_bound_rect()));
+    canvas.draw_rect({1, 2, 3, 4}, color);
+    for (int pass = 0; pass < 3; ++pass) {
+        auto const first = draws.size();
+        ASSERT_TRUE(canvas.render(canvas.screen_bound_rect()));
+        ASSERT_EQ(draws.size(), first + 6);
+        EXPECT_EQ(std::get<RenderTriangle>(draws[first + 3]).a.screenCoordinate, Vec2F(20, 30));
+        EXPECT_EQ(std::get<RenderQuad>(draws.back()).a.screenCoordinate, Vec2F(17.5f, 25));
+    }
+    canvas.set_position({8, 10});
+    ASSERT_TRUE(canvas.render(canvas.screen_bound_rect()));
+    EXPECT_EQ(std::get<RenderQuad>(draws.back()).a.screenCoordinate, Vec2F(22.5f, 30));
+    canvas.clear();
+    canvas.draw_rect({2, 2, 3, 4}, color);
+    auto const first = draws.size();
+    ASSERT_TRUE(canvas.render(canvas.screen_bound_rect()));
+    ASSERT_EQ(draws.size(), first + 1);
+    EXPECT_EQ(std::get<RenderQuad>(draws.back()).a.screenCoordinate, Vec2F(25, 30));
     canvas.clear();
     auto const prior = application.renderer()->scissor_rect();
     canvas.push_clip_rect({0, 0, 20, 20});
@@ -6807,6 +6846,43 @@ const GameTestRegistration
                     });
 
 const GameTestRegistration
+    FLOW_NESTED_RESIZE("FlowLayout", "NestedResizeOnUpdateRewrapsAndEmptyColumnReleasesRow",
+                       [](GameTest& fixture) {
+                           auto context = text_editor_context(fixture);
+                           ASSERT_TRUE(context);
+                           struct GrowingChild final : Widget {
+                               using Widget::Widget;
+                               int ticks{};
+                               std::expected<void, StarException> update(float) override {
+                                   if (++ticks == 3)
+                                       set_size({7, 6});
+                                   return {};
+                               }
+                           };
+                           FlowLayout row(**context);
+                           row.set_size({10, 10});
+                           row.set_fit_height(true);
+                           auto column = std::make_shared<VerticalLayout>(**context);
+                           auto child = std::make_shared<GrowingChild>(**context);
+                           auto sibling = std::make_shared<Widget>(**context);
+                           child->set_size({4, 3});
+                           sibling->set_size({5, 2});
+                           ASSERT_TRUE(column->add_child("child", child));
+                           ASSERT_TRUE(row.add_child("column", column));
+                           ASSERT_TRUE(row.add_child("sibling", sibling));
+                           ASSERT_TRUE(row.update(0));
+                           ASSERT_TRUE(row.update(0));
+                           EXPECT_EQ(sibling->relative_position(), Vec2I(4, 1));
+                           ASSERT_TRUE(row.update(0));
+                           EXPECT_EQ(row.size(), Vec2I(10, 8));
+                           EXPECT_EQ(sibling->relative_position(), Vec2I(0, 0));
+                           column->remove_all_children();
+                           ASSERT_TRUE(row.update(0));
+                           EXPECT_EQ(row.size(), Vec2I(10, 2));
+                           EXPECT_EQ(row.occupied_height(), 2);
+                       });
+
+const GameTestRegistration
     VERTICAL_NESTED("VerticalLayout", "NestedOverflowPreservesPlacementAndRetries",
                     [](GameTest& fixture) {
                         auto context = text_editor_context(fixture);
@@ -7187,6 +7263,56 @@ const GameTestRegistration FLOW_LUA(
         EXPECT_EQ(after->relative_position(), Vec2I(19, 18));
     });
 
+void exercise_clipped_rows(GameTest& fixture, Application const& application) {
+    auto configuration = fixture.root().configuration();
+    ASSERT_TRUE(configuration && (*configuration)->set("bindings", JsonObject{}));
+    auto context = GuiContext::create(fixture.root(), {}, application.app_controller());
+    ASSERT_TRUE(context) << context.error().what();
+    auto& gui = **context;
+    ASSERT_TRUE(gui.render_init(application.renderer()));
+    gui.set_interface_scale(1);
+    for (bool down : {false, true}) {
+        auto created = ListWidget::create(gui, list_test_schema());
+        ASSERT_TRUE(created);
+        auto& list = **created;
+        list.set_fill_down(down);
+        ASSERT_TRUE(list.set_columns(2));
+        list.set_position({10, down ? 112 : 10});
+        for (int i = 0; i < 33; ++i)
+            ASSERT_TRUE(list.add_item());
+        auto first = list.item_at(0);
+        auto last = list.item_at(32);
+        auto top = first->screen_bound_rect();
+        auto bottom = last->screen_bound_rect();
+        ASSERT_TRUE(list.render(top));
+        EXPECT_TRUE(first->in_member(top.center()));
+        EXPECT_FALSE(last->in_member(bottom.center()));
+        ASSERT_TRUE(list.render(bottom));
+        EXPECT_FALSE(first->in_member(top.center()));
+        EXPECT_TRUE(last->in_member(bottom.center()));
+        ASSERT_TRUE(list.render(bottom));
+        auto middle = list.item_at(16);
+        middle->set_drawing_offset(bottom.min() - middle->screen_position());
+        ASSERT_TRUE(list.render(bottom));
+        EXPECT_TRUE(middle->in_member(bottom.center()));
+        middle->set_drawing_offset({});
+        ASSERT_TRUE(list.render(bottom));
+        ASSERT_TRUE(list.render(top));
+        EXPECT_TRUE(first->in_member(top.center()));
+        EXPECT_FALSE(last->in_member(bottom.center()));
+        middle->set_position(last->relative_position());
+        ASSERT_TRUE(list.render(bottom));
+        EXPECT_TRUE(middle->in_member(bottom.center()));
+        ASSERT_TRUE(list.render(top));
+        EXPECT_FALSE(middle->in_member(bottom.center()));
+    }
+}
+
+const GameTestRegistration LIST_CLIPPING("ListWidget", "PageJumpsRetireHitClipsAndRespectOffsets",
+                                         [](GameTest& fixture) {
+                                             run_surface_scenario(fixture, exercise_clipped_rows);
+                                         });
+
 void exercise_offset_grid(GameTest& fixture, Application const& application) {
     auto& root = fixture.root();
     auto configuration = root.configuration();
@@ -7242,9 +7368,18 @@ void exercise_offset_grid(GameTest& fixture, Application const& application) {
     ASSERT_TRUE(slot->item());
     EXPECT_EQ(slot->item()->count(), 1u);
 
+    // Unscissored slots must not emit their usual art for a distant viewport.
+    // Moving back into view must draw the same live slot without rebinding.
+    auto& renderer = *application.renderer();
+    ASSERT_TRUE(renderer.flush());
+    ASSERT_TRUE(grid.render(RectI(1, 1, 4, 4)));
+    EXPECT_TRUE(renderer.immediate_primitives().empty());
+    EXPECT_EQ(grid.item_widget_at(std::size_t{1}), slot);
+    ASSERT_TRUE(grid.render(slot->screen_bound_rect()));
+    EXPECT_FALSE(renderer.immediate_primitives().empty());
+
     // No further update: rendering must notice depletion and highlight changes independently.
     ASSERT_TRUE((*stack)->consume(1));
-    auto& renderer = *application.renderer();
     ASSERT_TRUE(renderer.flush());
     ASSERT_TRUE(grid.render(grid.screen_bound_rect()));
     EXPECT_FALSE(slot->item());
@@ -7270,6 +7405,17 @@ void exercise_offset_grid(GameTest& fixture, Application const& application) {
     EXPECT_EQ(click(point), false);
     ASSERT_TRUE(grid.set_item_bag({}));
     EXPECT_EQ(click(point), false);
+
+    auto backed =
+        ItemGridWidget::create(**context, bag, {1, 1}, {40, 40}, "/asterbound/modicon.png", 0);
+    ASSERT_TRUE(backed);
+    (*backed)->set_position({100, 80});
+    ASSERT_TRUE(renderer.flush());
+    ASSERT_TRUE((*backed)->render(RectI(1, 1, 4, 4)));
+    EXPECT_TRUE(renderer.immediate_primitives().empty());
+    ASSERT_TRUE((*backed)->render(RectI(100, 80, 104, 84)));
+    EXPECT_FALSE(renderer.immediate_primitives().empty());
+    ASSERT_TRUE(renderer.flush());
 
     auto owner = std::make_shared<Widget>(**context);
     ASSERT_TRUE(owner->add_child("grid", *created));
@@ -7437,6 +7583,36 @@ void exercise_label_layout(GameTest& fixture, Application const& application) {
     EXPECT_GT(label->size()[0], prefixWidth);
     ASSERT_TRUE(label->set_limited_text("i^reset;iWWW", 2));
     checkPrefix();
+
+    // Compiled commands must read the current alpha, including when a
+    // command-only line changes the saved color before a reveal boundary.
+    auto painter = gui.text_painter();
+    ASSERT_TRUE(painter);
+    auto& text = painter->get();
+    StringView rich("i\n^#ff0000,set;\nW^#00ff00;X^reset;Y^\xff;Z");
+    TextPositioning pos({200, 100}, HorizontalAnchor::RightAnchor, VerticalAnchor::TopAnchor, {},
+                        4);
+    for (auto alpha : {255, 127}) {
+        ASSERT_TRUE(renderer.flush());
+        style.color[3] = alpha;
+        ASSERT_TRUE(gui.set_text_style(style));
+        auto measured = text.determine_text_size(rich, pos);
+        ASSERT_TRUE(measured) << measured.error().what();
+        auto painted = text.render_text(rich, pos);
+        ASSERT_TRUE(painted) << painted.error().what();
+        EXPECT_EQ(*painted, *measured);
+        auto const& glyphs = renderer.immediate_primitives();
+        ASSERT_EQ(glyphs.size(), 4u);
+        EXPECT_EQ(std::get<RenderQuad>(glyphs[0]).a.color, style.color);
+        EXPECT_EQ(std::get<RenderQuad>(glyphs[1]).a.color, Vec4B(255, 0, 0, alpha));
+        EXPECT_EQ(std::get<RenderQuad>(glyphs[2]).a.color, Vec4B(0, 255, 0, alpha));
+        EXPECT_EQ(std::get<RenderQuad>(glyphs[3]).a.color, Vec4B(255, 0, 0, alpha));
+        ASSERT_TRUE(renderer.flush());
+        auto longer = pos;
+        longer.charLimit = 5;
+        EXPECT_FALSE(text.render_text(rich, longer));
+        EXPECT_TRUE(renderer.immediate_primitives().empty());
+    }
 }
 
 const GameTestRegistration LABEL_LAYOUT("LabelWidget", "ExplicitSizeFractionalScaleAndStyledReveal",

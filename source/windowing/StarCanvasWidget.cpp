@@ -85,6 +85,10 @@ bool CanvasWidget::ignore_interface_scale() const {
 void CanvasWidget::clear() {
     renderOps_.clear();
     clipHead_.reset();
+    runs_.clear();
+    geometry_.clear();
+    replayedOps_ = 0;
+    recordedOps_ = 0;
 }
 
 void CanvasWidget::push_clip_rect(RectF const& rect) {
@@ -372,12 +376,74 @@ std::expected<void, StarException> CanvasWidget::render_impl() {
     auto& gui = context();
     Replay frame{*this, gui, Vec2F(screen_position()),
                  ignoreInterfaceScale_ ? 1.0f : gui.interface_scale()};
-    std::expected<void, StarException> rendered;
-    for (auto const& op : renderOps_) {
-        rendered = std::visit(frame, op);
-        if (!rendered)
-            break;
+    if (frame.offset != replayOffset_ || frame.scale != replayScale_) {
+        runs_.clear();
+        geometry_.clear();
+        replayedOps_ = 0;
+        recordedOps_ = 0;
+        replayOffset_ = frame.offset;
+        replayScale_ = frame.scale;
     }
+
+    // Lua canvases cleared every frame never pay for recording. On a repeated pass, capture
+    // only the retained prefix. Append-only updates can extend the final run on later passes.
+    constexpr std::size_t MAX_CACHED_PRIMITIVES = 4096;
+    auto isGeometry = [](RenderOp const& op) {
+        return std::holds_alternative<RectOp>(op) || std::holds_alternative<LineOp>(op) ||
+               std::holds_alternative<PolyOp>(op) || std::holds_alternative<TrianglesOp>(op);
+    };
+    std::expected<void, StarException> rendered;
+    auto const recordUntil = replayedOps_;
+    std::optional<std::reference_wrapper<List<RenderPrimitive>>> recording;
+    if (recordedOps_ < recordUntil && geometry_.size() < MAX_CACHED_PRIMITIVES) {
+        if (auto target = gui.renderer())
+            recording = std::ref(target->get().immediate_primitives());
+    }
+    std::size_t run = 0;
+    std::size_t i = 0;
+    while (i < renderOps_.size()) {
+        if (run < runs_.size() && runs_[run].firstOp == i) {
+            auto const& cached = runs_[run++];
+            rendered = gui.draw_primitives(std::span<RenderPrimitive const>(geometry_).subspan(
+                cached.firstPrimitive, cached.endPrimitive - cached.firstPrimitive));
+            if (!rendered)
+                break;
+            i = cached.endOp;
+        } else if (recording && i >= recordedOps_ && i < recordUntil &&
+                   geometry_.size() < MAX_CACHED_PRIMITIVES && isGeometry(renderOps_[i])) {
+            auto const& draws = recording->get();
+            auto first = draws.size();
+            auto start = i;
+            do {
+                rendered = std::visit(frame, renderOps_[i]);
+                if (!rendered)
+                    break;
+                ++i;
+            } while (i < recordUntil && isGeometry(renderOps_[i]));
+            if (!rendered)
+                break;
+            auto count = draws.size() - first;
+            if (count && count <= MAX_CACHED_PRIMITIVES - geometry_.size()) {
+                auto base = geometry_.size();
+                geometry_.insert(geometry_.end(), draws.begin() + first, draws.end());
+                if (!runs_.empty() && runs_.back().endOp == start) {
+                    runs_.back().endOp = i;
+                    runs_.back().endPrimitive = geometry_.size();
+                } else {
+                    runs_.push_back({start, i, base, geometry_.size()});
+                    ++run;
+                }
+            }
+        } else {
+            rendered = std::visit(frame, renderOps_[i]);
+            if (!rendered)
+                break;
+            ++i;
+        }
+    }
+    // A transient failure in an earlier live command must not regress either frontier.
+    recordedOps_ = std::max(recordedOps_, std::min(i, recordUntil));
+    replayedOps_ = std::max(replayedOps_, i);
     if (frame.restoreClip) {
         auto restored = frame.clipTarget->get().set_scissor_rect(frame.priorClip);
         if (!restored) {
@@ -392,7 +458,7 @@ std::expected<void, StarException> CanvasWidget::render_impl() {
 }
 
 namespace {
-std::expected<TexturePtr, StarException> canvas_texture(GuiContext& context, String const& name) {
+std::expected<TexturePtr, StarException> canvas_texture(GuiContext& context, AssetPath const& name) {
     auto textures = context.asset_texture_group();
     if (!textures)
         return std::unexpected(std::move(textures.error()));
@@ -409,7 +475,7 @@ void append_canvas_image(List<RenderPrimitive>& draws, TexturePtr texture, RectF
 }  // namespace
 
 std::expected<void, StarException> CanvasWidget::render_image(Vec2F const& renderingOffset,
-                                                              String const& texName,
+                                                              AssetPath const& texName,
                                                               Vec2F const& position, float scale,
                                                               Vec4B const& color, bool centered,
                                                               float interfaceScale) {
@@ -430,7 +496,7 @@ std::expected<void, StarException> CanvasWidget::render_image(Vec2F const& rende
 }
 
 std::expected<void, StarException>
-CanvasWidget::render_image_rect(Vec2F const& renderingOffset, String const& texName,
+CanvasWidget::render_image_rect(Vec2F const& renderingOffset, AssetPath const& texName,
                                 RectF const& texCoords, RectF const& screenCoords,
                                 Vec4B const& color, float interfaceScale) {
     auto target = context().renderer();
@@ -446,7 +512,7 @@ CanvasWidget::render_image_rect(Vec2F const& renderingOffset, String const& texN
 }
 
 std::expected<void, StarException>
-CanvasWidget::render_tiled_image(Vec2F const& renderingOffset, String const& texName,
+CanvasWidget::render_tiled_image(Vec2F const& renderingOffset, AssetPath const& texName,
                                  float textureScale, Vec2D const& offset, RectF const& screenCoords,
                                  Vec4B const& color, float interfaceScale) {
     auto finite =

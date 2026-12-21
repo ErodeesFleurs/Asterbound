@@ -98,6 +98,7 @@ private:
 
     std::shared_ptr<Item> item_;
 
+    [[nodiscard]] std::expected<bool, StarException> skip_empty_(RectI const& region);
     [[nodiscard]] std::expected<void, StarException> update_durability_();
     [[nodiscard]] std::expected<void, StarException> draw_count_(Vec2F position);
 

@@ -18,15 +18,18 @@ std::expected<void, StarException> FlowLayout::update(float dt) {
 }
 
 std::expected<void, StarException> FlowLayout::update_layout() {
-    if (members.empty()) {
-        occupiedHeight_ = 0;
-        return {};
-    }
-
     if (auto refreshed = refresh_labels_(); !refreshed)
         return refreshed;
 
     auto const layoutSize = size();
+    if (!needs_layout_() && arrangedSize_ == layoutSize)
+        return {};
+    if (members.empty()) {
+        occupiedHeight_ = 0;
+        arrangedSize_ = layoutSize;
+        layout_complete_();
+        return {};
+    }
     std::int64_t x{};
     std::int64_t rowTop{layoutSize[1]};
     int rowHeight{};
@@ -70,6 +73,8 @@ std::expected<void, StarException> FlowLayout::update_layout() {
     for (std::size_t i = 0; i < members.size(); ++i)
         members[i]->set_position_if_changed(positions_[i]);
     occupiedHeight_ = height;
+    arrangedSize_ = size();
+    layout_complete_();
     return {};
 }
 

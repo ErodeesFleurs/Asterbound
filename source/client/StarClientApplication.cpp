@@ -1053,20 +1053,24 @@ static auto compile_gameplay_composition() {
     RenderGraph graph;
     auto scene = graph.resource("scene", true);
     auto processed = graph.resource("processed");
+    auto annotated = graph.resource("annotated");
     auto interfaceColor = graph.resource("interfaceColor");
     auto composite = graph.resource("composite");
 
     auto post = graph.pass("worldPostProcess");
     graph.read(post, scene);
     graph.write(post, processed);
+    auto markers = graph.pass("worldInterface");
+    graph.read(markers, processed);
+    graph.write(markers, annotated);
     auto ui = graph.pass("interface");
-    graph.read(ui, processed);
+    graph.read(ui, annotated);
     graph.write(ui, interfaceColor);
     auto cinematic = graph.pass("cinematic");
     graph.read(cinematic, interfaceColor);
     graph.write(cinematic, composite);
     graph.output(composite);
-    return std::tuple{post, ui, cinematic, graph.compile()};
+    return std::tuple{post, markers, ui, cinematic, graph.compile()};
 }
 
 std::expected<void, StarException> ClientApplication::render() {
@@ -1211,7 +1215,7 @@ std::expected<void, StarException> ClientApplication::render() {
                                               frame.view.presentation.epoch()};
         }
 
-        static auto const [post, ui, overlay, plan] = compile_gameplay_composition();
+        static auto const [post, markers, ui, overlay, plan] = compile_gameplay_composition();
         if (!plan)
             return std::unexpected(
                 StarException(Star::format("Gameplay composition: {}", plan.error())));
@@ -1235,7 +1239,7 @@ std::expected<void, StarException> ClientApplication::render() {
                         }
                     }
                 }
-            } else if (pass == ui) {
+            } else if (pass == markers) {
                 auto interfaceEffect = renderer->switch_effect_config("interface");
                 if (!interfaceEffect)
                     return std::unexpected(std::move(interfaceEffect.error()));
@@ -1244,6 +1248,8 @@ std::expected<void, StarException> ClientApplication::render() {
                 auto inWorld = mainInterface_->render_in_world_elements(presentation);
                 if (!inWorld)
                     return std::unexpected(std::move(inWorld.error()));
+            } else if (pass == ui) {
+                // Keep world labels and panes in the same ordered interface batch.
                 auto interfaceRendered = mainInterface_->render();
                 if (!interfaceRendered)
                     return std::unexpected(std::move(interfaceRendered.error()));

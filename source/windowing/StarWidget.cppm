@@ -215,6 +215,7 @@ protected:
         ChildTraversal& operator=(ChildTraversal const&) = delete;
         ~ChildTraversal();
 
+        [[nodiscard]] bool skip_to(std::size_t index) noexcept;
         [[nodiscard]] std::optional<std::reference_wrapper<Widget>> next();
         [[nodiscard]] std::shared_ptr<Widget> const& current_child() const;
         [[nodiscard]] std::optional<std::size_t> current_index() const;
@@ -228,6 +229,14 @@ protected:
     [[nodiscard]] virtual std::expected<bool, StarException> setup_draw_region(RectI const& region);
     virtual RectI get_scissor_rect() const;
     virtual RectI no_scissor() const;
+    [[nodiscard]] static bool uses_scissor_(Widget const& child) noexcept {
+        return child.doScissor;
+    }
+    // Derived bounds can move without a size change (e.g. anchored text).
+    void geometry_changed() noexcept {
+        if (parentWidget)
+            parentWidget->get().childGeometryChanged = true;
+    }
 
     // The owning parent detaches children before removing its last owner or
     // destroying itself; reparenting first removes the previous owner's child.
@@ -245,6 +254,8 @@ protected:
     List<std::shared_ptr<Widget>> members;
     StringMap<std::shared_ptr<Widget>> memberHash;
     bool childPositionChanged{};
+    bool childGeometryChanged{true};
+    bool childStructureChanged{true};
     bool visible{true};
     bool focused{};
     bool doScissor{true};

@@ -195,7 +195,10 @@ std::expected<void, StarException> LabelWidget::measure_(String const& text, Tex
         auto region = gui.determine_interface_text_size(text, position);
         if (!region)
             return std::unexpected(std::move(region.error()));
-        textRegion_ = RectI(*region);
+        if (auto bounds = RectI(*region); bounds != textRegion_) {
+            textRegion_ = bounds;
+            geometry_changed();
+        }
         scale_ = scale;
         fontRevision_ = *revision;
         if (refresh && !explicitSize_)
