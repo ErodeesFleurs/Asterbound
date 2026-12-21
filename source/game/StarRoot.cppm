@@ -244,7 +244,6 @@ export module star.root;
 export namespace Star {
 using ::Star::ModStorage;
 using ::Star::AssetGraph;
-using ::Star::EngineKernel;
 using ::Star::Root;
 using ::Star::ContentRuntime;
 using ::Star::ContentSnapshot;

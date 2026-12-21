@@ -3383,20 +3383,16 @@ UniverseServer::next_starter_world_() {
         return std::optional<CelestialCoordinate>(std::move(*coordinate));
     }
     if (nextRandomizedStarterWorld_ && nextRandomizedStarterWorld_->done()) {
-        auto next = nextRandomizedStarterWorld_->get();
-        if (!next) {
-            auto error = std::move(next.error());
-            nextRandomizedStarterWorld_.reset();
-            return std::unexpected(std::move(error));
-        }
-        auto coordinate = next->get();
-        nextRandomizedStarterWorld_.reset();
-        return std::optional<CelestialCoordinate>(std::move(coordinate));
+        auto completed = std::exchange(nextRandomizedStarterWorld_, {});
+        return completed->get().transform(
+            [](auto coordinate) { return std::optional<CelestialCoordinate>(coordinate.get()); });
     }
     if (!nextRandomizedStarterWorld_) {
-        nextRandomizedStarterWorld_ = workerPool_.add_producer<CelestialCoordinate>(
+        nextRandomizedStarterWorld_.emplace(schedule<CelestialCoordinate>(
+            *worldLoads_,
             [&root = root_, assets = std::move(*assets), content = binding.snapshot(),
-             database = celestialDatabase_]() -> std::expected<CelestialCoordinate, StarException> {
+             database =
+                 celestialDatabase_](std::stop_token stop) -> TaskResult<CelestialCoordinate> {
                 auto workerBinding = content.bind();
                 if (auto logged = root.logger().info("Searching for new randomized starter world");
                     !logged)
@@ -3451,6 +3447,10 @@ UniverseServer::next_starter_world_() {
                     database->find_random_world(*tries, *range,
                                                 [&](CelestialCoordinate const& coordinate)
                                                     -> std::expected<bool, StarException> {
+                                                    // End the search on this candidate; the caller
+                                                    // discards it when reporting cancellation.
+                                                    if (stop.stop_requested())
+                                                        return true;
                                                     auto starter = config->get("starterWorld");
                                                     if (!starter)
                                                         return std::unexpected(
@@ -3505,6 +3505,8 @@ UniverseServer::next_starter_world_() {
                                                 });
                 if (!random)
                     return std::unexpected(std::move(random.error()));
+                if (stop.stop_requested())
+                    return std::unexpected(TaskStopped{});
                 auto logged =
                     *random
                         ? root.logger().info("UniverseServer: Found randomized starter world at {}",
@@ -3514,7 +3516,7 @@ UniverseServer::next_starter_world_() {
                 if (!logged)
                     return std::unexpected(std::move(logged.error()));
                 return random->value_or(CelestialCoordinate{});
-            });
+            }));
     }
     return std::nullopt;
 }

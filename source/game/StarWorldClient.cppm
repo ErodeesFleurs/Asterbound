@@ -64,7 +64,7 @@ import star.ambient;
 namespace Star {
 
 class Root;
-class ExecutionRuntime;
+struct WorldServices;
 class Assets;
 class ContentSnapshot;
 
@@ -680,7 +680,7 @@ private:
         [[nodiscard]] std::expected<void, StarException>
         begin_frame(ContentSnapshot const& content, WorldRenderData& renderData, bool inWorld);
         [[nodiscard]] std::expected<void, StarException>
-        prepare_lighting(Root& root, LogMap& log, ContentSnapshot const& content,
+        prepare_lighting(Root& root, WorldServices const& services, ContentSnapshot const& content,
                          ClientScene const& scene, RectI const& window,
                          std::optional<std::reference_wrapper<TileDrawer>> tileDrawer,
                          PresentationContext presentation, WorldRenderData& renderData);
@@ -725,7 +725,7 @@ private:
     private:
         void play_alt_music_(StringList tracks, float fadeTime, int loops);
         [[nodiscard]] std::expected<void, StarException>
-        gather_tiles_(ExecutionRuntime& execution, LogMap& log, ContentSnapshot const& content,
+        gather_tiles_(WorldServices const& services, ContentSnapshot const& content,
                       ClientScene const& scene);
 
         std::uint64_t lightingContentPublication_ = 0;

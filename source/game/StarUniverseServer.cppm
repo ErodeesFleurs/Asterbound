@@ -527,7 +527,7 @@ private:
     mutable std::mutex tempWorldIndexMutex_;
     Map<InstanceWorldId, std::pair<std::int64_t, std::int64_t>> tempWorldIndex_;
     WorkerPool workerPool_;
-    // World construction borrows this server until shutdown drains the pool.
+    // World construction and starter searches retire before server teardown.
     std::optional<ExecutionScope> worldLoads_;
     // Only the universe loop (or shutdown after native join) owns this batch.
     std::optional<ExecutionScope> storageWrites_;
@@ -606,7 +606,7 @@ private:
         JsonObject data;
     };
     HashMap<ConnectionId, List<PendingChat>> pendingChat_;
-    std::optional<WorkerPoolPromise<CelestialCoordinate>> nextRandomizedStarterWorld_;
+    std::optional<TaskFuture<CelestialCoordinate>> nextRandomizedStarterWorld_;
     Map<WorldId, List<WorldRequest<WorldServer>>> pendingWorldMessages_;
 
     List<TimeoutBan> tempBans_;

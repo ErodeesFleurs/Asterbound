@@ -15,7 +15,6 @@ import star.random;
 import star.thread;
 import star.worker_pool;
 import star.execution;
-import star.engine_kernel;
 import star.strong_typedef;
 import star.bi_map;
 import star.string_view;
@@ -1162,8 +1161,8 @@ WorldClient::render(WorldRenderData& renderData, unsigned bufferTiles,
 
     if (!presentation_.fullBright) {
         if (auto prepared =
-                presentation_.prepare_lighting(root(), services().logMap, content, worldState_,
-                                               window, tileDrawer, presentation, renderData);
+                presentation_.prepare_lighting(root(), services(), content, worldState_, window,
+                                               tileDrawer, presentation, renderData);
             !prepared)
             return prepared;
     }
@@ -1338,12 +1337,12 @@ WorldClient::render(WorldRenderData& renderData, unsigned bufferTiles,
         return std::unexpected(std::move(result72.error()));
     renderData.entityDrawables.resize(drawableIndex);
 
-    auto result73 = services().execution.workers();
-    if (!result73)
-        return std::unexpected(std::move(result73.error()));
-    auto result74 =
+    auto workers = services().execution.workers();
+    if (!workers)
+        return std::unexpected(std::move(workers.error()));
+    auto copied =
         worldState_.tiles
-            ->tile_each_to(result73->get(), renderData.tiles, tileRange,
+            ->tile_each_to(workers->get(), renderData.tiles, tileRange,
                            [](RenderTile& renderTile, Vec2I const&,
                               ClientTile const& clientTile) -> std::expected<void, StarException> {
                                renderTile.foreground = clientTile.foreground;
@@ -1374,8 +1373,8 @@ WorldClient::render(WorldRenderData& renderData, unsigned bufferTiles,
                                renderTile.liquidLevel = float_to_byte(clientTile.liquid.level);
                                return {};
                            });
-    if (!result74)
-        return std::unexpected(std::move(result74.error()));
+    if (!copied)
+        return std::unexpected(std::move(copied.error()));
 
     for (auto&& pair : predictedTiles_) {
         Vec2I tileArrayPos(worldState_.geometry().pdiff(pair.first[0],
@@ -1685,17 +1684,15 @@ void collect_surface_lights(WorldRenderData& frame, RectI const& visible,
 }
 }  // namespace
 
-std::expected<void, StarException>
-WorldClient::WorldPresentation::gather_tiles_(ExecutionRuntime& execution, LogMap& log,
-                                              ContentSnapshot const& content,
-                                              ClientScene const& scene) {
+std::expected<void, StarException> WorldClient::WorldPresentation::gather_tiles_(
+    WorldServices const& services, ContentSnapshot const& content, ClientScene const& scene) {
     auto const start = LightingClock::now();
     Vec3F environmentLight = scene.sky->environment_light().to_rgb_f();
     float undergroundLevel = scene.worldTemplate->underground_level();
     auto resources = content.snapshot<LiquidsDatabase, MaterialDatabase>();
     if (!resources)
         return std::unexpected(std::move(resources.error()));
-    auto workers = execution.workers();
+    auto workers = services.execution.workers();
     if (!workers)
         return std::unexpected(std::move(workers.error()));
     auto gathered =
@@ -1705,14 +1702,17 @@ WorldClient::WorldPresentation::gather_tiles_(ExecutionRuntime& execution, LogMa
                                      undergroundLevel);
     if (!gathered)
         return gathered;
-    log_lighting_time(log, "client_render_world_async_light_gather", LightingClock::now() - start);
+    log_lighting_time(services.logMap, "client_render_world_async_light_gather",
+                      LightingClock::now() - start);
     return {};
 }
 
 std::expected<void, StarException> WorldClient::WorldPresentation::prepare_lighting(
-    Root& root, LogMap& log, ContentSnapshot const& content, ClientScene const& scene,
-    RectI const& window, std::optional<std::reference_wrapper<TileDrawer>> tileDrawer,
-    PresentationContext presentation, WorldRenderData& renderData) {
+    Root& root, WorldServices const& services, ContentSnapshot const& content,
+    ClientScene const& scene, RectI const& window,
+    std::optional<std::reference_wrapper<TileDrawer>> tileDrawer, PresentationContext presentation,
+    WorldRenderData& renderData) {
+    auto& log = services.logMap;
     ClientRenderCallback lightingCallback(tileDrawer, presentation, timestep);
     lightingCallback.lightSources = std::move(gatherLights_);
     lightingCallback.lightSources.clear();
@@ -1792,7 +1792,7 @@ std::expected<void, StarException> WorldClient::WorldPresentation::prepare_light
                                    *spreadReach, *pointReach);
         }
     }
-    if (auto gathered = gather_tiles_(root.kernel().execution(), log, content, scene); !gathered)
+    if (auto gathered = gather_tiles_(services, content, scene); !gathered)
         return gathered;
 
     submit_client_lighting_sources(calculator, scene.geometry(), gatherLights_, newLighting);

@@ -280,21 +280,20 @@ struct SimulationBatches::Sender {
         void start() noexcept {
             auto stop = stdexec::get_stop_token(stdexec::get_env(out));
             auto& [batches, count, grain, compute] = sender;
-            if constexpr (stdexec::unstoppable_token<decltype(stop)>) {
-                auto result = batches.partitions_(count, grain, compute);
-                if (!result)
-                    stdexec::set_error(std::move(out), std::move(result.error()));
+            auto result = [&]() -> ExecutionResult {
+                if constexpr (stdexec::unstoppable_token<decltype(stop)>)
+                    return batches.partitions_(count, grain, compute).transform([] {
+                        return ExecutionStatus::Succeeded;
+                    });
                 else
-                    stdexec::set_value(std::move(out));
-            } else {
-                auto result = batches.execute_(count, grain, compute, stop);
-                if (!result)
-                    stdexec::set_error(std::move(out), std::move(result.error()));
-                else if (*result == ExecutionStatus::Stopped)
-                    stdexec::set_stopped(std::move(out));
-                else
-                    stdexec::set_value(std::move(out));
-            }
+                    return batches.execute_(count, grain, compute, stop);
+            }();
+            if (!result)
+                stdexec::set_error(std::move(out), std::move(result.error()));
+            else if (*result == ExecutionStatus::Stopped)
+                stdexec::set_stopped(std::move(out));
+            else
+                stdexec::set_value(std::move(out));
         }
     };
 

@@ -203,6 +203,17 @@ struct WorldStorage::PrefetchState {
 // tiles, Lua, a content binding or an entity. The owner may continue editing
 // while the writer exclusively borrows the transaction and the sealed records.
 struct WorldStorage::SaveState {
+    // A save running on its destination must never wait on its own pool.
+    // Keep inline work cold: publication still waits for every encoder.
+    template <typename T, typename Work>
+    static Task<T> save_task(bool runHere, ExecutionScope const& scope, Work work) {
+        if (!runHere)
+            return schedule<T>(scope, std::move(work));
+        return Task<T>::defer([work = std::move(work)](TaskReceiver<T> done, std::stop_token stop) {
+            (void)done(work(stop));
+        });
+    }
+
     using M = Performance::Metric;
     struct Image {
         SectorGenerationLevel level = SectorGenerationLevel::None;
@@ -413,6 +424,8 @@ struct WorldStorage::SaveState {
         // world's compression behind a single worker. Keep input error order.
         std::size_t width = pressure.storage_pressure() ? 8 : 1;
         work.reserve((records.size() + width - 1) / width);
+        bool const writeHere = disk->is_current();
+        bool const encodeHere = writeHere || cpu->is_current();
         std::span remaining(records);
         while (!remaining.empty()) {
             auto group = remaining.first(std::min(width, remaining.size()));
@@ -426,12 +439,7 @@ struct WorldStorage::SaveState {
                 }
                 return {};
             };
-            if (cpu->is_current() || disk->is_current()) {
-                work.push_back(Task<void>::defer(
-                    [encode](TaskReceiver<void> done) { (void)done(encode({})); }));
-            } else {
-                work.push_back(schedule<void>(*owner.saveScope_, encode));
-            }
+            work.push_back(save_task<void>(encodeHere, *owner.saveScope_, encode));
         }
         auto write = [this, &owner, commit](std::stop_token stop) -> TaskResult<void> {
             {
@@ -457,10 +465,7 @@ struct WorldStorage::SaveState {
             }
             return {};
         };
-        auto writer =
-            disk->is_current()
-                ? Task<void>::defer([write](TaskReceiver<void> done) { (void)done(write({})); })
-                : schedule<void>(*io, write);
+        auto writer = save_task<void>(writeHere, *io, write);
         active.emplace(publish(when_all(std::move(work)), std::move(writer)));
         return {};
     }
@@ -2119,13 +2124,8 @@ WorldStorage::store_tile_sector_(Sector const& sector, SectorGenerationLevel gen
     };
     if (!saveScope_)
         saveScope_.emplace(*scheduler);
-    // A world borrowed by a CPU job must not block waiting on its own pool.
     auto task =
-        scheduler->is_current()
-            ? Task<ByteArray>::defer([encode = std::move(encode)](TaskReceiver<ByteArray> done) {
-                  (void)done(encode({}));
-              })
-            : schedule<ByteArray>(*saveScope_, std::move(encode));
+        SaveState::save_task<ByteArray>(scheduler->is_current(), *saveScope_, std::move(encode));
     pendingTileSaves_.push_back({sector, std::move(*key), TaskFuture<ByteArray>(std::move(task))});
     tileMemory_.resize((tileArray_->loaded_sector_count() + pendingTileSaves_.size()) *
                        sizeof(TileArray));

@@ -395,18 +395,6 @@ requires algorithm_transform_target<OutContainer, InContainer, Function> &&
     }
 }
 
-// Moves the value out, then resets it to its default-constructed state.
-// Unlike std::exchange, default construction follows the move. Keep this
-// sequencing for replacements with observable construction side effects,
-// including allocation; no-exceptions builds do not make those effects inert.
-template <typename T>
-requires std::is_convertible_v<T&&, T> && requires(T& value) { value = T(); }
-T take(T& value) {
-    T result = std::move(value);
-    value = T();
-    return result;
-}
-
 template <typename Function>
 concept algorithm_cleanup = std::is_object_v<Function> && algorithm_invocable<Function&> &&
                             std::same_as<std::invoke_result_t<Function&>, void>;
@@ -582,7 +570,6 @@ using ::Star::maps_equal;
 using ::Star::ScopeExit;
 using ::Star::sort_by_key;
 using ::Star::stable_sort_by_key;
-using ::Star::take;
 using ::Star::transform;
 using ::Star::transform_into;
 }  // namespace Star
