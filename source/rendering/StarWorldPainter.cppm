@@ -104,10 +104,14 @@ public:
     std::optional<std::reference_wrapper<TileDrawer>> tile_drawer() const;
 
     void update(float dt);
+    [[nodiscard]] std::expected<void, StarException> render(WorldFrames::Frame const& frame);
     [[nodiscard]] std::expected<void, StarException>
     render(WorldRenderData const& renderData,
            std::function<std::expected<bool, StarException>()> lightWaiter);
 private:
+    [[nodiscard]] std::expected<void, StarException>
+    render_(WorldRenderData const& renderData,
+            std::function<std::expected<bool, StarException>()> const& lightWaiter);
     [[nodiscard]] std::expected<void, StarException>
     refresh_resources_(ContentSnapshot const& content);
     [[nodiscard]] std::expected<void, StarException> initialize_(Assets const& assets);
@@ -210,6 +214,9 @@ private:
     draw_drawable_set_(List<Drawable> const& drawables);
 
     Root& root_;
+    WorldCamera clientCamera_;
+    // Projection scratch only. Drawing a retained frame never changes the
+    // camera used for the next simulation endpoint or for input.
     WorldCamera camera_;
 
     std::shared_ptr<Renderer> renderer_;

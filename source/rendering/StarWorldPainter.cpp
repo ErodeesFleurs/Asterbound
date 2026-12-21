@@ -92,8 +92,8 @@ import star.animation;
 namespace Star {
 
 WorldPainter::WorldPainter(ConstructionKey, Root& root) : root_(root) {
-    camera_.set_screen_size({800, 600});
-    camera_.set_center_world_position(Vec2F());
+    clientCamera_.set_screen_size({800, 600});
+    clientCamera_.set_center_world_position(Vec2F());
 }
 
 std::expected<std::shared_ptr<WorldPainter>, StarException> WorldPainter::create(Root& root) {
@@ -216,12 +216,12 @@ std::expected<void, StarException> WorldPainter::render_init(std::shared_ptr<Ren
 }
 
 void WorldPainter::set_camera_position(WorldGeometry const& geometry, Vec2F const& position) {
-    camera_.set_world_geometry(geometry);
-    camera_.set_center_world_position(position);
+    clientCamera_.set_world_geometry(geometry);
+    clientCamera_.set_center_world_position(position);
 }
 
 WorldCamera& WorldPainter::camera() {
-    return camera_;
+    return clientCamera_;
 }
 
 std::optional<std::reference_wrapper<TileDrawer>> WorldPainter::tile_drawer() const {
@@ -432,11 +432,23 @@ struct WorldPainter::TerrainDamage {
     }
 };
 
+std::expected<void, StarException> WorldPainter::render(WorldFrames::Frame const& frame) {
+    camera_.restore_render_transform(frame.view.camera);
+    return render_(frame.data(), {});
+}
+
 std::expected<void, StarException>
 WorldPainter::render(WorldRenderData const& renderData,
                      std::function<std::expected<bool, StarException>()> lightWaiter) {
+    clientCamera_.set_screen_size(renderer_->screen_size());
+    camera_.restore_render_transform(clientCamera_.render_transform());
+    return render_(renderData, lightWaiter);
+}
+
+std::expected<void, StarException>
+WorldPainter::render_(WorldRenderData const& renderData,
+                      std::function<std::expected<bool, StarException>()> const& lightWaiter) {
     auto binding = root_.content().pin();
-    camera_.set_screen_size(renderer_->screen_size());
     viewport_ = RectF::with_size({}, Vec2F(camera_.screen_size()));
     worldScale_ = camera_.pixel_ratio() * TILE_PIXELS;
     if (auto result = refresh_resources_(binding.snapshot()); !result)

@@ -51,6 +51,7 @@ import star.particle;
 import star.weather_types;
 import star.damage_types;
 import star.world_geometry;
+import star.world_camera;
 import star.format;
 import star.simulation_boundary;
 import star.status_types;
@@ -281,32 +282,41 @@ inline void WorldRenderData::prepare_frame() {
     parallaxLayers.prepare_frame();
 }
 
+struct WorldFrameView {
+    WorldCamera::RenderTransform camera{};
+    PresentationContext presentation{};
+};
+
 // One presentation owner, any number of readers. Only the last reader can
 // return a buffer; a late reader never stalls the producer or pins the owner.
 class WorldFrames {
     struct Recycle {
         std::mutex mutex;
-        std::unique_ptr<WorldRenderData> spare;
+        // Keep a normal back buffer and one late return. A burst of readers
+        // must not permanently grow the idle set.
+        std::array<std::unique_ptr<WorldRenderData>, 2> spares;
+        std::size_t count = 0;
     };
 public:
     class Frame {
         friend class WorldFrames;
     public:
         WorldSnapshot world;
+        WorldFrameView view;
         std::uint64_t publication = 0;
         WorldRenderData const& data() const& {
             return *data_;
         }
 
         ~Frame() {
-            if (recycle_) {
-                std::lock_guard lock(recycle_->mutex);
-                if (!recycle_->spare)
-                    recycle_->spare = std::move(data_);
+            if (auto pool = recycle_.lock()) {
+                std::lock_guard lock(pool->mutex);
+                if (pool->count < pool->spares.size())
+                    pool->spares[pool->count++] = std::move(data_);
             }
         }
     private:
-        std::shared_ptr<Recycle> recycle_;
+        std::weak_ptr<Recycle> recycle_;
         std::unique_ptr<WorldRenderData> data_;
     };
 
@@ -318,12 +328,16 @@ public:
     }
 
     template <typename Produce>
-    [[nodiscard]] std::expected<Snapshot, StarException> publish(WorldSnapshot world,
-                                                                 Produce&& produce) {
+    [[nodiscard]] std::expected<Snapshot, StarException>
+    publish(WorldSnapshot world, WorldFrameView view, Produce&& produce) {
         auto next = std::make_shared<Frame>();
+        if (!recycle_)
+            recycle_ = std::make_shared<Recycle>();
+        next->recycle_ = recycle_;
         {
             std::lock_guard lock(recycle_->mutex);
-            next->data_ = std::move(recycle_->spare);
+            if (recycle_->count)
+                next->data_ = std::move(recycle_->spares[--recycle_->count]);
         }
         if (!next->data_)
             next->data_ = std::make_unique<WorldRenderData>();
@@ -333,16 +347,20 @@ public:
         auto resident = data.lightMapRevision;
         auto previous = current_ ? current_->data().lightMapRevision : std::nullopt;
         data.lightMapRevision = previous;
-        if (auto result = produce(data); !result)
+        if (auto result = produce(data); !result) {
+            // Production may have overwritten pixels without publishing a new
+            // revision. Reuse storage, but never trust its contents on retry.
+            data.lightMapRevision.reset();
             return std::unexpected(std::move(result.error()));
+        }
         if (previous && data.lightMapRevision == previous && resident != previous) {
             data.lightMap = current_->data().lightMap;
             data.lightMinPosition = current_->data().lightMinPosition;
         }
 
         next->world = world;
+        next->view = view;
         next->publication = ++publication_;
-        next->recycle_ = recycle_;
         Snapshot retired;
         {
             std::lock_guard lock(mutex_);
@@ -357,9 +375,12 @@ public:
             std::lock_guard lock(mutex_);
             retired = std::move(current_);
         }
+        // Outstanding readers may outlive this world, but not keep its idle
+        // storage alive or return a buffer to the next world.
+        recycle_.reset();
     }
 private:
-    std::shared_ptr<Recycle> recycle_ = std::make_shared<Recycle>();
+    std::shared_ptr<Recycle> recycle_;
     mutable std::mutex mutex_;
     Snapshot current_;
     std::uint64_t publication_ = 0;
@@ -380,5 +401,6 @@ using ::Star::LightmapPreview;
 using ::Star::LightmapRevision;
 using ::Star::SurfaceLightEmitter;
 using ::Star::WorldRenderData;
+using ::Star::WorldFrameView;
 using ::Star::WorldFrames;
 }  // namespace Star

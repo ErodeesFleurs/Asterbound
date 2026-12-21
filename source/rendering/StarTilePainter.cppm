@@ -2,7 +2,6 @@ module;
 import std;
 import star.format;
 import star.xx_hash;
-import star.byte_array;
 import star.json;
 import star.id_map;
 import star.ordered_map;
@@ -278,7 +277,8 @@ private:
     // RenderChunkSize results in the coordinate of the lower left most tile in
     // the render chunk.
 
-    [[nodiscard]] std::expected<std::pair<ChunkHash, ChunkHash>, StarException>
+    using ChunkHashes = std::pair<ChunkHash, ChunkHash>;
+    [[nodiscard]] static std::expected<ChunkHashes, StarException>
     chunk_hashes_(WorldRenderData const& renderData, Vec2I chunkIndex);
 
     void discard_pending_chunks_(std::size_t count);
@@ -330,8 +330,7 @@ private:
                              Vec2I const& size, RectF const& visible);
     void fill_covered_water_(std::size_t width);
 
-    ByteArray terrainHashBuffer_;
-    ByteArray liquidHashBuffer_;
+    std::vector<ChunkHashes> preparedHashes_;
 
     Resources resources_{};
     bool framePrepared_ = false;

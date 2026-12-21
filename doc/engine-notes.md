@@ -436,6 +436,13 @@ the short arc; a falling tree's own rotation keeps its direction of travel.
 Large particle batches can sample motion on workers. The client finishes
 animation and appearance in the original draw order before publishing the frame.
 
+A published world frame pairs the simulation step and presentation sample with
+the camera transform, tile and light maps, entity layers and particles. Drawing
+a retained frame uses its own projection, not the live player's camera. Input
+adopts that transform only when presentation succeeds. Terrain and liquid chunk
+hashes can be prepared in parallel from the sealed tile data; cache changes and
+draw submission remain ordered on the client owner.
+
 A sky frame retains the definition it sampled. Changing the world's sky cannot
 replace the moons, horizon images, or star atlas of a frame already in flight.
 Stars and debris prepare their caches independently: daylight can hide stars

@@ -1478,6 +1478,16 @@ TEST_F(VulkanRendererRegression, TerrainChunkSeamPreservesTranslucentSubmissionO
     auto fresh = checked(TilePainter::create(*root, renderer));
     EXPECT_EQ(after, draw(*fresh, transformation));
 
+    // Widen only the preparation range. A changed seam in the middle of a
+    // multi-batch snapshot must invalidate the same chunks as a narrow frame.
+    camera.set_screen_size({1024, 768});
+    camera.set_center_world_position({16, 8}, true);
+    data.tiles(15, 8).foreground = EMPTY_MATERIAL_ID;
+    EXPECT_EQ(before, draw(*painter, transformation));
+    data.tiles(15, 8).foreground = 1;
+    EXPECT_EQ(after, draw(*painter, transformation));
+    camera.set_screen_size({WIDTH, HEIGHT});
+
     // Across the world seam at fractional zoom, compare the actual drawn pixels
     // against the old translate/scale/translate sequence and require a visible tile.
     data.tileMinPosition = {-16, 0};
@@ -2821,6 +2831,27 @@ TEST_F(VulkanRendererRegression, WorldBarsAndHighlightsPreserveLayerBoundaries) 
     frame.foregroundOverlays.push_back(marker({24.5f, 26}));
     frame.foregroundOverlays.push_back(marker({26, 23}));
     auto withoutBars = paint();
+    {
+        WorldFrames frames;
+        auto frozen = checked(
+            frames.publish({}, {painter->camera().render_transform(), PresentationContext(.25f, 7)},
+                           [&](WorldRenderData& output) -> std::expected<void, StarException> {
+                               output.geometry = frame.geometry;
+                               output.isFullbright = true;
+                               output.skyRenderData = frame.skyRenderData;
+                               output.entityDrawables = frame.entityDrawables;
+                               output.foregroundOverlays = frame.foregroundOverlays;
+                               return {};
+                           }));
+        frames.reset();
+        painter->set_camera_position(frame.geometry, {64, 24});
+        checked(renderer->start_frame());
+        select("internal");
+        checked(painter->render(*frozen));
+        EXPECT_EQ(pixels(), withoutBars);
+        EXPECT_EQ(painter->camera().center_world_position(), Vec2F(64, 24));
+        painter->set_camera_position(frame.geometry, {32, 24});
+    }
     expect_pixel(withoutBars, WIDTH, 41, 33, {0, 255, 0, 255});
     expect_pixel(withoutBars, WIDTH, 45, 33, {255, 0, 0, 255});
     expect_pixel(withoutBars, WIDTH, 25, 17, {0, 0, 0, 255});

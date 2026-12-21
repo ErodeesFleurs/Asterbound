@@ -1138,7 +1138,7 @@ std::expected<void, StarException> ClientApplication::render() {
             }
             auto clientStart = totalStart;
             auto rendered =
-                frames_.publish(worldClient->snapshot(),
+                frames_.publish(worldClient->snapshot(), {camera.render_transform(), presentation},
                                 [&](WorldRenderData& data) -> std::expected<void, StarException> {
                                     if (auto result =
                                             worldClient->render(data, TilePainter::BORDER_TILE_SIZE,
@@ -1164,7 +1164,8 @@ std::expected<void, StarException> ClientApplication::render() {
 
             auto paintStart = std::chrono::time_point_cast<std::chrono::microseconds>(
                 std::chrono::steady_clock::now() + std::chrono::nanoseconds(500));
-            auto painted = worldPainter_->render((*rendered)->data(), {});
+            auto const& frame = **rendered;
+            auto painted = worldPainter_->render(frame);
             if (!painted)
                 return std::unexpected(std::move(painted.error()));
             root_->log_map()
@@ -1183,8 +1184,8 @@ std::expected<void, StarException> ClientApplication::render() {
                                        std::chrono::nanoseconds(500)) -
                                    totalStart)
                                       .count()));
-            preparedCamera_ = PresentedCamera{camera.render_transform(), worldClient, player_,
-                                              playerEpoch, renderEpoch};
+            preparedCamera_ = PresentedCamera{frame.view.camera, worldClient, player_, playerEpoch,
+                                              frame.view.presentation.epoch()};
 
             auto size = Vec2F(renderer->screen_size());
             auto quad = render_flat_rect(RectF::with_size(size / -2, size), Vec4B::filled(0), 0.0f);

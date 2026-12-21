@@ -91,7 +91,7 @@ import star.world_camera;
 
 import star.tile_drawer;
 
-import star.byte_array;
+import star.simulation_batches;
 import star.static_random;
 import star.matrix3;
 namespace Star {
@@ -151,11 +151,6 @@ TilePainter::TilePainter(ConstructionKey, Root& root, std::shared_ptr<Renderer> 
       textureCache_(root.presentation_random()),
       terrainChunkCache_(root.presentation_random()),
       liquidChunkCache_(root.presentation_random()) {
-    constexpr std::size_t HASH_WIDTH =
-        RENDER_CHUNK_SIZE + 2 * MATERIAL_RENDER_PROFILE_MAX_NEIGHBOR_DISTANCE;
-    terrainHashBuffer_.resize(HASH_WIDTH * HASH_WIDTH * offsetof(RenderTile, liquidId));
-    liquidHashBuffer_.resize(RENDER_CHUNK_SIZE * LIQUID_COLUMN_BYTES);
-
     emptyMaterialMap_.reset(Vec2U(1, 1), PixelFormat::RGBA_F);
     emptyResponseMap_.reset(Vec2U(1, 1), PixelFormat::RGBA_F);
     emptyLiquidMap_.reset(Vec2U(1, 1), PixelFormat::RGBA_F);
@@ -1074,7 +1069,8 @@ std::expected<void, StarException> TilePainter::setup_chunks_(WorldCamera const&
     // Stage after any unconsumed frame. Normally cleanup has already emptied both lists.
     // Submissions borrow buffers inside the chunks, not the list elements that may move.
     auto const previous = pendingTerrainChunks_.size();
-    auto const capacity = previous + chunkRange.volume();
+    auto const count = static_cast<std::size_t>(chunkRange.volume());
+    auto const capacity = previous + count;
     pendingTerrainChunks_.reserve(capacity);
     pendingLiquidChunks_.reserve(capacity);
     auto clearTextures = make_scope_exit([&] { setupTextures_.clear(); });
@@ -1082,10 +1078,35 @@ std::expected<void, StarException> TilePainter::setup_chunks_(WorldCamera const&
         pendingTerrainChunks_.resize(previous);
         pendingLiquidChunks_.resize(previous);
     });
+    // Only hash the immutable tile snapshot on helpers. Cache accesses and
+    // translucent submissions retain their original x-major order on the owner.
+    constexpr std::size_t HASH_GRAIN = 16;
+    auto const batches = root_.simulation_batches();
+    bool const parallel = batches.parallel(count, HASH_GRAIN);
+    if (parallel) {
+        preparedHashes_.resize(count);
+        auto const height = static_cast<std::size_t>(chunkRange.height());
+        auto compute = [&renderData, hashes = std::span(preparedHashes_), height,
+                        first = chunkRange.min()](std::size_t begin, std::size_t end,
+                                                  std::size_t) -> std::expected<void, StarException> {
+            for (auto i = begin; i < end; ++i) {
+                auto index = first + Vec2I(static_cast<int>(i / height), static_cast<int>(i % height));
+                auto result = chunk_hashes_(renderData, index);
+                if (!result)
+                    return std::unexpected(std::move(result.error()));
+                hashes[i] = *result;
+            }
+            return {};
+        };
+        if (auto done = batches.run(count, HASH_GRAIN, compute); !done)
+            return done;
+    }
+    std::size_t cursor = 0;
     for (int x = chunkRange.x_min(); x < chunkRange.x_max(); ++x) {
         for (int y = chunkRange.y_min(); y < chunkRange.y_max(); ++y) {
             Vec2I const index{x, y};
-            auto hashes = chunk_hashes_(renderData, index);
+            auto hashes = parallel ? std::expected<ChunkHashes, StarException>(preparedHashes_[cursor++])
+                                   : chunk_hashes_(renderData, index);
             if (!hashes)
                 return std::unexpected(std::move(hashes.error()));
             auto terrain = get_terrain_chunk_(renderData, index, hashes->first);
@@ -1186,9 +1207,12 @@ TilePainter::chunk_hashes_(WorldRenderData const& renderData, Vec2I chunkIndex) 
         return std::unexpected(StarException("Tile painter chunk halo exceeds coordinate range"));
 
     constexpr std::size_t TERRAIN_BYTES = offsetof(RenderTile, liquidId);
-    auto terrainBuffer = terrainHashBuffer_.span();
-    auto liquidBuffer = liquidHashBuffer_.span();
     constexpr int WIDTH = CHUNK_SIZE + 2 * HALO;
+    // Every byte is overwritten by writeColumn, including the clipped halo.
+    std::array<char, WIDTH * WIDTH * TERRAIN_BYTES> terrain;
+    std::array<char, CHUNK_SIZE * LIQUID_COLUMN_BYTES> liquidBytes;
+    auto terrainBuffer = std::span<char>(terrain);
+    auto liquidBuffer = std::span<char>(liquidBytes);
     static_assert(HALO >= 1);
     auto const origin = chunkIndex * CHUNK_SIZE - Vec2I::filled(HALO);
     auto writeColumn = [&](int x, auto const& tileAt) {
