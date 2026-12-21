@@ -50,6 +50,7 @@ import star.world_impl;
 import star.world_lua_bindings;
 import star.execution;
 import star.world_pressure;
+import star.worker_pool;
 import star.simulation_batches;
 #include "gtest/gtest.h"
 
@@ -1140,114 +1141,146 @@ const GameTestRegistration STORAGE_FAULT_RECOVERY(
         ASSERT_TRUE((*repaired)->close());
     });
 
-const GameTestRegistration CLOSE_DRAINS_QUEUED_PREFETCH(
-    "WorldStoragePersistence", "CloseDrainsQueuedPrefetchDuringWorldShutdown",
-    [](GameTest& fixture) {
-        auto& root = fixture.root();
-        WorldServices services(root);
-        constexpr Vec2U SIZE{500, 160};
-        WorldStorage::Sector const active{1, 0}, pending{10, 0};
+void close_with_queued_prefetch(GameTest& fixture, ExecutionDomain blocked) {
+    auto& root = fixture.root();
+    WorldServices services(root);
+    constexpr Vec2U SIZE{500, 160};
+    WorldStorage::Sector const active{1, 0}, pending{10, 0};
 
-        auto worldFile = File::ephemeral_file(root.random());
-        ASSERT_TRUE(worldFile) << worldFile.error().what();
-        auto world = WorldServer::create(root, SIZE, std::move(*worldFile));
-        ASSERT_TRUE(world) << world.error().what();
-        auto closeWorld = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
-        auto generator = std::make_shared<WorldGenerator>(**world);
+    auto worldFile = File::ephemeral_file(root.random());
+    ASSERT_TRUE(worldFile) << worldFile.error().what();
+    auto world = WorldServer::create(root, SIZE, std::move(*worldFile));
+    ASSERT_TRUE(world) << world.error().what();
+    auto closeWorld = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
+    auto generator = std::make_shared<WorldGenerator>(**world);
 
-        auto file = File::temporary_file(root.random());
-        ASSERT_TRUE(file) << file.error().what();
-        auto path = (*file)->file_name();
-        ASSERT_TRUE((*file)->close());
-        auto removeFile = make_scope_exit([&] { EXPECT_TRUE(File::remove(path)); });
-        auto device = open_storage_fault_file(path);
-        ASSERT_TRUE(device);
-        auto created = WorldStorage::create(services, SIZE, std::move(device), generator);
-        ASSERT_TRUE(created) << created.error().what();
-        auto storage = std::move(*created);
-        auto closeStorage = make_scope_exit([&] { EXPECT_TRUE(storage->close()); });
+    auto file = File::temporary_file(root.random());
+    ASSERT_TRUE(file) << file.error().what();
+    auto path = (*file)->file_name();
+    ASSERT_TRUE((*file)->close());
+    auto removeFile = make_scope_exit([&] { EXPECT_TRUE(File::remove(path)); });
+    auto device = open_storage_fault_file(path);
+    ASSERT_TRUE(device);
+    auto created = WorldStorage::create(services, SIZE, std::move(device), generator);
+    ASSERT_TRUE(created) << created.error().what();
+    auto storage = std::move(*created);
+    auto closeStorage = make_scope_exit([&] { EXPECT_TRUE(storage->close()); });
 
-        // Force the demand fallback to read persisted data rather than create
-        // a default sector. Neither speculative cancellation nor a late result
-        // may replace the committed tile.
-        ASSERT_TRUE(storage->load_sector(pending));
-        {
-            auto tiles = storage->tile_array()->sector_array(pending);
-            ASSERT_TRUE(tiles);
-            tiles->get()(1, 0).dungeonId = 73;
-        }
-        ASSERT_TRUE(storage->unload_all(true));
-        ASSERT_TRUE(storage->sync());
-        ASSERT_EQ(storage->sector_load_level(pending), SectorLoadLevel::None);
+    // Force the demand fallback to read persisted data rather than create
+    // a default sector. Neither speculative cancellation nor a late result
+    // may replace the committed tile.
+    ASSERT_TRUE(storage->load_sector(pending));
+    {
+        auto tiles = storage->tile_array()->sector_array(pending);
+        ASSERT_TRUE(tiles);
+        tiles->get()(1, 0).dungeonId = 73;
+    }
+    ASSERT_TRUE(storage->unload_all(true));
+    ASSERT_TRUE(storage->sync());
+    ASSERT_EQ(storage->sector_load_level(pending), SectorLoadLevel::None);
 
-        // Partially generate the front sector so a later prefetch loop skips it
-        // (it has a load level) while pre-reading the second queued sector.
-        ASSERT_TRUE(storage->queue_sector_activation(active));
-        ASSERT_TRUE(storage->generate_queue(1));
-        EXPECT_EQ(storage->sector_generation_level(active).value_or(SectorGenerationLevel::None),
-                  SectorGenerationLevel::BaseTiles);
-        ASSERT_NE(storage->sector_load_level(active), SectorLoadLevel::None);
-        EXPECT_EQ(storage->sector_generation_level(pending).value_or(SectorGenerationLevel::None),
-                  SectorGenerationLevel::None);
-        ASSERT_TRUE(storage->queue_sector_activation(pending));
-        ASSERT_TRUE(storage->queue_sector_activation(active));
+    // Partially generate the front sector so a later prefetch loop skips it
+    // (it has a load level) while pre-reading the second queued sector.
+    ASSERT_TRUE(storage->queue_sector_activation(active));
+    ASSERT_TRUE(storage->generate_queue(1));
+    EXPECT_EQ(storage->sector_generation_level(active).value_or(SectorGenerationLevel::None),
+              SectorGenerationLevel::BaseTiles);
+    ASSERT_NE(storage->sector_load_level(active), SectorLoadLevel::None);
+    EXPECT_EQ(storage->sector_generation_level(pending).value_or(SectorGenerationLevel::None),
+              SectorGenerationLevel::None);
+    ASSERT_TRUE(storage->queue_sector_activation(pending));
+    ASSERT_TRUE(storage->queue_sector_activation(active));
 
-        // Occupy both real IO workers so the speculative read remains queued.
-        auto io = services.execution.scheduler(ExecutionDomain::Io);
-        ASSERT_TRUE(io) << io.error().what();
-        ExecutionScope blockers(*io);
-        std::counting_semaphore<2> entered{0};
-        std::latch release{1};
-        for (unsigned i = 0; i != 2; ++i) {
-            blockers.submit([&](std::stop_token) -> ExecutionResult {
-                entered.release();
-                release.wait();
-                return ExecutionStatus::Succeeded;
-            });
-        }
-        auto unblock = make_scope_exit([&] {
-            release.count_down();
-            (void)blockers.join();
+    // Either block the read, or leave exactly one IO lane to run the
+    // read and a FIFO fence while the decode pool is occupied.
+    auto io = services.execution.scheduler(ExecutionDomain::Io);
+    auto cpu = services.execution.scheduler();
+    auto pool = services.execution.workers();
+    ASSERT_TRUE(io && cpu && pool);
+    std::counting_semaphore<> entered{0};
+    std::latch release{1};
+    ExecutionScope diskBlockers(*io), cpuBlockers(*cpu);
+    auto occupy = [&](std::stop_token) -> ExecutionResult {
+        entered.release();
+        release.wait();
+        return ExecutionStatus::Succeeded;
+    };
+    auto unblock = make_scope_exit([&] {
+        release.count_down();
+        (void)diskBlockers.join();
+        (void)cpuBlockers.join();
+    });
+    diskBlockers.submit(occupy);
+    auto count = blocked == ExecutionDomain::Io ? 1u : pool->get().worker_count();
+    for (std::size_t i = 0; i < count; ++i)
+        (blocked == ExecutionDomain::Io ? diskBlockers : cpuBlockers).submit(occupy);
+    for (std::size_t i = 0; i <= count; ++i)
+        ASSERT_TRUE(entered.try_acquire_for(std::chrono::seconds(5)));
+
+    ASSERT_TRUE(storage->generate_queue(1));
+    EXPECT_EQ(storage->sector_generation_level(pending).value_or(SectorGenerationLevel::None),
+              SectorGenerationLevel::None);
+
+    if (blocked == ExecutionDomain::Cpu) {
+        std::binary_semaphore passed{0};
+        ExecutionScope fence(*io);
+        fence.submit([&](std::stop_token) -> ExecutionResult {
+            passed.release();
+            return ExecutionStatus::Succeeded;
         });
-        ASSERT_TRUE(entered.try_acquire_for(std::chrono::seconds(5)));
-        ASSERT_TRUE(entered.try_acquire_for(std::chrono::seconds(5)));
-
-        ASSERT_TRUE(storage->generate_queue(1));
-        EXPECT_EQ(storage->sector_generation_level(pending).value_or(SectorGenerationLevel::None),
-                  SectorGenerationLevel::None);
-
-        // A demand read must not join the queued speculative read. Keep the
-        // workers blocked through close to verify the cancelled job is pinned.
-        auto demand = std::async(std::launch::async, [&] { return storage->load_sector(pending); });
-        if (demand.wait_for(std::chrono::seconds(5)) != std::future_status::ready) {
+        if (!passed.try_acquire_for(std::chrono::seconds(5))) {
             unblock.release();
             release.count_down();
-            (void)blockers.join();
-            demand.wait();
-            FAIL() << "Demand load waited for the occupied IO pool";
+            FAIL() << "Disk worker waited for a blocked decoder";
         }
-        auto loaded = demand.get();
-        ASSERT_TRUE(loaded) << loaded.error().what();
-        EXPECT_EQ(storage->sector_load_level(pending), SectorLoadLevel::Loaded);
-        {
-            auto tiles = storage->tile_array()->sector_array(pending);
-            ASSERT_TRUE(tiles);
-            EXPECT_EQ(tiles->get()(1, 0).dungeonId, 73);
-        }
-
-        std::latch started{1};
-        auto closed = std::async(std::launch::async, [&] {
-            started.count_down();
-            return storage->close();
-        });
-        started.wait();
-        EXPECT_EQ(closed.wait_for(std::chrono::milliseconds(50)), std::future_status::timeout);
+        ASSERT_TRUE(fence.join());
+    }
+    // A demand read must not wait for either stage. An outstanding
+    // speculative job still owns its memory until the worker retires.
+    auto reserved = [&] {
+        return services.execution.world_budget().resident_bytes() -
+               storage->tile_array()->loaded_sector_count() * sizeof(WorldStorage::TileArray);
+    };
+    auto beforeDemand = reserved();
+    auto demand = std::async(std::launch::async, [&] { return storage->load_sector(pending); });
+    if (demand.wait_for(std::chrono::seconds(5)) != std::future_status::ready) {
         unblock.release();
         release.count_down();
-        EXPECT_TRUE(blockers.join());
-        auto result = closed.get();
-        EXPECT_TRUE(result) << result.error().what();
+        demand.wait();
+        FAIL() << "Demand load waited for the occupied worker pool";
+    }
+    auto loaded = demand.get();
+    ASSERT_TRUE(loaded) << loaded.error().what();
+    EXPECT_EQ(storage->sector_load_level(pending), SectorLoadLevel::Loaded);
+    EXPECT_EQ(reserved(), beforeDemand);
+    {
+        auto tiles = storage->tile_array()->sector_array(pending);
+        ASSERT_TRUE(tiles);
+        EXPECT_EQ(tiles->get()(1, 0).dungeonId, 73);
+    }
+
+    std::latch started{1};
+    auto closed = std::async(std::launch::async, [&] {
+        started.count_down();
+        return storage->close();
     });
+    started.wait();
+    EXPECT_EQ(closed.wait_for(std::chrono::milliseconds(50)), std::future_status::timeout);
+    unblock.release();
+    release.count_down();
+    EXPECT_TRUE(diskBlockers.join());
+    EXPECT_TRUE(cpuBlockers.join());
+    auto result = closed.get();
+    EXPECT_TRUE(result) << result.error().what();
+}
+
+const GameTestRegistration CLOSE_DRAINS_QUEUED_PREFETCH(
+    "WorldStoragePersistence", "CloseDrainsQueuedPrefetchDuringWorldShutdown",
+    [](GameTest& fixture) { close_with_queued_prefetch(fixture, ExecutionDomain::Io); });
+
+const GameTestRegistration CLOSE_DRAINS_QUEUED_DECODE(
+    "WorldStoragePersistence", "DemandBypassesQueuedDecodeAndCloseDrainsIt",
+    [](GameTest& fixture) { close_with_queued_prefetch(fixture, ExecutionDomain::Cpu); });
 }  // namespace
 
 const GameTestRegistration LIQUID_DEFAULT_VALUES(

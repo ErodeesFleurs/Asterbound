@@ -109,10 +109,13 @@ struct WorldStorage::PrefetchState {
     // until completion; rapidly changing player windows cannot grow the queue.
     enum class Phase { Loading, Ready, Retiring };
     struct Request {
-        explicit Request(WorldPressure& pressure) : memory(pressure, SLOT_BYTES) {}
+        Request(WorldPressure& pressure, Sector sector, std::uint64_t publication)
+            : memory(pressure, SLOT_BYTES),
+              sector(sector),
+              publication(publication) {}
         WorldPressure::Reservation memory;
-        SectorHandle handle;
-        std::uint64_t publication;
+        Sector const sector;
+        std::uint64_t const publication;
         std::stop_source stop;
         // Either demand wins before dispatch, or the worker owns a DB read.
         enum class Read { Queued, Issued, Superseded };
@@ -127,11 +130,11 @@ struct WorldStorage::PrefetchState {
                 Performance::counter(Performance::Metric::PrefetchCancelled, 1);
         }
         std::optional<TileSectorStore> tiles;
-        std::optional<TaskFuture<void>> completion;
+        std::atomic<bool> done = false;
         Phase phase() const {
             if (stop.stop_requested())
                 return Phase::Retiring;
-            return completion->done() ? Phase::Ready : Phase::Loading;
+            return done.load(std::memory_order_acquire) ? Phase::Ready : Phase::Loading;
         }
     };
     static constexpr std::size_t MAX_BYTES = 8 * 1024 * 1024;
@@ -178,25 +181,22 @@ struct WorldStorage::PrefetchState {
             if (!slot)
                 continue;
             if (slot->publication != publication ||
-                std::ranges::find(wanted, slot->handle.sector) == wanted.end())
+                std::ranges::find(wanted, slot->sector) == wanted.end())
                 slot->retire();
-            if (slot->stop.stop_requested() && slot->completion->done())
+            if (slot->stop.stop_requested() && slot->done.load(std::memory_order_acquire))
                 slot.reset();
         }
     }
-    std::uint64_t nextGeneration = 1;
-    std::optional<ExecutionScope> scope;
-    bool closed = false;
+    struct Pipeline {
+        Pipeline(WorkerScheduler disk, WorkerScheduler cpu) : reads(disk), decodes(cpu) {}
+        ExecutionScope reads;
+        ExecutionScope decodes;
 
-    // Speculative failures never invalidate a world. Demand reads retry through
-    // the normal error path, in generation order, on the owner thread.
-    static Task<void> receive(Task<std::optional<TileSectorStore>> work,
-                              std::shared_ptr<Request> request, SectorHandle handle) {
-        auto result = co_await std::move(work);
-        if (result && request->handle == handle && !request->stop.stop_requested())
-            request->tiles = std::move(*result);
-        co_return TaskResult<void>{};
-    }
+        Task<void> load(Request& request, BTreeDatabase& database, ByteArray key,
+                        ContentSnapshot snapshot);
+    };
+    std::optional<Pipeline> pipeline;
+    bool closed = false;
 };
 
 // One owner capture, one ordered writer. Nothing in an encoder refers to live
@@ -803,6 +803,44 @@ struct WorldStorage::SectorResources {
     }
 };
 
+// A speculative failure is a miss. Only a demand read can invalidate the
+// world. The terminal receiver owns this particular request through both hops.
+Task<void> WorldStorage::PrefetchState::Pipeline::load(Request& request, BTreeDatabase& database,
+                                                       ByteArray key, ContentSnapshot snapshot) {
+    auto bytes =
+        co_await schedule<std::optional<ByteArray>>(reads,
+                                                    [&](std::stop_token)
+                                                        -> TaskResult<std::optional<ByteArray>> {
+                                                        if (!request.claim(Request::Read::Issued))
+                                                            return std::nullopt;
+                                                        auto found = database.find(key);
+                                                        if (!found || !*found ||
+                                                            (**found).size() >
+                                                                SLOT_BYTES - sizeof(TileArray))
+                                                            return std::nullopt;
+                                                        return std::move(*found);
+                                                    });
+    if (!bytes)
+        co_return std::unexpected(std::move(bytes.error()));
+    if (!*bytes)
+        co_return TaskResult<void>{};
+
+    // No database lock or thread-local content binding crosses suspension.
+    // All referenced inputs live in the frame until this task completes.
+    co_return co_await schedule<void>(decodes, [&](std::stop_token stop) -> TaskResult<void> {
+        auto binding = snapshot.bind();
+        SectorResources resources{binding.snapshot()};
+        auto start = std::chrono::steady_clock::now();
+        auto decoded = read_tile_sector_(resources, **bytes);
+        request.decodeTime = std::chrono::steady_clock::now() - start;
+        if (stop.stop_requested())
+            return std::unexpected(TaskStopped{});
+        if (decoded)
+            request.tiles = std::move(*decoded);
+        return {};
+    });
+}
+
 std::expected<void, StarException> WorldStorage::prefetch_sector_(Sector sector) {
     auto& state = *prefetch_;
     auto& pressure = services_.execution.world_budget();
@@ -811,64 +849,45 @@ std::expected<void, StarException> WorldStorage::prefetch_sector_(Sector sector)
     auto slot = state.slots.end();
     for (auto it = state.slots.begin(); it != state.slots.end(); ++it) {
         auto& request = *it;
-        if (request && request->stop.stop_requested() && request->completion->done())
+        if (request && request->stop.stop_requested() &&
+            request->done.load(std::memory_order_acquire))
             request.reset();
         if (!request)
             slot = it;
-        else if (request->handle.sector == sector)
+        else if (request->sector == sector)
             return {};
     }
     // A hint must not force a synchronous flush of unrelated writes.
     if (slot == state.slots.end() || !pendingTileSaves_.empty())
         return {};
-    if (!state.scope) {
-        auto scheduler = services_.execution.scheduler(ExecutionDomain::Io);
-        if (!scheduler || scheduler->is_current())
+    if (!state.pipeline) {
+        auto disk = services_.execution.scheduler(ExecutionDomain::Io);
+        if (!disk || disk->is_current())
             return {};
-        state.scope.emplace(*scheduler);
+        auto cpu = services_.execution.scheduler();
+        if (!cpu || cpu->is_current())
+            return {};
+        state.pipeline.emplace(*disk, *cpu);
     }
     auto key = tile_sector_key_(sector);
     if (!key)
         return std::unexpected(std::move(key.error()));
     auto snapshot = services_.content.capture();
-    auto request = std::make_shared<PrefetchState::Request>(pressure);
-    request->handle = {sector, state.nextGeneration++};
-    request->publication = snapshot.publication();
-    // BTreeDatabase::find holds the database shared lock. The scope must
-    // retire its database borrowers before close, rollback or destruction.
-    auto work = schedule<std::optional<
-        TileSectorStore>>(*state.scope,
-                          [&database = db_, key = std::move(*key), snapshot = std::move(snapshot),
-                           request, token = request->stop.get_token()](
-                              std::stop_token stop) -> TaskResult<std::optional<TileSectorStore>> {
-                              if (stop.stop_requested() || token.stop_requested())
-                                  return std::nullopt;
-                              if (!request->claim(PrefetchState::Request::Read::Issued))
-                                  return std::nullopt;
-                              auto found = database.find(key);
-                              if (!found || !*found || stop.stop_requested() ||
-                                  token.stop_requested() ||
-                                  (**found).size() > PrefetchState::SLOT_BYTES - sizeof(TileArray))
-                                  return std::nullopt;
-                              auto binding = snapshot.bind();
-                              SectorResources resources{binding.snapshot()};
-                              auto start = std::chrono::steady_clock::now();
-                              auto decoded = read_tile_sector_(resources, **found);
-                              request->decodeTime = std::chrono::steady_clock::now() - start;
-                              if (!decoded)
-                                  return std::nullopt;
-                              return std::move(*decoded);
-                          });
-    request->completion.emplace(PrefetchState::receive(std::move(work), request, request->handle));
+    auto request =
+        std::make_shared<PrefetchState::Request>(pressure, sector, snapshot.publication());
+    state.pipeline->load(*request, db_, std::move(*key), std::move(snapshot))
+        .start([request](
+                   TaskResult<void>) { request->done.store(true, std::memory_order_release); },
+               request->stop.get_token());
     *slot = std::move(request);
     return {};
 }
 
 void WorldStorage::cancel_prefetch_(Sector sector) {
     for (auto& request : prefetch_->slots) {
-        if (request && request->handle.sector == sector) {
+        if (request && request->sector == sector) {
             request->retire();
-            if (request->completion->done())
+            if (request->done.load(std::memory_order_acquire))
                 request.reset();
             return;
         }
@@ -878,23 +897,29 @@ void WorldStorage::cancel_prefetch_(Sector sector) {
 std::expected<void, StarException> WorldStorage::drain_prefetches_() {
     auto& state = *prefetch_;
     state.closed = true;
-    if (!state.scope)
+    if (!state.pipeline)
         return {};
     for (auto& slot : state.slots)
         if (slot)
             slot->retire();
-    auto joined = state.scope->stop_and_join();
-    state.scope.reset();
+    // A read completion can submit its decode. Close admission on both
+    // sides, then drain the producers before retiring their destination.
+    state.pipeline->decodes.request_stop();
+    if (auto reads = state.pipeline->reads.stop_and_join(); !reads)
+        return reads;
+    if (auto decodes = state.pipeline->decodes.join(); !decodes)
+        return decodes;
+    state.pipeline.reset();
     state.slots = {};
-    return joined;
+    return {};
 }
 
 std::optional<WorldStorage::TileSectorStore>
 WorldStorage::take_prefetched_tile_sector_(Sector sector, std::uint64_t publication) {
     for (auto& slot : prefetch_->slots) {
-        if (!slot || slot->handle.sector != sector)
+        if (!slot || slot->sector != sector)
             continue;
-        // Never wait behind unrelated work on the shared IO pool. Demand
+        // Never wait behind unrelated work on either pool. Demand
         // falls through to the authoritative owner read, including errors.
         if (slot->publication != publication || slot->phase() != PrefetchState::Phase::Ready) {
             using Read = PrefetchState::Request::Read;
@@ -905,13 +930,10 @@ WorldStorage::take_prefetched_tile_sector_(Sector sector, std::uint64_t publicat
             return {};
         }
         auto request = std::exchange(slot, {});
-        auto completed = request->completion->get();
-        bool hit = completed && request->tiles.has_value();
+        bool hit = request->tiles.has_value();
         prefetch_->observe(hit, request->decodeTime);
         if (!hit && request->read.load() == PrefetchState::Request::Read::Issued)
             Performance::counter(Performance::Metric::PrefetchDuplicate, 1);
-        if (!completed)
-            return {};
         return std::move(request->tiles);
     }
     return {};

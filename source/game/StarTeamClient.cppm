@@ -17,7 +17,7 @@ import star.drawable;
 import star.strong_typedef;
 import star.vector;
 import star.celestial_coordinate;
-import star.rpc_promise;
+import star.task;
 import star.game_types;
 import star.warping;
 import star.json_rpc;
@@ -49,6 +49,9 @@ public:
 
     TeamClient(Root& root, std::shared_ptr<Player> mainPlayer,
                std::shared_ptr<ClientContext> clientContext);
+    TeamClient(TeamClient const&) = delete;
+    TeamClient& operator=(TeamClient const&) = delete;
+    ~TeamClient();
 
     [[nodiscard]] std::expected<void, StarException> invite_player(String const& playerName);
     [[nodiscard]] std::expected<void, StarException> accept_invitation(Uuid const& inviterUuid);
@@ -83,7 +86,7 @@ private:
 
     using RpcResponseFunction = std::function<std::expected<void, StarException>(Json const&)>;
     struct RpcResponseHandler {
-        RpcPromise<Json> promise;
+        TaskFuture<Json> reply;
         RpcResponseFunction callback;
         RpcPoll poll;
     };
@@ -129,6 +132,7 @@ private:
         lastFullStatusUpdate_;
     bool fullStatusRequired_ = true;
 
+    std::stop_source rpcLifetime_;
     std::deque<RpcResponseHandler> pendingResponses_;
     bool dispatchForward_ = false;
 

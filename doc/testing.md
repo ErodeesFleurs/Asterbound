@@ -1150,6 +1150,9 @@ are separate from these wire outcomes.
 immediate solo replies and a delayed invitation. The roster test also feeds a
 malformed second member while an unrelated invite is in flight: the previous
 HUD snapshot must survive, and the late invite result must still be delivered.
+Replies take effect only during the team update, in dispatch order. Retiring
+one team client withdraws its unsent requests without cancelling another
+client's requests on the same connection.
 
 For server-side changes, run `TeamManagerTest.*` with `TeamClientTest.*` and
 `UniverseServerTest.SynchronizesPartyChatAndPvpTeams`. The manager tests drive
@@ -1500,6 +1503,11 @@ writes or index pages. `save.snapshot_bytes` reports input payload per batch;
 `save.spill` counts synchronous backpressure and `save.coalesced` counts merged
 requests. A foreground sector load, export, explicit sync or shutdown can wait
 for an outstanding write; export alone does not publish a new database root.
+
+Run `WorldStoragePersistence.CloseDrainsQueuedPrefetchDuringWorldShutdown`
+and `WorldStoragePersistence.DemandBypassesQueuedDecodeAndCloseDrainsIt`
+with real saved sectors. A busy disk or decoder must not stall a demand load.
+Shutdown waits for both stages before releasing the world.
 
 The `Performance regression` workflow instead runs asset-free simulation
 differentials and paired core/worker benchmarks. Full world replay needs

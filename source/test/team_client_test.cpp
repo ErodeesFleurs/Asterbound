@@ -239,6 +239,38 @@ const GameTestRegistration TEAM_POLL_CADENCE(
         EXPECT_EQ(next->front().get_string("handler"), "team.pollInvitation");
     });
 
+const GameTestRegistration TEAM_RPC_RETIREMENT(
+    "TeamClientTest", "RetirementWithdrawsOnlyOwnRequestsAndIgnoresLateReplies",
+    [](GameTest& fixture) {
+        auto& root = fixture.root();
+        auto context =
+            ClientContext::create(root.logger(), Uuid(root.random()), Uuid(root.random()), 1, {});
+        ASSERT_TRUE(context);
+        auto rpc = std::static_pointer_cast<JsonRpc>((*context)->rpc_interface());
+        TeamClient active(root, {}, *context);
+        Json sent;
+        {
+            TeamClient retiring(root, {}, *context);
+            ASSERT_TRUE(retiring.pull_full_update());
+            auto requests = take_requests(**context);
+            ASSERT_TRUE(requests);
+            ASSERT_EQ(requests->size(), 1u);
+            sent = std::move(requests->front());
+            ASSERT_TRUE(retiring.accept_invitation(Uuid(root.random())));
+            ASSERT_TRUE(active.pull_full_update());
+        }
+        auto remaining = take_requests(**context);
+        ASSERT_TRUE(remaining);
+        ASSERT_EQ(remaining->size(), 1u);
+        EXPECT_EQ(remaining->front().get_string("handler"), "team.fetchTeamStatus");
+        ASSERT_TRUE(reply_to(*rpc, sent, JsonObject{{"invalid", true}}));
+        ASSERT_TRUE(active.pull_full_update());
+        ASSERT_FALSE(rpc->has_pending());
+        ASSERT_TRUE(reply_to(*rpc, remaining->front(), JsonObject{{"teamUuid", Json{}}}));
+        ASSERT_TRUE(active.update());
+        EXPECT_FALSE(active.current_team());
+    });
+
 const GameTestRegistration TEAM_STATUS_SYNCHRONIZATION(
     "TeamClientTest", "AppearanceSyncRetainsDynamicStatusAndPendingForceAcrossReplies",
     [](GameTest& fixture) {
@@ -442,6 +474,26 @@ const GameTestRegistration TEAM_STATUS_SYNCHRONIZATION(
         ASSERT_EQ(results.size(), 1u);
         EXPECT_EQ(std::get<0>(results.front()), std::make_pair(String("late peer"), false));
         ASSERT_TRUE(fetchTeam());
+
+        // The update owner, not wire arrival order, dispatches callbacks.
+        ASSERT_TRUE(team.invite_player("first"));
+        ASSERT_TRUE(team.invite_player("second"));
+        auto invites = take_requests(**context);
+        ASSERT_TRUE(invites);
+        ASSERT_EQ(invites->size(), 2u);
+        ASSERT_TRUE(reply_to(*clientRpc, invites->front(), Json("inviteeNotFound")));
+        auto secondId = invites->back().get("id");
+        ASSERT_TRUE(secondId);
+        auto rejected = DataStreamBuffer::serialize_container(
+            List<Json>{JsonObject{{"command", "fail"}, {"id", *secondId}}});
+        ASSERT_TRUE(rejected);
+        ASSERT_TRUE(clientRpc->receive(rejected->span()));
+        EXPECT_TRUE(team.pull_invite_results().empty());
+        ASSERT_TRUE(team.update());
+        results = team.pull_invite_results();
+        ASSERT_EQ(results.size(), 2u);
+        EXPECT_EQ(std::get<0>(results.front()), std::make_pair(String("second"), true));
+        EXPECT_EQ(std::get<0>(results.back()), std::make_pair(String("first"), false));
 
         ASSERT_TRUE(
             File::write_file(String(R"([{"op":"remove","path":"/invitationPollInterval"}])"),

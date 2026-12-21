@@ -25,7 +25,7 @@ import star.weighted_pool;
 import star.id_map;
 import star.set;
 import star.casting;
-import star.rpc_promise;
+import star.task;
 import star.a_star;
 import star.ordered_set;
 import star.audio;
@@ -166,6 +166,10 @@ TeamClient::TeamClient(Root& root, std::shared_ptr<Player> mainPlayer,
 
     statusUpdateRunning_ = false;
     statusUpdateTimer_ = {};
+}
+
+TeamClient::~TeamClient() {
+    rpcLifetime_.request_stop();
 }
 
 bool TeamClient::is_team_leader() {
@@ -612,16 +616,34 @@ void TeamClient::set_main_player(std::shared_ptr<Player> player) {
     force_update();
 }
 
+namespace {
+// Only the wire result crosses threads. The callbacks borrow TeamClient and
+// must stay on the update owner, even for replies completed during receive().
+Task<Json> team_reply(Task<Json> request) {
+    auto result = co_await std::move(request);
+    if (!result) {
+        // The team protocol treats a remote "fail" as a JSON null reply,
+        // unlike local cancellation, which must never invoke a callback.
+        auto error = std::get_if<StarException>(&result.error());
+        if (error && error->is<JsonRpcException>())
+            co_return Json{};
+    }
+    co_return std::move(result);
+}
+}  // namespace
+
 std::expected<void, StarException> TeamClient::invoke_remote_(String const& method, Json args,
                                                               RpcResponseFunction responseFunction,
                                                               RpcPoll poll) {
-    auto promise = clientContext_->rpc_interface()->invoke_remote(method, std::move(args));
-    if (!promise)
-        return std::unexpected(std::move(promise.error()));
+    TaskFuture reply(
+        team_reply(clientContext_->rpc_interface()->invoke_remote_task(method, std::move(args),
+                                                                       rpcLifetime_.get_token())));
+    if (auto submitted = reply.poll(); !submitted)
+        return std::unexpected(std::move(submitted.error()));
     if (dispatchForward_)
-        pendingResponses_.emplace_front(std::move(*promise), std::move(responseFunction), poll);
+        pendingResponses_.emplace_front(std::move(reply), std::move(responseFunction), poll);
     else
-        pendingResponses_.emplace_back(std::move(*promise), std::move(responseFunction), poll);
+        pendingResponses_.emplace_back(std::move(reply), std::move(responseFunction), poll);
     set_rpc_poll_running_(poll, true);
     return {};
 }
@@ -653,21 +675,18 @@ std::expected<void, StarException> TeamClient::handle_rpc_responses_() {
 
         while (current != end) {
             auto& handler = *current;
-            auto reply = handler.promise.poll_result();
-            if (!reply)
-                return std::unexpected(std::move(reply.error()));
-            if (!*reply) {
+            if (!handler.reply.done()) {
                 retain();
                 continue;
             }
 
-            // Retire before invoking the callback, including when it reports
-            // an error after doing work. A failed or cancelled promise has no
-            // payload; a legacy RPC failure arrives as a successful Json null.
+            // Retire before invoking the callback, including on parse errors.
             ++current;
             set_rpc_poll_running_(handler.poll, false);
-            if (**reply && handler.callback) {
-                auto handled = handler.callback(***reply);
+            if (!handler.callback)
+                continue;
+            if (auto reply = handler.reply.get()) {
+                auto handled = handler.callback(reply->get());
                 if (!handled)
                     return std::unexpected(std::move(handled.error()));
             }

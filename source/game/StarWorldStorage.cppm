@@ -346,16 +346,6 @@ private:
         float timeToLive;
     };
 
-    // Identifies a prefetch request across cancellation and reload generations.
-    struct SectorHandle {
-        Sector sector{};
-        std::uint64_t generation = 0;
-
-        bool operator==(SectorHandle const& other) const {
-            return generation == other.generation && sector == other.sector;
-        }
-    };
-
     struct GenerationQueueEntry {
         float timeToLive;
         float sortKey = 0.0f;  // Recomputed in place before each sort.
