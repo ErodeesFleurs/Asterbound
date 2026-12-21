@@ -14,6 +14,11 @@ import star.pythonic;
 
 namespace Star {
 namespace {
+// Only for validated UTF-8: ASCII case folding leaves multibyte sequences intact.
+bool folded_equal(unsigned char left, unsigned char right) {
+    return String::to_lower(left) == String::to_lower(right);
+}
+
 // Match reverse()'s validation direction without materializing a reversed owner.
 std::expected<void, StarException> validate_reverse(std::string_view bytes) {
     auto cursor = Utf8Cursor::end(bytes);
@@ -319,38 +324,34 @@ std::expected<CaseInsensitiveString, StarException> CaseInsensitiveString::creat
 }
 bool CaseInsensitiveStringCompare::operator()(CaseInsensitiveStringView const& lhs,
                                               CaseInsensitiveStringView const& rhs) const {
-    auto a = lhs.utf8();
-    auto b = rhs.utf8();
-    if (a.size() != b.size())
-        return false;
-    for (std::size_t i = 0; i != a.size(); ++i)
-        if (String::to_lower(static_cast<unsigned char>(a[i])) !=
-            String::to_lower(static_cast<unsigned char>(b[i])))
-            return false;
-    return true;
+    return std::ranges::equal(lhs.utf8(), rhs.utf8(), folded_equal);
 }
 bool operator==(CaseInsensitiveString const& lhs, CaseInsensitiveString const& rhs) {
     return CaseInsensitiveStringCompare()(lhs, rhs);
 }
-std::expected<String, StarException> String::to_upper() const {
-    auto validated = size();
+namespace {
+std::expected<String, StarException> transform_ascii(String const& source, auto convert) {
+    auto validated = source.size();
     if (!validated)
         return std::unexpected(std::move(validated.error()));
-    String result = *this;
-    for (auto& byte : result.string_)
-        if (byte >= 'a' && byte <= 'z')
-            byte -= 32;
-    return result;
+    std::string result;
+    result.resize_and_overwrite(source.utf8_size(), [&](auto output, std::size_t size) noexcept {
+        std::ranges::transform(source.utf8(), output, convert);
+        return size;
+    });
+    return String(std::move(result));
+}
+}  // namespace
+
+std::expected<String, StarException> String::to_upper() const {
+    return transform_ascii(*this, [](unsigned char byte) {
+        return static_cast<char>(String::to_upper(byte));
+    });
 }
 std::expected<String, StarException> String::to_lower() const {
-    auto validated = size();
-    if (!validated)
-        return std::unexpected(std::move(validated.error()));
-    String result = *this;
-    for (auto& byte : result.string_)
-        if (byte >= 'A' && byte <= 'Z')
-            byte += 32;
-    return result;
+    return transform_ascii(*this, [](unsigned char byte) {
+        return static_cast<char>(String::to_lower(byte));
+    });
 }
 std::expected<String, StarException> String::title_case() const {
     auto first = begin();
@@ -389,10 +390,8 @@ std::expected<bool, StarException> String::starts_with(String const& prefix,
         return false;
     if (cs == CaseSensitive)
         return string_.starts_with(prefix.string_);
-    return std::equal(prefix.string_.begin(), prefix.string_.end(), string_.begin(),
-                      [](unsigned char left, unsigned char right) {
-                          return to_lower(left) == to_lower(right);
-                      });
+    return std::ranges::equal(std::string_view(string_).substr(0, prefix.string_.size()),
+                              prefix.string_, folded_equal);
 }
 std::expected<bool, StarException> String::starts_with(Char point, CaseSensitivity cs) const {
     auto first = begin();
@@ -418,17 +417,13 @@ std::expected<String, StarException> String::reverse() const {
     return result;
 }
 std::expected<String, StarException> String::rot13() const {
-    auto validated = size();
-    if (!validated)
-        return std::unexpected(std::move(validated.error()));
-    String result = *this;
-    for (auto& byte : result.string_) {
+    return transform_ascii(*this, [](char byte) {
         if ((byte >= 'a' && byte <= 'm') || (byte >= 'A' && byte <= 'M'))
             byte += 13;
         else if ((byte >= 'n' && byte <= 'z') || (byte >= 'N' && byte <= 'Z'))
             byte -= 13;
-    }
-    return result;
+        return byte;
+    });
 }
 std::expected<StringList, StarException> String::split(Char point, std::size_t maxSplit) const {
     auto pattern = create(point);
@@ -664,11 +659,7 @@ std::expected<String, StarException> String::replace(String const& pattern, Stri
     for (;;) {
         std::size_t found;
         if (cs == CaseInsensitive) {
-            // Valid UTF-8 has a unique byte spelling, and our fold changes ASCII only.
-            auto match = std::ranges::search(remaining, pattern.string_,
-                                             [](unsigned char lhs, unsigned char rhs) {
-                                                 return to_lower(lhs) == to_lower(rhs);
-                                             });
+            auto match = std::ranges::search(remaining, pattern.string_, folded_equal);
             if (match.empty())
                 break;
             found = static_cast<std::size_t>(match.begin() - remaining.begin());
@@ -1120,6 +1111,8 @@ StringList& StringList::operator=(std::initializer_list<String> list) {
 }
 std::expected<bool, StarException> StringList::contains(String const& text,
                                                         String::CaseSensitivity cs) const {
+    if (cs == String::CaseSensitive)
+        return std::ranges::find(*this, text) != end();
     for (auto const& item : *this) {
         auto result = text.compare(item, cs);
         if (!result)

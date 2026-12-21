@@ -632,6 +632,20 @@ TEST(StringTest, TagViewsPreserveOwningAndBorrowedReplacementBytes) {
     EXPECT_EQ(*unmatched, "a<x");
 }
 
+TEST(StringTest, AsciiTransformsPreserveBinaryBoundariesAndValidateTheWholeInput) {
+    using namespace std::string_view_literals;
+    String text("Ab\0é中mNZ!"sv);
+    EXPECT_EQ(text.to_upper(), String("AB\0é中MNZ!"sv));
+    EXPECT_EQ(text.to_lower(), String("ab\0é中mnz!"sv));
+    EXPECT_EQ(text.rot13(), String("No\0é中zAM!"sv));
+    EXPECT_TRUE(StringList({text}).contains(text).value());
+    EXPECT_FALSE(StringList({text}).contains("Ab").value());
+    String invalid("abc\0\xff"sv);
+    EXPECT_FALSE(invalid.to_lower());
+    EXPECT_FALSE(invalid.to_upper());
+    EXPECT_FALSE(invalid.rot13());
+}
+
 TEST(StringTest, CaseInsensitive) {
     auto foo = CaseInsensitiveString::create("foo");
     auto upperFoo = CaseInsensitiveString::create("FOO");

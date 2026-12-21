@@ -35,6 +35,18 @@ TEST(ByteArrayTest, All) {
     EXPECT_EQ(h.bit_xor(g, true), i);
 }
 
+TEST(ByteArrayTest, MismatchStopsAtEitherEndOrFirstDifferentBinaryByte) {
+    auto prefix = ByteArray::from_string(std::string_view("\xff\0", 2));
+    auto longer = ByteArray::from_string(std::string_view("\xff\0x", 3));
+    EXPECT_EQ(ByteArray{}.mismatch_index(longer), 0u);
+    EXPECT_EQ(longer.mismatch_index(ByteArray{}), 0u);
+    EXPECT_EQ(prefix.mismatch_index(longer), 2u);
+    EXPECT_EQ(longer.mismatch_index(prefix), 2u);
+    EXPECT_EQ(longer.mismatch_index(longer), 3u);
+    prefix[1] = 1;
+    EXPECT_EQ(prefix.mismatch_index(longer), 1u);
+}
+
 TEST(ByteArrayTest, CompareNormalizesUnsignedBinaryAndPrefixOrdering) {
     std::array<ByteArray, 7> const ordered{ByteArray{},
                                            ByteArray::from_string("a"),

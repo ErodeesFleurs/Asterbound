@@ -111,15 +111,9 @@ void ByteArray::fill(char c) {
 }
 
 ByteArray ByteArray::substr(std::size_t b, std::size_t s) const {
-    if (b == 0 && s >= size_) {
-        return ByteArray(*this);
-    } else if (b >= size_) {
-        return ByteArray();
-    } else {
-        // Clamp the length against the bytes remaining after the offset; adding
-        // b + s can overflow.
-        return ByteArray(span().subspan(b, std::min(s, size_ - b)));
-    }
+    if (b >= size_)
+        return {};
+    return from_string(std::string_view(span()).substr(b, s));
 }
 
 void ByteArray::remove_prefix(std::size_t s) {
@@ -139,33 +133,26 @@ void ByteArray::remove_suffix(std::size_t s) {
 }
 
 std::size_t ByteArray::mismatch_index(const ByteArray& b) const {
-    auto size = std::min(size_, b.size());
-    if (size == 0)
-        return 0;
-    auto mismatch = std::mismatch(begin(), begin() + size, b.begin());
-    return static_cast<std::size_t>(mismatch.first - begin());
+    auto mismatch = std::ranges::mismatch(span(), b.span());
+    return static_cast<std::size_t>(mismatch.in1 - begin());
 }
 
 int ByteArray::compare(const ByteArray& b) const {
-    auto commonSize = std::min(size_, b.size_);
-    if (commonSize != 0) {
-        int comparison = std::memcmp(span().data(), b.span().data(), commonSize);
-        if (comparison != 0)
-            return (comparison > 0) - (comparison < 0);
-    }
-    return (size_ > b.size_) - (size_ < b.size_);
+    // char_traits<char> orders bytes as unsigned, including embedded NULs.
+    auto order = std::string_view(span()) <=> std::string_view(b.span());
+    return (order > 0) - (order < 0);
 }
 
 ByteArray ByteArray::bit_and(ByteArray const& rhs, bool extend) const {
-    return combine([](char a, char b) { return a & b; }, rhs, extend);
+    return combine(std::bit_and{}, rhs, extend);
 }
 
 ByteArray ByteArray::bit_or(ByteArray const& rhs, bool extend) const {
-    return combine([](char a, char b) { return a | b; }, rhs, extend);
+    return combine(std::bit_or{}, rhs, extend);
 }
 
 ByteArray ByteArray::bit_xor(ByteArray const& rhs, bool extend) const {
-    return combine([](char a, char b) { return a ^ b; }, rhs, extend);
+    return combine(std::bit_xor{}, rhs, extend);
 }
 
 void ByteArray::insert(std::size_t pos, char byte) {
@@ -185,12 +172,11 @@ ByteArray::iterator ByteArray::insert(const_iterator pos, char byte) & {
 }
 
 bool ByteArray::operator<(const ByteArray& b) const {
-    return compare(b) < 0;
+    return std::string_view(span()) < std::string_view(b.span());
 }
 
 bool ByteArray::operator==(const ByteArray& b) const {
-    return size_ == b.size_ &&
-           (size_ == 0 || std::memcmp(span().data(), b.span().data(), size_) == 0);
+    return std::string_view(span()) == std::string_view(b.span());
 }
 
 bool ByteArray::operator!=(const ByteArray& b) const {
