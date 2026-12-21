@@ -38,6 +38,56 @@ TEST(SimulationBatches, CoversUnevenRangesAndRunsNestedWorkOnSingleWorker) {
         EXPECT_EQ(values[i], i < 13 ? 1u : i < 25 ? 2u : 3u);
 }
 
+TEST(SimulationBatches, StopSkipsOnlyUnstartedPartitionsAndPreservesCommittedResults) {
+    SimulationBatches batches;
+    std::stop_source stop;
+    auto work = [&, count = std::make_unique<unsigned>(0)](auto first, auto last, auto slot)
+        -> std::expected<void, StarException> {
+        EXPECT_EQ(first, 0u);
+        EXPECT_EQ(last, 10u);
+        EXPECT_EQ(slot, 0u);
+        EXPECT_LE(++*count, 2u);
+        stop.request_stop();
+        return {};
+    };
+    auto partial = batches.run(30, 10, work, stop.get_token());
+    ASSERT_FALSE(partial);
+    EXPECT_EQ(partial.error().what(), StarException("Simulation wave cancelled").what());
+
+    stop = std::stop_source{};
+    EXPECT_TRUE(batches.run(10, 10, std::ref(work), stop.get_token()));
+    EXPECT_TRUE(stop.stop_requested());
+    stop = std::stop_source{};
+    auto failed = batches.run(
+        30, 10,
+        [&](auto, auto, auto) -> std::expected<void, StarException> {
+            stop.request_stop();
+            return std::unexpected(StarException("committed failure"));
+        },
+        stop.get_token());
+    ASSERT_FALSE(failed);
+    EXPECT_EQ(failed.error().what(), StarException("committed failure").what());
+}
+
+TEST(SimulationBatches, PreStartStopWinsOverPoolShutdown) {
+    ExecutionRuntime runtime("stopped", 1);
+    SimulationBatches batches(runtime);
+    ASSERT_TRUE(runtime.finish());
+    std::stop_source stop;
+    stop.request_stop();
+    unsigned calls = 0;
+    auto work = [&](auto, auto, auto) -> std::expected<void, StarException> {
+        ++calls;
+        return {};
+    };
+    for (auto count : {0u, 1u, 8u}) {
+        auto result = batches.run(count, 1, work, stop.get_token());
+        ASSERT_FALSE(result);
+        EXPECT_EQ(result.error().what(), StarException("Simulation wave cancelled").what());
+    }
+    EXPECT_EQ(calls, 0u);
+}
+
 TEST(SimulationBatches, WorldOwnerConsumesLastLaneWithoutChangingLogicalRanges) {
     ExecutionRuntime runtime("single lane", 1);
     WorldBudget::Turn turn(runtime.world_budget(), true, {});
@@ -45,16 +95,18 @@ TEST(SimulationBatches, WorldOwnerConsumesLastLaneWithoutChangingLogicalRanges) 
     auto batches = SimulationBatches(runtime).shared_world();
     auto owner = std::this_thread::get_id();
     std::array<unsigned, 17> values{};
-    auto result = batches.run(values.size(), 2, [&](auto first, auto last,
-                                                   auto slot) -> std::expected<void, StarException> {
-        if (std::this_thread::get_id() != owner)
-            return std::unexpected(StarException("world exceeded its lane budget"));
-        for (auto i = first; i < last; ++i)
-            values[i] += slot + 1;
-        return {};
-    });
+    auto result =
+        batches.run(values.size(), 2,
+                    [&](auto first, auto last, auto slot) -> std::expected<void, StarException> {
+                        if (std::this_thread::get_id() != owner)
+                            return std::unexpected(StarException("world exceeded its lane budget"));
+                        for (auto i = first; i < last; ++i)
+                            values[i] += slot + 1;
+                        return {};
+                    });
     ASSERT_TRUE(result) << result.error().what();
-    EXPECT_EQ(values, (std::array<unsigned, 17>{1, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8}));
+    EXPECT_EQ(values,
+              (std::array<unsigned, 17>{1, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8}));
 }
 
 TEST(SimulationBatches, NestedOwnerCannotBorrowWorldHelpersTwice) {

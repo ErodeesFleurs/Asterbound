@@ -1397,7 +1397,10 @@ and benchmark lifetime management, not Root/GUI ownership or workload timing.
 
 Run `simulation_boundary_tests` and `game_tests` with `SimulationDifferential.*`
 for phase ordering, parallel preparation, failure, cancellation and shared-world
-contention. Enable `STAR_ENABLE_STDEXEC` to include the cold wave sender tests.
+contention. Run `core_tests` with `SimulationBatches.*:Stdexec.*` and repeat
+the differential tests with the [optional NVIDIA/stdexec backend](building.md#optional-nvidiastdexec-execution-backend)
+enabled. This runs the same batch cases through senders and adds cold sender,
+scheduler and cancellation coverage.
 For end-to-end contention, run `stress_benchmarks` with a private asset profile
 and `--benchmark_filter='^Stress/Network/CpuContention/4/'`. Compare completed
 background updates alongside packet delivery; an idle background world is not

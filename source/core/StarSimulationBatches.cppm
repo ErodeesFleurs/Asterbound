@@ -4,6 +4,9 @@ import star.execution;
 import star.format;
 import star.performance;
 import star.worker_pool;
+#if defined(STAR_ENABLE_STDEXEC)
+import stdexec;
+#endif
 
 namespace Star {
 
@@ -38,6 +41,97 @@ public:
     template <typename Compute>
     [[nodiscard]] std::expected<void, StarException> run(std::size_t count, std::size_t grain,
                                                          Compute&& compute) const {
+#if defined(STAR_ENABLE_STDEXEC)
+        return dispatch_(count, grain, compute, stdexec::never_stop_token{});
+#else
+        return partitions_(count, grain, compute);
+#endif
+    }
+
+    template <typename Compute>
+    [[nodiscard]] std::expected<void, StarException> run(std::size_t count, std::size_t grain,
+                                                         Compute&& compute,
+                                                         std::stop_token const& stop) const {
+        if (!stop.stop_possible())
+            return run(count, grain, compute);
+#if defined(STAR_ENABLE_STDEXEC)
+        return dispatch_(count, grain, compute, stop);
+#else
+        return joined_(execute_(count, grain, compute, stop));
+#endif
+    }
+
+#if defined(STAR_ENABLE_STDEXEC)
+    template <typename Compute>
+    struct Sender;
+#endif
+private:
+    static std::expected<void, StarException> joined_(ExecutionResult result) {
+        if (!result)
+            return std::unexpected(std::move(result.error()));
+        if (*result == ExecutionStatus::Stopped)
+            return std::unexpected(StarException("Simulation wave cancelled"));
+        return {};
+    }
+
+#if defined(STAR_ENABLE_STDEXEC)
+    template <typename Stop>
+    struct Receiver {
+        using receiver_concept = stdexec::receiver_tag;
+        ExecutionResult& result;
+        Stop const& stop;
+
+        auto get_env() const noexcept {
+            return stdexec::prop{stdexec::get_stop_token, stop};
+        }
+        void set_value() && noexcept {
+            result = ExecutionStatus::Succeeded;
+        }
+        void set_error(StarException error) && noexcept {
+            result = std::unexpected(std::move(error));
+        }
+        void set_stopped() && noexcept {
+            result = ExecutionStatus::Stopped;
+        }
+    };
+
+    template <typename Compute, typename Stop>
+    std::expected<void, StarException> dispatch_(std::size_t count, std::size_t grain,
+                                                 Compute& compute, Stop const& stop) const {
+        // Only this sender joins before start returns. Borrow the caller's
+        // callable and keep publication on the submitting thread.
+        ExecutionResult result;
+        auto operation = stdexec::connect(Sender<decltype(std::ref(compute))>{*this, count, grain,
+                                                                              std::ref(compute)},
+                                          Receiver<Stop>{result, stop});
+        stdexec::start(operation);
+        return joined_(std::move(result));
+    }
+#endif
+
+    ExecutionResult execute_(std::size_t count, std::size_t grain, auto& compute,
+                             auto const& stop) const {
+        if (stop.stop_requested())
+            return ExecutionStatus::Stopped;
+        // Only skipped partitions acknowledge stop. A late stop cannot erase
+        // committed results, and a joined failure always wins over cancellation.
+        std::atomic<bool> skipped{false};
+        auto guarded = [&](auto first, auto end, auto slot) -> std::expected<void, StarException> {
+            if (stop.stop_requested()) {
+                skipped.store(true, std::memory_order_relaxed);
+                return {};
+            }
+            return compute(first, end, slot);
+        };
+        auto result = partitions_(count, grain, guarded);
+        if (!result)
+            return std::unexpected(std::move(result.error()));
+        return skipped.load(std::memory_order_relaxed) ? ExecutionStatus::Stopped
+                                                       : ExecutionStatus::Succeeded;
+    }
+
+    std::expected<void, StarException> partitions_(std::size_t count, std::size_t grain,
+                                                   auto& compute) const {
         auto const slots = partition_count(count, grain);
         if (!slots)
             return {};
@@ -152,11 +246,64 @@ public:
                 return std::unexpected(std::move(*errors[slot]));
         return {};
     }
-private:
+
     static inline thread_local constinit bool gSharingHelpers = false;
     std::optional<std::reference_wrapper<ExecutionRuntime>> runtime_;
     bool sharedWorld_ = false;
 };
+
+#if defined(STAR_ENABLE_STDEXEC)
+// Cold until start. External senders own their callable, but borrow the same
+// execution runtime and world helper budget as the synchronous entry point.
+template <typename Compute>
+struct SimulationBatches::Sender {
+    using sender_concept = stdexec::sender_tag;
+    using completion_signatures =
+        stdexec::completion_signatures<stdexec::set_value_t(), stdexec::set_error_t(StarException),
+                                       stdexec::set_stopped_t()>;
+    SimulationBatches batches;
+    std::size_t count;
+    std::size_t grain;
+    Compute compute;
+
+    template <stdexec::receiver Out>
+    struct Operation {
+        using operation_state_concept = stdexec::operation_state_tag;
+        Sender sender;
+        Out out;
+
+        Operation(Sender&& sender, Out&& out) noexcept
+            : sender(std::move(sender)),
+              out(std::move(out)) {}
+        Operation(Operation&&) = delete;
+
+        void start() noexcept {
+            auto stop = stdexec::get_stop_token(stdexec::get_env(out));
+            auto& [batches, count, grain, compute] = sender;
+            if constexpr (stdexec::unstoppable_token<decltype(stop)>) {
+                auto result = batches.partitions_(count, grain, compute);
+                if (!result)
+                    stdexec::set_error(std::move(out), std::move(result.error()));
+                else
+                    stdexec::set_value(std::move(out));
+            } else {
+                auto result = batches.execute_(count, grain, compute, stop);
+                if (!result)
+                    stdexec::set_error(std::move(out), std::move(result.error()));
+                else if (*result == ExecutionStatus::Stopped)
+                    stdexec::set_stopped(std::move(out));
+                else
+                    stdexec::set_value(std::move(out));
+            }
+        }
+    };
+
+    template <stdexec::receiver Out>
+    auto connect(Out out) && noexcept {
+        return Operation<Out>{std::move(*this), std::move(out)};
+    }
+};
+#endif
 
 }  // namespace Star
 

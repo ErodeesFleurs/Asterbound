@@ -5,10 +5,6 @@ import star.game_types;
 import star.simulation_boundary;
 import star.simulation_batches;
 import star.performance;
-#if defined(STAR_ENABLE_STDEXEC)
-import stdexec;
-import star.stdexec;
-#endif
 
 namespace Star {
 
@@ -182,7 +178,7 @@ struct SystemGraph {
             // Two jobs have no later helper to suppress on failure. Both
             // are joined before error selection, with slot zero taking priority.
             if (count == 2) {
-                if (auto result = dispatch_(batches, count, partition(w, std::ref(compute)), stop);
+                if (auto result = batches.run(count, 1, partition(w, std::ref(compute)), stop);
                     !result)
                     return result;
                 continue;
@@ -200,65 +196,10 @@ struct SystemGraph {
                 }
                 return result;
             };
-            if (auto result = dispatch_(batches, count, invoke, stop); !result)
+            if (auto result = batches.run(count, 1, invoke, stop); !result)
                 return result;
         }
         return {};
-    }
-private:
-#if defined(STAR_ENABLE_STDEXEC)
-    struct WaveReceiver {
-        using receiver_concept = stdexec::receiver_tag;
-        std::expected<void, StarException>& result;
-        std::stop_token const& stop;
-
-        auto get_env() const noexcept {
-            return stdexec::prop{stdexec::get_stop_token, stop};
-        }
-        void set_value() && noexcept {
-            result.emplace();
-        }
-        void set_error(StarException error) && noexcept {
-            result = std::unexpected(std::move(error));
-        }
-        void set_stopped() && noexcept {
-            result = std::unexpected(StarException("Simulation wave cancelled"));
-        }
-    };
-#endif
-
-    static std::expected<void, StarException> dispatch_(SimulationBatches batches,
-                                                        std::size_t count, auto&& invoke,
-                                                        std::stop_token const& stop) {
-#if defined(STAR_ENABLE_STDEXEC)
-        // This sender joins the borrowed pool before start returns. Never move
-        // the continuation (especially the next owner wave) to a worker.
-        std::expected<void, StarException> result;
-        auto operation = stdexec::connect(as_stdexec_sender(batches, count, 1, std::ref(invoke)),
-                                          WaveReceiver{result, stop});
-        stdexec::start(operation);
-        return result;
-#else
-        if (!stop.stop_possible())
-            return batches.run(count, 1, invoke);
-        if (stop.stop_requested())
-            return std::unexpected(StarException("Simulation wave cancelled"));
-        // Match the sender: only skipped partitions acknowledge cancellation,
-        // and a joined error always outranks a concurrent stop.
-        std::atomic<bool> skipped{false};
-        auto result =
-            batches.run(count, 1,
-                        [&](auto first, auto end, auto slot) -> std::expected<void, StarException> {
-                            if (stop.stop_requested()) {
-                                skipped.store(true, std::memory_order_relaxed);
-                                return {};
-                            }
-                            return invoke(first, end, slot);
-                        });
-        if (result && skipped.load(std::memory_order_relaxed))
-            return std::unexpected(StarException("Simulation wave cancelled"));
-        return result;
-#endif
     }
 };
 

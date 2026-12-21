@@ -100,6 +100,20 @@ module import, linking, cancellation and resource accounting, not a complete
 client build. Its sender and SIMD results refer to the standard library, not
 the optional NVIDIA/stdexec adapter or Clang vector extensions.
 
+### Optional NVIDIA/stdexec execution backend
+
+Set `-DSTAR_ENABLE_STDEXEC=ON -DSTAR_STDEXEC_ROOT=/absolute/path/to/stdexec`
+with an unmodified LF checkout of NVIDIA/stdexec v0.11.0
+(`fc5937a544db908edbde37c9aa67b8d308e6a788`). This works independently of the
+language mode. No dependency is downloaded, and the default build uses the
+direct batch path.
+
+The sender backend covers CPU simulation batches including collision, motion,
+world generation and parallel graph waves. It uses the same worker pool and
+world budget. Both paths join before the caller publishes results, select the
+first error in partition order and stop only unstarted partitions. This does
+not enable native `std::execution` or move owner callbacks to workers.
+
 ## Linux without Nix
 
 This is the native build route for conventional Linux distributions; it does not

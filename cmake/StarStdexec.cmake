@@ -1,6 +1,6 @@
 option(
   STAR_ENABLE_STDEXEC
-  "Use NVIDIA/stdexec simulation waves and task and scheduler adapters"
+  "Use NVIDIA/stdexec for simulation batches and task and scheduler adapters"
   OFF
 )
 if(NOT STAR_ENABLE_STDEXEC)
@@ -58,32 +58,44 @@ block()
     )
   endif()
 
-  add_library(star_stdexec STATIC)
+  # The core batch provider imports only upstream stdexec. The task/scheduler
+  # adapter depends on core and must not be a dependency of core itself.
+  add_library(star_stdexec_provider STATIC)
+  set_target_properties(star_stdexec_provider PROPERTIES CXX_SCAN_FOR_MODULES
+                        ON)
   target_sources(
-    star_stdexec
-    PUBLIC FILE_SET CXX_MODULES FILES core/StarStdexec.cppm
-  )
-  set_target_properties(star_stdexec PROPERTIES CXX_SCAN_FOR_MODULES ON)
-  target_sources(
-    star_stdexec
+    star_stdexec_provider
     PUBLIC
       FILE_SET upstream
         TYPE CXX_MODULES
         BASE_DIRS "${STAR_STDEXEC_ROOT}/modules"
         FILES "${interface}"
   )
-  target_include_directories(star_stdexec SYSTEM PRIVATE "${headers}")
-  target_compile_definitions(star_stdexec PRIVATE STDEXEC_BUILD_MODULES)
+  target_include_directories(star_stdexec_provider SYSTEM PRIVATE "${headers}")
+  target_compile_definitions(star_stdexec_provider PRIVATE
+                             STDEXEC_BUILD_MODULES)
+  target_link_libraries(
+    star_stdexec_provider
+    PUBLIC star_std
+    PRIVATE star_build_config
+  )
+  target_link_libraries(star_modules PUBLIC star_stdexec_provider)
+  set_property(
+    SOURCE "${PROJECT_SOURCE_DIR}/core/StarSimulationBatches.cppm"
+    TARGET_DIRECTORY star_modules
+    APPEND PROPERTY COMPILE_DEFINITIONS STAR_ENABLE_STDEXEC=1
+  )
+
+  add_library(star_stdexec STATIC)
+  target_sources(
+    star_stdexec
+    PUBLIC FILE_SET CXX_MODULES FILES core/StarStdexec.cppm
+  )
+  set_target_properties(star_stdexec PROPERTIES CXX_SCAN_FOR_MODULES ON)
   target_link_libraries(
     star_stdexec
     PUBLIC star_modules
     PRIVATE star_build_config
-  )
-  # The graph imports the adapter, which depends only on the core pool.
-  target_link_libraries(star_simulation_boundary PUBLIC star_stdexec)
-  target_compile_definitions(
-    star_simulation_boundary
-    PRIVATE STAR_ENABLE_STDEXEC=1
   )
   if(BUILD_TESTING)
     target_sources(
@@ -91,6 +103,7 @@ block()
       PRIVATE "${PROJECT_SOURCE_DIR}/test/stdexec_test.cpp"
     )
     target_link_libraries(core_tests PRIVATE star_stdexec)
+    target_link_libraries(game_tests PRIVATE star_stdexec)
     set_property(
       SOURCE
         "${PROJECT_SOURCE_DIR}/test/simulation_differential_test.cpp"

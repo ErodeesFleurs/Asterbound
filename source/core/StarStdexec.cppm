@@ -75,82 +75,11 @@ template <typename T>
     return stdexec_detail::TaskSender<T>{std::move(task)};
 }
 
-// Cold sender around one SimulationBatches::run. It borrows the configured
-// runtime pool rather than creating another; neither connect nor a pre-start
-// stop touches the pool.
-template <typename Compute>
-class SimulationBatchSender {
-public:
-    using sender_concept = stdexec::sender_tag;
-    using completion_signatures = stdexec_detail::Completions<>;
-
-    SimulationBatchSender(SimulationBatches batches, std::size_t count, std::size_t grain,
-                          Compute compute) noexcept
-        : batches_(batches),
-          count_(count),
-          grain_(grain),
-          compute_(std::move(compute)) {}
-
-    template <stdexec::receiver Receiver>
-    struct Operation {
-        using operation_state_concept = stdexec::operation_state_tag;
-        SimulationBatches batches;
-        std::size_t count;
-        std::size_t grain;
-        Compute compute;
-        Receiver receiver;
-
-        Operation(SimulationBatchSender&& sender, Receiver&& receiver) noexcept
-            : batches(std::move(sender.batches_)),
-              count(sender.count_),
-              grain(sender.grain_),
-              compute(std::move(sender.compute_)),
-              receiver(std::move(receiver)) {}
-        Operation(Operation&&) = delete;
-
-        void start() noexcept {
-            auto token = stdexec::get_stop_token(stdexec::get_env(receiver));
-            if (token.stop_requested()) {
-                stdexec::set_stopped(std::move(receiver));
-                return;
-            }
-            std::atomic<bool> skipped{false};
-            auto guarded = [&](std::size_t first, std::size_t last,
-                               std::size_t slot) -> std::expected<void, StarException> {
-                // Only unstarted partitions acknowledge stop. A late stop must
-                // not replace committed values or errors.
-                if (token.stop_requested()) {
-                    skipped.store(true, std::memory_order_relaxed);
-                    return {};
-                }
-                return std::invoke(compute, first, last, slot);
-            };
-            auto result = batches.run(count, grain, guarded);
-            if (!result)
-                stdexec::set_error(std::move(receiver), std::move(result.error()));
-            else if (skipped.load(std::memory_order_relaxed))
-                stdexec::set_stopped(std::move(receiver));
-            else
-                stdexec::set_value(std::move(receiver));
-        }
-    };
-
-    template <stdexec::receiver Receiver>
-    auto connect(Receiver receiver) && noexcept {
-        return Operation<Receiver>{std::move(*this), std::move(receiver)};
-    }
-private:
-    SimulationBatches batches_;
-    std::size_t count_;
-    std::size_t grain_;
-    Compute compute_;
-};
-
 template <typename Compute>
 [[nodiscard]] auto as_stdexec_sender(SimulationBatches batches, std::size_t count,
                                      std::size_t grain, Compute&& compute) noexcept {
-    return SimulationBatchSender<std::decay_t<Compute>>{batches, count, grain,
-                                                        std::forward<Compute>(compute)};
+    return SimulationBatches::Sender<std::decay_t<Compute>>{batches, count, grain,
+                                                            std::forward<Compute>(compute)};
 }
 
 // Only cold, worker-safe waves can be composed onto another scheduler.
