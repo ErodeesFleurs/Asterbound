@@ -93,6 +93,8 @@ public:
     create_render_buffer() override;
     List<RenderPrimitive>& immediate_primitives() override;
     void render(RenderPrimitive primitive) override;
+    std::expected<void, StarException> render_embers(std::span<EmberPose const> poses, Vec2F center,
+                                                     float scale, float pixelRatio) override;
     std::expected<void, StarException> render_terrain_bounce(unsigned dirtyMask) override;
     [[nodiscard]] std::expected<void, StarException>
     render_buffer(std::shared_ptr<RenderBuffer> const& buffer,

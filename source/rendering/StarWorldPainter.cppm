@@ -196,6 +196,7 @@ private:
         unsigned fontSize;
     };
     std::array<std::vector<ParticleDrawState>, 3> particleLayers_;
+    std::vector<EmberPose> emberPoses_;
 
     [[nodiscard]] std::expected<void, StarException>
     render_particles_(std::span<ParticleSample const> particles, Particle::Layer layer);

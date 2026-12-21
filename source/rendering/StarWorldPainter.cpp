@@ -874,6 +874,14 @@ WorldPainter::render_layers_(WorldRenderData const& renderData, LightingPass con
         auto const layerIndex = static_cast<std::size_t>(particle.layer);
         if (layerIndex >= particleLayers_.size())
             continue;
+        if (particle.type == Particle::Type::Ember) {
+            auto center = camera_.center_world_position();
+            auto relative = renderData.geometry.nearest_to(center, particle.position) - center;
+            auto reach = std::abs(particle.size) * pixelRatio;
+            if (viewport_.padded(reach).contains(relative * worldScale_ + viewport_.center()))
+                particleLayers_[layerIndex].push_back({i, relative, 0});
+            continue;
+        }
         auto const position = camera_.world_to_screen(particle.position);
         unsigned fontSize = 0;
         if (particle.type == Particle::Type::Text) {
@@ -900,14 +908,12 @@ WorldPainter::render_layers_(WorldRenderData const& renderData, LightingPass con
                 if (!viewport_.padded(reach).contains(position))
                     continue;
             }
-        } else if (particle.type == Particle::Type::Ember ||
-                   particle.type == Particle::Type::Streak) {
+        } else if (particle.type == Particle::Type::Streak) {
             // Broad phase only. Include the whole tail even if the head is across the seam;
             // the draw pass tests the actual quad, including exact edge contact.
             if (!viewport_.contains(position)) {
                 float reach = std::abs(particle.size) * pixelRatio;
-                if (particle.type == Particle::Type::Streak)
-                    reach += 2.0f * std::abs(particle.length) * pixelRatio;
+                reach += 2.0f * std::abs(particle.length) * pixelRatio;
                 if (!viewport_.padded(reach).contains(position))
                     continue;
             }
@@ -1448,17 +1454,26 @@ WorldPainter::render_particles_(std::span<ParticleSample const> particles, Parti
     unsigned textSize = 0;
     Vec4B textColor;
     auto const pixelRatio = camera_.pixel_ratio();
-    for (auto const& [index, projected, fontSize] :
-         particleLayers_[static_cast<std::size_t>(layer)]) {
+    auto items = std::span(particleLayers_[static_cast<std::size_t>(layer)]);
+    while (!items.empty()) {
+        auto const& [index, projected, fontSize] = items.front();
+        items = items.subspan(1);
         auto const& particle = particles[index];
         Vec2F position = projected;
         if (particle.type == Particle::Type::Ember) {
-            auto radius = Vec2F::filled(std::abs(particle.size) * pixelRatio * 0.5f);
-            RectF bounds(position - radius, position + radius);
-            if (viewport_.intersects(bounds, false))
-                renderer_->immediate_primitives().emplace_back(std::in_place_type<RenderQuad>,
-                                                               bounds, particle.color.to_rgba(),
-                                                               particle.fullbright ? 0.0f : 1.0f);
+            emberPoses_.clear();
+            auto append = [&](ParticleSample const& p, Vec2F offset) {
+                emberPoses_.push_back({offset, p.size, p.color.to_rgba(), p.fullbright ? 0u : 1u});
+            };
+            append(particle, position);
+            while (!items.empty() && particles[items.front().index].type == Particle::Type::Ember) {
+                append(particles[items.front().index], items.front().position);
+                items = items.subspan(1);
+            }
+            if (auto result = renderer_->render_embers(emberPoses_, viewport_.center(), worldScale_,
+                                                       pixelRatio);
+                !result)
+                return result;
         } else if (particle.type == Particle::Type::Streak) {
             // Project only the head: wrapping the tail independently can reverse a streak.
             auto direction = particle.velocity.normalized();

@@ -436,6 +436,11 @@ the short arc; a falling tree's own rotation keeps its direction of travel.
 Large particle batches can sample motion on workers. The client finishes
 animation and appearance in the original draw order before publishing the frame.
 
+Dense runs of ember particles can update their screen-space instances with
+Vulkan compute. The simulation still owns motion, lifetime, trails, collision
+and light emission. Other particle types and layer changes break a run so that
+transparent effects keep their original order.
+
 A published world frame pairs the simulation step and presentation sample with
 the camera transform, tile and light maps, entity layers and particles. Drawing
 a retained frame uses its own projection, not the live player's camera. Input

@@ -35,6 +35,7 @@ enum class Operation {
     BufferSet,
     Immediate,
     DrawBuffer,
+    Embers,
     TerrainBounce,
     Flush,
     SizeLimit,
@@ -112,6 +113,7 @@ struct CommandSlot {
     std::size_t commandCount = 0;
     std::vector<DetachedRenderPrimitive> primitives;
     std::vector<RenderVertex> vertices;
+    std::vector<EmberPose> embers;
     std::vector<NamedValue> namedValues;
     std::size_t namedCount = 0;
     std::vector<Json> configs;
@@ -148,6 +150,7 @@ struct CommandSlot {
         commandCount = 0;
         primitives.clear();
         vertices.clear();
+        embers.clear();
         namedCount = 0;
         effectImageCount = 0;
         configs.clear();
@@ -575,6 +578,12 @@ std::expected<void, StarException> ThreadedRendererState::execute(CommandSlot& s
                                 RendererException("Missing detached render buffer"));
                         return backend->render_buffer(buffer->second, command.transform);
                     }
+                case Operation::Embers:
+                    return backend->render_embers(std::span(slot.embers)
+                                                      .subspan(command.first, command.count),
+                                                  {command.transform[0][2],
+                                                   command.transform[1][2]},
+                                                  command.transform[0][0], command.transform[1][1]);
                 case Operation::TerrainBounce:
                     return backend->render_terrain_bounce(command.number);
                 case Operation::Flush:
@@ -953,6 +962,24 @@ ThreadedRenderer::render_buffer(std::shared_ptr<RenderBuffer> const& buffer,
     command->get().transform = transform;
     return {};
 }
+std::expected<void, StarException> ThreadedRenderer::render_embers(std::span<EmberPose const> poses,
+                                                                   Vec2F center, float scale,
+                                                                   float pixelRatio) {
+    auto command = state_->append(Operation::Embers);
+    if (!command)
+        return std::unexpected(std::move(command.error()));
+    auto& data = state_->writing().embers;
+    auto& packet = command->get();
+    packet.first = data.size();
+    packet.count = poses.size();
+    packet.transform[0][0] = scale;
+    packet.transform[1][1] = pixelRatio;
+    packet.transform[0][2] = center.x();
+    packet.transform[1][2] = center.y();
+    data.insert(data.end(), poses.begin(), poses.end());
+    return {};
+}
+
 std::expected<void, StarException> ThreadedRenderer::render_terrain_bounce(unsigned dirtyMask) {
     auto command = state_->append(Operation::TerrainBounce);
     if (!command)

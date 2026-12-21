@@ -55,6 +55,9 @@ private:
         bool underwaterOnly;
         bool ignoreWind;
         bool trail;
+        // No contacts, births, playback, light or destruction effects. Stable
+        // for the row's lifetime, including any time below zero.
+        bool visualOnly;
     };
 
     struct Payload {
@@ -81,6 +84,8 @@ private:
 
         void ensure(std::size_t count);
         Particle::PresentationState state(std::size_t i) const;
+        void sample_pose(std::size_t i, ParticleSample& output, WorldGeometry const& geometry,
+                         float alpha) const;
     };
 
     struct Step {

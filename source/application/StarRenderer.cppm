@@ -275,6 +275,14 @@ private:
     std::optional<RenderOutputSettings> appliedOutput_;
 };
 
+// Camera-relative, already wrapped. No simulation payload crosses the renderer boundary.
+struct EmberPose {
+    Vec2F offset;
+    float size;
+    Vec4B color;
+    std::uint32_t lit;
+};
+
 class Renderer {
 public:
     virtual ~Renderer() = default;
@@ -353,6 +361,8 @@ public:
 
     virtual List<RenderPrimitive>& immediate_primitives() = 0;
     virtual void render(RenderPrimitive primitive) = 0;
+    [[nodiscard]] virtual std::expected<void, StarException>
+    render_embers(std::span<EmberPose const> poses, Vec2F center, float scale, float pixelRatio);
     // The surface graph owns four independent 96x96 direct-light patches.
     // A backend may dispatch the selected patches instead of rasterizing them.
     [[nodiscard]] virtual std::expected<void, StarException>
@@ -425,6 +435,7 @@ using ::Star::RenderPrimitive;
 using ::Star::DetachedRenderPrimitive;
 using ::Star::DetachedRenderGeometry;
 using ::Star::RenderEffectParameter;
+using ::Star::EmberPose;
 using ::Star::RenderOutputMode;
 using ::Star::RENDER_OUTPUT_MODE_NAMES;
 using ::Star::RenderOutputSettings;

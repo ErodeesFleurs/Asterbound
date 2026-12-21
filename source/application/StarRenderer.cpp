@@ -312,6 +312,21 @@ RenderTriangle::RenderTriangle(Vec2F posA, Vec2F posB, Vec2F posC, Vec4B color, 
     c = {posC, {0, 0}, color, param1};
 }
 
+std::expected<void, StarException> Renderer::render_embers(std::span<EmberPose const> poses,
+                                                           Vec2F center, float scale,
+                                                           float pixelRatio) {
+    auto viewport = RectF::with_size({}, center * 2);
+    for (auto const& pose : poses) {
+        auto position = pose.offset * scale + center;
+        auto radius = Vec2F::filled(std::abs(pose.size) * pixelRatio * 0.5f);
+        RectF bounds(position - radius, position + radius);
+        if (viewport.intersects(bounds, false))
+            immediate_primitives().emplace_back(std::in_place_type<RenderQuad>, bounds, pose.color,
+                                                float(pose.lit));
+    }
+    return {};
+}
+
 std::expected<void, StarException> Renderer::render_terrain_bounce(unsigned dirtyMask) {
     constexpr float PATCH = 96;
     for (unsigned i = 0; i < 4; ++i)

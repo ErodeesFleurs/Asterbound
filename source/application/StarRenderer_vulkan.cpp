@@ -100,7 +100,7 @@ struct PipelineStorage {
 struct EffectStorage {
     VkPipelineLayout layout;
     VkDescriptorSetLayout descriptors;
-    std::array<VkShaderModule, 5> shaders;
+    std::array<VkShaderModule, 6> shaders;
 };
 using RetiredStorage = std::variant<ImageStorage, BufferStorage, PipelineStorage, EffectStorage>;
 
@@ -1182,6 +1182,7 @@ struct Effect {
         std::string declarations;
         VkShaderModule vertex = VK_NULL_HANDLE;
         VkShaderModule fragment = VK_NULL_HANDLE;
+        VkShaderModule spriteVertex = VK_NULL_HANDLE;
         bool enabled = false;
     };
     std::optional<EmissionWriter> emissionWriter;
@@ -1198,6 +1199,7 @@ struct Effect {
         if (emissionWriter) {
             storage.shaders[2] = emissionWriter->vertex;
             storage.shaders[3] = emissionWriter->fragment;
+            storage.shaders[5] = emissionWriter->spriteVertex;
         }
         if (layout || descriptors || vertex || fragment || emissionWriter)
             device->defer(storage);
@@ -1280,9 +1282,9 @@ struct RingSlice {
 // an allocation must never straddle the end of the mapped Vulkan buffer.
 struct UploadRing {
     static constexpr VkDeviceSize CAPACITY = 8 * 1024 * 1024;
-    static constexpr VkBufferUsageFlags USAGE = VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
-                                                VK_BUFFER_USAGE_VERTEX_BUFFER_BIT |
-                                                VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT;
+    static constexpr VkBufferUsageFlags USAGE =
+        VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT |
+        VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
     std::shared_ptr<Buffer> buffer;
     VkDeviceSize head = 0, tail = 0;
 
@@ -1573,10 +1575,11 @@ struct Frame {
                                                 std::uint32_t samplerCount) {
         for (;;) {
             if (descriptorPool == descriptors.size()) {
-                std::array<VkDescriptorPoolSize, 3> sizes{
+                std::array<VkDescriptorPoolSize, 4> sizes{
                     {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 512},
                      {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, std::max(8192u, samplerCount)},
-                     {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 16}}};
+                     {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 16},
+                     {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 64}}};
                 VkDescriptorPoolCreateInfo info{};
                 info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
                 info.maxSets = 512;
@@ -1702,6 +1705,10 @@ struct VulkanRenderer::State {
     std::vector<VkImageLayout> swapLayouts;
     UploadRing uploads;
     std::array<std::unique_ptr<Frame>, 2> frames;
+    EffectStorage emberLayout{};
+    VkPipeline emberPipeline = VK_NULL_HANDLE;
+    std::shared_ptr<Geometry> emberGeometry;
+    Result<void> prepare_embers();
     bool gpuTimingEnabled = false;
     std::optional<GpuTimings> gpuTimings;
     std::size_t frameIndex = 0;
@@ -1759,15 +1766,15 @@ struct VulkanRenderer::State {
     Result<void> clear_targets();
     Result<void> blit(Target const&, Target const&, bool flip = false);
     Result<void> transform(Target const&, Target const&, Vec4F const&, bool flip = false);
-    Result<void> draw(std::shared_ptr<Geometry> const&, Mat3F const&, bool retained);
+    Result<void> draw(std::shared_ptr<Geometry> const&, Mat3F const&, bool retained,
+                      std::optional<RingSlice> generated = {});
     Result<VkPipeline> pipeline(Effect&, PipelineKey);
     Result<std::reference_wrapper<Target>> target();
     void prepare_immediate() {
         if (!immediate.geometry->batches.empty())
             return;
         auto const& effect = *effects.at(currentEffect);
-        immediate.compact =
-            effect.spriteVertex && !(effect.emissionWriter && effect.emissionWriter->enabled);
+        immediate.compact = effect.spriteVertex != VK_NULL_HANDLE;
     }
     Result<void> flush(Mat3F const& = Mat3F::identity());
     Result<void> choose_effect(String const&);
@@ -1790,6 +1797,10 @@ VulkanRenderer::State::~State() {
     active.reset();
     for (auto& frame : frames)
         frame.reset();
+    if (emberPipeline)
+        device->destroy(PipelineStorage{emberPipeline});
+    if (emberLayout.descriptors)
+        device->destroy(emberLayout);
     effects.clear();
     framebuffers.clear();
     screen = {};
@@ -3168,9 +3179,12 @@ Result<VkPipeline> VulkanRenderer::State::pipeline(Effect& effect, PipelineKey k
     std::array<VkPipelineShaderStageCreateInfo, 2> shaders{};
     shaders[0].sType = shaders[1].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
     shaders[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
-    shaders[0].module = key.instanced       ? effect.spriteVertex
-                        : key.worldEmission ? effect.emissionWriter->vertex
-                                            : effect.vertex;
+    if (key.worldEmission) {
+        auto const& writer = *effect.emissionWriter;
+        shaders[0].module = key.instanced ? writer.spriteVertex : writer.vertex;
+    } else {
+        shaders[0].module = key.instanced ? effect.spriteVertex : effect.vertex;
+    }
     shaders[0].pName = "main";
     shaders[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
     shaders[1].module = key.worldEmission ? effect.emissionWriter->fragment : effect.fragment;
@@ -3269,8 +3283,9 @@ Result<VkPipeline> VulkanRenderer::State::pipeline(Effect& effect, PipelineKey k
 }
 
 Result<void> VulkanRenderer::State::draw(std::shared_ptr<Geometry> const& geometry,
-                                         Mat3F const& transform, bool retained) {
-    if ((geometry->vertices.empty() && geometry->sprites.empty()) || !active)
+                                         Mat3F const& transform, bool retained,
+                                         std::optional<RingSlice> generated) {
+    if ((!generated && geometry->vertices.empty() && geometry->sprites.empty()) || !active)
         return {};
     auto effect = effects.at(transforming ? String("internalOutput")
                              : copying    ? String("internalCopy")
@@ -3295,7 +3310,7 @@ Result<void> VulkanRenderer::State::draw(std::shared_ptr<Geometry> const& geomet
         RENDER_REQUIRE(clear(worldEmission, alpha));
         worldEmissionReady = true;
     }
-    bool instanced = !geometry->sprites.empty() && effect->spriteVertex && !writeEmission;
+    bool instanced = generated || (!geometry->sprites.empty() && effect->spriteVertex);
     if (!instanced)
         geometry->expand();
     else if (transform == Mat3F::identity())
@@ -3308,7 +3323,9 @@ Result<void> VulkanRenderer::State::draw(std::shared_ptr<Geometry> const& geomet
     auto packed = instanced ? std::as_bytes(std::span(geometry->sprites))
                             : std::as_bytes(std::span(geometry->vertices));
     auto bytes = packed.size();
-    if (retained) {
+    if (generated) {
+        vertices = std::move(*generated);
+    } else if (retained) {
         if (!geometry->buffer || geometry->buffer->size < bytes) {
             auto buffer = make_buffer(device, bytes, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
             if (!buffer)
@@ -3848,6 +3865,18 @@ Result<void> VulkanRenderer::set_effect_parameter(String const& name,
                 vkDestroyShaderModule(state_->device->logical, *fragment, nullptr);
                 return std::unexpected(std::move(vertex.error()));
             }
+            if (effect->spriteVertex) {
+                auto instance = compile_shader(state_->device, "world.emission.sprite.vertex",
+                                               writer.vertexSource,
+                                               writer.declarations + std::string(SPRITE_INPUT),
+                                               shaderc_vertex_shader);
+                if (!instance) {
+                    vkDestroyShaderModule(state_->device->logical, *vertex, nullptr);
+                    vkDestroyShaderModule(state_->device->logical, *fragment, nullptr);
+                    return std::unexpected(std::move(instance.error()));
+                }
+                writer.spriteVertex = *instance;
+            }
             writer.fragment = *fragment;
             writer.vertex = *vertex;
             writer.fragmentSource = {};
@@ -4138,6 +4167,137 @@ Result<void> VulkanRenderer::render_buffer(std::shared_ptr<RenderBuffer> const& 
     RENDER_REQUIRE(state_->flush());
     return state_->draw(buffer->get().geometry, transform, true);
 }
+namespace {
+struct EmberProjection {
+    Vec2F center;
+    float scale, ratio;
+    std::uint32_t count;
+};
+constexpr std::string_view EMBER_SHADER = R"GLSL(#version 450
+layout(local_size_x=64) in;
+struct Pose { float x, y, size; uint color, lit; };
+struct Sprite { vec2 a, c, uvA, uvC; uint color, flags; };
+layout(std430, binding=0) readonly buffer Samples { Pose poses[]; };
+layout(std430, binding=1) writeonly buffer Instances { Sprite sprites[]; };
+layout(push_constant) uniform Projection { vec2 center; float scale, ratio; uint count; };
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    if (i >= count) return;
+    Pose p = poses[i];
+    precise vec2 position = vec2(p.x, p.y) * scale + center;
+    precise float radius = abs(p.size) * ratio * 0.5;
+    // Preserve blend order even for overlapping transparent particles.
+    sprites[i] = Sprite(position - radius, position + radius, vec2(0), vec2(0),
+                        p.color, 24u | (p.lit << 2));
+}
+)GLSL";
+static_assert(sizeof(EmberPose) == 20 && sizeof(Sprite) == 40 && sizeof(EmberProjection) == 20);
+}  // namespace
+
+Result<void> VulkanRenderer::State::prepare_embers() {
+    if (emberPipeline)
+        return {};
+    if (emberLayout.descriptors) {
+        device->destroy(emberLayout);
+        emberLayout = {};
+    }
+    std::array<VkDescriptorSetLayoutBinding, 2> bindings{};
+    for (unsigned i = 0; i < bindings.size(); ++i)
+        bindings[i] = {i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT,
+                       nullptr};
+    VkDescriptorSetLayoutCreateInfo descriptors{};
+    descriptors.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+    descriptors.bindingCount = bindings.size();
+    descriptors.pBindings = bindings.data();
+    VK_REQUIRE(vkCreateDescriptorSetLayout(device->logical, &descriptors, nullptr,
+                                           &emberLayout.descriptors));
+    VkPushConstantRange range{VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(EmberProjection)};
+    VkPipelineLayoutCreateInfo layout{};
+    layout.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+    layout.setLayoutCount = 1;
+    layout.pSetLayouts = &emberLayout.descriptors;
+    layout.pushConstantRangeCount = 1;
+    layout.pPushConstantRanges = &range;
+    VK_REQUIRE(vkCreatePipelineLayout(device->logical, &layout, nullptr, &emberLayout.layout));
+    auto shader =
+        compile_shader(device, "ember.compute", String(EMBER_SHADER), {}, shaderc_compute_shader);
+    if (!shader)
+        return std::unexpected(std::move(shader.error()));
+    emberLayout.shaders[0] = *shader;
+    VkComputePipelineCreateInfo info{};
+    info.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
+    info.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+    info.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+    info.stage.module = *shader;
+    info.stage.pName = "main";
+    info.layout = emberLayout.layout;
+    VK_REQUIRE(vkCreateComputePipelines(device->logical, device->pipelineCache, 1, &info, nullptr,
+                                        &emberPipeline));
+    ++device->pipelinesCreated;
+    emberGeometry = std::make_shared<Geometry>();
+    emberGeometry->batches.emplace_back();
+    return {};
+}
+
+Result<void> VulkanRenderer::render_embers(std::span<EmberPose const> poses, Vec2F center,
+                                           float scale, float pixelRatio) {
+    auto& state = *state_;
+    auto const& limits = state.device->properties.limits;
+    if (poses.size() < 512 || !state.active || !state.device->computeQueue ||
+        !state.effects.at(state.currentEffect)->spriteVertex ||
+        poses.size() > limits.maxStorageBufferRange / sizeof(Sprite) ||
+        poses.size() > std::size_t(limits.maxComputeWorkGroupCount[0]) * 64)
+        return Renderer::render_embers(poses, center, scale, pixelRatio);
+    RENDER_REQUIRE(state.flush());
+    RENDER_REQUIRE(state.prepare_embers());
+    state.end_rendering();
+    auto& frame = state.active->get();
+    auto const alignment = std::max<VkDeviceSize>(16, limits.minStorageBufferOffsetAlignment);
+    auto input = frame.allocate(poses.size_bytes(), alignment);
+    if (!input)
+        return std::unexpected(std::move(input.error()));
+    auto bytes = poses.size() * sizeof(Sprite);
+    auto output = frame.allocate(bytes, alignment);
+    if (!output)
+        return std::unexpected(std::move(output.error()));
+    std::memcpy(static_cast<std::uint8_t*>(input->buffer->mapped) + input->offset, poses.data(),
+                poses.size_bytes());
+    auto set = frame.allocate_descriptor(state.emberLayout.descriptors, 0);
+    if (!set)
+        return std::unexpected(std::move(set.error()));
+    std::array<VkDescriptorBufferInfo, 2> buffers{
+        {{input->buffer->handle, input->offset, poses.size_bytes()},
+         {output->buffer->handle, output->offset, bytes}}};
+    VkWriteDescriptorSet write{};
+    write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    write.dstSet = *set;
+    write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+    write.descriptorCount = buffers.size();
+    write.pBufferInfo = buffers.data();
+    vkUpdateDescriptorSets(state.device->logical, 1, &write, 0, nullptr);
+    EmberProjection projection{center, scale, pixelRatio, static_cast<std::uint32_t>(poses.size())};
+    auto cmd = frame.command;
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, state.emberPipeline);
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, state.emberLayout.layout, 0, 1,
+                            &*set, 0, nullptr);
+    vkCmdPushConstants(cmd, state.emberLayout.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0,
+                       sizeof(projection), &projection);
+    vkCmdDispatch(cmd, (projection.count + 63) / 64, 1, 1);
+    VkBufferMemoryBarrier barrier{};
+    barrier.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER;
+    barrier.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+    barrier.dstAccessMask = VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT;
+    barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    barrier.buffer = output->buffer->handle;
+    barrier.offset = output->offset;
+    barrier.size = bytes;
+    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                         VK_PIPELINE_STAGE_VERTEX_INPUT_BIT, 0, 0, nullptr, 1, &barrier, 0,
+                         nullptr);
+    state.emberGeometry->batches.front().count = projection.count * 6;
+    return state.draw(state.emberGeometry, Mat3F::identity(), false, std::move(*output));
+}
+
 Result<void> VulkanRenderer::render_terrain_bounce(unsigned dirtyMask) {
     if (!dirtyMask || !state_->active)
         return {};

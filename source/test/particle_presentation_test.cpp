@@ -782,6 +782,67 @@ const GameTestRegistration PARTICLE_FRAME_BATCHES(
         compare(0);
     });
 
+const GameTestRegistration PARTICLE_VISUAL_ROWS(
+    "ParticlePresentation", "VisualRowsMatchStandaloneAcrossWrapAndMixedCompaction",
+    [](GameTest& fixture) {
+        WorldGeometry geometry(100, 100);
+        auto tiles = std::make_shared<ClientTileSectorArray>(geometry.size());
+        ParticleManager manager(fixture.root(), geometry, tiles);
+        auto batches = fixture.root().simulation_batches();
+        List<Particle> rows;
+        List<ParticleSample> samples;
+        constexpr float DT = 0.25f;
+        for (int i = 0; i < 2051; ++i) {
+            auto p = moving_particle();
+            p.type = Particle::Type::Text;
+            p.string = String(std::to_string(i));
+            p.light = Color::PALETTE_CLEAR;
+            p.color = Color::rgba_f(0.25f, 0.5f, 0.75f, 0.375f);
+            p.angularVelocity = float(i);
+            p.ignoreWind = i % 2 == 0;
+            p.velocity = {i % 2 ? 200.0f : -201.0f, -2};
+            p.finalVelocity = {201, 2};
+            p.approach = {4, 2};
+            if (i == 1024) {
+                p.timeToLive = 0;
+                p.destructionTime = DT;
+            } else if (i == 1025) {
+                p.light = Color::PALETTE_WHITE;
+                p.timeToLive = DT;
+                p.destructionTime = 1;
+                p.destructionAction = Particle::DestructionAction::Fade;
+            }
+            manager.add(p);
+            rows.push_back(std::move(p));
+        }
+        manager.sample_particles(1, samples);
+        for (int tick = 0; tick != 3; ++tick) {
+            ASSERT_TRUE(manager.update(DT, RectF(0, 0, 100, 100), -3));
+            ASSERT_TRUE(manager.sample_particles(0.375f, samples, batches));
+            std::size_t index = 0;
+            for (auto& row : rows) {
+                if (row.dead())
+                    continue;
+                auto previous = row.presentation_state();
+                ASSERT_TRUE(row.update(fixture.root(), DT, Vec2F(-3, 0)));
+                if (row.dead())
+                    continue;
+                ASSERT_LT(index, samples.size());
+                ParticleSample expected;
+                expected.sample_presentation(row, previous, geometry, 0.375f, DT, index + 1);
+                auto const& actual = samples[index++];
+                ASSERT_EQ(actual.string, expected.string);
+                ASSERT_EQ(actual.position, expected.position);
+                ASSERT_EQ(actual.velocity, expected.velocity);
+                ASSERT_EQ(actual.rotation, expected.rotation);
+                ASSERT_EQ(actual.timeToLive, expected.timeToLive);
+                ASSERT_EQ(actual.color, expected.color);
+                ASSERT_EQ(actual.light, expected.light);
+            }
+            ASSERT_EQ(index, samples.size());
+        }
+    });
+
 const GameTestRegistration PARTICLE_COLUMN_BOUNDARIES(
     "ParticlePresentation", "CompactedColumnsMatchStandaloneAcrossLifetimeAndTrailBoundaries",
     [](GameTest& fixture) {

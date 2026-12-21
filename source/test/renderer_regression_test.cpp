@@ -2615,6 +2615,52 @@ TEST_F(VulkanRendererRegression, WorldLightFollowsGenerationAndPreviewWithoutNew
     draw("narrow_snapshot_lowered", false, true);
 }
 
+TEST_F(VulkanRendererRegression, EmberComputeMatchesOrderedQuadsThroughThreadedFrames) {
+    checked(renderer->load_config(json(R"({"frameBuffers":{"main":{"hdr":"Disabled"}}})")));
+    bundled_effect("world", bundled_effect_config("world"));
+    bundled_effect("interface", bundled_effect_config("interface"));
+    MainThreadDispatcher dispatcher;
+    ThreadedRenderer threaded(renderer, dispatcher);
+    std::vector<EmberPose> poses;
+    for (unsigned i = 0; i < 2049; ++i)
+        poses.push_back({{float(i % 47) - 23, float((i / 47) % 31) - 15},
+                         i % 2 ? -2.f : 3.f,
+                         Vec4B(i % 256, 64, 255 - i % 256, 120),
+                         i % 2});
+    poses.back() = {{0, 0}, 4.f, {255, 0, 0, 255}, 0};
+    auto paint = [&](bool gpu, bool measure = false) {
+        checked(threaded.start_frame());
+        checked(threaded.switch_effect_config("world"));
+        using Clock = std::chrono::steady_clock;
+        auto start = Clock::now();
+        if (gpu)
+            checked(threaded.render_embers(poses, {48, 32}, 2.f, 1.5f));
+        else
+            checked(threaded.Renderer::render_embers(poses, {48, 32}, 2.f, 1.5f));
+        checked(threaded.switch_effect_config("interface"));
+        checked(threaded.finish_frame());
+        auto ticket = threaded.frame_ticket();
+        checked(threaded.consume_frame(ticket));
+        if (measure)
+            std::fprintf(stderr, "ember_gpu=%d cpu_us=%.3f\n", int(gpu),
+                         std::chrono::duration<double, std::micro>(Clock::now() - start).count());
+        auto image = present_pixels();
+        checked(threaded.retire(ticket));
+        return image;
+    };
+    auto reference = paint(false);
+    expect_pixel(reference, WIDTH, 48, 32, {255, 0, 0, 255});
+    EXPECT_EQ(paint(true), reference);
+    if (vk.computeQueue)
+        EXPECT_EQ(vk.dispatches, 1u);
+    if (std::getenv("ASTERBOUND_VK_STATS"))
+        for (unsigned i = 0; i < 24; ++i)
+            EXPECT_EQ(paint(i % 2, true), reference);
+    poses.resize(511);
+    poses.back().offset = {-24, 0};
+    EXPECT_EQ(paint(true), paint(false));
+}
+
 TEST_F(VulkanRendererRegression, ParticleLayersKeepSubmissionOrderAndWrappedGeometry) {
     RandomService random(0);
     auto directory = checked(File::temporary_directory(random));
@@ -6080,6 +6126,50 @@ TEST_F(VulkanRendererRegression, TerrainBounceUsesDirectEmittersAndRespectsCaveW
     auto panned = draw(true, 1, 1, SOLID, {3.0f, -2.0f});
     for (unsigned y : {20u, 23u, 24u, 28u})
         expect_pixel(panned, WIDTH, 23, y - 2, pixel(closed, 20, y), 0);
+}
+
+TEST_F(VulkanRendererRegression, WorldParticleEmissionMatchesExpandedQuads) {
+    checked(renderer->load_config(json(R"({"frameBuffers":{"main":{"hdr":"Disabled"}}})")));
+    bundled_effect("world", bundled_effect_config("world"));
+    effect("particleEmission", json(R"({
+        "includeVBTextures": false,
+        "worldEmissionTexture": "emission"
+    })"),
+           R"(
+        outColor = vec4(texelFetch(emission, ivec2(gl_FragCoord.xy), 0).rgb, 1.0);
+    )");
+    auto green = checked(renderer->create_texture(Image::filled({1, 1}, Vec4B(0, 255, 0, 255))));
+    auto blue = checked(renderer->create_texture(Image::filled({1, 1}, Vec4B(0, 0, 255, 254))));
+    renderer->set_multi_texturing_enabled(true);
+    auto paint = [&](bool expanded) {
+        checked(renderer->start_frame());
+        select("world");
+        checked(renderer->set_effect_parameter("worldEmissionEnabled", true));
+        checked(renderer->set_effect_parameter("lightMapEnabled", false));
+        renderer->render(RenderQuad(RectF(4, 8, 28, 24), Vec4B(255, 0, 0, 255),
+                                    -RenderVertex::EMISSIVE_MAGNITUDE));
+        renderer->render(RenderQuad(green, RectF(16, 8, 40, 24), Vec4B(255, 255, 255, 128),
+                                    RenderVertex::EMISSIVE_MAGNITUDE));
+        renderer->render(RenderQuad(blue, RectF(40, 8, 52, 24)));
+        renderer->render(RenderQuad(green, RectF(48, 8, 60, 24)));
+        if (expanded) {
+            // A nonuniform quad forces the entire pending batch down the vertex path.
+            RenderQuad gradient(RectF(-8, -8, -4, -4));
+            gradient.a.color = Vec4B(0, 0, 0, 255);
+            renderer->render(std::move(gradient));
+        }
+        select("particleEmission");
+        quad(WIDTH, HEIGHT);
+        return pixels();
+    };
+    auto sprites = paint(false);
+    EXPECT_EQ(sprites, paint(true));
+    expect_pixel(sprites, WIDTH, 8, 16, {255, 0, 0, 255}, 0);
+    expect_pixel(sprites, WIDTH, 44, 16, {0, 0, 255, 255}, 0);
+    expect_pixel(sprites, WIDTH, 50, 16, {0, 0, 0, 255}, 0);
+    auto overlap = sprites[16 * WIDTH + 20];
+    EXPECT_GT(overlap[0], 0u);
+    EXPECT_GT(overlap[1], 0u);
 }
 
 TEST_F(VulkanRendererRegression, SourceAwareBloomSeparatesEquallyBrightWorldPixels) {

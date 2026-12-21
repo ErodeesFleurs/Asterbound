@@ -90,6 +90,31 @@ Particle::PresentationState ParticleManager::Columns::state(std::size_t i) const
             std::nullopt};
 }
 
+void ParticleManager::Columns::sample_pose(std::size_t i, ParticleSample& output,
+                                            WorldGeometry const& geometry, float alpha) const {
+    auto const& previous = history[i].previous;
+    if (!flags[i].visualOnly || !std::isfinite(alpha)) {
+        output.sample_pose_(state(i), previous, destruction[i], geometry, alpha);
+        return;
+    }
+
+    // Interpolate XY and velocity together. Only displacement wraps; the
+    // position itself stays in the previous endpoint's coordinate system.
+    auto delta = geometry.diff(position[i], previous.position);
+    Pair start{previous.position[0], previous.position[1], previous.velocity[0],
+               previous.velocity[1]};
+    Pair change{delta[0], delta[1], velocity[i][0] - previous.velocity[0],
+                velocity[i][1] - previous.velocity[1]};
+    auto pose = start + change * alpha;
+    output.position = {pose[0], pose[1]};
+    output.velocity = {pose[2], pose[3]};
+    output.rotation = previous.rotation + (rotation[i] - previous.rotation) * alpha;
+    output.timeToLive = previous.timeToLive + (lifetime[i] - previous.timeToLive) * alpha;
+    output.size = previous.size + (size[i] - previous.size) * alpha;
+    output.color = previous.color;
+    output.light = previous.light;
+}
+
 Particle::PresentationState ParticleManager::previous_state_(std::size_t i) const {
     auto state = current_.state(i);
     if (state.type == Particle::Type::Animated) {
@@ -128,13 +153,21 @@ void ParticleManager::append_particle_(Particle&& particle, std::uint64_t identi
     current_.light[i] = particle.light;
     current_.destruction[i] = {particle.destructionAction, particle.destructionTime,
                                particle.baseSize};
+    bool visualOnly = !particle.collidesForeground && !particle.collidesLiquid &&
+                      !particle.underwaterOnly && !particle.trail &&
+                      particle.type != Particle::Type::Animated &&
+                      particle.destructionAction == Particle::DestructionAction::None &&
+                      particle.light == Color::PALETTE_CLEAR &&
+                      std::ranges::all_of(particle.color.to_rgba_f(),
+                                          [](float value) { return std::isfinite(value); });
     current_.flags[i] = {particle.type,
                          particle.destructionSet,
                          particle.collidesForeground,
                          particle.collidesLiquid,
                          particle.underwaterOnly,
                          particle.ignoreWind,
-                         particle.trail};
+                         particle.trail,
+                         visualOnly};
     current_.history[i] = {particle.presentation_state(), 0.0f, identity};
     auto slot = acquire_payload_();
     current_.payload[i] = slot;
@@ -224,9 +257,16 @@ std::expected<void, StarException> ParticleManager::update_(float dt, RectF cons
         auto finish = [&](std::size_t i) {
             auto& step = steps_[i];
             auto flags = current_.flags[i];
-            step.tile = tile_interaction_(flags, step.motion.position);
             float lifetime = step.motion.timeToLive;
             float duration = current_.destruction[i].time;
+            if (flags.visualOnly) {
+                step.tile = TileInteraction::None;
+                step.trail = false;
+                step.keep = !(lifetime < -duration);
+                total.survivors += step.keep;
+                return;
+            }
+            step.tile = tile_interaction_(flags, step.motion.position);
             if (step.tile == TileInteraction::Foreground) {
                 step.motion.position =
                     collision_position(step.motion.position, step.motion.velocity);
@@ -350,9 +390,23 @@ void ParticleManager::commit_(float dt, std::size_t outputCount, std::size_t tra
             continue;
         }
 
+        auto flags = current_.flags[i];
+        if (flags.visualOnly && !trailCount && out == i) {
+            // No relocation: advance just the changing columns and their
+            // history. Keep identity, immutable visuals and payload in place.
+            auto& history = current_.history[i];
+            history.timestep = dt;
+            history.previous.position = std::exchange(current_.position[i], step.motion.position);
+            history.previous.velocity = std::exchange(current_.velocity[i], step.motion.velocity);
+            history.previous.timeToLive = std::exchange(current_.lifetime[i], step.motion.timeToLive);
+            history.previous.rotation = current_.rotation[i];
+            current_.rotation[i] += current_.angularVelocity[i] * dt;
+            ++out;
+            continue;
+        }
+
         auto previous = previous_state_(i);
         auto state = previous;
-        auto flags = current_.flags[i];
         auto angularVelocity = current_.angularVelocity[i];
         auto destruction = current_.destruction[i];
         state.position = step.motion.position;
@@ -475,9 +529,14 @@ void ParticleManager::sample_particles(float interpolation, List<ParticleSample>
     auto alpha = std::clamp(interpolation, 0.0f, 1.0f);
     for (std::size_t i = 0; i != count_; ++i) {
         auto const& history = current_.history[i];
-        samples[i].sample_(payloads_[current_.payload[i]]->display, current_.state(i),
-                           history.previous, current_.destruction[i], worldGeometry_, alpha,
-                           history.timestep, history.identity);
+        auto const& flags = current_.flags[i];
+        auto& output = samples[i];
+        if (flags.type == Particle::Type::Animated ||
+            !output.matches_payload_(flags.type, flags.destructionSet, history.identity))
+            output.sample_payload_(payloads_[current_.payload[i]]->display, flags.type,
+                                   flags.destructionSet, history.previous, history.timestep * alpha,
+                                   history.identity);
+        current_.sample_pose(i, output, worldGeometry_, alpha);
     }
 }
 
@@ -504,11 +563,11 @@ ParticleManager::sample_particles(float interpolation, List<ParticleSample>& sam
         PayloadRange range{end, end};
         for (auto i = first; i != end; ++i) {
             auto const& history = columns.history[i];
-            auto const current = columns.state(i);
+            auto const& flags = columns.flags[i];
             auto& output = samples[i];
-            output.sample_pose_(current, history.previous, columns.destruction[i], geometry, alpha);
-            if (current.type == Particle::Type::Animated ||
-                !output.matches_payload_(current.type, current.destructionSet, history.identity)) {
+            columns.sample_pose(i, output, geometry, alpha);
+            if (flags.type == Particle::Type::Animated ||
+                !output.matches_payload_(flags.type, flags.destructionSet, history.identity)) {
                 range.first = std::min(range.first, i);
                 range.end = i + 1;
             }
