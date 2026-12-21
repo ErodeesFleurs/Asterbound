@@ -28,7 +28,7 @@ local toggles = {
   { "waterEffects", "WATER EFFECTS", 334, 335, 22 },
   { "terrainShadows", "DYNAMIC SHADOWS", 236, 236, 11 },
   { "terrainBounce", "INDIRECT LIGHT", 334, 335, 11 },
-  { "materialReflection", "MATERIAL REFLECTION", 236, 236, 0 },
+  { "materialReflection", "REFLECTIONS", 236, 236, 0 },
 }
 
 function patch(config)
@@ -94,24 +94,19 @@ function patch(config)
     shift(clone(layout, "multiTextureCheckbox", name .. "Checkbox"), checkboxX, y)
   end
 
-  -- Leave room for the longer reflection label before the quality selector.
-  layout.materialReflectionLabel.hAnchor = "left"
-  local row = layout.materialReflectionCheckbox.position
-  row[1] = 262
-  layout.materialReflectionLabel.position[1] = row[1] + 12
-  local arrow = "/interface/asterbound/shaders/right_"
+  local x = layout.terrainBounceLabel.position[1]
+  local y = layout.materialReflectionCheckbox.position[2]
   layout.terrainShadowQuality = {
-    type = "button",
-    position = { row[1] + 108, row[2] },
-    base = arrow .. "off.png",
-    hover = arrow .. "stay.png",
-    pressed = arrow .. "on.png",
+    type = "spinner",
+    position = { x, y - 1 },
+    upOffset = 78,
   }
   layout.terrainShadowQualityLabel = {
     type = "label",
-    position = { row[1] + 120, row[2] },
-    hAnchor = "left",
+    position = { x + 43, y },
+    hAnchor = "mid",
     fontSize = 7,
+    mouseTransparent = true,
     value = "SHADOW: MED",
   }
 

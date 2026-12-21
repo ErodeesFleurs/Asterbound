@@ -33,11 +33,11 @@ disable `waterEffects` to restore the entire original liquid rendering path.
 ## Material optics
 
 **MATERIAL OPTICS** remembers three independent choices when switched off.
-With **DYNAMIC SHADOWS** enabled, cycle the shadow quality before applying:
+With **DYNAMIC SHADOWS** enabled, use the left and right arrows to cycle shadow quality:
 **LOW** (0) uses quarter resolution on each axis, **MEDIUM** (1, default)
 uses half resolution, and **HIGH** (2) uses full resolution. Try **LOW** in
 busy cities before turning off shadows or **INDIRECT LIGHT**.
-**MATERIAL REFLECTION** controls surface tint and sheen. These switches do not
+**REFLECTIONS** controls surface tint and sheen. These switches do not
 disable ordinary world lighting or water effects. Shadows are filtered at terrain
 boundaries and may look softer on fine details.
 

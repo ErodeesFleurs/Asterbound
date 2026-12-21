@@ -1394,7 +1394,8 @@ void exercise_surface_optics_options(GameTest& fixture, Application const& appli
                                "terrainShadowsCheckbox",     "terrainShadowsLabel",
                                "terrainBounceCheckbox",      "terrainBounceLabel",
                                "materialReflectionCheckbox", "materialReflectionLabel",
-                               "terrainShadowQuality",       "terrainShadowQualityLabel"};
+                               "terrainShadowQuality.down",  "terrainShadowQualityLabel",
+                               "terrainShadowQuality.up"};
     std::array<RectI, names.size()> bounds;
     for (std::size_t i = 0; i < names.size(); ++i) {
         auto child = (*menu)->require_child(String(std::string_view(names[i])));
@@ -1415,6 +1416,11 @@ void exercise_surface_optics_options(GameTest& fixture, Application const& appli
             EXPECT_FALSE(bounds[i].intersects(bounds[j], false)) << names[i] << " / " << names[j];
     }
 
+    EXPECT_EQ(bounds[10].min().x(), bounds[6].min().x());
+    EXPECT_EQ(bounds[11].min().x(), bounds[7].min().x());
+    EXPECT_LT(bounds[12].max().x(), bounds[13].min().x());
+    EXPECT_LT(bounds[13].max().x(), bounds[14].min().x());
+
     auto press = [&](std::string_view name) {
         auto button = (*menu)->require_child<ButtonWidget>(String(name));
         ASSERT_TRUE(button) << name;
@@ -1432,21 +1438,27 @@ void exercise_surface_optics_options(GameTest& fixture, Application const& appli
 
     // An old config has no individual preferences. Off gates input, not stored choices.
     EXPECT_FALSE((*material)->is_checked());
-    press("terrainShadowQuality");
+    press("terrainShadowQuality.down");
+    EXPECT_EQ((*quality)->text(), "SHADOW: MED");
+    press("terrainShadowQuality.up");
     EXPECT_EQ((*quality)->text(), "SHADOW: MED");
     press("terrainShadowsCheckbox");
     EXPECT_TRUE((*shadows)->is_checked());
     EXPECT_TRUE((*bounce)->is_checked());
     EXPECT_TRUE((*reflection)->is_checked());
     press("enhancedLightingCheckbox");
-    press("terrainShadowQuality");
+    press("terrainShadowQuality.down");
+    EXPECT_EQ((*quality)->text(), "SHADOW: LOW");
+    press("terrainShadowQuality.down");
     EXPECT_EQ((*quality)->text(), "SHADOW: HIGH");
-    press("terrainShadowQuality");
+    press("terrainShadowQuality.up");
     EXPECT_EQ((*quality)->text(), "SHADOW: LOW");
     EXPECT_EQ((*configuration)->get("terrainShadowQuality", 1), Json(1));
     press("waterEffectsCheckbox");
     press("terrainShadowsCheckbox");
-    press("terrainShadowQuality");
+    press("terrainShadowQuality.down");
+    EXPECT_EQ((*quality)->text(), "SHADOW: LOW");
+    press("terrainShadowQuality.up");
     EXPECT_EQ((*quality)->text(), "SHADOW: LOW");
     press("terrainBounceCheckbox");
     press("materialReflectionCheckbox");
@@ -1466,7 +1478,7 @@ void exercise_surface_optics_options(GameTest& fixture, Application const& appli
 
     EXPECT_EQ((*quality)->text(), "SHADOW: MED");
     press("enhancedLightingCheckbox");
-    press("terrainShadowQuality");
+    press("terrainShadowQuality.up");
     press("terrainShadowsCheckbox");
     press("materialReflectionCheckbox");
     press("accept");
@@ -1495,7 +1507,7 @@ void exercise_surface_optics_options(GameTest& fixture, Application const& appli
     EXPECT_TRUE((*bounce)->is_checked());
     EXPECT_FALSE((*reflection)->is_checked());
     press("terrainShadowsCheckbox");
-    press("terrainShadowQuality");
+    press("terrainShadowQuality.up");
     press("terrainBounceCheckbox");
     press("waterEffectsCheckbox");
     press("accept");

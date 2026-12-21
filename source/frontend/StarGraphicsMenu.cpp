@@ -377,17 +377,20 @@ std::expected<void, StarException> GraphicsMenu::init_(std::shared_ptr<UniverseC
     stageCheckbox("vsyncCheckbox", "vsync");
     for (auto const& toggle : SURFACE_TOGGLES)
         stageCheckbox(toggle.checkbox, toggle.key);
-    reader.register_callback("terrainShadowQuality",
-                             [this](Widget&) -> std::expected<void, StarException> {
-                                 auto quality = localChanges_.get("terrainShadowQuality");
-                                 if (!quality)
-                                     return std::unexpected(std::move(quality.error()));
-                                 auto level = quality->get().to_int();
-                                 if (!level)
-                                     return std::unexpected(std::move(level.error()));
-                                 localChanges_.set("terrainShadowQuality", (*level + 1) % 3);
-                                 return sync_gui_();
-                             });
+    auto cycleQuality = [this](int step) {
+        return [this, step](Widget&) -> std::expected<void, StarException> {
+            auto quality = localChanges_.get("terrainShadowQuality");
+            if (!quality)
+                return std::unexpected(std::move(quality.error()));
+            auto level = quality->get().to_int();
+            if (!level)
+                return std::unexpected(std::move(level.error()));
+            localChanges_.set("terrainShadowQuality", (*level + step + 3) % 3);
+            return sync_gui_();
+        };
+    };
+    reader.register_callback("terrainShadowQuality.down", cycleQuality(-1));
+    reader.register_callback("terrainShadowQuality.up", cycleQuality(1));
     reader.register_callback("hardwareCursorCheckbox",
                              [this](Widget&) -> std::expected<void, StarException> {
                                  auto button =
@@ -827,13 +830,15 @@ std::expected<void, StarException> GraphicsMenu::sync_gui_() {
         if (toggle.requiresOptics)
             (*button)->set_enabled(*optics);
     }
-    auto qualityButton = require_child<ButtonWidget>("terrainShadowQuality");
-    if (!qualityButton)
-        return std::unexpected(std::move(qualityButton.error()));
     auto shadows = localConfig.get_bool("terrainShadows");
     if (!shadows)
         return std::unexpected(std::move(shadows.error()));
-    (*qualityButton)->set_enabled(*optics && *shadows);
+    for (std::string_view name : {"terrainShadowQuality.down", "terrainShadowQuality.up"}) {
+        auto button = require_child<ButtonWidget>(String(name));
+        if (!button)
+            return std::unexpected(std::move(button.error()));
+        (*button)->set_enabled(*optics && *shadows);
+    }
     auto quality = localConfig.get_int("terrainShadowQuality");
     if (!quality)
         return std::unexpected(std::move(quality.error()));
