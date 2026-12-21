@@ -121,6 +121,43 @@ void expect_independent_image(std::weak_ptr<Image const> const& result,
 }
 }  // namespace
 
+const GameTestRegistration ASSETS_CACHE_RETIRE_BATCHES(
+    "AssetsTest", "ZeroBudgetDrainsAcrossBatchesAndPreservesHeldDocuments", [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        ASSERT_TRUE(File::write_file(String("[]"), File::relative_to(*directory, "preload.config")));
+        StringList paths;
+        for (unsigned i = 0; i < 300; ++i) {
+            String name(Star::format("part-{}.json", i));
+            ASSERT_TRUE(File::write_file(String(R"({"n":42})"), File::relative_to(*directory, name)));
+            paths.push_back("/" + name);
+        }
+        auto settings = reference_cache_settings();
+        settings.assetTimeToLive = 3600;
+        settings.budget.jsonBytes = 0;
+        auto service = reference_cache_assets(fixture, *directory, settings);
+        ASSERT_TRUE(service);
+        auto& cache = **service;
+        cache.cleanup();
+        {
+            auto held = cache.json(paths.front());
+            ASSERT_TRUE(held);
+            auto one = cache.cache_usage().jsonBytes;
+            for (auto const& path : paths)
+                ASSERT_EQ(cache.json(path + ":n"), Json(42));
+            cache.cleanup();
+            EXPECT_EQ(cache.cache_usage().jsonBytes, one);
+            auto misses = cache.cache_usage().misses;
+            EXPECT_EQ(cache.json(paths.front()), *held);
+            EXPECT_EQ(cache.cache_usage().misses, misses);
+            EXPECT_EQ(cache.json(paths.back() + ":n"), Json(42));
+            EXPECT_EQ(cache.cache_usage().misses, misses + 1);
+        }
+        cache.cleanup();
+        EXPECT_EQ(cache.cache_usage().jsonBytes, 0u);
+    });
+
 const GameTestRegistration METADATA_DIRECTIVE_ALPHA(
     "ImageMetadataTest", "DirectiveAlphaMatchesLoadedPixels", [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
@@ -457,6 +494,66 @@ const GameTestRegistration ASSETS_JSON_SELECTOR_RESIDENCY(
         ASSERT_TRUE(File::write_file(
             String(R"([{"type":"json","path":"/data.json:items[1]"}])"), preload));
         EXPECT_FALSE(reference_cache_assets(fixture, *directory, settings));
+    });
+
+const GameTestRegistration ASSETS_CACHE_HOT_SET(
+    "AssetsTest", "RepeatedAccessSurvivesAColdScanAndCanBeDemoted", [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        ASSERT_TRUE(write_reference_cache_assets(fixture, *directory));
+        auto settings = reference_cache_settings();
+        settings.assetTimeToLive = 3600;
+        settings.budget.imageBytes = 32;
+        auto service = reference_cache_assets(fixture, *directory, settings);
+        ASSERT_TRUE(service);
+        auto& cache = **service;
+        std::weak_ptr<Image const> red, green, mask;
+        observe_image(cache, "/red.png", {2, 2}, {255, 0, 0, 255}, red);
+        EXPECT_EQ(cache.image("/red.png"), red.lock());
+        observe_image(cache, "/green.png", {2, 2}, {0, 255, 0, 255}, green);
+        observe_image(cache, "/mask.png", {2, 2}, {0, 0, 0, 128}, mask);
+        cache.cleanup();
+        EXPECT_FALSE(red.expired());
+        EXPECT_TRUE(green.expired());
+        EXPECT_FALSE(mask.expired());
+        EXPECT_EQ(cache.image("/mask.png"), mask.lock());
+        ASSERT_TRUE(cache.image("/green.png"));
+        cache.cleanup();
+        EXPECT_TRUE(red.expired());
+        EXPECT_FALSE(mask.expired());
+        EXPECT_EQ(cache.cache_usage().imageBytes, 32u);
+    });
+
+const GameTestRegistration ASSETS_JSON_OVERCOMMITTED(
+    "AssetsTest", "PinnedJsonDoesNotFlushTheWorkingSetEveryCleanup", [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        ASSERT_TRUE(File::write_file(String(R"([{"type":"json","path":"/pinned.json"}])"),
+                                     File::relative_to(*directory, "preload.config")));
+        ASSERT_TRUE(File::write_file(String("\"" + std::string(8192, 'x') + "\""),
+                                     File::relative_to(*directory, "pinned.json")));
+        ASSERT_TRUE(File::write_file(String(R"({"nested":{"value":3}})"),
+                                     File::relative_to(*directory, "hot.json")));
+        auto settings = reference_cache_settings();
+        settings.assetTimeToLive = 3600;
+        settings.budget.jsonBytes = 4096;
+        auto service = reference_cache_assets(fixture, *directory, settings);
+        ASSERT_TRUE(service);
+        auto& cache = **service;
+        cache.clear_cache();
+        auto pinned = cache.cache_usage().jsonBytes;
+        ASSERT_GT(pinned, settings.budget.jsonBytes);
+        EXPECT_EQ(cache.json("/hot.json:nested.value"), Json(3));
+        auto loaded = cache.cache_usage();
+        for (int i = 0; i < 4; ++i) {
+            cache.cleanup();
+            EXPECT_EQ(cache.json("/hot.json:nested.value"), Json(3));
+        }
+        EXPECT_EQ(cache.cache_usage().misses, loaded.misses);
+        cache.clear_cache();
+        EXPECT_EQ(cache.cache_usage().jsonBytes, pinned);
     });
 
 const GameTestRegistration ASSETS_ZERO_BUDGET_PINS(

@@ -398,6 +398,7 @@ The boot setting `logFileSizeLimit` limits each active log to 33554432 bytes (32
 - `incrementalDiscovery` defaults to `true`. Linux and Windows can use local filesystem notifications to avoid rereading unaffected loose files. Set it to `false` on unreliable or network filesystems. A full reload always recaptures loose bytes.
 - `autoReload` defaults to `false`. Enable it for mod development to validate and publish batches of edits in the background. Missing watch support requires manual reload. A failed edit leaves the previous content active. Keep logs, storage and build output outside watched directories.
 - `budget` accepts optional whole-byte retention targets: `rawBytes` and `jsonBytes` (128 MiB each), `imageBytes` and `textureBytes` (512 MiB each), `audioBytes` and `atlasBytes` (256 MiB each), `fontBytes` and `glyphBytes` (64 MiB each). Zero asks the cache to discard eligible entries. Frozen sources, active users, retained snapshots and GPU work in flight can exceed these targets. Texture and glyph payloads may occupy atlas pages; do not add their counters to atlas bytes to estimate VRAM. `budget.retirePerFrame` is a positive integer (default 128).
+- JSON selectors share the patched document's cache entry. Preloading a selector validates it and retains the document. When live or preloaded documents exhaust `jsonBytes`, up to one quarter of that target stays available for reusable documents so routine lookups need not rebuild them every cleanup. Set `jsonBytes` to `0` to disable this allowance.
 
 ### Import OpenStarbound data
 

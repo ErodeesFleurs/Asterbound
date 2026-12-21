@@ -150,6 +150,21 @@ public:
         std::size_t operator()(AssetId const& id) const;
     };
 
+    struct AssetData;
+private:
+    // The index owns stable nodes in TTL order. Secondary queues only splice iterators;
+    // neither a hit nor a promotion copies the asset path or allocates another node.
+    using CacheIndex = OrderedHashMap<AssetId, std::shared_ptr<AssetData>, AssetIdHash>;
+    using Entry = CacheIndex::iterator;
+    using Recency = std::list<Entry>;
+    struct Tier {
+        Recency order;
+        std::uint64_t bytes = 0;
+    };
+    struct WorkingSet {
+        Tier probation, hot, held, preloaded, uncharged;
+    };
+public:
     struct AssetData {
         virtual ~AssetData() = default;
 
@@ -167,10 +182,13 @@ public:
         bool needsPostProcessing = false;
         bool forcePersist = false;
         std::uint64_t storageBytes = 0;
-        std::uint64_t accessOrder = 0;  // Disambiguate accesses within one clock tick.
         AssetReadScope::Snapshot reads;
-        // Recomputed under the cache mutex for each reference-image budget pass.
-        bool extendedTtl = false;
+    private:
+        friend class Assets;
+        Tier* tier_ = nullptr;
+        Recency::iterator position_;
+        // Only reference images and promotable compressed clips need secondary probes.
+        std::optional<Recency::iterator> probe_;
     };
 
     struct JsonData final : AssetData {
@@ -200,7 +218,7 @@ public:
         // target can be removed from the cache).
         bool alias = false;
 
-        bool isReference = false;
+        bool extendedTtl = false;
     };
 
     struct AudioData final : AssetData {
@@ -402,7 +420,7 @@ public:
     // Clear all cached assets that are not queued, persistent, or broken.
     void clear_cache() const;
 
-    // Run TTL cleanup, then trim eligible entries by recency within each budget.
+    // Expire idle entries and retire cold payloads in bounded lock slices.
     void cleanup();
 
     // Transfer immutable results only; the destination owns its own cache
@@ -581,8 +599,15 @@ private:
     [[nodiscard]] std::expected<std::shared_ptr<AssetData>, StarException>
     post_process_audio_(PostTask const& task) const;
 
-    // Updates the asset's monotonic access time.
-    void freshen_(std::shared_ptr<AssetData> const& asset) const;
+    using Retired = std::vector<std::shared_ptr<AssetData>>;
+    WorkingSet& working_set_(AssetType type) const;
+    static void move_to_(Tier& tier, Entry entry);
+    void admit_(AssetId const& id, std::shared_ptr<AssetData> const& asset, bool expensive) const;
+    void freshen_(Entry entry, bool promote = true) const;
+    void detach_(Entry entry) const;
+    bool eligible_(Entry entry) const;
+    void retire_(Entry entry, Retired& retired) const;
+    void trim_(AssetType type, std::unique_lock<std::mutex>& lock, Retired& retired) const;
 
     Logger& logger_;
     std::optional<FontLibrary> fontLibrary_;
@@ -602,8 +627,10 @@ private:
     mutable ResourceUsage cacheUsage_;
     // Estimated net growth of queued and in-flight hot decodes, not resident bytes.
     mutable std::uint64_t pendingAudioBytes_ = 0;
-    mutable std::uint64_t accessOrder_ = 0;
-    mutable HashMap<AssetId, std::shared_ptr<AssetData>, AssetIdHash> assetsCache_;
+    mutable CacheIndex assetsCache_;
+    mutable std::array<WorkingSet, std::to_underlying(AssetType::Bytes) + 1> workingSets_;
+    mutable Recency references_;
+    mutable Recency promotions_;
     struct AssetFailure {
         StarException error;
         AssetReadScope::Snapshot reads;

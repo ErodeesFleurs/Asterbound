@@ -1984,7 +1984,9 @@ std::expected<void, StarException> Assets::stop_workers_() {
 }
 
 void Assets::hot_reload() {
+    CacheIndex retired;
     std::lock_guard lock(assetsMutex_);
+    retired = std::move(assetsCache_);
     clear_asset_data_cache_();
     queue_.clear();
     // The source index is unchanged; only parsed contents become stale.
@@ -2412,9 +2414,10 @@ ResourceUsage Assets::inherit_cache(Assets const& previous, AssetChanges const& 
     if (loadEpoch_ != 0 || previous.loadEpoch_ != 0)
         return {};
     for (auto const& [id, old] : previous.assetsCache_) {
-        if (!old || (id.type != AssetType::Json && id.type != AssetType::Image) ||
+        if ((id.type != AssetType::Json && id.type != AssetType::Image) ||
             (old->reads && invalidated(*old->reads)) || modified(id.path.basePath.utf8()) ||
-            previous.queue_.contains(id) || queue_.contains(id) || assetsCache_.contains(id))
+            previous.queue_.contains(id) || queue_.contains(id) || assetsCache_.contains(id) ||
+            assetErrors_.contains(id))
             continue;
         std::shared_ptr<AssetData> copy;
         if (id.type == AssetType::Json) {
@@ -2425,139 +2428,210 @@ ResourceUsage Assets::inherit_cache(Assets const& previous, AssetChanges const& 
             ++inherited.reusedImages;
         }
         copy->forcePersist = false;
-        copy->extendedTtl = false;
-        accessOrder_ = std::max(accessOrder_, copy->accessOrder);
         cache_bytes(inherited, id.type) += copy->storageBytes;
-        assetsCache_.try_emplace(id, std::move(copy));
+        admit_(id, copy, old->tier_ == &previous.working_set_(id.type).hot);
     }
-    cacheUsage_ += inherited;
+    cacheUsage_.reusedImages += inherited.reusedImages;
+    cacheUsage_.reusedJson += inherited.reusedJson;
     return inherited;
 }
 
-void Assets::clear_cache() const {
-    std::lock_guard assetsLocker(assetsMutex_);
+Assets::WorkingSet& Assets::working_set_(AssetType type) const {
+    return workingSets_[std::to_underlying(type)];
+}
 
-    // Clear all assets that are not queued or broken.
+void Assets::move_to_(Tier& tier, Entry entry) {
+    auto& data = *entry->second;
+    if (auto* old = data.tier_) {
+        tier.order.splice(tier.order.end(), old->order, data.position_);
+        old->bytes -= data.storageBytes;
+    } else {
+        data.position_ = tier.order.insert(tier.order.end(), entry);
+    }
+    tier.bytes += data.storageBytes;
+    data.tier_ = &tier;
+}
+
+void Assets::admit_(AssetId const& id, std::shared_ptr<AssetData> const& asset,
+                    bool expensive) const {
+    // Inherited payloads share immutable backing, never queue links or pins.
+    auto entry = assetsCache_.try_emplace(id, asset).first;
+    asset->tier_ = nullptr;
+    if (id.type == AssetType::Image && asset->probe_) {
+        cached_data_ref<ImageData>(*asset)->get().extendedTtl = false;
+        asset->probe_ = references_.insert(references_.end(), entry);
+    } else if (id.type == AssetType::Audio &&
+               cached_data_ref<AudioData>(*asset)->get().promotionBytes) {
+        asset->probe_ = promotions_.insert(promotions_.end(), entry);
+    } else {
+        asset->probe_.reset();
+    }
+    cache_bytes(cacheUsage_, id.type) += asset->storageBytes;
+    // Cost can bypass probation, but a single slow read must not displace proven hits.
+    auto limit = cache_bytes(settings_.budget, id.type);
+    auto free = limit - limit / 4 - working_set_(id.type).hot.bytes;
+    freshen_(entry, expensive && asset->storageBytes <= free);
+}
+
+void Assets::freshen_(Entry entry, bool promote) const {
+    auto& data = *entry->second;
+    data.time = std::chrono::steady_clock::now();
+    assetsCache_.move_to_back(entry);
+    if (data.probe_) {
+        auto& probes = data.type == AssetType::Image ? references_ : promotions_;
+        probes.splice(probes.end(), probes, *data.probe_);
+    }
+
+    auto& set = working_set_(data.type);
+    if (data.forcePersist)
+        return move_to_(set.preloaded, entry);
+    if (!data.storageBytes)
+        return move_to_(set.uncharged, entry);
+
+    auto limit = cache_bytes(settings_.budget, data.type);
+    auto capacity = limit - limit / 4;
+    if ((!promote && data.tier_ != &set.hot) || data.storageBytes > capacity)
+        return move_to_(set.probation, entry);
+    move_to_(set.hot, entry);
+    while (set.hot.bytes > capacity)
+        move_to_(set.probation, set.hot.order.front());
+}
+
+void Assets::detach_(Entry entry) const {
+    auto& data = *entry->second;
+    if (data.probe_) {
+        auto& probes = data.type == AssetType::Image ? references_ : promotions_;
+        probes.erase(*data.probe_);
+        data.probe_.reset();
+    }
+    data.tier_->order.erase(data.position_);
+    data.tier_->bytes -= data.storageBytes;
+    cache_bytes(cacheUsage_, data.type) -= data.storageBytes;
+}
+
+bool Assets::eligible_(Entry entry) const {
+    return entry->second.use_count() == 1 && !entry->second->should_persist() &&
+           !queue_.contains(entry->first);
+}
+
+void Assets::retire_(Entry entry, Retired& retired) const {
+    detach_(entry);
+    retired.push_back(std::move(entry->second));
+    assetsCache_.erase(entry);
+    ++cacheUsage_.evictions;
+}
+
+void Assets::clear_cache() const {
+    Retired retired;
+    std::lock_guard lock(assetsMutex_);
     for (auto it = assetsCache_.begin(); it != assetsCache_.end();) {
-        auto const& pair = *it;
-        // Don't clean up queued, persistent, or broken assets.
-        if (pair.second && pair.second.use_count() == 1 && !pair.second->should_persist() &&
-            !queue_.contains(pair.first)) {
-            cache_bytes(cacheUsage_, pair.first.type) -= pair.second->storageBytes;
-            ++cacheUsage_.evictions;
-            it = assetsCache_.erase(it);
-        } else
-            ++it;
+        auto entry = it++;
+        if (eligible_(entry))
+            retire_(entry, retired);
+    }
+}
+
+namespace {
+// Never carry an iterator across a lock boundary, including across a generation reset.
+constexpr std::size_t RETIRE_BATCH = 256;
+void release_batch(std::unique_lock<std::mutex>& lock, auto& retired) {
+    lock.unlock();
+    retired.clear();
+    lock.lock();
+}
+}  // namespace
+
+void Assets::trim_(AssetType type, std::unique_lock<std::mutex>& lock, Retired& retired) const {
+    auto& set = working_set_(type);
+    auto limit = cache_bytes(settings_.budget, type);
+    auto& resident = cache_bytes(cacheUsage_, type);
+    if (limit && resident <= limit)
+        return;
+
+    // Drop image aliases first: their backing can become eligible only after destruction.
+    auto aliases = std::min(RETIRE_BATCH, set.uncharged.order.size());
+    while (aliases--) {
+        auto entry = set.uncharged.order.front();
+        if (eligible_(entry))
+            retire_(entry, retired);
+        else
+            move_to_(set.uncharged, entry);
+    }
+    if (!retired.empty())
+        release_batch(lock, retired);
+
+    // External owners can disappear without a cache hit. Rotate a bounded sample rather
+    // than rediscovering the entire pinned population at every maintenance tick.
+    auto probes = std::min(RETIRE_BATCH, set.held.order.size());
+    while (probes--) {
+        auto entry = set.held.order.front();
+        move_to_(eligible_(entry) ? set.probation : set.held, entry);
+    }
+
+    // Trim slightly below the high watermark (whole pages only). Keep a bounded JSON
+    // working set even if mandatory content alone exceeds its soft target.
+    auto low = limit - (limit / 16 / 4096) * 4096;
+    auto reserve = type == AssetType::Json ? limit / 4 : 0;
+    auto count = set.probation.order.size() + set.hot.order.size();
+    for (std::size_t i = 0; i < count && resident > low; ++i) {
+        if (set.probation.bytes + set.hot.bytes <= reserve)
+            break;
+        auto entry = set.probation.order.empty() ? set.hot.order.front()
+                                                 : set.probation.order.front();
+        if (eligible_(entry))
+            retire_(entry, retired);
+        else
+            move_to_(set.held, entry);
+        if ((i + 1) % RETIRE_BATCH == 0)
+            release_batch(lock, retired);
     }
 }
 
 void Assets::cleanup() {
-    std::lock_guard lock(assetsMutex_);
+    Retired retired;
+    std::unique_lock lock(assetsMutex_);
+    // Cloning a cursor doesn't require another asset lookup.
+    for (auto entry : promotions_)
+        queue_hot_audio_(entry->first, cached_data_ref<AudioData>(*entry->second)->get());
 
-    auto time = std::chrono::time_point_cast<std::chrono::duration<double>>(
-        std::chrono::steady_clock::now());
-    if (settings_.referenceImageTimeToLive > settings_.assetTimeToLive &&
-        settings_.referenceImagePixelBudget != 0) {
-        std::vector<std::reference_wrapper<ImageData>> references;
-        for (auto const& entry : assetsCache_) {
-            if (entry.first.type == AssetType::Image && entry.second) {
-                auto& image = cached_data_ref<ImageData>(*entry.second)->get();
-                image.extendedTtl = false;
-                if (image.isReference && image.image)
-                    references.emplace_back(image);
-            }
-        }
-        std::sort(references.begin(), references.end(),
-                  [](ImageData const& lhs, ImageData const& rhs) {
-                      return std::tie(lhs.time, lhs.accessOrder) >
-                             std::tie(rhs.time, rhs.accessOrder);
-                  });
-        std::uint64_t pixels = 0;
-        for (ImageData& image : references) {
-            auto size = std::uint64_t(image.image->width()) * image.image->height();
-            if (size > settings_.referenceImagePixelBudget - pixels)
-                continue;
-            pixels += size;
-            image.extendedTtl = true;
-        }
+    auto pixels = settings_.referenceImagePixelBudget;
+    for (auto entry : references_ | std::views::reverse) {
+        auto& image = cached_data_ref<ImageData>(*entry->second)->get();
+        auto size = std::uint64_t(image.image->width()) * image.image->height();
+        image.extendedTtl = settings_.referenceImageTimeToLive > settings_.assetTimeToLive &&
+                            size <= pixels;
+        if (image.extendedTtl)
+            pixels -= size;
     }
 
-    for (auto it = assetsCache_.begin(); it != assetsCache_.end();) {
-        auto const& [id, asset] = *it;
-        if (asset) {
-            // A caller may clone a single lookup many times without another cache hit.
-            if (id.type == AssetType::Audio)
-                queue_hot_audio_(id, cached_data_ref<AudioData>(*asset)->get());
-            auto timeToLive =
-                std::chrono::duration<float>(asset->extendedTtl ? settings_.referenceImageTimeToLive
-                                                                : settings_.assetTimeToLive);
-            auto& used = cache_bytes(cacheUsage_, id.type);
-            auto limit = cache_bytes(settings_.budget, id.type);
-            // Drop uncharged aliases under pressure before checking whether
-            // their targets still have outside owners.
-            bool aliasPressure = !asset->storageBytes && (!limit || used > limit);
-            if ((time - asset->time > timeToLive || aliasPressure) && !queue_.contains(id)) {
-                if (asset.use_count() != 1 || asset->should_persist()) {
-                    asset->time = time;
-                    asset->accessOrder = ++accessOrder_;
-                } else {
-                    used -= asset->storageBytes;
-                    ++cacheUsage_.evictions;
-                    it = assetsCache_.erase(it);
-                    continue;
-                }
-            }
+    auto now = std::chrono::steady_clock::now();
+    auto ttl = std::chrono::duration<float>(settings_.assetTimeToLive);
+    auto referenceTtl = std::chrono::duration<float>(settings_.referenceImageTimeToLive);
+    auto remaining = assetsCache_.size();
+    auto it = assetsCache_.begin();
+    while (remaining-- && it != assetsCache_.end()) {
+        auto entry = it++;
+        auto& data = *entry->second;
+        auto age = now - data.time;
+        if (age <= ttl)
+            break;
+        if (data.type == AssetType::Image && cached_data_ref<ImageData>(data)->get().extendedTtl &&
+            age <= referenceTtl)
+            continue;
+        if (eligible_(entry))
+            retire_(entry, retired);
+        else {
+            data.time = now;
+            assetsCache_.move_to_back(entry);
         }
-        ++it;
-    }
-
-    auto over = [&](AssetType type) {
-        return cache_bytes(cacheUsage_, type) > cache_bytes(settings_.budget, type);
-    };
-    if (!over(AssetType::Json) && !over(AssetType::Image) && !over(AssetType::Audio) &&
-        !over(AssetType::Font) && !over(AssetType::Bytes))
-        return;
-
-    // The flat map can move other entries on erase. Release the selected
-    // owners in LRU order, then compact once no borrowed slots remain.
-    using Slot = std::shared_ptr<AssetData>;
-    std::vector<std::reference_wrapper<Slot>> candidates;
-    for (auto&& [id, asset] : assetsCache_) {
-        if (asset && over(id.type) && asset.use_count() == 1 && !asset->forcePersist &&
-            !queue_.contains(id) && (id.type == AssetType::Json || !asset->should_persist()))
-            candidates.emplace_back(asset);
-    }
-    std::ranges::sort(candidates, {},
-                      [](Slot const& asset) { return std::tie(asset->time, asset->accessOrder); });
-    bool removed = false;
-    bool retry;
-    do {
-        retry = false;
-        bool releasedJson = false;
-        for (Slot& asset : candidates) {
-            if (!asset || !over(asset->type))
-                continue;
-            if (asset->should_persist()) {
-                retry |= asset->type == AssetType::Json;
-                continue;
-            }
-            cache_bytes(cacheUsage_, asset->type) -= asset->storageBytes;
-            ++cacheUsage_.evictions;
-            releasedJson |= asset->type == AssetType::Json;
-            asset.reset();
-            removed = true;
-        }
-        // A selector can cease to be shared once its parent DOM is gone.
-        retry &= releasedJson && over(AssetType::Json);
-    } while (retry);
-    if (removed) {
-        for (auto it = assetsCache_.begin(); it != assetsCache_.end();) {
-            if (!it->second && !assetErrors_.contains(it->first))
-                it = assetsCache_.erase(it);
-            else
-                ++it;
+        if (retired.size() == RETIRE_BATCH) {
+            release_batch(lock, retired);
+            it = assetsCache_.begin();
         }
     }
+    for (auto type : {AssetType::Json, AssetType::Image, AssetType::Audio, AssetType::Font,
+                      AssetType::Bytes})
+        trim_(type, lock, retired);
 }
 
 bool Assets::AssetId::operator==(AssetId const& assetId) const {
@@ -2749,11 +2823,9 @@ std::expected<void, StarException> Assets::publish_queued_assets_(std::span<Asse
         if (current_load_epoch_() != loadEpoch_)
             return superseded_load();
         for (auto& id : ids) {
-            if (auto cached = assetsCache_.find_ref(id)) {
-                if (cached->get()) {
-                    ++cacheUsage_.hits;
-                    freshen_(cached->get());
-                }
+            if (auto entry = assetsCache_.find(id); entry != assetsCache_.end()) {
+                ++cacheUsage_.hits;
+                freshen_(entry);
             } else if (!assetErrors_.contains(id)) {
                 ++cacheUsage_.misses;
                 queued += queue_.try_emplace(std::move(id), QueuePriority::Load).second;
@@ -2781,15 +2853,13 @@ Assets::try_asset_(AssetId const& id) const {
         AssetReadScope::replay(error->get().reads);
         return std::unexpected(error->get().error);
     }
-    if (auto cached = assetsCache_.find_ref(id)) {
-        if (cached->get()) {
-            ++cacheUsage_.hits;
-            freshen_(cached->get());
-            if (id.type == AssetType::Audio)
-                queue_hot_audio_(id, cached_data_ref<AudioData>(*cached->get())->get());
-            AssetReadScope::replay(cached->get()->reads);
-        }
-        return cached->get();
+    if (auto entry = assetsCache_.find(id); entry != assetsCache_.end()) {
+        ++cacheUsage_.hits;
+        freshen_(entry);
+        if (id.type == AssetType::Audio)
+            queue_hot_audio_(id, cached_data_ref<AudioData>(*entry->second)->get());
+        AssetReadScope::replay(entry->second->reads);
+        return entry->second;
     }
     ++cacheUsage_.misses;
     if (!queue_.contains(id)) {
@@ -2815,19 +2885,17 @@ Assets::get_asset_(AssetId const& id, bool persist) const {
             AssetReadScope::replay(error->get().reads);
             return std::unexpected(error->get().error);
         }
-        if (auto cached = assetsCache_.find_ref(id)) {
-            if (cached->get()) {
-                if (firstProbe)
-                    ++cacheUsage_.hits;
-                AssetReadScope::replay(cached->get()->reads);
-                if (persist)
-                    cached->get()->forcePersist = true;
-                freshen_(cached->get());
-                if (id.type == AssetType::Audio)
-                    queue_hot_audio_(id, cached_data_ref<AudioData>(*cached->get())->get());
-                return cached->get();
-            }
-            return std::unexpected(AssetException::format("Error loading asset {}", id.path));
+        if (auto entry = assetsCache_.find(id); entry != assetsCache_.end()) {
+            if (firstProbe)
+                ++cacheUsage_.hits;
+            AssetReadScope::replay(entry->second->reads);
+            if (persist)
+                entry->second->forcePersist = true;
+            if (firstProbe || persist)
+                freshen_(entry, firstProbe);
+            if (id.type == AssetType::Audio)
+                queue_hot_audio_(id, cached_data_ref<AudioData>(*entry->second)->get());
+            return entry->second;
         }
         if (std::exchange(firstProbe, false))
             ++cacheUsage_.misses;
@@ -2988,6 +3056,9 @@ std::expected<void, StarException> Assets::invalidate_frame_file_(String const& 
 }
 
 void Assets::clear_asset_data_cache_() const {
+    workingSets_ = {};
+    references_.clear();
+    promotions_.clear();
     assetsCache_.clear();
     assetErrors_.clear();
     cacheUsage_.rawBytes = cacheUsage_.jsonBytes = cacheUsage_.imageBytes = 0;
@@ -3532,7 +3603,6 @@ Assets::publish_post_(AssetId const& id, PostTask task,
         if (source.promotionBytes && (other > limit || pcm.storageBytes > limit - other)) {
             source.promotionBytes = pcm.storageBytes;
         } else {
-            cacheUsage_.audioBytes = other + pcm.storageBytes;
             pcm.forcePersist = source.forcePersist;
             pcm.reads = source.reads;
             source.audio->promotion->pcm.store(pcm.audio);
@@ -3540,8 +3610,11 @@ Assets::publish_post_(AssetId const& id, PostTask task,
         }
     }
     task.original->needsPostProcessing = false;
-    freshen_(task.original);
-    assetsCache_[id] = std::move(task.original);
+    auto entry = assetsCache_.find(id);
+    bool hot = entry->second->tier_ == &working_set_(id.type).hot;
+    detach_(entry);
+    assetsCache_.erase(entry);
+    admit_(id, task.original, hot);
     queue_.remove(id);
     assetsDone_.notify_all();
     if (queue_.empty() && luaGcPending_)
@@ -3554,7 +3627,6 @@ Assets::publish_post_(AssetId const& id, PostTask task,
 void Assets::publish_asset_failure_(AssetId const& id, StarException const& error,
                                     AssetReadScope::Snapshot reads) const {
     queue_.remove(id);
-    assetsCache_[id] = {};
     assetErrors_.set(id, AssetFailure{error, std::move(reads)});
     assetsDone_.notify_all();
     if (queue_.empty() && luaGcPending_)
@@ -3582,9 +3654,9 @@ Assets::load_asset_(AssetId const& id) const {
         return superseded_load();
     if (auto error = assetErrors_.find_ref(id))
         return std::unexpected(error->get().error);
-    if (auto asset = assetsCache_.value(id)) {
-        freshen_(asset);
-        return asset;
+    if (auto entry = assetsCache_.find(id); entry != assetsCache_.end()) {
+        freshen_(entry);
+        return entry->second;
     }
     if (queue_.value(id, QueuePriority::None) == QueuePriority::Working)
         return std::shared_ptr<AssetData>{};
@@ -3593,6 +3665,7 @@ Assets::load_asset_(AssetId const& id) const {
     AssetReadScope capture(reads, id.path.basePath.utf8());
     luaGcPending_ = true;
     queue_[id] = QueuePriority::Working;
+    auto started = std::chrono::steady_clock::now();
     auto loaded = [&]() -> std::expected<std::shared_ptr<AssetData>, StarException> {
         switch (id.type) {
             case AssetType::Json:
@@ -3662,10 +3735,10 @@ Assets::load_asset_(AssetId const& id) const {
             if (!image.alias)
                 asset->storageBytes = image.image->span().size_bytes();
         }
-        cache_bytes(cacheUsage_, id.type) += asset->storageBytes;
-        assetsCache_[id] = asset;
+        // A frame-sized decode can use spare protected space on the first access.
+        auto elapsed = std::chrono::steady_clock::now() - started;
+        admit_(id, asset, elapsed >= std::chrono::milliseconds(16));
         assetsDone_.notify_all();
-        freshen_(asset);
         if (queue_.empty() && luaGcPending_)
             assetsQueued_.notify_one();
     } else {
@@ -3722,7 +3795,9 @@ Assets::load_image_(AssetPath const& path) const {
             if (!*reference)
                 return std::shared_ptr<AssetData>{};
             auto& image = cached_data_ref<ImageData>(**reference)->get();
-            image.isReference = true;
+            if (!image.probe_ && settings_.referenceImagePixelBudget &&
+                settings_.referenceImageTimeToLive > settings_.assetTimeToLive)
+                image.probe_ = references_.insert(references_.end(), *image.position_);
             references[ref] = image.image;
         }
         return unlock_during_([&]() -> std::expected<std::shared_ptr<AssetData>, StarException> {
@@ -3947,12 +4022,6 @@ Assets::post_process_audio_(PostTask const& task) const {
     data->audio = std::make_shared<Audio>(std::move(*audio));
     data->storageBytes = data->audio->storage_bytes();
     return data;
-}
-
-void Assets::freshen_(std::shared_ptr<AssetData> const& asset) const {
-    asset->accessOrder = ++accessOrder_;
-    asset->time = std::chrono::time_point_cast<std::chrono::duration<double>>(
-        std::chrono::steady_clock::now());
 }
 
 }  // namespace Star
