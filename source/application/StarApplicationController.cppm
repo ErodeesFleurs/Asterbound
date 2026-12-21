@@ -52,7 +52,8 @@ public:
     virtual void set_application_title(String title) = 0;
     [[nodiscard]] virtual std::expected<void, StarException>
     set_fullscreen_window(Vec2U fullScreenResolution) = 0;
-    virtual void set_normal_window(Vec2U windowSize) = 0;
+    [[nodiscard]] virtual std::expected<void, StarException>
+    set_normal_window(Vec2U windowSize) = 0;
     virtual void set_maximized_window() = 0;
     [[nodiscard]] virtual std::expected<void, StarException> set_borderless_window() = 0;
 #ifdef STAR_SYSTEM_WINDOWS

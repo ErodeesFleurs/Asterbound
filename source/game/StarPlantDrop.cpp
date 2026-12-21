@@ -405,14 +405,18 @@ void PlantDrop::observe_replica_effects_() {
 
 std::expected<void, StarException> PlantDrop::update(float dt, std::uint64_t) {
     auto& controller = *movementController_;
-    capture_presentation_rotation(controller.rotation());
+    auto const tickEpoch = presentation_epoch();
+    auto const initialRotation = controller.rotation();
     time_ -= dt;
     controller.set_timestep(dt);
     if (!is_master()) {
         if (auto advanced = netGroup_.tick_net_interpolation(dt); !advanced)
             return advanced;
         observe_replica_effects_();
-        return controller.tick_slave(dt);
+        if (auto ticked = controller.tick_slave(dt); !ticked)
+            return ticked;
+        presentationRotation_.advance(tickEpoch, initialRotation, controller.rotation());
+        return {};
     }
 
     auto owner = world();
@@ -445,6 +449,7 @@ std::expected<void, StarException> PlantDrop::update(float dt, std::uint64_t) {
             if (controller.on_ground())
                 time_ = 0;
         }
+        presentationRotation_.advance(tickEpoch, initialRotation, controller.rotation());
         if (spawnedDrops_.get())
             return {};
         if (time_ > 0) {
@@ -463,6 +468,7 @@ std::expected<void, StarException> PlantDrop::update(float dt, std::uint64_t) {
         }
     } else {
         presentationRotationTravel_ = 0.0f;
+        presentationRotation_.advance(tickEpoch, initialRotation, controller.rotation());
         if (auto delivered = deliver_items_(world, *itemDelivery_); !delivered)
             return delivered;
         itemDelivery_.reset();
@@ -713,9 +719,10 @@ std::expected<void, StarException> PlantDrop::render(RenderCallback& callback) {
     if (time_ <= 0 || spawnedDrops_.get() || pieces_.empty())
         return {};
     float alpha = callback.presentation().interpolation();
-    float currentRotation = movementController_->rotation();
-    float rotation = is_master() ? currentRotation - presentationRotationTravel_ * (1.0f - alpha)
-                                 : sample_presentation_rotation(currentRotation, alpha);
+    float rotation = movementController_->rotation();
+    if (alpha != 1.0f && presentationRotation_.epoch == presentation_epoch())
+        rotation = is_master() ? presentationRotation_.sample(alpha, presentationRotationTravel_)
+                               : presentationRotation_.sample(alpha);
     Vec2F origin = position();
     auto baseTransform = Mat3F::scaling(1.0f / TILE_PIXELS);
     for (auto const& piece : pieces_) {

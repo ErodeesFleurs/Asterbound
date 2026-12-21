@@ -555,12 +555,11 @@ std::expected<void, StarException> Projectile::hit_other(EntityId entity, Damage
 std::expected<void, StarException> Projectile::update(float dt, std::uint64_t) {
     if (destroyPhase_ != DestroyPhase::Live)
         return {};
-    capture_presentation_rotation(movementController_->rotation());
-    {
-        auto const& state = flight_.get();
-        previousAnimationTime_ = state.elapsed;
-        previousTimeToLive_ = state.lifetime;
-    }
+    auto const tickEpoch = presentation_epoch();
+    auto const initialRotation = movementController_->rotation();
+    auto const initialFrame = frame_;
+    auto const initialTime = flight_.get().elapsed;
+    auto const initialLifetime = flight_.get().lifetime;
     movementController_->set_timestep(dt);
 
     if (is_master()) {
@@ -710,6 +709,10 @@ std::expected<void, StarException> Projectile::update(float dt, std::uint64_t) {
         root().spatial_logger().log_poly("world", movementController_->collision_body(),
                                          Color::PALETTE_RED.to_rgba());
     }
+    presentationRotation_.advance(tickEpoch, initialRotation, movementController_->rotation());
+    previousFrame_ = initialFrame;
+    previousAnimationTime_ = initialTime;
+    previousTimeToLive_ = initialLifetime;
     return {};
 }
 
@@ -749,12 +752,21 @@ Projectile::collect_render_events(RenderCallback& renderCallback) {
 
 std::expected<void, StarException> Projectile::render(RenderCallback& renderCallback) {
     float alpha = renderCallback.presentation().interpolation();
-    float rotation = sample_presentation_rotation(movementController_->rotation(), alpha);
+    float rotation = movementController_->rotation();
     int frame = frame_;
-    // A stored frame different from the current time sample takes precedence.
-    if (alpha != 1.0f && frame == frame_at_(flight_.get().elapsed, flight_.get().lifetime))
-        frame = frame_at_(std::lerp(previousAnimationTime_, flight_.get().elapsed, alpha),
-                          std::lerp(previousTimeToLive_, flight_.get().lifetime, alpha));
+    if (alpha != 1.0f && presentationRotation_.epoch == presentation_epoch()) {
+        rotation = presentationRotation_.sample(alpha);
+        // Spawn and scripted lifetime changes can leave a stored endpoint
+        // different from the frame reconstructed from its clocks.
+        if (alpha == 0.0f) {
+            frame = previousFrame_;
+        } else if (!singleFrame_) {
+            auto const& state = flight_.get();
+            if (frame == frame_at_(state.elapsed, state.lifetime))
+                frame = frame_at_(std::lerp(previousAnimationTime_, state.elapsed, alpha),
+                                  std::lerp(previousTimeToLive_, state.lifetime, alpha));
+        }
+    }
 
     auto metadata = root().content().get<ImageMetadataDatabase>();
     if (!metadata)

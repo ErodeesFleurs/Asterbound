@@ -951,7 +951,7 @@ std::expected<void, StarException> GraphicsMenu::apply_window_settings_() {
         auto resolution = json_to_vec2u(*value);
         if (!resolution)
             return std::unexpected(std::move(resolution.error()));
-        appController->set_normal_window(*resolution);
+        return appController->set_normal_window(*resolution);
     }
     return {};
 }

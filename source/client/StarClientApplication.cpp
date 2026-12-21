@@ -535,8 +535,8 @@ std::expected<void, StarException> ClientApplication::application_init_() {
             return std::unexpected(std::move(changed.error()));
     } else if (*maximized) {
         appController->set_maximized_window();
-    } else {
-        appController->set_normal_window(*windowedSize);
+    } else if (auto changed = appController->set_normal_window(*windowedSize); !changed) {
+        return std::unexpected(std::move(changed.error()));
     }
     float updateRate = 1.0f / root_->timing().time_step();
     auto configuredRate = settings.get("updateRate", {});
@@ -2808,9 +2808,10 @@ std::expected<void, StarException> ClientApplication::update_running_(float dt) 
                                       frame.total, frame.events, frame.updates, frame.updateCount,
                                       frame.throttle));
         logMap.set_value("client_frame_submission",
-                         Star::format("render={}us; finish={}us; ImGui={}us; present={}us (CPU, "
-                                      "not GPU)",
-                                      frame.render, frame.finish, frame.gui, frame.present));
+                         Star::format("render={}us; finish={}us; ImGui={}us; queue={}us; "
+                                      "present={}us (CPU, not GPU)",
+                                      frame.render, frame.finish, frame.gui, frame.queued,
+                                      frame.present));
     }
     logMap.set_value("player_pos", Star::format("[ ^#f45;{:4.2f}^reset;, ^#49f;{:4.2f}^reset; ]",
                                                 player_->position()[0], player_->position()[1]));

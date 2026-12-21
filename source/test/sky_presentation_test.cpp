@@ -312,6 +312,79 @@ const GameTestRegistration
                               EXPECT_NEAR(std::cos(middle.starRotation), 1.0f, 1e-5f);
                           });
 
+const GameTestRegistration SKY_PRESENTATION_DAWN(
+    "SkyPresentationTest", "DawnAndAtmosphereShareTheOrbitSampleWithoutChangingLogic",
+    [](GameTest& fixture) {
+        SkyParameters parameters;
+        parameters.skyType = SkyType::Atmospheric;
+        parameters.dayLength = 128;
+        parameters.surfaceLevel = 10;
+        parameters.spaceLevel = 110;
+        parameters.settings = JsonObject{{"dayTransitionTime", 8}, {"skyLevelExponent", 2}};
+        SkyColoring colors;
+        colors.morningColors = {Color::rgb(255, 0, 0), Color::rgb(0, 255, 0)};
+        colors.morningLightColor = Color::rgb(0, 0, 255);
+        colors.dayLightColor = Color::PALETTE_WHITE;
+        parameters.skyColoring.set_left(colors);
+        auto sky = Sky::create(fixture.root(), parameters, false);
+        ASSERT_TRUE(sky);
+        (*sky)->set_epoch_time(126);
+        (*sky)->set_altitude(10);
+        ASSERT_TRUE(advance_sky(**sky, 0));
+        (*sky)->set_altitude(110);
+        ASSERT_TRUE(advance_sky(**sky, 4));
+        for (float alpha : {0.5f, 0.0f, 1.0f, 0.5f}) {
+            auto sample = (*sky)->render_data(alpha);
+            EXPECT_NEAR(sample.dayLevel, alpha, 1e-5f);
+            EXPECT_FLOAT_EQ(sample.skyAlpha, (1 - alpha) * (1 - alpha));
+            if (alpha == 0.5f) {
+                EXPECT_EQ(sample.topRectColor.to_rgba(), Vec4B(255, 0, 0, 63));
+                EXPECT_EQ(sample.bottomRectColor.to_rgba(), Vec4B(0, 255, 0, 63));
+                EXPECT_EQ(sample.environmentLight.to_rgb(), Vec3B(0, 0, 255));
+            }
+            EXPECT_FLOAT_EQ((*sky)->day_level(), 1.0f);
+            EXPECT_FLOAT_EQ((*sky)->sky_alpha(), 0.0f);
+            EXPECT_EQ((*sky)->environment_light(), Color::PALETTE_WHITE);
+        }
+        (*sky)->reset_presentation();
+        auto snapped = (*sky)->render_data(0);
+        EXPECT_FLOAT_EQ(snapped.skyAlpha, 0.0f);
+        EXPECT_FLOAT_EQ(snapped.dayLevel, 1.0f);
+        EXPECT_FLOAT_EQ(snapped.presentationAlpha, 1.0f);
+    });
+
+const GameTestRegistration SKY_PRESENTATION_CLOUDS(
+    "SkyPresentationTest", "FractionalCloudOrbitDoesNotRestartAtTheDayBoundary",
+    [](GameTest& fixture) {
+        for (float speed : {0.5f, -0.5f}) {
+            SkyParameters parameters;
+            parameters.dayLength = 64;
+            parameters.settings = JsonObject{
+                {"planetHorizon", JsonObject{{"cloudCount", JsonArray{1, 1}},
+                                              {"cloudSpeed", JsonArray{speed, speed}},
+                                              {"cloudRadius", JsonArray{40, 40}},
+                                              {"clouds", JsonArray{"cloud"}},
+                                              {"yCenter", 0}}}};
+            auto sky = Sky::create(fixture.root(), parameters, true);
+            ASSERT_TRUE(sky);
+            auto initial = (*sky)->render_data(1).front_orbiters({200, 100});
+            ASSERT_TRUE(initial);
+            ASSERT_EQ(initial->size(), 1u);
+            (*sky)->set_epoch_time(63.99);
+            ASSERT_TRUE(advance_sky(**sky, 0.02));
+            // After a day the cloud must be opposite its starting position,
+            // including samples immediately either side of the wrap.
+            auto opposite = Vec2F(200, 0) - initial->front().position;
+            for (float alpha : {0.0f, 0.5f, 1.0f, 0.5f}) {
+                auto clouds = (*sky)->render_data(alpha).front_orbiters({200, 100});
+                ASSERT_TRUE(clouds);
+                ASSERT_EQ(clouds->size(), 1u);
+                EXPECT_NEAR(clouds->front().position[0], opposite[0], 0.021f);
+                EXPECT_NEAR(clouds->front().position[1], opposite[1], 0.021f);
+            }
+        }
+    });
+
 const GameTestRegistration SKY_NONPOSITIVE_DAY_LENGTH(
     "SkyPresentationTest", "NonpositiveNetworkDayLengthUsesUnsetSkyClock", [](GameTest& fixture) {
         auto client = Sky::create(fixture.root());
@@ -360,6 +433,7 @@ const GameTestRegistration SKY_PRESENTATION_FLIGHT(
 
         SkyParameters destination;
         destination.seed = 1234;
+        destination.settings = JsonObject{{"flashTimer", 1.0f}, {"hyperspaceSlowdownTime", 2.0f}};
         ASSERT_TRUE((*sky)->stop_flying_at(destination));
         ASSERT_TRUE(advance_sky(**sky, 0.04));
         auto reset = (*sky)->render_data(0.0f);
@@ -372,6 +446,10 @@ const GameTestRegistration SKY_PRESENTATION_FLIGHT(
         EXPECT_EQ(reset.starOffset, current.starOffset);
         EXPECT_FLOAT_EQ(reset.starRotation, current.starRotation);
         EXPECT_EQ(reset.worldOffset, current.worldOffset);
+        EXPECT_FLOAT_EQ(reset.flashColor.alpha_f(), 1.0f);
+        ASSERT_TRUE(advance_sky(**sky, 0.125));
+        EXPECT_FLOAT_EQ((*sky)->render_data(0.5f).flashColor.alpha_f(), 0.9375f);
+        EXPECT_FLOAT_EQ((*sky)->sky_flash_color().alpha_f(), 0.875f);
     });
 
 const GameTestRegistration

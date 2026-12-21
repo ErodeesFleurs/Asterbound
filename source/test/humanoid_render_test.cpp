@@ -30,6 +30,7 @@ import star.light_source;
 import star.mixer;
 import star.monster;
 import star.monster_database;
+import star.movement_controller;
 import star.movement_controller_lua_bindings;
 import star.particle;
 import star.species_database;
@@ -4872,8 +4873,65 @@ const GameTestRegistration PROJECTILE_PRESENTATION(
         if (!GameTest::check(bool((*single)->update(0.375f, 1)),
                              "advance a single-frame projectile") ||
             !draws(**single, 0.5f, 0, {4, 2}) || !draws(**single, 1, 0, {4, 2}) ||
-            !draws(**initialOverride, 0.5f, 0, {4, 2}))
+            !draws(**initialOverride, 0.5f, 0, {4, 2}) ||
+            !GameTest::check(bool((*initialOverride)->update(0.125f, 1)),
+                             "advance past the stored spawn frame") ||
+            !draws(**initialOverride, 0, 0, {4, 2}) || !draws(**initialOverride, 1, 1, {8, 2}))
             return;
+
+        // A non-interpolated packet arrives before the replica's tick. Its
+        // controller already contains the new rotation when update starts.
+        auto sender = makeProjectile("display-loop", EntityMode::Master);
+        auto replica = makeProjectile("display-loop", EntityMode::Slave);
+        ASSERT_TRUE(sender && replica);
+        auto& shot = **replica;
+        std::uint64_t version = 0;
+        auto receive = [&](float rotation, std::uint64_t step) {
+            (*sender)->movement_controller().set_rotation(rotation);
+            auto packet = (*sender)->write_net_state(version);
+            if (!packet)
+                return false;
+            version = packet->second;
+            return shot.read_net_state(packet->first) && shot.update(0.125f, step);
+        };
+        ASSERT_TRUE(receive(3.f, 1));
+        ASSERT_TRUE(receive(-3.f, 2));
+        auto const before = shot.snapshot_net_state();
+        ASSERT_TRUE(before);
+        auto checkPose = [&](float alpha, int frame, float angle) {
+            sink.alpha = alpha;
+            sink.drawable.reset();
+            ASSERT_TRUE(shot.render(sink));
+            ASSERT_TRUE(sink.drawable && sink.drawable->is_image());
+            EXPECT_EQ(sink.drawable->position, position);
+            auto const& image = sink.drawable->image_part();
+            EXPECT_EQ(AssetPath::join(image.image),
+                      Star::format("/projectile-render-probe.png:{}fx?scalenearest=2;1", frame));
+            auto const& matrix = image.transformation;
+            auto center = matrix.transform_point(frame == 0 ? Vec2F(2, 1) : Vec2F(4, 1));
+            EXPECT_NEAR(center[0], 0.f, 1e-6f);
+            EXPECT_NEAR(center[1], 0.f, 1e-6f);
+            auto axis = matrix.transform_point(Vec2F(TILE_PIXELS, 0)) -
+                        matrix.transform_point(Vec2F{});
+            EXPECT_NEAR(axis[0], std::cos(angle), 1e-5f);
+            EXPECT_NEAR(axis[1], std::sin(angle), 1e-5f);
+        };
+        checkPose(0.f, 0, 3.f);
+        checkPose(.5f, 0, std::numbers::pi_v<float>);
+        checkPose(1.f, 1, -3.f);
+        checkPose(.5f, 0, std::numbers::pi_v<float>);
+        auto const after = shot.snapshot_net_state();
+        ASSERT_TRUE(after);
+        EXPECT_EQ(before->first, after->first);
+        EXPECT_FLOAT_EQ(shot.movement_controller().rotation(), -3.f);
+        shot.movement_controller().reset_presentation();
+        checkPose(0.f, 1, -3.f);
+        ASSERT_TRUE(receive(1.f, 3));
+        ASSERT_TRUE(receive(2.f, 4));
+        checkPose(.5f, 1, 1.5f);
+        shot.reset_presentation();
+        checkPose(0.f, 0, 2.f);
+
         if (!GameTest::check(bool((*stages)->update(0.125f, 1)), "advance inside windup") ||
             !damageEnabled(**stages, false) || !draws(**stages, 1, 0, {4, 2}) ||
             !GameTest::check(bool((*stages)->update(0.25f, 2)),

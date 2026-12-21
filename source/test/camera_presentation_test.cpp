@@ -45,6 +45,24 @@ TEST(CameraPresentationTest, WrapAndDiscontinuityDoNotCrossTheWorld) {
     EXPECT_EQ(camera.center_world_position(), Vec2F(60, 40));
 }
 
+TEST(CameraPresentationTest, WrappedEndpointKeepsTheSameAlignedPixelOnTheNextTick) {
+    WorldCamera camera;
+    camera.set_world_geometry(WorldGeometry(Vec2U{8192, 100}));
+    camera.begin_update({80, 80});
+    camera.set_center_world_position({8191, 50});
+    camera.begin_update({80, 80});
+    // Just below half a pixel at the new origin, but indistinguishable from
+    // half a pixel when added to 8192 in single precision.
+    camera.set_center_world_position({0.0624f, 50});
+    for (float alpha : {1.0f, 2.0f}) {
+        camera.set_render_interpolation(alpha);
+        EXPECT_EQ(camera.world_to_screen({0, 50}), Vec2F(40, 40));
+    }
+    camera.begin_update({80, 80});
+    camera.set_render_interpolation(0.0f);
+    EXPECT_EQ(camera.world_to_screen({0, 50}), Vec2F(40, 40));
+}
+
 TEST(CameraPresentationTest, ZoomSamplingAndOddSizeHitTestingShareOneTransform) {
     WorldCamera camera;
     camera.set_screen_size({801, 601});

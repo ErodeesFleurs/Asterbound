@@ -36,6 +36,11 @@ public:
     // Fill a reusable owned display list. Births and deaths are discrete fixed-
     // tick events; only surviving particle state is sampled between endpoints.
     void sample_particles(float interpolation, List<ParticleSample>& samples) const;
+    // The frame owner may lend numeric rows to workers. Only consume the list
+    // on success: payload updates follow the join, in original draw order.
+    [[nodiscard]] std::expected<void, StarException>
+    sample_particles(float interpolation, List<ParticleSample>& samples,
+                     SimulationBatches const& batches) const;
     void reset_presentation();
 private:
     friend struct ParticleBenchmarkAccess;

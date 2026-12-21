@@ -340,12 +340,17 @@ void ParticleSample::sample_(ParticlePayload const& payload, PresentationState c
                              PresentationState const& previous, Destruction destruction,
                              WorldGeometry const& geometry, float alpha, float timestep,
                              std::uint64_t identity) {
-    bool sameState =
-        previous.type == current.type && previous.destructionSet == current.destructionSet;
-    if (presentationIdentity_ != identity || type != current.type ||
-        destructionSet != current.destructionSet ||
+    sample_payload_(payload, current.type, current.destructionSet, previous, timestep * alpha,
+                    identity);
+    sample_pose_(current, previous, destruction, geometry, alpha);
+}
+
+void ParticleSample::sample_payload_(ParticlePayload const& payload, Type currentType,
+                                     bool destroyed, PresentationState const& previous,
+                                     float elapsed, std::uint64_t identity) {
+    if (!matches_payload_(currentType, destroyed, identity) ||
         (type == Type::Animated && animation.has_value() != payload.animation.has_value())) {
-        type = current.type;
+        type = currentType;
         string = type == Type::Text ? payload.string : String();
         image = type == Type::Textured ? payload.image : AssetPath();
         directives = type == Type::Textured ? payload.directives : DirectivesGroup();
@@ -356,9 +361,18 @@ void ParticleSample::sample_(ParticlePayload const& payload, PresentationState c
         layer = payload.layer;
         length = payload.length;
         presentationIdentity_ = identity;
-        destructionSet = current.destructionSet;
+        destructionSet = destroyed;
     }
+    if (animation && previous.animation && previous.type == currentType &&
+        previous.destructionSet == destroyed)
+        animation->sample_playback(*previous.animation, elapsed);
+}
 
+void ParticleSample::sample_pose_(PresentationState const& current,
+                                  PresentationState const& previous, Destruction destruction,
+                                  WorldGeometry const& geometry, float alpha) {
+    bool sameState =
+        previous.type == current.type && previous.destructionSet == current.destructionSet;
     position = previous.position + geometry.diff(current.position, previous.position) * alpha;
     velocity = previous.velocity + (current.velocity - previous.velocity) * alpha;
     // Rotation is deliberately unwrapped: a particle can turn more than half a
@@ -382,8 +396,6 @@ void ParticleSample::sample_(ParticlePayload const& payload, PresentationState c
                 color.set_alpha_f(factor);
         }
     }
-    if (animation && previous.animation && sameState)
-        animation->sample_playback(*previous.animation, timestep * alpha);
 }
 
 void Particle::apply_variance(Root& root, Particle const& variance) {

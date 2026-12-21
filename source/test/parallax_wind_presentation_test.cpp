@@ -21,6 +21,7 @@ import star.random;
 import star.root;
 import star.sky;
 import star.sky_parameters;
+import star.sky_render_data;
 import star.string;
 import star.universe_client;
 import star.uuid;
@@ -101,6 +102,8 @@ const GameTestRegistration WEATHER_RETRY_AND_TRANSITION_SNAPSHOTS(
             return File::write_file(contents, File::relative_to(overlay, name));
         };
         ASSERT_TRUE(writeAsset("client.config.patch", R"({"parallaxFadeTime":1.0})"));
+        ASSERT_TRUE(writeAsset("snapshot.functions",
+                               R"({"snapshot-phase":["Linear","Clamp",[0,0],[1,1]]})"));
         ASSERT_TRUE(writeAsset("weather.config.patch",
                                R"({"weatherWarmupTime":4.0,"weatherCooldownTime":4.0})"));
         ASSERT_TRUE(writeAsset(
@@ -121,7 +124,8 @@ const GameTestRegistration WEATHER_RETRY_AND_TRANSITION_SNAPSHOTS(
       "noRandomOffset":true}]})"));
         ASSERT_TRUE(writeAsset("snapshot-current.parallax", R"({"layers":[
       {"kind":"snapshot-current-first","parallax":1,"noRandomOffset":true},
-      {"kind":"snapshot-current-high","parallax":2,"noRandomOffset":true},
+      {"kind":"snapshot-current-high","parallax":2,"noRandomOffset":true,
+       "timeOfDayCorrelation":"snapshot-phase"},
       {"kind":"snapshot-current-last","parallax":1,"noRandomOffset":true}]})"));
         ASSERT_TRUE(writeAsset("snapshot-next.parallax", R"({"layers":[
       {"kind":"snapshot-next","parallax":1,"noRandomOffset":true}]})"));
@@ -169,9 +173,13 @@ const GameTestRegistration WEATHER_RETRY_AND_TRANSITION_SNAPSHOTS(
         ASSERT_TRUE(worldTemplate) << worldTemplate.error().what();
         auto templateData = (*worldTemplate)->store();
         ASSERT_TRUE(templateData) << templateData.error().what();
-        auto sky = Sky::create(root, (*worldTemplate)->sky_parameters(), false);
+        auto parameters = (*worldTemplate)->sky_parameters();
+        parameters.dayLength = 128.0f;
+        auto sky = Sky::create(root, parameters, false);
         ASSERT_TRUE(sky) << sky.error().what();
-        (*sky)->set_epoch_time(34.0);
+        // One tick spans two double ULPs. A late display sample rounds to
+        // the current epoch even though the wind integral is still in flight.
+        (*sky)->set_epoch_time(0x1p48 + 34.0);
         auto skyUpdate = (*sky)->write_update();
         ASSERT_TRUE(skyUpdate) << skyUpdate.error().what();
         auto start = std::make_shared<WorldStartPacket>();
@@ -232,10 +240,14 @@ const GameTestRegistration WEATHER_RETRY_AND_TRANSITION_SNAPSHOTS(
         auto render = [&](WorldRenderData& output, float alpha = 1.0f) {
             return world.render(output, 0, std::nullopt, PresentationContext(alpha));
         };
-        for (float alpha : {0.0f, 0.5f, 1.0f, 0.25f, 0.5f}) {
+        for (float alpha : {0.0f, 0.5f, 1.0f, 0.25f, 0.875f, 0.5f}) {
             auto rendered = render(frame, alpha);
             ASSERT_TRUE(rendered) << rendered.error().what();
             ASSERT_EQ(sample_textures(frame), expectedA);
+            EXPECT_FLOAT_EQ(frame.parallaxLayers.samples().front().alpha,
+                            frame.skyRenderData.timeOfDay / 128.0f);
+            if (alpha == 0.5f)
+                EXPECT_FLOAT_EQ(frame.skyRenderData.timeOfDay, 34.0625f);
             auto const& sample = frame.parallaxLayers.samples().back();
             EXPECT_FLOAT_EQ(sample.alpha, 0.25f);
             EXPECT_EQ(sample.speed, Vec2F(0, 3));

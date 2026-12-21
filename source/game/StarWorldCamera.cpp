@@ -29,7 +29,14 @@ void WorldCamera::set_render_interpolation(float interpolation) {
         reset_presentation();
         return;
     }
-    float alpha = std::clamp(interpolation, 0.0f, 1.0f);
+    // Reconstructing the endpoint relative to the far side of a wrap can lose
+    // enough precision to round the next tick's first pixel differently.
+    if (interpolation >= 1.0f) {
+        render_.pixelRatio = pixelRatio_;
+        update_render_position_(rawWorldCenter_, true);
+        return;
+    }
+    float alpha = std::max(interpolation, 0.0f);
     render_.pixelRatio = std::lerp(previousPixelRatio_, pixelRatio_, alpha);
     auto position =
         previousWorldCenter_ + worldGeometry_.diff(rawWorldCenter_, previousWorldCenter_) * alpha;

@@ -668,8 +668,7 @@ private:
                                 std::optional<std::reference_wrapper<String const>> asset,
                                 std::shared_ptr<Biome const> const& biome);
         [[nodiscard]] std::expected<void, StarException>
-        sample_parallax(ContentSnapshot const& content, Sky const& sky,
-                        ClientWeather const& weather, float interpolation,
+        sample_parallax(ContentSnapshot const& content, ClientWeather const& weather,
                         WorldRenderData& renderData) const;
 
         void refresh_lighting(std::uint64_t publication);

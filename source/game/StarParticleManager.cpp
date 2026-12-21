@@ -481,6 +481,58 @@ void ParticleManager::sample_particles(float interpolation, List<ParticleSample>
     }
 }
 
+std::expected<void, StarException>
+ParticleManager::sample_particles(float interpolation, List<ParticleSample>& samples,
+                                  SimulationBatches const& batches) const {
+    constexpr std::size_t GRAIN = 1024;
+    if (!batches.parallel(count_, GRAIN)) {
+        sample_particles(interpolation, samples);
+        return {};
+    }
+
+    samples.resize(count_);
+    float const alpha = std::clamp(interpolation, 0.0f, 1.0f);
+    // Skip the owner pass for stable, non-animated partitions and trim it
+    // around changes elsewhere. Never touch cold payloads on workers.
+    struct PayloadRange {
+        std::size_t first, end;
+    };
+    std::array<PayloadRange, SimulationBatches::MAX_PARTITIONS> pending;
+    auto sample = [&columns = current_, &geometry = worldGeometry_, &samples, &pending,
+                   alpha](std::size_t first, std::size_t end,
+                          std::size_t slot) -> std::expected<void, StarException> {
+        PayloadRange range{end, end};
+        for (auto i = first; i != end; ++i) {
+            auto const& history = columns.history[i];
+            auto const current = columns.state(i);
+            auto& output = samples[i];
+            output.sample_pose_(current, history.previous, columns.destruction[i], geometry, alpha);
+            if (current.type == Particle::Type::Animated ||
+                !output.matches_payload_(current.type, current.destructionSet, history.identity)) {
+                range.first = std::min(range.first, i);
+                range.end = i + 1;
+            }
+        }
+        pending[slot] = range;
+        return {};
+    };
+    if (auto sampled = batches.run(count_, GRAIN, sample); !sampled)
+        return sampled;
+
+    auto const slots = SimulationBatches::partition_count(count_, GRAIN);
+    for (std::size_t slot = 0; slot != slots; ++slot) {
+        auto const [first, end] = pending[slot];
+        for (auto i = first; i < end; ++i) {
+            auto const& history = current_.history[i];
+            auto const& flags = current_.flags[i];
+            samples[i].sample_payload_(payloads_[current_.payload[i]]->display, flags.type,
+                                       flags.destructionSet, history.previous,
+                                       history.timestep * alpha, history.identity);
+        }
+    }
+    return {};
+}
+
 void ParticleManager::reset_presentation() {
     for (std::size_t i = 0; i != count_; ++i) {
         current_.history[i].previous = previous_state_(i);

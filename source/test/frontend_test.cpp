@@ -890,8 +890,8 @@ private:
     bool ran_ = false;
 };
 
-void run_surface_scenario(GameTest& fixture, SurfaceScenario& scenario,
-                          char const* audioDriver = "dummy") {
+template <typename Create>
+void run_surface_application(Create create, char const* audioDriver) {
     auto lease = std::getenv("ASTERBOUND_RENDER_TEST_DISPLAY");
     if (!lease)
         GTEST_SKIP() << "Requires scripts/ci/linux/with-test-display.py";
@@ -912,11 +912,7 @@ void run_surface_scenario(GameTest& fixture, SurfaceScenario& scenario,
                                                     "/dev/null/microphone", SDL_HINT_OVERRIDE));
             }
             if (!testing::Test::HasFailure()) {
-                EXPECT_EQ(run_main_application(std::make_unique<SurfaceTestApplication>(fixture,
-                                                                                        scenario,
-                                                                                        presented),
-                                               {"frontend_tests"}),
-                          0);
+                EXPECT_EQ(run_main_application(create(presented), {"frontend_tests"}), 0);
                 EXPECT_TRUE(presented)
                     << "Application exited before presenting the surface scenario";
             }
@@ -931,6 +927,146 @@ void run_surface_scenario(GameTest& fixture, SurfaceScenario& scenario,
         },
         testing::ExitedWithCode(0), "");
 }
+
+void run_surface_scenario(GameTest& fixture, SurfaceScenario& scenario,
+                          char const* audioDriver = "dummy") {
+    run_surface_application(
+        [&](bool& presented) {
+            return std::make_unique<SurfaceTestApplication>(fixture, scenario, presented);
+        },
+        audioDriver);
+}
+
+class PacedInputApplication final : public Application {
+public:
+    PacedInputApplication(Logger& logger, bool& completed)
+        : logger_(logger),
+          completed_(completed) {}
+    Logger& logger() const override {
+        return logger_;
+    }
+
+    std::expected<void, StarException> application_init_() override {
+        app_controller()->set_target_render_rate(15);
+        return {};
+    }
+
+    std::expected<void, StarException> update() override {
+        ++updates_;
+        return {};
+    }
+
+    std::expected<void, StarException> render() override {
+        EXPECT_EQ(rendered_, presented_);
+        ++rendered_;
+        updatesAtSeal_ = std::exchange(updates_, 0u);
+        if (rendered_ == 1)
+            push_key_(true);
+        return {};
+    }
+
+    std::expected<void, StarException> process_input(InputEvent const& event) override {
+        if (std::holds_alternative<KeyDownEvent>(event) &&
+            std::get<KeyDownEvent>(event).key == Key::A) {
+            EXPECT_EQ(presented_, 0u);
+            ++presses_;
+        } else if (std::holds_alternative<KeyUpEvent>(event) &&
+                   std::get<KeyUpEvent>(event).key == Key::A) {
+            EXPECT_EQ(presented_, 1u);
+            ++releases_;
+        }
+        return {};
+    }
+
+    std::expected<void, StarException> frame_presented() override {
+        EXPECT_EQ(frame_timings().updateCount, updatesAtSeal_);
+        EXPECT_EQ(presses_, 1u);
+        if (++presented_ == 1) {
+            EXPECT_EQ(releases_, 0u);
+            push_key_(false);
+        } else {
+            EXPECT_EQ(releases_, 1u);
+            completed_ = true;
+            app_controller()->quit();
+        }
+        return {};
+    }
+private:
+    void push_key_(bool down) {
+        SDL_Event event{};
+        event.type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
+        event.key.key = SDLK_A;
+        event.key.scancode = SDL_SCANCODE_A;
+        event.key.down = down;
+        EXPECT_TRUE(SDL_PushEvent(&event));
+        // A native barrier guarantees a pump between this push and consumption
+        // of the next frame, even when the producer and consumer run concurrently.
+        app_controller()->set_application_title(down ? String("pressed") : String("released"));
+    }
+
+    Logger& logger_;
+    bool& completed_;
+    unsigned rendered_ = 0;
+    unsigned presented_ = 0;
+    unsigned presses_ = 0;
+    unsigned releases_ = 0;
+    unsigned updates_ = 0;
+    unsigned updatesAtSeal_ = 0;
+};
+
+const GameTestRegistration
+    PACED_INPUT("ApplicationPacing", "InputUsesDisplayedFrameAndAccountsForAllInterveningTicks",
+                [](GameTest& fixture) {
+                    run_surface_application(
+                        [&](bool& completed) {
+                            return std::make_unique<PacedInputApplication>(fixture.root().logger(),
+                                                                           completed);
+                        },
+                        "dummy");
+                });
+
+class RestoreWindowApplication final : public Application {
+public:
+    RestoreWindowApplication(Logger& logger, bool& completed)
+        : logger_(logger),
+          completed_(completed) {}
+    Logger& logger() const override {
+        return logger_;
+    }
+
+    std::expected<void, StarException> frame_presented() override {
+        if (!initialSize_) {
+            initialSize_ = renderer()->screen_size();
+            if (auto changed = app_controller()->set_fullscreen_window(*initialSize_); !changed)
+                return changed;
+            if (auto restored = app_controller()->set_normal_window(*initialSize_); !restored)
+                return restored;
+            // The owner has not processed queued resize events between requests.
+            // The next draw must already use the windowed viewport.
+            EXPECT_EQ(renderer()->screen_size(), *initialSize_);
+        } else {
+            EXPECT_EQ(renderer()->screen_size(), *initialSize_);
+            completed_ = true;
+            app_controller()->quit();
+        }
+        return {};
+    }
+private:
+    Logger& logger_;
+    bool& completed_;
+    std::optional<Vec2U> initialSize_;
+};
+
+const GameTestRegistration RESTORE_VIEWPORT(
+    "ApplicationPacing", "FullscreenRoundTripRestoresViewportWithoutAResize",
+    [](GameTest& fixture) {
+        run_surface_application(
+            [&](bool& completed) {
+                return std::make_unique<RestoreWindowApplication>(fixture.root().logger(),
+                                                                  completed);
+            },
+            "dummy");
+    });
 
 class FailingBindingApplication final : public Application {
 public:

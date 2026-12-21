@@ -133,8 +133,8 @@ public:
     WarpPhase warp_phase() const;
     bool in_hyperspace() const;
 
-    // Samples continuous motion only; simulation clocks, lighting and flight events
-    // remain tick-owned.
+    // Sample motion and visual fades without advancing the simulation clock,
+    // changing gameplay light queries or triggering flight events.
     [[nodiscard]] SkyRenderData render_data(float interpolation) const;
     void reset_presentation();
 private:
@@ -163,6 +163,9 @@ private:
     void enter_hyperspace_();
     void exit_hyperspace_();
 
+    float space_level_(float altitude) const;
+    float sky_alpha_(float altitude) const;
+    Color sky_flash_color_(double timer) const;
     Vec2F get_star_offset_() const;
     float get_star_rotation_() const;
     Vec2F get_world_offset_() const;
@@ -230,6 +233,9 @@ private:
 
     struct PresentationMotion {
         double time;
+        double flashTimer;
+        float altitude;
+        float currentAltitude;
         Vec2F starOffset;
         float starRotation;
         Vec2F worldOffset;

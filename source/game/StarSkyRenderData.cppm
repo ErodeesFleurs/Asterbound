@@ -102,6 +102,10 @@ struct SkyRenderData {
     Color bottomRectColor;
     Color flashColor;
 
+    // Local clock fraction for dependent effects. Standalone and wire snapshots
+    // are already complete samples and never borrow a painter's previous tick.
+    float presentationAlpha = 1.0f;
+
     StringList const& star_types() const&;
     StringList const& star_types() const&& = delete;
 
@@ -183,9 +187,15 @@ struct SkyRenderData {
             if (worldRotation != 0)
                 rotation = Mat3F::rotation(worldRotation, center);
             for (auto const& cloud : orbital->clouds) {
-                auto position =
-                    Vec2F::with_angle(cloud.startAngle + orbitAngle * cloud.speed, cloud.radius) +
-                    center;
+                // Fractional-speed clouds do not complete a revolution at the
+                // day boundary. Reduce the sampled epoch by their own period.
+                float phase = orbitAngle * cloud.speed;
+                if (definition->parameters.dayLength && dayLength > 0 &&
+                    std::trunc(cloud.speed) != cloud.speed) {
+                    double const period = double(dayLength) / cloud.speed;
+                    phase = std::fmod(epochTime, period) / period * (2 * std::numbers::pi);
+                }
+                auto position = Vec2F::with_angle(cloud.startAngle + phase, cloud.radius) + center;
                 if (rotation)
                     position = rotation->transform_point(position);
                 if (auto result = visit(OrbiterView{SkyOrbiterType::HorizonCloud, orbital->scale,

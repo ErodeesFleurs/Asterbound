@@ -148,19 +148,19 @@ std::uint64_t Entity::presentation_epoch() const {
 
 void Entity::reset_presentation() {
     ++presentationEpoch_;
-    previousPresentationRotation_.reset();
 }
 
-void Entity::capture_presentation_rotation(float rotation) {
-    previousPresentationRotation_ = rotation;
-}
-
-float Entity::sample_presentation_rotation(float rotation, float interpolation) const {
-    if (!previousPresentationRotation_)
-        return rotation;
-    float difference =
-        std::remainder(*previousPresentationRotation_ - rotation, 2.0f * std::numbers::pi_v<float>);
-    return rotation + difference * (1.0f - std::clamp(interpolation, 0.0f, 1.0f));
+float Entity::PresentationRotation::sample(float interpolation, std::optional<float> travel) const {
+    if (interpolation == 0.0f)
+        return previous;
+    if (interpolation == 1.0f)
+        return current;
+    if (travel)
+        return current - *travel * (1.0f - interpolation);
+    if (previous == current)
+        return current;
+    float difference = std::remainder(previous - current, 2.0f * std::numbers::pi_v<float>);
+    return current + difference * (1.0f - interpolation);
 }
 
 std::expected<void, StarException> Entity::render(RenderCallback&) {

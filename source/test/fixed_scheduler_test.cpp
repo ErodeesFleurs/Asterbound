@@ -110,8 +110,9 @@ TEST(FixedSchedulerTest, RenderCapSwitchPreservesLogicDeadlineAndPhase) {
     EXPECT_FLOAT_EQ(scheduler.interpolation(scheduler_time(now)), 0.5f);
     auto updateEpoch = scheduler.update_epoch();
 
+    auto history = scheduler.epoch();
     scheduler.set_render_rate(32.0, scheduler_time(now));
-    EXPECT_EQ(scheduler.epoch(), 2u);
+    EXPECT_EQ(scheduler.epoch(), history);
     EXPECT_EQ(scheduler.update_epoch(), updateEpoch);
     EXPECT_EQ(scheduler.updates_due(scheduler_time(now), 5), 0u);
     EXPECT_FLOAT_EQ(scheduler.interpolation(scheduler_time(now)), 0.5f);
@@ -119,16 +120,72 @@ TEST(FixedSchedulerTest, RenderCapSwitchPreservesLogicDeadlineAndPhase) {
     EXPECT_FALSE(scheduler.begin_render(scheduler_time(now)));
     EXPECT_DOUBLE_EQ(scheduler.sleep_time(scheduler_time(now)).count(), 1.0 / 128.0);
     scheduler.set_render_rate(32.0, scheduler_time(now));
-    EXPECT_EQ(scheduler.epoch(), 2u);
+    EXPECT_EQ(scheduler.epoch(), history);
 
     scheduler.set_render_rate(0.0, scheduler_time(now));
-    EXPECT_EQ(scheduler.epoch(), 3u);
+    EXPECT_EQ(scheduler.epoch(), history);
     EXPECT_TRUE(scheduler.begin_render(scheduler_time(now)));
     EXPECT_TRUE(scheduler.begin_render(scheduler_time(now)));
     EXPECT_DOUBLE_EQ(scheduler.sleep_time(scheduler_time(now)).count(), 0.0);
     EXPECT_DOUBLE_EQ(scheduler.update_sleep_time(scheduler_time(now)).count(), 1.0 / 128.0);
     EXPECT_EQ(scheduler.updates_due(scheduler_time(4.0 / 128.0), 5), 1u);
     EXPECT_FLOAT_EQ(scheduler.interpolation(scheduler_time(4.0 / 128.0)), 0.0f);
+}
+
+TEST(FixedSchedulerTest, StepChangeDoesNotReissueAReservedDisplaySlot) {
+    FixedScheduler scheduler(60.0, 32.0);
+    scheduler.reset(scheduler_time(1.0));
+    ASSERT_TRUE(scheduler.begin_render(scheduler_time(1.0)));
+    scheduler.set_update_rate(128.0, scheduler_time(1.0 + 1.0 / 128.0));
+    EXPECT_EQ(scheduler.updates_due(scheduler_time(1.0 + 2.0 / 128.0), 5), 1u);
+    EXPECT_FALSE(scheduler.begin_render(scheduler_time(1.0 + 3.0 / 128.0)));
+    EXPECT_TRUE(scheduler.begin_render(scheduler_time(1.0 + 4.0 / 128.0)));
+}
+
+TEST(FixedSchedulerTest, ExactRoundedCatchupDoesNotLeaveAMicroTick) {
+    FixedScheduler scheduler(60.0, 60.0);
+    scheduler.reset(scheduler_time(1.0));
+    ASSERT_TRUE(scheduler.begin_render(scheduler_time(1.0)));
+    // Adding 1/60 twice to 1.0 rounds down, so second - first < 1/60.
+    auto second = scheduler_time(0x1.0888888888888p+0);
+    EXPECT_EQ(scheduler.updates_due(second, 5), 2u);
+    EXPECT_NEAR(scheduler.interpolation(second), 0.0f, 1e-6f);
+    EXPECT_TRUE(scheduler.begin_render(second));
+    auto later = second + std::chrono::microseconds(1);
+    EXPECT_EQ(scheduler.updates_due(later, 5), 0u);
+    EXPECT_FALSE(scheduler.begin_render(later));
+}
+
+TEST(FixedSchedulerTest, DisplayCadenceAndBackpressureDoNotChangeTheTickSequence) {
+    for (double rate : {0.0, 30.0, 60.0, 90.0, 117.5, 120.0, 144.0, 165.0, 240.0, 360.0}) {
+        SCOPED_TRACE(rate);
+        FixedScheduler scheduler(60.0, rate);
+        auto start = scheduler_time(1000.0);
+        scheduler.reset(start);
+        unsigned ticks = 0;
+        unsigned frames = 0;
+        auto available = start;
+        for (unsigned us = 0; us < 1'000'000; us += 500) {
+            auto now = start + std::chrono::microseconds(us);
+            ticks += scheduler.updates_due(now, 1);
+            if (now < available) {
+                EXPECT_GT(scheduler.update_sleep_time(now).count(), 0.0);
+                continue;
+            }
+            if (!scheduler.begin_render(now))
+                continue;
+            ++frames;
+            if (ticks) {
+                double sampled = ticks - 1 + scheduler.interpolation(now);
+                EXPECT_NEAR(sampled, us * 0.000060 - 1.0, 1e-5);
+            }
+            if (rate == 0.0)
+                available = now + std::chrono::milliseconds(50);
+        }
+        EXPECT_EQ(frames, rate == 0.0 ? 20u : static_cast<unsigned>(std::ceil(rate)));
+        EXPECT_EQ(ticks, 59u);
+        EXPECT_EQ(scheduler.epoch(), 1u);
+    }
 }
 
 TEST(FixedSchedulerTest, LongClockGapAndClockReversalResetPresentation) {

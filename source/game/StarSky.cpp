@@ -480,15 +480,19 @@ std::expected<List<std::shared_ptr<AudioInstance>>, StarException> Sky::pull_sou
 }
 
 float Sky::space_level() const {
+    return space_level_(altitude_);
+}
+
+float Sky::space_level_(float altitude) const {
     auto const& parameters = definition_->parameters;
     if (type() == SkyType::Atmospheric && parameters.spaceLevel && parameters.surfaceLevel) {
         auto const space = *parameters.spaceLevel;
         auto const surface = *parameters.surfaceLevel;
-        if (altitude_ <= surface)
+        if (altitude <= surface)
             return 0.0f;
-        if (altitude_ >= space)
+        if (altitude >= space)
             return 1.0f;
-        return (altitude_ - surface) / (space - surface);
+        return (altitude - surface) / (space - surface);
     }
     return 1.0f;
 }
@@ -580,9 +584,13 @@ float Sky::day_cycle() const {
 }
 
 float Sky::sky_alpha() const {
+    return sky_alpha_(altitude_);
+}
+
+float Sky::sky_alpha_(float altitude) const {
     if (skyType_ != SkyType::Atmospheric)
         return 0.0f;
-    float const skyLevel = 1.0f - space_level();
+    float const skyLevel = 1.0f - space_level_(altitude);
     return std::clamp(std::pow(skyLevel, numericSettings_.skyLevelExponent), 0.0f, 1.0f);
 }
 
@@ -603,9 +611,13 @@ Color Sky::main_sky_color() const {
 }
 
 Color Sky::sky_flash_color() const {
+    return sky_flash_color_(flashTimer_);
+}
+
+Color Sky::sky_flash_color_(double timer) const {
     Color res = Color::PALETTE_WHITE;
     float duration = numericSettings_.flashTimer;
-    res.set_alpha_f(duration == 0.0f ? 0.0 : std::clamp(flashTimer_ / duration, 0.0, 1.0));
+    res.set_alpha_f(duration == 0.0f ? 0.0 : std::clamp(timer / duration, 0.0, 1.0));
     return res;
 }
 
@@ -643,23 +655,42 @@ SkyRenderData Sky::render_data(float interpolation) const {
     SkyRenderData sample;
     sample.definition = definition_;
     sample.type = skyType_;
-    sample.skyAlpha = sky_alpha();
     sample.dayLength = day_length();
-    sample.timeOfDay = time_of_day();
     sample.epochTime = epoch_time();
     sample.starOffset = get_star_offset_();
     sample.starRotation = get_star_rotation_();
     sample.worldOffset = get_world_offset_();
     sample.worldRotation = get_world_rotation_();
 
-    // Lighting belongs to the logic tick even when the visible motion is sampled
-    // between ticks below.
+    float altitude = altitude_;
+    double flashTimer = flashTimer_;
+    if (previousMotion_ && interpolation < 1.0f) {
+        float const alpha = std::max(interpolation, 0.0f);
+        sample.presentationAlpha = alpha;
+        auto const& previous = *previousMotion_;
+        sample.epochTime = std::lerp(previous.time, sample.epochTime, static_cast<double>(alpha));
+        altitude = std::lerp(previous.altitude, altitude, alpha);
+        flashTimer = std::lerp(previous.flashTimer, flashTimer, static_cast<double>(alpha));
+        sample.starOffset = lerp(alpha, previous.starOffset, sample.starOffset);
+        sample.starRotation = angle_lerp(alpha, previous.starRotation, sample.starRotation);
+        sample.worldOffset = lerp(alpha, previous.worldOffset, sample.worldOffset);
+        sample.worldRotation = angle_lerp(alpha, previous.worldRotation, sample.worldRotation);
+    }
+
+    // Evaluate the nonlinear fades at the same instant as the orbiters, not
+    // from a blend of already quantized colors at the ends of the tick.
+    auto const& parameters = sample.definition->parameters;
+    sample.timeOfDay = parameters.dayLength
+                           ? std::fmod(sample.epochTime, static_cast<double>(sample.dayLength))
+                           : 0.0f;
+    sample.orbitAngle = sample_orbit_angle(sample.timeOfDay, sample.dayLength);
+    sample.skyAlpha = sky_alpha_(altitude);
+    sample.flashColor = sky_flash_color_(flashTimer);
     bool const unlit = in_orbit_or_warp(sample.type);
     float const cycle = unlit ? 3.0f
                               : sample_day_cycle(numericSettings_.dayTransitionTime,
                                                  sample.dayLength, sample.timeOfDay);
     sample.dayLevel = sample_day_level(cycle);
-    auto const& parameters = sample.definition->parameters;
     if (auto value = parameters.skyColoring.maybe_left_ref()) {
         auto const& coloring = value->get();
         auto const blend = sample_color_blend(cycle);
@@ -674,21 +705,6 @@ SkyRenderData Sky::render_data(float interpolation) const {
         sample.topRectColor = Color::PALETTE_CLEAR;
         sample.bottomRectColor = Color::PALETTE_CLEAR;
     }
-    sample.flashColor = sky_flash_color();
-
-    if (previousMotion_ && interpolation < 1.0f) {
-        float const alpha = std::clamp(interpolation, 0.0f, 1.0f);
-        auto const& previous = *previousMotion_;
-        sample.epochTime = std::lerp(previous.time, sample.epochTime, static_cast<double>(alpha));
-        sample.timeOfDay = parameters.dayLength
-                               ? std::fmod(sample.epochTime, static_cast<double>(sample.dayLength))
-                               : 0.0f;
-        sample.starOffset = lerp(alpha, previous.starOffset, sample.starOffset);
-        sample.starRotation = angle_lerp(alpha, previous.starRotation, sample.starRotation);
-        sample.worldOffset = lerp(alpha, previous.worldOffset, sample.worldOffset);
-        sample.worldRotation = angle_lerp(alpha, previous.worldRotation, sample.worldRotation);
-    }
-    sample.orbitAngle = sample_orbit_angle(sample.timeOfDay, sample.dayLength);
     return sample;
 }
 
@@ -697,7 +713,11 @@ void Sky::reset_presentation() {
 }
 
 void Sky::begin_update() {
-    previousMotion_ = PresentationMotion{time_, get_star_offset_(), get_star_rotation_(),
+    // The client publishes this tick's window altitude before the environment
+    // phase. The previous window is valid only within the same sky history.
+    float const previousAltitude = previousMotion_ ? previousMotion_->currentAltitude : altitude_;
+    previousMotion_ = PresentationMotion{time_, flashTimer_, previousAltitude, altitude_,
+                                         get_star_offset_(), get_star_rotation_(),
                                          get_world_offset_(), get_world_rotation_()};
 }
 

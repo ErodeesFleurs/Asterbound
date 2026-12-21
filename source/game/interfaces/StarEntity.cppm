@@ -262,8 +262,21 @@ public:
     bool is_slave() const;
 protected:
     explicit Entity(Root& root);
-    void capture_presentation_rotation(float rotation);
-    float sample_presentation_rotation(float rotation, float interpolation) const;
+    // Only entities that draw their controller rotation need these endpoints.
+    // An immediate network update can already have changed the controller
+    // before the next tick starts. Keep the last completed pose in that case.
+    struct PresentationRotation {
+        std::uint64_t epoch = std::numeric_limits<std::uint64_t>::max();
+        float previous = 0;
+        float current = 0;
+
+        void advance(std::uint64_t tickEpoch, float initial, float next) {
+            previous = epoch == tickEpoch ? current : initial;
+            current = next;
+            epoch = tickEpoch;
+        }
+        float sample(float interpolation, std::optional<float> travel = {}) const;
+    };
 
     void set_persistent(bool persistent);
     void set_keep_alive(bool keepAlive);
@@ -279,7 +292,6 @@ private:
     std::optional<std::reference_wrapper<World>> world_;
     EntityDamageTeam team_;
     std::uint64_t presentationEpoch_ = 0;
-    std::optional<float> previousPresentationRotation_;
 };
 
 template <typename EntityT>

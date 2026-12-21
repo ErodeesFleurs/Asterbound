@@ -183,7 +183,9 @@ private:
     std::shared_ptr<Renderer> renderer_;
     std::shared_ptr<AssetTextureGroup> textureGroup_;
 
-    double timer_;
+    static constexpr double RAY_TIMER_PERIOD = std::numbers::pi * 100000.0;
+    double previousTimer_ = 0;
+    double timer_ = 0;
     PerlinF rayPerlin_;
     SmallList<RayGeometry, RAY_COUNT> rays_;
     std::optional<RayStyle> rayStyle_;

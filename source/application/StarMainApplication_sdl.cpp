@@ -1166,11 +1166,17 @@ private:
         originalImguiCallbacks_ = {};
     }
 
+    static auto frame_time_() {
+        return std::chrono::time_point_cast<std::chrono::microseconds>(
+            std::chrono::steady_clock::now() + std::chrono::nanoseconds(500));
+    }
+
     struct PresentedFrame {
         ThreadedRenderer::FrameTicket ticket;
         ImDrawData* drawData = nullptr;
         Application::FrameTimings timings;
         std::chrono::time_point<std::chrono::steady_clock, std::chrono::microseconds> started{};
+        std::chrono::time_point<std::chrono::steady_clock, std::chrono::microseconds> sealed{};
         bool captureKeyboard = false;
         bool captureText = false;
         bool captureMouse = false;
@@ -1186,12 +1192,11 @@ private:
             frame = std::move(pendingFrame_);
             pendingFrame_.reset();
         }
-        auto finishStart = std::chrono::time_point_cast<std::chrono::microseconds>(
-            std::chrono::steady_clock::now() + std::chrono::nanoseconds(500));
+        auto finishStart = frame_time_();
+        frame->timings.queued = (finishStart - frame->sealed).count();
         vulkanRenderer_->set_gpu_timing_enabled(frame->gpuTimingEnabled);
         auto result = renderer_->consume_frame(frame->ticket);
-        auto presentStart = std::chrono::time_point_cast<std::chrono::microseconds>(
-            std::chrono::steady_clock::now() + std::chrono::nanoseconds(500));
+        auto presentStart = frame_time_();
         bool presented = false;
         if (result) {
             auto nativePresent = vulkanRenderer_->present(*frame->drawData);
@@ -1200,8 +1205,7 @@ private:
             else
                 presented = *nativePresent;
         }
-        auto presentEnd = std::chrono::time_point_cast<std::chrono::microseconds>(
-            std::chrono::steady_clock::now() + std::chrono::nanoseconds(500));
+        auto presentEnd = frame_time_();
         if (presented) {
             captureKeyboard_ = frame->captureKeyboard;
             captureText_ = frame->captureText;
@@ -1214,28 +1218,31 @@ private:
             frame->timings.gpu = vulkanRenderer_->gpu_timings();
         float rate = presented ? renderTicker_.tick() : completedRenderRate_;
         {
-            std::lock_guard lock(pipelineMutex_);
+            // Input already polled used the previous frame's capture policy
+            // and must see its camera too. One frame in flight means one cut
+            // in the event stream, including when the stream is empty.
+            std::lock_guard lock(eventMutex_);
             completedTimings_ = frame->timings;
             completedRenderRate_ = rate;
             if (!result)
                 pipelineError_.emplace(std::move(result.error()));
-            frameCompleted_ = true;
+            completedAfter_ = ownerEvents_.size();
             framePresented_ = presented;
         }
         dispatcher_.wake();
     }
 
-    [[nodiscard]] std::expected<void, StarException> acknowledge_frame_(bool wait) {
+    [[nodiscard]] std::expected<void, StarException> acknowledge_frame_() {
         while (ownerFrame_) {
             auto observed = dispatcher_.generation();
             bool completed;
             bool presented = false;
             std::optional<StarException> error;
             {
-                std::lock_guard lock(pipelineMutex_);
-                completed = frameCompleted_;
+                std::lock_guard lock(eventMutex_);
+                completed = completedAfter_.has_value();
                 if (completed) {
-                    frameCompleted_ = false;
+                    completedAfter_.reset();
                     renderRate_ = completedRenderRate_;
                     presented = framePresented_;
                     application_->record_frame_timings(completedTimings_);
@@ -1244,8 +1251,7 @@ private:
                 }
             }
             if (!completed) {
-                if (!wait)
-                    return {};
+                // Only shutdown can arrive before the completion marker.
                 dispatcher_.wait(observed, std::chrono::milliseconds(10));
                 continue;
             }
@@ -1274,20 +1280,18 @@ private:
             if (auto initialized = application_->initialize_renderer(renderer_); !initialized)
                 return std::unexpected(std::move(initialized.error()));
             updateTicker_.reset();
-            scheduler_.reset(std::chrono::time_point_cast<std::chrono::microseconds>(
-                std::chrono::steady_clock::now() + std::chrono::nanoseconds(500)));
+            auto frameStart = frame_time_();
+            scheduler_.reset(frameStart);
+            Application::FrameTimings timings;
             while (!quitRequested_) {
                 auto observed = dispatcher_.generation();
-                auto frameStart = std::chrono::time_point_cast<std::chrono::microseconds>(
-                    std::chrono::steady_clock::now() + std::chrono::nanoseconds(500));
-                if (auto acknowledged = acknowledge_frame_(false); !acknowledged)
-                    return std::unexpected(std::move(acknowledged.error()));
+                auto eventStart = frame_time_();
                 if (auto error = take_audio_error_())
                     return std::unexpected(std::move(*error));
                 if (auto events = process_owner_events_(); !events)
                     return std::unexpected(std::move(events.error()));
-                auto updateStart = std::chrono::time_point_cast<std::chrono::microseconds>(
-                    std::chrono::steady_clock::now() + std::chrono::nanoseconds(500));
+                auto updateStart = frame_time_();
+                timings.events += (updateStart - eventStart).count();
                 unsigned updatesDue = scheduler_.updates_due(updateStart, maxFrameSkip_);
                 auto epoch = scheduler_.update_epoch();
                 unsigned updateCount = 0;
@@ -1300,10 +1304,9 @@ private:
                         break;
                     }
                 }
-                // Void native state is coalesced by the main event pump.
-                auto renderStart = std::chrono::time_point_cast<std::chrono::microseconds>(
-                    std::chrono::steady_clock::now() + std::chrono::nanoseconds(500));
-                bool prepared = false;
+                auto renderStart = frame_time_();
+                timings.updates += (renderStart - updateStart).count();
+                timings.updateCount += updateCount;
                 bool renderSuspended = renderSuspended_.load(std::memory_order_relaxed);
                 if (!renderSuspended && !ownerFrame_ && !quitRequested_ &&
                     scheduler_.begin_render(renderStart)) {
@@ -1321,38 +1324,30 @@ private:
                     // Backend setup can wait on main. Sample presentation only once that
                     // handshake and renderer setup have completed, without moving either
                     // the fixed-update deadline or the frame-start render reservation.
-                    renderInterpolation_ = scheduler_.interpolation(
-                        std::chrono::time_point_cast<std::chrono::microseconds>(
-                            std::chrono::steady_clock::now() + std::chrono::nanoseconds(500)));
+                    renderInterpolation_ = scheduler_.interpolation(frame_time_());
                     setImguiPresentationActive(true);
                     auto rendered = application_->render();
                     setImguiPresentationActive(false);
                     if (!rendered)
                         return std::unexpected(std::move(rendered.error()));
-                    auto finishStart = std::chrono::time_point_cast<std::chrono::microseconds>(
-                        std::chrono::steady_clock::now() + std::chrono::nanoseconds(500));
+                    auto finishStart = frame_time_();
                     if (auto finished = renderer_->finish_frame(); !finished)
                         return std::unexpected(std::move(finished.error()));
-                    auto guiStart = std::chrono::time_point_cast<std::chrono::microseconds>(
-                        std::chrono::steady_clock::now() + std::chrono::nanoseconds(500));
+                    auto guiStart = frame_time_();
                     ImGui::Render();
                     imguiFrameActive = false;
                     auto& io = ImGui::GetIO();
                     auto ticket = renderer_->frame_ticket();
                     ownerFrame_ = ticket;
+                    auto sealed = frame_time_();
+                    timings.render = (finishStart - renderStart).count();
+                    timings.finish = (guiStart - finishStart).count();
+                    timings.gui = (sealed - guiStart).count();
                     PresentedFrame frame{ticket,
                                          ImGui::GetDrawData(),
-                                         {(updateStart - frameStart).count(),
-                                          (renderStart - updateStart).count(),
-                                          (finishStart - renderStart).count(),
-                                          (guiStart - finishStart).count(),
-                                          (std::chrono::time_point_cast<std::chrono::microseconds>(
-                                               std::chrono::steady_clock::now() +
-                                               std::chrono::nanoseconds(500)) -
-                                           guiStart)
-                                              .count(),
-                                          0, 0, 0, updateCount},
-                                         frameStart,
+                                         std::exchange(timings, {}),
+                                         std::exchange(frameStart, sealed),
+                                         sealed,
                                          io.WantCaptureKeyboard,
                                          io.WantTextInput,
                                          io.WantCaptureMouse,
@@ -1362,28 +1357,20 @@ private:
                         pendingFrame_.emplace(std::move(frame));
                     }
                     dispatcher_.wake();
-                    prepared = true;
                 }
                 if (signalHandler_->interrupted())
                     quitRequested_ = true;
                 if (!quitRequested_ && standaloneUpdate_.poll())
                     quitRequested_ = true;
-                auto throttleStart = std::chrono::time_point_cast<std::chrono::microseconds>(
-                    std::chrono::steady_clock::now() + std::chrono::nanoseconds(500));
                 if (!quitRequested_) {
+                    auto throttleStart = frame_time_();
                     auto sleep = ownerFrame_ || renderSuspended
                                      ? scheduler_.update_sleep_time(throttleStart)
                                      : scheduler_.sleep_time(throttleStart);
-                    if (sleep > std::chrono::duration<double>::zero())
+                    if (sleep > std::chrono::duration<double>::zero()) {
                         dispatcher_.wait(observed, sleep);
-                }
-                if (!prepared) {
-                    auto end = std::chrono::time_point_cast<std::chrono::microseconds>(
-                        std::chrono::steady_clock::now() + std::chrono::nanoseconds(500));
-                    application_->record_frame_timings(
-                        {(updateStart - frameStart).count(), (renderStart - updateStart).count(), 0,
-                         0, 0, 0, (end - throttleStart).count(), (end - frameStart).count(),
-                         updateCount, application_->frame_timings().gpu});
+                        timings.throttle += (frame_time_() - throttleStart).count();
+                    }
                 }
             }
             return {};
@@ -1391,7 +1378,7 @@ private:
         setImguiPresentationActive(false);
         if (imguiFrameActive)
             ImGui::EndFrame();
-        if (auto acknowledged = acknowledge_frame_(true); !acknowledged && result)
+        if (auto acknowledged = acknowledge_frame_(); !acknowledged && result)
             result = std::unexpected(std::move(acknowledged.error()));
         return result;
     }
@@ -1655,26 +1642,32 @@ private:
                 });
         }
 
-        void set_normal_window(Vec2U windowSize) override {
-            parent.dispatcher_.invoke([&]() {
-                auto const& window = parent.sdlWindow_;
-                if (parent.windowMode_ != WindowMode::Normal || parent.windowSize_ != windowSize) {
-                    if (parent.windowMode_ == WindowMode::Fullscreen)
-                        SDL_SetWindowFullscreen(window.get(), 0);
-                    else if (parent.windowMode_ == WindowMode::Borderless)
-                        SDL_SetWindowBordered(window.get(), true);
-                    else if (parent.windowMode_ == WindowMode::Maximized)
-                        SDL_RestoreWindow(window.get());
-
-                    SDL_SetWindowBordered(window.get(), true);
-                    SDL_SetWindowSize(window.get(), windowSize[0], windowSize[1]);
-                    SDL_SetWindowPosition(window.get(), SDL_WINDOWPOS_CENTERED,
-                                          SDL_WINDOWPOS_CENTERED);
-
-                    parent.windowMode_ = WindowMode::Normal;
-                    parent.windowSize_ = windowSize;
-                }
-            });
+        [[nodiscard]] std::expected<void, StarException>
+        set_normal_window(Vec2U windowSize) override {
+            // Leaving fullscreen can restore the requested size without SDL
+            // emitting a resize. Publish it to the owner just as on entry.
+            return change_window_mode_(WindowMode::Normal, windowSize,
+                                       [&]() -> std::expected<Vec2U, StarException> {
+                                           auto const& window = parent.sdlWindow_;
+                                           if (parent.windowMode_ == WindowMode::Fullscreen &&
+                                               !SDL_SetWindowFullscreen(window.get(), false))
+                                               return window_change_error_("leave fullscreen");
+                                           if (parent.windowMode_ == WindowMode::Maximized &&
+                                               !SDL_RestoreWindow(window.get()))
+                                               return window_change_error_("restore the window");
+                                           if (parent.windowMode_ == WindowMode::Borderless &&
+                                               !SDL_SetWindowBordered(window.get(), true))
+                                               return window_change_error_(
+                                                   "restore the window border");
+                                           if (!SDL_SetWindowSize(window.get(), windowSize[0],
+                                                                  windowSize[1]))
+                                               return window_change_error_("resize the window");
+                                           // Positioning is advisory on compositors such as Wayland.
+                                           SDL_SetWindowPosition(window.get(),
+                                                                 SDL_WINDOWPOS_CENTERED,
+                                                                 SDL_WINDOWPOS_CENTERED);
+                                           return windowSize;
+                                       });
         }
 
         void set_maximized_window() override {
@@ -2110,18 +2103,14 @@ private:
                        event.window.windowID == windowId) {
                 focused_.store(false, std::memory_order_relaxed);
                 mouseButtonOwners_.fill(MouseButtonOwner::None);
-                std::lock_guard lock(eventMutex_);
-                ownerEvents_.emplace_back(OwnerEvent{.focusLost = true});
+                queue_owner_event_(OwnerEvent{.focusLost = true});
             } else if (event.type == SDL_EVENT_QUIT) {
-                std::lock_guard lock(eventMutex_);
-                ownerEvents_.emplace_back(OwnerEvent{.quit = true});
+                queue_owner_event_(OwnerEvent{.quit = true});
                 starEvent.reset();
             }
 
-            if (starEvent) {
-                std::lock_guard lock(eventMutex_);
-                ownerEvents_.emplace_back(OwnerEvent{.input = std::move(starEvent)});
-            }
+            if (starEvent)
+                queue_owner_event_(OwnerEvent{.input = std::move(starEvent)});
         }
         auto flags = SDL_GetWindowFlags(sdlWindow_.get());
         bool suspended = (flags & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN)) ||
@@ -2143,8 +2132,6 @@ private:
                 textInputArea_ = *pendingTextInputArea_;
                 pendingTextInputArea_.reset();
             }
-            if (!ownerEvents_.empty() || nativeError_)
-                dispatcher_.wake();
         }
         // Pair the latest request with the final height from the event batch.
         apply_text_input_area_(textInputAreaChanged);
@@ -2256,9 +2243,17 @@ private:
         return application_->window_changed(mode, size);
     }
 
-    void queue_window_changed_() {
+    void queue_owner_event_(OwnerEvent event) {
         std::lock_guard lock(eventMutex_);
-        ownerEvents_.emplace_back(OwnerEvent{.window = std::pair{windowMode_, windowSize_}});
+        ownerEvents_.emplace_back(std::move(event));
+        // Repeatedly waking on an undrained queue also wakes the native pump
+        // itself and busy-spins while ClientLogic is preparing a slow frame.
+        if (ownerEvents_.size() == 1)
+            dispatcher_.wake();
+    }
+
+    void queue_window_changed_() {
+        queue_owner_event_(OwnerEvent{.window = std::pair{windowMode_, windowSize_}});
     }
 
     void record_native_error_(StarException error) {
@@ -2269,13 +2264,23 @@ private:
     }
 
     [[nodiscard]] std::expected<void, StarException> process_owner_events_() {
+        std::optional<std::size_t> completedAfter;
         {
             std::lock_guard lock(eventMutex_);
             if (nativeError_)
                 return std::unexpected(std::move(*std::exchange(nativeError_, {})));
             ownerEvents_.swap(ownerEventScratch_);
+            completedAfter = completedAfter_;
         }
-        for (auto const& event : ownerEventScratch_) {
+        // Leave the completion available to the shutdown drain if an earlier
+        // input callback fails. Never hold the queue lock across callbacks.
+        for (std::size_t i = 0;; ++i) {
+            if (completedAfter == i)
+                if (auto acknowledged = acknowledge_frame_(); !acknowledged)
+                    return std::unexpected(std::move(acknowledged.error()));
+            if (i == ownerEventScratch_.size())
+                break;
+            auto const& event = ownerEventScratch_[i];
             if (event.window)
                 if (auto changed =
                         notify_window_changed_(event.window->first, event.window->second);
@@ -2653,12 +2658,12 @@ private:
     std::mutex pipelineMutex_;
     std::optional<PresentedFrame> pendingFrame_;
     std::optional<ThreadedRenderer::FrameTicket> ownerFrame_;
+    std::mutex eventMutex_;
     Application::FrameTimings completedTimings_;
     float completedRenderRate_ = 0.0f;
-    bool frameCompleted_ = false;
+    std::optional<std::size_t> completedAfter_;
     bool framePresented_ = false;
     std::optional<StarException> pipelineError_;
-    std::mutex eventMutex_;
     std::vector<OwnerEvent> ownerEvents_;
     std::vector<OwnerEvent> ownerEventScratch_;
     std::vector<ImguiEvent> imguiEvents_;

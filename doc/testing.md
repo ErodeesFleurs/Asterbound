@@ -297,8 +297,10 @@ See [native output rules](development.md#logging-and-native-process-output).
 - Keep cancellation, fresh-worker restart/reconfiguration, duplicate start,
   writer priority and real blocking-socket close coverage. Readiness wakeups and
   buffered delivery after close are distinct. `fixed_scheduler_tests` covers
-  pacing, catch-up, clock discontinuities, invalid rates and slow presents without
-  assets.
+  pacing from 30 to 360 Hz, fractional and unlimited caps, catch-up at rounded
+  deadlines, clock discontinuities, invalid rates and slow presents without
+  assets. Run `ApplicationPacing.*` on an isolated display to check input
+  order across a presentation and tick accounting under a low render cap.
 - Exercise failed assets through cache clearing, unrelated queue draining and
   repaired hot reload. Collection repairs must preserve unknown providers,
   versions and bytes, reject partial matches, and cover CRLF, patch order and

@@ -171,6 +171,7 @@ private:
     RectF collisionRect_;
     RectF boundingBox_;
     float rotationRate_ = 0.0f;
+    PresentationRotation presentationRotation_;
     // Actual unwrapped angular travel preserves fast authored falling spins.
     float presentationRotationTravel_ = 0.0f;
     float rotationFallThreshold_ = 0.0f;

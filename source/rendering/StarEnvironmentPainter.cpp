@@ -39,7 +39,6 @@ EnvironmentPainter::EnvironmentPainter(ConstructionKey, Root& root,
     : content_(root.content()),
       random_(root.presentation_random()),
       renderer_(std::move(renderer)),
-      timer_(0),
       rayPerlin_(std::move(rayPerlin)) {}
 
 std::expected<std::shared_ptr<EnvironmentPainter>, StarException>
@@ -59,9 +58,9 @@ EnvironmentPainter::create(Root& root, std::shared_ptr<Renderer> renderer) {
 }
 
 void EnvironmentPainter::update(float dt) {
-    // Allows the rays to change alpha with time.
-    timer_ += dt;
-    timer_ = std::fmod(timer_, std::numbers::pi * 100000.0);
+    // Retain an unwrapped interval so a rollover never sweeps backwards.
+    previousTimer_ = std::fmod(timer_, RAY_TIMER_PERIOD);
+    timer_ = previousTimer_ + dt;
 }
 
 std::expected<std::int64_t, StarException> EnvironmentPainter::begin_frame() {
@@ -771,8 +770,10 @@ EnvironmentPainter::draw_orbiter_(float pixelRatio, Vec2F const& screenSize,
 
     if (orbiter.type == SkyOrbiterType::Sun) {
         alpha = sky.dayLevel;
+        double const time = std::lerp(previousTimer_, timer_, double(sky.presentationAlpha));
         if (auto result = draw_rays_(pixelRatio, sky, position,
-                                     std::max(screenSize[0], screenSize[1]), timer_, sky.skyAlpha);
+                                     std::max(screenSize[0], screenSize[1]),
+                                     std::fmod(time, RAY_TIMER_PERIOD), sky.skyAlpha);
             !result)
             return std::unexpected(std::move(result.error()));
     }

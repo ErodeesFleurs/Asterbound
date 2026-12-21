@@ -380,6 +380,20 @@ For CPU accounting, A/A controls and limits on performance claims, see
 
 Each scheduler pass performs at most `maxFrameSkip + 1` due simulation ticks. Backward clock changes or more than 250 ms of accumulated debt resynchronize deadlines with one immediately due tick, avoiding unbounded catch-up. While a frame is in flight, the worker waits for logic deadlines independently of presentation; completion also wakes it. Native window/clipboard/SDK operations and ordered renderer queries or configuration changes remain synchronous main-thread barriers and can delay their caller.
 
+Changing the display cap preserves motion history and the last displayed input
+camera. Changing the simulation rate resets the interpolation endpoints without
+issuing an extra display slot. Input collected before a presentation uses the
+old camera even if it is delivered after that frame completes. Later events use
+the newly displayed camera; skipped presentations do not switch it.
+Returning to windowed mode restores the viewport and HUD even when the
+window system sends no separate resize event.
+
+The debug display retains the last completed submission across logic-only
+passes. Its update count includes every tick since the preceding submission.
+`queue` measures the CPU interval from sealing commands to main-thread
+consumption, not GPU execution or scanout. Totals for adjacent frames can
+overlap and are not display intervals.
+
 ### Presentation and tick-owned effects
 
 World presentation samples the previous and current fixed-tick states, normally adding one simulation tick of visual latency without extrapolating gameplay. Entity positions, supported native animation transforms, particles and the camera share the display sample. Pausing displays the current state. World/player replacement, reloads, native teleports and large corrections invalidate presentation history; authored small teleports can call [`mcontroller.resetPresentation()`](lua/movementcontroller.md). Continuous movement must not reset it each tick.
@@ -409,10 +423,18 @@ orbital motion, star/world offsets and wrapped rotations. Only displaying client
 retain the compact motion endpoints; headless simulation does not capture them.
 Clock corrections, sky replacement, flight-phase changes and explicit world
 presentation resets discard that history instead of sweeping across a jump.
-Lighting, sky colors, audio and flight events remain tick-owned. Wind-driven
-parallax integrals also advance only on ticks, but their direction, magnitude and
-signed-time endpoints are sampled at the display alpha. Clock corrections and
-presentation resets do not blend unrelated wind histories.
+Sky colors, altitude, flashes, sun rays and time-dependent parallax follow
+the sampled sky. Fractional cloud orbits continue across day boundaries.
+Gameplay lighting queries, audio and flight events remain tick-owned.
+Wind-driven parallax integrals also advance only on ticks, but their
+direction, magnitude and signed-time endpoints use the same display sample.
+Clock corrections and presentation resets do not blend unrelated wind histories.
+
+Projectiles and falling plants retain their preceding orientation even when a
+network update arrives before the next simulation tick. Corrections follow
+the short arc; a falling tree's own rotation keeps its direction of travel.
+Large particle batches can sample motion on workers. The client finishes
+animation and appearance in the original draw order before publishing the frame.
 
 A sky frame retains the definition it sampled. Changing the world's sky cannot
 replace the moons, horizon images, or star atlas of a frame already in flight.

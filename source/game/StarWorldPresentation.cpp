@@ -972,8 +972,8 @@ std::expected<void, StarException> WorldClient::WorldPresentation::update_weathe
 }
 
 std::expected<void, StarException>
-WorldClient::WorldPresentation::sample_parallax(ContentSnapshot const& content, Sky const& sky,
-                                                ClientWeather const& weather, float interpolation,
+WorldClient::WorldPresentation::sample_parallax(ContentSnapshot const& content,
+                                                ClientWeather const& weather,
                                                 WorldRenderData& renderData) const {
     auto layers = renderData.parallaxLayers.sample_sources(currentParallax_, nextParallax_,
                                                            weatherParallax_.overlay);
@@ -983,9 +983,8 @@ WorldClient::WorldPresentation::sample_parallax(ContentSnapshot const& content, 
         float const nextAlpha = std::min(1.0f, (1.0f - remaining) * 2);
         float const weatherIntensity = weather.weather_intensity();
         bool const fading = !parallaxFadeTimer.ready();
-        float const windInterpolation =
-            renderData.skyRenderData.epochTime == sky.epoch_time() ? 1.0f : interpolation;
-        auto const windTimeSample = windTime.sample(windInterpolation);
+        auto const& sky = renderData.skyRenderData;
+        auto const windTimeSample = windTime.sample(sky.presentationAlpha);
         std::shared_ptr<FunctionDatabase const> functions;
         for (auto& sample : layers) {
             auto const& layer = sample.layer.get();
@@ -1011,7 +1010,7 @@ WorldClient::WorldPresentation::sample_parallax(ContentSnapshot const& content, 
                     layerWindTime = windTimeSample[1] * *layer.windSpeedMultiplier;
                 }
 
-                sample.parallaxOffset[0] += horizontalSpeed * layerWindTime / sky.day_length();
+                sample.parallaxOffset[0] += horizontalSpeed * layerWindTime / sky.dayLength;
                 sample.speed[0] = 0.0f;
             }
 
@@ -1025,7 +1024,7 @@ WorldClient::WorldPresentation::sample_parallax(ContentSnapshot const& content, 
                 auto correlation = functions->named_function(layer.timeOfDayCorrelation);
                 if (!correlation)
                     return std::unexpected(std::move(correlation.error()));
-                auto factor = (*correlation)->evaluate(sky.time_of_day() / sky.day_length());
+                auto factor = (*correlation)->evaluate(sky.timeOfDay / sky.dayLength);
                 if (!factor)
                     return std::unexpected(std::move(factor.error()));
                 sample.alpha *= std::clamp(static_cast<float>(*factor), 0.0f, 1.0f);
@@ -1148,7 +1147,10 @@ WorldClient::render(WorldRenderData& renderData, unsigned bufferTiles,
         return {};
     float const interpolation = presentation.interpolation();
     renderData.geometry = worldState_.geometry();
-    presentation_.particles->sample_particles(interpolation, renderData.particles);
+    if (auto sampled = presentation_.particles->sample_particles(
+            interpolation, renderData.particles, root().simulation_batches());
+        !sampled)
+        return sampled;
 
     RectI window = replication_.clientState->window();
     RectI tileRange = window.padded(bufferTiles);
@@ -1452,8 +1454,7 @@ WorldClient::render(WorldRenderData& renderData, unsigned bufferTiles,
                                                              weatherAsset, environmentBiome);
         !updated)
         return updated;
-    if (auto sampled = presentation_.sample_parallax(content, *worldState_.sky, *weather_,
-                                                     interpolation, renderData);
+    if (auto sampled = presentation_.sample_parallax(content, *weather_, renderData);
         !sampled)
         return sampled;
 

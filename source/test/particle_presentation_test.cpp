@@ -23,6 +23,7 @@ import star.particle;
 import star.particle_manager;
 import star.rect;
 import star.root;
+import star.simulation_batches;
 import star.string;
 import star.tile_sector_array;
 import star.vector;
@@ -708,6 +709,78 @@ const GameTestRegistration
                           EXPECT_EQ(actual.timeToLive, reference[i].timeToLive);
                       }
                   });
+
+const GameTestRegistration PARTICLE_FRAME_BATCHES(
+    "ParticlePresentation", "BatchedFramesMatchSerialAcrossPayloadChangesAndCompaction",
+    [](GameTest& fixture) {
+        WorldGeometry geometry(100, 100);
+        auto tiles = std::make_shared<ClientTileSectorArray>(geometry.size());
+        ParticleManager manager(fixture.root(), geometry, tiles);
+        auto batches = fixture.root().simulation_batches();
+        List<ParticleSample> serial, frame;
+        auto compare = [&](float alpha) {
+            manager.sample_particles(alpha, serial);
+            auto sampled = manager.sample_particles(alpha, frame, batches);
+            ASSERT_TRUE(sampled) << sampled.error().what();
+            ASSERT_EQ(frame.size(), serial.size());
+            for (std::size_t i = 0; i != frame.size(); ++i) {
+                auto const& a = frame[i];
+                auto const& b = serial[i];
+                ASSERT_EQ(a.position, b.position) << i;
+                ASSERT_EQ(a.velocity, b.velocity) << i;
+                ASSERT_EQ(a.rotation, b.rotation) << i;
+                ASSERT_EQ(a.timeToLive, b.timeToLive) << i;
+                ASSERT_EQ(a.size, b.size) << i;
+                ASSERT_EQ(a.color, b.color) << i;
+                ASSERT_EQ(a.light, b.light) << i;
+                ASSERT_EQ(a.type, b.type) << i;
+                ASSERT_EQ(a.string, b.string) << i;
+                ASSERT_EQ(a.image, b.image) << i;
+                ASSERT_EQ(a.animation.has_value(), b.animation.has_value()) << i;
+                if (b.animation)
+                    ASSERT_EQ(a.animation->playback_state().timer,
+                              b.animation->playback_state().timer) << i;
+            }
+        };
+
+        auto first = moving_particle();
+        first.timeToLive = 0.75f;
+        manager.add(std::move(first));
+        compare(0);
+        auto animation = Animation::create(fixture.root(), JsonObject{{"mode", "LoopForever"},
+                                                                      {"animationCycle", 1.0},
+                                                                      {"frameNumber", 8},
+                                                                      {"frames", "/sheet.png"},
+                                                                      {"centered", false}});
+        ASSERT_TRUE(animation) << animation.error().what();
+        for (int i = 1; i < 4099; ++i) {
+            auto p = moving_particle();
+            p.angularVelocity = float(i);
+            if (i == 2050) {
+                p.type = Particle::Type::Animated;
+                p.animation = std::move(*animation);
+            } else if (i == 4098) {
+                p.type = Particle::Type::Text;
+                p.string = "last";
+            } else if (i % 17 == 0) {
+                p.type = Particle::Type::Textured;
+                p.image = AssetPath("/before.png");
+                p.destructionAction = Particle::DestructionAction::Image;
+                p.destructionImage = AssetPath("/after.png");
+                p.timeToLive = 0.25f;
+                p.destructionTime = 1;
+            }
+            manager.add(std::move(p));
+        }
+        compare(1);
+        for (int tick = 0; tick != 2; ++tick) {
+            ASSERT_TRUE(manager.update(0.5f, RectF(0, 0, 100, 100), 0));
+            for (float alpha : {0.75f, -0.5f, 1.5f, 0.25f})
+                compare(alpha);
+        }
+        manager.clear();
+        compare(0);
+    });
 
 const GameTestRegistration PARTICLE_COLUMN_BOUNDARIES(
     "ParticlePresentation", "CompactedColumnsMatchStandaloneAcrossLifetimeAndTrailBoundaries",

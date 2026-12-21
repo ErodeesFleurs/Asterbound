@@ -47,6 +47,7 @@ public:
         std::int64_t finish = 0;
         std::int64_t gui = 0;
         std::int64_t present = 0;
+        std::int64_t queued = 0;
         std::int64_t throttle = 0;
         std::int64_t total = 0;
         unsigned updateCount = 0;
@@ -109,8 +110,9 @@ public:
 
     std::shared_ptr<ApplicationController> const& app_controller() const;
     std::shared_ptr<Renderer> const& renderer() const;
-    // Application owner only. CPU fields are wall-clock microseconds for the
-    // previous iteration; preparation, submission and waiting may overlap.
+    // Owner only. The last completed submission includes all owner passes
+    // since the preceding seal, even those with no render. CPU microseconds;
+    // the previous frame's backend work can overlap this frame's owner work.
     FrameTimings const& frame_timings() const {
         return frameTimings_;
     }

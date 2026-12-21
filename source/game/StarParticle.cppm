@@ -123,6 +123,14 @@ private:
                  PresentationState const& previous, Destruction destruction,
                  WorldGeometry const& geometry, float alpha, float timestep,
                  std::uint64_t identity);
+    bool matches_payload_(Type currentType, bool destroyed, std::uint64_t identity) const {
+        return presentationIdentity_ == identity && type == currentType &&
+               destructionSet == destroyed;
+    }
+    void sample_payload_(ParticlePayload const& payload, Type currentType, bool destroyed,
+                         PresentationState const& previous, float elapsed, std::uint64_t identity);
+    void sample_pose_(PresentationState const& current, PresentationState const& previous,
+                      Destruction destruction, WorldGeometry const& geometry, float alpha);
     std::uint64_t presentationIdentity_ = 0;
 };
 

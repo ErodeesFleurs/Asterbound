@@ -26,18 +26,21 @@ public:
     // previous simulation sample until the first update, so initial alpha is 1.
     void reset(TimePoint now) {
         lastObserved_ = now;
-        nextUpdate_ = after_(now + updatePeriod_, now);
         nextRender_ = now;
-        ++updateEpoch_;
-        hasUpdated_ = false;
         initialized_ = true;
-        ++epoch_;
+        reset_simulation_(now);
     }
 
     void set_update_rate(double rate, TimePoint now) {
         if (auto period = period_for_(rate); period && *period != updatePeriod_) {
             updatePeriod_ = *period;
-            reset(now);
+            // A new step invalidates motion history, not an already reserved frame.
+            if (initialized_ && now >= lastObserved_ && now - lastObserved_ <= MAXIMUM_DEBT) {
+                lastObserved_ = now;
+                reset_simulation_(now);
+            } else {
+                reset(now);
+            }
         }
     }
 
@@ -50,9 +53,10 @@ public:
                           : period_for_(rate);
         if (period && *period != renderPeriod_) {
             observe_(now);
+            // Changing only the cap must not invalidate a displayed input camera
+            // or discard the two simulation endpoints used by the next sample.
             renderPeriod_ = *period;
             nextRender_ = now;
-            ++epoch_;
         }
     }
 
@@ -137,15 +141,35 @@ private:
             std::nextafter(now.time_since_epoch().count(), std::numeric_limits<double>::max())));
     }
 
+    void reset_simulation_(TimePoint now) {
+        nextUpdate_ = after_(now + updatePeriod_, now);
+        hasUpdated_ = false;
+        ++updateEpoch_;
+        ++epoch_;
+    }
+
     static double advance_(TimePoint& deadline, TimePoint now, Duration period) {
-        auto elapsed = now - deadline;
-        if (elapsed < period) {
-            deadline = after_(deadline + period, now);
+        // Compare the rounded absolute deadline. Subtracting two large time
+        // points can make an exactly due second tick look a fraction early.
+        auto following = deadline + period;
+        if (following > now) {
+            deadline = following;
             return 1.0;
         }
-        double due = std::floor(elapsed / period) + 1.0;
+        double due = std::floor((now - deadline) / period) + 1.0;
         // A capped render may remain suspended long enough for the quotient to overflow.
-        deadline = after_(is_finite(due) ? deadline + due * period : now, now);
+        if (!is_finite(due)) {
+            deadline = after_(now, now);
+            return due;
+        }
+        auto next = deadline + due * period;
+        if (next <= now && following > deadline) {
+            // The quotient rounded down across an integer boundary. Consume
+            // that slot now instead of scheduling another nearly immediate tick.
+            ++due;
+            next = deadline + due * period;
+        }
+        deadline = after_(next, now);
         return due;
     }
 

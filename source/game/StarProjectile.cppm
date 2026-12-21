@@ -243,6 +243,8 @@ private:
 
     int bounces_;
 
+    PresentationRotation presentationRotation_;
+    int previousFrame_ = 0;
     int frame_ = 0;
     float animationCycle_;
     float timePerFrame_;
