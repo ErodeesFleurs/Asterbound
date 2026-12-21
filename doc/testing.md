@@ -150,6 +150,24 @@ Exercise atlas cell reuse and repeated ping-pong passes with native pixel
 readback and synchronization validation. Use integer byte tolerances under
 fast-math, and check validation output through teardown.
 
+Set `ASTERBOUND_FRAME_STATS=1` to log one `cpu-frame` to stderr per successful
+presentation. Redirect stderr to a file and run `python3 scripts/ci/frame-stats.py
+capture.log` on a continuous steady-state segment. Exclude startup, loading,
+minimization and resolution transitions. The report uses nearest-rank P50/P95/P99.
+FPS uses consecutive present-return intervals; 1% low is the reciprocal of the
+mean of the slowest 1% (rounded up, at least 100 intervals). Negative readings
+are unavailable and omitted.
+
+`simulation_us` totals owner update batches, including deadline bookkeeping.
+`setup_us` includes the main-thread handshake, `prepare_us` the application
+render callback, `seal_us` command sealing, `queue_us` the sealed frame wait,
+and `consume_us` native command replay. These are elapsed times and can overlap
+work on another thread. `input_us` starts at the oldest input enqueued for the
+frame and ends at present return, not hardware input or display scanout. A frame
+that fails to present contributes no input sample. GPU submissions have their
+own numbering; do not join them to CPU tickets by line number. Capture a separate
+run without GPU diagnostics when measuring throughput.
+
 Set `ASTERBOUND_VK_STATS=1` to log completed slots as they are reused.
 `slot_ms` measures the CPU completion wait and `acquire_ms` the WSI acquire call.
 `gpu_front_ms` spans top-of-pipe through the first transfer timestamp, including

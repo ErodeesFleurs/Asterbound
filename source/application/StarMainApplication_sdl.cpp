@@ -1171,6 +1171,13 @@ private:
             std::chrono::steady_clock::now() + std::chrono::nanoseconds(500));
     }
 
+    using FrameClock =
+        std::chrono::time_point<std::chrono::steady_clock, std::chrono::microseconds>;
+    bool const traceFrames_ = std::getenv("ASTERBOUND_FRAME_STATS") != nullptr;
+    std::optional<FrameClock> queuedInput_;  // Protected by eventMutex_.
+    std::optional<FrameClock> ownerInput_;
+    std::optional<FrameClock> lastPresent_;
+
     struct PresentedFrame {
         ThreadedRenderer::FrameTicket ticket;
         ImDrawData* drawData = nullptr;
@@ -1181,6 +1188,8 @@ private:
         bool captureText = false;
         bool captureMouse = false;
         bool gpuTimingEnabled = false;
+        std::optional<FrameClock> input;
+        std::int64_t setupUs = 0;
     };
 
     void consume_pending_frame_() {
@@ -1230,6 +1239,20 @@ private:
             framePresented_ = presented;
         }
         dispatcher_.wake();
+        if (traceFrames_ && presented) {
+            auto const& t = frame->timings;
+            auto previous = std::exchange(lastPresent_, presentEnd);
+            std::println(stderr,
+                         "cpu-frame {} interval_us={} updates={} simulation_us={} setup_us={} "
+                         "prepare_us={} gui_us={} seal_us={} queue_us={} consume_us={} "
+                         "present_us={} input_us={} width={} height={}",
+                         frame->ticket.generation, previous ? (presentEnd - *previous).count() : -1,
+                         t.updateCount, t.updates, frame->setupUs, t.render - frame->setupUs, t.gui,
+                         t.finish - (presentStart - finishStart).count(), t.queued,
+                         (presentStart - finishStart).count(), t.present,
+                         frame->input ? (presentEnd - *frame->input).count() : -1, windowSize_[0],
+                         windowSize_[1]);
+        }
     }
 
     [[nodiscard]] std::expected<void, StarException> acknowledge_frame_() {
@@ -1324,7 +1347,8 @@ private:
                     // Backend setup can wait on main. Sample presentation only once that
                     // handshake and renderer setup have completed, without moving either
                     // the fixed-update deadline or the frame-start render reservation.
-                    renderInterpolation_ = scheduler_.interpolation(frame_time_());
+                    auto prepared = frame_time_();
+                    renderInterpolation_ = scheduler_.interpolation(prepared);
                     setImguiPresentationActive(true);
                     auto rendered = application_->render();
                     setImguiPresentationActive(false);
@@ -1351,7 +1375,9 @@ private:
                                          io.WantCaptureKeyboard,
                                          io.WantTextInput,
                                          io.WantCaptureMouse,
-                                         application_->gpu_timing_enabled()};
+                                         application_->gpu_timing_enabled(),
+                                         std::exchange(ownerInput_, {}),
+                                         (prepared - renderStart).count()};
                     {
                         std::lock_guard lock(pipelineMutex_);
                         pendingFrame_.emplace(std::move(frame));
@@ -2245,6 +2271,8 @@ private:
 
     void queue_owner_event_(OwnerEvent event) {
         std::lock_guard lock(eventMutex_);
+        if (traceFrames_ && event.input && !queuedInput_)
+            queuedInput_ = frame_time_();
         ownerEvents_.emplace_back(std::move(event));
         // Repeatedly waking on an undrained queue also wakes the native pump
         // itself and busy-spins while ClientLogic is preparing a slow frame.
@@ -2270,6 +2298,11 @@ private:
             if (nativeError_)
                 return std::unexpected(std::move(*std::exchange(nativeError_, {})));
             ownerEvents_.swap(ownerEventScratch_);
+            if (queuedInput_) {
+                if (!ownerInput_)
+                    ownerInput_ = queuedInput_;
+                queuedInput_.reset();
+            }
             completedAfter = completedAfter_;
         }
         // Leave the completion available to the shutdown drain if an earlier

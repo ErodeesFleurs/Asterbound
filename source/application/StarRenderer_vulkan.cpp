@@ -2255,6 +2255,9 @@ Result<void> VulkanRenderer::State::recreate_swapchain() {
     SwapchainGuard guard{device->logical, VK_NULL_HANDLE, {}, {}};
     VK_REQUIRE(vkCreateSwapchainKHR(device->logical, &info, nullptr, &guard.swapchain));
     VK_REQUIRE(vkGetSwapchainImagesKHR(device->logical, guard.swapchain, &count, nullptr));
+    if (device->traceFrames)
+        std::println(stderr, "vk-swapchain mode={} images={} width={} height={}",
+                     static_cast<int>(mode), count, newExtent.width, newExtent.height);
     std::vector<VkImage> images(count);
     VK_REQUIRE(vkGetSwapchainImagesKHR(device->logical, guard.swapchain, &count, images.data()));
     for (auto image : images) {
