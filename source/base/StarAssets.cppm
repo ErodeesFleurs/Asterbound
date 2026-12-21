@@ -4,6 +4,7 @@ import star.string;
 import star.map;
 import star.format;
 import star.json;
+import star.json_patch;
 import star.byte_array;
 import star.ordered_map;
 import star.rect;
@@ -552,10 +553,10 @@ private:
     [[nodiscard]] std::expected<void, StarException>
     report_patch_rejection_(String const& path, std::shared_ptr<AssetSource> const& source,
                             StarException const& error) const;
-    [[nodiscard]] std::expected<Json, StarException>
+    [[nodiscard]] std::expected<void, StarException>
     check_patch_array_(String const& path, std::shared_ptr<AssetSource> const& source,
-                       Json const result, JsonArray const& patchData,
-                       std::optional<Json> const external) const;
+                       json_patching::Builder& builder, JsonArray const& patchData,
+                       Json externalRef) const;
 
     // Load / post process an asset and log any failure. Returns true if the
     // work was performed (whether successful or not), false if the work is

@@ -61,6 +61,146 @@ struct ReadOnlyPathValue {
 };
 }  // namespace
 
+TEST(JsonPathPatchTest, InterleavedAppendsObserveCurrentIndicesAndPreserveSharedBranches) {
+    Json seed = JsonArray{0};
+    Json base = JsonObject{{"a/b", seed}, {"second", seed}, {"untouched", seed}};
+    JsonArray patch;
+    JsonArray first{0};
+    JsonArray second{0};
+    for (int i = 1; i <= 256; ++i) {
+        patch.push_back(JsonObject{{"op", "add"}, {"path", "/a~1b/-"}, {"value", i}});
+        patch.push_back(JsonObject{{"op", "add"}, {"path", "/second/-"}, {"value", -i}});
+        patch.push_back(JsonObject{{"op", "test"},
+                                   {"path", Star::format("/a~1b/{}", i)},
+                                   {"value", i}});
+        first.push_back(i);
+        second.push_back(-i);
+    }
+    auto result = json_patch(base, patch);
+    ASSERT_TRUE(result) << result.error().what();
+    EXPECT_EQ(*result, Json(JsonObject{{"a/b", std::move(first)},
+                                       {"second", std::move(second)},
+                                       {"untouched", seed}}));
+    auto untouched = result->get("untouched");
+    ASSERT_TRUE(untouched);
+    auto before = seed.array_ptr();
+    auto after = untouched->array_ptr();
+    ASSERT_TRUE(before && after);
+    EXPECT_EQ(*after, *before);
+    EXPECT_EQ(seed, Json(JsonArray{0}));
+    EXPECT_EQ(base.get("a/b"), seed);
+    EXPECT_EQ(base.get("second"), seed);
+}
+
+TEST(JsonPathPatchTest, CopiesOfEditedContainersAreSnapshotsEvenInsideTheirOwnSource) {
+    Json seed = JsonObject{{"id", 1}};
+    Json base = JsonObject{{"items", JsonArray{seed}}};
+    auto result = json_patch(
+        base, JsonArray{
+                  JsonObject{{"op", "merge"}, {"path", "/items/0"}, {"value", JsonObject{{"v", 2}}}},
+                  JsonObject{{"op", "copy"}, {"from", "/items"}, {"path", "/items/0/history"}},
+                  JsonObject{{"op", "replace"}, {"path", "/items/0/v"}, {"value", 3}},
+                  JsonObject{{"op", "copy"},
+                             {"from", "/items"},
+                             {"search", JsonObject{{"v", 3}}},
+                             {"path", "/items/-"}},
+                  JsonObject{{"op", "replace"}, {"path", "/items/1/v"}, {"value", 4}},
+                  JsonObject{{"op", "add"}, {"path", "/items/0/history/-"}, {"value", 5}}});
+    ASSERT_TRUE(result) << result.error().what();
+    Json history = JsonObject{{"id", 1}, {"v", 2}};
+    Json first = JsonObject{{"id", 1}, {"v", 3}, {"history", JsonArray{history, 5}}};
+    Json second = JsonObject{{"id", 1}, {"v", 4}, {"history", JsonArray{history}}};
+    EXPECT_EQ(*result, Json(JsonObject{{"items", JsonArray{first, second}}}));
+    EXPECT_EQ(base, Json(JsonObject{{"items", JsonArray{JsonObject{{"id", 1}}}}}));
+}
+
+TEST(JsonPathPatchTest, MovesUsePostRemovalIndicesAndSearchRewritesThePreAddDraft) {
+    Json base = JsonObject{{"rows", JsonArray{JsonArray{1}, JsonArray{2}, JsonArray{3}}}};
+    auto result = json_patch(
+        base, JsonArray{JsonObject{{"op", "add"}, {"path", "/rows/0/-"}, {"value", 4}},
+                        JsonObject{{"op", "move"}, {"from", "/rows/0"}, {"path", "/rows/1/-"}},
+                        JsonObject{{"op", "move"},
+                                   {"from", "/rows/1"},
+                                   {"path", "/rows/1/-"},
+                                   {"search", 3}}});
+    ASSERT_TRUE(result) << result.error().what();
+    Json moved = JsonArray{1, 4};
+    // The searched source is itself an array element, so the final add
+    // inserts its rewritten snapshot before the destination, not over it.
+    EXPECT_EQ(result->get("rows"), Json(JsonArray{JsonArray{2}, JsonArray{moved},
+                                                   JsonArray{3, moved, 3}}));
+    EXPECT_EQ(base.get("rows"), Json(JsonArray{JsonArray{1}, JsonArray{2}, JsonArray{3}}));
+}
+
+TEST(JsonPathPatchTest, DraftPublicationCannotExposeUndoOrLaterEdits) {
+    Json base = JsonObject{{"items", JsonArray{1}}};
+    json_patching::Builder builder(base);
+    auto append = [](int value) {
+        return Json(JsonObject{{"op", "add"}, {"path", "/items/-"}, {"value", value}});
+    };
+    ASSERT_TRUE(builder.apply(append(2)));
+    {
+        json_patching::Builder::Group group(builder);
+        ASSERT_TRUE(builder.apply(append(3)));
+        auto premature = builder.take();
+        ASSERT_FALSE(premature);
+        EXPECT_TRUE(premature.error().is<JsonPatchException>());
+    }
+    auto first = builder.take();
+    ASSERT_TRUE(first);
+    builder.reset(*first);
+    ASSERT_TRUE(builder.apply(append(4)));
+    auto second = builder.take();
+    ASSERT_TRUE(second);
+    EXPECT_EQ(second->get("items"), Json(JsonArray{1, 2, 4}));
+    EXPECT_EQ(first->get("items"), Json(JsonArray{1, 2}));
+    EXPECT_EQ(base.get("items"), Json(JsonArray{1}));
+}
+
+TEST(JsonPathPatchTest, RollbackOfACopyRestoresDetachedChildrenWithoutCreatingWritableAliases) {
+    Json base = JsonObject{{"items", JsonArray{JsonArray{1}, JsonArray{2}}}};
+    json_patching::Builder builder(base);
+    Json copy = JsonObject{{"op", "copy"}, {"from", "/items"}, {"path", "/snapshot"}};
+    Json append = JsonObject{{"op", "add"}, {"path", "/items/0/-"}, {"value", 3}};
+    ASSERT_TRUE(builder.apply(append));
+    {
+        json_patching::Builder::Group group(builder);
+        ASSERT_TRUE(builder.apply(JsonObject{{"op", "remove"}, {"path", "/items/0"}}));
+        ASSERT_TRUE(builder.apply(copy));
+    }
+    ASSERT_TRUE(builder.apply(copy));
+    ASSERT_TRUE(builder.apply(append));
+    auto result = builder.take();
+    ASSERT_TRUE(result);
+    EXPECT_EQ(result->get("items"), Json(JsonArray{JsonArray{1, 3, 3}, JsonArray{2}}));
+    EXPECT_EQ(result->get("snapshot"), Json(JsonArray{JsonArray{1, 3}, JsonArray{2}}));
+}
+
+TEST(JsonPathPatchTest, ErrorsAfterEditsRetainCategoryAndLazyTraversalContext) {
+    Json base = JsonObject{{"items", JsonArray{}}};
+    Json append = JsonObject{{"op", "add"}, {"path", "/items/-"}, {"value", 7}};
+    auto mismatch = json_patch(base, JsonArray{append, JsonObject{{"op", "test"},
+                                                                  {"path", "/items/0"},
+                                                                  {"value", 8}}});
+    ASSERT_FALSE(mismatch);
+    EXPECT_TRUE(mismatch.error().is<JsonPatchTestFail>());
+    EXPECT_EQ(mismatch.error().what(),
+              JsonPatchTestFail("Test operation failure, expected Just (8) found 7.", false).what());
+    auto invalid = json_patch(base, JsonArray{append, JsonObject{{"op", "move"},
+                                                                 {"from", "/items/0"},
+                                                                 {"path", "/items/0/~2"}}});
+    ASSERT_FALSE(invalid);
+    EXPECT_TRUE(invalid.error().is<JsonPatchException>());
+    auto traversal =
+        json_path::TraversalException("Index 0 out of range in pathApply(\"/items/0/~2\")");
+    auto operation = JsonPatchException(
+        Star::format("Could not apply operation to base. {}", traversal.what()), false);
+    EXPECT_EQ(invalid.error().what(),
+              JsonPatchException(Star::format("Could not apply patch to base. {}", operation.what()),
+                                 false).what());
+    EXPECT_EQ(base.get("items"), Json(JsonArray{}));
+}
+
 TEST(JsonPathPatchTest, SearchMutationsKeepFirstMatchAndSnapshots) {
     Json first = JsonObject{{"id", "a"}, {"count", 1}};
     Json second = JsonObject{{"id", "b"}, {"count", 2}};

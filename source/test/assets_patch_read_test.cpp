@@ -633,6 +633,75 @@ const GameTestRegistration ASSETS_NESTED_PATCH_GROUPS(
                                            {"later", true}}));
     });
 
+const GameTestRegistration ASSETS_PATCH_BURST(
+    "AssetsPatchReadTest", "OrderedFilesKeepGroupRollbackAndLuaBoundaries", [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto base = File::relative_to(*directory, "base");
+        ASSERT_TRUE(write_patch_provider(
+            base,
+            {{"preload.config", "[]"},
+             {"target.json", R"({"items":[],"meta":{"keep":1,"drop":2}})"},
+             {"reference.json", R"({"ok":true})"},
+             {"rejected.ops", R"([
+                {"op":"replace","path":"/items/0","value":1234},
+                [{"op":"remove","path":"/items/1"},
+                 {"op":"add","path":"/items/2","value":999},
+                 {"op":"add","path":"/ghost","value":true}],
+                {"op":"move","from":"/items/0","path":"/missing/~2"}
+             ])"},
+             {"nested.ops", R"([
+                {"op":"add","path":"/items/-","value":48},
+                [{"op":"add","path":"/items/-","value":888},"/absent.json"],
+                [{"op":"add","path":"/items/-","value":49},"/reference.json:ok",
+                 {"op":"test","path":"/items/49","value":49}],
+                [{"op":"replace","path":"","value":{"gone":true}},
+                 {"op":"test","path":"/gone","value":false}],
+                {"op":"test","path":"/items/48","value":48}
+             ])"},
+             {"read.lua", R"(
+                function patch(data)
+                  assert(not data.ghost and #data.items == 50)
+                  for i = 1, 50 do assert(data.items[i] == i - 1) end
+                  data.items[51] = 50
+                  return data
+                end
+             )"},
+             {"clear.ops", R"({"meta":{"drop":null,"added":true}})"},
+             {"last.ops", R"([
+                {"op":"test","path":"/items/50","value":50},
+                {"op":"add","path":"/items/-","value":51}
+             ])"}}));
+
+        JsonArray patches;
+        for (int i = 0; i < 48; ++i) {
+            String name = Star::format("append-{}.ops", i);
+            String contents = Star::format(R"([{{"op":"add","path":"/items/-","value":{}}}])", i);
+            ASSERT_TRUE(File::write_file(contents, File::relative_to(base, name)));
+            patches.push_back("/" + name);
+        }
+        for (auto name : {"/rejected.ops", "/nested.ops", "/read.lua", "/clear.ops", "/last.ops"})
+            patches.push_back(Json(std::string_view(name)));
+        Json list = JsonArray{JsonObject{{"paths", JsonArray{"/target.json"}},
+                                         {"patches", std::move(patches)}}};
+        auto contents = list.repr();
+        ASSERT_TRUE(contents);
+        ASSERT_TRUE(File::write_file(*contents, File::relative_to(base, "zz.patchlist")));
+
+        Logger logger;
+        logger.remove_stdout_sink();
+        auto assets = patch_test_assets(fixture, base, logger);
+        ASSERT_TRUE(assets) << assets.error().what();
+        auto result = (*assets)->json("/target.json");
+        ASSERT_TRUE(result) << result.error().what();
+        JsonArray items;
+        for (int i = 0; i < 52; ++i)
+            items.push_back(i);
+        EXPECT_EQ(*result, Json(JsonObject{{"items", std::move(items)},
+                                           {"meta", JsonObject{{"keep", 1}, {"added", true}}}}));
+    });
+
 const GameTestRegistration ASSETS_REMOVED_CACHED_LUA_PATCH(
     "AssetsPatchReadTest", "RemovedCachedLuaPatchIsNotInvokedForAnotherTarget",
     [](GameTest& fixture) {

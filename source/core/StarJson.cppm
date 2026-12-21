@@ -337,6 +337,7 @@ private:
                                                                       Json const& merger);
     friend Json json_merge_nulling(Json const& base, Json const& merger);
     friend bool json_partial_match(Json const& base, Json const& compare);
+    friend class JsonPatchStorage;
 
     std::variant<std::monostate, double, bool, std::int64_t, std::shared_ptr<String const>,
                  std::shared_ptr<JsonArray const>, std::shared_ptr<JsonObject const>>

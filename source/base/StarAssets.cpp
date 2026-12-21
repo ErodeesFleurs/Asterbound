@@ -3394,24 +3394,21 @@ Assets::report_patch_rejection_(String const& path, std::shared_ptr<AssetSource>
                                    ExceptionDiagnostic(error));
 }
 
-std::expected<Json, StarException>
+std::expected<void, StarException>
 Assets::check_patch_array_(String const& path, std::shared_ptr<AssetSource> const& source,
-                           Json const result, JsonArray const& patchData,
-                           std::optional<Json> const external) const {
-    auto externalRef = external.value_or(Json{});
-    auto newResult = result;
+                           json_patching::Builder& builder, JsonArray const& patchData,
+                           Json externalRef) const {
+    json_patching::Builder::Group group(builder);
     for (auto const& patch : patchData) {
         switch (patch.type()) {
             case Json::Type::Array:
                 {  // Nested groups commit only if the whole group succeeds.
-                    auto patchData = patch.array_ptr();
-                    if (!patchData)
-                        return std::unexpected(std::move(patchData.error()));
+                    auto nested = patch.array_ref();
+                    if (!nested)
+                        return std::unexpected(std::move(nested.error()));
                     auto patched =
-                        check_patch_array_(path, source, newResult, **patchData, externalRef);
-                    if (patched) {
-                        newResult = std::move(*patched);
-                    } else {
+                        check_patch_array_(path, source, builder, nested->get(), externalRef);
+                    if (!patched) {
                         auto const& error = patched.error();
                         if (!error.is<JsonPatchTestFail>() && !error.is<JsonPatchException>())
                             return std::unexpected(std::move(patched.error()));
@@ -3423,22 +3420,22 @@ Assets::check_patch_array_(String const& path, std::shared_ptr<AssetSource> cons
                 }
             case Json::Type::Object:
                 {
-                    auto patched = json_patching::apply_operation(newResult, patch);
+                    auto patched = builder.apply(patch);
                     if (!patched)
-                        return std::unexpected(std::move(patched.error()));
-                    newResult = std::move(*patched);
+                        return patched;
                     break;
                 }
             case Json::Type::String:
                 {
-                    auto referencePath = patch.to_string();
+                    auto referencePath = patch.string_ref();
                     if (!referencePath)
                         return std::unexpected(std::move(referencePath.error()));
-                    auto reference = json(*referencePath);
+                    builder.seal();
+                    auto reference = json(referencePath->get());
                     if (!reference)
                         return std::unexpected(
                             JsonPatchTestFail(Star::format("Unable to load reference asset: {}",
-                                                           *referencePath),
+                                                           referencePath->get()),
                                               reference.error()));
                     externalRef = std::move(*reference);
                     break;
@@ -3448,7 +3445,8 @@ Assets::check_patch_array_(String const& path, std::shared_ptr<AssetSource> cons
                     Star::format("Patch data is wrong type: {}", Json::type_name(patch.type()))));
         }
     }
-    return newResult;
+    group.commit();
+    return {};
 }
 
 std::expected<Json, StarException> Assets::read_json_(String const& path) const {
@@ -3487,7 +3485,7 @@ std::expected<Json, StarException> Assets::read_json_(String const& path) const 
 std::expected<Json, StarException>
 Assets::apply_json_patches_(Json const& input, String const& path,
                             List<std::pair<String, std::shared_ptr<AssetSource>>> patches) const {
-    Json result = input;
+    json_patching::Builder builder(input);
     for (auto const& pair : patches) {
         auto patchAssetPath = AssetPath::split(pair.first);
         auto& patchBasePath = patchAssetPath.basePath;
@@ -3509,13 +3507,15 @@ Assets::apply_json_patches_(Json const& input, String const& path,
                                                path, pair.first);
             if (!context)
                 return std::unexpected(std::move(context.error()));
-            auto newResult = (*context)->invoke_path<Json>("patch", result, path);
+            auto result = builder.take();
+            if (!result)
+                return std::unexpected(std::move(result.error()));
+            auto newResult = (*context)->invoke_path<Json>("patch", *result, path);
             if (!newResult)
                 return std::unexpected(
                     lua_patch_failure(std::move(newResult.error()), path, pair.first, *patchSource,
                                       assetSourcePaths_.find_left_ref(patchSource)));
-            if (*newResult)
-                result = std::move(*newResult);
+            builder.reset(*newResult ? std::move(*newResult) : std::move(*result));
         } else {
             auto applyPatch = [&]() -> std::expected<void, StarException> {
                 auto& bytes = **patchStream;
@@ -3529,14 +3529,12 @@ Assets::apply_json_patches_(Json const& input, String const& path,
                     *patchJson = std::move(*selected);
                 }
                 if (patchJson->is_type(Json::Type::Array)) {
-                    auto patchData = patchJson->array_ptr();
+                    auto patchData = patchJson->array_ref();
                     if (!patchData)
                         return std::unexpected(std::move(patchData.error()));
                     auto patched =
-                        check_patch_array_(pair.first, patchSource, result, **patchData, {});
-                    if (patched) {
-                        result = std::move(*patched);
-                    } else {
+                        check_patch_array_(pair.first, patchSource, builder, patchData->get(), {});
+                    if (!patched) {
                         auto const& error = patched.error();
                         if (!error.is<JsonPatchTestFail>() && !error.is<JsonPatchException>())
                             return std::unexpected(std::move(patched.error()));
@@ -3545,7 +3543,7 @@ Assets::apply_json_patches_(Json const& input, String const& path,
                             return std::unexpected(std::move(logged.error()));
                     }
                 } else if (patchJson->is_type(Json::Type::Object)) {
-                    result = json_merge_nulling(result, *patchJson);
+                    builder.merge_nulling(*patchJson);
                 }
                 return {};
             };
@@ -3562,7 +3560,7 @@ Assets::apply_json_patches_(Json const& input, String const& path,
             }
         }
     }
-    return result;
+    return builder.take();
 }
 
 std::expected<bool, StarException> Assets::do_load_(AssetId const& id) const {

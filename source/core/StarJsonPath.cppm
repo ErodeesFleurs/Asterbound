@@ -323,11 +323,20 @@ path_find(JsonLike const& base, Parser&& parser, String const& path) {
 }
 
 namespace detail {
-template <json_path_rebuildable JsonLike, json_path_parser Parser, typename Operation>
+struct SetChild {
+    template <typename JsonLike, typename Key>
+    auto operator()(JsonLike const& parent, Key&& key, JsonLike child) const {
+        return parent.set(std::forward<Key>(key), std::move(child));
+    }
+};
+
+template <json_path_rebuildable JsonLike, json_path_parser Parser, typename Operation,
+          typename Rebuild>
 requires json_parent_operation<Operation, JsonLike>
 std::expected<JsonLike, StarException> apply_path(String& buffer, JsonLike const& value,
                                                   Parser& parser, String const& path,
-                                                  Utf8Cursor cursor, Operation& operation) {
+                                                  Utf8Cursor cursor, Operation& operation,
+                                                  Rebuild& rebuild) {
     if (cursor.at_end())
         return std::invoke(operation, value, std::optional<String>{});
     auto parsed = std::invoke(parser, buffer, path, cursor);
@@ -349,10 +358,11 @@ std::expected<JsonLike, StarException> apply_path(String& buffer, JsonLike const
                 return std::unexpected(
                     TraversalException::format("Index {} out of range in pathApply(\"{}\")", buffer,
                                                path));
-            auto changed = apply_path(buffer, (**child).get(), parser, path, cursor, operation);
+            auto changed =
+                apply_path(buffer, (**child).get(), parser, path, cursor, operation, rebuild);
             if (!changed)
                 return std::unexpected(std::move(changed.error()));
-            return value.set(*index, std::move(*changed));
+            return std::invoke(rebuild, value, *index, std::move(*changed));
         } else {
             auto size = value.size();
             if (!size)
@@ -364,10 +374,10 @@ std::expected<JsonLike, StarException> apply_path(String& buffer, JsonLike const
             auto child = value.get(*index);
             if (!child)
                 return std::unexpected(std::move(child.error()));
-            auto changed = apply_path(buffer, *child, parser, path, cursor, operation);
+            auto changed = apply_path(buffer, *child, parser, path, cursor, operation, rebuild);
             if (!changed)
                 return std::unexpected(std::move(changed.error()));
-            return value.set(*index, std::move(*changed));
+            return std::invoke(rebuild, value, *index, std::move(*changed));
         }
     } else if (value.type() == Json::Type::Object) {
         if (cursor.at_end())
@@ -381,10 +391,11 @@ std::expected<JsonLike, StarException> apply_path(String& buffer, JsonLike const
                     TraversalException::format("No such key '{}' in pathApply(\"{}\")", buffer,
                                                path));
             String key = std::move(buffer);
-            auto changed = apply_path(buffer, (**child).get(), parser, path, cursor, operation);
+            auto changed =
+                apply_path(buffer, (**child).get(), parser, path, cursor, operation, rebuild);
             if (!changed)
                 return std::unexpected(std::move(changed.error()));
-            return value.set(std::move(key), std::move(*changed));
+            return std::invoke(rebuild, value, std::move(key), std::move(*changed));
         } else {
             auto contains = value.contains(buffer);
             if (!contains)
@@ -397,10 +408,10 @@ std::expected<JsonLike, StarException> apply_path(String& buffer, JsonLike const
             if (!child)
                 return std::unexpected(std::move(child.error()));
             String key = std::move(buffer);
-            auto changed = apply_path(buffer, *child, parser, path, cursor, operation);
+            auto changed = apply_path(buffer, *child, parser, path, cursor, operation, rebuild);
             if (!changed)
                 return std::unexpected(std::move(changed.error()));
-            return value.set(std::move(key), std::move(*changed));
+            return std::invoke(rebuild, value, std::move(key), std::move(*changed));
         }
     }
     return std::unexpected(
@@ -469,7 +480,9 @@ std::expected<JsonLike, StarException> path_apply(JsonLike const& base, Parser&&
         return std::unexpected(TraversalException("Cannot invoke an empty Json path operation"));
     String buffer;
     buffer.reserve(path.utf8_size());
-    return detail::apply_path(buffer, base, parser, path, Utf8Cursor(path.utf8()), operation);
+    detail::SetChild rebuild;
+    return detail::apply_path(buffer, base, parser, path, Utf8Cursor(path.utf8()), operation,
+                              rebuild);
 }
 
 template <json_path_rebuildable JsonLike, json_path_parser Parser, typename RootOperation,
@@ -483,6 +496,24 @@ path_apply(JsonLike const& base, Parser&& parser, String const& path, RootOperat
     auto combinedOperation =
         detail::combine_operations<JsonLike>(path, rootOperation, objectOperation, arrayOperation);
     return path_apply(base, parser, path, combinedOperation);
+}
+
+// Let a transient editor reconnect only detached children, using exactly the
+// same lazy parsing, bounds checks and terminal operations as immutable edits.
+template <typename RootOperation, typename ObjectOperation, typename ArrayOperation,
+          typename Rebuild>
+requires json_root_operation<RootOperation, Json> &&
+         json_object_operation<ObjectOperation, Json> &&
+         json_array_operation<ArrayOperation, Json>
+std::expected<Json, StarException>
+path_apply(Json const& base, String const& pointer, RootOperation&& rootOperation,
+           ObjectOperation&& objectOperation, ArrayOperation&& arrayOperation, Rebuild&& rebuild) {
+    auto operation =
+        detail::combine_operations<Json>(pointer, rootOperation, objectOperation, arrayOperation);
+    String buffer;
+    buffer.reserve(pointer.utf8_size());
+    return detail::apply_path(buffer, base, parse_pointer, pointer, Utf8Cursor(pointer.utf8()),
+                              operation, rebuild);
 }
 
 template <json_path_settable JsonLike, json_path_parser Parser>
