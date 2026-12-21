@@ -18,6 +18,8 @@ import star.string;
 import star.tile_sector_array;
 import star.vector;
 import star.worker_pool;
+import star.engine_kernel;
+import star.execution;
 import star.world_client;
 import star.world_tiles;
 
@@ -220,7 +222,7 @@ enum class LightingWork { Gather, Propagate, GatherAndPropagate };
 void lighting_benchmark(benchmark::State& state, PerformanceBenchmarkSession& session,
                         LightingFixture& fixture, bool monochrome, bool edge, int sourceKind,
                         bool caller, LightingWork work) {
-    auto rootWorkers = session.root.workers();
+    auto rootWorkers = session.root.kernel().execution().workers();
     if (!rootWorkers) {
         session.fail(state, rootWorkers.error());
         return;
@@ -323,7 +325,7 @@ void frame_lighting(benchmark::State& state, PerformanceBenchmarkSession& sessio
     CellularLightingCalculator calculator(monochrome);
     CellularLightingCalculator::Cache cache;
     auto batches = path == FramePath::Parallel ? session.root.simulation_batches().shared_world()
-                                                : SimulationBatches{};
+                                               : SimulationBatches{};
     auto configured = calculator.set_parameters(fixture.parameters);
     if (!configured) {
         session.fail(state, configured.error());
@@ -360,8 +362,9 @@ void frame_lighting(benchmark::State& state, PerformanceBenchmarkSession& sessio
             return calculator.calculate(output, cache, batches);
         if (auto computed = calculator.calculate(output); !computed)
             return std::unexpected(std::move(computed.error()));
-        return CellularLightingCalculator::Work{
-            .updatedPixels = std::size_t(query.width()) * query.height(), .partitions = 1};
+        return CellularLightingCalculator::Work{.updatedPixels =
+                                                    std::size_t(query.width()) * query.height(),
+                                                .partitions = 1};
     };
     // Exercise both rotating index buffers before the first measured transition.
     for (bool phase : {true, false}) {
@@ -458,7 +461,7 @@ register_lighting_performance_benchmarks(PerformanceBenchmarkSession& session) {
     auto fixture = prepare_lighting(session.root);
     if (!fixture)
         return std::unexpected(std::move(fixture.error()));
-    auto rootWorkers = session.root.workers();
+    auto rootWorkers = session.root.kernel().execution().workers();
     if (!rootWorkers)
         return std::unexpected(std::move(rootWorkers.error()));
     for (auto const& [name, query] :
@@ -477,16 +480,16 @@ register_lighting_performance_benchmarks(PerformanceBenchmarkSession& session) {
     }
     for (bool monochrome : {false, true}) {
         for (auto [scenario, change] : std::array{std::pair{"Stable", FrameChange::Stable},
-                                                 std::pair{"Move", FrameChange::Move},
-                                                 std::pair{"Withdraw", FrameChange::Withdraw},
-                                                 std::pair{"Tile", FrameChange::Tile}}) {
+                                                  std::pair{"Move", FrameChange::Move},
+                                                  std::pair{"Withdraw", FrameChange::Withdraw},
+                                                  std::pair{"Tile", FrameChange::Tile}}) {
             for (auto [mode, path] : std::array{std::pair{"Serial", FramePath::Serial},
                                                 std::pair{"Cached", FramePath::Cached},
                                                 std::pair{"Parallel", FramePath::Parallel}}) {
                 auto name = std::format("Lighting/Frame/{}/{}/{}",
                                         monochrome ? "Monochrome" : "Colored", scenario, mode);
                 benchmark::RegisterBenchmark(name.c_str(), [&, fixture = *fixture, monochrome,
-                                                             change, path](benchmark::State& state) {
+                                                            change, path](benchmark::State& state) {
                     frame_lighting(state, session, *fixture, monochrome, change, path);
                 })->UseRealTime();
             }

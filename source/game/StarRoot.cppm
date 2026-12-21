@@ -21,7 +21,6 @@ import star.random;
 import star.game_types;
 import star.curve25519;
 import star.songbook;
-import star.worker_pool;
 
 namespace Star {
 
@@ -168,18 +167,14 @@ public:
         return content_;
     }
 
-    EngineKernel& kernel() noexcept {
-        return kernel_;
-    }
-
-    EngineKernel const& kernel() const noexcept {
+    EngineKernel& kernel() & noexcept {
         return kernel_;
     }
 
     Settings& settings();
 
-    Logger& logger() {
-        return logger_;
+    Logger& logger() & noexcept {
+        return kernel_.logger();
     }
     LogMap& log_map() {
         return logMap_;
@@ -204,23 +199,20 @@ public:
     SongbookSynchronization& songbook_synchronization() {
         return songbookSynchronization_;
     }
-    [[nodiscard]] std::expected<std::reference_wrapper<WorkerPool>, StarException> workers();
-    [[nodiscard]] SimulationBatches simulation_batches() const& {
+    [[nodiscard]] SimulationBatches simulation_batches() & {
         return SimulationBatches(kernel_.execution());
     }
-    SimulationBatches simulation_batches() const&& = delete;
     [[nodiscard]] std::expected<bool, StarException> humanoid_head_rotation_enabled();
 private:
     friend class ContentRuntime;
     friend class ContentTransaction;
-    friend struct WorldServices;
     explicit Root(Settings settings);
     [[nodiscard]] std::expected<void, StarException> initialize_();
     [[nodiscard]] std::expected<void, StarException>
     reload_resources_(std::optional<StringList> directories);
 
     // Services outlive the resource catalogs and all work borrowing them.
-    Logger logger_;
+    EngineKernel kernel_;
     LogMap logMap_;
     SpatialLogger spatialLogger_;
     RandomService random_;
@@ -229,8 +221,6 @@ private:
     // Engaged before initialization starts any dependent work.
     std::optional<curve25519::KeySet> identity_;
     SongbookSynchronization songbookSynchronization_;
-    ExecutionRuntime execution_;
-    EngineKernel kernel_;
 
     Settings settings_;
     std::shared_ptr<ResourceLedger> resourceLedger_ = std::make_shared<ResourceLedger>();

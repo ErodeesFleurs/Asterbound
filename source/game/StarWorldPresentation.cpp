@@ -14,6 +14,8 @@ import star.math_common;
 import star.random;
 import star.thread;
 import star.worker_pool;
+import star.execution;
+import star.engine_kernel;
 import star.strong_typedef;
 import star.bi_map;
 import star.string_view;
@@ -1148,8 +1150,9 @@ WorldClient::render(WorldRenderData& renderData, unsigned bufferTiles,
         return {};
     float const interpolation = presentation.interpolation();
     renderData.geometry = worldState_.geometry();
-    if (auto sampled = presentation_.particles->sample_particles(
-            interpolation, renderData.particles, root().simulation_batches());
+    if (auto sampled =
+            presentation_.particles->sample_particles(interpolation, renderData.particles,
+                                                      root().simulation_batches());
         !sampled)
         return sampled;
 
@@ -1335,7 +1338,7 @@ WorldClient::render(WorldRenderData& renderData, unsigned bufferTiles,
         return std::unexpected(std::move(result72.error()));
     renderData.entityDrawables.resize(drawableIndex);
 
-    auto result73 = this->root().workers();
+    auto result73 = services().execution.workers();
     if (!result73)
         return std::unexpected(std::move(result73.error()));
     auto result74 =
@@ -1455,8 +1458,7 @@ WorldClient::render(WorldRenderData& renderData, unsigned bufferTiles,
                                                              weatherAsset, environmentBiome);
         !updated)
         return updated;
-    if (auto sampled = presentation_.sample_parallax(content, *weather_, renderData);
-        !sampled)
+    if (auto sampled = presentation_.sample_parallax(content, *weather_, renderData); !sampled)
         return sampled;
 
     auto overlayToDrawable =
@@ -1683,15 +1685,17 @@ void collect_surface_lights(WorldRenderData& frame, RectI const& visible,
 }
 }  // namespace
 
-std::expected<void, StarException> WorldClient::WorldPresentation::gather_tiles_(
-    Root& root, LogMap& log, ContentSnapshot const& content, ClientScene const& scene) {
+std::expected<void, StarException>
+WorldClient::WorldPresentation::gather_tiles_(ExecutionRuntime& execution, LogMap& log,
+                                              ContentSnapshot const& content,
+                                              ClientScene const& scene) {
     auto const start = LightingClock::now();
     Vec3F environmentLight = scene.sky->environment_light().to_rgb_f();
     float undergroundLevel = scene.worldTemplate->underground_level();
     auto resources = content.snapshot<LiquidsDatabase, MaterialDatabase>();
     if (!resources)
         return std::unexpected(std::move(resources.error()));
-    auto workers = root.workers();
+    auto workers = execution.workers();
     if (!workers)
         return std::unexpected(std::move(workers.error()));
     auto gathered =
@@ -1788,7 +1792,7 @@ std::expected<void, StarException> WorldClient::WorldPresentation::prepare_light
                                    *spreadReach, *pointReach);
         }
     }
-    if (auto gathered = gather_tiles_(root, log, content, scene); !gathered)
+    if (auto gathered = gather_tiles_(root.kernel().execution(), log, content, scene); !gathered)
         return gathered;
 
     submit_client_lighting_sources(calculator, scene.geometry(), gatherLights_, newLighting);

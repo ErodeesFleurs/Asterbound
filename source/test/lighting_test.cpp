@@ -41,6 +41,8 @@ import star.universe_client;
 import star.uuid;
 import star.vector;
 import star.worker_pool;
+import star.engine_kernel;
+import star.execution;
 import star.world_client;
 import star.world_geometry;
 import star.world_impl;
@@ -313,7 +315,7 @@ void check_wide_lighting_snapshot(GameTest& fixture, RectI const& query) {
     ASSERT_TRUE(assets);
     auto parameters = (*assets)->json("/lighting.config:lighting");
     ASSERT_TRUE(parameters);
-    auto workers = fixture.root().workers();
+    auto workers = fixture.root().kernel().execution().workers();
     ASSERT_TRUE(workers);
     WorkerPool caller("Lighting wide snapshot caller");
 
@@ -972,9 +974,9 @@ const GameTestRegistration CLIENT_LIGHTING_REUSED_OUTPUT(
 const GameTestRegistration CLIENT_LIGHTING_INCREMENTAL(
     "ClientLighting", "TiledReplayMatchesSerialAcrossMovesRemovalWrapAndInvalidation",
     [](GameTest& fixture) {
-        Json config = JsonObject{{"spreadPasses", 2},   {"spreadMaxAir", 8},
+        Json config = JsonObject{{"spreadPasses", 2},      {"spreadMaxAir", 8},
                                  {"spreadMaxObstacle", 2}, {"pointMaxAir", 18},
-                                 {"pointMaxObstacle", 4}, {"pointObstacleBoost", 0.25},
+                                 {"pointMaxObstacle", 4},  {"pointObstacleBoost", 0.25},
                                  {"brightnessLimit", 2.5}};
         auto dim = config.set("brightnessLimit", 0.375);
         ASSERT_TRUE(dim);
@@ -990,7 +992,7 @@ const GameTestRegistration CLIENT_LIGHTING_INCREMENTAL(
                 std::vector<LightSource> lights;
                 for (int i = 0; i < 19; ++i) {
                     LightSource light{.position = {float((967 + 53 * i % 117) % 1024) + 0.5f,
-                                                    float(39 + 31 * i % 80) + 0.375f},
+                                                   float(39 + 31 * i % 80) + 0.375f},
                                       .color = {0.95f, 0.35f, 0.16f},
                                       .type = LightType::Point};
                     light.pointBeam = i % 2 ? 1.75f : 0;
@@ -1005,8 +1007,8 @@ const GameTestRegistration CLIENT_LIGHTING_INCREMENTAL(
                 lights.back().type = LightType::PointAsSpread;
                 Lightmap prior;
                 for (int step = 0; step < 9; ++step) {
-                    SCOPED_TRACE(std::format("mono={} additive={} step={}", monochrome, additive,
-                                             step));
+                    SCOPED_TRACE(
+                        std::format("mono={} additive={} step={}", monochrome, additive, step));
                     if (step == 2)
                         lights[0].position = {0.25f, 81.5f};
                     if (step == 3)
@@ -1041,7 +1043,8 @@ const GameTestRegistration CLIENT_LIGHTING_INCREMENTAL(
                     ASSERT_TRUE(result) << result.error().what();
                     ASSERT_EQ(output.size(), expected.size());
                     EXPECT_EQ(std::memcmp(output.span().data(), expected.span().data(),
-                                          expected.span().size_bytes()), 0);
+                                          expected.span().size_bytes()),
+                              0);
                     if (step == 1) {
                         EXPECT_TRUE(result->reusedSpread);
                         EXPECT_EQ(result->updatedPixels, 0u);
@@ -1052,7 +1055,8 @@ const GameTestRegistration CLIENT_LIGHTING_INCREMENTAL(
                         EXPECT_LT(result->updatedPixels, pixels);
                         if (step != 4)
                             EXPECT_NE(std::memcmp(output.span().data(), prior.span().data(),
-                                                  prior.span().size_bytes()), 0);
+                                                  prior.span().size_bytes()),
+                                      0);
                     } else {
                         EXPECT_FALSE(result->reusedSpread);
                         EXPECT_EQ(result->updatedPixels, pixels);
@@ -1093,7 +1097,7 @@ const GameTestRegistration CLIENT_LIGHTING_GATHER_MATCHES_TILE_SNAPSHOT(
         ASSERT_TRUE(assets);
         auto parameters = (*assets)->json("/lighting.config:lighting");
         ASSERT_TRUE(parameters);
-        auto workers = fixture.root().workers();
+        auto workers = fixture.root().kernel().execution().workers();
         ASSERT_TRUE(workers);
         WorkerPool caller("Lighting serial regression");
 

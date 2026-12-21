@@ -10,6 +10,7 @@ import star.random;
 import star.thread;
 import star.worker_pool;
 import star.execution;
+import star.engine_kernel;
 import star.simulation_batches;
 
 import std;
@@ -1451,7 +1452,7 @@ const GameTestRegistration
         EXPECT_TRUE(found.contains(Vec2I(110, 101)));
         EXPECT_TRUE(found.contains(Vec2I(119, 101)));
 
-        auto workers = fixture.root().workers();
+        auto workers = fixture.root().kernel().execution().workers();
         ASSERT_TRUE(workers);
         auto res1 =
             tileSectorArray.tile_each_result(workers->get(), RectI(110, 110, 120, 120),
@@ -1741,7 +1742,7 @@ struct AliasingTileTarget {
 
 const GameTestRegistration
     TILE_OUTPUT_STORAGE("TileSectorArrayTest", "ProxyAndAliasedOutput", [](GameTest& fixture) {
-        auto pool = fixture.root().workers();
+        auto pool = fixture.root().kernel().execution().workers();
         ASSERT_TRUE(pool);
         auto& workers = pool->get();
         TileSectorArray<int, 2> tiles({5, 3}, -1);
@@ -1814,7 +1815,7 @@ const GameTestRegistration
 
 const GameTestRegistration TILE_GEOMETRY_EXTREMES(
     "TileSectorArrayTest", "EmptyWorldAndExtremeWrap", [](GameTest& fixture) {
-        auto pool = fixture.root().workers();
+        auto pool = fixture.root().kernel().execution().workers();
         ASSERT_TRUE(pool);
         TileSectorArray<int, 2> empty({0, 4}, -7);
         EXPECT_FALSE(empty.tile_loaded({1, 1}));

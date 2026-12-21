@@ -1,5 +1,6 @@
 import std;
 import star.root;
+import star.engine_kernel;
 import star.world_services;
 
 namespace Star {
@@ -11,5 +12,5 @@ WorldServices::WorldServices(Root& root)
       logMap(root.log_map()),
       spatialLogger(root.spatial_logger()),
       timing(root.timing()),
-      execution(root.execution_) {}
+      execution(root.kernel().execution()) {}
 }  // namespace Star

@@ -1,4 +1,6 @@
 module;
+import std;
+import star.string;
 import star.execution;
 import star.logging;
 
@@ -6,21 +8,21 @@ namespace Star {
 
 class EngineKernel final {
 public:
-    EngineKernel(Logger& logger, ExecutionRuntime& execution)
-        : logger_(logger),
-          execution_(execution) {}
+    explicit EngineKernel(String name, unsigned threads = std::thread::hardware_concurrency())
+        : execution_(std::move(name), threads) {}
     EngineKernel(EngineKernel const&) = delete;
     EngineKernel& operator=(EngineKernel const&) = delete;
 
-    Logger& logger() const noexcept {
+    Logger& logger() & noexcept {
         return logger_;
     }
-    ExecutionRuntime& execution() const noexcept {
+    ExecutionRuntime& execution() & noexcept {
         return execution_;
     }
 private:
-    Logger& logger_;
-    ExecutionRuntime& execution_;
+    // Worker cleanup can still emit diagnostics during the final drain.
+    Logger logger_;
+    ExecutionRuntime execution_;
 };
 
 }  // namespace Star

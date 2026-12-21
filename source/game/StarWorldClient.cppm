@@ -64,6 +64,7 @@ import star.ambient;
 namespace Star {
 
 class Root;
+class ExecutionRuntime;
 class Assets;
 class ContentSnapshot;
 
@@ -724,7 +725,7 @@ private:
     private:
         void play_alt_music_(StringList tracks, float fadeTime, int loops);
         [[nodiscard]] std::expected<void, StarException>
-        gather_tiles_(Root& root, LogMap& log, ContentSnapshot const& content,
+        gather_tiles_(ExecutionRuntime& execution, LogMap& log, ContentSnapshot const& content,
                       ClientScene const& scene);
 
         std::uint64_t lightingContentPublication_ = 0;

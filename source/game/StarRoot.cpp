@@ -9,7 +9,6 @@ import star.engine_kernel;
 import star.execution;
 import star.resource_loader;
 import star.task;
-import star.worker_pool;
 import star.thread;
 import star.logging;
 import star.listener;
@@ -27,11 +26,10 @@ constexpr unsigned ROOT_LOAD_THREADS = 4;
 }  // namespace
 
 Root::Root(Settings settings)
-    : random_(0),
-      execution_("Root CPU"),
-      kernel_(logger_, execution_),
+    : kernel_("Root CPU"),
+      random_(0),
       settings_(std::move(settings)),
-      persistence_(logger_, settings_.storageDirectory, settings_.defaultConfiguration,
+      persistence_(kernel_.logger(), settings_.storageDirectory, settings_.defaultConfiguration,
                    settings_.runtimeConfigFile),
       content_(*this) {}
 
@@ -78,14 +76,14 @@ std::expected<void, StarException> Root::initialize_() {
                                 settings_.logFileBackups, std::move(backupFile));
         if (!sink)
             return std::unexpected(std::move(sink.error()));
-        logger_.add_sink(std::move(*sink));
+        logger().add_sink(std::move(*sink));
     }
-    logger_.set_stdout_level(settings_.logLevel);
+    logger().set_stdout_level(settings_.logLevel);
 
     if (settings_.quiet)
-        logger_.remove_stdout_sink();
+        logger().remove_stdout_sink();
 
-    auto preparing = logger_.info("Root: Preparing...");
+    auto preparing = logger().info("Root: Preparing...");
     if (!preparing)
         return std::unexpected(std::move(preparing.error()));
 
@@ -137,12 +135,11 @@ std::expected<void, StarException> Root::initialize_() {
         return std::unexpected(std::move(maintenance.error()));
     maintenanceThread_ = std::move(*maintenance);
 
-    return logger_.info("Root: Done preparing Root.");
+    return logger().info("Root: Done preparing Root.");
 }
 
 Root::~Root() {
-    content_.shutdown_();
-    if (auto logged = logger_.info("Root: Shutting down Root"); !logged)
+    if (auto logged = logger().info("Root: Shutting down Root"); !logged)
         EmergencyLog::error("Root: Shutdown log failed: {}",
                             Star::output_exception(logged.error(), true));
 
@@ -156,7 +153,10 @@ Root::~Root() {
             EmergencyLog::error("Root: Maintenance failed during shutdown: {}",
                                 Star::output_exception(finished.error(), true));
     }
-    if (auto finished = execution_.finish(); !finished)
+    // Maintenance can enqueue reloads; reload callbacks can use the kernel.
+    // Retire producers before draining their destinations, outside the lock.
+    content_.shutdown_();
+    if (auto finished = kernel_.execution().finish(); !finished)
         EmergencyLog::error("Root: Worker shutdown failed: {}",
                             Star::output_exception(finished.error(), true));
 
@@ -188,8 +188,8 @@ Task<ReloadResult> Root::reload_async(std::optional<StringList> paths) {
 }
 
 std::expected<void, StarException> Root::reload_resources_(std::optional<StringList> directories) {
-    logger_.reset_exception_repeats();
-    auto logged = logger_.info("Root: Reloading from disk");
+    logger().reset_exception_repeats();
+    auto logged = logger().info("Root: Reloading from disk");
     if (!logged)
         return std::unexpected(std::move(logged.error()));
 
@@ -317,10 +317,6 @@ std::expected<std::shared_ptr<Configuration>, StarException> Root::configuration
 
 Root::Settings& Root::settings() {
     return settings_;
-}
-
-std::expected<std::reference_wrapper<WorkerPool>, StarException> Root::workers() {
-    return execution_.workers();
 }
 
 std::expected<bool, StarException> Root::humanoid_head_rotation_enabled() {
