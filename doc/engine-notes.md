@@ -443,6 +443,13 @@ adopts that transform only when presentation succeeds. Terrain and liquid chunk
 hashes can be prepared in parallel from the sealed tile data; cache changes and
 draw submission remain ordered on the client owner.
 
+World surface passes are scheduled from their inputs and outputs. Cached
+lighting does not require a new shadow or bounce draw. Water captures the
+scene before liquid geometry changes it, and the reflection pass can be
+omitted when no active effect needs it. Transparent layers, custom post-process
+repetitions, UI and cinematics retain their authored order. See
+[render graph diagnostics](testing.md) for inspecting the dependencies.
+
 A sky frame retains the definition it sampled. Changing the world's sky cannot
 replace the moons, horizon images, or star atlas of a frame already in flight.
 Stars and debris prepare their caches independently: daylight can hide stars

@@ -213,6 +213,7 @@ import star.user_generated_content_service;
 import star.desktop_service;
 import star.application_controller;
 import star.renderer;
+import star.render_graph;
 import star.font_texture_group;
 import star.anchor_types;
 import star.text_painter;
@@ -1046,6 +1047,28 @@ std::expected<void, StarException> ClientApplication::apply_render_settings_(Jso
     return {};
 }
 
+// Each resource is a logical version of the same color target. Mods may change
+// layer counts and repeat counts at runtime, so their ordered chain is one pass.
+static auto compile_gameplay_composition() {
+    RenderGraph graph;
+    auto scene = graph.resource("scene", true);
+    auto processed = graph.resource("processed");
+    auto interfaceColor = graph.resource("interfaceColor");
+    auto composite = graph.resource("composite");
+
+    auto post = graph.pass("worldPostProcess");
+    graph.read(post, scene);
+    graph.write(post, processed);
+    auto ui = graph.pass("interface");
+    graph.read(ui, processed);
+    graph.write(ui, interfaceColor);
+    auto cinematic = graph.pass("cinematic");
+    graph.read(cinematic, interfaceColor);
+    graph.write(cinematic, composite);
+    graph.output(composite);
+    return std::tuple{post, ui, cinematic, graph.compile()};
+}
+
 std::expected<void, StarException> ClientApplication::render() {
     auto binding = root_->content().pin();
     preparedCamera_.reset();
@@ -1186,12 +1209,24 @@ std::expected<void, StarException> ClientApplication::render() {
                                       .count()));
             preparedCamera_ = PresentedCamera{frame.view.camera, worldClient, player_, playerEpoch,
                                               frame.view.presentation.epoch()};
+        }
 
-            auto size = Vec2F(renderer->screen_size());
-            auto quad = render_flat_rect(RectF::with_size(size / -2, size), Vec4B::filled(0), 0.0f);
-            for (auto& layer : postProcessLayers_) {
-                if (!layer.effects.empty() && (!layer.group || layer.group->get().enabled)) {
-                    for (unsigned i = 0; i < layer.passes; i++) {
+        static auto const [post, ui, overlay, plan] = compile_gameplay_composition();
+        if (!plan)
+            return std::unexpected(
+                StarException(Star::format("Gameplay composition: {}", plan.error())));
+        std::chrono::time_point<std::chrono::steady_clock, std::chrono::microseconds> start{};
+        for (auto pass : plan->order()) {
+            if (pass == post) {
+                if (!worldClient)
+                    continue;
+                auto size = Vec2F(renderer->screen_size());
+                auto quad =
+                    render_flat_rect(RectF::with_size(size / -2, size), Vec4B::filled(0), 0.0f);
+                for (auto& layer : postProcessLayers_) {
+                    if (layer.effects.empty() || (layer.group && !layer.group->get().enabled))
+                        continue;
+                    for (unsigned i = 0; i < layer.passes; ++i) {
                         for (auto& effect : layer.effects) {
                             auto switched = renderer->switch_effect_config(effect);
                             if (!switched)
@@ -1200,22 +1235,24 @@ std::expected<void, StarException> ClientApplication::render() {
                         }
                     }
                 }
+            } else if (pass == ui) {
+                auto interfaceEffect = renderer->switch_effect_config("interface");
+                if (!interfaceEffect)
+                    return std::unexpected(std::move(interfaceEffect.error()));
+                start = std::chrono::time_point_cast<std::chrono::microseconds>(
+                    std::chrono::steady_clock::now() + std::chrono::nanoseconds(500));
+                auto inWorld = mainInterface_->render_in_world_elements(presentation);
+                if (!inWorld)
+                    return std::unexpected(std::move(inWorld.error()));
+                auto interfaceRendered = mainInterface_->render();
+                if (!interfaceRendered)
+                    return std::unexpected(std::move(interfaceRendered.error()));
+            } else if (pass == overlay) {
+                auto cinematic = cinematicOverlay_->render();
+                if (!cinematic)
+                    return std::unexpected(std::move(cinematic.error()));
             }
         }
-        auto interfaceEffect = renderer->switch_effect_config("interface");
-        if (!interfaceEffect)
-            return std::unexpected(std::move(interfaceEffect.error()));
-        auto start = std::chrono::time_point_cast<std::chrono::microseconds>(
-            std::chrono::steady_clock::now() + std::chrono::nanoseconds(500));
-        auto inWorld = mainInterface_->render_in_world_elements(presentation);
-        if (!inWorld)
-            return std::unexpected(std::move(inWorld.error()));
-        auto interfaceRendered = mainInterface_->render();
-        if (!interfaceRendered)
-            return std::unexpected(std::move(interfaceRendered.error()));
-        auto cinematic = cinematicOverlay_->render();
-        if (!cinematic)
-            return std::unexpected(std::move(cinematic.error()));
         root_->log_map().set("client_render_interface",
                              Star::format("{:05d}\u00b5s",
                                           (std::chrono::time_point_cast<std::chrono::microseconds>(

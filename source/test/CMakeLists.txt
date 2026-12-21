@@ -353,6 +353,7 @@ if(STAR_BUILD_GUI AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
     $<TARGET_OBJECTS:star_game>
     core_tests_main.cpp
     renderer_regression_test.cpp
+    render_graph_test.cpp
     surface_render_data_test.cpp
   )
   target_include_directories(

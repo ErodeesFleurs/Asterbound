@@ -12,6 +12,7 @@ target_sources(
         StarMainThreadServices.cppm
         StarStandaloneUpdate.cppm
         StarRenderer.cppm
+        StarRenderGraph.cppm
         StarThreadedRenderer.cppm
         StarTextureAtlas.cppm
         StarRenderer_vulkan.cppm

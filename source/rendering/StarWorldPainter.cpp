@@ -71,6 +71,7 @@ import star.cellular_lighting;
 import star.world_render_data;
 import star.material_render_profile;
 import star.renderer;
+import star.render_graph;
 import star.tile_drawer;
 import star.tile_painter;
 import star.asset_texture_group;
@@ -90,6 +91,119 @@ import star.root;
 import star.animation;
 
 namespace Star {
+
+namespace {
+// Compile only topology. No camera, texture, material or frame reference may
+// escape into these immutable schedules. A cached input is not a new write.
+enum class WorldPass { Mask, Bounce, Shadow, Layers, Reflection, Scene, Liquid, Composite };
+
+struct WorldSchedule {
+    std::array<WorldPass, 4> steps{};
+    unsigned count = 0;
+
+    static std::expected<WorldSchedule, std::string>
+    compile(RenderGraph& graph, std::array<RenderGraph::Pass, 4> const& passes,
+            std::array<WorldPass, 4> const& operations) {
+        auto plan = graph.compile();
+        if (!plan)
+            return std::unexpected(std::move(plan.error()));
+        WorldSchedule result;
+        for (auto pass : plan->order()) {
+            auto slot = std::ranges::find(passes, pass) - passes.begin();
+            result.steps[result.count++] = operations[slot];
+        }
+        return result;
+    }
+
+    auto order() const {
+        return std::span(steps).first(count);
+    }
+};
+
+auto const& surface_schedule(bool mask, bool bounce, bool shadow) {
+    static auto const schedules = [] {
+        std::array<std::expected<WorldSchedule, std::string>, 8> variants;
+        for (unsigned flags = 0; flags < variants.size(); ++flags) {
+            RenderGraph graph;
+            auto geometry = graph.resource("Frame geometry", true);
+            auto lights = graph.resource("Frame lighting", true);
+            auto sprites = graph.resource("Sprite mask");
+            auto indirect = graph.resource("Bounce patches");
+            auto visibility = graph.resource("Terrain visibility");
+            auto color = graph.resource("World color");
+            auto m = graph.pass("Sprite casters");
+            auto b = graph.pass("Terrain bounce");
+            auto s = graph.pass("Terrain shadow");
+            auto w = graph.pass("Ordered world layers");
+            graph.read(m, geometry);
+            graph.write(m, sprites);
+            graph.read(b, geometry);
+            graph.read(b, lights);
+            graph.write(b, indirect);
+            graph.read(s, geometry);
+            graph.read(s, lights);
+            if (flags & 1) {
+                graph.read(s, sprites);
+                graph.read(w, sprites);
+            }
+            graph.write(s, visibility);
+            graph.read(w, geometry);
+            graph.read(w, lights);
+            if (flags & 2)
+                graph.read(w, indirect);
+            if (flags & 4)
+                graph.read(w, visibility);
+            graph.write(w, color);
+            graph.output(color);
+            variants[flags] = WorldSchedule::compile(graph, {m, b, s, w},
+                                                     {WorldPass::Mask, WorldPass::Bounce,
+                                                      WorldPass::Shadow, WorldPass::Layers});
+        }
+        return variants;
+    }();
+    return schedules[unsigned(mask) | (unsigned(bounce) << 1) | (unsigned(shadow) << 2)];
+}
+
+auto const& water_schedule(bool reflection) {
+    static auto const schedules = [] {
+        std::array<std::expected<WorldSchedule, std::string>, 2> variants;
+        for (unsigned reflect = 0; reflect < variants.size(); ++reflect) {
+            RenderGraph graph;
+            auto background = graph.resource("Pre-liquid world", true);
+            auto reflected = graph.resource("Reflected foreground");
+            auto scene = graph.resource("Refraction source");
+            auto liquid = graph.resource("Liquid coverage");
+            auto color = graph.resource("Composited water");
+            auto r = graph.pass("World reflection");
+            auto c = graph.pass("Scene capture");
+            auto l = graph.pass("Liquid tiles");
+            auto w = graph.pass("Water composite");
+            graph.read(r, background);
+            graph.write(r, reflected);
+            graph.read(c, background);
+            graph.write(c, scene);
+            // Drawing liquid modifies the world target. Both captures must
+            // observe the original before any transparent liquid is submitted.
+            graph.read(l, background);
+            graph.after(l, c);
+            if (reflect) {
+                graph.after(l, r);
+                graph.read(w, reflected);
+            }
+            graph.write(l, liquid);
+            graph.read(w, scene);
+            graph.read(w, liquid);
+            graph.write(w, color);
+            graph.output(color);
+            variants[reflect] = WorldSchedule::compile(graph, {r, c, l, w},
+                                                       {WorldPass::Reflection, WorldPass::Scene,
+                                                        WorldPass::Liquid, WorldPass::Composite});
+        }
+        return variants;
+    }();
+    return schedules[reflection];
+}
+}  // namespace
 
 WorldPainter::WorldPainter(ConstructionKey, Root& root) : root_(root) {
     clientCamera_.set_screen_size({800, 600});
@@ -605,52 +719,57 @@ WorldPainter::render_(WorldRenderData const& renderData,
     // The sprite target clears each frame. Rebuild it only for consumers
     // tracing new rays (water also uses it for specular highlights).
     spriteMask = (drawShadow || waterMask) && !cache.casters.empty();
-    if (spriteMask) {
-        if (auto result = render_surface_sprite_mask_(); !result)
-            return result;
-    }
-    if (dirty.bounceMask) {
-        if (auto result = select_effect_("terrainBounce"); !result)
-            return result;
-        if (auto result = tilePainter_->bind_terrain_pass(true); !result)
-            return result;
-        // Each emitter owns one independent receiver patch.
-        constexpr float PATCH = 96;
-        for (unsigned i = 0; i < renderData.surfaceLightEmitterCount; ++i)
-            if (dirty.bounceMask & (1u << i))
-                renderer_->render(render_flat_rect(RectF(0, PATCH * i, PATCH, PATCH * (i + 1)),
-                                                   Vec4B::filled(255)));
-    }
-    if (drawShadow) {
-        if (auto result = select_effect_("terrainShadow"); !result)
-            return result;
-        if (auto result = setup_lighting_(shadow); !result)
-            return result;
-        if (auto result = setup_receiver_visibility_(shadow, spriteMask); !result)
-            return result;
-        auto const bounds =
-            cacheShadows ? std::span<RectF const>(cache.casterBounds) : std::span<RectF const>{};
-        if (auto result = tilePainter_->bind_terrain_pass(false, bounds); !result)
-            return result;
-        if (auto result = set_parameter_("surfaceScreenSize", Vec2F(camera_.screen_size()),
-                                         shadowLight_.screenSize);
-            !result)
-            return result;
-        dirty.draw(*renderer_, cache.scroll);
-    }
-    if (spriteMask || dirty.bounceMask || drawShadow)
-        if (auto result = select_effect_("world"); !result)
-            return result;
-    if (auto result = setup_world_surface_(world, spriteMask); !result)
-        return result;
-    if (shadowReady_) {
-        if (auto result = tilePainter_->bind_submerged_receiver_maps(); !result)
-            return result;
-    }
+    auto const& schedule = surface_schedule(spriteMask, dirty.bounceMask != 0, drawShadow);
+    if (!schedule)
+        return std::unexpected(RendererException::format("World graph: {}", schedule.error()));
+    for (auto pass : schedule->order()) {
+        if (pass == WorldPass::Mask) {
+            if (auto result = render_surface_sprite_mask_(); !result)
+                return result;
+        } else if (pass == WorldPass::Bounce) {
+            if (auto result = select_effect_("terrainBounce"); !result)
+                return result;
+            if (auto result = tilePainter_->bind_terrain_pass(true); !result)
+                return result;
+            // Each emitter owns one independent receiver patch.
+            constexpr float PATCH = 96;
+            for (unsigned i = 0; i < renderData.surfaceLightEmitterCount; ++i)
+                if (dirty.bounceMask & (1u << i))
+                    renderer_->render(render_flat_rect(RectF(0, PATCH * i, PATCH, PATCH * (i + 1)),
+                                                       Vec4B::filled(255)));
+        } else if (pass == WorldPass::Shadow) {
+            if (auto result = select_effect_("terrainShadow"); !result)
+                return result;
+            if (auto result = setup_lighting_(shadow); !result)
+                return result;
+            if (auto result = setup_receiver_visibility_(shadow, spriteMask); !result)
+                return result;
+            auto const bounds = cacheShadows ? std::span<RectF const>(cache.casterBounds)
+                                             : std::span<RectF const>{};
+            if (auto result = tilePainter_->bind_terrain_pass(false, bounds); !result)
+                return result;
+            if (auto result = set_parameter_("surfaceScreenSize", Vec2F(camera_.screen_size()),
+                                             shadowLight_.screenSize);
+                !result)
+                return result;
+            dirty.draw(*renderer_, cache.scroll);
+        } else {
+            if (spriteMask || dirty.bounceMask || drawShadow)
+                if (auto result = select_effect_("world"); !result)
+                    return result;
+            if (auto result = setup_world_surface_(world, spriteMask); !result)
+                return result;
+            if (shadowReady_) {
+                if (auto result = tilePainter_->bind_submerged_receiver_maps(); !result)
+                    return result;
+            }
 
-    if (auto result = render_layers_(renderData, reflection, water, spriteMask, surfaceWater);
-        !result)
-        return result;
+            if (auto result =
+                    render_layers_(renderData, reflection, water, spriteMask, surfaceWater);
+                !result)
+                return result;
+        }
+    }
     if (cacheShadows || cacheBounce) {
         cache.screenMin = screenMin;
         cache.size = size;
@@ -1183,58 +1302,67 @@ WorldPainter::render_liquid_surface_(LightingPass const& reflection, LightingPas
 
     // Capture only world layers. The reflection also sees foreground terrain,
     // but those tiles are still drawn over the final water in their original order.
-    if (reflection.active) {
-        if (auto result = select_effect_("waterReflectionCopy"); !result)
-            return result;
-        if (auto result = select_effect_("worldReflection"); !result)
-            return result;
-        if (auto result = setup_world_surface_(reflection, spriteMask); !result)
-            return result;
-        if (auto result = tilePainter_->render_foreground(transformation); !result)
-            return result;
+    auto const& schedule = water_schedule(reflection.active);
+    if (!schedule)
+        return std::unexpected(RendererException::format("Water graph: {}", schedule.error()));
+    for (auto pass : schedule->order()) {
+        if (pass == WorldPass::Reflection) {
+            if (auto result = select_effect_("waterReflectionCopy"); !result)
+                return result;
+            if (auto result = select_effect_("worldReflection"); !result)
+                return result;
+            if (auto result = setup_world_surface_(reflection, spriteMask); !result)
+                return result;
+            if (auto result = tilePainter_->render_foreground(transformation); !result)
+                return result;
+        } else if (pass == WorldPass::Scene) {
+            if (auto result = select_effect_("waterSceneCopy"); !result)
+                return result;
+        } else if (pass == WorldPass::Liquid) {
+            if (auto result = select_effect_("world"); !result)
+                return result;
+            if (auto result = tilePainter_->render_liquid(transformation); !result)
+                return result;
+        } else {
+            if (auto result = select_effect_("waterSurfaceCopy"); !result)
+                return result;
+            if (auto result = select_effect_("water"); !result)
+                return result;
+            if (auto result = setup_receiver_visibility_(water, spriteMask); !result)
+                return result;
+            if (auto result = set_parameter_("terrainReceiversEnabled", shadowReady_,
+                                             waterParameters_.terrainReceiversEnabled);
+                !result)
+                return result;
+            if (auto result = tilePainter_->bind_water_maps(); !result)
+                return result;
+            if (auto result = setup_lighting_(water); !result)
+                return result;
+            if (auto result = tilePainter_->bind_surface_lights(); !result)
+                return result;
+            // Integer harmonics in the water shader share this period. Sky presentation
+            // time freezes with pause and does not advance simulation during rendering.
+            auto const time =
+                static_cast<float>(std::fmod(renderData.skyRenderData.epochTime, 64.0));
+            if (auto result = set_parameter_("waterTime", time, waterParameters_.time); !result)
+                return result;
+            if (auto result = set_parameter_("waterReflectionStrength", waterReflectionStrength_,
+                                             waterParameters_.reflectionStrength);
+                !result)
+                return result;
+            if (auto result = set_parameter_("waterRefractionStrength", waterRefractionStrength_,
+                                             waterParameters_.refractionStrength);
+                !result)
+                return result;
+            if (auto result = set_parameter_("waterSpecularStrength", waterSpecularStrength_,
+                                             waterParameters_.specularStrength);
+                !result)
+                return result;
+            renderer_->render(render_flat_rect(viewport_, Vec4B::filled(255)));
+            if (auto result = renderer_->flush(); !result)
+                return result;
+        }
     }
-    if (auto result = select_effect_("waterSceneCopy"); !result)
-        return result;
-    if (auto result = select_effect_("world"); !result)
-        return result;
-    if (auto result = tilePainter_->render_liquid(transformation); !result)
-        return result;
-    if (auto result = select_effect_("waterSurfaceCopy"); !result)
-        return result;
-    if (auto result = select_effect_("water"); !result)
-        return result;
-    if (auto result = setup_receiver_visibility_(water, spriteMask); !result)
-        return result;
-    if (auto result = set_parameter_("terrainReceiversEnabled", shadowReady_,
-                                     waterParameters_.terrainReceiversEnabled);
-        !result)
-        return result;
-    if (auto result = tilePainter_->bind_water_maps(); !result)
-        return result;
-    if (auto result = setup_lighting_(water); !result)
-        return result;
-    if (auto result = tilePainter_->bind_surface_lights(); !result)
-        return result;
-    // Integer harmonics in the water shader share this period. Sky presentation
-    // time freezes with pause and does not advance simulation during rendering.
-    auto const time = static_cast<float>(std::fmod(renderData.skyRenderData.epochTime, 64.0));
-    if (auto result = set_parameter_("waterTime", time, waterParameters_.time); !result)
-        return result;
-    if (auto result = set_parameter_("waterReflectionStrength", waterReflectionStrength_,
-                                     waterParameters_.reflectionStrength);
-        !result)
-        return result;
-    if (auto result = set_parameter_("waterRefractionStrength", waterRefractionStrength_,
-                                     waterParameters_.refractionStrength);
-        !result)
-        return result;
-    if (auto result = set_parameter_("waterSpecularStrength", waterSpecularStrength_,
-                                     waterParameters_.specularStrength);
-        !result)
-        return result;
-    renderer_->render(render_flat_rect(viewport_, Vec4B::filled(255)));
-    if (auto result = renderer_->flush(); !result)
-        return result;
     return select_effect_("world");
 }
 

@@ -262,6 +262,39 @@ struct Upload {
     Vec2U size;
     std::vector<std::uint8_t> bytes;
 };
+struct ImageUse {
+    VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;
+    VkPipelineStageFlags stage = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT;
+    VkAccessFlags access = 0;
+};
+constexpr ImageUse TRANSFER_WRITE{VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                                  VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT};
+constexpr ImageUse TRANSFER_READ{VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                                 VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT};
+constexpr ImageUse SAMPLE_TEXTURE{
+    VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+    VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+    VK_ACCESS_SHADER_READ_BIT};
+constexpr ImageUse COLOR_WRITE{VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                               VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                               VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT};
+constexpr ImageUse COLOR_LOAD_STORE{COLOR_WRITE.layout, COLOR_WRITE.stage,
+                                    VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | COLOR_WRITE.access};
+
+void transition(VkCommandBuffer command, VkImage image, ImageUse previous, ImageUse next) {
+    VkImageMemoryBarrier barrier{};
+    barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+    barrier.srcAccessMask = previous.access;
+    barrier.dstAccessMask = next.access;
+    barrier.oldLayout = previous.layout;
+    barrier.newLayout = next.layout;
+    barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    barrier.image = image;
+    barrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    vkCmdPipelineBarrier(command, previous.stage, next.stage, 0, 0, nullptr, 0, nullptr, 1,
+                         &barrier);
+}
+
 struct GpuImage : ImageStorage {
     std::shared_ptr<Device> device;
     bool opaque = false;
@@ -269,7 +302,7 @@ struct GpuImage : ImageStorage {
     Vec2U size;
     VkFormat format = VK_FORMAT_R8G8B8A8_UNORM;
     VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT;
-    VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;
+    ImageUse use;
     TextureFiltering filtering = TextureFiltering::Nearest;
     TextureAddressing addressing = TextureAddressing::Clamp;
     std::vector<Upload> pending;
@@ -783,6 +816,61 @@ struct Target {
     std::shared_ptr<GpuImage> color;
     std::shared_ptr<GpuImage> resolve;
 };
+// Only detached render targets enter this cache. Frame pins survive until
+// the submission fence and descriptor pool reset, including across resizes.
+struct TargetPool {
+    struct Entry {
+        Target target;
+        VkDeviceSize bytes;
+    };
+    static constexpr VkDeviceSize LIMIT = 64 * 1024 * 1024;
+    std::deque<Entry> entries;
+    VkDeviceSize used = 0;
+
+    void recycle(Target& target) {
+        if (!target.color)
+            return;
+        auto allocation_size = [](GpuImage const& image) {
+            VmaAllocationInfo info{};
+            vmaGetAllocationInfo(image.device->allocator, image.allocation, &info);
+            return info.size;
+        };
+        auto bytes = allocation_size(*target.color);
+        if (target.resolve != target.color)
+            bytes += allocation_size(*target.resolve);
+        if (bytes > LIMIT)
+            return;
+        while (used + bytes > LIMIT || entries.size() >= 32) {
+            used -= entries.front().bytes;
+            entries.pop_front();
+        }
+        entries.push_back({std::move(target), bytes});
+        used += bytes;
+    }
+
+    std::optional<Target> take(Vec2U size, VkFormat format, VkSampleCountFlagBits samples,
+                               TextureAddressing addressing, TextureFiltering filtering, bool alpha) {
+        for (auto it = entries.begin(); it != entries.end(); ++it) {
+            auto& [color, resolve] = it->target;
+            if (color->size != size || color->format != format || color->samples != samples ||
+                color->addressing != addressing || color->filtering != filtering ||
+                resolve->opaque == alpha)
+                continue;
+            if (color == resolve ? color.use_count() != 2
+                                 : color.use_count() != 1 || resolve.use_count() != 1)
+                continue;
+            // A new logical target must be initialized even for clear:false.
+            color->use = {};
+            resolve->use = {};
+            auto target = std::move(it->target);
+            used -= it->bytes;
+            entries.erase(it);
+            return target;
+        }
+        return {};
+    }
+};
+
 struct Framebuffer {
     Json config;
     std::optional<Vec2U> fixedSize;
@@ -1052,6 +1140,7 @@ struct VulkanRenderer::State {
     Json config = JsonObject();
     std::map<String, std::shared_ptr<Effect>> effects;
     std::map<String, Framebuffer> framebuffers;
+    TargetPool targetPool;
     std::uint64_t surfaceRevision = 0;
     String currentEffect = "internal";
     std::optional<String> output;
@@ -1082,7 +1171,7 @@ struct VulkanRenderer::State {
     Result<void> load_effect(String const&, Json const&, StringMap<String> const&);
     Result<void> upload(std::shared_ptr<GpuImage> const&);
     Result<void> replace_pixels(std::shared_ptr<GpuImage> const&, ImageView const&);
-    void barrier(GpuImage&, VkImageLayout);
+    void barrier(GpuImage&, ImageUse);
     void end_rendering();
     Result<void> begin_rendering(Target const&, bool alpha,
                                  std::optional<std::reference_wrapper<Target const>> emission = {});
@@ -1336,6 +1425,8 @@ Result<Target> VulkanRenderer::State::make_target(Vec2U dimensions, VkFormat for
             SurfaceFormatUnavailable::
                 format("Vulkan framebuffer format {} does not support alpha blending",
                        static_cast<int>(format)));
+    if (auto cached = targetPool.take(dimensions, format, sampleCount, addressing, filtering, alpha))
+        return std::move(*cached);
     auto color = make_image(device, dimensions, format, sampleCount, addressing, filtering);
     if (!color)
         return std::unexpected(std::move(color.error()));
@@ -2108,6 +2199,10 @@ VulkanRenderer::State::create_targets(Json const& definition) {
 void VulkanRenderer::State::install_targets(Json const& definition,
                                             std::map<String, Framebuffer> replacements) {
     end_rendering();
+    for (auto& [name, framebuffer] : framebuffers)
+        for (auto& target : framebuffer.targets)
+            targetPool.recycle(target);
+    targetPool.recycle(worldEmission);
     framebuffers = std::move(replacements);
     ++surfaceRevision;
     worldEmission = {};
@@ -2141,29 +2236,20 @@ void VulkanRenderer::State::end_rendering() {
     }
 }
 
-void VulkanRenderer::State::barrier(GpuImage& image, VkImageLayout layout) {
+void VulkanRenderer::State::barrier(GpuImage& image, ImageUse next) {
+    // Repeated sampling is read-only. Attachment loads and stores still
+    // depend on the preceding rendering instance even without a layout change.
+    if (next.layout == SAMPLE_TEXTURE.layout && image.use.layout == next.layout)
+        return;
     end_rendering();
-    VkImageMemoryBarrier barrier{};
-    barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-    barrier.srcAccessMask = image.layout == VK_IMAGE_LAYOUT_UNDEFINED
-                                ? 0
-                                : VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
-    barrier.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
-    barrier.oldLayout = image.layout;
-    barrier.newLayout = layout;
-    barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-    barrier.image = image.handle;
-    barrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-    vkCmdPipelineBarrier(active->get().command, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
-                         VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr, 1,
-                         &barrier);
-    image.layout = layout;
+    transition(active->get().command, image.handle, image.use, next);
+    image.use = next;
 }
 
 Result<void> VulkanRenderer::State::upload(std::shared_ptr<GpuImage> const& image) {
     auto& frame = active->get();
     if (!image->pending.empty()) {
-        barrier(*image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+        barrier(*image, TRANSFER_WRITE);
         for (auto const& patch : image->pending) {
             auto slice = frame.allocate(patch.bytes.size(), 16);
             if (!slice)
@@ -2181,8 +2267,7 @@ Result<void> VulkanRenderer::State::upload(std::shared_ptr<GpuImage> const& imag
         }
         image->pending.clear();
     }
-    if (image->layout != VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)
-        barrier(*image, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    barrier(*image, SAMPLE_TEXTURE);
     frame.imagePins.push_back(image);
     return {};
 }
@@ -2216,14 +2301,13 @@ Result<void> VulkanRenderer::State::replace_pixels(std::shared_ptr<GpuImage> con
     else
         RENDER_REQUIRE(copy_pixels(pixels, storage));
     image->pending.clear();
-    barrier(*image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    barrier(*image, TRANSFER_WRITE);
     VkBufferImageCopy copy{};
     copy.bufferOffset = slice->offset;
     copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
     copy.imageExtent = {image->size[0], image->size[1], 1};
     vkCmdCopyBufferToImage(frame.command, slice->buffer->handle, image->handle,
                            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
-    barrier(*image, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     frame.imagePins.push_back(image);
     return {};
 }
@@ -2247,12 +2331,12 @@ Result<void> VulkanRenderer::State::clear(Target const& target, bool alpha) {
     // vkCmdClearColorImage requires single-sample images. Multisample targets
     // are initialized through a dynamic rendering clear and automatic resolve.
     if (target.color->samples == VK_SAMPLE_COUNT_1_BIT) {
-        barrier(*target.color, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+        barrier(*target.color, TRANSFER_WRITE);
         vkCmdClearColorImage(active->get().command, target.color->handle,
                              VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &range);
     } else {
-        barrier(*target.color, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
-        barrier(*target.resolve, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+        barrier(*target.color, COLOR_WRITE);
+        barrier(*target.resolve, COLOR_WRITE);
         VkRenderingAttachmentInfo color{};
         color.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
         color.imageView = target.color->view;
@@ -2282,7 +2366,7 @@ Result<void> VulkanRenderer::State::clear_targets() {
     for (auto& [name, framebuffer] : framebuffers) {
         for (unsigned i = 0; i < (framebuffer.doubleBuffered ? 2u : 1u); ++i) {
             auto const& target = framebuffer.targets[i];
-            if (framebuffer.clear || target.color->layout == VK_IMAGE_LAYOUT_UNDEFINED)
+            if (framebuffer.clear || target.color->use.layout == VK_IMAGE_LAYOUT_UNDEFINED)
                 RENDER_REQUIRE(clear(target, framebuffer.alpha));
         }
     }
@@ -2293,7 +2377,7 @@ Result<void> VulkanRenderer::State::begin_rendering(
     Target const& target, bool alpha,
     std::optional<std::reference_wrapper<Target const>> emission) {
     auto attachment = [&](Target const& image) {
-        barrier(*image.color, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+        barrier(*image.color, COLOR_LOAD_STORE);
         VkRenderingAttachmentInfo color{};
         color.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
         color.imageView = image.color->view;
@@ -2301,7 +2385,7 @@ Result<void> VulkanRenderer::State::begin_rendering(
         color.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
         color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
         if (image.color != image.resolve) {
-            barrier(*image.resolve, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+            barrier(*image.resolve, COLOR_WRITE);
             color.resolveMode = VK_RESOLVE_MODE_AVERAGE_BIT;
             color.resolveImageView = image.resolve->view;
             color.resolveImageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
@@ -2310,7 +2394,7 @@ Result<void> VulkanRenderer::State::begin_rendering(
         active->get().imagePins.push_back(image.resolve);
         return color;
     };
-    if (target.color->layout == VK_IMAGE_LAYOUT_UNDEFINED)
+    if (target.color->use.layout == VK_IMAGE_LAYOUT_UNDEFINED)
         RENDER_REQUIRE(clear(target, alpha));
     std::array<VkRenderingAttachmentInfo, 2> colors{attachment(target)};
     if (emission)
@@ -3391,7 +3475,7 @@ VulkanRenderer::present_(ImDrawData& drawData,
                                        Vec4F(0, state.outputSettings.paperWhiteNits, 0, 2)));
     }
     auto const& presentationImage = hdrOutput ? state.encodedOutput.resolve : state.screen.resolve;
-    state.barrier(*presentationImage, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+    state.barrier(*presentationImage, TRANSFER_READ);
     if (capture) {
         auto const& readback = capture->get();
         frame.capturePin = readback.buffer;
@@ -3411,24 +3495,15 @@ VulkanRenderer::present_(ImDrawData& drawData,
         vkCmdPipelineBarrier(frame.command, VK_PIPELINE_STAGE_TRANSFER_BIT,
                              VK_PIPELINE_STAGE_HOST_BIT, 0, 0, nullptr, 1, &toHost, 0, nullptr);
     }
-    auto swapBarrier = [&](VkImageLayout layout, VkAccessFlags access) {
-        VkImageMemoryBarrier barrier{};
-        barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-        barrier.srcAccessMask = state.swapLayouts[state.imageIndex] == VK_IMAGE_LAYOUT_UNDEFINED
-                                    ? 0
-                                    : VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
-        barrier.dstAccessMask = access;
-        barrier.oldLayout = state.swapLayouts[state.imageIndex];
-        barrier.newLayout = layout;
-        barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-        barrier.image = state.swapImages[state.imageIndex];
-        barrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-        vkCmdPipelineBarrier(frame.command, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
-                             VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr, 1,
-                             &barrier);
-        state.swapLayouts[state.imageIndex] = layout;
+    // Chain the layout transition to the acquire semaphore's transfer wait,
+    // including the first use of an undefined swapchain image.
+    auto& swapLayout = state.swapLayouts[state.imageIndex];
+    ImageUse swapUse{swapLayout, VK_PIPELINE_STAGE_TRANSFER_BIT, 0};
+    auto swap_barrier = [&](ImageUse next) {
+        transition(frame.command, state.swapImages[state.imageIndex], swapUse, next);
+        swapUse = next;
     };
-    swapBarrier(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_ACCESS_TRANSFER_WRITE_BIT);
+    swap_barrier(TRANSFER_WRITE);
     VkImageBlit copy{};
     copy.srcSubresource = copy.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
     // Internal image row zero is the game's bottom row. Flip once for display;
@@ -3442,8 +3517,7 @@ VulkanRenderer::present_(ImDrawData& drawData,
                    state.swapImages[state.imageIndex], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1,
                    &copy, VK_FILTER_NEAREST);
     if (state.gui && !hdrOutput) {
-        swapBarrier(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                    VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
+        swap_barrier(COLOR_LOAD_STORE);
         VkRenderingAttachmentInfo color{};
         color.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
         color.imageView = state.swapViews[state.imageIndex];
@@ -3462,7 +3536,8 @@ VulkanRenderer::present_(ImDrawData& drawData,
     }
     if (gGuiResult != VK_SUCCESS)
         return vkError("ImGui rendering", gGuiResult);
-    swapBarrier(VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, 0);
+    swap_barrier({VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0});
+    swapLayout = swapUse.layout;
     frame.time_group(nullptr);
     VK_REQUIRE(vkEndCommandBuffer(frame.command));
     VK_REQUIRE(vkResetFences(state.device->logical, 1, &frame.fence));

@@ -139,6 +139,13 @@ Vulkan cases require the Khronos validation layer and enable synchronization
 validation. Readback copies the engine's presentation-source image, not the
 swapchain image; the latter is not allocated with transfer-source usage.
 
+Set `ASTERBOUND_DUMP_RENDER_GRAPH=1` when launching the client to print
+Graphviz DOT at graph compilation. The world and water graphs compile their
+feature variants together, so a dump includes inactive variants as well as the
+current one. This is a dependency view, not a count of draws in a frame.
+`RenderGraphTest.*` exercises scheduling, invalid dependencies, dead outputs
+and temporary resource lifetimes independently of the Vulkan driver.
+
 Exercise atlas cell reuse and repeated ping-pong passes with native pixel
 readback and synchronization validation. Use integer byte tolerances under
 fast-math, and check validation output through teardown.
