@@ -1837,6 +1837,12 @@ std::expected<void, StarException> Assets::initialize_(RandomService& random, Lo
                           *type == AssetType::Image);
         if (!validated)
             return std::unexpected(std::move(validated.error()));
+        if (*type == AssetType::Json) {
+            auto value = json_(std::move(components), true);
+            if (!value)
+                return std::unexpected(std::move(value.error()));
+            continue;
+        }
         auto asset = get_asset_(AssetId{.type = *type, .path = std::move(components)}, true);
         if (!asset)
             return std::unexpected(std::move(asset.error()));
@@ -2184,10 +2190,28 @@ std::expected<Json, StarException> Assets::json(String const& path) const {
     auto components = AssetPath::split(path);
     if (auto valid = validate_path(components, true, false); !valid)
         return std::unexpected(std::move(valid.error()));
-    auto data = get_asset_(AssetId{.type = AssetType::Json, .path = std::move(components)});
+    return json_(std::move(components), false);
+}
+
+std::expected<Json, StarException> Assets::json_(AssetPath path, bool persist) const {
+    // A selector reads the same immutable document. Pin it across the unlocked query,
+    // refresh its recency and replay its dependencies exactly once.
+    auto selector = std::exchange(path.subPath, std::nullopt);
+    AssetId id{.type = AssetType::Json, .path = std::move(path)};
+    auto data = get_asset_(id, persist);
     if (!data)
         return std::unexpected(std::move(data.error()));
-    return cached_data_ref<JsonData>(**data)->get().json;
+    auto const& document = cached_data_ref<JsonData>(**data)->get().json;
+    if (!selector)
+        return document;
+    auto value = document.query(*selector);
+    if (!value) {
+        id.path.subPath = std::move(selector);
+        return std::unexpected(resource_failure(
+            AssetException(Star::format("Could not read JSON value {}", id.path), value.error()),
+            id.path.basePath));
+    }
+    return value;
 }
 
 std::expected<Json, StarException> Assets::fetch_json(Json const& v, String const& dir) const {
@@ -3657,21 +3681,6 @@ Assets::load_asset_(AssetId const& id) const {
 
 std::expected<std::shared_ptr<Assets::AssetData>, StarException>
 Assets::load_json_(AssetPath const& path) const {
-    if (path.subPath) {
-        auto top = load_dependency_({.type = AssetType::Json, .path = {path.basePath, {}, {}}});
-        if (!top)
-            return std::unexpected(std::move(top.error()));
-        if (!*top)
-            return std::shared_ptr<AssetData>{};
-        auto value = cached_data_ref<JsonData>(**top)->get().json.query(*path.subPath);
-        if (!value)
-            return std::unexpected(
-                AssetException(Star::format("Could not read JSON value {}", path), value.error()));
-        auto data = std::make_shared<JsonData>();
-        data->json = std::move(*value);
-        data->storageBytes = json_storage_bytes(data->json);
-        return data;
-    }
     return unlock_during_([&]() -> std::expected<std::shared_ptr<AssetData>, StarException> {
         auto value = read_json_(path.basePath);
         if (!value)

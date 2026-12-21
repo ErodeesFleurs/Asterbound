@@ -476,6 +476,7 @@ private:
     try_asset_(AssetId const& id) const;
     [[nodiscard]] std::expected<std::shared_ptr<AssetData>, StarException>
     get_asset_(AssetId const& id, bool persist = false) const;
+    [[nodiscard]] std::expected<Json, StarException> json_(AssetPath path, bool persist) const;
 
     [[nodiscard]] std::expected<void, StarException> worker_main_(std::stop_token stopToken);
     [[nodiscard]] std::expected<void, StarException> stop_workers_();

@@ -418,6 +418,47 @@ const GameTestRegistration ASSETS_CACHE_PRESSURE(
         ASSERT_TRUE(ordinary && *ordinary);
     });
 
+const GameTestRegistration ASSETS_JSON_SELECTOR_RESIDENCY(
+    "AssetsTest", "SelectorsShareOneDocumentAndSurviveItsEviction", [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto preload = File::relative_to(*directory, "preload.config");
+        ASSERT_TRUE(File::write_file(String("[]"), preload));
+        ASSERT_TRUE(File::write_file(String(R"({"items":[{"id":7}]})"),
+                                     File::relative_to(*directory, "data.json")));
+        auto settings = reference_cache_settings();
+        settings.assetTimeToLive = 3600;
+        settings.budget.jsonBytes = 0;
+        auto service = reference_cache_assets(fixture, *directory, settings);
+        ASSERT_TRUE(service);
+        auto& cache = **service;
+        cache.cleanup();
+        auto selected = cache.json("/data.json:items[0]");
+        ASSERT_TRUE(selected);
+        auto loaded = cache.cache_usage();
+        EXPECT_FALSE(cache.json("/data.json:items[1]"));
+        EXPECT_EQ(cache.json("/data.json:items[0].id"), Json(7));
+        EXPECT_TRUE(cache.json("/data.json"));
+        auto queried = cache.cache_usage();
+        EXPECT_EQ(queried.misses, loaded.misses);
+        EXPECT_EQ(queried.hits, loaded.hits + 3);
+        EXPECT_EQ(queried.jsonBytes, loaded.jsonBytes);
+        cache.cleanup();
+        EXPECT_EQ(cache.cache_usage().jsonBytes, 0u);
+        EXPECT_EQ(selected->get("id"), Json(7));
+
+        ASSERT_TRUE(File::write_file(
+            String(R"([{"type":"json","path":"/data.json:items[0]"}])"), preload));
+        auto pinned = reference_cache_assets(fixture, *directory, settings);
+        ASSERT_TRUE(pinned);
+        (*pinned)->cleanup();
+        EXPECT_EQ((*pinned)->cache_usage().jsonBytes, loaded.jsonBytes);
+        ASSERT_TRUE(File::write_file(
+            String(R"([{"type":"json","path":"/data.json:items[1]"}])"), preload));
+        EXPECT_FALSE(reference_cache_assets(fixture, *directory, settings));
+    });
+
 const GameTestRegistration ASSETS_ZERO_BUDGET_PINS(
     "AssetsTest", "ZeroBudgetsReleaseRawJsonAudioAndFontAfterLastPin", [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
