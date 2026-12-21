@@ -68,11 +68,59 @@ struct TaskSender {
         return Operation<Receiver>{std::move(task), std::move(receiver)};
     }
 };
+
+// The awaiting coroutine owns the connected operation through its terminal
+// signal. Reuse Task's inline/foreign-thread suspension handshake; a receiver
+// may resume the coroutine and destroy this entire operation before returning.
+template <typename T, typename Sender>
+class SenderAwaitable {
+    struct Receiver {
+        using receiver_concept = stdexec::receiver_tag;
+        TaskReceiver<T>& continuation;
+
+        void finish(TaskResult<T> result) noexcept {
+            auto deliver = std::move(continuation);
+            (void)deliver(std::move(result));
+        }
+        template <typename... Values>
+        requires(sizeof...(Values) == (std::is_void_v<T> ? 0 : 1) &&
+                 std::constructible_from<TaskResult<T>, std::in_place_t, Values...>)
+        void set_value(Values&&... values) && noexcept {
+            finish(TaskResult<T>(std::in_place, std::forward<Values>(values)...));
+        }
+        void set_error(StarException error) && noexcept {
+            finish(std::unexpected(std::move(error)));
+        }
+        void set_stopped() && noexcept {
+            finish(std::unexpected(TaskStopped{}));
+        }
+    };
+
+    TaskReceiver<T> continuation_;
+    stdexec::connect_result_t<Sender, Receiver> operation_;
+public:
+    explicit SenderAwaitable(Sender&& sender)
+        : operation_(stdexec::connect(std::forward<Sender>(sender), Receiver{continuation_})) {}
+    SenderAwaitable(SenderAwaitable&&) = delete;
+
+    auto operator co_await() && noexcept {
+        return Task<T>::defer([this](TaskReceiver<T> continuation) {
+                   continuation_ = std::move(continuation);
+                   stdexec::start(operation_);
+               })
+            .operator co_await();
+    }
+};
 }  // namespace stdexec_detail
 
 template <typename T>
 [[nodiscard]] auto as_stdexec_sender(Task<T> task) noexcept {
     return stdexec_detail::TaskSender<T>{std::move(task)};
+}
+
+template <typename T, stdexec::sender Sender>
+[[nodiscard]] auto await_sender(Sender&& sender) {
+    return stdexec_detail::SenderAwaitable<T, Sender>(std::forward<Sender>(sender));
 }
 
 template <typename Compute>
@@ -162,5 +210,6 @@ public:
 export module star.stdexec;
 export namespace Star {
 using ::Star::as_stdexec_sender;
+using ::Star::await_sender;
 using ::Star::StdexecScheduler;
 }  // namespace Star

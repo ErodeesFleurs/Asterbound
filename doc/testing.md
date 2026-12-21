@@ -1464,6 +1464,11 @@ and `Congestion` temporarily withhold writes on real loopback connections;
 the final drain verifies delivery outside the timed region. `ConcurrentWorlds`
 times concurrent sync and checks the committed files before closing the worlds.
 
+With `STAR_ENABLE_STDEXEC=ON`, run `core_tests` with `Stdexec.*:Task.*`
+and `game_tests` with `WorldStoragePersistence.*:WorldStorageLifecycle.*`.
+These cover cross-domain continuations, cancellation, ordered failures,
+coalescing during blocked writes and reopening the committed world.
+
 For repeated autosaves, run
 `stress_benchmarks -bootconfig "$BOOT" --benchmark_filter='^Stress/Save/Autosave/'`.
 Each case warms up by saving one generated world, then drains 32 requests in

@@ -97,6 +97,12 @@ block()
     PUBLIC star_modules
     PRIVATE star_build_config
   )
+  target_link_libraries(star_game_modules PRIVATE star_stdexec)
+  set_property(
+    SOURCE "${PROJECT_SOURCE_DIR}/game/StarWorldStorage.cpp"
+    TARGET_DIRECTORY star_game_modules
+    APPEND PROPERTY COMPILE_DEFINITIONS STAR_ENABLE_STDEXEC=1
+  )
   if(BUILD_TESTING)
     target_sources(
       core_tests

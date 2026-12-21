@@ -82,6 +82,10 @@ import star.world_storage;
 import star.execution;
 import star.world_pressure;
 import star.task;
+#if defined(STAR_ENABLE_STDEXEC)
+import stdexec;
+import star.stdexec;
+#endif
 import star.asset_source;
 import star.assets;
 
@@ -367,14 +371,26 @@ struct WorldStorage::SaveState {
 
     Task<void> publish(Task<void> encoders, Task<void> writer) {
         WorldPressure::Save pending(pressure);
+        auto prepareWrite = [&]() noexcept {
+            std::size_t encodedBytes = 0;
+            for (auto const& record : records)
+                encodedBytes += record.encoded.size();
+            encodedMemory.resize(encodedBytes);
+            return std::move(writer);
+        };
+#if defined(STAR_ENABLE_STDEXEC)
+        // Keep the ordered, all-retired encoder join. Only value completion
+        // transfers the cold writer to the IO domain.
+        auto pipeline = as_stdexec_sender(std::move(encoders)) | stdexec::let_value([&]() noexcept {
+                            return as_stdexec_sender(prepareWrite());
+                        });
+        co_return co_await await_sender<void>(std::move(pipeline));
+#else
         auto encoded = co_await std::move(encoders);
         if (!encoded)
             co_return std::unexpected(std::move(encoded.error()));
-        std::size_t encodedBytes = 0;
-        for (auto const& record : records)
-            encodedBytes += record.encoded.size();
-        encodedMemory.resize(encodedBytes);
-        co_return co_await std::move(writer);
+        co_return co_await prepareWrite();
+#endif
     }
 
     // Spills stage a prefix without publishing the root. Only the last task of

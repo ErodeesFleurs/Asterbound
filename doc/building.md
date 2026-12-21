@@ -108,6 +108,10 @@ with an unmodified LF checkout of NVIDIA/stdexec v0.11.0
 language mode. No dependency is downloaded, and the default build uses the
 direct batch path.
 
+World saves compose the encoder join and the IO writer using `let_value`.
+All encoders retire before the writer can start. A failed or cancelled encode
+skips the write; errors keep input order rather than worker completion order.
+
 The sender backend covers CPU simulation batches including collision, motion,
 world generation and parallel graph waves. It uses the same worker pool and
 world budget. Both paths join before the caller publishes results, select the

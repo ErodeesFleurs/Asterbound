@@ -79,6 +79,104 @@ TEST(Stdexec, ScheduleComposesWithColdMoveOnlyCoroutine) {
     EXPECT_EQ(result.value, 42);
 }
 
+template <typename T, typename Sender>
+Task<T> collect_sender(Sender sender) {
+    co_return co_await await_sender<T>(std::move(sender));
+}
+
+TEST(Stdexec, AwaitPipelineTransfersMoveOnlyValuesAcrossCpuAndIo) {
+    ExecutionRuntime runtime("sender pipeline", 1);
+    auto cpu = runtime.scheduler();
+    auto io = runtime.scheduler(ExecutionDomain::Io);
+    ASSERT_TRUE(cpu && io);
+    ExecutionScope compute(*cpu), write(*io);
+    auto pipeline =
+        as_stdexec_sender(schedule<std::unique_ptr<int>>(compute,
+                                                         [&](std::stop_token)
+                                                             -> TaskResult<std::unique_ptr<int>> {
+                                                             return std::make_unique<int>(
+                                                                 cpu->is_current() ? 40 : -1);
+                                                         })) |
+        stdexec::let_value([&](std::unique_ptr<int>& value) noexcept {
+            return as_stdexec_sender(
+                schedule<std::unique_ptr<int>>(write,
+                                               [&,
+                                                payload = std::move(value)](std::stop_token) mutable
+                                                   -> TaskResult<std::unique_ptr<int>> {
+                                                   if (!io->is_current())
+                                                       return std::unexpected(
+                                                           StarException("wrong domain"));
+                                                   *payload += 2;
+                                                   return std::move(payload);
+                                               }));
+        });
+    auto task = collect_sender<std::unique_ptr<int>>(std::move(pipeline));
+    EXPECT_EQ(compute.stats().pending, 0u);
+    TaskFuture future(std::move(task));
+    ASSERT_TRUE(compute.join());
+    ASSERT_TRUE(write.join());
+    auto value = future.get();
+    ASSERT_TRUE(value);
+    EXPECT_EQ(*value->get(), 42);
+    EXPECT_EQ(write.stats().succeeded, 1u);
+}
+
+TEST(Stdexec, AwaitJoinedTasksDrainsBeforeErrorAndNeverStartsWriterOnStop) {
+    for (bool fail : {false, true}) {
+        std::array<TaskReceiver<void>, 3> pending;
+        std::vector<Task<void>> tasks;
+        for (auto& slot : pending)
+            tasks.push_back(
+                Task<void>::defer([&slot](TaskReceiver<void> next) { slot = std::move(next); }));
+        unsigned writes = 0;
+        auto pipeline =
+            as_stdexec_sender(when_all(std::move(tasks))) | stdexec::let_value([&]() noexcept {
+                ++writes;
+                return stdexec::just();
+            });
+        unsigned calls = 0;
+        collect_sender<void>(std::move(pipeline)).start([&](TaskResult<void> result) {
+            ++calls;
+            ASSERT_FALSE(result);
+            if (fail) {
+                ASSERT_TRUE(std::holds_alternative<StarException>(result.error()));
+                EXPECT_EQ(std::get<StarException>(result.error()).what(),
+                          StarException("first").what());
+            } else {
+                EXPECT_TRUE(std::holds_alternative<TaskStopped>(result.error()));
+            }
+        });
+        ASSERT_TRUE(pending[2](std::unexpected(TaskStopped{})));
+        if (fail) {
+            ASSERT_TRUE(pending[1](std::unexpected(StarException("later"))));
+            EXPECT_EQ(calls, 0u);
+            ASSERT_TRUE(pending[0](std::unexpected(StarException("first"))));
+        } else {
+            ASSERT_TRUE(pending[1]({}));
+            EXPECT_EQ(calls, 0u);
+            ASSERT_TRUE(pending[0]({}));
+        }
+        EXPECT_EQ(calls, 1u);
+        EXPECT_EQ(writes, 0u);
+    }
+}
+
+TEST(Stdexec, InlineSenderCompletionReleasesOperationBeforeTaskReceiver) {
+    auto lifetime = std::make_shared<int>(41);
+    std::weak_ptr<int> observed = lifetime;
+    auto pipeline = stdexec::just() |
+                    stdexec::then([value = std::move(lifetime)]() noexcept { return *value + 1; });
+    auto task = collect_sender<int>(std::move(pipeline));
+    ASSERT_FALSE(observed.expired());
+    unsigned calls = 0;
+    std::move(task).start([&](TaskResult<int> value) {
+        ++calls;
+        EXPECT_TRUE(observed.expired());
+        EXPECT_EQ(value.value_or(-1), 42);
+    });
+    EXPECT_EQ(calls, 1u);
+}
+
 TEST(Stdexec, ScopeFailureAndStoppedUseSeparateChannels) {
     ExecutionRuntime runtime("stdexec", 1);
     auto worker = runtime.scheduler();
