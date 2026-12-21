@@ -1207,6 +1207,8 @@ void benchmark_entity_tick(benchmark::State& state, PerformanceBenchmarkSession&
                 auto warm = std::span(durations).subspan(2);
                 std::ranges::sort(warm);
                 state.counters["warm_p50_ms"] = milliseconds(warm[(warm.size() - 1) / 2]);
+                state.counters["warm_p95_ms"] = milliseconds(warm[(warm.size() * 95 - 1) / 100]);
+                state.counters["warm_max_ms"] = milliseconds(warm.back());
                 state.counters["warm_p99_ms"] = milliseconds(warm[(warm.size() * 99 - 1) / 100]);
             }
             state.counters["planned"] = double(prepared);

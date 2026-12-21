@@ -219,13 +219,22 @@ struct WorldStorage::SaveState {
                 return std::unexpected(std::move(written.error()));
             if (auto written = stream.vuwrite(ServerTile::CURRENT_SERIALIZATION_VERSION); !written)
                 return std::unexpected(std::move(written.error()));
-            for (auto const& tile : tiles) {
+            // Adjacent equal cells have identical complete wire records. Reuse
+            // the encoded cell, not a material-only key or a new disk format.
+            auto bytes = stream.take_data();
+            bytes.reserve(bytes.size() + tiles.size() * sizeof(ServerTile::Snapshot));
+            for (std::size_t i = 0; i < tiles.size();) {
                 if (stop.stop_requested())
                     return std::unexpected(TaskStopped{});
+                auto const& tile = tiles[i];
+                stream.clear();
                 if (auto written = tile.write(stream); !written)
                     return std::unexpected(std::move(written.error()));
+                do {
+                    bytes.append(stream.data());
+                } while (++i < tiles.size() && tiles[i] == tile);
             }
-            return compress(stream.take_data());
+            return compress(bytes);
         }
     };
     struct Record {

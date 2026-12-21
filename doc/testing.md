@@ -858,8 +858,9 @@ thread, with `flight.effects` nested in shared work. `flight.publish` samples
 direct position/contact publication independently at the same interval.
 These are individual calls, not per-tick totals.
 `startup_max_ms` covers
-the first two updates, including sector activation. `warm_p50_ms` and
-`warm_p99_ms` use nearest ranks over the remaining updates. The trace and
+the first two updates, including sector activation. `warm_p50_ms`, `warm_p95_ms`
+and `warm_p99_ms` use nearest ranks over the remaining updates; `warm_max_ms`
+reports the slowest of those updates. The trace and
 overall benchmark still include startup.
 `planned`, `accepted` and `scalar` count plans, integrations using a plan and
 integrations without one across all measured ticks. A discarded plan counts
@@ -1050,6 +1051,11 @@ These are algorithm/compatibility guarantees, not measured runtime speedups.
   Retain alternating before/after samples, old/old drift and every regression.
 
 ### Path search
+
+`Game/AStar/MixedWave` alternates villagers and poptops (32 or 128 actors).
+Every active search queries a shared perception window before each bounded
+flight search step. Registration and scripts are excluded; this measures
+spatial queries and navigation, not the cost of an entire AI tick.
 
 For a concurrent NPC workload use `game_benchmarks --benchmark_filter='^Game/AStar/NpcWave/'`.
 It measures interleaved searches, not a full simulation tick. To opt into server

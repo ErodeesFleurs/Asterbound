@@ -50,6 +50,8 @@ import star.lua_converters;
 import star.lua_root;
 import star.native_runtime;
 import star.benchmark_runner;
+import star.monster;
+import star.monster_database;
 import star.npc;
 import star.npc_database;
 import star.object_database;
@@ -698,12 +700,13 @@ std::expected<void, StarException> run_search(Fixture const& fixture, bool check
 }
 
 void benchmark_npc_wave(benchmark::State& state, BenchmarkSession& session, Fixture& fixture,
-                        unsigned count) {
+                        unsigned count, bool mixed) {
     auto database = session.root.content().get<NpcDatabase>();
     if (!database)
         return session.fail(state, database.error());
     struct Request {
-        std::shared_ptr<Npc> npc;
+        std::reference_wrapper<ActorMovementController> controller;
+        Vec2F start;
         PathController path;
         Vec2F target;
     };
@@ -712,25 +715,48 @@ void benchmark_npc_wave(benchmark::State& state, BenchmarkSession& session, Fixt
     ActorMovementParameters movement;
     movement.gravityEnabled = false;
     movement.pathExploreRate = fixture.budget;
-    for (unsigned i = 0; i < count; ++i) {
-        auto variant =
-            (*database)->generate_npc_variant("human", "villager", 1.0f, 1234 + i, JsonObject{});
-        if (!variant)
-            return session.fail(state, variant.error());
-        variant->scripts.clear();
-        auto npc = (*database)->create_npc(std::move(*variant));
-        if (!npc)
-            return session.fail(state, npc.error());
+    auto add = [&](auto actor, unsigned i) -> std::expected<void, StarException> {
         auto start = fixture.start + Vec2F(float(i % 8), 3.0f);
-        (*npc)->set_position(start);
-        if (auto added = fixture.world->add_entity(*npc); !added)
-            return session.fail(state, added.error());
-        if (auto applied = (*npc)->movement_controller().update_base_parameters(movement); !applied)
-            return session.fail(state, applied.error());
-        auto& request = requests.emplace_back(std::move(*npc), PathController(*fixture.world),
-                                              start + Vec2F(float(fixture.steps), 0.0f));
+        actor->set_position(start);
+        if (auto added = fixture.world->add_entity(actor); !added)
+            return std::unexpected(std::move(added.error()));
+        auto& controller = actor->movement_controller();
+        if (auto applied = controller.update_base_parameters(movement); !applied)
+            return std::unexpected(std::move(applied.error()));
+        auto& request =
+            requests.emplace_back(std::ref(controller), start, PathController(*fixture.world),
+                                  start + Vec2F(float(fixture.steps), 0.0f));
         request.path.set_parameters(fixture.parameters);
+        return {};
+    };
+    for (unsigned i = 0; i < count; ++i) {
+        if (mixed && i % 2) {
+            auto monsters = session.root.content().get<MonsterDatabase>();
+            if (!monsters)
+                return session.fail(state, monsters.error());
+            auto variant = (*monsters)->monster_variant("poptop", 1234 + i,
+                                                        JsonObject{{"scripts", JsonArray{}}});
+            if (!variant)
+                return session.fail(state, variant.error());
+            auto monster = (*monsters)->create_monster(std::move(*variant), 1);
+            if (!monster)
+                return session.fail(state, monster.error());
+            if (auto added = add(*monster, i); !added)
+                return session.fail(state, added.error());
+        } else {
+            auto variant = (*database)->generate_npc_variant("human", "villager", 1.0f, 1234 + i,
+                                                             JsonObject{});
+            if (!variant)
+                return session.fail(state, variant.error());
+            variant->scripts.clear();
+            auto npc = (*database)->create_npc(std::move(*variant));
+            if (!npc)
+                return session.fail(state, npc.error());
+            if (auto added = add(*npc, i); !added)
+                return session.fail(state, added.error());
+        }
     }
+    auto& entities = WorldServerTestAccess::world_storage(*fixture.world).entity_map();
 
     // One wave starts together. Advance each active NPC once per round on the world owner,
     // without timing unrelated AI, physics or entity registration.
@@ -742,8 +768,15 @@ void benchmark_npc_wave(benchmark::State& state, BenchmarkSession& session, Fixt
             for (auto& request : requests) {
                 if (!request.path.pathfinding())
                     continue;
-                auto result =
-                    request.path.find_path(request.npc->movement_controller(), request.target);
+                if (mixed) {
+                    auto nearby =
+                        entities->entity_query(RectF::with_center(request.start, {24, 24}));
+                    if (!nearby)
+                        return std::unexpected(std::move(nearby.error()));
+                    if (nearby->size() < count)
+                        return std::unexpected(StarException("Missing actor in perception window"));
+                }
+                auto result = request.path.find_path(request.controller.get(), request.target);
                 if (!result)
                     return std::unexpected(std::move(result.error()));
                 if (result->has_value())
@@ -765,8 +798,9 @@ void benchmark_npc_wave(benchmark::State& state, BenchmarkSession& session, Fixt
         return session.fail(state, rounds.error());
     if (*rounds < 2)
         return session.fail(state, "NPC searches did not overlap across rounds");
-    state.SetLabel(std::format("WorldServer NPCs; fly{}; budget={}; rounds={}", fixture.steps,
-                               fixture.budget, *rounds));
+    state.SetLabel(std::format("{}; fly{}; budget={}; rounds={}",
+                               mixed ? "NPCs + monsters with perception" : "WorldServer NPCs",
+                               fixture.steps, fixture.budget, *rounds));
     for (auto _ : state) {
         auto completed = wave();
         if (!completed)
@@ -780,7 +814,7 @@ void benchmark_npc_wave(benchmark::State& state, BenchmarkSession& session, Fixt
 }
 
 void benchmark_platformer(benchmark::State& state, BenchmarkSession& session, bool flying,
-                          unsigned steps, unsigned budget, unsigned npcs = 0) {
+                          unsigned steps, unsigned budget, unsigned npcs = 0, bool mixed = false) {
     auto storage = File::ephemeral_file(session.root.random());
     if (!storage) {
         session.fail(state, storage.error());
@@ -806,7 +840,7 @@ void benchmark_platformer(benchmark::State& state, BenchmarkSession& session, bo
         return;
     }
     if (npcs)
-        return benchmark_npc_wave(state, session, *fixture, npcs);
+        return benchmark_npc_wave(state, session, *fixture, npcs, mixed);
     auto input = input_fingerprint(*fixture);
     std::uint64_t output = 14695981039346656037ULL;
     if (auto checked = run_search(*fixture, true, output); !checked) {
@@ -2743,6 +2777,20 @@ int main(int argc, char** argv) {
                                  })
         ->Arg(8)
         ->Arg(32)
+        ->MinTime(0.1)
+        ->UseRealTime()
+        ->Unit(benchmark::kMicrosecond);
+    benchmark::RegisterBenchmark("Game/AStar/MixedWave",
+                                 [&](benchmark::State& state) {
+                                     platformer_benchmarks::benchmark_platformer(state, session,
+                                                                                 true, 32, 4,
+                                                                                 unsigned(
+                                                                                     state.range(
+                                                                                         0)),
+                                                                                 true);
+                                 })
+        ->Arg(32)
+        ->Arg(128)
         ->MinTime(0.1)
         ->UseRealTime()
         ->Unit(benchmark::kMicrosecond);

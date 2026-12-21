@@ -52,6 +52,9 @@ void* reallocate_lua_storage(void*, void* ptr, std::size_t oldSize, std::size_t 
 
 }  // namespace Star
 
+// Clang's TSan runtime defines strong new/delete interceptors. Keep explicit
+// engine and Lua allocations above, but let TSan own C++ allocation lifetimes.
+#if !__has_feature(thread_sanitizer)
 namespace {
 
 // Keep the engine's fail-fast policy without relying on mi_new's exception or
@@ -149,3 +152,4 @@ void operator delete(void* ptr, std::align_val_t alignment, std::nothrow_t const
 void operator delete[](void* ptr, std::align_val_t alignment, std::nothrow_t const&) noexcept {
     mi_free_aligned(ptr, static_cast<std::size_t>(alignment));
 }
+#endif

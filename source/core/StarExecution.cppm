@@ -102,7 +102,11 @@ private:
     std::unique_ptr<WorkerPool> background_;
     unsigned const threads_;
     WorldBudget worldBudget_;
+    // Startup takes a pool lifecycle lock. Cooperative drain callbacks can
+    // reenter this runtime while holding that lock, so never nest them.
     std::mutex mutex_;
+    std::condition_variable started_;
+    bool starting_ = false;
     Phase phase_ = Phase::Cold;
 };
 

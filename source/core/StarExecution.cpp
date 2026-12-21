@@ -134,9 +134,15 @@ ExecutionRuntime::~ExecutionRuntime() {
 }
 
 std::expected<std::reference_wrapper<WorkerPool>, StarException> ExecutionRuntime::workers() & {
-    std::lock_guard lock(mutex_);
+    std::unique_lock lock(mutex_);
+    started_.wait(lock, [&] { return !starting_; });
     if (phase_ == Phase::Cold) {
+        starting_ = true;
+        lock.unlock();
         auto started = pool_.start(threads_);
+        lock.lock();
+        starting_ = false;
+        started_.notify_all();
         if (!started)
             return std::unexpected(std::move(started.error()));
         phase_ = Phase::Running;
@@ -155,14 +161,20 @@ ExecutionRuntime::scheduler(ExecutionDomain domain) & {
         return WorkerScheduler(pool->get());
     }
 
-    std::lock_guard lock(mutex_);
+    std::unique_lock lock(mutex_);
+    started_.wait(lock, [&] { return !starting_; });
     if (phase_ == Phase::Draining || phase_ == Phase::Finished)
         return std::unexpected(WorkerPoolException("Execution runtime is shutting down"));
     bool const io = domain == ExecutionDomain::Io;
     auto& pool = io ? io_ : background_;
     if (!pool) {
+        starting_ = true;
+        lock.unlock();
         auto created =
             io ? WorkerPool::create("Blocking IO", 2) : WorkerPool::create("Background", 1);
+        lock.lock();
+        starting_ = false;
+        started_.notify_all();
         if (!created)
             return std::unexpected(std::move(created.error()));
         pool = std::move(*created);
@@ -172,7 +184,8 @@ ExecutionRuntime::scheduler(ExecutionDomain domain) & {
 
 std::expected<void, StarException> ExecutionRuntime::finish() {
     {
-        std::lock_guard lock(mutex_);
+        std::unique_lock lock(mutex_);
+        started_.wait(lock, [&] { return !starting_; });
         auto inCallback = [](WorkerPool& pool) {
             return pool.is_worker_thread() || StopContext::contains(WorkerScheduler(pool));
         };
