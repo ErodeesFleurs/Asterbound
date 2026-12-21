@@ -899,7 +899,10 @@ Use `Stress/World/EntityTickScalar` at the same size to disable only the
 motion prediction batch. Below 1,024 authoritative flights or when flights
 account for less than half of motion rows, both paths are scalar. Worker
 thresholds range from 2,048 rows for collision or acceleration to 16,384
-for coasting, based on the exact flight mix. A membership change can
+for coasting, based on the exact flight mix. With only one coasting partition,
+dense free flights can run directly on the owner without a plan. When at most a
+quarter of rows are moving, staging resumes with a fresh plan. Collision,
+acceleration and environment sampling remain eligible. A membership change can
 overlap planning with rebuilding the spatial snapshot. Within `entity.commit`,
 `entity.native`, `entity.callback` and `entity.refresh` report accumulated time
 per traversal for native server flights, other callbacks and index publication.
@@ -1830,6 +1833,11 @@ property for activation reads and the subsequent flow-write order. Flow writes
 can commit a prefix before a world callback fails; an update is not atomic.
 
 ## Runtime performance evidence
+
+For automated input after a resolution change, move the window fully onto the
+test display and verify its client geometry. A window capture can be clipped
+at the desktop edge. Use window-relative coordinates, not the dimensions of
+a cropped screenshot, and confirm the resulting pane or world transition.
 
 Use the [simulation/rendering architecture](engine-notes.md#independent-simulation-and-rendering)
 for runtime design. Measure main-thread and `ClientLogic` CPU time at fixed and

@@ -74,11 +74,11 @@ struct WorldServerTestAccess {
                             WorldServer& world, float dt, bool packed) {
         auto& motion = world.worldState_.entities->registry().motion();
         auto count = motion.handles().size();
-        if (auto prepared = motion.prepare(dt, session.root.simulation_batches(), world.geometry());
-            !prepared)
-            return session.fail(state, prepared.error());
-        if (motion.predictions_.size() != count)
-            return session.fail(state, "Motion batch not prepared");
+        // Exercise both kernels even when whole-world dispatch would use the
+        // owner path. This fixture never commits the scratch predictions.
+        motion.predictionDt_ = dt;
+        motion.predictionGeometry_ = world.geometry();
+        motion.predictions_.resize(count);
         // Same staging storage and inputs on one thread; exclude dispatch and
         // validation. The full EntityTick rows separately include both owners.
         (void)motion.prepare_range_(0, count, false);

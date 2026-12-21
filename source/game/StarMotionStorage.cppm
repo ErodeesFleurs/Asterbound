@@ -154,11 +154,20 @@ private:
         std::uint64_t passive = 0;
         mutable std::uint64_t bounds = 0;
         std::uint64_t velocity = 0;
+        std::uint64_t moving = 0;
     };
     std::vector<Activity> activity_;
     bool trackChanges_ = false;
     static constexpr std::uint64_t bit_(std::size_t i) {
         return std::uint64_t{1} << (i % 64);
+    }
+    void track_velocity_(std::uint32_t i) {
+        auto const& scalars = tile_(i).scalars;
+        bool moving = scalars[std::to_underlying(MotionScalar::Vx)][i % 64] != 0 ||
+                      scalars[std::to_underlying(MotionScalar::Vy)][i % 64] != 0;
+        auto& word = activity_[i / 64];
+        auto bit = bit_(i);
+        word.moving = (word.moving & ~bit) | (moving ? bit : 0);
     }
     void track_(std::uint32_t i);
     void classify_(std::uint32_t i);
@@ -203,9 +212,23 @@ private:
     std::size_t directCommits_ = 0;
     std::size_t movingCommits_ = 0;
     std::size_t acceptedIslands_ = 0;
+    static constexpr std::size_t COAST_GRAIN = 8192;
     bool worth_staging_() const {
         // Each plan touches a whole motion row, even if it has no flight.
-        return flights_.size() >= 1024 && flights_.size() * 2 >= rows_.size();
+        if (flights_.size() < 1024 || flights_.size() * 2 < rows_.size())
+            return false;
+        if (SimulationBatches::partition_count(rows_.size(), COAST_GRAIN) > 1)
+            return true;
+        // Single-partition free flight cannot amortize a plan per moving row.
+        // Keep sparse reuse and contact/environment staging. Velocity dirty
+        // bits are acknowledged independently and cannot indicate motion.
+        std::size_t moving = 0;
+        for (auto const& word : activity_) {
+            if (word.accelerated || word.collision || word.passive)
+                return true;
+            moving += std::popcount(word.moving & word.flights);
+        }
+        return moving <= rows_.size() / 4;
     }
     float predictionDt_ = 0;
     WorldGeometry predictionGeometry_;
@@ -324,8 +347,10 @@ class MotionRow {
                 row.storage.activity_[row.index / 64].bounds |= MotionStorage::bit_(row.index);
                 row.storage.dirtyBounds_ = true;
             }
-            if (change == MotionChange::Velocity)
+            if (change == MotionChange::Velocity) {
                 row.storage.activity_[row.index / 64].velocity |= MotionStorage::bit_(row.index);
+                row.storage.track_velocity_(row.index);
+            }
             if (change == MotionChange::Physics)
                 row.storage.classify_(row.index);
             auto& revision = row.storage.revisions_[row.index];

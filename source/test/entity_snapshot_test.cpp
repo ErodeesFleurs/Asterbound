@@ -549,6 +549,16 @@ const GameTestRegistration COASTING_FLIGHTS(
         for (auto dt : {0.125f, 1.0f / 60, 0.0f, 0.0f, 0.0f, 0.125f, 0.125f, 0.125f, 0.125f, 0.125f,
                         0.125f}) {
             ++tick;
+            if (tick == 7) {
+                // Shrink a moving volley below the two-partition boundary.
+                // The next stop and wake must not reuse pre-compaction targets.
+                while (shots.size() > lanes.size() + 10003) {
+                    auto& shot = shots.back();
+                    ASSERT_EQ(map.remove_entity(shot->entity_id()), shot);
+                    ASSERT_TRUE(shot->uninit());
+                    shots.pop_back();
+                }
+            }
             if (tick == 8) {
                 // Stop the dense population during an untracked step.
                 for (auto const& shot : shots)

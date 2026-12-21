@@ -84,13 +84,14 @@ std::expected<void, StarException> MotionStorage::prepare(float dt, SimulationBa
             word.changed = 0;
     // Exact class counts cost one popcount per 64 rows. Scripted masters
     // and replicas stay on their original owner paths.
-    std::size_t grain = 8192;
+    std::size_t grain = COAST_GRAIN;
     if (rows_.size() >= 2048) {
         Performance::Span timing(Performance::Metric::MotionClassify);
         std::size_t heavy = 0;
         for (auto const& word : activity_)
             heavy += std::popcount(word.accelerated | word.collision);
-        grain = (8192 * flights_.size() / (flights_.size() + 7 * heavy) + 3) & ~std::size_t{3};
+        grain =
+            (COAST_GRAIN * flights_.size() / (flights_.size() + 7 * heavy) + 3) & ~std::size_t{3};
     }
     auto result = batches.run(rows_.size(), grain,
                               [&](std::size_t first, std::size_t end,
@@ -406,6 +407,7 @@ void MotionStorage::track_(std::uint32_t i) {
     if (trackChanges_)
         word.changed |= bit;
     classify_(i);
+    track_velocity_(i);
     if (revisions_[i].changed(MotionChange::Velocity))
         word.velocity |= bit;
     auto const& row = rows_[i];
@@ -468,6 +470,7 @@ void MotionStorage::detach_(std::uint32_t i) {
         word.changed &= keep;
         word.bounds &= keep;
         word.velocity &= keep;
+        word.moving &= keep;
         word.accelerated &= keep;
         word.flights &= keep;
         word.collision &= keep;
