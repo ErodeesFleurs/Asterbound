@@ -4,8 +4,13 @@
   # Pinned to the revision the C++ reference build was validated against.
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/c8d3b8cdb3959a35bb0af0de111b7d13caf79896";
 
+  inputs.clice = {
+    url = "github:clice-io/nix";
+    inputs.nixpkgs.follows = "nixpkgs";
+  };
+
   outputs =
-    { self, nixpkgs }:
+    { self, nixpkgs, clice }:
     let
       systems = [
         "x86_64-linux"
@@ -19,6 +24,7 @@
           f (
             import nixpkgs {
               inherit system;
+              overlays = [ clice.overlays.default ];
               # The Steam and Discord game SDKs vendored in lib/linux are unfree;
               # without this, `packages.full`, `devShells.full` and therefore
               # `nix flake check` cannot be evaluated at all.  Nothing else is

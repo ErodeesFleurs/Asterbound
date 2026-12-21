@@ -174,8 +174,8 @@ endif()
 
 string(
   CONCAT star_clang_version_pattern
-  "^clang version 23\\.1\\.6 [(]https://github[.]com/llvm/llvm-project "
-  "5b10d2d74929eae78912771222c9855af97496f4[)]"
+  "^clang version 23\\.1\\.7 [(]https://github[.]com/llvm/llvm-project "
+  "6532c21545b74e8dbc62183785d397da73e2442e[)]"
 )
 foreach(language C CXX)
   if(NOT CMAKE_${language}_COMPILER_ID STREQUAL "Clang")
@@ -212,9 +212,9 @@ execute_process(
 )
 if(
   NOT xclang_version_result EQUAL 0
-  OR NOT xclang_version MATCHES "^xclang 23\\.1\\.6\\.2[\r\n]"
+  OR NOT xclang_version MATCHES "^xclang 23\\.1\\.7\\.1[\r\n]"
 )
-  message(FATAL_ERROR "Asterbound requires the pinned xclang release 23.1.6.2.")
+  message(FATAL_ERROR "Asterbound requires the pinned xclang release 23.1.7.1.")
 endif()
 set(STAR_COMPILER "clang")
 

@@ -16,7 +16,7 @@ set(
 if(NOT EXISTS "$ENV{XCLANG_ROOT}/lib/cmake/xclang/toolchain.cmake")
   message(
     FATAL_ERROR
-    "Set XCLANG_ROOT to the unpacked xclang 23.1.6.2 toolchain"
+    "Set XCLANG_ROOT to the unpacked xclang 23.1.7.1 toolchain"
   )
 endif()
 set(VCPKG_CHAINLOAD_TOOLCHAIN_FILE "${CMAKE_CURRENT_LIST_DIR}/toolchain.cmake")

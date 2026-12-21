@@ -28,7 +28,7 @@ jobs:
           ninjaVersion: 1.13.2
       - name: Install pinned xclang
         shell: bash
-        run: cmake "-DXCLANG_INSTALL_DIR=$RUNNER_TEMP/xclang-23.1.6.2" -P scripts/ci/install-xclang.cmake
+        run: cmake "-DXCLANG_INSTALL_DIR=$RUNNER_TEMP/xclang-23.1.7.1" -P scripts/ci/install-xclang.cmake
       - name: Build and run both language modes
         shell: bash
         env:

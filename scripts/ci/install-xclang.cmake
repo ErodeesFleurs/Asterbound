@@ -1,7 +1,7 @@
 # cmake -DXCLANG_INSTALL_DIR=<directory> -P scripts/ci/install-xclang.cmake
 # XCLANG_ROOT is <directory>/xclang; Actions receives it via GITHUB_ENV.
 cmake_minimum_required(VERSION 3.28)
-set(XCLANG_VERSION "23.1.6.2")
+set(XCLANG_VERSION "23.1.7.1")
 if(NOT XCLANG_INSTALL_DIR)
   message(
     FATAL_ERROR
@@ -32,26 +32,26 @@ else()
   set(exe "")
 endif()
 
-# Pin the official 23.1.6.2 SHA256SUMS and check against the release.
+# Pin the official SHA256SUMS and check against the release.
 set(
   sha_x86_64_unknown_linux_gnu
-  0d7cc2eb9c8345553c61367f9dfcb16d95c50e4ca54a36a955781818bfe66bef
+  ea62b4f6e3fc690e675bbe0eb02e8877cdb1265ab868855cedda01ac989659ac
 )
 set(
   sha_aarch64_unknown_linux_gnu
-  1812bc4c9f3b1077aaf2bd8d5091cc47e5b15821470d6b56137d49cfec6d80e5
+  10daa5bde4cde3187b2d871a52be9da78368e3d9c6c818cec371bfe16978aaf9
 )
 set(
   sha_x86_64_w64_mingw32
-  dd424d2120302b0d0445fe917851da3b5212f0fe73d8b17f11b8f4d3c3780cef
+  5b9c14f5b6a7c62b71e47f569c821ebf1d22186f5049e4bb0a611ecbb5c943a3
 )
 set(
   sha_aarch64_w64_mingw32
-  7b76653a0eadad21fe70b1cb6e50b0c4d3f3e1d711db7aa13e686618c3e6360e
+  eb7714f8811f921bda3e00d70788405a91ff8bb13334cd1594f50d81e3491efa
 )
 set(
   sha_aarch64_apple_darwin
-  8fdd21d6594e80b6c3b55698e8cb137213258cc5dab67d8e2a522643dd5c74bb
+  9839aca19e884d06a49fdc969da3280640efc554469bb2d401b3f3fc5d1a508a
 )
 string(REPLACE "-" "_" hash_key "${host}")
 set(expected_sha "${sha_${hash_key}}")
@@ -115,7 +115,7 @@ execute_process(
 )
 if(
   NOT version_status EQUAL 0
-  OR NOT installed_version MATCHES "^xclang 23\\.1\\.6\\.2[\r\n]"
+  OR NOT installed_version MATCHES "^xclang 23\\.1\\.7\\.1[\r\n]"
 )
   message(
     FATAL_ERROR
