@@ -100,7 +100,7 @@ struct PipelineStorage {
 struct EffectStorage {
     VkPipelineLayout layout;
     VkDescriptorSetLayout descriptors;
-    std::array<VkShaderModule, 4> shaders;
+    std::array<VkShaderModule, 5> shaders;
 };
 using RetiredStorage = std::variant<ImageStorage, BufferStorage, PipelineStorage, EffectStorage>;
 
@@ -760,6 +760,13 @@ struct Vertex {
     Vec4B color;
     std::uint32_t flags;
 };
+// Four corners in A,B,C,D order with shared tint and lighting flags. A strip
+// B,C,A,D uses the same AC diagonal as the expanded ABC,ACD pair.
+struct Sprite {
+    Vec2F a, c, uvA, uvC;
+    Vec4B color;
+    std::uint32_t flags;
+};
 struct Batch {
     std::array<std::shared_ptr<GpuImage>, 4> images;
     std::size_t textureCount = 0;
@@ -767,10 +774,78 @@ struct Batch {
 };
 struct Geometry {
     std::vector<Vertex> vertices;
+    std::vector<Sprite> sprites;
     std::vector<Batch> batches;
     HashSet<TexturePtr> pins;
     std::shared_ptr<Buffer> buffer;
     bool dirty = true;
+
+    void expand() {
+        if (sprites.empty())
+            return;
+        vertices.reserve(sprites.size() * 6);
+        for (auto const& s : sprites) {
+            Vertex a{s.a, s.uvA, s.color, s.flags};
+            Vertex b{{s.c[0], s.a[1]}, {s.uvC[0], s.uvA[1]}, s.color, s.flags};
+            Vertex c{s.c, s.uvC, s.color, s.flags};
+            Vertex d{{s.a[0], s.c[1]}, {s.uvA[0], s.uvC[1]}, s.color, s.flags};
+            vertices.insert(vertices.end(), {a, b, c, a, c, d});
+        }
+        sprites.clear();
+    }
+
+    // Group texture-compatible packets without a global material sort.
+    // A,B,A can become A,A,B only if no fragment of the last packet can
+    // cover a fragment of B. Bound both the overlap test and the data moved.
+    void group_sprites() {
+        if (batches.size() < 3)
+            return;
+        auto compatible = [](Batch const& a, Batch const& b) {
+            return a.textureCount == b.textureCount && a.images == b.images;
+        };
+        auto disjoint = [&](Batch const& a, Batch const& b) {
+            if (a.count + std::uint64_t(b.count) > 32 * 6)
+                return false;
+            auto bounds = [&](Batch const& packet) {
+                auto min = Vec2F::filled(std::numeric_limits<float>::max());
+                auto max = -min;
+                for (auto const& sprite :
+                     std::span(sprites).subspan(packet.first / 6, packet.count / 6)) {
+                    for (unsigned axis = 0; axis < 2; ++axis) {
+                        min[axis] = std::min({min[axis], sprite.a[axis], sprite.c[axis]});
+                        max[axis] = std::max({max[axis], sprite.a[axis], sprite.c[axis]});
+                    }
+                }
+                return std::pair{min, max};
+            };
+            auto [lo, hi] = bounds(a);
+            auto [otherLo, otherHi] = bounds(b);
+            for (unsigned axis = 0; axis < 2; ++axis)
+                if (hi[axis] <= otherLo[axis] || otherHi[axis] <= lo[axis])
+                    return true;
+            return false;
+        };
+        std::size_t used = 0;
+        for (auto& packet : batches) {
+            if (used && compatible(batches[used - 1], packet)) {
+                batches[used - 1].count += packet.count;
+                continue;
+            }
+            if (used >= 2 && compatible(batches[used - 2], packet) &&
+                disjoint(batches[used - 1], packet)) {
+                auto& middle = batches[used - 1];
+                std::rotate(sprites.begin() + middle.first / 6, sprites.begin() + packet.first / 6,
+                            sprites.begin() + (packet.first + packet.count) / 6);
+                batches[used - 2].count += packet.count;
+                middle.first += packet.count;
+                continue;
+            }
+            if (&packet != &batches[used])
+                batches[used] = std::move(packet);
+            ++used;
+        }
+        batches.resize(used);
+    }
 };
 struct VkRenderBuffer final : RenderBuffer {
     void query_type(TypeQuery& query) const noexcept override {
@@ -782,6 +857,7 @@ struct VkRenderBuffer final : RenderBuffer {
     std::shared_ptr<Device> device;
     TexturePtr white;
     bool multi = true;
+    bool compact = false;
     std::shared_ptr<Geometry> geometry = std::make_shared<Geometry>();
     std::vector<std::shared_ptr<Geometry>> reusable;
     template <typename Input>
@@ -805,6 +881,16 @@ struct VkRenderBuffer final : RenderBuffer {
             reusable.push_back(std::exchange(geometry, std::move(previous)));
             return std::unexpected(std::move(result.error()));
         }
+        // Rebinding a palette/atlas page can leave the entire vertex stream
+        // unchanged. Keep its immutable GPU generation, never stale image pins.
+        if (previous->buffer && previous->vertices.size() == geometry->vertices.size() &&
+            !geometry->vertices.empty() &&
+            std::memcmp(previous->vertices.data(), geometry->vertices.data(),
+                        geometry->vertices.size() * sizeof(Vertex)) == 0) {
+            previous->batches.swap(geometry->batches);
+            std::swap(previous->pins, geometry->pins);
+            previous.swap(geometry);
+        }
         // Submitted draws own image/texture pins independently. Pool only CPU
         // capacity and the buffer generation, which stays fenced by its frames.
         previous->vertices.clear();
@@ -824,6 +910,7 @@ struct VkRenderBuffer final : RenderBuffer {
             return std::unexpected(
                 RendererException("Vulkan primitive uses a texture from another renderer"));
         auto& g = *geometry;
+        auto first = g.vertices.size() + g.sprites.size() * 6;
         if (g.batches.empty())
             g.batches.emplace_back();
         auto indexOf = [&](Batch const& batch) {
@@ -835,11 +922,11 @@ struct VkRenderBuffer final : RenderBuffer {
         auto index = indexOf(g.batches.back());
         if (index == g.batches.back().textureCount && index >= (multi ? 4u : 1u)) {
             g.batches.emplace_back();
-            g.batches.back().first = g.vertices.size();
+            g.batches.back().first = first;
             index = 0;
         }
         auto outputCount = kind == 0 ? 3 : kind == 1 ? 6 : (count - 2) * 3;
-        if (outputCount > std::numeric_limits<std::uint32_t>::max() - g.vertices.size())
+        if (outputCount > std::numeric_limits<std::uint32_t>::max() - first)
             return std::unexpected(
                 RendererException("Vulkan geometry exceeds the draw vertex range"));
         auto& batch = g.batches.back();
@@ -861,6 +948,30 @@ struct VkRenderBuffer final : RenderBuffer {
                               (std::uint32_t(std::abs(v.param1) == RenderVertex::EMISSIVE_MAGNITUDE)
                                << 5)};
         };
+        if (compact && kind == 1 && g.vertices.empty()) {
+            auto const& a = at(0);
+            auto const& b = at(1);
+            auto const& c = at(2);
+            auto const& d = at(3);
+            auto aligned = [](Vec2F const& a, Vec2F const& b, Vec2F const& c, Vec2F const& d) {
+                return a[1] == b[1] && b[0] == c[0] && c[1] == d[1] && d[0] == a[0];
+            };
+            if (aligned(a.screenCoordinate, b.screenCoordinate, c.screenCoordinate,
+                        d.screenCoordinate) &&
+                aligned(a.textureCoordinate, b.textureCoordinate, c.textureCoordinate,
+                        d.textureCoordinate) &&
+                a.color == b.color && a.color == c.color && a.color == d.color &&
+                a.param1 == b.param1 && a.param1 == c.param1 && a.param1 == d.param1) {
+                auto v = vertex(0, 3, 1);
+                g.sprites.push_back({v.position, c.screenCoordinate, v.uv,
+                                     c.textureCoordinate + Vec2F(typed->get().offset), v.color,
+                                     v.flags});
+                batch.count += 6;
+                return {};
+            }
+        }
+        // Mixed geometry must not split a previously contiguous batch.
+        g.expand();
         if (kind == 0) {
             g.vertices.push_back(vertex(0, 2, 1));
             g.vertices.push_back(vertex(1, 0, 2));
@@ -959,6 +1070,7 @@ struct PipelineKey {
     bool alpha;
     bool blend = true;
     bool worldEmission = false;
+    bool instanced = false;
     auto operator<=>(PipelineKey const&) const = default;
 };
 using TimingGroup = double GpuTimings::*;
@@ -967,6 +1079,7 @@ struct Effect {
     TimingGroup timingGroup = &GpuTimings::other;
     Json config;
     VkShaderModule vertex = VK_NULL_HANDLE, fragment = VK_NULL_HANDLE;
+    VkShaderModule spriteVertex = VK_NULL_HANDLE;
     VkDescriptorSetLayout descriptors = VK_NULL_HANDLE;
     VkPipelineLayout layout = VK_NULL_HANDLE;
     std::map<PipelineKey, VkPipeline> pipelines;
@@ -993,6 +1106,7 @@ struct Effect {
         for (auto const& [key, pipeline] : pipelines)
             device->defer(PipelineStorage{pipeline});
         EffectStorage storage{layout, descriptors, {vertex, fragment}};
+        storage.shaders[4] = spriteVertex;
         if (emissionWriter) {
             storage.shaders[2] = emissionWriter->vertex;
             storage.shaders[3] = emissionWriter->fragment;
@@ -1130,6 +1244,20 @@ struct Frame {
     std::vector<VkDescriptorImageInfo> descriptorImages;
     std::uint64_t descriptorHits = 0;
     std::uint64_t descriptorMisses = 0;
+    // Dynamic rendering boundaries preserve command buffer state. ImGui does not.
+    struct Bindings {
+        VkPipeline pipeline = VK_NULL_HANDLE;
+        VkPipelineLayout layout = VK_NULL_HANDLE;
+        VkDescriptorSet set = VK_NULL_HANDLE;
+        std::uint32_t dynamicOffset = 0;
+        VkExtent2D viewport{};
+        VkRect2D scissor{};
+    } bindings;
+    // The ring or frame overflow owns the slice. Compare CPU bytes, never read
+    // back from write-combined upload memory.
+    std::vector<std::uint8_t> uniformScratch, uniformBytes;
+    VkDescriptorBufferInfo uniformInfo{};
+    std::uint32_t uniformOffset = 0;
     std::vector<std::shared_ptr<Buffer>> overflow;
     VkDeviceSize overflowUsed = 0;
     std::vector<std::shared_ptr<GpuImage>> imagePins;
@@ -1254,6 +1382,8 @@ struct Frame {
             submission = 0;
         }
         VK_REQUIRE(vkResetCommandPool(device->logical, pool, 0));
+        bindings = {};
+        uniformBytes.clear();
         descriptorHeads.clear();
         descriptorSets.clear();
         descriptorImages.clear();
@@ -1379,10 +1509,12 @@ struct Frame {
     }
 };
 constexpr std::string_view BASIC_VERTEX = R"GLSL(#version 450
+#ifndef STAR_QUAD_INSTANCE
 layout(location=0) in vec2 vertexPosition;
 layout(location=1) in vec2 vertexTextureCoordinate;
 layout(location=2) in vec4 vertexColor;
 layout(location=3) in int vertexData;
+#endif
 layout(location=0) out vec2 fragmentTextureCoordinate;
 layout(location=1) flat out int fragmentTextureIndex;
 layout(location=2) out vec4 fragmentColor;
@@ -1397,6 +1529,7 @@ void main() {
 }
 )GLSL";
 constexpr std::string_view BASIC_FRAGMENT = R"GLSL(#version 450
+// @asterbound:quad-instance-v1
 layout(location=0) in vec2 fragmentTextureCoordinate;
 layout(location=1) flat in int fragmentTextureIndex;
 layout(location=2) in vec4 fragmentColor;
@@ -1406,6 +1539,17 @@ void main() {
  if(c.a<=0) discard;
  outColor=c*fragmentColor;
 }
+)GLSL";
+constexpr std::string_view SPRITE_INPUT = R"GLSL(
+#define STAR_QUAD_INSTANCE 1
+layout(location=0) in vec4 starQuadBounds;
+layout(location=1) in vec4 starQuadUV;
+layout(location=2) in vec4 vertexColor;
+layout(location=3) in int vertexData;
+vec2 vertexPosition = vec2(gl_VertexIndex < 2 ? starQuadBounds.z : starQuadBounds.x,
+                           (gl_VertexIndex & 1) == 0 ? starQuadBounds.y : starQuadBounds.w);
+vec2 vertexTextureCoordinate = vec2(gl_VertexIndex < 2 ? starQuadUV.z : starQuadUV.x,
+                                    (gl_VertexIndex & 1) == 0 ? starQuadUV.y : starQuadUV.w);
 )GLSL";
 constexpr std::string_view COPY_FRAGMENT = R"GLSL(#version 450
 layout(location=0) in vec2 fragmentTextureCoordinate;
@@ -1525,6 +1669,13 @@ struct VulkanRenderer::State {
     Result<void> draw(std::shared_ptr<Geometry> const&, Mat3F const&, bool retained);
     Result<VkPipeline> pipeline(Effect&, PipelineKey);
     Result<std::reference_wrapper<Target>> target();
+    void prepare_immediate() {
+        if (!immediate.geometry->batches.empty())
+            return;
+        auto const& effect = *effects.at(currentEffect);
+        immediate.compact =
+            effect.spriteVertex && !(effect.emissionWriter && effect.emissionWriter->enabled);
+    }
     Result<void> flush(Mat3F const& = Mat3F::identity());
     Result<void> choose_effect(String const&);
 };
@@ -2465,6 +2616,16 @@ vec4 starVertexColor(vec4 c) { return vec4(starColorState.x!=0.0?starSrgbToLinea
     if (!fragment)
         return std::unexpected(std::move(fragment.error()));
     effect->fragment = *fragment;
+    if (effect->includeTextures &&
+        vertexSource->get().utf8().contains("#ifndef STAR_QUAD_INSTANCE") &&
+        fragmentSource->get().utf8().contains("// @asterbound:quad-instance-v1")) {
+        auto instance =
+            compile_shader(device, name + ".sprite.vertex", vertexSource->get(),
+                           declarations + std::string(SPRITE_INPUT), shaderc_vertex_shader);
+        if (!instance)
+            return std::unexpected(std::move(instance.error()));
+        effect->spriteVertex = *instance;
+    }
     if (writeEmission) {
         declarations += "#define STAR_WORLD_EMISSION_OUTPUT 1\n";
         effect->emissionWriter.emplace(Effect::EmissionWriter{vertexSource->get(),
@@ -2789,7 +2950,9 @@ Result<VkPipeline> VulkanRenderer::State::pipeline(Effect& effect, PipelineKey k
     std::array<VkPipelineShaderStageCreateInfo, 2> shaders{};
     shaders[0].sType = shaders[1].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
     shaders[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
-    shaders[0].module = key.worldEmission ? effect.emissionWriter->vertex : effect.vertex;
+    shaders[0].module = key.instanced       ? effect.spriteVertex
+                        : key.worldEmission ? effect.emissionWriter->vertex
+                                            : effect.vertex;
     shaders[0].pName = "main";
     shaders[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
     shaders[1].module = key.worldEmission ? effect.emissionWriter->fragment : effect.fragment;
@@ -2800,6 +2963,13 @@ Result<VkPipeline> VulkanRenderer::State::pipeline(Effect& effect, PipelineKey k
          {1, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(Vertex, uv)},
          {2, 0, VK_FORMAT_R8G8B8A8_UNORM, offsetof(Vertex, color)},
          {3, 0, VK_FORMAT_R32_SINT, offsetof(Vertex, flags)}}};
+    if (key.instanced) {
+        binding = {0, sizeof(Sprite), VK_VERTEX_INPUT_RATE_INSTANCE};
+        attributes[0] = {0, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(Sprite, a)};
+        attributes[1] = {1, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(Sprite, uvA)};
+        attributes[2].offset = offsetof(Sprite, color);
+        attributes[3].offset = offsetof(Sprite, flags);
+    }
     VkPipelineVertexInputStateCreateInfo vertex{};
     vertex.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
     vertex.vertexBindingDescriptionCount = 1;
@@ -2808,7 +2978,8 @@ Result<VkPipeline> VulkanRenderer::State::pipeline(Effect& effect, PipelineKey k
     vertex.pVertexAttributeDescriptions = attributes.data();
     VkPipelineInputAssemblyStateCreateInfo assembly{};
     assembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
-    assembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+    assembly.topology =
+        key.instanced ? VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP : VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
     VkPipelineViewportStateCreateInfo viewport{};
     viewport.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
     viewport.viewportCount = viewport.scissorCount = 1;
@@ -2881,7 +3052,7 @@ Result<VkPipeline> VulkanRenderer::State::pipeline(Effect& effect, PipelineKey k
 
 Result<void> VulkanRenderer::State::draw(std::shared_ptr<Geometry> const& geometry,
                                          Mat3F const& transform, bool retained) {
-    if (geometry->vertices.empty() || !active)
+    if ((geometry->vertices.empty() && geometry->sprites.empty()) || !active)
         return {};
     auto effect = effects.at(transforming ? String("internalOutput")
                              : copying    ? String("internalCopy")
@@ -2906,12 +3077,19 @@ Result<void> VulkanRenderer::State::draw(std::shared_ptr<Geometry> const& geomet
         RENDER_REQUIRE(clear(worldEmission, alpha));
         worldEmissionReady = true;
     }
+    bool instanced = !geometry->sprites.empty() && effect->spriteVertex && !writeEmission;
+    if (!instanced)
+        geometry->expand();
+    else if (transform == Mat3F::identity())
+        geometry->group_sprites();
     auto selectedPipeline = pipeline(*effect, {target.color->format, target.color->samples, alpha,
-                                               !copying, writeEmission});
+                                               !copying, writeEmission, instanced});
     if (!selectedPipeline)
         return std::unexpected(std::move(selectedPipeline.error()));
     RingSlice vertices;
-    auto bytes = std::span(geometry->vertices).size_bytes();
+    auto packed = instanced ? std::as_bytes(std::span(geometry->sprites))
+                            : std::as_bytes(std::span(geometry->vertices));
+    auto bytes = packed.size();
     if (retained) {
         if (!geometry->buffer || geometry->buffer->size < bytes) {
             auto buffer = make_buffer(device, bytes, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
@@ -2931,7 +3109,7 @@ Result<void> VulkanRenderer::State::draw(std::shared_ptr<Geometry> const& geomet
             return std::unexpected(std::move(slice.error()));
         vertices = std::move(*slice);
         std::memcpy(static_cast<std::uint8_t*>(vertices.buffer->mapped) + vertices.offset,
-                    geometry->vertices.data(), bytes);
+                    packed.data(), bytes);
     }
     frame.texturePins.insert(frame.texturePins.end(), geometry->pins.begin(), geometry->pins.end());
     frame.effectPins.push_back(effect);
@@ -2956,16 +3134,8 @@ Result<void> VulkanRenderer::State::draw(std::shared_ptr<Geometry> const& geomet
                 continue;
             RENDER_REQUIRE(upload(image));
         }
-        auto uniformSlice =
-            frame.allocate(effect->uniformSize,
-                           std::max<VkDeviceSize>(16, device->properties.limits
-                                                          .minUniformBufferOffsetAlignment));
-        if (!uniformSlice)
-            return std::unexpected(std::move(uniformSlice.error()));
-        auto storage = std::span(static_cast<std::uint8_t*>(uniformSlice->buffer->mapped) +
-                                     uniformSlice->offset,
-                                 effect->uniformSize);
-        std::ranges::fill(storage, 0);
+        auto& storage = frame.uniformScratch;
+        storage.assign(effect->uniformSize, 0);
         auto put = [&](std::size_t offset, auto const& value) {
             std::memcpy(storage.data() + offset, &value, sizeof(value));
         };
@@ -3022,22 +3192,36 @@ Result<void> VulkanRenderer::State::draw(std::shared_ptr<Geometry> const& geomet
             imageInfos.push_back({copying ? whiteImage->sampler : image->sampler, view,
                                   VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL});
         }
-        // Vulkan dynamic offsets are 32-bit. Keep any high bits in the
-        // descriptor base so both parts preserve the ring's UBO alignment.
-        auto dynamicOffset = static_cast<std::uint32_t>(uniformSlice->offset);
-        VkDescriptorBufferInfo uniformInfo{uniformSlice->buffer->handle,
-                                           uniformSlice->offset - dynamicOffset,
-                                           effect->uniformSize};
-        auto descriptor = frame.descriptor(effect->descriptors, uniformInfo, imageInfos);
+        if (storage != frame.uniformBytes) {
+            auto alignment = device->properties.limits.minUniformBufferOffsetAlignment;
+            auto slice = frame.allocate(storage.size(), std::max<VkDeviceSize>(16, alignment));
+            if (!slice)
+                return std::unexpected(std::move(slice.error()));
+            std::memcpy(static_cast<std::uint8_t*>(slice->buffer->mapped) + slice->offset,
+                        storage.data(), storage.size());
+            // Vulkan dynamic offsets are 32-bit. Keep any high bits in the
+            // descriptor base so both parts preserve the ring's UBO alignment.
+            frame.uniformOffset = static_cast<std::uint32_t>(slice->offset);
+            frame.uniformInfo = {slice->buffer->handle, slice->offset - frame.uniformOffset,
+                                 storage.size()};
+            storage.swap(frame.uniformBytes);
+        }
+        auto descriptor = frame.descriptor(effect->descriptors, frame.uniformInfo, imageInfos);
         if (!descriptor)
             return std::unexpected(std::move(descriptor.error()));
         std::optional<std::reference_wrapper<Target const>> emission;
         if (writeEmission)
             emission = std::cref(worldEmission);
         RENDER_REQUIRE(begin_rendering(target, alpha, emission));
-        VkViewport viewport{0, 0, float(target.color->size[0]), float(target.color->size[1]), 0, 1};
-        vkCmdSetViewport(frame.command, 0, 1, &viewport);
-        VkRect2D clip{{0, 0}, {target.color->size[0], target.color->size[1]}};
+        auto& bound = frame.bindings;
+        VkExtent2D extent{target.color->size[0], target.color->size[1]};
+        if (!bound.pipeline || bound.viewport.width != extent.width ||
+            bound.viewport.height != extent.height) {
+            VkViewport viewport{0, 0, float(extent.width), float(extent.height), 0, 1};
+            vkCmdSetViewport(frame.command, 0, 1, &viewport);
+            bound.viewport = extent;
+        }
+        VkRect2D clip{{0, 0}, extent};
         if (scissor) {
             auto left = std::clamp(scissor->x_min(), 0, static_cast<int>(target.color->size[0]));
             auto bottom = std::clamp(scissor->y_min(), 0, static_cast<int>(target.color->size[1]));
@@ -3048,22 +3232,44 @@ Result<void> VulkanRenderer::State::draw(std::shared_ptr<Geometry> const& geomet
             clip = {{left, bottom},
                     {static_cast<unsigned>(right - left), static_cast<unsigned>(top - bottom)}};
         }
-        vkCmdSetScissor(frame.command, 0, 1, &clip);
-        vkCmdBindPipeline(frame.command, VK_PIPELINE_BIND_POINT_GRAPHICS, *selectedPipeline);
-        vkCmdBindDescriptorSets(frame.command, VK_PIPELINE_BIND_POINT_GRAPHICS, effect->layout, 0,
-                                1, &*descriptor, 1, &dynamicOffset);
-        vkCmdBindVertexBuffers(frame.command, 0, 1, &vertices.buffer->handle, &vertices.offset);
-        vkCmdDraw(frame.command, batch.count, 1, batch.first, 0);
+        if (!bound.pipeline || bound.scissor.offset.x != clip.offset.x ||
+            bound.scissor.offset.y != clip.offset.y ||
+            bound.scissor.extent.width != clip.extent.width ||
+            bound.scissor.extent.height != clip.extent.height) {
+            vkCmdSetScissor(frame.command, 0, 1, &clip);
+            bound.scissor = clip;
+        }
+        if (bound.pipeline != *selectedPipeline) {
+            vkCmdBindPipeline(frame.command, VK_PIPELINE_BIND_POINT_GRAPHICS, *selectedPipeline);
+            bound.pipeline = *selectedPipeline;
+        }
+        if (bound.layout != effect->layout || bound.set != *descriptor ||
+            bound.dynamicOffset != frame.uniformOffset) {
+            vkCmdBindDescriptorSets(frame.command, VK_PIPELINE_BIND_POINT_GRAPHICS, effect->layout,
+                                    0, 1, &*descriptor, 1, &frame.uniformOffset);
+            bound.layout = effect->layout;
+            bound.set = *descriptor;
+            bound.dynamicOffset = frame.uniformOffset;
+        }
+        if (&batch == &geometry->batches.front())
+            vkCmdBindVertexBuffers(frame.command, 0, 1, &vertices.buffer->handle, &vertices.offset);
+        if (instanced)
+            vkCmdDraw(frame.command, 4, batch.count / 6, 0, batch.first / 6);
+        else
+            vkCmdDraw(frame.command, batch.count, 1, batch.first, 0);
     }
     sampledImages.clear();
     return {};
 }
 
 Result<void> VulkanRenderer::State::flush(Mat3F const& transform) {
+    if (!primitives.empty())
+        prepare_immediate();
     RENDER_REQUIRE(immediate.append(primitives));
     primitives.clear();
     auto result = draw(immediate.geometry, transform, false);
     immediate.geometry->vertices.clear();
+    immediate.geometry->sprites.clear();
     immediate.geometry->batches.clear();
     immediate.geometry->pins.clear();
     return result;
@@ -3679,6 +3885,7 @@ void VulkanRenderer::render(RenderPrimitive primitive) {
     state_->primitives.push_back(std::move(primitive));
 }
 Result<void> VulkanRenderer::append_immediate(DetachedRenderGeometry const& geometry) {
+    state_->prepare_immediate();
     RENDER_REQUIRE(state_->immediate.append(state_->primitives));
     state_->primitives.clear();
     return state_->immediate.append(geometry);
@@ -3849,6 +4056,7 @@ VulkanRenderer::present_(ImDrawData& drawData,
         if (state.gui) {
             RENDER_REQUIRE(state.begin_rendering(state.guiComposition, true));
             ImGui_ImplVulkan_RenderDrawData(&drawData, frame.command);
+            frame.bindings = {};
             state.end_rendering();
         }
         // PQ is deliberately last: alpha blending into PQ would be incorrect.
@@ -3917,6 +4125,7 @@ VulkanRenderer::present_(ImDrawData& drawData,
             render.pColorAttachments = &color;
             vkCmdBeginRendering(frame.command, &render);
             ImGui_ImplVulkan_RenderDrawData(&drawData, frame.command);
+            frame.bindings = {};
             vkCmdEndRendering(frame.command);
         }
     }

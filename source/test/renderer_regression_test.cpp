@@ -3324,6 +3324,160 @@ TEST_F(VulkanRendererRegression, DeferredTextureUploadsOwnTheirPixelData) {
     expect_pixel(pixels(), WIDTH, WIDTH / 2, HEIGHT / 2, {0, 255, 0, 255});
 }
 
+TEST_F(VulkanRendererRegression, SpriteSubmissionOrderAndReuse) {
+    constexpr std::array<Pixel, 8> COLORS{{
+        {255, 0, 0, 255},   {0, 255, 0, 255},   {0, 0, 255, 255},   {255, 255, 0, 255},
+        {255, 0, 255, 255}, {0, 255, 255, 255}, {255, 128, 0, 255}, {255, 255, 255, 255},
+    }};
+    constexpr Vec4B HALF{255, 255, 255, 128};
+    renderer->set_multi_texturing_enabled(true);
+    std::array<TexturePtr, COLORS.size()> textures;
+    for (unsigned i = 0; i < COLORS.size(); ++i) {
+        auto const& [r, g, b, a] = COLORS[i];
+        textures[i] = checked(renderer->create_texture(Image::filled({1, 1}, Vec4B(r, g, b, a))));
+    }
+
+    auto retained = checked(renderer->create_render_buffer());
+    List<RenderPrimitive> sprites{RenderQuad(textures[0], RectF(0, 0, 24, 16), HALF)};
+    checked(retained->set(sprites));
+    auto other = checked(renderer->create_render_buffer());
+    List<RenderPrimitive> replacement{RenderQuad(textures[1], RectF(24, 0, 48, 16))};
+    checked(other->set(replacement));
+    auto top = Mat3F::identity();
+    top.translate(Vec2F(0, 48));
+    auto middle = top;
+    middle.translate(Vec2F(24, 0));
+    auto right = middle;
+    right.translate(Vec2F(24, 0));
+
+    auto over = [](Pixel source, Pixel destination) {
+        for (unsigned c = 0; c < 3; ++c)
+            destination[c] = (128 * source[c] + 127 * destination[c] + 127) / 255;
+        return destination;
+    };
+
+    using Clock = std::chrono::steady_clock;
+    constexpr unsigned WARMUP = 2;
+    unsigned const frames = std::getenv("ASTERBOUND_VK_STATS") ? WARMUP + 24 : 1;
+    for (unsigned frame = 0; frame < frames; ++frame) {
+        SCOPED_TRACE(frame);
+        checked(renderer->start_frame());
+        auto start = frame >= WARMUP ? Clock::now() : Clock::time_point{};
+        for (unsigned row = 0; row < 8; ++row) {
+            for (unsigned column = 0; column < 24; ++column) {
+                unsigned x = column * 4, y = row * 6;
+                renderer->render(RenderQuad(textures[(row + column) % textures.size()],
+                                            RectF(x, y, x + 4, y + 6)));
+            }
+        }
+
+        // The same red stripe goes below all eight verticals, then above them.
+        // Grouping by texture across an intersection reverses one of the two.
+        renderer->render(RenderQuad(textures[0], RectF(0, 12, WIDTH, 18), HALF));
+        for (unsigned i = 0; i < textures.size(); ++i) {
+            unsigned x = 12 * i + 4;
+            renderer->render(RenderQuad(textures[i], RectF(x, 0, x + 4, 48), HALF));
+        }
+        renderer->render(RenderQuad(textures[0], RectF(0, 30, WIDTH, 36), HALF));
+        renderer->render(RenderQuad(textures[2], RectF(0, 48, WIDTH, HEIGHT)));
+        checked(renderer->flush());
+
+        // Repeated translucent draws must accumulate even with identical bindings.
+        for (unsigned i = 0; i < 3; ++i) {
+            renderer->render(RenderQuad(textures[0], RectF(0, 0, 24, 16), HALF));
+            checked(renderer->flush(top));
+        }
+        checked(renderer->render_buffer(retained, middle));
+        checked(renderer->render_buffer(retained, middle));
+        checked(renderer->render_buffer(retained, right));
+        checked(renderer->render_buffer(other, right));
+        checked(renderer->finish_frame());
+        if (frame >= WARMUP) {
+            auto elapsed = std::chrono::duration<double, std::micro>(Clock::now() - start);
+            std::fprintf(stderr, "sprite_us=%.3f\n", elapsed.count());
+        }
+
+        auto image = present_pixels();
+        for (unsigned row = 0; row < 8; ++row) {
+            for (unsigned column = 0; column < 24; ++column) {
+                Pixel expected = COLORS[(row + column) % COLORS.size()];
+                if (row == 2)
+                    expected = over(COLORS[0], expected);
+                if (column % 3 == 1)
+                    expected = over(COLORS[column / 3], expected);
+                if (row == 5)
+                    expected = over(COLORS[0], expected);
+                expect_pixel(image, WIDTH, column * 4 + 2, row * 6 + 3, expected, 2);
+            }
+        }
+        expect_pixel(image, WIDTH, 12, 56, {224, 0, 31, 255});
+        expect_pixel(image, WIDTH, 36, 56, {192, 0, 63, 255});
+        expect_pixel(image, WIDTH, 60, 56, {128, 0, 127, 255});
+        expect_pixel(image, WIDTH, 84, 56, COLORS[1]);
+    }
+}
+
+TEST_F(VulkanRendererRegression, SpriteOrderAcrossShaderUniformScissorAndPrimitiveChanges) {
+    renderer->set_multi_texturing_enabled(true);
+    // The shader folds the right half onto the left. Disjoint input rectangles
+    // are not evidence of independent fragments for an arbitrary mod effect.
+    auto config = json(R"({"effectParameters":{
+        "gain":{"uniform":"gain","type":"float","default":1.0}}})");
+    checked(renderer->load_effect_config("fold", config, {{"vertex", R"(#version 450
+layout(location=0) in vec2 vertexPosition;
+layout(location=2) in vec4 vertexColor;
+layout(location=0) out vec4 tint;
+void main() {
+    vec2 p = vertexPosition;
+    if (p.x >= screenSize.x * 0.5) p.x -= screenSize.x * 0.5;
+    gl_Position = vec4(p / screenSize * 2.0 - 1.0, 0, 1);
+    tint = vertexColor;
+}
+)"}, {"fragment", R"(#version 450
+layout(location=0) in vec4 tint;
+layout(location=0) out vec4 outColor;
+void main() { outColor = vec4(tint.rgb * gain, tint.a); }
+)"}}));
+    constexpr Vec4B RED{255, 0, 0, 255}, GREEN{0, 255, 0, 255}, BLUE{0, 0, 255, 255};
+    auto a = checked(renderer->create_texture(Image::filled({1, 1}, RED)));
+    auto b = checked(renderer->create_texture(Image::filled({1, 1}, BLUE)));
+
+    checked(renderer->start_frame());
+    quad(WIDTH, HEIGHT, {16, 32, 64, 255});
+    renderer->render(RenderQuad(a, RectF(0, 0, 48, 24)));
+    renderer->render(RenderTriangle({0, 0}, {48, 0}, {0, 24}, GREEN));
+    renderer->render(RenderQuad(a, RectF(12, 0, 24, 24)));
+    checked(renderer->set_scissor_rect(RectI(6, 36, 42, 60)));
+    select("fold");
+    checked(renderer->set_effect_parameter("gain", 0.5f));
+    renderer->render(RenderQuad(a, RectF(4, 32, 20, 44), RED));
+    checked(renderer->set_effect_parameter("gain", 0.5f));
+    renderer->render(RenderQuad(a, RectF(28, 32, 44, 44), GREEN));
+    checked(renderer->set_effect_parameter("gain", 0.25f));
+    renderer->render(RenderQuad(b, RectF(60, 32, 84, 44), BLUE));
+    checked(renderer->set_effect_parameter("gain", 1.0f));
+    renderer->render(RenderQuad(a, RectF(4, 48, 20, 64), RED));
+    renderer->render(RenderQuad(b, RectF(60, 48, 84, 64), BLUE));
+    renderer->render(RenderQuad(a, RectF(28, 48, 44, 64), RED));
+    checked(renderer->set_scissor_rect({}));
+    renderer->render(RenderQuad(a, RectF(4, 24, 44, 28), GREEN));
+
+    auto image = pixels();
+    expect_pixel(image, WIDTH, 4, 4, {0, 255, 0, 255});
+    expect_pixel(image, WIDTH, 16, 4, {255, 0, 0, 255});
+    expect_pixel(image, WIDTH, 36, 20, {255, 0, 0, 255});
+    expect_pixel(image, WIDTH, 4, 26, {0, 255, 0, 255});
+    expect_pixel(image, WIDTH, 8, 40, {128, 0, 0, 255});
+    expect_pixel(image, WIDTH, 16, 40, {0, 0, 64, 255});
+    expect_pixel(image, WIDTH, 32, 40, {0, 0, 64, 255});
+    expect_pixel(image, WIDTH, 40, 40, {0, 128, 0, 255});
+    expect_pixel(image, WIDTH, 16, 52, {0, 0, 255, 255});
+    expect_pixel(image, WIDTH, 32, 52, {255, 0, 0, 255});
+    for (auto [x, y] : std::array{std::pair{5u, 40u}, std::pair{42u, 40u}, std::pair{16u, 35u},
+                                  std::pair{32u, 60u}, std::pair{72u, 52u}})
+        expect_pixel(image, WIDTH, x, y, {16, 32, 64, 255});
+}
+
 TEST_F(VulkanRendererRegression, VertexTextureSlotsKeepWhiteFallbackAndDistinctPixels) {
     constexpr Pixel WHITE{255, 255, 255, 255};
     constexpr std::array<Pixel, 4> COLORS{{

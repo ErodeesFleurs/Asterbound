@@ -1,4 +1,5 @@
 #version 450
+// @asterbound:quad-instance-v1
 // @asterbound:surface-pass-culling-v1
 // @asterbound:optional-optics-v1
 // The sprite mask is needed only for direct light. Submerged receivers

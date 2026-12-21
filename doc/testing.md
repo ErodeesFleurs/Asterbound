@@ -159,6 +159,11 @@ GPU samples. `blocks` and `allocated` are VMA backing and suballocated bytes
 across heaps at collection time. `hits`/`misses` count descriptor lookups;
 `spills` counts temporary upload buffers for that submission.
 
+With the same flag, `VulkanRendererRegression.SpriteSubmissionOrderAndReuse`
+also records CPU submission samples on a fixed sprite grid. Compare the same
+fixture and driver across builds. Exclude first-use pipeline compilation;
+report the GPU timestamps separately from CPU recording and presentation.
+
 For pipeline persistence run the same scene twice in one isolated profile.
 The SDL preference directory holds `vulkan-pipelines.cache`. Check a cold
 start, reload, and recovery after truncating the private copy. Loading the

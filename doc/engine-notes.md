@@ -529,6 +529,16 @@ mid-frame. Descriptor reuse is local to a slot and draw-specific uniform offsets
 remain independent. The presentation graph orders the final transfer, optional
 window overlay and release using the acquired image's previous layout.
 
+Vulkan can instance axis-aligned sprites with rectangular UVs, one tint and
+one lighting value. The vertex stage must guard its standard inputs with
+`#ifndef STAR_QUAD_INSTANCE` and the fragment stage must opt in with
+`// @asterbound:quad-instance-v1`. This promises the standard screen transform,
+texture slots and no dependence on primitive or instance IDs. Unmarked shader
+pairs, mixed geometry and emission MRT draws retain the triangle path.
+Within one material, matching texture batches can join across a disjoint
+batch under the identity transform. Overlapping transparent layers, effect
+changes and scissor changes remain ordered.
+
 Vulkan keeps game coordinates and framebuffer sampling in the existing
 bottom-left convention, then flips once when copying to the presentation image.
 ImGui renders afterward in native window coordinates. Normal out-of-date or

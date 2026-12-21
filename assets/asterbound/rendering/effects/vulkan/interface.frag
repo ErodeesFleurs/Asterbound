@@ -1,4 +1,5 @@
 #version 450
+// @asterbound:quad-instance-v1
 layout(location = 0) in vec2 fragmentTextureCoordinate;
 layout(location = 1) flat in int fragmentTextureIndex;
 layout(location = 2) in vec4 fragmentColor;
