@@ -242,6 +242,11 @@ TilePainter::load_resources_(ContentSnapshot const& content) {
 }
 
 void TilePainter::reset_caches_() {
+    // The window belongs to this publication. On a speculative reload only
+    // the prepared draw pins survive, in case setup has to roll back.
+    visible_.range.reset();
+    if (!framePrepared_)
+        discard_visible_chunks_();
     auto configure = [&](auto& cache) {
         cache.clear();
         cache.set_time_to_live(resources_.chunkTimeout);
@@ -1060,14 +1065,98 @@ std::expected<void, StarException> TilePainter::setup(WorldCamera const& camera,
     return {};
 }
 
+namespace {
+
+// Called only for chunk ranges already validated by chunk_hashes_. Store the
+// union of their halos once. Missing tiles use a constant default, so matching
+// the coordinates of present runs also matches all clipped edges. As in the
+// point sampler, only the first stored period contains predictions/previews.
+template <typename Visit>
+bool visit_visible_columns(RectI const& chunks, WorldRenderData const& data, Visit&& visit) {
+    constexpr int SIZE = TilePainter::RENDER_CHUNK_SIZE;
+    constexpr int HALO = MATERIAL_RENDER_PROFILE_MAX_NEIGHBOR_DISTANCE;
+    auto const first = chunks.min() * SIZE - Vec2I::filled(HALO);
+    auto const end = chunks.max() * SIZE + Vec2I::filled(HALO);
+    auto const& tiles = data.tiles;
+    auto const minY = data.tileMinPosition.y();
+    auto const y = std::max(first.y(), minY);
+    auto const offset = std::int64_t{y} - minY;
+    if (y >= end.y() || !std::cmp_less(offset, tiles.extent(1)))
+        return true;
+    auto const height = std::min(static_cast<std::size_t>(std::int64_t{end.y()} - y),
+                                 tiles.extent(1) - static_cast<std::size_t>(offset));
+    auto const period = data.geometry.width();
+    auto column = std::int64_t{data.geometry.pdiff(first.x(), data.tileMinPosition.x())};
+    auto const storage = tiles.elements();
+    for (int x = first.x(); x < end.x(); ++x) {
+        if (period && std::int64_t{x} - first.x() >= period)
+            break;
+        if (column >= 0 && std::cmp_less(column, tiles.extent(0))) {
+            auto const start = static_cast<std::size_t>(column) * tiles.extent(1) +
+                               static_cast<std::size_t>(offset);
+            if (!visit(Vec2I{x, y}, storage.subspan(start, height)))
+                return false;
+        }
+        ++column;
+        if (period && column == period)
+            column = 0;
+    }
+    return true;
+}
+
+}  // namespace
+
+bool TilePainter::VisibleChunks::matches(RectI const& chunks, WorldRenderData const& data) const {
+    if (!range || *range != chunks || worldWidth != data.geometry.width())
+        return false;
+    std::size_t index = 0;
+    std::size_t offset = 0;
+    auto compare = [&](Vec2I position, std::span<RenderTile const> column) {
+        if (index == columns.size() || columns[index++] != std::pair{position, column.size()})
+            return false;
+        auto const same = std::memcmp(tiles.data() + offset, column.data(), column.size_bytes()) == 0;
+        offset += column.size();
+        return same;
+    };
+    return visit_visible_columns(chunks, data, compare) && index == columns.size();
+}
+
+void TilePainter::VisibleChunks::capture(RectI const& chunks, WorldRenderData const& data) {
+    range = chunks;
+    worldWidth = data.geometry.width();
+    columns.clear();
+    tiles.clear();
+    auto const width = std::min(data.tiles.extent(0),
+                                static_cast<std::size_t>(chunks.width()) * RENDER_CHUNK_SIZE +
+                                    2 * MATERIAL_RENDER_PROFILE_MAX_NEIGHBOR_DISTANCE);
+    auto const maxColumns = worldWidth ? std::min<std::size_t>(width, worldWidth) : width;
+    columns.reserve(maxColumns);
+    visit_visible_columns(chunks, data, [&](Vec2I position, std::span<RenderTile const> column) {
+        if (columns.empty())
+            tiles.reserve(maxColumns * column.size());
+        columns.emplace_back(position, column.size());
+        tiles.insert(tiles.end(), column.begin(), column.end());
+        return true;
+    });
+}
+
 std::expected<void, StarException> TilePainter::setup_chunks_(WorldCamera const& camera,
                                                               WorldRenderData const& renderData) {
     // Include pieces such as grass that extend a tile beyond a chunk boundary.
     auto const chunkRange =
         RectI::integral(RectF(camera.world_tile_rect().padded(1)).scaled(1.0f / RENDER_CHUNK_SIZE));
 
-    // Stage after any unconsumed frame. Normally cleanup has already emptied both lists.
-    // Submissions borrow buffers inside the chunks, not the list elements that may move.
+    auto const now = std::chrono::steady_clock::now();
+    auto const refreshInterval = resources_.chunkTimeout / 2;
+    auto const age = std::chrono::duration_cast<std::chrono::milliseconds>(now - visible_.refreshedAt);
+    bool const unchanged = visible_.matches(chunkRange, renderData);
+    if (unchanged && age < refreshInterval) {
+        framePrepared_ = true;
+        return {};
+    }
+
+    // Stage after the last successful window. Submissions borrow buffers
+    // inside the chunks, not the list elements that may move.
     auto const previous = pendingTerrainChunks_.size();
     auto const count = static_cast<std::size_t>(chunkRange.volume());
     auto const capacity = previous + count;
@@ -1120,19 +1209,44 @@ std::expected<void, StarException> TilePainter::setup_chunks_(WorldCamera const&
         }
     }
     rollback.release();
-    discard_pending_chunks_(previous);
+    auto changed = [&](auto const& chunks) {
+        return previous != count ||
+               !std::equal(chunks.begin(), chunks.begin() + previous, chunks.begin() + previous);
+    };
+    // In particular, changing liquid levels need not invalidate terrain order.
+    if (changed(pendingTerrainChunks_)) {
+        for (auto& order : terrainOrders_)
+            order.clear();
+    }
+    if (changed(pendingLiquidChunks_)) {
+        liquidOrder_.clear();
+        for (std::size_t i = previous; i < capacity; ++i)
+            for (auto const& [id, buffer] : *pendingLiquidChunks_[i])
+                liquidOrder_.push_back(std::cref(buffer));
+    }
+    if (previous) {
+        pendingTerrainChunks_.erase(pendingTerrainChunks_.begin(),
+                                    pendingTerrainChunks_.begin() + previous);
+        pendingLiquidChunks_.erase(pendingLiquidChunks_.begin(),
+                                   pendingLiquidChunks_.begin() + previous);
+    }
+
+    // Periodically take the normal TTL-refreshing path even in a static
+    // scene. Expiration and budget eviction during cleanup still win.
+    visible_.refreshedAt = now;
+    if (!unchanged && refreshInterval.count() > 0)
+        visible_.capture(chunkRange, renderData);
     framePrepared_ = true;
     return {};
 }
 
-void TilePainter::discard_pending_chunks_(std::size_t count) {
-    terrainSubmissions_.clear();
-    foregroundReady_ = false;
-    if (count == 0)
-        return;
-    pendingTerrainChunks_.erase(pendingTerrainChunks_.begin(),
-                                pendingTerrainChunks_.begin() + count);
-    pendingLiquidChunks_.erase(pendingLiquidChunks_.begin(), pendingLiquidChunks_.begin() + count);
+void TilePainter::discard_visible_chunks_() {
+    visible_.range.reset();
+    for (auto& order : terrainOrders_)
+        order.clear();
+    liquidOrder_.clear();
+    pendingTerrainChunks_.clear();
+    pendingLiquidChunks_.clear();
 }
 
 Mat3F TilePainter::tile_transformation(WorldCamera const& camera) {
@@ -1156,11 +1270,10 @@ std::expected<void, StarException> TilePainter::render_midground(Mat3F const& tr
 std::expected<void, StarException> TilePainter::render_liquid(Mat3F const& transformation) {
     if (auto layer = renderer_->set_effect_parameter("materialLayer", 0); !layer)
         return layer;
-    for (auto const& chunk : pendingLiquidChunks_) {
-        for (auto const& [id, buffer] : *chunk) {
-            if (auto rendered = renderer_->render_buffer(buffer, transformation); !rendered)
+    if (framePrepared_) {
+        for (auto const& buffer : liquidOrder_)
+            if (auto rendered = renderer_->render_buffer(buffer.get(), transformation); !rendered)
                 return rendered;
-        }
     }
 
     return renderer_->flush();
@@ -1172,7 +1285,8 @@ std::expected<void, StarException> TilePainter::render_foreground(Mat3F const& t
 
 void TilePainter::cleanup() {
     framePrepared_ = false;
-    discard_pending_chunks_(pendingTerrainChunks_.size());
+    auto const terrainCount = terrainChunkCache_.size();
+    auto const liquidCount = liquidChunkCache_.size();
 
     auto allowance = textureUsage_.allowance(root_.resource_budget());
     if (textureUsage_.bytes() > allowance) {
@@ -1186,6 +1300,11 @@ void TilePainter::cleanup() {
     textureUsage_.publish();
     terrainChunkCache_.cleanup();
     liquidChunkCache_.cleanup();
+    // The TTL stores are the only long-lived owners. Conservatively drop
+    // all borrowed orders and pins on any eviction, including budget trim.
+    if (!visible_.range || terrainCount != terrainChunkCache_.size() ||
+        liquidCount != liquidChunkCache_.size())
+        discard_visible_chunks_();
 }
 
 std::size_t TilePainter::TextureKeyHash::operator()(TextureKey const& key) const {
@@ -1301,29 +1420,21 @@ std::expected<void, StarException> TilePainter::render_terrain_layer_(Mat3F cons
 
 std::expected<void, StarException> TilePainter::render_terrain_chunks_(Mat3F const& transformation,
                                                                        TerrainLayer terrainLayer) {
-    // Reflection and the main world share the foreground order. Other passes can
-    // use the same storage, appending after any retained foreground entries.
-    bool const foreground = terrainLayer == TerrainLayer::Foreground;
-    auto const first = foreground ? 0 : terrainSubmissions_.size();
-    auto clear = make_scope_exit([&] {
-        if (!foreground)
-            terrainSubmissions_.erase(terrainSubmissions_.begin() + first,
-                                      terrainSubmissions_.end());
-    });
-    if (!foreground || !foregroundReady_) {
+    if (!framePrepared_)
+        return renderer_->flush();
+    auto& order = terrainOrders_[static_cast<std::size_t>(terrainLayer)];
+    if (!order.ready) {
         for (std::size_t i = 0; i < pendingTerrainChunks_.size(); ++i) {
             auto const& layer = (*pendingTerrainChunks_[i])[static_cast<std::size_t>(terrainLayer)];
             for (auto const& [z, buffer] : layer)
-                terrainSubmissions_.push_back({z, i, std::cref(buffer)});
+                order.entries.push_back({z, i, std::cref(buffer)});
         }
-        std::ranges::sort(std::span(terrainSubmissions_).subspan(first),
-                          [](auto const& a, auto const& b) {
-                              return std::tie(a.z, a.chunkOrder) < std::tie(b.z, b.chunkOrder);
-                          });
-        if (foreground)
-            foregroundReady_ = true;
+        std::ranges::sort(order.entries, [](auto const& a, auto const& b) {
+            return std::tie(a.z, a.chunkOrder) < std::tie(b.z, b.chunkOrder);
+        });
+        order.ready = true;
     }
-    for (auto const& entry : std::span(terrainSubmissions_).subspan(first)) {
+    for (auto const& entry : order.entries) {
         if (auto rendered = renderer_->render_buffer(entry.buffer.get(), transformation); !rendered)
             return rendered;
     }

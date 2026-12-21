@@ -156,9 +156,10 @@ std::expected<void, StarException> EnvironmentPainter::render_stars(float pixelR
                     if (!texture)
                         return std::unexpected(std::move(texture.error()));
                     slot.texture = std::move(*texture);
-                    if (slot.texture)
+                    if (slot.texture) {
                         slot.size = Vec2F(slot.texture->size());
-                    else
+                        stars.maxHalfSize = stars.maxHalfSize.piecewise_max(slot.size * 0.5f);
+                    } else
                         ready = false;
                 }
             }
@@ -194,6 +195,9 @@ std::expected<void, StarException> EnvironmentPainter::render_stars(float pixelR
         return std::unexpected(std::move(generated.error()));
 
     RectF viewRect = RectF::with_size(Vec2F(), viewSize).padded(stars.screenBuffer);
+    // Generation stays deterministic. Skip twinkle sampling entirely outside
+    // the largest loaded frame, then clip the actual frame before submission.
+    auto const visibleCenters = RectF::with_size({}, screenSize).padded(stars.maxHalfSize);
     auto& primitives = renderer_->immediate_primitives();
     auto frameIndex = [&](float offset) -> std::size_t {
         if (frameCount == 1)
@@ -212,11 +216,17 @@ std::expected<void, StarException> EnvironmentPainter::render_stars(float pixelR
         Vec2F screenPos = transform.transform_point(point);
         if (!viewRect.contains(screenPos))
             continue;
+        auto const center = screenPos * pixelRatio;
+        if (!visibleCenters.contains(center))
+            continue;
         auto const& [texture, size] = stars.textures[star.first + frameIndex(star.second)];
         if (!texture)
             continue;
-        Vec2F low = screenPos * pixelRatio - size / 2;
+        Vec2F low = center - size / 2;
         Vec2F high = low + size;
+        if (high.x() <= 0 || high.y() <= 0 || low.x() >= screenSize.x() ||
+            low.y() >= screenSize.y())
+            continue;
         primitives.emplace_back(std::in_place_type_t<RenderQuad>(), texture, low, Vec2F(),
                                 Vec2F(high[0], low[1]), Vec2F(size[0], 0), high, size,
                                 Vec2F(low[0], high[1]), Vec2F(0, size[1]), color, 0.0f);
@@ -771,9 +781,9 @@ EnvironmentPainter::draw_orbiter_(float pixelRatio, Vec2F const& screenSize,
     if (orbiter.type == SkyOrbiterType::Sun) {
         alpha = sky.dayLevel;
         double const time = std::lerp(previousTimer_, timer_, double(sky.presentationAlpha));
-        if (auto result = draw_rays_(pixelRatio, sky, position,
-                                     std::max(screenSize[0], screenSize[1]),
-                                     std::fmod(time, RAY_TIMER_PERIOD), sky.skyAlpha);
+        if (auto result =
+                draw_rays_(pixelRatio, sky, position, std::max(screenSize[0], screenSize[1]),
+                           std::fmod(time, RAY_TIMER_PERIOD), sky.skyAlpha);
             !result)
             return std::unexpected(std::move(result.error()));
     }

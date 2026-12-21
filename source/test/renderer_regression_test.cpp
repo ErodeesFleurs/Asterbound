@@ -2757,6 +2757,90 @@ TEST_F(VulkanRendererRegression, ParticleLayersKeepSubmissionOrderAndWrappedGeom
                                     [](Pixel const& pixel) { return pixel[1] != 0; }));
 }
 
+TEST_F(VulkanRendererRegression, DenseVisibilityTracksZoomAndWrappedReentry) {
+    TileTestAssets assets;
+    write_world_painter_assets(assets.directory());
+    assets.write_asset("wall.material", R"({
+      "materialId":1, "materialName":"wall", "category":"test",
+      "damageTable":{"damageFactors":{},"damageRecovery":0},
+      "renderTemplate":"/wall.config", "renderParameters":{}
+    })");
+    assets.write_asset("wall.config", R"({
+      "texture":"/wall.png", "representativePiece":"body", "rules":{},
+      "pieces":{"body":{"textureSize":[8,8],"texturePosition":[0,0]}},
+      "matches":[["main",[{"matchAllPoints":[],"pieces":[["body",[0,0]]]}]]]
+    })");
+    assets.write_png(logger, "wall.png", Image::filled({8, 8}, {0, 0, 255, 255}));
+    assets.write_png(logger, "marker.png", Image::filled({8, 8}, Vec4B::filled(255)));
+    auto root = assets.open_root();
+    auto painter = checked(WorldPainter::create(*root));
+    checked(painter->render_init(renderer));
+    checked(renderer->load_config(json(R"({})")));
+    painter->camera().set_screen_size({WIDTH, HEIGHT});
+    WorldRenderData frame{};
+    frame.geometry = WorldGeometry(256, 256);
+    frame.isFullbright = true;
+    frame.skyRenderData.dayLevel = frame.skyRenderData.skyAlpha = 1;
+    frame.skyRenderData.topRectColor = frame.skyRenderData.bottomRectColor = Color::PALETTE_BLACK;
+    frame.skyRenderData.flashColor = Color::PALETTE_CLEAR;
+    frame.tileMinPosition = {-64, 64};
+    checked(frame.tiles.set_size({128, 128}));
+    RenderTile wall{};
+    wall.foreground = EMPTY_MATERIAL_ID;
+    wall.background = 1;
+    wall.foregroundMod = wall.backgroundMod = NO_MOD_ID;
+    frame.tiles.fill(wall);
+
+    auto metadata = checked(root->content().get<ImageMetadataDatabase>());
+    auto marker = checked(Drawable::make_image(*metadata, "/marker.png", 1.f / TILE_PIXELS, false,
+                                               {}, Color::rgb(255, 0, 0)));
+    frame.entityDrawables.resize(4096);
+    for (unsigned i = 0; i < frame.entityDrawables.size(); ++i) {
+        marker.position = {float(2 * (i % 64) + 1), float(2 * (i / 64) + 65)};
+        frame.entityDrawables[i].layers.append(RENDER_LAYER_PLAYER, Drawable(marker));
+    }
+    // Same path, different transform. The anchor is clipped at high zoom;
+    // only the transformed sprite enters through the wrapped left edge.
+    marker.position = {254, 128};
+    marker.image_part().transformation.translate({1, 0});
+    marker.color = Color::rgb(0, 255, 0);
+    frame.entityDrawables.back().layers.append(RENDER_LAYER_PLAYER, std::move(marker));
+    using Clock = std::chrono::steady_clock;
+    auto paint = [&](float ratio, float x, bool measure = false) {
+        painter->camera().set_pixel_ratio(ratio);
+        painter->set_camera_position(frame.geometry, {x, 128});
+        checked(renderer->start_frame());
+        select("internal");
+        auto start = measure ? Clock::now() : Clock::time_point{};
+        checked(painter->render(frame, {}));
+        checked(renderer->finish_frame());
+        if (measure) {
+            auto elapsed = std::chrono::duration<double, std::micro>(Clock::now() - start);
+            std::fprintf(stderr, "dense_zoom=%g cpu_us=%.3f\n", ratio, elapsed.count());
+        }
+        return present_pixels();
+    };
+    for (float zoom : {0.125f, 1.f, 8.f}) {
+        SCOPED_TRACE(zoom);
+        auto initial = paint(zoom, 0);
+        expect_pixel(initial, WIDTH, 47, 32, {0, 255, 0, 255});
+        expect_pixel(initial, WIDTH, 48, 32, {0, 0, 255, 255});
+        if (zoom <= 1)
+            expect_pixel(initial, WIDTH, 48 + 8 * zoom, 32 + 8 * zoom, {255, 0, 0, 255});
+        auto away = paint(zoom, 8);
+        expect_pixel(away, WIDTH, 47, 32, {0, 0, 255, 255});
+        EXPECT_EQ(paint(zoom, 0), initial);
+        if (std::getenv("ASTERBOUND_VK_STATS"))
+            for (unsigned i = 0; i < 16; ++i)
+                EXPECT_EQ(paint(zoom, 0, true), initial);
+    }
+    // An edit inside the same visible chunk set must invalidate its draw list.
+    frame.tiles(64, 64).background = EMPTY_MATERIAL_ID;
+    expect_pixel(paint(1, 0), WIDTH, 50, 34, {0, 0, 0, 255});
+    frame.tiles(64, 64) = wall;
+    expect_pixel(paint(1, 0), WIDTH, 50, 34, {0, 0, 255, 255});
+}
+
 TEST_F(VulkanRendererRegression, WorldBarsAndHighlightsPreserveLayerBoundaries) {
     RandomService random(0);
     auto directory = checked(File::temporary_directory(random));
@@ -3326,8 +3410,14 @@ TEST_F(VulkanRendererRegression, DeferredTextureUploadsOwnTheirPixelData) {
 
 TEST_F(VulkanRendererRegression, SpriteSubmissionOrderAndReuse) {
     constexpr std::array<Pixel, 8> COLORS{{
-        {255, 0, 0, 255},   {0, 255, 0, 255},   {0, 0, 255, 255},   {255, 255, 0, 255},
-        {255, 0, 255, 255}, {0, 255, 255, 255}, {255, 128, 0, 255}, {255, 255, 255, 255},
+        {255, 0, 0, 255},
+        {0, 255, 0, 255},
+        {0, 0, 255, 255},
+        {255, 255, 0, 255},
+        {255, 0, 255, 255},
+        {0, 255, 255, 255},
+        {255, 128, 0, 255},
+        {255, 255, 255, 255},
     }};
     constexpr Vec4B HALF{255, 255, 255, 128};
     renderer->set_multi_texturing_enabled(true);
@@ -3423,7 +3513,8 @@ TEST_F(VulkanRendererRegression, SpriteOrderAcrossShaderUniformScissorAndPrimiti
     // are not evidence of independent fragments for an arbitrary mod effect.
     auto config = json(R"({"effectParameters":{
         "gain":{"uniform":"gain","type":"float","default":1.0}}})");
-    checked(renderer->load_effect_config("fold", config, {{"vertex", R"(#version 450
+    checked(renderer->load_effect_config("fold", config,
+                                         {{"vertex", R"(#version 450
 layout(location=0) in vec2 vertexPosition;
 layout(location=2) in vec4 vertexColor;
 layout(location=0) out vec4 tint;
@@ -3433,7 +3524,8 @@ void main() {
     gl_Position = vec4(p / screenSize * 2.0 - 1.0, 0, 1);
     tint = vertexColor;
 }
-)"}, {"fragment", R"(#version 450
+)"},
+                                          {"fragment", R"(#version 450
 layout(location=0) in vec4 tint;
 layout(location=0) out vec4 outColor;
 void main() { outColor = vec4(tint.rgb * gain, tint.a); }
@@ -5265,6 +5357,15 @@ TEST_F(VulkanRendererRegression, WorldWaterSurfacePreservesForegroundAndNonOpted
     EXPECT_GT(leftLamp[1], leftLamp[0]);
     auto [rightLamp, landAndWater] = casterDelta(11);
     EXPECT_GT(rightLamp[0], rightLamp[1]);
+    // A stationary caster leaves all local light footprints, then re-enters.
+    // Neither the old shadow nor the empty mask may survive that transition.
+    torch.position = {52, 13};
+    auto distant = paint();
+    caster.castsWaterSpriteShadow = false;
+    EXPECT_EQ(paint(), distant);
+    caster.castsWaterSpriteShadow = true;
+    torch.position = {11, 13};
+    EXPECT_EQ(paint(), landAndWater);
     checked(configuration->set("waterEffects", false));
     auto [dryDelta, dryBacking] = casterDelta(7);
     EXPECT_GT(dryDelta[1], 0);

@@ -443,6 +443,13 @@ adopts that transform only when presentation succeeds. Terrain and liquid chunk
 hashes can be prepared in parallel from the sealed tile data; cache changes and
 draw submission remain ordered on the client owner.
 
+Visibility is evaluated in the displayed camera's coordinates, including at
+the world seam. A sprite, highlight or particle trail can enter the view while
+its anchor is still outside. Hidden effects keep simulation time and lighting;
+when they reappear they show the current frame rather than resuming a paused
+animation. At night, only silhouettes within reach of a local light need to
+cast shadows for the built-in terrain effects.
+
 World surface passes are scheduled from their inputs and outputs. Cached
 lighting does not require a new shadow or bounce draw. Water captures the
 scene before liquid geometry changes it, and the reflection pass can be

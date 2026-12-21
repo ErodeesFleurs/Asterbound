@@ -281,7 +281,7 @@ private:
     [[nodiscard]] static std::expected<ChunkHashes, StarException>
     chunk_hashes_(WorldRenderData const& renderData, Vec2I chunkIndex);
 
-    void discard_pending_chunks_(std::size_t count);
+    void discard_visible_chunks_();
     [[nodiscard]] std::expected<void, StarException>
     render_terrain_layer_(Mat3F const& transformation, TerrainLayer terrainLayer);
     [[nodiscard]] std::expected<void, StarException>
@@ -353,16 +353,39 @@ private:
     HashTtlCache<TerrainChunkKey, std::shared_ptr<TerrainChunk const>> terrainChunkCache_;
     HashTtlCache<std::pair<Vec2I, ChunkHash>, std::shared_ptr<LiquidChunk const>> liquidChunkCache_;
 
+    // One world-aligned window, including the neighbor halo. Frame slots can
+    // be overwritten in place, so neither an address nor a tick is a tile key.
+    struct VisibleChunks {
+        std::optional<RectI> range;
+        unsigned worldWidth = 0;
+        std::chrono::steady_clock::time_point refreshedAt{};
+        std::vector<std::pair<Vec2I, std::size_t>> columns;
+        std::vector<RenderTile> tiles;
+
+        bool matches(RectI const& chunks, WorldRenderData const& data) const;
+        void capture(RectI const& chunks, WorldRenderData const& data);
+    };
+    VisibleChunks visible_;
     List<std::shared_ptr<TerrainChunk const>> pendingTerrainChunks_;
     List<std::shared_ptr<LiquidChunk const>> pendingLiquidChunks_;
+    using BufferRef = std::reference_wrapper<std::shared_ptr<RenderBuffer> const>;
     struct TerrainSubmission {
         QuadZLevel z;
         std::size_t chunkOrder;
-        std::reference_wrapper<std::shared_ptr<RenderBuffer> const> buffer;
+        BufferRef buffer;
     };
-    // Only the sorted foreground survives a pass. Its buffers borrow pendingTerrainChunks_.
-    std::vector<TerrainSubmission> terrainSubmissions_;
-    bool foregroundReady_ = false;
+    // All passes borrow immutable buffers inside the retained chunks.
+    struct TerrainOrder {
+        std::vector<TerrainSubmission> entries;
+        bool ready = false;
+
+        void clear() {
+            entries.clear();
+            ready = false;
+        }
+    };
+    std::array<TerrainOrder, TERRAIN_LAYER_COUNT> terrainOrders_;
+    std::vector<BufferRef> liquidOrder_;
     // Only deduplicates uploads within setup; never retains an extra frame owner.
     HashMap<std::shared_ptr<Image const>, std::shared_ptr<TileTexture>> setupTextures_;
 

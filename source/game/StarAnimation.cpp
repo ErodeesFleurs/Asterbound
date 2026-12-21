@@ -213,21 +213,21 @@ std::expected<Drawable, StarException> Animation::drawable(float pixelSize) cons
     auto imageMetadata = root_.get().content().get<ImageMetadataDatabase>();
     if (!imageMetadata)
         return std::unexpected(std::move(imageMetadata.error()));
-    auto drawable = Drawable::make_animation_image(**imageMetadata, image_, pixelSize, centered_,
-                                                   offset_, processing_, color_);
+    // Particle clocks and tags advance even outside the viewport. Numbered
+    // sheets need a path only for samples that actually reach the painter.
+    auto image = image_;
+    if (frameTemplate_.empty())
+        image.subPath = std::to_string(frame_);
+    auto drawable = Drawable::make_animation_image(**imageMetadata, std::move(image), pixelSize,
+                                                   centered_, offset_, processing_, color_);
     if (drawable && angle_ != 0)
         drawable->rotate(angle_);
     return drawable;
 }
 
 void Animation::refresh_image_() {
-    if (frame_ < 0)
+    if (frame_ < 0 || frameTemplate_.empty())
         return;
-    if (frameTemplate_.empty()) {
-        if (appendFrame_)
-            image_.subPath = std::to_string(frame_);
-        return;
-    }
 
     auto index = automaticIndex_ || appendFrame_ ? String(std::to_string(frame_)) : String();
     auto path = frameTemplate_.lookup_tags([&](String const& key) -> String {

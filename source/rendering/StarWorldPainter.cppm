@@ -184,27 +184,37 @@ private:
     };
     struct TerrainDamage;
     [[nodiscard]] std::expected<void, StarException>
-    update_casters_(List<EntityDrawables> const& entities, TerrainDamage& damage);
+    update_casters_(WorldRenderData const& frame, TerrainDamage& damage, bool localOnly);
     [[nodiscard]] std::expected<void, StarException> render_surface_sprite_mask_();
     [[nodiscard]] RectF light_changes_(LightingPass const& world, bool reuse);
     [[nodiscard]] TerrainDamage terrain_damage_(LightingPass const& world, bool reuseShadows,
                                                 bool reuseBounce);
 
     struct ParticleDrawState {
-        RectF renderWindow;
-        float pixelRatio;
-        float textPixelSize;
+        std::size_t index;
+        Vec2F position;
+        unsigned fontSize;
     };
+    std::array<std::vector<ParticleDrawState>, 3> particleLayers_;
 
     [[nodiscard]] std::expected<void, StarException>
-    render_particles_(std::span<ParticleSample const> particles, Particle::Layer layer,
-                      ParticleDrawState const& state);
+    render_particles_(std::span<ParticleSample const> particles, Particle::Layer layer);
     [[nodiscard]] std::expected<void, StarException>
     render_bars_(std::span<OverheadBar const> bars);
 
     [[nodiscard]] std::expected<void, StarException>
     draw_entity_layer_(List<Drawable> const& drawables, EntityHighlightEffect highlightEffect);
 
+    // Only frame-owned entity images may be borrowed here, never temporary
+    // particle/highlight drawables. The camera scale is fixed for the pass.
+    struct ProjectedShape {
+        std::reference_wrapper<Drawable::ImagePart const> part;
+        RectF offsets;
+    };
+    std::array<std::optional<ProjectedShape>, 32> entityShapes_;
+    [[nodiscard]] std::expected<RectF, StarException> entity_bounds_(Drawable const& drawable,
+                                                                     Vec2F position);
+    [[nodiscard]] std::expected<void, StarException> preload_(Drawable const& drawable);
     [[nodiscard]] std::expected<void, StarException> draw_drawable_(Drawable const& drawable);
     [[nodiscard]] std::expected<RectF, StarException> projected_bounds_(Drawable const& drawable,
                                                                         Vec2F position) const;

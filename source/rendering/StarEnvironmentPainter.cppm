@@ -129,6 +129,7 @@ private:
         Random2dPointGenerator<StarPoint> generator;
         List<StarTexture> textures;
         bool texturesReady = false;
+        Vec2F maxHalfSize{};
         PolyF area{};
         Random2dPointGenerator<StarPoint>::PointSet points{};
     };

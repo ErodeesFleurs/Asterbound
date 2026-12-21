@@ -644,11 +644,16 @@ WorldPainter::render_(WorldRenderData const& renderData,
     bool const cacheShadows =
         shadowReady_ && cullPasses && renderer_->can_cache_terrain_pass(false);
     bool const cacheBounce = bounceReady_ && cullPasses && renderer_->can_cache_terrain_pass(true);
-    bool const waterMask = surfaceWater && waterShadowStrength_ > 0.0f && shadowSource;
+    // With unified terrain receivers, water reads visibility from the shadow
+    // target. Only its daylight specular term still traces independent rays.
+    bool const waterMask = surfaceWater && waterShadowStrength_ > 0.0f && shadowSource &&
+                           (!cacheShadows || (waterSpecularStrength_ > 0.0f &&
+                                              renderData.skyRenderData.dayLevel > 0.0f));
     auto const size = camera_.screen_size();
     auto const screenMin = camera_.world_screen_rect().min();
     auto const width = renderData.geometry.width();
     auto const epoch = assets_->reload_epoch();
+    auto releaseShapes = make_scope_exit([&] { entityShapes_.fill(std::nullopt); });
     // Receiver patches are tile-relative. A sub-tile pan leaves their inputs
     // intact, even if the shadow target cannot represent the translation.
     bool const sameRegion = (hadShadows || hadBounce) && cache.size == size &&
@@ -708,7 +713,8 @@ WorldPainter::render_(WorldRenderData const& renderData,
     auto const water = plan(waterLight_, surfaceWater);
     auto dirty = terrain_damage_(world, reuseShadows, cacheBounce && hadBounce && sameRegion);
     if (shadowReady_ || waterMask) {
-        if (auto result = update_casters_(renderData.entityDrawables, dirty); !result)
+        bool const localOnly = cacheShadows && renderData.skyRenderData.dayLevel <= 0.0f;
+        if (auto result = update_casters_(renderData, dirty, localOnly); !result)
             return result;
     } else {
         cache.casters.clear();
@@ -861,10 +867,61 @@ WorldPainter::render_layers_(WorldRenderData const& renderData, LightingPass con
         particleSettings_.emplace(static_cast<int>(*fontSize), static_cast<float>(*padding));
     }
     auto const pixelRatio = camera_.pixel_ratio();
-    ParticleDrawState const particleDraw{viewport_.padded(particleSettings_->padding), pixelRatio,
-                                         particleSettings_->fontSize * pixelRatio};
+    auto const renderWindow = viewport_.padded(particleSettings_->padding);
+    auto const textPixelSize = particleSettings_->fontSize * pixelRatio;
+    // Keep only frame-local indices, in submission order. Resolve assets at the original
+    // draw point so a later layer cannot report an error ahead of an earlier one.
+    for (auto& layer : particleLayers_)
+        layer.clear();
+    for (std::size_t i = 0; i < renderData.particles.size(); ++i) {
+        auto const& particle = renderData.particles[i];
+        auto const layerIndex = static_cast<std::size_t>(particle.layer);
+        if (layerIndex >= particleLayers_.size())
+            continue;
+        auto const position = camera_.world_to_screen(particle.position);
+        unsigned fontSize = 0;
+        if (particle.type == Particle::Type::Text) {
+            auto size = std::round(textPixelSize * particle.size);
+            if (size <= 0 || particle.string.empty())
+                continue;
+            size = std::min(128.0f, size);
+            if (!renderWindow.contains(position) &&
+                !viewport_.padded(size * particle.string.utf8().size()).contains(position))
+                continue;
+            fontSize = static_cast<unsigned>(size);
+        } else if (particle.type == Particle::Type::Textured ||
+                   particle.type == Particle::Type::Animated) {
+            bool const animated = particle.type == Particle::Type::Animated;
+            if (animated && !particle.animation)
+                continue;
+            // Image dimensions require asset access. Grow the configured margin for magnification
+            // and the full reach of a rotated animation offset before requesting any metadata.
+            if (!renderWindow.contains(position)) {
+                float scale = std::abs(particle.size);
+                float reach = particleSettings_->padding * std::max(1.0f, scale * pixelRatio);
+                if (animated)
+                    reach += particle.animation->offset_radius() * scale * worldScale_;
+                if (!viewport_.padded(reach).contains(position))
+                    continue;
+            }
+        } else if (particle.type == Particle::Type::Ember ||
+                   particle.type == Particle::Type::Streak) {
+            // Broad phase only. Include the whole tail even if the head is across the seam;
+            // the draw pass tests the actual quad, including exact edge contact.
+            if (!viewport_.contains(position)) {
+                float reach = std::abs(particle.size) * pixelRatio;
+                if (particle.type == Particle::Type::Streak)
+                    reach += 2.0f * std::abs(particle.length) * pixelRatio;
+                if (!viewport_.padded(reach).contains(position))
+                    continue;
+            }
+        } else {
+            continue;
+        }
+        particleLayers_[layerIndex].push_back({i, position, fontSize});
+    }
 
-    if (auto r = render_particles_(renderData.particles, Particle::Layer::Back, particleDraw); !r)
+    if (auto r = render_particles_(renderData.particles, Particle::Layer::Back); !r)
         return std::unexpected(std::move(r.error()));
     if (auto r = renderEntitiesUntil(RENDER_LAYER_LIQUID); !r)
         return std::unexpected(std::move(r.error()));
@@ -875,7 +932,7 @@ WorldPainter::render_layers_(WorldRenderData const& renderData, LightingPass con
         return std::unexpected(std::move(r.error()));
     if (auto r = renderEntitiesUntil(RENDER_LAYER_MIDDLE_PARTICLE); !r)
         return std::unexpected(std::move(r.error()));
-    if (auto r = render_particles_(renderData.particles, Particle::Layer::Middle, particleDraw); !r)
+    if (auto r = render_particles_(renderData.particles, Particle::Layer::Middle); !r)
         return std::unexpected(std::move(r.error()));
     if (auto r = renderEntitiesUntil(RENDER_LAYER_FOREGROUND_TILE); !r)
         return std::unexpected(std::move(r.error()));
@@ -887,7 +944,7 @@ WorldPainter::render_layers_(WorldRenderData const& renderData, LightingPass con
         return std::unexpected(std::move(r.error()));
     if (auto r = renderEntitiesUntil(RENDER_LAYER_FRONT_PARTICLE); !r)
         return std::unexpected(std::move(r.error()));
-    if (auto r = render_particles_(renderData.particles, Particle::Layer::Front, particleDraw); !r)
+    if (auto r = render_particles_(renderData.particles, Particle::Layer::Front); !r)
         return std::unexpected(std::move(r.error()));
     if (auto r = renderEntitiesUntil(RENDER_LAYER_OVERLAY); !r)
         return std::unexpected(std::move(r.error()));
@@ -1230,12 +1287,31 @@ WorldPainter::TerrainDamage WorldPainter::terrain_damage_(LightingPass const& wo
 }
 
 std::expected<void, StarException>
-WorldPainter::update_casters_(List<EntityDrawables> const& entities, TerrainDamage& damage) {
+WorldPainter::update_casters_(WorldRenderData const& frame, TerrainDamage& damage, bool localOnly) {
+    // Local rays stay within the union of the receiver discs and light
+    // penumbrae. Allow mask rasterization and nearest-sampling slack. A
+    // wrapped source can have multiple visible copies; keep all X in that case.
+    std::array<RectF, 4> regions;
+    std::size_t regionCount = 0;
+    if (localOnly) {
+        for (auto const& light :
+             std::span(frame.surfaceLightEmitters).first(frame.surfaceLightEmitterCount)) {
+            float const radius = (light.range + std::min(2.0f, light.radius)) * worldScale_ + 2;
+            auto area = RectF::with_center(camera_.world_to_screen(light.position),
+                                           Vec2F::filled(2 * radius));
+            if (frame.geometry.width() * worldScale_ <= viewport_.width() + 2 * radius) {
+                area.min()[0] = viewport_.x_min();
+                area.max()[0] = viewport_.x_max();
+            }
+            if (area.intersects(viewport_))
+                regions[regionCount++] = area;
+        }
+    }
     auto& previous = terrainCache_.casters;
     auto& previousBounds = terrainCache_.casterBounds;
     auto const shift = terrainCache_.shift;
     std::size_t count = 0;
-    for (auto const& entity : entities) {
+    for (auto const& entity : frame.entityDrawables) {
         if (!entity.castsWaterSpriteShadow)
             continue;
         for (auto const& [layer, drawables] : entity.layers) {
@@ -1245,10 +1321,15 @@ WorldPainter::update_casters_(List<EntityDrawables> const& entities, TerrainDama
                 if (!drawable.is_image() || drawable.color.alpha_f() == 0.0f)
                     continue;
                 auto const position = camera_.world_to_screen(drawable.position);
-                auto bounds = projected_bounds_(drawable, position);
+                auto bounds = entity_bounds_(drawable, position);
                 if (!bounds)
                     return std::unexpected(std::move(bounds.error()));
                 if (!viewport_.intersects(*bounds, false))
+                    continue;
+                if (localOnly && std::ranges::none_of(std::span(regions).first(regionCount),
+                                                      [&](auto const& area) {
+                                                          return area.intersects(*bounds);
+                                                      }))
                     continue;
                 if (count == previous.size()) {
                     previous.push_back({drawable, position});
@@ -1367,18 +1448,16 @@ WorldPainter::render_liquid_surface_(LightingPass const& reflection, LightingPas
 }
 
 std::expected<void, StarException>
-WorldPainter::render_particles_(std::span<ParticleSample const> particles, Particle::Layer layer,
-                                ParticleDrawState const& state) {
+WorldPainter::render_particles_(std::span<ParticleSample const> particles, Particle::Layer layer) {
     unsigned textSize = 0;
     Vec4B textColor;
-    // Scan in submission order without moving samples or rebuilding a per-layer index.
-    for (ParticleSample const& particle : particles) {
-        if (layer != particle.layer)
-            continue;
-
-        Vec2F position = camera_.world_to_screen(particle.position);
+    auto const pixelRatio = camera_.pixel_ratio();
+    for (auto const& [index, projected, fontSize] :
+         particleLayers_[static_cast<std::size_t>(layer)]) {
+        auto const& particle = particles[index];
+        Vec2F position = projected;
         if (particle.type == Particle::Type::Ember) {
-            auto radius = Vec2F::filled(std::abs(particle.size) * state.pixelRatio * 0.5f);
+            auto radius = Vec2F::filled(std::abs(particle.size) * pixelRatio * 0.5f);
             RectF bounds(position - radius, position + radius);
             if (viewport_.intersects(bounds, false))
                 renderer_->immediate_primitives().emplace_back(std::in_place_type<RenderQuad>,
@@ -1387,8 +1466,8 @@ WorldPainter::render_particles_(std::span<ParticleSample const> particles, Parti
         } else if (particle.type == Particle::Type::Streak) {
             // Project only the head: wrapping the tail independently can reverse a streak.
             auto direction = particle.velocity.normalized();
-            auto side = direction.rot90() * state.pixelRatio * particle.size * 0.5f;
-            auto tail = position - direction * (particle.length * state.pixelRatio);
+            auto side = direction.rot90() * pixelRatio * particle.size * 0.5f;
+            auto tail = position - direction * (particle.length * pixelRatio);
             auto a = position - side;
             auto b = position + side;
             auto c = tail + side;
@@ -1400,20 +1479,6 @@ WorldPainter::render_particles_(std::span<ParticleSample const> particles, Parti
         } else if (particle.type == Particle::Type::Textured ||
                    particle.type == Particle::Type::Animated) {
             bool const animated = particle.type == Particle::Type::Animated;
-            if (animated && !particle.animation)
-                continue;
-            // Image dimensions require asset access. Grow the configured margin for magnification
-            // and the full reach of a rotated animation offset before requesting any metadata.
-            if (!state.renderWindow.contains(position)) {
-                float scale = std::abs(particle.size);
-                float padding = viewport_.x_min() - state.renderWindow.x_min();
-                float reach = padding * std::max(1.0f, scale * state.pixelRatio);
-                if (animated)
-                    reach += particle.animation->offset_radius() * scale * worldScale_;
-                if (!viewport_.padded(reach).contains(position))
-                    continue;
-            }
-
             auto drawable =
                 animated ? particle.animation->drawable(1.0f / TILE_PIXELS)
                          : Drawable::make_animation_image(*imageMetadata_, particle.image,
@@ -1442,15 +1507,6 @@ WorldPainter::render_particles_(std::span<ParticleSample const> particles, Parti
             if (auto result = draw_projected_drawable_(*drawable, position); !result)
                 return result;
         } else if (particle.type == Particle::Type::Text) {
-            auto size = std::round(state.textPixelSize * particle.size);
-            if (size <= 0 || particle.string.empty())
-                continue;
-            size = std::min(128.0f, size);
-            if (!state.renderWindow.contains(position) &&
-                !viewport_.padded(size * particle.string.utf8().size()).contains(position))
-                continue;
-            auto fontSize = static_cast<unsigned>(size);
-
             // This painter is private to particles; render_text restores inline styles.
             auto color = particle.color.to_rgba();
             if (textSize == 0 || textColor != color) {
@@ -1563,11 +1619,42 @@ WorldPainter::draw_entity_layer_(List<Drawable> const& drawables,
         }
     } else {
         for (auto const& d : drawables) {
-            if (auto result = draw_drawable_(d); !result)
-                return std::unexpected(std::move(result.error()));
+            auto const position = camera_.world_to_screen(d.position);
+            if (!d.is_image()) {
+                if (auto result = draw_projected_drawable_(d, position); !result)
+                    return result;
+                continue;
+            }
+            // Filter ordinary sprites before texture lookup. Highlights above
+            // must test their own expanded bounds, not the base sprite's.
+            auto bounds = entity_bounds_(d, position);
+            if (!bounds)
+                return std::unexpected(std::move(bounds.error()));
+            if (!viewport_.intersects(*bounds)) {
+                if (auto result = preload_(d); !result)
+                    return result;
+                continue;
+            }
+            if (auto result = drawablePainter_->draw_drawable_projected(d, position, worldScale_,
+                                                                        camera_.pixel_ratio());
+                !result)
+                return result;
         }
     }
     return {};
+}
+
+std::expected<RectF, StarException> WorldPainter::entity_bounds_(Drawable const& drawable,
+                                                                 Vec2F position) {
+    auto const& part = drawable.image_part();
+    auto& slot = entityShapes_[hash_of(part.image) % entityShapes_.size()];
+    if (!slot || slot->part.get() != part) {
+        auto local = projected_bounds_(drawable, {});
+        if (!local)
+            return std::unexpected(std::move(local.error()));
+        slot.emplace(std::cref(part), *local);
+    }
+    return slot->offsets.translated(position);
 }
 
 std::expected<void, StarException> WorldPainter::draw_drawable_(Drawable const& drawable) {
@@ -1598,8 +1685,11 @@ std::expected<void, StarException> WorldPainter::draw_projected_drawable_(Drawab
     if (viewport_.intersects(*bounds))
         return drawablePainter_->draw_drawable_projected(drawable, position, worldScale_,
                                                          camera_.pixel_ratio());
-    // Only occasionally pay for preloading a potentially long, off-screen asset path.
-    if (drawable.is_image() && preloadRandom_.uniform_float() < preloadTextureChance_) {
+    return drawable.is_image() ? preload_(drawable) : std::expected<void, StarException>{};
+}
+
+std::expected<void, StarException> WorldPainter::preload_(Drawable const& drawable) {
+    if (preloadTextureChance_ > 0 && preloadRandom_.uniform_float() < preloadTextureChance_) {
         auto image = assets_->try_image(drawable.image_part().image);
         if (!image)
             return std::unexpected(std::move(image.error()));
