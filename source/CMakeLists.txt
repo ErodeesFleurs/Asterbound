@@ -387,6 +387,29 @@ if(STAR_SYSTEM_LINUX)
   )
 endif()
 include(StarStd)
+
+# Use the engine's compiler checks, ABI flags and target std manifest without
+# downloading Lua or requiring the game dependency closure.
+option(STAR_TOOLCHAIN_CHECK_ONLY "Build only the native C++ module check" OFF)
+if(STAR_TOOLCHAIN_CHECK_ONLY)
+  enable_testing()
+  add_executable(toolchain_check test/toolchain_check.cpp)
+  target_sources(
+    toolchain_check
+    PRIVATE FILE_SET CXX_MODULES FILES core/StarResourceBudget.cppm
+  )
+  target_link_libraries(toolchain_check PRIVATE star_build_config star_std)
+  target_compile_definitions(
+    toolchain_check
+    PRIVATE STAR_EXPECTED_CXX_STANDARD=${CMAKE_CXX_STANDARD}
+  )
+  set_target_properties(toolchain_check PROPERTIES CXX_SCAN_FOR_MODULES ON)
+  add_test(NAME toolchain_check COMMAND toolchain_check)
+  set_tests_properties(toolchain_check PROPERTIES LABELS "NoAssets" TIMEOUT 30)
+  star_check_language_directory("${PROJECT_SOURCE_DIR}")
+  return()
+endif()
+
 include(StarLua)
 target_link_libraries(star_core_dependencies INTERFACE star_lua)
 target_link_libraries(star_module_dependencies INTERFACE star_lua)

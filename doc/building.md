@@ -20,7 +20,7 @@ Run commands from the repository root unless a step changes directories.
 
 | Component | Requirement |
 |---|---|
-| Language | C++23 with named modules and `import std` |
+| Language | C++23 with named modules and `import std`; C++26 is opt-in |
 | Compiler | [xclang 23.1.6.2](https://github.com/clice-io/xclang/releases/tag/23.1.6.2), LLVM 23.1.6, bundled libc++ |
 | Build tools | CMake 3.28+, Ninja 1.11+ |
 | Dependencies | Nix, or vcpkg with this repository's overlay ports/triplets |
@@ -75,6 +75,30 @@ interfaces that define a kernel. This policy does not change the simulation
 build flags, GPU feature requirements, or on-disk pixel formats.
 
 Lua is fetched from the official [`lua/lua`](https://github.com/lua/lua) GitHub repository at the Lua 5.5.1 commit pinned by the [source URL and archive hash](../cmake/dependencies/lua.json), then receives the [project patch](../cmake/patches/lua-openstarbound.patch). Git is required unless using Nix or supplying prepatched Lua sources. Both CMake and Nix use the same lock and patch; prepatched source overrides must expose `lua.h` and the C sources directly at their root.
+
+### C++23 and experimental C++26
+
+`-DSTAR_EXPERIMENTAL_CXX26=ON` selects C++26 for the engine and its standard
+library module. Use a separate build tree and runtime directory for each mode;
+never reuse BMIs between them. Release presets still default to C++23.
+
+For a fast check with the pinned `XCLANG_ROOT` and native SDK, run from the
+repository root, without vcpkg, Lua, GoogleTest or game assets:
+
+```sh
+cmake -S source -B build/check26 -G Ninja --toolchain "$PWD/triplets/toolchain.cmake" \
+  -DSTAR_TOOLCHAIN_CHECK_ONLY=ON -DSTAR_EXPERIMENTAL_CXX26=ON -DCMAKE_BUILD_TYPE=Release
+cmake --build build/check26
+ctest --test-dir build/check26 --no-tests=error -V
+```
+
+Use `build/check23` and `-DSTAR_EXPERIMENTAL_CXX26=OFF` for the baseline. In
+`nix develop`, omit `--toolchain` and its argument to use the shell's native
+compiler and scanner wrappers. The manual [C++ toolchain matrix](../.github/workflows/toolchain.yml)
+runs both modes on Linux x64/ARM64, Windows x64 and macOS ARM64. It checks
+module import, linking, cancellation and resource accounting, not a complete
+client build. Its sender and SIMD results refer to the standard library, not
+the optional NVIDIA/stdexec adapter or Clang vector extensions.
 
 ## Linux without Nix
 
