@@ -3263,6 +3263,40 @@ TEST_F(VulkanRendererRegression, NativeReadbackReturnsCoherentRgbaPixels) {
     EXPECT_EQ(image.get32(WIDTH * 3 / 4, HEIGHT * 3 / 4), Vec4B(0, 0, 255, 255));
 }
 
+TEST_F(VulkanRendererRegression, UploadWrapAndSpillKeepEarlierDrawsAndDynamicUniforms) {
+    effect("shade", json(R"({"includeVBTextures":false,
+        "effectParameters":{"amount":{"uniform":"amount","type":"float","default":1.0}}})"),
+           "outColor = vec4(amount, 0, 1.0 - amount, 1);");
+    // More than one ring of uploads in a single command buffer. Alternate
+    // large and small frames to reuse both command slots and wrap the cursor.
+    constexpr unsigned STRIPE = WIDTH / 4;
+    for (unsigned round = 0; round < 6; ++round) {
+        SCOPED_TRACE(round);
+        checked(renderer->start_frame());
+        auto size = round % 2 ? Vec2U(512, 512) : Vec2U(1024, 1025);
+        for (unsigned i = 0; i < 2; ++i) {
+            bool green = (round + i) % 2;
+            auto texture = checked(renderer->create_texture(
+                Image::filled(size, green ? Vec4B(0, 255, 0, 255) : Vec4B(255, 0, 0, 255))));
+            renderer->render(RenderQuad(texture, RectF(i * STRIPE, 0, (i + 1) * STRIPE, HEIGHT)));
+            checked(renderer->flush());
+        }
+        select("shade");
+        for (unsigned i = 2; i < 4; ++i) {
+            checked(renderer->set_effect_parameter("amount", float((round + i) % 2)));
+            renderer->render(RenderQuad(RectF(i * STRIPE, 0, (i + 1) * STRIPE, HEIGHT)));
+            checked(renderer->flush());
+        }
+        auto image = pixels();
+        for (unsigned i = 0; i < 4; ++i) {
+            bool odd = (round + i) % 2;
+            Pixel red{255, 0, 0, 255}, green{0, 255, 0, 255}, blue{0, 0, 255, 255};
+            expect_pixel(image, WIDTH, i * STRIPE + STRIPE / 2, HEIGHT / 2,
+                         i < 2 ? (odd ? green : red) : (odd ? red : blue));
+        }
+    }
+}
+
 TEST_F(VulkanRendererRegression, DeferredTextureUploadsOwnTheirPixelData) {
     for (auto format : {PixelFormat::RGBA32, PixelFormat::RGBA_F, PixelFormat::RGB24,
                         PixelFormat::BGR24, PixelFormat::BGRA32, PixelFormat::RGB_F}) {

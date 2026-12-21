@@ -150,6 +150,20 @@ Exercise atlas cell reuse and repeated ping-pong passes with native pixel
 readback and synchronization validation. Use integer byte tolerances under
 fast-math, and check validation output through teardown.
 
+Set `ASTERBOUND_VK_STATS=1` to log completed slots as they are reused.
+`slot_ms` measures the CPU completion wait and `acquire_ms` the WSI acquire call.
+`gpu_front_ms` spans top-of-pipe through the first transfer timestamp, including
+any acquire dependency; it is not an isolated measure of semaphore stalls.
+`gpu_ms` spans the submission's timestamps. Negative values indicate missing
+GPU samples. `blocks` and `allocated` are VMA backing and suballocated bytes
+across heaps at collection time. `hits`/`misses` count descriptor lookups;
+`spills` counts temporary upload buffers for that submission.
+
+For pipeline persistence run the same scene twice in one isolated profile.
+The SDL preference directory holds `vulkan-pipelines.cache`. Check a cold
+start, reload, and recovery after truncating the private copy. Loading the
+file does not imply a pipeline hit: use the driver's application hit count.
+
 For allocator changes, compare successful `vkAllocateMemory` calls and peak
 live bytes on the same driver and scene. These measure backing allocations,
 not resident VRAM or frame rate. The renderer suite also checks production

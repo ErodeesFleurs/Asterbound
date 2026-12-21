@@ -13,11 +13,19 @@ import star.application;
 import star.renderer_vulkan;
 import star.vulkan_output_shader;
 import star.renderer;
+import star.render_graph;
 import star.resource_budget;
 import star.logging;
 import star.format;
+import star.file;
+import star.io_device;
+import star.byte_array;
+import star.bytes;
+import star.xx_hash;
 import star.string;
 import star.list;
+import star.hash;
+import star.map;
 import star.set;
 import star.rect;
 import star.json;
@@ -71,7 +79,7 @@ std::unexpected<StarException> vkError(std::string_view operation, VkResult resu
 
 // Only native handles cross this boundary, never an owner of Device. A final
 // release can enqueue them only after all retained geometry and frame pins
-// have gone away. Frame::reset drops those pins after waiting for its fence.
+// have gone away. Frame::reset releases pins only after GPU completion.
 struct ImageStorage {
     VkImage handle = VK_NULL_HANDLE;
     VmaAllocation allocation = VK_NULL_HANDLE;
@@ -102,9 +110,18 @@ struct Device {
     VkPhysicalDevice physical = VK_NULL_HANDLE;
     VkDevice logical = VK_NULL_HANDLE;
     VkQueue queue = VK_NULL_HANDLE;
+    VkSemaphore timeline = VK_NULL_HANDLE;
+    std::uint64_t lastSubmission = 0;
+    bool const traceFrames = std::getenv("ASTERBOUND_VK_STATS") != nullptr;
     std::uint32_t family = 0;
     std::uint64_t timestampMask = 0;
     VkPhysicalDeviceProperties properties{};
+    VkPipelineCache pipelineCache = VK_NULL_HANDLE;
+    String pipelineCacheFile;
+    std::optional<std::uint64_t> loadedCacheDigest;
+    std::uint64_t pipelinesCreated = 0;
+    std::uint64_t pipelineFeedbackCount = 0;
+    std::uint64_t pipelineCacheHits = 0;
     VmaAllocator allocator = VK_NULL_HANDLE;
     bool sampleShading = false;
     bool portability = false;
@@ -212,6 +229,10 @@ struct Device {
             for (auto sampler : samplers)
                 if (sampler)
                     vkDestroySampler(logical, sampler, nullptr);
+            if (timeline)
+                vkDestroySemaphore(logical, timeline, nullptr);
+            if (pipelineCache)
+                vkDestroyPipelineCache(logical, pipelineCache, nullptr);
             if (allocator)
                 vmaDestroyAllocator(allocator);
             vkDestroyDevice(logical, nullptr);
@@ -222,6 +243,135 @@ struct Device {
             vkDestroyInstance(instance, nullptr);
     }
 };
+
+// The native envelope also rejects files from a different byte order. Vulkan's
+// own header is always little-endian and does not include the driver version.
+struct PipelineCacheHeader {
+    std::uint32_t magic;
+    std::uint32_t driverVersion;
+    std::uint64_t digest;
+};
+static_assert(sizeof(PipelineCacheHeader) == 16);
+constexpr std::uint32_t PIPELINE_CACHE_MAGIC = 0x314b5641;  // AVK1
+constexpr std::size_t MAX_PIPELINE_CACHE_FILE = 64 * 1024 * 1024;
+constexpr std::size_t VULKAN_CACHE_HEADER_SIZE = 16 + VK_UUID_SIZE;
+
+bool compatible_pipeline_cache(std::span<char const> data, VkPhysicalDeviceProperties const& gpu) {
+    std::array<std::uint32_t, 4> fields{to_little_endian<std::uint32_t>(VULKAN_CACHE_HEADER_SIZE),
+                                        to_little_endian<std::uint32_t>(
+                                            VK_PIPELINE_CACHE_HEADER_VERSION_ONE),
+                                        to_little_endian(gpu.vendorID),
+                                        to_little_endian(gpu.deviceID)};
+    return data.size() >= VULKAN_CACHE_HEADER_SIZE &&
+           std::memcmp(data.data(), fields.data(), sizeof(fields)) == 0 &&
+           std::memcmp(data.data() + sizeof(fields), gpu.pipelineCacheUUID, VK_UUID_SIZE) == 0;
+}
+
+ByteArray read_pipeline_cache(Device const& device) {
+    auto file = File::open(device.pipelineCacheFile, IOMode::Read);
+    if (!file)
+        return {};
+    auto size = (*file)->size();
+    if (!size || std::cmp_less(*size, sizeof(PipelineCacheHeader) + VULKAN_CACHE_HEADER_SIZE) ||
+        std::cmp_greater(*size, MAX_PIPELINE_CACHE_FILE))
+        return {};
+    auto bytes = (*file)->read_bytes(static_cast<std::size_t>(*size));
+    if (!bytes || bytes->size() != static_cast<std::size_t>(*size))
+        return {};
+    PipelineCacheHeader header;
+    std::memcpy(&header, bytes->span().data(), sizeof(header));
+    std::span<char const> data = bytes->span().subspan(sizeof(header));
+    if (header.magic != PIPELINE_CACHE_MAGIC ||
+        header.driverVersion != device.properties.driverVersion ||
+        !compatible_pipeline_cache(data, device.properties) || header.digest != xx_hash3(data))
+        return {};
+    return std::move(*bytes);
+}
+
+void initialize_pipeline_cache(Device& device, Logger& logger) {
+    std::unique_ptr<char, decltype(&SDL_free)> directory{SDL_GetPrefPath("Asterbound", "cache"),
+                                                         &SDL_free};
+    VkPipelineCacheCreateInfo info{};
+    info.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO;
+    VkPipelineCache cache;
+    if (directory) {
+        device.pipelineCacheFile =
+            String(std::string_view(directory.get())) + "vulkan-pipelines.cache";
+        if (File::is_regular_file(device.pipelineCacheFile).value_or(false)) {
+            auto bytes = read_pipeline_cache(device);
+            if (!bytes.empty()) {
+                auto data = bytes.span().subspan(sizeof(PipelineCacheHeader));
+                info.initialDataSize = data.size();
+                info.pInitialData = data.data();
+                auto result = vkCreatePipelineCache(device.logical, &info, nullptr, &cache);
+                if (result == VK_SUCCESS) {
+                    device.pipelineCache = cache;
+                    PipelineCacheHeader header;
+                    std::memcpy(&header, bytes.span().data(), sizeof(header));
+                    device.loadedCacheDigest = header.digest;
+                    (void)logger.info("Vulkan pipeline cache: loaded {} bytes", data.size());
+                    return;
+                }
+                (void)logger.warn("Vulkan pipeline cache: driver rejected data ({})",
+                                  static_cast<int>(result));
+                info.initialDataSize = 0;
+                info.pInitialData = nullptr;
+            } else {
+                (void)logger.warn("Vulkan pipeline cache: ignoring invalid or incompatible file");
+            }
+        }
+    } else {
+        (void)logger.warn("Vulkan pipeline cache: memory only ({})", SDL_GetError());
+    }
+
+    auto result = vkCreatePipelineCache(device.logical, &info, nullptr, &cache);
+    if (result == VK_SUCCESS) {
+        device.pipelineCache = cache;
+        (void)logger.info("Vulkan pipeline cache: cold start");
+    } else {
+        (void)logger.warn("Vulkan pipeline cache: disabled ({})", static_cast<int>(result));
+    }
+}
+
+void save_pipeline_cache(Device const& device, Logger& logger) {
+    if (!device.pipelineCache)
+        return;
+    (void)logger.info("Vulkan pipeline cache: {} application hits, {} valid feedback reports, "
+                      "{} renderer pipelines created",
+                      device.pipelineCacheHits, device.pipelineFeedbackCount,
+                      device.pipelinesCreated);
+    if (device.pipelineCacheFile.empty())
+        return;
+    std::size_t size = 0;
+    auto result = vkGetPipelineCacheData(device.logical, device.pipelineCache, &size, nullptr);
+    if (result != VK_SUCCESS || size < VULKAN_CACHE_HEADER_SIZE ||
+        size > MAX_PIPELINE_CACHE_FILE - sizeof(PipelineCacheHeader)) {
+        (void)logger.warn("Vulkan pipeline cache: skipping export (result {}, {} bytes)",
+                          static_cast<int>(result), size);
+        return;
+    }
+    ByteArray bytes;
+    bytes.resize(sizeof(PipelineCacheHeader) + size);
+    auto data = bytes.span().subspan(sizeof(PipelineCacheHeader));
+    result = vkGetPipelineCacheData(device.logical, device.pipelineCache, &size, data.data());
+    if (result != VK_SUCCESS || size != data.size() ||
+        !compatible_pipeline_cache(data, device.properties)) {
+        (void)logger.warn("Vulkan pipeline cache: invalid export ({})", static_cast<int>(result));
+        return;
+    }
+    PipelineCacheHeader header{PIPELINE_CACHE_MAGIC, device.properties.driverVersion,
+                               xx_hash3(std::span<char const>(data))};
+    if (device.loadedCacheDigest == header.digest)
+        return;
+    std::memcpy(bytes.span().data(), &header, sizeof(header));
+    auto suffix = String(std::format(".{}.new", SDL_GetPerformanceCounter()));
+    if (auto saved = File::overwrite_file_with_rename(bytes, device.pipelineCacheFile, suffix);
+        saved)
+        (void)logger.info("Vulkan pipeline cache: saved {} bytes", size);
+    else
+        (void)logger.warn("Vulkan pipeline cache: save failed ({})", saved.error().what());
+}
+
 struct Buffer {
     std::shared_ptr<Device> device;
     VkBuffer handle = VK_NULL_HANDLE;
@@ -271,15 +421,54 @@ constexpr ImageUse TRANSFER_WRITE{VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                                   VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT};
 constexpr ImageUse TRANSFER_READ{VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                                  VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT};
-constexpr ImageUse SAMPLE_TEXTURE{
-    VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-    VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
-    VK_ACCESS_SHADER_READ_BIT};
+constexpr ImageUse SAMPLE_TEXTURE{VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                                  VK_PIPELINE_STAGE_VERTEX_SHADER_BIT |
+                                      VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                                  VK_ACCESS_SHADER_READ_BIT};
 constexpr ImageUse COLOR_WRITE{VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
                                VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
                                VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT};
 constexpr ImageUse COLOR_LOAD_STORE{COLOR_WRITE.layout, COLOR_WRITE.stage,
                                     VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | COLOR_WRITE.access};
+
+// The acquired image is one physical resource with successive logical versions.
+// Compile once per composition path; the initial layout belongs to the actual
+// swapchain image and is only known after acquire.
+struct PresentationPlan {
+    std::array<ImageUse, 3> uses{};
+    unsigned count = 0;
+
+    static std::expected<PresentationPlan, std::string> compile(bool overlay) {
+        RenderGraph graph;
+        auto source = graph.resource("Presentation source", true);
+        auto acquired = graph.resource("Acquired swap image", true);
+        auto copied = graph.resource("Blitted swap image");
+        auto composed = graph.resource("Composited swap image");
+        auto blit = graph.pass("Display transfer");
+        auto gui = graph.pass("Window overlay");
+        auto release = graph.pass("Release to WSI", true);
+        graph.read(blit, source);
+        graph.read(blit, acquired);
+        graph.write(blit, copied);
+        graph.read(gui, copied);
+        graph.write(gui, composed);
+        graph.read(release, overlay ? composed : copied);
+        auto plan = graph.compile();
+        if (!plan)
+            return std::unexpected(std::move(plan.error()));
+        PresentationPlan result;
+        for (auto pass : plan->order()) {
+            auto& use = result.uses[result.count++];
+            if (pass == blit)
+                use = TRANSFER_WRITE;
+            else if (pass == gui)
+                use = COLOR_LOAD_STORE;
+            else
+                use = {VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0};
+        }
+        return result;
+    }
+};
 
 void transition(VkCommandBuffer command, VkImage image, ImageUse previous, ImageUse next) {
     VkImageMemoryBarrier barrier{};
@@ -817,7 +1006,7 @@ struct Target {
     std::shared_ptr<GpuImage> resolve;
 };
 // Only detached render targets enter this cache. Frame pins survive until
-// the submission fence and descriptor pool reset, including across resizes.
+// GPU completion and descriptor pool reset, including across resizes.
 struct TargetPool {
     struct Entry {
         Target target;
@@ -849,7 +1038,8 @@ struct TargetPool {
     }
 
     std::optional<Target> take(Vec2U size, VkFormat format, VkSampleCountFlagBits samples,
-                               TextureAddressing addressing, TextureFiltering filtering, bool alpha) {
+                               TextureAddressing addressing, TextureFiltering filtering,
+                               bool alpha) {
         for (auto it = entries.begin(); it != entries.end(); ++it) {
             auto& [color, resolve] = it->target;
             if (color->size != size || color->format != format || color->samples != samples ||
@@ -879,36 +1069,90 @@ struct Framebuffer {
     std::array<Target, 2> targets;
     unsigned current = 0;
 };
-struct RingChunk {
-    std::shared_ptr<Buffer> buffer;
-    VkDeviceSize used = 0;
-};
 struct RingSlice {
     std::shared_ptr<Buffer> buffer;
     VkDeviceSize offset = 0;
 };
+
+// One queue, FIFO release. Logical cursors include alignment and wrap padding;
+// an allocation must never straddle the end of the mapped Vulkan buffer.
+struct UploadRing {
+    static constexpr VkDeviceSize CAPACITY = 8 * 1024 * 1024;
+    static constexpr VkBufferUsageFlags USAGE = VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
+                                                VK_BUFFER_USAGE_VERTEX_BUFFER_BIT |
+                                                VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT;
+    std::shared_ptr<Buffer> buffer;
+    VkDeviceSize head = 0, tail = 0;
+
+    std::optional<VkDeviceSize> reserve(VkDeviceSize bytes, VkDeviceSize alignment) {
+        if (bytes > CAPACITY)
+            return {};
+        auto begin = (head + alignment - 1) & ~(alignment - 1);
+        if (begin % CAPACITY + bytes > CAPACITY)
+            begin += CAPACITY - begin % CAPACITY;
+        if (begin + bytes - tail > CAPACITY && head != tail)
+            return {};
+        if (head == tail)
+            tail = begin;
+        head = begin + bytes;
+        return begin % CAPACITY;
+    }
+};
 struct Frame {
+    explicit Frame(UploadRing& uploads) : uploads(uploads) {}
+    UploadRing& uploads;
     std::shared_ptr<Device> device;
     VkCommandPool pool = VK_NULL_HANDLE;
     VkCommandBuffer command = VK_NULL_HANDLE;
     VkFence fence = VK_NULL_HANDLE;
     VkSemaphore acquired = VK_NULL_HANDLE;
-    bool submitted = false;
+    std::uint64_t submission = 0;
+    VkDeviceSize uploadEnd = 0;
+    VkQueryPool statsPool = VK_NULL_HANDLE;
+    double acquireMs = 0;
     static constexpr std::uint32_t MAX_TIMESTAMPS = 128;
     VkQueryPool timestampPool = VK_NULL_HANDLE;
     std::array<TimingGroup, MAX_TIMESTAMPS> timingGroups;
     std::uint32_t timestampCount = 0;
     std::vector<VkDescriptorPool> descriptors;
     std::size_t descriptorPool = 0;
-    std::vector<RingChunk> ring;
+    // One-based collision chains. Indices survive vector growth; frame pins
+    // and the ring keep the native handles alive until the pools are reset.
+    struct DescriptorEntry {
+        VkDescriptorSetLayout layout;
+        VkDescriptorBufferInfo uniform;
+        std::size_t firstImage, imageCount;
+        VkDescriptorSet set;
+        std::size_t next;
+    };
+    HashMap<std::size_t, std::size_t> descriptorHeads;
+    std::vector<DescriptorEntry> descriptorSets;
+    std::vector<VkDescriptorImageInfo> descriptorImages;
+    std::uint64_t descriptorHits = 0;
+    std::uint64_t descriptorMisses = 0;
+    std::vector<std::shared_ptr<Buffer>> overflow;
+    VkDeviceSize overflowUsed = 0;
     std::vector<std::shared_ptr<GpuImage>> imagePins;
     std::vector<TexturePtr> texturePins;
     std::vector<std::shared_ptr<Geometry>> geometryPins;
     std::vector<std::shared_ptr<Effect>> effectPins;
     std::shared_ptr<Buffer> capturePin;
+    VkResult wait() const {
+        if (!device->timeline)
+            return vkWaitForFences(device->logical, 1, &fence, VK_TRUE, UINT64_MAX);
+        VkSemaphoreWaitInfo info{};
+        info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO;
+        info.semaphoreCount = 1;
+        info.pSemaphores = &device->timeline;
+        info.pValues = &submission;
+        return vkWaitSemaphores(device->logical, &info, UINT64_MAX);
+    }
+
     ~Frame() {
-        if (submitted)
-            vkWaitForFences(device->logical, 1, &fence, VK_TRUE, UINT64_MAX);
+        if (submission)
+            wait();
+        if (statsPool)
+            vkDestroyQueryPool(device->logical, statsPool, nullptr);
         if (timestampPool)
             vkDestroyQueryPool(device->logical, timestampPool, nullptr);
         for (auto descriptor : descriptors)
@@ -950,7 +1194,7 @@ struct Frame {
         auto count = std::exchange(timestampCount, 0);
         if (!count)
             return;
-        // Only read after this slot's fence. If a mod exceeded the query
+        // Only read after this slot completes. If a mod exceeded the query
         // budget the closing marker is absent; never publish a partial frame.
         std::array<std::uint64_t, MAX_TIMESTAMPS> ticks;
         if (timingGroups[count - 1] ||
@@ -969,18 +1213,56 @@ struct Frame {
             sample.total += ms;
         }
     }
-    Result<void> reset(std::optional<GpuTimings>& latest) {
-        if (submitted) {
-            VK_REQUIRE(vkWaitForFences(device->logical, 1, &fence, VK_TRUE, UINT64_MAX));
-            collect_timings(latest);
+    using Clock = std::chrono::steady_clock;
+    static double elapsed(Clock::time_point start) {
+        return std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+    }
+
+    void trace(double waitMs) const {
+        std::array<std::uint64_t, 3> ticks{};
+        double frontMs = -1, totalMs = -1;
+        if (statsPool &&
+            vkGetQueryPoolResults(device->logical, statsPool, 0, 3, sizeof(ticks), ticks.data(),
+                                  sizeof(ticks[0]), VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) {
+            auto ms = device->properties.limits.timestampPeriod * 1e-6;
+            frontMs = ((ticks[1] - ticks[0]) & device->timestampMask) * ms;
+            totalMs = ((ticks[2] - ticks[0]) & device->timestampMask) * ms;
         }
-        submitted = false;
+        std::array<VmaBudget, VK_MAX_MEMORY_HEAPS> heaps{};
+        vmaGetHeapBudgets(device->allocator, heaps.data());
+        VkDeviceSize blocks = 0, allocated = 0;
+        for (auto const& heap : heaps) {
+            blocks += heap.statistics.blockBytes;
+            allocated += heap.statistics.allocationBytes;
+        }
+        std::println(stderr,
+                     "vk-frame {} {} slot_ms={:.6f} acquire_ms={:.6f} gpu_front_ms={:.6f} "
+                     "gpu_ms={:.6f} blocks={} allocated={} hits={} misses={} spills={}",
+                     submission, device->timeline ? "timeline" : "fence", waitMs, acquireMs,
+                     frontMs, totalMs, blocks, allocated, descriptorHits, descriptorMisses,
+                     overflow.size());
+    }
+
+    Result<void> reset(std::optional<GpuTimings>& latest) {
+        if (submission) {
+            auto start = device->traceFrames ? Clock::now() : Clock::time_point{};
+            VK_REQUIRE(wait());
+            if (device->traceFrames)
+                trace(elapsed(start));
+            collect_timings(latest);
+            uploads.tail = uploadEnd;
+            submission = 0;
+        }
         VK_REQUIRE(vkResetCommandPool(device->logical, pool, 0));
+        descriptorHeads.clear();
+        descriptorSets.clear();
+        descriptorImages.clear();
+        descriptorHits = descriptorMisses = 0;
         for (auto descriptor : descriptors)
             VK_REQUIRE(vkResetDescriptorPool(device->logical, descriptor, 0));
         descriptorPool = 0;
-        for (auto& chunk : ring)
-            chunk.used = 0;
+        overflow.clear();
+        overflowUsed = 0;
         imagePins.clear();
         geometryPins.clear();
         effectPins.clear();
@@ -989,27 +1271,88 @@ struct Frame {
         return {};
     }
     Result<RingSlice> allocate(VkDeviceSize bytes, VkDeviceSize alignment) {
-        for (auto& chunk : ring) {
-            auto offset = (chunk.used + alignment - 1) & ~(alignment - 1);
-            if (offset <= chunk.buffer->size && bytes <= chunk.buffer->size - offset) {
-                chunk.used = offset + bytes;
-                return RingSlice{chunk.buffer, offset};
+        if (auto offset = uploads.reserve(bytes, alignment)) {
+            if (!uploads.buffer) {
+                auto buffer = make_buffer(device, UploadRing::CAPACITY, UploadRing::USAGE);
+                if (!buffer) {
+                    uploads.head = uploads.tail = 0;
+                    return std::unexpected(std::move(buffer.error()));
+                }
+                uploads.buffer = std::move(*buffer);
             }
+            return RingSlice{uploads.buffer, *offset};
+        }
+        // Never wait for another slot mid-recording. Keep excess storage only
+        // through this submission, not for the lifetime of the renderer.
+        auto offset = (overflowUsed + alignment - 1) & ~(alignment - 1);
+        if (!overflow.empty() && offset <= overflow.back()->size &&
+            bytes <= overflow.back()->size - offset) {
+            overflowUsed = offset + bytes;
+            return RingSlice{overflow.back(), offset};
         }
         auto buffer =
-            make_buffer(device, std::max<VkDeviceSize>(4 * 1024 * 1024, bytes),
-                        VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT |
-                            VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
+            make_buffer(device, std::max<VkDeviceSize>(1024 * 1024, bytes), UploadRing::USAGE);
         if (!buffer)
             return std::unexpected(std::move(buffer.error()));
-        ring.push_back({*buffer, bytes});
+        overflow.push_back(*buffer);
+        overflowUsed = bytes;
         return RingSlice{std::move(*buffer), 0};
     }
-    Result<VkDescriptorSet> descriptor(VkDescriptorSetLayout layout, std::uint32_t samplerCount) {
+    Result<VkDescriptorSet> descriptor(VkDescriptorSetLayout layout,
+                                       VkDescriptorBufferInfo const& uniform,
+                                       std::span<VkDescriptorImageInfo const> images) {
+        auto hash = hash_of(layout, uniform.buffer, uniform.offset, uniform.range, images.size());
+        for (auto const& image : images)
+            hash_combine(hash, hash_of(image.sampler, image.imageView, image.imageLayout));
+        auto& head = descriptorHeads[hash];
+        for (auto index = head; index;) {
+            auto const& entry = descriptorSets[index - 1];
+            auto cached = std::span(descriptorImages).subspan(entry.firstImage, entry.imageCount);
+            if (entry.layout == layout && entry.uniform.buffer == uniform.buffer &&
+                entry.uniform.offset == uniform.offset && entry.uniform.range == uniform.range &&
+                std::ranges::equal(cached, images, [](auto const& a, auto const& b) {
+                    return a.sampler == b.sampler && a.imageView == b.imageView &&
+                           a.imageLayout == b.imageLayout;
+                })) {
+                ++descriptorHits;
+                return entry.set;
+            }
+            index = entry.next;
+        }
+
+        ++descriptorMisses;
+        auto samplerCount = static_cast<std::uint32_t>(images.size());
+        auto set = allocate_descriptor(layout, samplerCount);
+        if (!set)
+            return std::unexpected(std::move(set.error()));
+        // Bindings 1..N are consecutive, with identical types and stage flags.
+        // One Vulkan write can therefore populate all the image bindings.
+        std::array<VkWriteDescriptorSet, 2> writes{};
+        writes[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        writes[0].dstSet = *set;
+        writes[0].descriptorCount = 1;
+        writes[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
+        writes[0].pBufferInfo = &uniform;
+        writes[1].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        writes[1].dstSet = *set;
+        writes[1].dstBinding = 1;
+        writes[1].descriptorCount = samplerCount;
+        writes[1].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        writes[1].pImageInfo = images.data();
+        vkUpdateDescriptorSets(device->logical, writes.size(), writes.data(), 0, nullptr);
+
+        descriptorSets.push_back(
+            {layout, uniform, descriptorImages.size(), images.size(), *set, head});
+        descriptorImages.insert(descriptorImages.end(), images.begin(), images.end());
+        head = descriptorSets.size();
+        return set;
+    }
+    Result<VkDescriptorSet> allocate_descriptor(VkDescriptorSetLayout layout,
+                                                std::uint32_t samplerCount) {
         for (;;) {
             if (descriptorPool == descriptors.size()) {
                 std::array<VkDescriptorPoolSize, 2> sizes{
-                    {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 512},
+                    {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 512},
                      {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, std::max(8192u, samplerCount)}}};
                 VkDescriptorPoolCreateInfo info{};
                 info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
@@ -1120,6 +1463,7 @@ struct VulkanRenderer::State {
     std::vector<VkImageView> swapViews;
     std::vector<VkSemaphore> presentSemaphores;
     std::vector<VkImageLayout> swapLayouts;
+    UploadRing uploads;
     std::array<std::unique_ptr<Frame>, 2> frames;
     bool gpuTimingEnabled = false;
     std::optional<GpuTimings> gpuTimings;
@@ -1154,7 +1498,6 @@ struct VulkanRenderer::State {
     std::shared_ptr<Geometry> copyGeometry = std::make_shared<Geometry>();
     std::vector<std::shared_ptr<GpuImage>> sampledImages;
     std::vector<VkDescriptorImageInfo> imageInfos;
-    std::vector<VkWriteDescriptorSet> descriptorWrites;
     List<RenderPrimitive> primitives;
     std::optional<RectI> scissor;
     State(Logger& log, SDL_Window& win, bool sync) : logger(log), window(win), vsync(sync) {}
@@ -1198,6 +1541,8 @@ VulkanRenderer::State::~State() {
     device->collect(device->pending.size());
     if (gui)
         ImGui_ImplVulkan_Shutdown();
+    // No more pipeline creators. Texture owners can keep Device alive past the logger.
+    save_pipeline_cache(*device, logger);
     active.reset();
     for (auto& frame : frames)
         frame.reset();
@@ -1263,6 +1608,8 @@ Result<void> VulkanRenderer::State::initialize() {
     std::vector<VkPhysicalDevice> physicalDevices(count);
     VK_REQUIRE(vkEnumeratePhysicalDevices(device->instance, &count, physicalDevices.data()));
     int bestScore = -1;
+    VkPhysicalDeviceVulkan12Features enabled12{};
+    enabled12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
     for (auto physical : physicalDevices) {
         VkPhysicalDeviceProperties properties;
         vkGetPhysicalDeviceProperties(physical, &properties);
@@ -1270,6 +1617,9 @@ Result<void> VulkanRenderer::State::initialize() {
             continue;
         VkPhysicalDeviceVulkan13Features features13{};
         features13.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES;
+        VkPhysicalDeviceVulkan12Features features12{};
+        features12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
+        features13.pNext = &features12;
         VkPhysicalDeviceFeatures2 features{};
         features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
         features.pNext = &features13;
@@ -1313,6 +1663,7 @@ Result<void> VulkanRenderer::State::initialize() {
                                             ? ~std::uint64_t{0} >> (64 - bits)
                                             : 0;
                 device->properties = properties;
+                enabled12.timelineSemaphore = features12.timelineSemaphore;
                 device->sampleShading = features.features.sampleRateShading;
                 device->portability = has("VK_KHR_portability_subset");
                 device->hdrMetadata = has(VK_EXT_HDR_METADATA_EXTENSION_NAME);
@@ -1331,6 +1682,7 @@ Result<void> VulkanRenderer::State::initialize() {
     VkPhysicalDeviceVulkan13Features enabled13{};
     enabled13.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES;
     enabled13.dynamicRendering = VK_TRUE;
+    enabled13.pNext = &enabled12;
     VkPhysicalDeviceFeatures enabled{};
     enabled.sampleRateShading = device->sampleShading;
     std::vector<char const*> deviceExtensions{VK_KHR_SWAPCHAIN_EXTENSION_NAME,
@@ -1359,8 +1711,18 @@ Result<void> VulkanRenderer::State::initialize() {
                                VK_API_VERSION_MAJOR(device->properties.apiVersion),
                                VK_API_VERSION_MINOR(device->properties.apiVersion),
                                VK_API_VERSION_PATCH(device->properties.apiVersion)));
+    initialize_pipeline_cache(*device, logger);
+    if (enabled12.timelineSemaphore) {
+        VkSemaphoreTypeCreateInfo type{};
+        type.sType = VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO;
+        type.semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE;
+        VkSemaphoreCreateInfo info{};
+        info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
+        info.pNext = &type;
+        VK_REQUIRE(vkCreateSemaphore(device->logical, &info, nullptr, &device->timeline));
+    }
     for (auto& slot : frames) {
-        slot = std::make_unique<Frame>();
+        slot = std::make_unique<Frame>(uploads);
         slot->device = device;
         VkCommandPoolCreateInfo pool{};
         pool.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
@@ -1373,9 +1735,18 @@ Result<void> VulkanRenderer::State::initialize() {
         command.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
         command.commandBufferCount = 1;
         VK_REQUIRE(vkAllocateCommandBuffers(device->logical, &command, &slot->command));
-        VkFenceCreateInfo fence{};
-        fence.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
-        VK_REQUIRE(vkCreateFence(device->logical, &fence, nullptr, &slot->fence));
+        if (!device->timeline) {
+            VkFenceCreateInfo fence{};
+            fence.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+            VK_REQUIRE(vkCreateFence(device->logical, &fence, nullptr, &slot->fence));
+        }
+        if (device->traceFrames && device->timestampMask) {
+            VkQueryPoolCreateInfo info{};
+            info.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
+            info.queryType = VK_QUERY_TYPE_TIMESTAMP;
+            info.queryCount = 3;
+            VK_REQUIRE(vkCreateQueryPool(device->logical, &info, nullptr, &slot->statsPool));
+        }
         VkSemaphoreCreateInfo semaphore{};
         semaphore.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
         VK_REQUIRE(vkCreateSemaphore(device->logical, &semaphore, nullptr, &slot->acquired));
@@ -1425,7 +1796,8 @@ Result<Target> VulkanRenderer::State::make_target(Vec2U dimensions, VkFormat for
             SurfaceFormatUnavailable::
                 format("Vulkan framebuffer format {} does not support alpha blending",
                        static_cast<int>(format)));
-    if (auto cached = targetPool.take(dimensions, format, sampleCount, addressing, filtering, alpha))
+    if (auto cached =
+            targetPool.take(dimensions, format, sampleCount, addressing, filtering, alpha))
         return std::move(*cached);
     auto color = make_image(device, dimensions, format, sampleCount, addressing, filtering);
     if (!color)
@@ -1723,6 +2095,7 @@ Result<void> VulkanRenderer::State::initialize_gui(VkFormat format, bool hdrOutp
     info.Device = device->logical;
     info.QueueFamily = device->family;
     info.Queue = device->queue;
+    info.PipelineCache = device->pipelineCache;
     info.DescriptorPoolSize = 1024;
     info.MinImageCount = 2;
     info.ImageCount = std::max<std::size_t>(2, swapImages.size());
@@ -2099,7 +2472,7 @@ vec4 starVertexColor(vec4 c) { return vec4(starColorState.x!=0.0?starSrgbToLinea
                                                               std::move(declarations)});
     }
     std::vector<VkDescriptorSetLayoutBinding> bindings;
-    bindings.push_back({0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1,
+    bindings.push_back({0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 1,
                         VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, nullptr});
     for (std::uint32_t i = 1; i < binding; ++i)
         bindings.push_back({i, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1,
@@ -2470,8 +2843,13 @@ Result<VkPipeline> VulkanRenderer::State::pipeline(Effect& effect, PipelineKey k
     dynamic.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
     dynamic.dynamicStateCount = states.size();
     dynamic.pDynamicStates = states.data();
+    VkPipelineCreationFeedback feedback{};
+    VkPipelineCreationFeedbackCreateInfo report{};
+    report.sType = VK_STRUCTURE_TYPE_PIPELINE_CREATION_FEEDBACK_CREATE_INFO;
+    report.pPipelineCreationFeedback = &feedback;
     VkPipelineRenderingCreateInfo rendering{};
     rendering.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO;
+    rendering.pNext = &report;
     std::array formats{key.format, key.format};
     rendering.colorAttachmentCount = blend.attachmentCount;
     rendering.pColorAttachmentFormats = formats.data();
@@ -2489,8 +2867,14 @@ Result<VkPipeline> VulkanRenderer::State::pipeline(Effect& effect, PipelineKey k
     info.pDynamicState = &dynamic;
     info.layout = effect.layout;
     VkPipeline handle;
-    VK_REQUIRE(
-        vkCreateGraphicsPipelines(device->logical, VK_NULL_HANDLE, 1, &info, nullptr, &handle));
+    VK_REQUIRE(vkCreateGraphicsPipelines(device->logical, device->pipelineCache, 1, &info, nullptr,
+                                         &handle));
+    ++device->pipelinesCreated;
+    if (feedback.flags & VK_PIPELINE_CREATION_FEEDBACK_VALID_BIT) {
+        ++device->pipelineFeedbackCount;
+        if (feedback.flags & VK_PIPELINE_CREATION_FEEDBACK_APPLICATION_PIPELINE_CACHE_HIT_BIT)
+            ++device->pipelineCacheHits;
+    }
     effect.pipelines.emplace(key, handle);
     return handle;
 }
@@ -2615,11 +2999,6 @@ Result<void> VulkanRenderer::State::draw(std::shared_ptr<Geometry> const& geomet
                 put(texture.sizeOffset, Vec2F(images[textureIndex]->size));
             ++textureIndex;
         }
-        auto descriptor = frame.descriptor(effect->descriptors, images.size());
-        if (!descriptor)
-            return std::unexpected(std::move(descriptor.error()));
-        VkDescriptorBufferInfo uniformInfo{uniformSlice->buffer->handle, uniformSlice->offset,
-                                           effect->uniformSize};
         imageInfos.clear();
         imageInfos.reserve(images.size());
         for (std::size_t i = 0; i < images.size(); ++i) {
@@ -2643,28 +3022,15 @@ Result<void> VulkanRenderer::State::draw(std::shared_ptr<Geometry> const& geomet
             imageInfos.push_back({copying ? whiteImage->sampler : image->sampler, view,
                                   VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL});
         }
-        auto& writes = descriptorWrites;
-        writes.clear();
-        writes.reserve(images.size() + 1);
-        VkWriteDescriptorSet uniformWrite{};
-        uniformWrite.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-        uniformWrite.dstSet = *descriptor;
-        uniformWrite.dstBinding = 0;
-        uniformWrite.descriptorCount = 1;
-        uniformWrite.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-        uniformWrite.pBufferInfo = &uniformInfo;
-        writes.push_back(uniformWrite);
-        for (std::uint32_t i = 0; i < images.size(); ++i) {
-            VkWriteDescriptorSet write{};
-            write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-            write.dstSet = *descriptor;
-            write.dstBinding = i + 1;
-            write.descriptorCount = 1;
-            write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-            write.pImageInfo = &imageInfos[i];
-            writes.push_back(write);
-        }
-        vkUpdateDescriptorSets(device->logical, writes.size(), writes.data(), 0, nullptr);
+        // Vulkan dynamic offsets are 32-bit. Keep any high bits in the
+        // descriptor base so both parts preserve the ring's UBO alignment.
+        auto dynamicOffset = static_cast<std::uint32_t>(uniformSlice->offset);
+        VkDescriptorBufferInfo uniformInfo{uniformSlice->buffer->handle,
+                                           uniformSlice->offset - dynamicOffset,
+                                           effect->uniformSize};
+        auto descriptor = frame.descriptor(effect->descriptors, uniformInfo, imageInfos);
+        if (!descriptor)
+            return std::unexpected(std::move(descriptor.error()));
         std::optional<std::reference_wrapper<Target const>> emission;
         if (writeEmission)
             emission = std::cref(worldEmission);
@@ -2685,7 +3051,7 @@ Result<void> VulkanRenderer::State::draw(std::shared_ptr<Geometry> const& geomet
         vkCmdSetScissor(frame.command, 0, 1, &clip);
         vkCmdBindPipeline(frame.command, VK_PIPELINE_BIND_POINT_GRAPHICS, *selectedPipeline);
         vkCmdBindDescriptorSets(frame.command, VK_PIPELINE_BIND_POINT_GRAPHICS, effect->layout, 0,
-                                1, &*descriptor, 0, nullptr);
+                                1, &*descriptor, 1, &dynamicOffset);
         vkCmdBindVertexBuffers(frame.command, 0, 1, &vertices.buffer->handle, &vertices.offset);
         vkCmdDraw(frame.command, batch.count, 1, batch.first, 0);
     }
@@ -2867,13 +3233,20 @@ void VulkanRenderer::set_gpu_timing_enabled(bool enabled) {
 std::optional<GpuTimings> const& VulkanRenderer::gpu_timings() const {
     auto& state = *state_;
     if (state.gpuTimingEnabled) {
+        std::uint64_t completed = 0;
+        if (state.device->timeline &&
+            vkGetSemaphoreCounterValue(state.device->logical, state.device->timeline, &completed) !=
+                VK_SUCCESS)
+            return state.gpuTimings;
         // Oldest first, so a newly completed frame cannot be overwritten by
         // an older one on slot reuse. A busy slot is collected during reset.
         for (std::size_t i = 0; i < state.frames.size(); ++i) {
             auto& frame = *state.frames[(state.frameIndex + i) % state.frames.size()];
-            if (!frame.submitted || !frame.timestampCount)
+            if (!frame.submission || !frame.timestampCount)
                 continue;
-            if (vkGetFenceStatus(state.device->logical, frame.fence) != VK_SUCCESS)
+            if (state.device->timeline
+                    ? completed < frame.submission
+                    : vkGetFenceStatus(state.device->logical, frame.fence) != VK_SUCCESS)
                 break;
             frame.collect_timings(state.gpuTimings);
         }
@@ -3370,8 +3743,11 @@ Result<void> VulkanRenderer::start_frame() {
         RENDER_REQUIRE(state.recreate_swapchain());
     if (!state.swapchain || !state.extent.width || !state.extent.height)
         return {};
+    auto acquireStart = device.traceFrames ? Frame::Clock::now() : Frame::Clock::time_point{};
     auto acquired = vkAcquireNextImageKHR(state.device->logical, state.swapchain, UINT64_MAX,
                                           frame.acquired, VK_NULL_HANDLE, &state.imageIndex);
+    if (device.traceFrames)
+        frame.acquireMs = Frame::elapsed(acquireStart);
     if (acquired == VK_ERROR_OUT_OF_DATE_KHR) {
         state.dirtySwapchain = true;
         return {};
@@ -3385,6 +3761,11 @@ Result<void> VulkanRenderer::start_frame() {
     begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     VK_REQUIRE(vkBeginCommandBuffer(frame.command, &begin));
     state.active = std::ref(frame);
+    if (frame.statsPool) {
+        vkCmdResetQueryPool(frame.command, frame.statsPool, 0, 3);
+        vkCmdWriteTimestamp(frame.command, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, frame.statsPool, 0);
+        vkCmdWriteTimestamp(frame.command, VK_PIPELINE_STAGE_TRANSFER_BIT, frame.statsPool, 1);
+    }
     if (state.gpuTimingEnabled) {
         if (auto timed = frame.begin_timing(); !timed) {
             device.timestampMask = 0;
@@ -3440,7 +3821,7 @@ Result<Image> VulkanRenderer::capture_frame(ImDrawData& drawData, Vec2U size) {
         return std::unexpected(std::move(presented.error()));
     if (!*presented)
         return std::unexpected(RendererException("Vulkan capture skipped presentation"));
-    VK_REQUIRE(vkWaitForFences(state.device->logical, 1, &frame.fence, VK_TRUE, UINT64_MAX));
+    VK_REQUIRE(frame.wait());
     frame.capturePin.reset();
     auto image = Image::for_overwrite(size);
     std::memcpy(image.span().data(), capture.buffer->mapped, *bytes);
@@ -3499,49 +3880,56 @@ VulkanRenderer::present_(ImDrawData& drawData,
     // including the first use of an undefined swapchain image.
     auto& swapLayout = state.swapLayouts[state.imageIndex];
     ImageUse swapUse{swapLayout, VK_PIPELINE_STAGE_TRANSFER_BIT, 0};
-    auto swap_barrier = [&](ImageUse next) {
+    static auto const plans =
+        std::array{PresentationPlan::compile(false), PresentationPlan::compile(true)};
+    auto const& plan = plans[state.gui && !hdrOutput];
+    if (!plan)
+        return std::unexpected(RendererException::format("Presentation graph: {}", plan.error()));
+    for (auto next : std::span(plan->uses).first(plan->count)) {
         transition(frame.command, state.swapImages[state.imageIndex], swapUse, next);
         swapUse = next;
-    };
-    swap_barrier(TRANSFER_WRITE);
-    VkImageBlit copy{};
-    copy.srcSubresource = copy.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-    // Internal image row zero is the game's bottom row. Flip once for display;
-    // the HDR composition above already did so before drawing ImGui.
-    copy.srcOffsets[0] = {0, hdrOutput ? 0 : static_cast<int>(presentationImage->size[1]), 0};
-    copy.srcOffsets[1] = {static_cast<int>(presentationImage->size[0]),
-                          hdrOutput ? static_cast<int>(presentationImage->size[1]) : 0, 1};
-    copy.dstOffsets[1] = {static_cast<int>(state.extent.width),
-                          static_cast<int>(state.extent.height), 1};
-    vkCmdBlitImage(frame.command, presentationImage->handle, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                   state.swapImages[state.imageIndex], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1,
-                   &copy, VK_FILTER_NEAREST);
-    if (state.gui && !hdrOutput) {
-        swap_barrier(COLOR_LOAD_STORE);
-        VkRenderingAttachmentInfo color{};
-        color.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
-        color.imageView = state.swapViews[state.imageIndex];
-        color.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-        color.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
-        color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-        VkRenderingInfo render{};
-        render.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
-        render.renderArea.extent = state.extent;
-        render.layerCount = 1;
-        render.colorAttachmentCount = 1;
-        render.pColorAttachments = &color;
-        vkCmdBeginRendering(frame.command, &render);
-        ImGui_ImplVulkan_RenderDrawData(&drawData, frame.command);
-        vkCmdEndRendering(frame.command);
+        if (next.layout == TRANSFER_WRITE.layout) {
+            VkImageBlit copy{};
+            copy.srcSubresource = copy.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+            // Internal image row zero is the game's bottom row. Flip once for display;
+            // the HDR composition above already did so before drawing ImGui.
+            copy.srcOffsets[0] = {0, hdrOutput ? 0 : static_cast<int>(presentationImage->size[1]),
+                                  0};
+            copy.srcOffsets[1] = {static_cast<int>(presentationImage->size[0]),
+                                  hdrOutput ? static_cast<int>(presentationImage->size[1]) : 0, 1};
+            copy.dstOffsets[1] = {static_cast<int>(state.extent.width),
+                                  static_cast<int>(state.extent.height), 1};
+            vkCmdBlitImage(frame.command, presentationImage->handle,
+                           VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, state.swapImages[state.imageIndex],
+                           VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy, VK_FILTER_NEAREST);
+        } else if (next.layout == COLOR_LOAD_STORE.layout) {
+            VkRenderingAttachmentInfo color{};
+            color.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+            color.imageView = state.swapViews[state.imageIndex];
+            color.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+            color.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+            color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+            VkRenderingInfo render{};
+            render.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
+            render.renderArea.extent = state.extent;
+            render.layerCount = 1;
+            render.colorAttachmentCount = 1;
+            render.pColorAttachments = &color;
+            vkCmdBeginRendering(frame.command, &render);
+            ImGui_ImplVulkan_RenderDrawData(&drawData, frame.command);
+            vkCmdEndRendering(frame.command);
+        }
     }
     if (gGuiResult != VK_SUCCESS)
         return vkError("ImGui rendering", gGuiResult);
-    swap_barrier({VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0});
-    swapLayout = swapUse.layout;
     frame.time_group(nullptr);
+    if (frame.statsPool)
+        vkCmdWriteTimestamp(frame.command, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, frame.statsPool,
+                            2);
     VK_REQUIRE(vkEndCommandBuffer(frame.command));
-    VK_REQUIRE(vkResetFences(state.device->logical, 1, &frame.fence));
-    VkPipelineStageFlags waitStage = VK_PIPELINE_STAGE_TRANSFER_BIT;
+    if (frame.fence)
+        VK_REQUIRE(vkResetFences(state.device->logical, 1, &frame.fence));
+    VkPipelineStageFlags waitStage = plan->uses.front().stage;
     VkSubmitInfo submit{};
     submit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
     submit.waitSemaphoreCount = 1;
@@ -3549,10 +3937,25 @@ VulkanRenderer::present_(ImDrawData& drawData,
     submit.pWaitDstStageMask = &waitStage;
     submit.commandBufferCount = 1;
     submit.pCommandBuffers = &frame.command;
-    submit.signalSemaphoreCount = 1;
-    submit.pSignalSemaphores = &state.presentSemaphores[state.imageIndex];
-    VK_REQUIRE(vkQueueSubmit(state.device->queue, 1, &submit, frame.fence));
-    frame.submitted = true;
+    // WSI consumes binary semaphores. Only the queue completion signal
+    // carries a serial, published to the slot after a successful submit.
+    auto& device = *state.device;
+    std::array signals{state.presentSemaphores[state.imageIndex], device.timeline};
+    std::array<std::uint64_t, 2> values{0, device.lastSubmission + 1};
+    VkTimelineSemaphoreSubmitInfo timeline{};
+    timeline.sType = VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO;
+    timeline.waitSemaphoreValueCount = 1;
+    timeline.pWaitSemaphoreValues = values.data();
+    timeline.signalSemaphoreValueCount = values.size();
+    timeline.pSignalSemaphoreValues = values.data();
+    if (device.timeline)
+        submit.pNext = &timeline;
+    submit.signalSemaphoreCount = device.timeline ? 2 : 1;
+    submit.pSignalSemaphores = signals.data();
+    VK_REQUIRE(vkQueueSubmit(device.queue, 1, &submit, frame.fence));
+    swapLayout = swapUse.layout;
+    frame.submission = ++device.lastSubmission;
+    frame.uploadEnd = state.uploads.head;
     VkPresentInfoKHR present{};
     present.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
     present.waitSemaphoreCount = 1;

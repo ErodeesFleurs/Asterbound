@@ -519,12 +519,15 @@ GUI clients use Vulkan. `NativeRenderer` supplies the main-owned frame, resize
 and detached-geometry interface consumed by `ThreadedRenderer`. See
 [graphics requirements](building.md#graphics-requirements) for the driver and shader contract.
 
-The single sealed CPU command frame is independent of Vulkan's two fenced GPU
-frames. Resetting a transport slot or acknowledging presentation never permits
-overwriting GPU storage still in use. GPU frames retain texture/atlas allocations,
-image and effect generations, descriptors, upload slices and retained-buffer
-generations until their fences complete. Reusable buffer generations keep their
-capacity without changing bytes referenced by earlier draws.
+The single sealed CPU command frame is independent of Vulkan's two GPU slots.
+A queue timeline tracks completed submissions, with per-slot fences on devices
+without timeline support. Acquire and present still use binary semaphores.
+Only completed slots release texture, atlas, geometry and effect generations,
+reset descriptor pools or reclaim slices of the shared 8 MiB upload ring.
+Bursts exceeding its available space use temporary buffers rather than waiting
+mid-frame. Descriptor reuse is local to a slot and draw-specific uniform offsets
+remain independent. The presentation graph orders the final transfer, optional
+window overlay and release using the acquired image's previous layout.
 
 Vulkan keeps game coordinates and framebuffer sampling in the existing
 bottom-left convention, then flips once when copying to the presentation image.
