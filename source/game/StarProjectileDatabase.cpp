@@ -1,4 +1,5 @@
 import std;
+import star.animation_timing;
 import star.asset_path;
 import star.assets;
 import star.bi_map;
@@ -136,21 +137,27 @@ ProjectileConfig::animation_timing(double rawCycle) const {
         std::uint64_t{frameNumber} + windupFrames + winddownFrames > MAX_PROJECTILE_FRAMES)
         return std::unexpected(ProjectileDatabaseException(
             "Total projectile frame count must be representable by signed frame indices"));
-    // A single static frame has no transitions to time (the stock hive bomb uses zero).
-    if (rawCycle == 0 && frameNumber == 1 && windupFrames == 0 && winddownFrames == 0)
+    auto cycle = checked_animation_cycle(rawCycle);
+    if (!cycle)
+        return std::unexpected(
+            ProjectileDatabaseException::format("Projectile '{}' animationCycle {} must be finite "
+                                                "and representable as a float",
+                                                typeName, rawCycle));
+    // Static shots skip both timed phases, even when the sprite sheet has more frames.
+    // Test the original value so positive durations that underflow still fail below.
+    if (rawCycle <= 0.0)
         return ProjectileAnimationTiming{};
-    if (!is_finite(rawCycle) || rawCycle <= 0.0 || rawCycle > std::numeric_limits<float>::max())
-        return std::unexpected(ProjectileDatabaseException(
-            "Projectile animationCycle must be finite, positive and representable as a float"));
-    float cycle = static_cast<float>(rawCycle);
-    float timePerFrame = cycle / static_cast<float>(frameNumber);
+    float timePerFrame = *cycle / static_cast<float>(frameNumber);
     float windupDuration = timePerFrame * static_cast<float>(windupFrames);
     float winddownDuration = timePerFrame * static_cast<float>(winddownFrames);
     auto finite = classify_finite(timePerFrame, windupDuration, winddownDuration);
     if (!finite[0] || timePerFrame <= 0.0f || !finite[1] || !finite[2])
-        return std::unexpected(ProjectileDatabaseException(
-            "Projectile animationCycle and frame counts yield invalid frame durations"));
-    return ProjectileAnimationTiming{cycle, timePerFrame, windupDuration, winddownDuration};
+        return std::unexpected(
+            ProjectileDatabaseException::
+                format("Projectile '{}' animationCycle {} yields invalid durations for {} frames "
+                       "({} windup, {} winddown)",
+                       typeName, rawCycle, frameNumber, windupFrames, winddownFrames));
+    return ProjectileAnimationTiming{*cycle, timePerFrame, windupDuration, winddownDuration};
 }
 
 std::expected<MovementParameters, StarException>

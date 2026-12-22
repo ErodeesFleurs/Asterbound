@@ -411,6 +411,8 @@ A non-positive animation state `cycle` holds frame 0 instead of failing to load;
 
 Object orientation `animationCycle` follows the same finite rule: a non-positive value holds the first frame and keeps the timer at zero, so static objects no longer need a positive-cycle substitute.
 
+Projectile `animationCycle` can also be zero or negative in a `.projectile` file or in spawn parameters, including those received from another player. The projectile holds frame 0 with no timed windup or winddown. Set `timeToLive` explicitly for a static non-looping projectile: without it, the default lifetime is the animation duration (zero).
+
 Presentation alpha is sampled after the synchronous main-thread ImGui backend
 handshake and renderer frame setup, immediately before application draw
 preparation. Waiting for that setup does not freeze the sample at the earlier

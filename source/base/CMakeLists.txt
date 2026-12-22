@@ -14,6 +14,7 @@ target_sources(
         StarPackedAssetSource.cppm
         StarConfiguration.cppm
         StarWorldGeometry.cppm
+        StarAnimationTiming.cppm
         StarAnimatedPartSet.cppm
         StarAssetSource.cppm
         StarDirectoryAssetSource.cppm

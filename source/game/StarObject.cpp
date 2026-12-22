@@ -1,3 +1,4 @@
+import star.animation_timing;
 import star.output_proxy;
 import star.memory;
 import star.json_extra;
@@ -901,8 +902,7 @@ int object_animation_frame(float timer, ObjectOrientation const& orientation) {
     if (timer >= orientation.animationCycle)
         return last;
     auto frame = timer / orientation.animationCycle * orientation.frames;
-    // The float quotient can round up to 2^31 even for a valid int frame count.
-    return static_cast<double>(frame) >= last ? last : static_cast<int>(frame);
+    return static_cast<int>(animation_frame_index(frame, orientation.frames));
 }
 
 float advance_object_animation(float timer, float elapsed, float cycle) {

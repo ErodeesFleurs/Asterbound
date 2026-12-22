@@ -211,7 +211,7 @@ private:
     ProjectileRow flight_;
     bool const hasEmitters_;
     bool const orientationLocked_;
-    bool const singleFrame_;
+    bool singleFrame_;
     float initialSpeed_;
     Json damageTeam_;
     String damageKind_;

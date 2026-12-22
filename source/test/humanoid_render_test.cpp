@@ -4741,6 +4741,10 @@ const GameTestRegistration PROJECTILE_PRESENTATION(
                                                               {"intangibleWinddown", true},
                                                               {"timeToLive", 1.0}}) &&
                                  writeType("display-single", {{"animationCycle", 0}}) &&
+                                 writeType("display-static", {{"frameNumber", 2},
+                                                              {"animationCycle", -1},
+                                                              {"animationLoops", false},
+                                                              {"timeToLive", 0.5}}) &&
                                  writeType("display-loop", {{"frameNumber", 2},
                                                             {"animationCycle", 0.5},
                                                             {"intangibleWinddown", true}}) &&
@@ -4784,12 +4788,19 @@ const GameTestRegistration PROJECTILE_PRESENTATION(
                                               name)))
                 return;
         }
-        for (double cycle : {0.0, -1.0, 1e100, 1e-45}) {
-            if (!GameTest::check(!(*database)->create_projectile("display-stages",
-                                                                 JsonObject{
-                                                                     {"animationCycle", cycle}}),
-                                 "invalid cycle overrides fail instance creation"))
-                return;
+        auto rejectsCycle = [&](double cycle) {
+            auto invalid = (*database)->create_projectile("display-stages",
+                                                          JsonObject{{"animationCycle", cycle}});
+            ASSERT_FALSE(invalid);
+            auto error = std::string_view(invalid.error().what());
+            EXPECT_TRUE(error.contains("display-stages")) << error;
+            EXPECT_TRUE(error.contains("animationCycle")) << error;
+        };
+        for (double cycle : {1e100, -1e100, 1e-45, 1e-100})
+            rejectsCycle(cycle);
+        for (auto bits : {0x7ff0000000000000ULL, 0xfff0000000000000ULL, 0x7ff8000000000001ULL}) {
+            volatile std::uint64_t input = bits;
+            rejectsCycle(std::bit_cast<double>(static_cast<std::uint64_t>(input)));
         }
 
         auto backing = File::ephemeral_file((*root)->random());
@@ -4857,6 +4868,36 @@ const GameTestRegistration PROJECTILE_PRESENTATION(
                                    "damage follows the logical animation phase");
         };
 
+        auto held = makeProjectile("display-static", EntityMode::Master);
+        ASSERT_TRUE(held) << held.error().what();
+        ASSERT_TRUE((*held)->update(0.25f, 1));
+        ASSERT_TRUE(draws(**held, 1, 0, {4, 2}));
+        EXPECT_EQ((*held)->should_destroy(), false);
+        ASSERT_TRUE((*held)->update(0.25f, 2));
+        EXPECT_EQ((*held)->should_destroy(), true);
+
+        // The wire carries the instance override, not the receiving catalog's frame layout.
+        for (auto rules : {NetCompatibilityRules(LEGACY_VERSION),
+                           NetCompatibilityRules(OPEN_PROTOCOL_VERSION)}) {
+            auto donor =
+                makeProjectile("display-stages", EntityMode::Master, {{"animationCycle", 0}});
+            ASSERT_TRUE(donor) << donor.error().what();
+            auto store = (*donor)->net_store(rules);
+            ASSERT_TRUE(store) << store.error().what();
+            auto remote = (*database)->net_load_projectile(*store, rules);
+            ASSERT_TRUE(remote) << remote.error().what();
+            (*remote)->set_initial_position(position);
+            ASSERT_TRUE(
+                (*remote)->init(**world, EntityId(initialized.size() + 1), EntityMode::Slave));
+            initialized.push_back(*remote);
+            for (unsigned step = 1; step <= 3; ++step) {
+                ASSERT_TRUE((*remote)->update(0.375f, step));
+                ASSERT_TRUE(draws(**remote, 0.5f, 0, {4, 2}));
+                ASSERT_TRUE(draws(**remote, 1, 0, {4, 2}));
+                ASSERT_TRUE(damageEnabled(**remote, step < 3));
+            }
+        }
+
         auto single = makeProjectile("display-single", EntityMode::Master);
         auto stages =
             makeProjectile("display-stages", EntityMode::Master, {{"animationCycle", 0.5}});
@@ -4911,8 +4952,8 @@ const GameTestRegistration PROJECTILE_PRESENTATION(
             auto center = matrix.transform_point(frame == 0 ? Vec2F(2, 1) : Vec2F(4, 1));
             EXPECT_NEAR(center[0], 0.f, 1e-6f);
             EXPECT_NEAR(center[1], 0.f, 1e-6f);
-            auto axis = matrix.transform_point(Vec2F(TILE_PIXELS, 0)) -
-                        matrix.transform_point(Vec2F{});
+            auto axis =
+                matrix.transform_point(Vec2F(TILE_PIXELS, 0)) - matrix.transform_point(Vec2F{});
             EXPECT_NEAR(axis[0], std::cos(angle), 1e-5f);
             EXPECT_NEAR(axis[1], std::sin(angle), 1e-5f);
         };

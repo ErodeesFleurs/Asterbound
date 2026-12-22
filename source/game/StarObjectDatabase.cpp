@@ -1,3 +1,4 @@
+import star.animation_timing;
 import star.output_proxy;
 import star.memory;
 import star.json_extra;
@@ -495,16 +496,17 @@ ObjectDatabase::parse_orientations_impl_(Root& root, OrientationInputs const& in
                     format("Object '{}' orientation {} frames must be an integer in [1, {}]", path,
                            res.size(), std::numeric_limits<int>::max()));
         orientation->frames = static_cast<int>(*frames);
-        auto cycle = orientationSettings.get_float("animationCycle", 1.0f);
+        auto cycle = orientationSettings.get_double("animationCycle", 1.0);
         if (!cycle)
             return std::unexpected(
                 std::move(cycle.error()).with_context("Reading object orientation animationCycle"));
-        if (!is_finite(*cycle))
+        auto checkedCycle = checked_animation_cycle(*cycle);
+        if (!checkedCycle)
             return std::unexpected(
                 ObjectException::format("Object '{}' orientation {} animationCycle must be finite "
                                         "as a float",
                                         path, res.size()));
-        orientation->animationCycle = *cycle;
+        orientation->animationCycle = *checkedCycle;
         if (auto containsResult = orientationSettings.contains("spaces"); !containsResult)
             return std::unexpected(std::move(containsResult.error()));
         else if (*containsResult) {

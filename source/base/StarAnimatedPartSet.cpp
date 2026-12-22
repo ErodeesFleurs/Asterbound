@@ -7,6 +7,7 @@ import star.ordered_map;
 import star.matrix3;
 import star.vector;
 import star.animated_part_set;
+import star.animation_timing;
 import star.math_common;
 import star.interpolation;
 
@@ -94,18 +95,13 @@ AnimatedPartSet::create(Json config, std::uint8_t animatorVersion) {
             auto cycle = stateConfig.get_double("cycle", 1.0);
             if (!cycle)
                 return std::unexpected(std::move(cycle.error()));
-            // Check the original binary64 representation before narrowing under fast-math.
-            // Non-finite values and magnitudes beyond the finite float range cannot be stored
-            // without changing the state's timing; a non-positive finite cycle is static.
-            constexpr auto MAXIMUM_CYCLE = std::bit_cast<std::uint64_t>(
-                static_cast<double>(std::numeric_limits<float>::max()));
-            constexpr auto SIGN_BIT = std::uint64_t{1} << 63;
-            if ((std::bit_cast<std::uint64_t>(*cycle) & ~SIGN_BIT) > MAXIMUM_CYCLE)
+            auto checkedCycle = checked_animation_cycle(*cycle);
+            if (!checkedCycle)
                 return std::unexpected(AnimatedPartSetException(
                     Star::format("Animation cycle must be finite and representable "
                                  "for state '{}/{}'",
                                  stateTypeName, stateName)));
-            newState->cycle = static_cast<float>(*cycle);
+            newState->cycle = *checkedCycle;
             auto modeName = stateConfig.get_string("mode", "end");
             if (!modeName)
                 return std::unexpected(std::move(modeName.error()));
@@ -732,7 +728,7 @@ AnimatedPartSet::freshen_active_state_(StateType const& stateType,
         return std::unexpected(AnimatedPartSetException("Animation frame progress must be finite"));
     unsigned last = state.frames - 1;
     active.frameProgress = std::fmod(progress, 1.0);
-    active.frame = static_cast<unsigned>(std::clamp(progress, 0.0, static_cast<double>(last)));
+    active.frame = animation_frame_index(progress, state.frames);
     if (active.reverse) {
         active.frame = last - active.frame;
         active.nextFrame = active.frame ? active.frame - 1 : state.animationMode == Loop ? last : 0;

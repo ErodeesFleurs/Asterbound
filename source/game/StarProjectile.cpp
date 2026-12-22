@@ -92,6 +92,7 @@ import star.anchorable_entity;
 import star.game_timers;
 import star.actor_movement_controller;
 import star.animated_part_set;
+import star.animation_timing;
 import star.networked_animator;
 import star.portrait_entity;
 import star.damage_bar_entity;
@@ -127,10 +128,7 @@ Projectile::Projectile(ConstructionKey, Root& root, std::shared_ptr<ProjectileCo
     : Entity(root),
       config_(std::move(config)),
       hasEmitters_(!config_->emitters.empty()),
-      orientationLocked_(config_->orientationLocked),
-      singleFrame_(config_->frameNumber == 1 &&
-                   (!config_->animationLoops ||
-                    (config_->windupFrames == 0 && config_->winddownFrames == 0))) {}
+      orientationLocked_(config_->orientationLocked) {}
 
 std::expected<std::shared_ptr<Projectile>, StarException>
 Projectile::create(Root& root, std::shared_ptr<ProjectileConfig const> const& config,
@@ -1007,13 +1005,7 @@ int Projectile::frame_at_(float animationTime, float timeToLive) const {
         return 0;
 
     auto frameInPhase = [this](float elapsed, unsigned count) {
-        // Keep the division in float; compare against the exact integer bound
-        // before converting, even if the quotient exceeds the integer range.
-        float index = elapsed / timePerFrame_;
-        if (!(index > 0.0f))
-            return 0u;
-        unsigned last = count - 1;
-        return double(index) >= last ? last : static_cast<unsigned>(index);
+        return animation_frame_index(elapsed / timePerFrame_, count);
     };
 
     if (!config.animationLoops)
@@ -2273,11 +2265,19 @@ std::expected<void, StarException> Projectile::setup_() {
 
     auto cycle = parameters_.get_double("animationCycle", config_->animationCycle);
     if (!cycle)
-        return std::unexpected(std::move(cycle.error()));
+        return std::unexpected(
+            std::move(cycle.error())
+                .with_context(Star::format("Reading projectile '{}' instance animationCycle",
+                                           config_->typeName)));
     auto timing = config_->animation_timing(*cycle);
     if (!timing)
-        return std::unexpected(std::move(timing.error()));
+        return std::unexpected(
+            std::move(timing.error()).with_context("Applying projectile instance parameters"));
     animationCycle_ = timing->cycle;
+    singleFrame_ =
+        animationCycle_ == 0.0f ||
+        (config_->frameNumber == 1 && (!config_->animationLoops || (config_->windupFrames == 0 &&
+                                                                    config_->winddownFrames == 0)));
     timePerFrame_ = timing->timePerFrame;
     windupDuration_ = timing->windupDuration;
     winddownDuration_ = timing->winddownDuration;

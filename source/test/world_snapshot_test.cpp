@@ -2854,7 +2854,7 @@ const GameTestRegistration PROJECTILE_SPAWN_AUDIO(
         ASSERT_TRUE(world->update(DT));
 
         auto parameters = Json::parse(R"({
-    "scripts":[], "power":0, "speed":0, "timeToLive":10,
+    "scripts":[], "power":0, "speed":0, "timeToLive":10, "animationCycle":-1,
     "movementSettings":{"collisionEnabled":false,"gravityEnabled":false},
     "periodicActions":[
       {"action":"sound","time":0,"repeat":false,"options":["/sfx/interface/voice_on.ogg"]},
@@ -2873,6 +2873,7 @@ const GameTestRegistration PROJECTILE_SPAWN_AUDIO(
             {std::make_shared<EntityCreatePacket>(EntityType::Projectile, std::move(*store),
                                                   std::move(state->first), 16319)}));
         world->pull_pending_audio();
+        // A static animation override must not reject the packet or suppress its timed actions.
         // Four ticks of lead: silence before reveal, both cues on reveal, then
         // only the repeat. Hidden repeating cues must not be replayed as a burst.
         for (int expected : {0, 0, 0, 2, 1, 1}) {
