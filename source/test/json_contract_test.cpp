@@ -4,6 +4,13 @@ import star.hash;
 import star.xx_hash;
 import star.json;
 import star.json_builder;
+import star.json_codec;
+import star.color;
+import star.directives;
+import star.map;
+import star.poly;
+import star.rect;
+import star.weighted_pool;
 import star.json_extra;
 import star.list;
 import star.vector;
@@ -48,6 +55,112 @@ void expect_equivalent_key_lookup(Json const& stored, Json const& equivalent) {
     EXPECT_EQ(updated->second, 43);
 }
 }  // namespace
+
+namespace {
+struct PixelOffset {
+    Vec2I position;
+};
+struct PositiveId {
+    int value;
+};
+struct Unchecked {};
+}  // namespace
+
+template <>
+struct Star::JsonCodec<PixelOffset> {
+    static std::expected<PixelOffset, StarException> decode(Json const& value) {
+        return json_decode<Vec2I>(value).transform([](Vec2I p) { return PixelOffset{p}; });
+    }
+};
+
+template <>
+struct Star::JsonCodec<PositiveId> {
+    static std::expected<Json, StarException> encode(PositiveId id) {
+        if (id.value <= 0)
+            return std::unexpected(JsonException::format("Invalid ID {}", id.value));
+        return Json(id.value);
+    }
+};
+
+template <>
+struct Star::JsonCodec<Unchecked> {
+    static Unchecked decode(Json const&) {
+        return {};
+    }
+    static Json encode(Unchecked) {
+        return {};
+    }
+};
+
+static_assert(json_decodable<List<PixelOffset>> && !json_encodable<List<PixelOffset>>);
+static_assert(!json_decodable<std::optional<PositiveId>> &&
+              json_encodable<std::optional<PositiveId>>);
+static_assert(!json_decodable<Unchecked> && !json_encodable<Unchecked>);
+static_assert(!json_decodable<List<Unchecked>> && !json_encodable<List<Unchecked>>);
+
+TEST(JsonCodecTest, OneWayExtensionsComposeAndStopAtTheFirstFailure) {
+    auto offsets = json_decode<List<PixelOffset>>(JsonArray{JsonArray{-2, 4.5}});
+    ASSERT_TRUE(offsets);
+    ASSERT_EQ(offsets->size(), 1u);
+    EXPECT_EQ(offsets->front().position, Vec2I(-2, 4));
+
+    List<std::optional<PositiveId>> ids{std::nullopt, PositiveId{17}};
+    EXPECT_EQ(json_encode(ids), (Json(JsonArray{Json(), 17})));
+    ids.push_back(PositiveId{-5});
+    ids.push_back(PositiveId{-7});
+    auto failed = json_encode(ids);
+    ASSERT_FALSE(failed);
+    EXPECT_TRUE(failed.error().is<JsonException>());
+    EXPECT_TRUE(failed.error().diagnostic_summary()->reason.contains("-5"));
+}
+
+TEST(JsonCodecTest, NestedMapListAndOptionalOwnConvertedValues) {
+    using Points = StringMap<List<std::optional<Vec2F>>>;
+    Json source = JsonObject{{"points", JsonArray{JsonArray{1.5, -2}, Json()}}};
+    auto points = json_decode<Points>(source);
+    ASSERT_TRUE(points);
+    source = Json();
+    auto encoded = json_encode(*points);
+    ASSERT_TRUE(encoded);
+    EXPECT_EQ(*encoded, (Json(JsonObject{{"points", JsonArray{JsonArray{1.5, -2}, Json()}}})));
+
+    auto invalid = json_decode<Points>(JsonObject{{"points", JsonArray{JsonArray{1}, "bad"}}});
+    ASSERT_FALSE(invalid);
+    EXPECT_TRUE(invalid.error().is<JsonException>());
+    EXPECT_TRUE(invalid.error().diagnostic_summary()->reason.contains("size 2"));
+}
+
+TEST(JsonCodecTest, DomainEncodersPreserveCanonicalShapesAndCoercions) {
+    auto rect = json_decode<RectI>(JsonArray{JsonArray{1, 2}, JsonArray{3, 4}});
+    ASSERT_TRUE(rect);
+    EXPECT_EQ(json_encode(*rect), (Json(JsonArray{1, 2, 3, 4})));
+    auto polygon = json_decode<PolyI>(JsonArray{JsonArray{0, 0}, JsonArray{0, 1}, JsonArray{1, 0}});
+    ASSERT_TRUE(polygon);
+    EXPECT_EQ(json_encode(*polygon),
+              (Json(JsonArray{JsonArray{1, 0}, JsonArray{0, 1}, JsonArray{0, 0}})));
+    auto bytes = json_decode<List<Vec4B>>(JsonArray{JsonArray{-1, 256, 2.9, 3}});
+    ASSERT_TRUE(bytes);
+    EXPECT_EQ(json_encode(*bytes), (Json(JsonArray{JsonArray{255, 0, 2, 3}})));
+    auto directives = json_decode<List<Directives>>(JsonArray{"", "?flipx"});
+    ASSERT_TRUE(directives);
+    EXPECT_EQ(json_encode(*directives), (Json(JsonArray{"?flipx"})));
+}
+
+TEST(JsonCodecTest, WeightedColorsAcceptBothEntryFormsAndPreserveDomainErrors) {
+    using Palette = WeightedPool<Color>;
+    auto empty = json_decode<Palette>(Json());
+    ASSERT_TRUE(empty);
+    EXPECT_EQ(json_encode(*empty), Json(JsonArray{}));
+    auto palette = json_decode<Palette>(
+        JsonArray{JsonArray{2, "#1234"}, JsonObject{{"weight", 1}, {"item", JsonArray{1, 2, 3}}}});
+    ASSERT_TRUE(palette);
+    Json expected = JsonArray{JsonObject{{"weight", 2}, {"item", JsonArray{17, 34, 51, 68}}},
+                              JsonObject{{"weight", 1}, {"item", JsonArray{1, 2, 3}}}};
+    EXPECT_EQ(json_encode(*palette), expected);
+    auto invalid = json_decode<Palette>(JsonArray{JsonArray{0, "#ggg"}, JsonArray{"bad"}});
+    ASSERT_FALSE(invalid);
+    EXPECT_TRUE(invalid.error().is<ColorException>());
+}
 
 TEST(JsonContractTest, VectorConversionChecksShapeBeforeFirstInvalidComponent) {
     auto wrongShape = json_to_vec2f(JsonArray{JsonObject()});

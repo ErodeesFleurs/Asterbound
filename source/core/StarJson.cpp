@@ -1,5 +1,6 @@
 import std;
 import star.json;
+import star.json_value_codec;
 import star.hash;
 import star.xx_hash;
 import star.string;
@@ -22,34 +23,8 @@ namespace {
 using JsonLookup = std::expected<std::optional<std::reference_wrapper<Json const>>, StarException>;
 using JsonReference = std::expected<std::reference_wrapper<Json const>, StarException>;
 
-template <typename Value>
-concept json_conversion_value = std::same_as<Value, double> || std::same_as<Value, float> ||
-                                std::same_as<Value, bool> || std::same_as<Value, std::int64_t> ||
-                                std::same_as<Value, std::uint64_t> || std::same_as<Value, String> ||
-                                std::same_as<Value, JsonArray> || std::same_as<Value, JsonObject>;
-
 template <typename Key>
 concept json_key = std::same_as<Key, String> || std::same_as<Key, std::size_t>;
-
-template <json_conversion_value T>
-std::expected<T, StarException> json_value(Json const& value) {
-    if constexpr (std::same_as<T, double>)
-        return value.to_double();
-    else if constexpr (std::same_as<T, float>)
-        return value.to_float();
-    else if constexpr (std::same_as<T, bool>)
-        return value.to_bool();
-    else if constexpr (std::same_as<T, std::int64_t>)
-        return value.to_int();
-    else if constexpr (std::same_as<T, std::uint64_t>)
-        return value.to_uint();
-    else if constexpr (std::same_as<T, String>)
-        return value.to_string();
-    else if constexpr (std::same_as<T, JsonArray>)
-        return value.to_array();
-    else
-        return value.to_object();
-}
 
 template <json_key Key>
 JsonReference require_json(Json const& owner, Key const& key) {
@@ -64,31 +39,31 @@ JsonReference require_json(Json const& owner, Key const& key) {
         return std::unexpected(JsonException::format("Json::get({}) out of range", key));
 }
 
-template <json_conversion_value T>
+template <json_decodable T>
 std::expected<T, StarException> convert_json(JsonReference value) {
     if (!value)
         return std::unexpected(std::move(value.error()));
-    return json_value<T>(value->get());
+    return json_decode<T>(value->get());
 }
 
-template <json_conversion_value T, typename Default>
+template <json_decodable T, typename Default>
 requires std::convertible_to<Default&&, T>
 std::expected<T, StarException> convert_json_or(JsonLookup value, Default&& def,
                                                 bool nullUsesDefault) {
     if (!value)
         return std::unexpected(std::move(value.error()));
     if (*value && (!nullUsesDefault || !(*value)->get().is_null()))
-        return json_value<T>((*value)->get());
+        return json_decode<T>((*value)->get());
     return std::forward<Default>(def);
 }
 
-template <json_conversion_value T>
+template <json_decodable T>
 std::expected<std::optional<T>, StarException> convert_optional_json(JsonLookup value) {
     if (!value)
         return std::unexpected(std::move(value.error()));
     if (!*value || (*value)->get().is_null())
         return std::optional<T>{};
-    auto converted = json_value<T>((*value)->get());
+    auto converted = json_decode<T>((*value)->get());
     if (!converted)
         return std::unexpected(std::move(converted.error()));
     return std::optional<T>(std::move(*converted));

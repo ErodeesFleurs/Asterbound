@@ -44,6 +44,8 @@ target_sources(
         StarTypeIdentity.cppm
         StarDataStreamDevices.cppm
         StarDataStreamExtra.cppm
+        StarJsonValueCodec.cppm
+        StarJsonCodec.cppm
         StarJsonExtra.cppm
         StarLuaConverters.cppm
         StarNetImpl.cppm
