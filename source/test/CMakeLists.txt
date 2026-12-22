@@ -209,21 +209,24 @@ add_test(
   COMMAND core_tests
 )
 
-# Exercise the production deadline scheduler without SDL, a renderer, or assets.
-# Its standalone module provider keeps the tests available in headless builds.
+# Exercise scheduling and main-thread dispatch without SDL, a renderer, or assets.
+# The standalone module provider keeps the tests available in headless builds.
 add_executable(
   fixed_scheduler_tests
   $<TARGET_OBJECTS:star_extern>
   $<TARGET_OBJECTS:star_core>
   support/core_tests_main.cpp
   frontend/application/fixed_scheduler_test.cpp
+  frontend/application/main_thread_dispatcher_test.cpp
 )
 target_sources(
   fixed_scheduler_tests
   PRIVATE
     FILE_SET CXX_MODULES
       BASE_DIRS ${PROJECT_SOURCE_DIR}/application
-      FILES ${PROJECT_SOURCE_DIR}/application/StarFixedScheduler.cppm
+      FILES
+        ${PROJECT_SOURCE_DIR}/application/StarFixedScheduler.cppm
+        ${PROJECT_SOURCE_DIR}/application/StarMainThreadDispatcher.cppm
 )
 target_include_directories(
   fixed_scheduler_tests
@@ -292,7 +295,7 @@ set_tests_properties(
   simulation_boundary_tests PROPERTIES LABELS "NoAssets;Unit;Contract"
 )
 
-set_tests_properties(fixed_scheduler_tests PROPERTIES LABELS "NoAssets;Unit")
+set_tests_properties(fixed_scheduler_tests PROPERTIES LABELS "NoAssets;Unit;Logic")
 
 if(
   STAR_BUILD_GUI
@@ -535,16 +538,125 @@ function(star_add_asset_test target)
   )
 endfunction()
 
+function(star_add_content_test target)
+  add_executable(
+    ${target}
+    $<TARGET_OBJECTS:star_extern>
+    $<TARGET_OBJECTS:star_core>
+    $<TARGET_OBJECTS:star_game>
+    ${ARGN}
+  )
+  target_include_directories(
+    ${target}
+    PRIVATE
+      ${STAR_EXTERN_INCLUDES}
+      ${STAR_CORE_INCLUDES}
+      ${STAR_BASE_INCLUDES}
+      ${STAR_PLATFORM_INCLUDES}
+      ${STAR_GAME_INCLUDES}
+      ${CMAKE_CURRENT_SOURCE_DIR}/support
+  )
+  target_link_libraries(
+    ${target}
+    PRIVATE
+      GTest::gtest
+      star_base_modules
+      star_build_config
+      $<LINK_ONLY:star_core_dependencies>
+      $<LINK_ONLY:star_extern_dependencies>
+  )
+  set_target_properties(${target} PROPERTIES CXX_SCAN_FOR_MODULES ON)
+endfunction()
+
 set(
-  star_game_tests_SOURCES
+  star_game_test_modules
+  support/StarTestItemPrinter.cppm
+  support/StarTestCheck.cppm
+  assets/StarTestWave.cppm
+  network/session/StarTestContextPacket.cppm
+  game/physics/StarTestLiquidBasin.cppm
+  game/presentation/StarTestLighting.cppm
+  game/world/StarTestCollisionBlocks.cppm
+)
+
+star_add_content_test(
+  game_logic_tests
+  support/core_tests_main.cpp
+  assets/loading/boot_options_test.cpp
+  assets/loading/memory_reader_test.cpp
+  assets/loading/wave_decoder_test.cpp
+  game/entities/ai_types_test.cpp
+  game/entities/animated_part_sampling_test.cpp
+  game/entities/damage_values_test.cpp
+  game/entities/entity_rendering_types_test.cpp
+  game/entities/humanoid_emote_test.cpp
+  game/entities/inspection_delivery_test.cpp
+  game/entities/interaction_types_test.cpp
+  game/entities/player_deployment_config_test.cpp
+  game/entities/stat_values_test.cpp
+  game/entities/status_types_test.cpp
+  game/items/game_timer_test.cpp
+  game/items/item_descriptor_values_test.cpp
+  game/items/recipe_and_fuel_test.cpp
+  game/physics/actor_movement_wire_test.cpp
+  game/physics/force_regions_test.cpp
+  game/physics/liquid_simulation_test.cpp
+  game/physics/regional_liquid_test.cpp
+  game/physics/sliding_window_test.cpp
+  game/presentation/ambient_config_test.cpp
+  game/presentation/animated_part_set_test.cpp
+  game/presentation/camera_presentation_test.cpp
+  game/presentation/cellular_lighting_test.cpp
+  game/presentation/interpolation_timing_test.cpp
+  game/presentation/parallax_wind_time_test.cpp
+  game/presentation/sky_parameters_test.cpp
+  game/presentation/songbook_clock_test.cpp
+  game/root/configuration_and_wire_test.cpp
+  game/root/player_mode_config_test.cpp
+  game/root/quest_template_test.cpp
+  game/root/versioned_json_test.cpp
+  game/world/celestial_value_test.cpp
+  game/world/dungeon_tmx_layer_test.cpp
+  game/world/falling_blocks_test.cpp
+  game/world/instance_world_key_test.cpp
+  game/world/material_values_test.cpp
+  game/world/parametric_function_test.cpp
+  game/world/spawn_parameters_test.cpp
+  game/world/tile_collision_test.cpp
+  game/world/tile_grid_test.cpp
+  game/world/tile_values_test.cpp
+  game/world/weather_values_test.cpp
+  game/world/world_geometry_test.cpp
+  game/world/world_structure_storage_test.cpp
+  integration/persistence/player_progression_test.cpp
+  integration/simulation/simulation_differential_test.cpp
+  integration/universe/entity_frame_layers_test.cpp
+  integration/universe/tile_edit_wire_test.cpp
+  network/protocol/chat_wire_test.cpp
+  network/protocol/packet_wire_test.cpp
+  network/protocol/server_query_test.cpp
+  network/replication/world_message_test.cpp
+  network/session/chat_routing_test.cpp
+  network/session/context_layout_test.cpp
+  network/session/context_update_test.cpp
+  network/transport/world_update_packet_test.cpp
+  scripting/bindings/game_enum_test.cpp
+  scripting/bindings/input_serialization_test.cpp
+)
+target_sources(
+  game_logic_tests PRIVATE FILE_SET CXX_MODULES FILES ${star_game_test_modules}
+)
+add_test(NAME game_logic_tests COMMAND game_logic_tests)
+set_tests_properties(game_logic_tests PROPERTIES LABELS "NoAssets;Contract;Logic")
+
+star_add_content_test(
+  game_tests
   support/game_tests_main.cpp
   support/StarTestUniverse.cpp
   support/StarGameTest.cpp
-  game/entities/ai_types_test.cpp
   assets/loading/discovery_test.cpp
   game/entities/object_and_plant_test.cpp
   assets/loading/asset_source_test.cpp
-  game/presentation/animated_part_set_test.cpp
   game/presentation/effect_source_test.cpp
   assets/loading/audio_asset_test.cpp
   assets/patching/worker_queue_test.cpp
@@ -558,15 +670,10 @@ set(
   network/replication/entity_snapshot_test.cpp
   game/presentation/ambient_test.cpp
   game/world/biome_placement_test.cpp
-  game/presentation/camera_presentation_test.cpp
   game/world/celestial_cache_test.cpp
   integration/persistence/celestial_persistence_test.cpp
-  game/world/celestial_value_test.cpp
   network/session/character_session_test.cpp
-  network/session/chat_routing_test.cpp
-  network/protocol/chat_wire_test.cpp
   network/session/context_client_test.cpp
-  network/session/context_layout_test.cpp
   network/session/context_session_test.cpp
   network/session/context_transport_test.cpp
   game/entities/damage_database_test.cpp
@@ -579,13 +686,12 @@ set(
   game/entities/player_render_test.cpp
   game/entities/animator_sampling_test.cpp
   game/entities/humanoid_render_test.cpp
+  game/entities/projectile_template_test.cpp
   game/entities/projectile_render_test.cpp
-  game/entities/interaction_types_test.cpp
   game/presentation/interpolation_tracker_test.cpp
   game/presentation/lighting_test.cpp
   game/items/tool_user_test.cpp
   game/items/item_descriptor_test.cpp
-  game/items/game_timer_test.cpp
   game/items/item_recipe_test.cpp
   game/items/item_lifecycle_test.cpp
   game/items/player_inventory_test.cpp
@@ -608,7 +714,7 @@ set(
   assets/loading/resource_loader_test.cpp
   assets/caching/content_residency_test.cpp
   assets/loading/root_loader_test.cpp
-  game/root/configuration_and_wire_test.cpp
+  game/root/input_bindings_test.cpp
   game/root/root_content_test.cpp
   game/root/tech_and_lua_consumers_test.cpp
   game/root/world_client_test.cpp
@@ -627,7 +733,6 @@ set(
   integration/universe/universe_server_test.cpp
   game/entities/plant_drop_test.cpp
   game/world/world_layout_topology_test.cpp
-  network/protocol/server_query_test.cpp
   integration/universe/spawn_test.cpp
   game/world/spawn_type_database_test.cpp
   game/world/spawner_test.cpp
@@ -639,29 +744,20 @@ set(
   game/entities/stat_test.cpp
   game/world/tile_array_test.cpp
   network/session/team_client_test.cpp
-  game/world/world_geometry_test.cpp
   network/replication/world_snapshot_test.cpp
-  integration/simulation/simulation_differential_test.cpp
   network/transport/protocol_test.cpp
   network/transport/universe_connection_test.cpp
   network/transport/rcon_test.cpp
-  network/transport/tcp_test.cpp
   game/world/weather_domain_test.cpp
   game/world/wire_processor_test.cpp
   game/world/weather_test.cpp
-)
-add_executable(
-  game_tests
-  $<TARGET_OBJECTS:star_extern>
-  $<TARGET_OBJECTS:star_core>
-  $<TARGET_OBJECTS:star_game>
-  ${star_game_tests_SOURCES}
 )
 target_sources(
   game_tests
   PRIVATE
     FILE_SET CXX_MODULES
       FILES
+        ${star_game_test_modules}
         support/StarTestUniverse.cppm
         support/StarGameTest.cppm
         assets/StarTestAssets.cppm
@@ -671,72 +767,59 @@ target_sources(
         integration/universe/StarTestWorldServer.cppm
         network/transport/StarTestTransport.cppm
 )
-target_include_directories(
-  game_tests
-  PRIVATE
-    ${STAR_EXTERN_INCLUDES}
-    ${STAR_CORE_INCLUDES}
-    ${STAR_BASE_INCLUDES}
-    ${STAR_PLATFORM_INCLUDES}
-    ${STAR_GAME_INCLUDES}
-    ${CMAKE_CURRENT_SOURCE_DIR}/support
-)
-target_link_libraries(
-  game_tests
-  PRIVATE
-    GTest::gtest
-    star_base_modules
-    star_server_modules
-    star_game_modules
-    star_build_config
-    $<LINK_ONLY:star_core_dependencies>
-    $<LINK_ONLY:star_extern_dependencies>
-)
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-  target_compile_definitions(game_tests PRIVATE STAR_TEST_WRAP_PTHREAD_CREATE=1)
-  target_link_options(game_tests PRIVATE "LINKER:--wrap=pthread_create")
-endif()
-set_target_properties(game_tests PROPERTIES CXX_SCAN_FOR_MODULES ON)
 star_add_asset_test(game_tests)
 
-# These cases exercise real loopback sockets and only need Root's logger.
-set(tcp_test_dir "${CMAKE_CURRENT_BINARY_DIR}/tcp_loopback")
-file(
-  GENERATE OUTPUT "${tcp_test_dir}/sbinit.config"
-  CONTENT "{ \"storageDirectory\": \"storage\", \"includeUGC\": false }\n"
+star_add_content_test(
+  tcp_loopback_tests
+  support/core_tests_main.cpp
+  network/transport/tcp_test.cpp
+  network/transport/connection_server_test.cpp
 )
-string(
-  JOIN ":"
-  tcp_test_filter
-  UniverseConnections.TcpPartialDrainPreservesWireAndAppendOrder
-  UniverseConnections.TcpCompressedTailPrecedesNewPlainFrames
-  UniverseConnections.TcpEnablingCompressionUsesOnlyUnsentPlainTail
-  UniverseConnections.TcpDrainCommitsPrefixBeforeNativeReset
-  UniverseConnections.TcpCloseWakesNativeReadinessWithoutHoldingConnectionLock
-  UniverseConnections.TcpCloseInterruptsBlockingReceive
-  UniverseConnections.TcpShutdownWakesEveryNativeReadinessWaiter
-  UniverseConnections.TcpCompletePacketBeforeEofAndTruncatedPacketAtEof
+target_sources(
+  tcp_loopback_tests
+  PRIVATE
+    FILE_SET CXX_MODULES
+      FILES
+        support/StarTestCheck.cppm
+        network/transport/StarTestTransport.cppm
 )
-add_test(
-  NAME tcp_loopback_tests
-  WORKING_DIRECTORY "${tcp_test_dir}"
-  COMMAND
-    game_tests -bootconfig sbinit.config "--gtest_filter=${tcp_test_filter}"
-)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  target_compile_definitions(tcp_loopback_tests PRIVATE STAR_TEST_WRAP_PTHREAD_CREATE=1)
+  target_link_options(tcp_loopback_tests PRIVATE "LINKER:--wrap=pthread_create")
+endif()
+add_test(NAME tcp_loopback_tests COMMAND tcp_loopback_tests)
 set_tests_properties(
   tcp_loopback_tests PROPERTIES LABELS "NoAssets;Network;Integration"
 )
 
+foreach(target IN ITEMS game_logic_tests game_tests tcp_loopback_tests)
+  target_link_libraries(${target} PRIVATE star_server_modules star_game_modules)
+endforeach()
+
 set_tests_properties(core_tests PROPERTIES LABELS "NoAssets;Contract")
 
 if(STAR_BUILD_GUI)
-  add_executable(
-    frontend_tests
-    $<TARGET_OBJECTS:star_extern>
-    $<TARGET_OBJECTS:star_core>
-    $<TARGET_OBJECTS:star_game>
-    frontend/widgets/text_positioning_test.cpp
+  star_add_content_test(
+    frontend_logic_tests
+    support/core_tests_main.cpp
+    frontend/application/chat_bubble_geometry_test.cpp
+    frontend/application/pending_client_commands_test.cpp
+    frontend/application/render_output_test.cpp
     frontend/application/render_preferences_test.cpp
+    frontend/widgets/bubble_presentation_test.cpp
+    frontend/widgets/chat_bubble_test.cpp
+    frontend/widgets/pane_anchor_test.cpp
+    frontend/widgets/scroll_area_repeat_test.cpp
+    frontend/widgets/text_positioning_test.cpp
+    frontend/widgets/text_reveal_test.cpp
+  )
+  add_test(NAME frontend_logic_tests COMMAND frontend_logic_tests)
+  set_tests_properties(
+    frontend_logic_tests PROPERTIES LABELS "NoAssets;Contract;Logic;Frontend"
+  )
+
+  star_add_content_test(
+    frontend_tests
     support/game_tests_main.cpp
     support/StarTestUniverse.cpp
     support/StarGameTest.cpp
@@ -754,53 +837,45 @@ if(STAR_BUILD_GUI)
     frontend/hud/input_test.cpp
     frontend/hud/presentation_test.cpp
     frontend/hud/quests_test.cpp
-    frontend/widgets/bubble_presentation_test.cpp
-    frontend/widgets/chat_bubble_test.cpp
   )
   target_sources(
     frontend_tests
     PRIVATE
       FILE_SET CXX_MODULES
         FILES
+          support/StarTestCheck.cppm
+          support/StarTestItemPrinter.cppm
           support/StarTestUniverse.cppm
           support/StarGameTest.cppm
           frontend/StarFrontendTest.cppm
   )
-  target_include_directories(
-    frontend_tests
-    PRIVATE
-      ${STAR_EXTERN_INCLUDES}
-      ${STAR_CORE_INCLUDES}
-      ${STAR_BASE_INCLUDES}
-      ${STAR_PLATFORM_INCLUDES}
-      ${STAR_GAME_INCLUDES}
-      ${STAR_APPLICATION_INCLUDES}
-      ${STAR_RENDERING_INCLUDES}
-      ${STAR_WINDOWING_INCLUDES}
-      ${STAR_FRONTEND_INCLUDES}
-      ${CMAKE_CURRENT_SOURCE_DIR}/support
-  )
-  target_link_libraries(
-    frontend_tests
-    PRIVATE
-      GTest::gtest
-      star_base_modules
-      star_frontend_modules
-      star_application_modules
-      star_build_config
-      $<LINK_ONLY:star_core_dependencies>
-      $<LINK_ONLY:star_extern_dependencies>
-      $<LINK_ONLY:star_application_dependencies>
-      $<LINK_ONLY:star_voice_dependencies>
-  )
+  foreach(target IN ITEMS frontend_logic_tests frontend_tests)
+    target_include_directories(
+      ${target}
+      PRIVATE
+        ${STAR_APPLICATION_INCLUDES}
+        ${STAR_RENDERING_INCLUDES}
+        ${STAR_WINDOWING_INCLUDES}
+        ${STAR_FRONTEND_INCLUDES}
+    )
+    target_link_libraries(
+      ${target}
+      PRIVATE
+        star_frontend_modules
+        star_application_modules
+        $<LINK_ONLY:star_application_dependencies>
+        $<LINK_ONLY:star_voice_dependencies>
+    )
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+      target_link_libraries(${target} PRIVATE ${STAR_SDL_TARGET})
+    endif()
+  endforeach()
   if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    target_link_libraries(frontend_tests PRIVATE ${STAR_SDL_TARGET})
     target_link_options(
       frontend_tests
       PRIVATE "LINKER:--wrap=SDL_ShowSimpleMessageBox"
     )
   endif()
-  set_target_properties(frontend_tests PROPERTIES CXX_SCAN_FOR_MODULES ON)
   star_add_asset_test(frontend_tests)
   set_property(TEST frontend_tests APPEND PROPERTY LABELS "Frontend")
 endif()

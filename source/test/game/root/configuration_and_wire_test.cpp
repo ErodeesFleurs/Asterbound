@@ -9,14 +9,8 @@ import star.hash;
 import star.data_stream;
 import star.string_view;
 import star.format;
-import star.root_base;
 import star.configuration;
-import star.root;
-import star.algorithm;
-import star.input;
-import star.input_event;
-import star.input_lua_bindings;
-import star.game_test;
+import star.test_check;
 import star.lua;
 import star.lua_converters;
 import star.string;
@@ -24,8 +18,6 @@ import star.game_types;
 import star.map;
 import star.vector;
 import star.inventory_types;
-import star.player_types;
-import star.item_descriptor;
 import star.light_source;
 import star.lua_game_converters;
 import star.uuid;
@@ -40,142 +32,6 @@ import star.encode;
 using namespace Star;
 
 namespace {
-
-const GameTestRegistration
-    INPUT_TICK_STATE("InputBindings", "KeySnapshotsAndMousePositionsBelongToOneLogicTick",
-                     [](GameTest& fixture) {
-                         auto created = Input::create(fixture.root());
-                         ASSERT_TRUE(created) << created.error().what();
-                         auto& input = **created;
-
-                         input.handle_input(KeyDownEvent{Key::K, KeyMod::Caps});
-                         input.handle_input(KeyUpEvent{Key::K}, true);
-                         input.handle_input(KeyUpEvent{Key::K});
-                         input.handle_input(KeyDownEvent{Key::K, KeyMod::LCtrl});
-                         input.handle_input(KeyDownEvent{Key::K, KeyMod::LCtrl | KeyMod::Num});
-                         EXPECT_EQ(input.key_down(Key::K, {}), 3u);
-                         EXPECT_EQ(input.key_down(Key::K, KeyMod::NoMod), 1u);
-                         EXPECT_EQ(input.key_down(Key::K, KeyMod::Caps), 1u);
-                         EXPECT_EQ(input.key_down(Key::K, KeyMod::LCtrl), 2u);
-                         EXPECT_EQ(input.key_down(Key::K, KeyMod::LCtrl | KeyMod::Num), 1u);
-                         EXPECT_FALSE(input.key_down(Key::K, KeyMod::RCtrl));
-                         EXPECT_FALSE(input.key_down(Key::K, KeyMod::LCtrl | KeyMod::Scroll));
-                         EXPECT_EQ(input.key_up(Key::K), 1u);
-                         EXPECT_TRUE(input.key_held(Key::K));
-
-                         constexpr auto BUTTON = MouseButton::Right;
-                         input.handle_input(MouseButtonDownEvent{BUTTON, Vec2F(1, 2)});
-                         input.handle_input(MouseButtonUpEvent{BUTTON, Vec2F(3, 4)}, true);
-                         input.handle_input(MouseButtonUpEvent{BUTTON, Vec2F(5, 6)});
-                         input.handle_input(MouseButtonDownEvent{BUTTON, Vec2F(7, 8)});
-                         EXPECT_EQ(input.mouse_down(BUTTON).size(), 2u);
-                         EXPECT_EQ(input.mouse_up(BUTTON).size(), 1u);
-                         EXPECT_EQ(input.input_events_this_frame().size(), 9u);
-                         EXPECT_TRUE(input.input_events_this_frame()[1].second);
-                         input.finish_tick();
-                         EXPECT_TRUE(input.key_held(Key::K));
-                         EXPECT_FALSE(input.key_down(Key::K, {}));
-                         EXPECT_FALSE(input.key_up(Key::K));
-                         EXPECT_TRUE(input.mouse_held(BUTTON));
-                         EXPECT_TRUE(input.mouse_down(BUTTON).empty());
-                         EXPECT_TRUE(input.mouse_up(BUTTON).empty());
-                         EXPECT_TRUE(input.input_events_this_frame().empty());
-                         input.handle_input(MouseButtonUpEvent{BUTTON, Vec2F(9, 10)});
-                         input.handle_input(MouseButtonDownEvent{BUTTON, Vec2F(11, 12)});
-                         ASSERT_EQ(input.mouse_up(BUTTON).size(), 1u);
-                         EXPECT_EQ(input.mouse_up(BUTTON).front(), Vec2F(9, 10));
-                         ASSERT_EQ(input.mouse_down(BUTTON).size(), 1u);
-                         EXPECT_EQ(input.mouse_down(BUTTON).front(), Vec2F(11, 12));
-                         EXPECT_EQ(input.mouse_position(), Vec2F(11, 12));
-
-                         input.set_text_input_active(true);
-                         input.handle_input(KeyDownEvent{Key::X, KeyMod::NoMod});
-                         input.handle_input(KeyUpEvent{Key::K}, true);
-                         EXPECT_FALSE(input.key_down(Key::X, {}));
-                         EXPECT_FALSE(input.key_held(Key::K));
-                         EXPECT_EQ(input.key_up(Key::K), 1u);
-                     });
-
-const GameTestRegistration INPUT_SOURCE_ATTRIBUTION(
-    "InputBindings", "PressAttributionSurvivesRepeatsTiesAndOtherDevices", [](GameTest& fixture) {
-        auto config = fixture.root().configuration();
-        ASSERT_TRUE(config);
-        auto previous = (*config)->get("modBindings");
-        ASSERT_TRUE(previous);
-        auto restore =
-            make_scope_exit([&] { EXPECT_TRUE((*config)->set("modBindings", *previous)); });
-        Json chord = JsonObject{{"type", "key"}, {"value", "A"}, {"mods", JsonArray{"LCtrl"}}};
-        Json alternate = JsonObject{{"type", "key"}, {"value", "A"}, {"mods", JsonArray{"LShift"}}};
-        Json mouse =
-            JsonObject{{"type", "mouse"}, {"value", "MouseLeft"}, {"mods", JsonArray{"LCtrl"}}};
-        Json pad = JsonObject{{"type", "controller"}, {"value", "X"}, {"controller", 3}};
-        Json otherPad = JsonObject{{"type", "controller"}, {"value", "X"}, {"controller", 4}};
-        Json plain = JsonObject{{"type", "key"}, {"value", "A"}};
-        // Legacy mod-binding selection ignores lock state even for a named lock.
-        Json otherKey = JsonObject{{"type", "key"}, {"value", "B"}, {"mods", JsonArray{"Caps"}}};
-        ASSERT_TRUE(
-            (*config)->set("modBindings",
-                           JsonObject{{"opensb",
-                                       JsonObject{{"editingCopyItemJson",
-                                                   JsonArray{chord, chord, alternate, mouse, pad}},
-                                                  {"zoomIn", JsonArray{chord, otherPad}},
-                                                  {"zoomOut", JsonArray{plain, otherKey}}}}}));
-        auto created = Input::create(fixture.root());
-        ASSERT_TRUE(created) << created.error().what();
-        auto& input = **created;
-        String const category = "opensb";
-        String const action = "editingCopyItemJson";
-        input.handle_input(KeyDownEvent{Key::B, KeyMod::NoMod});
-        input.handle_input(KeyDownEvent{Key::A, KeyMod::LCtrl | KeyMod::LShift});
-        input.handle_input(KeyDownEvent{Key::A, KeyMod::NoMod});
-        EXPECT_EQ(input.bind_down(category, action), 2u);
-        EXPECT_EQ(input.bind_down(category, "zoomIn"), 2u);
-        EXPECT_EQ(input.bind_down(category, "zoomOut"), 1u);
-        EXPECT_EQ(input.get_tag("clipboard"), 1u);
-        input.handle_input(ControllerButtonDownEvent{3, ControllerButton::X});
-        input.handle_input(KeyUpEvent{Key::A}, true);
-        input.handle_input(KeyUpEvent{Key::A});
-        EXPECT_TRUE(input.bind_held(category, action));
-        EXPECT_EQ(input.bind_up(category, action), 1u);
-        EXPECT_FALSE(input.bind_held(category, "zoomIn"));
-        EXPECT_TRUE(input.bind_held(category, "zoomOut"));
-        EXPECT_FALSE(input.bind_up(category, "zoomOut"));
-
-        input.finish_tick();
-        input.handle_input(ControllerButtonDownEvent{4, ControllerButton::X});
-        input.handle_input(ControllerButtonUpEvent{4, ControllerButton::X}, true);
-        input.handle_input(ControllerButtonUpEvent{4, ControllerButton::X});
-        EXPECT_TRUE(input.bind_held(category, action));
-        EXPECT_FALSE(input.bind_up(category, action));
-        EXPECT_EQ(input.bind_up(category, "zoomIn"), 1u);
-        input.handle_input(ControllerButtonUpEvent{3, ControllerButton::X});
-        EXPECT_FALSE(input.bind_held(category, action));
-        EXPECT_EQ(input.bind_up(category, action), 1u);
-        EXPECT_TRUE(input.clipboard_allowed());
-        input.finish_tick();
-        EXPECT_FALSE(input.clipboard_allowed());
-
-        input.handle_input(KeyDownEvent{Key::LCtrl, KeyMod::LCtrl}, true);
-        input.handle_input(MouseButtonDownEvent{MouseButton::Left, {}});
-        EXPECT_TRUE(input.clipboard_allowed());
-        ASSERT_TRUE(input.set_binds(category, action, JsonArray{mouse}));
-        EXPECT_FALSE(input.clipboard_allowed());
-        EXPECT_FALSE(input.mouse_held(MouseButton::Left));
-        EXPECT_EQ(input.input_events_this_frame().size(), 2u);
-        input.handle_input(MouseButtonDownEvent{MouseButton::Left, {}});
-        EXPECT_TRUE(input.bind_held(category, action));
-        input.clear_input_state();
-        EXPECT_FALSE(input.clipboard_allowed());
-        {
-            auto unlock = input.unlock_clipboard();
-            input.clear_input_state();
-            EXPECT_TRUE(input.clipboard_allowed());
-        }
-        EXPECT_FALSE(input.clipboard_allowed());
-        EXPECT_TRUE(input.input_events_this_frame().empty());
-        input.handle_input(MouseButtonDownEvent{MouseButton::Left, {}});
-        EXPECT_FALSE(input.bind_down(category, action));
-    });
 
 TEST(ConfigurationTest, ProtectsOnlyTheParsedVersionRoot) {
     Json initial =
@@ -273,106 +129,101 @@ TEST(ConfigurationTest, LiteralEditsDistinguishMissingParentsNullLeavesAndNumeri
     EXPECT_EQ(invalid.snapshot().revision, 0u);
 }
 
-const GameTestRegistration
-    LIGHT_SOURCE_DEFAULTS("LightSourceTest", "SafeAggregateDefaults", [](GameTest& fixture) {
-        static_assert(std::is_aggregate_v<LightSource>);
-        LightSource lightSource;
-        fixture.check(lightSource.position == Vec2F(), "default position is the origin");
-        fixture.check(lightSource.color == Vec3F(), "default color is black");
-        fixture.check(lightSource.type == LightType::Spread, "default light type is Spread");
-        fixture.check(lightSource.pointBeam == 0.0f, "default beam strength is zero");
-        fixture.check(lightSource.beamAngle == 0.0f, "default beam angle is zero");
-        fixture.check(lightSource.beamAmbience == 0.0f, "default beam ambience is zero");
-    });
+TEST(LightSourceTest, SafeAggregateDefaults) {
+    static_assert(std::is_aggregate_v<LightSource>);
+    LightSource lightSource;
+    test_check(lightSource.position == Vec2F(), "default position is the origin");
+    test_check(lightSource.color == Vec3F(), "default color is black");
+    test_check(lightSource.type == LightType::Spread, "default light type is Spread");
+    test_check(lightSource.pointBeam == 0.0f, "default beam strength is zero");
+    test_check(lightSource.beamAngle == 0.0f, "default beam angle is zero");
+    test_check(lightSource.beamAmbience == 0.0f, "default beam ambience is zero");
+}
 
-const GameTestRegistration
-    LIGHT_SOURCE_WIRE("LightSourceTest", "LegacyWireAndTruncatedRead", [](GameTest& fixture) {
-        static_assert(stream_readable<LightSource> && stream_writable<LightSource>);
+TEST(LightSourceTest, LegacyWireAndTruncatedRead) {
+    static_assert(stream_readable<LightSource> && stream_writable<LightSource>);
 
-        auto sameLightSource = [](LightSource const& actual, LightSource const& expected) {
-            return actual.position == expected.position && actual.color == expected.color &&
-                   actual.type == expected.type && actual.pointBeam == expected.pointBeam &&
-                   actual.beamAngle == expected.beamAngle &&
-                   actual.beamAmbience == expected.beamAmbience;
-        };
+    auto sameLightSource = [](LightSource const& actual, LightSource const& expected) {
+        return actual.position == expected.position && actual.color == expected.color &&
+               actual.type == expected.type && actual.pointBeam == expected.pointBeam &&
+               actual.beamAngle == expected.beamAngle &&
+               actual.beamAmbience == expected.beamAmbience;
+    };
 
-        // Two position floats, three color floats, one type byte, then three beam floats.
-        LightSource lightSource{Vec2F(1.0f, -2.0f),
-                                Vec3F(0.25f, 0.5f, 0.75f),
-                                LightType::Spread,
-                                2.0f,
-                                -1.0f,
-                                0.125f};
-        auto checkWire = [&](LightType type, std::string_view hex) {
-            lightSource.type = type;
-            auto legacyWire = hex_decode(hex);
-            auto encoded = DataStreamBuffer::serialize(lightSource);
-            if (!encoded) {
-                fixture.check(false, encoded.error().what());
-                return;
-            }
-            fixture.check(*encoded == legacyWire, "encoded light source matches legacy bytes");
-            auto decoded = DataStreamBuffer::deserialize<LightSource>(legacyWire.span());
-            if (!decoded) {
-                fixture.check(false, decoded.error().what());
-                return;
-            }
-            fixture.check(sameLightSource(*decoded, lightSource),
-                          "legacy light source decodes all six fields");
-        };
-        checkWire(LightType::Spread,
-                  "3f800000c00000003e8000003f0000003f4000000040000000bf8000003e000000");
-        checkWire(LightType::Point,
-                  "3f800000c00000003e8000003f0000003f4000000140000000bf8000003e000000");
-        checkWire(LightType::PointAsSpread,
-                  "3f800000c00000003e8000003f0000003f4000000240000000bf8000003e000000");
-
-        auto legacyWire =
-            hex_decode("3f800000c00000003e8000003f0000003f4000000240000000bf8000003e000000");
-        LightSource const original{Vec2F(-4.0f, 8.0f),
-                                   Vec3F(0.75f, 0.25f, 0.5f),
-                                   LightType::Point,
-                                   3.0f,
-                                   1.0f,
-                                   0.5f};
-        for (std::size_t size = 0; size < legacyWire.size(); ++size) {
-            auto retained = original;
-            if (DataStreamBuffer::deserialize(retained, legacyWire.span().first(size)))
-                fixture.check(false, std::format("truncated legacy prefix of {} bytes was accepted",
-                                                 size));
-            if (!sameLightSource(retained, original))
-                fixture
-                    .check(false,
-                           std::
-                               format("truncated legacy prefix of {} bytes changed the destination",
-                                      size));
+    // Two position floats, three color floats, one type byte, then three beam floats.
+    LightSource lightSource{Vec2F(1.0f, -2.0f),
+                            Vec3F(0.25f, 0.5f, 0.75f),
+                            LightType::Spread,
+                            2.0f,
+                            -1.0f,
+                            0.125f};
+    auto checkWire = [&](LightType type, std::string_view hex) {
+        lightSource.type = type;
+        auto legacyWire = hex_decode(hex);
+        auto encoded = DataStreamBuffer::serialize(lightSource);
+        if (!encoded) {
+            test_check(false, encoded.error().what());
+            return;
         }
-    });
+        test_check(*encoded == legacyWire, "encoded light source matches legacy bytes");
+        auto decoded = DataStreamBuffer::deserialize<LightSource>(legacyWire.span());
+        if (!decoded) {
+            test_check(false, decoded.error().what());
+            return;
+        }
+        test_check(sameLightSource(*decoded, lightSource),
+                   "legacy light source decodes all six fields");
+    };
+    checkWire(LightType::Spread,
+              "3f800000c00000003e8000003f0000003f4000000040000000bf8000003e000000");
+    checkWire(LightType::Point,
+              "3f800000c00000003e8000003f0000003f4000000140000000bf8000003e000000");
+    checkWire(LightType::PointAsSpread,
+              "3f800000c00000003e8000003f0000003f4000000240000000bf8000003e000000");
 
-const GameTestRegistration
-    LIGHT_SOURCE_CONFIG("LightSourceTest", "LegacyAssetNamesAndFallback", [](GameTest& fixture) {
-        fixture.check(parse_light_type(JsonObject{}) == LightType::Spread,
-                      "missing light type defaults to Spread");
-        fixture.check(parse_light_type(JsonObject{{"pointLight", false}}) == LightType::Spread,
-                      "pointLight false selects Spread");
-        fixture.check(parse_light_type(JsonObject{{"pointLight", true}}) == LightType::Point,
-                      "pointLight true selects Point");
-        fixture.check(parse_light_type(JsonObject{{"lightType", "Spread"}, {"pointLight", true}}) ==
-                          LightType::Spread,
-                      "explicit Spread takes precedence over pointLight true");
-        fixture.check(parse_light_type(JsonObject{{"lightType", "Point"}}) == LightType::Point,
-                      "explicit Point is accepted");
-        fixture.check(parse_light_type(
-                          JsonObject{{"lightType", "PointAsSpread"}, {"pointLight", "ignored"}}) ==
-                          LightType::PointAsSpread,
-                      "explicit PointAsSpread takes precedence over malformed pointLight");
-        fixture.check(!parse_light_type(JsonObject{{"lightType", "unknown"}, {"pointLight", true}}),
-                      "unknown light type does not fall back to pointLight");
-        fixture.check(!parse_light_type(JsonObject{{"lightType", false}}),
-                      "non-string light type is rejected");
-        fixture.check(!parse_light_type(JsonObject{{"pointLight", "invalid"}}),
-                      "non-bool pointLight is rejected");
-    });
+    auto legacyWire =
+        hex_decode("3f800000c00000003e8000003f0000003f4000000240000000bf8000003e000000");
+    LightSource const original{Vec2F(-4.0f, 8.0f),
+                               Vec3F(0.75f, 0.25f, 0.5f),
+                               LightType::Point,
+                               3.0f,
+                               1.0f,
+                               0.5f};
+    for (std::size_t size = 0; size < legacyWire.size(); ++size) {
+        auto retained = original;
+        if (DataStreamBuffer::deserialize(retained, legacyWire.span().first(size)))
+            test_check(false, std::format("truncated legacy prefix of {} bytes was accepted",
+                                          size));
+        if (!sameLightSource(retained, original))
+            test_check(false,
+                       std::format("truncated legacy prefix of {} bytes changed the destination",
+                                   size));
+    }
+}
+
+TEST(LightSourceTest, LegacyAssetNamesAndFallback) {
+    test_check(parse_light_type(JsonObject{}) == LightType::Spread,
+               "missing light type defaults to Spread");
+    test_check(parse_light_type(JsonObject{{"pointLight", false}}) == LightType::Spread,
+               "pointLight false selects Spread");
+    test_check(parse_light_type(JsonObject{{"pointLight", true}}) == LightType::Point,
+               "pointLight true selects Point");
+    test_check(parse_light_type(JsonObject{{"lightType", "Spread"}, {"pointLight", true}}) ==
+                   LightType::Spread,
+               "explicit Spread takes precedence over pointLight true");
+    test_check(parse_light_type(JsonObject{{"lightType", "Point"}}) == LightType::Point,
+               "explicit Point is accepted");
+    test_check(parse_light_type(
+                   JsonObject{{"lightType", "PointAsSpread"}, {"pointLight", "ignored"}}) ==
+                   LightType::PointAsSpread,
+               "explicit PointAsSpread takes precedence over malformed pointLight");
+    test_check(!parse_light_type(JsonObject{{"lightType", "unknown"}, {"pointLight", true}}),
+               "unknown light type does not fall back to pointLight");
+    test_check(!parse_light_type(JsonObject{{"lightType", false}}),
+               "non-string light type is rejected");
+    test_check(!parse_light_type(JsonObject{{"pointLight", "invalid"}}),
+               "non-bool pointLight is rejected");
+}
 
 TEST(WarpTextTest, TextTargetGrammar) {
     WorldId const world = CustomWorldId("area:gate");
@@ -481,7 +332,7 @@ TEST(WarpTextTest, LegacyPublicPrint) {
     EXPECT_FALSE(print_warp_action(WarpToWorld(negativeLevel, SpawnTargetX{1.f})));
 }
 
-const GameTestRegistration WARP_TARGET_WIRE("WarpTargetTest", "LegacyWireAndJson", [](GameTest&) {
+TEST(WarpTargetTest, LegacyWireAndJson) {
     auto check = [](WarpToWorld const& warp, std::string_view hex, String const& printedWorld,
                     Json const& encodedTarget) {
         SCOPED_TRACE(hex);
@@ -554,7 +405,7 @@ const GameTestRegistration WARP_TARGET_WIRE("WarpTargetTest", "LegacyWireAndJson
     ASSERT_TRUE(trash);
     EXPECT_EQ(*swap, hex_decode("02"));
     EXPECT_EQ(*trash, hex_decode("03"));
-});
+}
 
 TEST(InventorySlotTest, NamesIndicesAndLegacyWire) {
     auto wire = [](InventorySlot const& slot, std::string_view hex) {

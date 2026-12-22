@@ -8,8 +8,6 @@ import star.game_test;
 import star.root;
 import star.configuration;
 import star.logging;
-import star.item_descriptor;
-import star.text_formatter;
 
 namespace Star {
 
@@ -59,15 +57,6 @@ write_test_assets(String const& directory, std::initializer_list<std::pair<Strin
             return std::unexpected(std::move(written.error()));
     }
     return {};
-}
-
-void PrintTo(ItemDescriptor const& descriptor, std::ostream* stream) {
-    TextBuffer output;
-    auto printed = write_text(output, descriptor);
-    if (!printed)
-        *stream << "<ItemDescriptor rendering failed: " << printed.error().what() << ">";
-    else
-        *stream << output.view();
 }
 
 namespace {

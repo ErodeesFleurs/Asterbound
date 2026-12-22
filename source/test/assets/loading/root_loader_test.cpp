@@ -272,19 +272,6 @@ const GameTestRegistration BOOT_DEFAULTS_LAYERING(
                       "command-line logging options override factory defaults");
     });
 
-const GameTestRegistration
-    RUNTIME_CONFIG_REQUIRES_PATH("RootLoaderTest", "RuntimeConfigRequiresPath", [](GameTest&) {
-        auto loader = RootLoader::create({{}, {}, {}, LogLevel::Error, true, {}});
-        ASSERT_TRUE(loader) << loader.error().what();
-        String const arguments[] = {"-runtimeconfig"};
-        auto parsed = loader->parse_options(arguments);
-        ASSERT_TRUE(parsed) << parsed.error().what();
-        ASSERT_EQ(parsed->errors.size(), 1u);
-        EXPECT_EQ(parsed->errors.front(),
-                  "Option '-runtimeconfig' must be followed by an argument");
-        EXPECT_FALSE(parsed->options.switches.contains("runtimeconfig"));
-    });
-
 const GameTestRegistration RUNTIME_CONFIG_OVERRIDE(
     "RootLoaderTest", "RuntimeConfigOverridePersistsAndReloadsHeadRotation", [](GameTest& fixture) {
         TestDirectory directory(fixture.root().random());

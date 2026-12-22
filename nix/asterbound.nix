@@ -193,10 +193,16 @@ let
   ]
   ++ lib.optionals withTests [
     "core_tests"
+    "fixed_scheduler_tests"
+    "game_logic_tests"
+    "tcp_loopback_tests"
     "game_tests"
   ]
   ++ lib.optional (withTests && stdenv.hostPlatform.isLinux) "core_io_fault_tests"
-  ++ lib.optional (withTests && guiSupport) "frontend_tests"
+  ++ lib.optionals (withTests && guiSupport) [
+    "frontend_logic_tests"
+    "frontend_tests"
+  ]
   ++ lib.optionals withBenchmarks [
     "core_benchmarks"
     "json_benchmarks"
@@ -409,7 +415,7 @@ stdenv.mkDerivation {
     (lib.cmakeFeature "DISCORD_API_LIBRARY" "${sdks}/lib/libdiscord_game_sdk${sdkExtension}")
   ];
 
-  # core_tests carries the "NoAssets" label and runs without any game assets.
+  # The NoAssets gate includes logic and loopback tests without a boot config.
   # game_tests needs a user's proprietary assets and writable storage, so it is
   # built and installed but never run here: the package ships
   # bin/run-game-tests (nix run .#game-tests) for that.

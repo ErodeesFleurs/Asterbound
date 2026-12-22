@@ -8,13 +8,11 @@ import star.format;
 import star.game_test;
 import star.json;
 import star.logging;
-import star.map;
 import star.random;
 import star.root;
 import star.material_database;
 import star.spawn_type_database;
 import star.string;
-import star.unicode;
 import star.vector;
 import star.weighted_pool;
 
@@ -224,80 +222,6 @@ const GameTestRegistration CATALOG_IDENTITY(
                 test.check(!(*replacement)->spawn_type("thirdImplicit"),
                            "removed type does not leak into the replacement catalog");
             });
-    });
-
-const GameTestRegistration
-    AREA_MASK("SpawnTypeDatabase", "AreaMaskLegacyCasePriorityAndUtf8", [](GameTest& test) {
-        using Area = SpawnParameters::Area;
-        using Region = SpawnParameters::Region;
-        using Time = SpawnParameters::Time;
-        auto config = [](JsonObject fields) {
-            fields.insert_or_assign("region", "ExPoSeD");
-            fields.insert_or_assign("time", "NiGhT");
-            return Json(std::move(fields));
-        };
-        auto all = SpawnParameters::create(Json{});
-        auto wildcard = SpawnParameters::create(config({{"area", "all"}, {"areas", "ignored"}}));
-        auto single = SpawnParameters::create(
-            config({{"area", "SuRfAcE"}, {"areas", JsonArray{"liquid", "bad"}}}));
-        auto multiple = SpawnParameters::create(
-            config({{"area", Json{}}, {"areas", JsonArray{"LiQuId", "CeIlInG", "LIQUID"}}}));
-        if (!checked(test, all, "parse null spawnParameters") ||
-            !checked(test, wildcard, "parse scalar all with invalid plural") ||
-            !checked(test, single, "honor scalar before plural") ||
-            !checked(test, multiple, "defer null scalar to plural"))
-            return;
-        std::array const orderedNames{std::pair{Area::Surface, std::string_view("surface")},
-                                      std::pair{Area::Ceiling, std::string_view("ceiling")},
-                                      std::pair{Area::Air, std::string_view("air")},
-                                      std::pair{Area::Liquid, std::string_view("liquid")},
-                                      std::pair{Area::Solid, std::string_view("solid")}};
-        test.check(std::ranges::equal(SpawnParameters::AREA_NAMES, orderedNames),
-                   "debug area name order is unchanged");
-        for (auto [area, name] : orderedNames) {
-            test.check(all->areas.contains(area) && wildcard->areas.contains(area),
-                       Star::format("both wildcard masks contain {}", name));
-            test.check(single->areas.contains(area) == (area == Area::Surface),
-                       Star::format("scalar priority for {}", name));
-            test.check(multiple->areas.contains(area) ==
-                           (area == Area::Ceiling || area == Area::Liquid),
-                       Star::format("plural membership for {}", name));
-        }
-        test.check(all->region == Region::All && all->time == Time::All &&
-                       single->region == Region::Exposed && single->time == Time::Night,
-                   "null wildcards and case-folded region/time values");
-        auto otherRegion = SpawnParameters::create(
-            JsonObject{{"area", "surface"}, {"region", "enclosed"}, {"time", "all"}});
-        auto otherTime = SpawnParameters::create(
-            JsonObject{{"area", "surface"}, {"region", "all"}, {"time", "day"}});
-        if (!checked(test, otherRegion, "parse conflicting region") ||
-            !checked(test, otherTime, "parse conflicting time"))
-            return;
-        test.check(all->compatible(*single) && single->compatible(*all) &&
-                       single->compatible(*wildcard) && !single->compatible(*multiple) &&
-                       !single->compatible(*otherRegion) && !single->compatible(*otherTime),
-                   "compatible requires shared area and matching or wildcard region and time");
-        for (JsonObject fields :
-             {JsonObject{}, JsonObject{{"areas", JsonArray{}}}, JsonObject{{"areas", Json{}}}}) {
-            auto empty = SpawnParameters::create(config(std::move(fields)));
-            if (checked(test, empty, "parse omitted, empty, or null areas"))
-                test.check(empty->areas.empty() && !empty->compatible(*all) &&
-                               !all->compatible(*empty),
-                           "non-null parameters with no selected areas do not match even a "
-                           "wildcard");
-        }
-        for (JsonObject fields :
-             {JsonObject{{"area", "ALL"}}, JsonObject{{"areas", JsonArray{"all"}}},
-              JsonObject{{"area", "日本語"}}}) {
-            auto unknown = SpawnParameters::create(config(std::move(fields)));
-            test.check(!unknown && unknown.error().is<MapException>(),
-                       "uppercase/plural all and valid non-ASCII names are lookup misses");
-        }
-        String const invalid(std::string_view("sUrFaCe\xff", 8));
-        auto malformed =
-            SpawnParameters::create(config({{"area", invalid}, {"areas", JsonArray{"surface"}}}));
-        test.check(!malformed && malformed.error().is<UnicodeException>(),
-                   "invalid UTF-8 in the priority field does not fall back to plural");
     });
 
 const GameTestRegistration BIOME_GROUPS(

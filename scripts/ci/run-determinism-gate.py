@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Run the simulation replay and boundary tests as an asset-free CI gate.
 
-The gate creates a private minimal boot configuration without owned game
-assets, runs `game_tests --gtest_filter=SimulationDifferential.*` and the complete
+The gate runs `game_logic_tests --gtest_filter=SimulationDifferential.*` and the complete
 `simulation_boundary_tests` executable, and validates their GoogleTest JSON
 reports. A filter matching zero tests or any disabled/error test fails closed.
 """
@@ -168,12 +167,12 @@ def run_command(command, cwd, environment, log_path, timeout):
     return returncode
 
 
-def run_gate(game_tests, simulation_boundary, out_dir, seed=4807, timeout=600.0):
+def run_gate(game_logic_tests, simulation_boundary, out_dir, seed=4807, timeout=600.0):
     game_filter = "SimulationDifferential.*"
-    game_tests = Path(game_tests).resolve()
+    game_logic_tests = Path(game_logic_tests).resolve()
     simulation_boundary = Path(simulation_boundary).resolve()
     for label, path in (
-        ("game_tests", game_tests),
+        ("game_logic_tests", game_logic_tests),
         ("simulation_boundary_tests", simulation_boundary),
     ):
         if not path.is_file() or not os.access(path, os.X_OK):
@@ -184,21 +183,18 @@ def run_gate(game_tests, simulation_boundary, out_dir, seed=4807, timeout=600.0)
     if runtime.exists():
         shutil.rmtree(runtime)
     runtime.mkdir(parents=True)
-    for directory in ("storage", "logs", "game", "boundary"):
-        (runtime / directory).mkdir(parents=True, exist_ok=True)
-    boot = {
-        "storageDirectory": str(runtime / "storage"),
-        "logDirectory": str(runtime / "logs"),
-        "includeUGC": False,
-    }
-    (runtime / "sbinit.config").write_text(json.dumps(boot) + "\n", encoding="utf-8")
+    for directory in ("game", "boundary"):
+        (runtime / directory).mkdir()
     environment = clean_environment(seed, runtime)
     report = {
         "schema_version": 1,
         "seed": seed,
         "game_filter": game_filter,
         "executables": {
-            "game_tests": {"path": str(game_tests), "sha256": sha256_file(game_tests)},
+            "game_logic_tests": {
+                "path": str(game_logic_tests),
+                "sha256": sha256_file(game_logic_tests),
+            },
             "simulation_boundary_tests": {
                 "path": str(simulation_boundary),
                 "sha256": sha256_file(simulation_boundary),
@@ -211,21 +207,19 @@ def run_gate(game_tests, simulation_boundary, out_dir, seed=4807, timeout=600.0)
     try:
         game_json = runtime / "game-results.json"
         game_command = [
-            str(game_tests),
-            "-bootconfig",
-            "sbinit.config",
+            str(game_logic_tests),
             f"--gtest_filter={game_filter}",
             "--gtest_color=no",
             f"--gtest_output=json:{game_json}",
         ]
-        game_log = out / "game-tests.log"
-        game_code = run_command(game_command, runtime, environment, game_log, timeout)
+        game_log = out / "game-logic-tests.log"
+        game_code = run_command(game_command, runtime / "game", environment, game_log, timeout)
         game_result = parse_gtest_report(
-            game_json, "game_tests", "SimulationDifferential."
+            game_json, "game_logic_tests", "SimulationDifferential."
         )
         report["runs"].append(
             {
-                "name": "game_tests",
+                "name": "game_logic_tests",
                 "command": game_command,
                 "returncode": game_code,
                 "log": str(game_log),
@@ -234,7 +228,7 @@ def run_gate(game_tests, simulation_boundary, out_dir, seed=4807, timeout=600.0)
             }
         )
         if game_code != 0:
-            raise GateError(f"game_tests exited with status {game_code}")
+            raise GateError(f"game_logic_tests exited with status {game_code}")
 
         boundary_json = runtime / "boundary-results.json"
         boundary_command = [
@@ -287,7 +281,7 @@ def run_gate(game_tests, simulation_boundary, out_dir, seed=4807, timeout=600.0)
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--game-tests", required=True)
+    parser.add_argument("--game-logic-tests", required=True)
     parser.add_argument("--simulation-boundary-tests", required=True)
     parser.add_argument("--out-dir", required=True)
     parser.add_argument("--seed", type=int, default=4807)
@@ -295,7 +289,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         report = run_gate(
-            args.game_tests,
+            args.game_logic_tests,
             args.simulation_boundary_tests,
             args.out_dir,
             args.seed,

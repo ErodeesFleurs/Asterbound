@@ -142,12 +142,12 @@ jobs:
 
       - name: Determinism gate (simulation differential and boundary tests)
         env:
-          GAME_TESTS: ${{ github.workspace }}/build/perf/bin/head/game_tests
+          GAME_LOGIC_TESTS: ${{ github.workspace }}/build/perf/bin/head/game_logic_tests
           BOUNDARY_TESTS: ${{ github.workspace }}/build/perf/bin/head/simulation_boundary_tests
         run: |
           env -u ACTIONS_RUNTIME_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL -u GITHUB_TOKEN -u GH_TOKEN -u GITHUB_ENV -u GITHUB_OUTPUT -u GITHUB_STEP_SUMMARY -u GITHUB_PATH \
             nix develop .#default --command python3 scripts/ci/run-determinism-gate.py \
-            --game-tests "$GAME_TESTS" \
+            --game-logic-tests "$GAME_LOGIC_TESTS" \
             --simulation-boundary-tests "$BOUNDARY_TESTS" \
             --out-dir "$PERF_OUT/determinism" \
             --seed 4807

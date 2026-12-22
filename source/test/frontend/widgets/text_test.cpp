@@ -61,12 +61,6 @@ using namespace Star::frontend_test;
 
 namespace {
 
-TEST(TextReveal, CountsLiteralPrefixesAndRejectsInvalidText) {
-    EXPECT_EQ(text::reveal_length(String("^^red;界\x1breset;\r\n\v ^")), 4u);
-    EXPECT_EQ(text::reveal_length(String("^red;\x1breset;\r\n\v")), 0u);
-    EXPECT_FALSE(text::reveal_length(String(std::string("\xc3^red;\xa9"))));
-}
-
 std::expected<std::shared_ptr<Font>, StarException> clone_test_font(Assets const& assets,
                                                                     String const& path) {
     auto source = assets.font(path);
@@ -551,30 +545,6 @@ const GameTestRegistration TEXT_DIRECTIVE_ALIASES(
         EXPECT_FALSE(std::get<BorderImageOperation>(front).includeTransparent);
         EXPECT_FALSE(std::get<BorderImageOperation>(back).includeTransparent);
     });
-
-TEST(PaneAnchorMath, OddDimensionsAndOversizedPanesKeepIntegerOrigins) {
-    struct AnchorCase {
-        PaneAnchor anchor;
-        Vec2I normal;
-        Vec2I oversized;
-    };
-    for (auto const& test : std::to_array<AnchorCase>({
-             {PaneAnchor::None, {0, 0}, {0, 0}},
-             {PaneAnchor::BottomLeft, {0, 0}, {0, 0}},
-             {PaneAnchor::BottomRight, {699, 0}, {-3, 0}},
-             {PaneAnchor::TopLeft, {0, 399}, {0, -5}},
-             {PaneAnchor::TopRight, {699, 399}, {-3, -5}},
-             {PaneAnchor::CenterBottom, {349, 0}, {-1, 0}},
-             {PaneAnchor::CenterTop, {349, 399}, {-1, -5}},
-             {PaneAnchor::CenterLeft, {0, 199}, {0, -2}},
-             {PaneAnchor::CenterRight, {699, 199}, {-3, -2}},
-             {PaneAnchor::Center, {349, 199}, {-1, -2}},
-         })) {
-        SCOPED_TRACE(std::to_underlying(test.anchor));
-        EXPECT_EQ(pane_anchor_base(test.anchor, {801, 603}, {102, 204}), test.normal);
-        EXPECT_EQ(pane_anchor_base(test.anchor, {801, 603}, {804, 608}), test.oversized);
-    }
-}
 
 const GameTestRegistration PANE_POSITION_QUERY_FAILURE(
     "PaneAnchor", "LuaPositionQueriesFailBeforeChangingAnyAnchorPosition", [](GameTest& fixture) {

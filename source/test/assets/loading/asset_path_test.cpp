@@ -272,3 +272,19 @@ TEST(AssetPathTest, TruncatedWireLeavesEveryDestinationComponentUnchanged) {
         EXPECT_EQ(Star::ValueHash<AssetPath>{}(destination), originalHash);
     }
 }
+
+TEST(AssetsTest, All) {
+    EXPECT_EQ(AssetPath::remove_directives("/foo/bar/baz??::?:??:asdfasdf??D?"), "/foo/bar/baz");
+    EXPECT_EQ(AssetPath::directory("/foo/bar/baz"), "/foo/bar/");
+    EXPECT_EQ(AssetPath::directory("foo/bar/baz"), "foo/bar/");
+    EXPECT_EQ(AssetPath::directory("foo"), "");
+    EXPECT_EQ(AssetPath::directory("/foo"), "/");
+    EXPECT_EQ(AssetPath::filename(""), "");
+    EXPECT_EQ(AssetPath::filename("foo"), "foo");
+    EXPECT_EQ(AssetPath::filename("/foo"), "foo");
+    EXPECT_EQ(AssetPath::filename("/foo/"), "");
+    EXPECT_EQ(AssetPath::filename("/foo/bar"), "bar");
+
+    EXPECT_EQ(AssetPath::relative_to("/foo/bar/baz:baf?whoa?there", "thing:sub?directive"),
+              "/foo/bar/thing:sub?directive");
+}

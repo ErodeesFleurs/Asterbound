@@ -317,6 +317,17 @@ TEST(FixedSchedulerTest, InvalidRateChangesLeaveTheScheduleUntouched) {
     EXPECT_EQ(scheduler.updates_due(scheduler_time(2.0 / 64.0), 5), 1u);
 }
 
+TEST(FixedScheduler, InFlightFrameWaitUsesOnlyLogicDeadline) {
+    FixedScheduler scheduler(60.0, 0.0);
+    scheduler.reset(scheduler_time(0.0));
+    EXPECT_DOUBLE_EQ(scheduler.sleep_time(scheduler_time(0.0)).count(), 0.0);
+    EXPECT_NEAR(scheduler.update_sleep_time(scheduler_time(0.0)).count(), 1.0 / 60.0, 1e-12);
+    EXPECT_EQ(scheduler.updates_due(scheduler_time(0.02), 5), 1u);
+    EXPECT_NEAR(scheduler.update_sleep_time(scheduler_time(0.02)).count(), 1.0 / 30.0 - 0.02, 1e-12);
+    EXPECT_EQ(scheduler.updates_due(scheduler_time(0.4), 5), 1u);
+    EXPECT_GT(scheduler.update_sleep_time(scheduler_time(0.4)).count(), 0.0);
+}
+
 TEST(FixedSchedulerTest, LowRateIdleWaitStillServicesTheOuterLoop) {
     FixedScheduler scheduler(1.0, 1.0);
     scheduler.reset(scheduler_time(0.0));

@@ -21,8 +21,8 @@ modules live in `support/`. Register each source explicitly in the
 its GoogleTest `Suite.Case` filter or its need for assets or a display.
 
 CTest labels select whole registrations. `Unit` selects the standalone scheduler
-and simulation boundary suites. `Contract` covers the core and simulation
-boundary suites. `Integration` selects the asset suites, loopback, platform,
+and simulation boundary suites. `Contract` covers core, game and frontend logic
+and simulation boundaries. `Integration` selects the asset suites, loopback, platform,
 I/O fault and renderer checks available in the build. These groups overlap;
 use `-R` and `GTEST_FILTER` for individual cases in a mixed executable.
 
@@ -36,9 +36,23 @@ ctest --test-dir build/linux-release -L '^NoAssets$' --output-on-failure
 `gtest_compatibility_test` checks the installed GoogleTest UTF-8 printers separately
 from `core_tests`. Run it with `-L '^Toolchain$'` in a test-enabled build.
 
-`NoAssets` includes `tcp_loopback_tests`: selected `game_tests` cases for
-partial writes, buffered EOF and concurrent close, using real loopback sockets
-and an isolated boot configuration. Run just this group with `-L '^Network$'`.
+For logic only, without a boot configuration, owned assets or a display:
+
+```sh
+ctest --test-dir build/linux-release -L '^Logic$' --output-on-failure
+```
+
+- `game_logic_tests`: camera and animation, physics, item and damage values,
+  Lua conversions, wire formats (including `ChatWire.*`) and simulation differentials.
+- `fixed_scheduler_tests`: `FixedScheduler.*` and `MainThreadDispatcher.*`,
+  including in headless builds.
+- `frontend_logic_tests` (GUI builds): widget geometry, text, render settings
+  and pending client commands. No SDL window is opened.
+
+`-L '^Network$'` runs `tcp_loopback_tests` separately, including real loopback
+I/O, concurrent close, buffered EOF and connection workers. These cases are
+not repeated by `game_tests`. A `Suite.Case` keeps its name when moved;
+a suite such as `UniverseConnections` can span multiple executables.
 
 Run the full `game_tests` and, with `STAR_BUILD_GUI`, `frontend_tests` using owned assets:
 
@@ -47,7 +61,8 @@ ASTERBOUND_ASSETS=/absolute/path/to/Starbound/assets \
   ctest --test-dir build/linux-release -L '^Assets$' --output-on-failure
 ```
 
-Use `-L '^Frontend$'` for frontend only. Keep label anchors: unanchored `Assets`
+Use `-L '^Frontend$'` for both frontend suites, or `-R '^frontend_tests$'`
+for just the asset-backed one. Keep label anchors: unanchored `Assets`
 also matches `NoAssets`. Configuring
 `-DSTAR_TEST_ASSETS=/absolute/path/to/Starbound/assets` overrides the environment.
 Without either setting, asset-backed tests are explicitly **skipped**, not passed;
@@ -285,7 +300,7 @@ display/compositor. Do not infer those results from SDR screenshots.
 
 ## Nix asset-backed tests
 
-These apps package `game_tests`, not `frontend_tests`:
+These apps run `game_tests` only. The Nix build checks `NoAssets` separately:
 
 ```sh
 ASTERBOUND_ASSETS=/absolute/path/to/Starbound/assets nix run .#game-tests
@@ -299,7 +314,7 @@ single process with streamed output. To filter without losing per-case isolation
 
 ```sh
 ASTERBOUND_ASSETS=/absolute/path/to/Starbound/assets \
-  GTEST_FILTER='DamageDatabaseTest.*:DamageValueTest.*:TileDamageTest.*:DamageManagerTest.*' nix run .#game-tests
+  GTEST_FILTER='DamageDatabaseTest.*:DamageManagerTest.*' nix run .#game-tests
 ```
 
 | Setting | Meaning |
@@ -667,8 +682,8 @@ that consume the terrain cache, use the existing `game_benchmarks` workloads
 `Game/AStar/flat_walk8` and `Game/AStar/flat_walk32_budget4` and check their
 input/output labels. Neither suite measures isolated cache rebuild throughput.
 
-`WorldGeometryTest.*` covers wrapped circle containment, directed polygon
-hits and integer limits. An interval ending exactly on the seam has one
+`game_logic_tests --gtest_filter='WorldGeometryTest.*'` covers wrapped circle
+containment, directed polygon hits and integer limits. An interval ending exactly on the seam has one
 piece. Signed coordinate queries saturate only when their result does not
 fit `int`; unsigned tile indices retain the full wrapped coordinate. Checked
 integer splits reject unrepresentable endpoints rather than saturating them.
@@ -824,8 +839,8 @@ JSON cache state, tags, and the ordered result configs identical across builds.
 
 `GameTimers.GlobalBreakRequestsFollowElapsedSteps` counts actual tile-entity
 break checks in an active sector; the server clock keeps advancing even with
-no pending request. `GameTimerTest.*` and `EpochTimerTest.*` cover the legacy
-wire layout and truncated reads. A countdown drops overshoot on reset; an
+no pending request. In `game_logic_tests`, `GameTimerTest.*` and `EpochTimerTest.*`
+cover the legacy wire layout and truncated reads. A countdown drops overshoot on reset; an
 epoch clock rebases after a backward step without reducing elapsed time.
 
 For the farm window, compare sampling and non-sampling ticks separately and
@@ -1263,8 +1278,9 @@ These are dispatch costs, not full asset reload times.
 ### Command routing
 
 Run `ServerTest.CommandDispatchAndPatchedHelp` and
-`Rcon.IdleAndFragmentedRequestsDrainDelayedReplies` in `game_tests`, and
-`PendingClientCommands.*:ClientCommandProcessor.*` in `frontend_tests`.
+`Rcon.IdleAndFragmentedRequestsDrainDelayedReplies` in `game_tests`,
+`PendingClientCommands.*` in `frontend_logic_tests` and `ClientCommandProcessor.*`
+in `frontend_tests`.
 Use private storage and owned assets. For timing, compare the same requests
 over authenticated loopback connections to both server builds: `echo` is
 a transport control, `help` lists all groups, and `HeLp help` looks up one
@@ -1428,7 +1444,7 @@ and benchmark lifetime management, not Root/GUI ownership or workload timing.
 
 ### Simulation traces and offline replay
 
-Run `simulation_boundary_tests` and `game_tests` with `SimulationDifferential.*`
+Run `simulation_boundary_tests` and `game_logic_tests --gtest_filter='SimulationDifferential.*'`
 for phase ordering, parallel preparation, failure, cancellation and shared-world
 contention. Run `core_tests` with `SimulationBatches.*:Stdexec.*` and repeat
 the differential tests with the [optional NVIDIA/stdexec backend](building.md#optional-nvidiastdexec-execution-backend)
@@ -1717,7 +1733,8 @@ before allocating decoded bytes. Raw image reads may omit frames but must valida
 any supplied frame specification. Inline frame payloads are decoded by their JSON
 consumer, not eagerly during image layout validation.
 
-Run `CompressionTest.*:PathEmbedTest.*` in `core_tests`, and
+Run `CompressionTest.*:PathEmbedTest.*` in `core_tests`, `UniverseConnections.*`
+in both `game_logic_tests` and `tcp_loopback_tests`, and
 `UniverseConnections.*:EmbeddedAssetsTest.*` in a private asset-backed `game_tests`
 fixture. The transport regression includes two valid packets whose combined
 plaintext exceeds one packet budget.

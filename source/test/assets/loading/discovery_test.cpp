@@ -39,22 +39,6 @@ import star.test_assets;
 
 using namespace Star;
 
-const GameTestRegistration ASSETS_ALL("AssetsTest", "All", [](GameTest&) {
-    EXPECT_EQ(AssetPath::remove_directives("/foo/bar/baz??::?:??:asdfasdf??D?"), "/foo/bar/baz");
-    EXPECT_EQ(AssetPath::directory("/foo/bar/baz"), "/foo/bar/");
-    EXPECT_EQ(AssetPath::directory("foo/bar/baz"), "foo/bar/");
-    EXPECT_EQ(AssetPath::directory("foo"), "");
-    EXPECT_EQ(AssetPath::directory("/foo"), "/");
-    EXPECT_EQ(AssetPath::filename(""), "");
-    EXPECT_EQ(AssetPath::filename("foo"), "foo");
-    EXPECT_EQ(AssetPath::filename("/foo"), "foo");
-    EXPECT_EQ(AssetPath::filename("/foo/"), "");
-    EXPECT_EQ(AssetPath::filename("/foo/bar"), "bar");
-
-    EXPECT_EQ(AssetPath::relative_to("/foo/bar/baz:baf?whoa?there", "thing:sub?directive"),
-              "/foo/bar/thing:sub?directive");
-});
-
 static_assert(asset_path_range<StringList> && asset_path_range<CaseInsensitiveStringSet>);
 static_assert(asset_path_range<std::array<String, 2>> && !asset_path_range<std::vector<int>>);
 

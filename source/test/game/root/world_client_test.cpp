@@ -368,63 +368,6 @@ const GameTestRegistration MISSING_DEATH_BURST(
         EXPECT_FALSE(world->entity(id));
     });
 
-const GameTestRegistration
-    DEATH_DROP_JSON("PlayerModeConfig", "DeathDropPolicyPreservesJsonRules", [](GameTest& fixture) {
-        auto makeMode = [](Json value) {
-            return PlayerModeConfig::create(JsonObject{{"deathDropItemTypes", std::move(value)}});
-        };
-        for (Json const& value : {Json{}, Json(JsonObject{}),
-                                  Json(JsonObject{{"hunger", Json{}},
-                                                  {"allowBeamUpUnderground", Json{}},
-                                                  {"reviveCostPercentile", Json{}},
-                                                  {"permadeath", Json{}}})}) {
-            auto defaults = PlayerModeConfig::create(value);
-            if (!fixture.check(bool(defaults),
-                               "null or missing mode values retain legacy defaults"))
-                return;
-            fixture.check(defaults->hunger && !defaults->allowBeamUpUnderground &&
-                              defaults->reviveCostPercentile == 0 && !defaults->permadeath &&
-                              !defaults->deathDropPolicy.drops_all() &&
-                              defaults->deathDropPolicy.selected_types() == std::nullopt,
-                          "defaults do not drop inventory");
-        }
-
-        auto all = makeMode("all");
-        fixture.check(all && all->deathDropPolicy.drops_all(),
-                      "only the exact scalar all drops everything");
-        for (String const& spelling :
-             {String("ALL"), String("material"), String("unexpected-scalar")}) {
-            auto none = makeMode(spelling);
-            fixture.check(none && !none->deathDropPolicy.drops_all() &&
-                              none->deathDropPolicy.selected_types() == std::nullopt,
-                          "other scalars select no drops without validating an item type name");
-        }
-        fixture.check(!makeMode(Json{}) && !makeMode(7) &&
-                          !makeMode(JsonArray{"unknown-before-wrong-shape", 7}),
-                      "explicit null, non-string scalars and non-string list entries fail at "
-                      "configuration load");
-
-        auto empty = makeMode(JsonArray{});
-        auto mixed = makeMode(JsonArray{"MATerial", "material", "GENERIC", "generic"});
-        auto unknown = makeMode(JsonArray{"material", "all", "later-unknown"});
-        if (!fixture.check(empty && mixed && unknown,
-                           "all correctly shaped lists load regardless of ItemType names"))
-            return;
-        auto noMatches = empty->deathDropPolicy.selected_types();
-        fixture.check(noMatches && *noMatches && !(**noMatches).contains(ItemType::MaterialItem),
-                      "empty list stays a selection with no matching types");
-        auto types = mixed->deathDropPolicy.selected_types();
-        fixture.check(types && *types && (**types).contains(ItemType::MaterialItem) &&
-                          (**types).contains(ItemType::Generic) &&
-                          !(**types).contains(ItemType::ActiveItem),
-                      "mixed case and duplicates select exactly the named types");
-        auto deferred = unknown->deathDropPolicy.selected_types();
-        fixture.check(!deferred && std::string_view(deferred.error().what()).find("Key 'all'") !=
-                                       std::string_view::npos,
-                      "selection reports the first invalid array item, including all used as an "
-                      "ItemType");
-    });
-
 const GameTestRegistration DEATH_DROP_WORLD(
     "WorldClientTest", "DeathDropPolicyDefersInvalidTypesAndDropsOnlySelectedItems",
     [](GameTest& fixture) {

@@ -15,7 +15,7 @@ from pathlib import Path
 TARGETS = (
     "core_benchmarks",
     "worker_benchmarks",
-    "game_tests",
+    "game_logic_tests",
     "simulation_boundary_tests",
 )
 

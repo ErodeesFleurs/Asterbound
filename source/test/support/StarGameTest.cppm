@@ -1,13 +1,8 @@
 module;
-import star.item_descriptor;
 import std;
 
-namespace Star {
-// NOLINTNEXTLINE(readability-identifier-naming): GoogleTest discovers the ItemDescriptor printer by ADL under this exact name.
-void PrintTo(ItemDescriptor const& descriptor, std::ostream* stream);
-}  // namespace Star
-
 #include "gtest/gtest.h"
+import star.test_check;
 import star.format;
 import star.random;
 import star.root;
@@ -67,9 +62,7 @@ public:
     Root::Settings const& root_settings() const;
     static bool check(bool passed, std::string_view message,
                       std::source_location at = std::source_location::current()) {
-        if (!passed)
-            ADD_FAILURE_AT(at.file_name(), static_cast<int>(at.line())) << message;
-        return passed;
+        return test_check(passed, message, at);
     }
 private:
     void TestBody() override;
@@ -96,8 +89,8 @@ void register_game_tests(GameTestEnvironment& environment);
 }  // namespace Star
 
 export module star.game_test;
+export import star.test_item_printer;
 export namespace Star {
-using ::Star::PrintTo;
 using ::Star::TestDirectory;
 using ::Star::private_root_settings;
 using ::Star::create_private_overlay_root;

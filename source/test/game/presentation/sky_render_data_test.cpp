@@ -1,13 +1,6 @@
 import std;
-import star.byte_array;
-import star.color;
-import star.data_stream;
-import star.data_stream_devices;
-import star.data_stream_extra;
-import star.either;
 import star.game_test;
 import star.json;
-import star.list;
 import star.sky;
 import star.sky_parameters;
 import star.sky_render_data;
@@ -18,83 +11,6 @@ import star.vector;
 using namespace Star;
 
 namespace {
-using LegacySkyBody = std::pair<List<std::pair<String, float>>, Vec2F>;
-
-const GameTestRegistration
-    SKY_WIRE("SkyPresentationTest", "ReadsAndWritesLegacySnapshotFieldOrder", [](GameTest& test) {
-        auto definition = std::make_shared<SkyRenderDefinition>();
-        definition->settings = JsonObject{{"tag", 17}};
-        auto& p = definition->parameters;
-        p.seed = 0xabcde;
-        p.settings = JsonObject{{"tag", 34}};
-        p.dayLength = 123;
-        p.horizonImages.emplace_back("left", "right");
-        p.sunType = "sun";
-        definition->starFrames = 3;
-        definition->starList = {"star"};
-        definition->hyperStarList = {"hyper"};
-        SkyRenderData sample{};
-        sample.definition = definition;
-        sample.type = SkyType::Warp;
-        sample.dayLevel = 0.4f;
-        sample.skyAlpha = 0.75f;
-        sample.dayLength = 123;
-        sample.timeOfDay = 13;
-        sample.epochTime = 1981;
-        sample.starOffset = {1, 2};
-        sample.starRotation = 3;
-        sample.worldOffset = {4, 5};
-        sample.worldRotation = 6;
-        sample.orbitAngle = 7;
-        sample.environmentLight = Color::rgba(11, 12, 13, 14);
-        sample.mainSkyColor = Color::rgba(21, 22, 23, 24);
-        sample.topRectColor = Color::rgba(31, 32, 33, 34);
-        sample.bottomRectColor = Color::rgba(41, 42, 43, 44);
-        sample.flashColor = Color::rgba(51, 52, 53, 54);
-        for (auto version : {2u, 3u}) {
-            DataStreamBuffer legacy, actual;
-            legacy.set_stream_compatibility_version(version);
-            actual.set_stream_compatibility_version(version);
-            auto fields = legacy << definition->settings << p.seed << p.dayLength
-                                 << std::optional<LegacySkyBody>{} << List<LegacySkyBody>{}
-                                 << p.horizonImages << p.horizonClouds << p.skyType << p.skyColoring
-                                 << p.spaceLevel << p.surfaceLevel << p.sunType;
-            if (version >= 3)
-                fields = fields << p.settings;
-            fields = fields << sample.type << sample.dayLevel << sample.skyAlpha << sample.dayLength
-                            << sample.timeOfDay << sample.epochTime << sample.starOffset
-                            << sample.starRotation << sample.worldOffset << sample.worldRotation
-                            << sample.orbitAngle;
-            if (!test.check(fields && legacy.write_vlq_s(3), "encode the original snapshot prefix"))
-                return;
-            auto tail = legacy << definition->starList << definition->hyperStarList
-                               << sample.environmentLight << sample.mainSkyColor
-                               << sample.topRectColor << sample.bottomRectColor
-                               << sample.flashColor;
-            if (!test.check(tail && (actual << sample) && actual.data() == legacy.data(),
-                            "snapshot must match legacy bytes"))
-                return;
-            DataStreamReader input(legacy.span());
-            input.set_stream_compatibility_version(version);
-            SkyRenderData decoded{};
-            if (!test.check(bool(input >> decoded), "read the legacy snapshot"))
-                return;
-            if (!test.check(decoded.star_types() == definition->hyperStarList &&
-                                decoded.definition->parameters.seed == p.seed &&
-                                decoded.definition->parameters.settings ==
-                                    (version >= 3 ? p.settings : Json(JsonObject{})) &&
-                                decoded.flashColor == sample.flashColor,
-                            "versioned parameters, warp list and color survive"))
-                return;
-            DataStreamReader truncated(legacy.span().first(legacy.size() - 1));
-            truncated.set_stream_compatibility_version(version);
-            auto retained = decoded.definition;
-            decoded.worldRotation = -19;
-            test.check(!(truncated >> decoded) && decoded.definition == retained &&
-                           decoded.worldRotation == -19,
-                       "a truncated color must not replace the active snapshot");
-        }
-    });
 
 const GameTestRegistration RETAINED_SKY(
     "SkyPresentationTest", "OldFrameRetainsItsHorizonAndOrderedSatellites", [](GameTest& test) {

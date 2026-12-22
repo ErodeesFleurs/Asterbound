@@ -153,6 +153,7 @@ struct AssetWorkerTestAccess {
 }  // namespace Star
 
 export module star.test_assets;
+export import star.test_wave;
 
 export namespace Star {
 using ::Star::AssetWorkerTestAccess;
@@ -185,14 +186,6 @@ std::filesystem::path fs_path(String const& path) {
         return std::unexpected(std::move(written.error()));
     return buffer.take_data();
 }
-
-inline constexpr std::array<unsigned char, 48> PCM_TEST_WAVE = {'R',  'I',  'F',  'F',  40,   0,   0,
-                                                         0,    'W',  'A',  'V',  'E',  'f', 'm',
-                                                         't',  ' ',  16,   0,    0,    0,   1,
-                                                         0,    1,    0,    0x40, 0x1f, 0,   0,
-                                                         0x80, 0x3e, 0,    0,    2,    0,   16,
-                                                         0,    'd',  'a',  't',  'a',  4,   0,
-                                                         0,    0,    0x34, 0x12, 0xfe, 0xff};
 
 std::expected<std::unique_ptr<Root>, StarException>
 effect_test_root(GameTest& fixture, String const& directory,
