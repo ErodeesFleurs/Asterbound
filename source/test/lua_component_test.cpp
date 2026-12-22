@@ -816,6 +816,43 @@ npc_recovery_world(Root& root, std::optional<Json> touchDamage = std::nullopt) {
     return NpcRecoveryWorld{std::move(*world), std::move(*npc)};
 }
 
+const GameTestRegistration NPC_UPDATE_PHASES(
+    "LuaComponentLifecycle", "VillagersSpreadFirstUpdatesWithoutChangingDelta",
+    [](GameTest& fixture) {
+        auto storage = File::ephemeral_file(fixture.root().random());
+        ASSERT_TRUE(storage);
+        auto world = WorldServer::create(fixture.root(), Vec2U(2048, 2048), std::move(*storage));
+        ASSERT_TRUE(world) << world.error().what();
+        auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
+        auto database = fixture.root().content().get<NpcDatabase>();
+        ASSERT_TRUE(database);
+        for (int id = 10; id < 20; ++id) {
+            SCOPED_TRACE(id);
+            auto variant =
+                (*database)->generate_npc_variant("human", "villager", 1, 1234 + id, JsonObject{});
+            ASSERT_TRUE(variant) << variant.error().what();
+            auto npc = (*database)->create_npc(std::move(*variant));
+            ASSERT_TRUE(npc) << npc.error().what();
+            (*npc)->set_position(Vec2F(1024, 1024));
+            ASSERT_TRUE((*world)->add_entity(*npc, id));
+            // Keep the phase selected by the real init, isolate the timing from roaming AI.
+            ASSERT_TRUE((*npc)->eval_script(R"LUA(
+              self.calls = 0
+              function update(dt)
+                assert(dt == 1.25 and script.updateDt() == dt)
+                self.calls = self.calls + 1
+              end
+            )LUA"));
+            for (int tick = 0; tick < 20; ++tick) {
+                ASSERT_TRUE((*npc)->update(0.125f, tick));
+                auto calls = (*npc)->eval_script("return self.calls");
+                ASSERT_TRUE(calls && *calls);
+                ASSERT_TRUE(std::holds_alternative<LuaInt>(**calls));
+                EXPECT_EQ(std::get<LuaInt>(**calls), tick / 10 + (tick % 10 >= id % 10));
+            }
+        }
+    });
+
 const GameTestRegistration NPC_CONTACT_DAMAGE(
     "RootTest", "NpcContactDamageUsesCurrentShapeAndStats", [](GameTest& fixture) {
         std::array<Json, 3> const

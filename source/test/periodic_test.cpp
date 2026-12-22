@@ -55,6 +55,28 @@ TEST(PeriodicTest, All) {
     EXPECT_FALSE(periodic.ready());
 }
 
+TEST(PeriodicTest, PhaseOnlyMovesTheNextDeadline) {
+    Periodic periodic(3);
+    periodic.set_phase(5);
+    EXPECT_FALSE(periodic.ready());
+    EXPECT_FALSE(periodic.tick());
+    EXPECT_FALSE(periodic.tick());
+    EXPECT_TRUE(periodic.ready());
+    EXPECT_TRUE(periodic.tick());
+    EXPECT_FALSE(periodic.tick());
+    EXPECT_FALSE(periodic.tick());
+    EXPECT_TRUE(periodic.tick());
+
+    periodic.set_phase(0);
+    EXPECT_TRUE(periodic.tick());
+    periodic.set_step_count(0);
+    periodic.set_phase(7);
+    EXPECT_FALSE(periodic.tick());
+    periodic.set_step_count(1);
+    periodic.set_phase(7);
+    EXPECT_TRUE(periodic.tick());
+}
+
 TEST(PeriodicTest, ChangingStepCount) {
     Periodic periodic = 5;
     EXPECT_TRUE(periodic.tick());

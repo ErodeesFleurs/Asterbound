@@ -12,6 +12,18 @@ Sets the script's update delta.
 
 ---
 
+#### `void` script.setUpdatePhase(`unsigned` phase)
+
+Asterbound skips `phase % delta` periodic checks before the next `update`.
+Call this after `script.setUpdateDelta` to spread work over a period. For example,
+vanilla NPCs use `script.setUpdatePhase(entity.id() % 10)` during initialization.
+Their first update can run on any of the first ten ticks; subsequent updates
+are still ten ticks apart. Neither the `dt` argument nor `script.updateDt()`
+is shortened. Delta 0 stays disabled and delta 1 still runs every tick.
+Messages and promise completions do not wait for the periodic update.
+
+---
+
 #### `float` script.updateDt()
 
 Returns the duration in seconds between periodic updates to the script.

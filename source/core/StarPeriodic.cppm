@@ -20,6 +20,10 @@ public:
         remaining_ = stepCount ? std::min(remaining_, stepCount - 1) : 0;
     }
 
+    constexpr void set_phase(unsigned phase) noexcept {
+        remaining_ = stepCount_ > 1 ? phase % stepCount_ : 0;
+    }
+
     // Will the next tick() return true?
     [[nodiscard]] constexpr bool ready() const noexcept {
         return stepCount_ != 0 && remaining_ == 0;

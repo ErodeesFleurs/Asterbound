@@ -1,6 +1,6 @@
--- Lua 5.5 makes loop controls read-only. Only repair known vanilla sources;
--- normalize line endings for the fingerprint but edit the original bytes.
-local function repairLoop(path, size, expected, pattern, replacement)
+-- Only patch known vanilla sources. Normalize line endings for the fingerprint
+-- but edit the original bytes.
+local function patchVanilla(path, size, expected, pattern, replacement)
   local source = assets.origin(path)
   if not source then return end
   local metadata = assets.sourceMetadata(source)
@@ -19,15 +19,25 @@ local function repairLoop(path, size, expected, pattern, replacement)
   if count == 1 then assets.add(path, repaired) end
 end
 
--- Keep the fractional scan bounds and round or clamp only the sample.
-repairLoop(
+-- Spread a spawn wave over its first AI period without changing update(dt).
+patchVanilla(
+  "/npcs/bmain.lua",
+  9027,
+  0xc8777bb8221d7550,
+  "script%.setUpdateDelta%(10%)",
+  "%0; script.setUpdatePhase(entity.id() %% 10)"
+)
+
+-- Lua 5.5 makes loop controls read-only. Keep the fractional scan bounds
+-- and round or clamp only the sample.
+patchVanilla(
   "/scripts/actions/flying.lua",
   9203,
   0xf43a23f81add7511,
   "(for y=groundLine%[1%]%[2%], groundPoint%[2%], %-1 do%s+)y = math%.floor%(y%)",
   "%1local y = math.floor(y)"
 )
-repairLoop(
+patchVanilla(
   "/stagehands/coordinator/npccombat.lua",
   9214,
   0xecffb7696e759933,
@@ -36,7 +46,7 @@ repairLoop(
 )
 
 -- The fossil minigame uses a zero-based working index with a one-based iterator.
-repairLoop(
+patchVanilla(
   "/interface/games/fossilgame/tileset.lua",
   7167,
   0x843c2874f21549c2,

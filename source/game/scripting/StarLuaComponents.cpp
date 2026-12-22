@@ -658,6 +658,12 @@ void LuaScriptUpdate::destroy() {
                                                       });
             !result)
             return std::unexpected(std::move(result.error()));
+        if (auto result = callbacks.register_callback("setUpdatePhase",
+                                                      [&self = *this](unsigned phase) {
+                                                          self.updatePeriodic_.set_phase(phase);
+                                                      });
+            !result)
+            return std::unexpected(std::move(result.error()));
         if (auto result =
                 callbacks.register_callback("onCompletion",
                                             [&self = *this](RpcPromise<Json> promise,
