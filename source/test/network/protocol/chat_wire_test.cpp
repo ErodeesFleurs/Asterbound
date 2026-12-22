@@ -148,13 +148,19 @@ TEST(ChatWire, JsonAcceptsOnlyExactRepresentableConnectionIds) {
         ASSERT_TRUE(result);
         EXPECT_EQ(result->fromConnection, id);
     }
+    // Construct both signs directly: negating a subnormal can flush it to zero.
+    for (volatile std::uint64_t bits : {0x0000000000000001ULL, 0x8000000000000001ULL,
+                                        0x7ff0000000000000ULL, 0x7ff8000000000000ULL}) {
+        auto encoding = static_cast<std::uint64_t>(bits);
+        Json value(std::bit_cast<double>(encoding));
+        auto stored = value.as<double>();
+        ASSERT_TRUE(stored);
+        ASSERT_EQ(std::bit_cast<std::uint64_t>(*stored), encoding);
+        EXPECT_FALSE(parseId(value)) << "binary64 = " << encoding;
+    }
     for (Json const& value :
          {Json(-1), Json(65536), Json(65536.0), Json(0.5), Json(-0.5), Json(65534.5),
-          Json(std::numeric_limits<double>::denorm_min()),
-          Json(-std::numeric_limits<double>::denorm_min()),
-          Json(std::numeric_limits<std::int64_t>::max()),
-          Json(std::numeric_limits<double>::infinity()),
-          Json(std::numeric_limits<double>::quiet_NaN()), Json("1"), Json(true), Json(JsonArray{})})
+          Json(std::numeric_limits<std::int64_t>::max()), Json("1"), Json(true), Json(JsonArray{})})
         EXPECT_FALSE(parseId(value))
             << value.type_name().utf8()
             << ", binary64 = " << std::bit_cast<std::uint64_t>(value.as<double>().value_or(0.0));
