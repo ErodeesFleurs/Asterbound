@@ -1,13 +1,8 @@
 #!@python@
-"""Run packaged game_tests with private per-case runtime state and reports.
+"""Run packaged game_tests with a private runtime per executable, suite or case."""
 
-ASTERBOUND_TEST_JOBS defaults to 1: asset loading and sanitizer heaps are
-large. Opt in to bounded parallelism (e.g. 4) only with sufficient memory.
-Arguments select the existing single-process, streamed-output interface.
-"""
-
+import argparse
 import asyncio
-import fcntl
 import hashlib
 import json
 import os
@@ -15,7 +10,6 @@ import re
 import signal
 import sys
 import tempfile
-from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import quote
 
@@ -25,9 +19,6 @@ BUNDLED_ASSETS = (
     "@bundledAssets@/asterbound-compat",
     "@bundledAssets@/asterbound-legacy",
 )
-# Only this test binds a fixed TCP port. TestUniverse/ServerTest leave TCP
-# listening disabled; the other connection tests bind ephemeral port 0.
-FIXED_PORT_CASE = "UniverseConnections.All"
 
 
 def announce(message):
@@ -41,58 +32,6 @@ def duration(value):
             "ASTERBOUND_TEST_TIMEOUT must be a nonnegative duration (s/m/h/d)"
         )
     return float(match[1]) * {"": 1, "s": 1, "m": 60, "h": 3600, "d": 86400}[match[2]]
-
-
-def selects_fixed_port(arguments):
-    # GoogleTest filters use only '*'/'?' wildcards, ':' alternatives, and a
-    # '-' exclusion suffix. The last command-line filter overrides GTEST_FILTER.
-    # A flagfile may supply another filter; do not interpret/rewrite that input.
-    if os.environ.get("GTEST_FLAGFILE") or any(
-        arg.startswith("--gtest_flagfile=") for arg in arguments
-    ):
-        return True
-    selected = os.environ.get("GTEST_FILTER", "*")
-    for argument in arguments:
-        if argument.startswith("--gtest_filter="):
-            selected = argument.split("=", 1)[1]
-    positive, separator, negative = selected.partition("-")
-
-    def matches(patterns):
-        return any(
-            re.fullmatch(
-                re.escape(pattern).replace(r"\*", ".*").replace(r"\?", "."),
-                FIXED_PORT_CASE,
-            )
-            is not None
-            for pattern in patterns.split(":")
-        )
-
-    return matches(positive or ("*" if separator else "")) and not (
-        separator and matches(negative)
-    )
-
-
-@asynccontextmanager
-async def fixed_port_lease(required):
-    if not required:
-        yield
-        return
-    # Stable across report directories and runner invocations of this uid. Do
-    # not unlink: a waiter must never lock a different inode. This coordinates
-    # runners, not unrelated programs already using port 55555 (which must fail).
-    # Retain OpenStarbound's lock so both products still serialize this port.
-    path = f"/tmp/openstarbound-game-tests-{os.getuid()}-port-55555.lock"
-    fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
-    try:
-        while True:
-            try:
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
-            except BlockingIOError:
-                await asyncio.sleep(0.1)
-        yield
-    finally:
-        os.close(fd)
 
 
 async def stop_group(process):
@@ -138,7 +77,7 @@ async def run_process(arguments, log_path, timeout, environment, stream=False):
                 raise
 
             async def finish():
-                if stream:
+                if stream and process.stdout is not None:
                     while chunk := await process.stdout.read(65536):
                         log.write(chunk)
                         log.flush()
@@ -189,191 +128,151 @@ def runtime(directory, vanilla):
     return boot, environment
 
 
-def discover(text):
-    suite = None
-    cases = []
-    for line in text.splitlines():
-        name = line.split("#", 1)[0].rstrip()
-        if not name:
-            continue
-        if not name[0].isspace():
-            suite = (
-                name
-                if name.endswith(".") and not any(c.isspace() for c in name)
-                else None
-            )
-        elif suite and name.startswith("  ") and len(name.split()) == 1:
-            cases.append(suite + name.strip())
-    if len(cases) != len(set(cases)):
-        raise ValueError("game_tests discovery returned duplicate case names")
-    return cases
+def discover(report, mode, include_disabled):
+    # Let GoogleTest apply its own filter (including exclusions, flag files and
+    # parameterized names). Only exact selected names are sent to each worker.
+    groups = {}
+    for suite in report["testsuites"]:
+        for case in suite["testsuite"]:
+            name = f"{suite['name']}.{case['name']}"
+            if not include_disabled and re.search(r"(^|[./])DISABLED_", name):
+                continue
+            key = suite["name"] if mode == "grouped" else name
+            groups.setdefault(key, []).append(name)
+    if not groups:
+        raise ValueError("no enabled tests matched the GoogleTest filter")
+    return groups
 
 
-async def sweep(out, vanilla, timeout, timeout_label, jobs):
-    runtime_root = Path(tempfile.mkdtemp(prefix="run-", dir=out / "runtime"))
-    boot, environment = runtime(runtime_root / "discovery", vanilla)
-    discovery_log = out / "discovery.log"
-    status = await run_process(
-        ["--gtest_list_tests", "-bootconfig", str(boot)],
-        discovery_log,
-        timeout,
-        environment,
-    )
-    names = discover(discovery_log.read_text(errors="replace")) if status == 0 else []
-    (out / "cases.list").write_text("".join(name + "\n" for name in names))
-    if status or not names:
-        (out / "cases.txt").write_text(f"{'case':<46} result\n")
-        return (
-            1,
-            f"discovery failed (exit {status}, cases: {len(names)}); see discovery.log\n",
+async def run_tests(out, vanilla, mode, arguments, timeout, jobs):
+    async def launch(name, extra, stream=False):
+        directory = out / name
+        boot, environment = runtime(directory, vanilla)
+        report = directory / "results.json"
+        status = await run_process(
+            ["-bootconfig", str(boot), *arguments, *extra, "--gtest_output=json:" + str(report)],
+            directory / "output.log",
+            timeout,
+            environment,
+            stream=stream,
         )
+        return status, report
 
-    # Remove only reports owned by this discovered sweep. A case that crashes
-    # before producing JSON must not inherit a previous run's successful JSON.
-    for name in names:
-        (out / "cases" / (quote(name, safe="._-") + ".json")).unlink(missing_ok=True)
-    results = [None] * len(names)
-    pending = iter(enumerate(names))
+    if mode == "fast" or "--gtest_list_tests" in arguments:
+        status, report = await launch("game_tests", [], stream=True)
+        if not status and "--gtest_list_tests" not in arguments and not json.loads(report.read_text())["tests"]:
+            raise ValueError("no tests matched the GoogleTest filter")
+        return status
+
+    status, report = await launch("discovery", ["--gtest_list_tests"])
+    if status:
+        announce(f"asterbound: discovery failed ({status}); see {report.parent}/output.log")
+        return status
+    include_disabled = (
+        os.environ.get("GTEST_ALSO_RUN_DISABLED_TESTS", "0") != "0"
+        or "--gtest_also_run_disabled_tests" in arguments
+    )
+    groups = discover(json.loads(report.read_text()), mode, include_disabled)
+    (out / "cases.list").write_text(
+        "".join(case + "\n" for group in groups.values() for case in group)
+    )
+    pending = iter(enumerate(groups.items(), 1))
+    results = dict.fromkeys(groups)
 
     async def worker():
-        for index, name in pending:
-            filename = quote(name, safe="._-")
-            boot, environment = runtime(runtime_root / filename, vanilla)
-            async with fixed_port_lease(name == FIXED_PORT_CASE):
-                announce(f"asterbound: start [{index + 1}/{len(names)}] {name}")
-                status = await run_process(
-                    [
-                        "-bootconfig",
-                        str(boot),
-                        "--gtest_filter=" + name,
-                        "--gtest_output=json:"
-                        + str(out / "cases" / (filename + ".json")),
-                    ],
-                    out / "cases" / (filename + ".log"),
-                    timeout,
-                    environment,
-                )
-            verdict = (
-                "pass"
-                if status == 0
-                else f"timeout ({timeout_label}s)"
-                if status == 124
-                else f"fail (exit {status})"
+        for index, (key, cases) in pending:
+            label = f"[{index}/{len(groups)}] {key}"
+            announce(f"asterbound: start {label}")
+            status, report = await launch(
+                "tests/" + quote(key, safe="._-"), ["--gtest_filter=" + ":".join(cases)]
             )
-            results[index] = (status, f"{name:<46} {verdict}\n")
-            announce(f"asterbound: end   [{index + 1}/{len(names)}] {name}: {verdict}")
+            if not status:
+                actual = [
+                    f"{suite['name']}.{case['name']}"
+                    for suite in json.loads(report.read_text())["testsuites"]
+                    for case in suite["testsuite"]
+                    if case["status"] == "RUN"
+                ]
+                if sorted(actual) != sorted(cases):
+                    announce(f"asterbound: {key} did not run exactly the discovered tests")
+                    status = 1
+            results[key] = status
+            announce(f"asterbound: end   {label}: {verdict(status)}")
 
-    workers = [asyncio.create_task(worker()) for _ in range(min(jobs, len(names)))]
+    workers = [asyncio.create_task(worker()) for _ in range(min(jobs, len(groups)))]
     try:
         await asyncio.gather(*workers)
     finally:
-        for worker_task in workers:
-            worker_task.cancel()
+        for task in workers:
+            task.cancel()
         await asyncio.gather(*workers, return_exceptions=True)
-        # Keep completed cases in discovery order even on interruption. Never
-        # describe an unstarted/cancelled case as passed.
-        lines = [f"{'case':<46} result\n"]
-        lines.extend(
-            result[1] if result else f"{name:<46} interrupted/not run\n"
-            for name, result in zip(names, results)
+        (out / "cases.txt").write_text(
+            "".join(f"{key} {verdict(status)}\n" for key, status in results.items())
         )
-        (out / "cases.txt").write_text("".join(lines))
-    passed = sum(result[0] == 0 for result in results)
-    failed = len(names) - passed
-    return int(failed != 0), (
-        f"cases: {len(names)}, passed: {passed}, not passed: {failed}\n\n"
-        + "".join(lines)
-    )
+    failed = sum(status != 0 for status in results.values())
+    announce(f"asterbound: {len(groups)} runs, {failed} failed")
+    return int(failed != 0)
+
+
+def verdict(status):
+    if status is None:
+        return "interrupted/not run"
+    if status == 124:
+        return "timeout"
+    return f"fail (exit {status})" if status else "pass"
 
 
 async def main(arguments):
-    timeout_label = os.environ.get("ASTERBOUND_TEST_TIMEOUT") or "300"
-    timeout = duration(timeout_label)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    modes = ("fast", "grouped", "isolated")
+    parser.add_argument(
+        "--mode",
+        choices=modes,
+        type=str.lower,
+        help="one process per executable, GoogleTest suite or test case",
+    )
+    options, arguments = parser.parse_known_args(arguments)
+    mode = options.mode or (os.environ.get("ASTERBOUND_TEST_MODE") or "grouped").lower()
+    if mode not in modes:
+        raise ValueError(f"invalid ASTERBOUND_TEST_MODE: {mode}")
+    if any(arg.split("=", 1)[0] == "-bootconfig" for arg in arguments):
+        raise ValueError("the runner owns -bootconfig")
+    if mode != "fast" and {"GTEST_TOTAL_SHARDS", "GTEST_SHARD_INDEX"} & os.environ.keys():
+        raise ValueError("use --mode fast for GoogleTest sharding")
+    timeout = duration(os.environ.get("ASTERBOUND_TEST_TIMEOUT") or "300")
     jobs = int(os.environ.get("ASTERBOUND_TEST_JOBS") or "1")
     if jobs < 1:
         raise ValueError("ASTERBOUND_TEST_JOBS must be a positive integer")
-    runtime_root = Path(
-        os.environ.get("ASTERBOUND_RUNTIME_DIR")
-        or str(
-            Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
-            / "asterbound"
-        )
-    )
-    assets = Path(
-        os.environ.get("ASTERBOUND_ASSETS") or str(runtime_root / "assets")
-    ).absolute()
-    vanilla = assets / "packed.pak" if (assets / "packed.pak").is_file() else assets
+    data = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
+    root = Path(os.environ.get("ASTERBOUND_RUNTIME_DIR") or data / "asterbound")
+    assets = Path(os.environ.get("ASTERBOUND_ASSETS") or root / "assets").absolute()
     if not assets.is_dir():
-        announce(f"asterbound: no Starbound assets in {assets}")
-        announce("asterbound: point ASTERBOUND_ASSETS at a Starbound assets directory")
-        return 2
-    out = Path(os.environ.get("ASTERBOUND_TEST_OUT") or "game-tests-report").absolute()
-    for directory in (out, out / "cases", out / "runtime"):
-        directory.mkdir(parents=True, exist_ok=True)
-    asset_identity = str(vanilla)
+        raise ValueError(f"point ASTERBOUND_ASSETS at a Starbound assets directory, not {assets}")
+    vanilla = assets / "packed.pak" if (assets / "packed.pak").is_file() else assets
+    reports = Path(os.environ.get("ASTERBOUND_TEST_OUT") or "game-tests-report").absolute()
+    reports.mkdir(parents=True, exist_ok=True)
+    out = Path(tempfile.mkdtemp(prefix="run-", dir=reports))
+    identity = str(vanilla)
     if vanilla.is_file():
-        digest = hashlib.sha256()
         with vanilla.open("rb") as pak:
-            while chunk := pak.read(1024 * 1024):
-                digest.update(chunk)
-        asset_identity += f" ({digest.hexdigest()[:16]}…)"
-    header_arguments = (
-        " ".join(arguments) if arguments else "<all cases, one process each>"
-    )
+            identity += f" ({hashlib.file_digest(pak, 'sha256').hexdigest()[:16]}…)"
     header = (
-        f"assets: {asset_identity}\narguments: {header_arguments}\n"
-        f"timeout: {timeout_label}s\n"
+        f"mode: {mode}\nassets: {identity}\nreport: {out}\n"
+        f"arguments: {' '.join(arguments)}\ntimeout: {timeout:g}s per process\n"
     )
-    announce("asterbound: game_tests")
-    announce(
-        f"  assets : {asset_identity}\n  report : {out}\n  timeout: {timeout_label}s per run"
-    )
-    if not arguments:
-        announce(f"  jobs   : {jobs}")
-    status, body = 1, "runner did not finish\n"
+    announce(header.rstrip())
     try:
-        if arguments:
-            boot, environment = runtime(out, vanilla)
-            (out / "game-tests.json").unlink(missing_ok=True)
-            # Reserve the fixed-port resource only when the caller's unmodified
-            # GTest filter can actually select that test.
-            async with fixed_port_lease(selects_fixed_port(arguments)):
-                status = await run_process(
-                    [
-                        "-bootconfig",
-                        str(boot),
-                        "--gtest_output=json:" + str(out / "game-tests.json"),
-                        *arguments,
-                    ],
-                    out / "game-tests.log",
-                    timeout,
-                    environment,
-                    stream=True,
-                )
-            (out / "exit-status").write_text(str(status) + "\n")
-            log = (out / "game-tests.log").read_text(errors="replace")
-            lines = log.splitlines(keepends=True)
-            start = next(
-                (i for i, line in enumerate(lines) if line.startswith("[  PASSED  ]")),
-                len(lines),
-            )
-            body = "".join(lines[start:])
-            if status == 124:
-                announce(f"asterbound: stopped after {timeout_label}s")
-        else:
-            status, body = await sweep(out, vanilla, timeout, timeout_label, jobs)
+        status = await run_tests(out, vanilla, mode, arguments, timeout, jobs)
+        return status
     except asyncio.CancelledError:
         status = 128 + interrupted_signal
-        body = "interrupted; see cases.txt and per-process logs\n"
-        if arguments:
-            (out / "exit-status").write_text(str(status) + "\n")
+        raise
+    except (OSError, ValueError):
+        status = 2
         raise
     finally:
-        summary = header + f"exit status: {status}\n\n" + body
-        (out / "summary.txt").write_text(summary)
-        announce(f"asterbound: summary in {out / 'summary.txt'}")
-        announce(summary.rstrip())
-    return status
+        (out / "summary.txt").write_text(header + f"exit status: {status}\n")
+        announce(f"asterbound: {verdict(status)}; summary in {out / 'summary.txt'}")
 
 
 interrupted_signal = 0
@@ -387,7 +286,8 @@ async def entry(arguments):
         global interrupted_signal
         if not interrupted_signal:
             interrupted_signal = signum
-            task.cancel()
+            if task is not None:
+                task.cancel()
 
     for signum in (signal.SIGINT, signal.SIGTERM):
         loop.add_signal_handler(signum, interrupt, signum)

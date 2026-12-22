@@ -30,8 +30,11 @@ namespace Star {
 // Only this real-socket fixture changes native buffer sizes; production sockets
 // retain their normal settings and expose no test/failure control API.
 struct SocketTestAccess {
+    static HostAddressWithPort listen_address(TcpServer const& server) {
+        return server.listenSocket_.local_address();
+    }
     static HostAddressWithPort rcon_address(ServerRconThread& server) {
-        return server.rconServer_->listenSocket_.local_address();
+        return listen_address(*server.rconServer_);
     }
     static std::size_t rcon_clients(ServerRconThread& server) {
         std::lock_guard lock(server.clientsMutex_);

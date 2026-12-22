@@ -162,6 +162,7 @@
           program = "${pkgs.writeShellScript "asterbound-sanitized-tests" ''
             export ASAN_OPTIONS="detect_leaks=1''${ASAN_OPTIONS:+:$ASAN_OPTIONS}"
             export UBSAN_OPTIONS="print_stacktrace=1:halt_on_error=1''${UBSAN_OPTIONS:+:$UBSAN_OPTIONS}"
+            export ASTERBOUND_TEST_MODE="''${ASTERBOUND_TEST_MODE:-isolated}"
             export ASTERBOUND_TEST_TIMEOUT="''${ASTERBOUND_TEST_TIMEOUT:-900}"
             exec ${(packagesFor pkgs).sanitized}/bin/run-game-tests "$@"
           ''}";

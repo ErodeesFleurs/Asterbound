@@ -266,7 +266,19 @@ jobs:
           ./dist/asterbound_server -version
           python3 scripts/ci/smoke-client-startup.py dist/asterbound
 
-      - name: Run Tests
+      - name: Fast asset-free tests
+        working-directory: source
+        env:
+          PRESET: ${{ matrix.preset }}
+        run: ctest --preset "$PRESET" -L '^Fast$' --output-junit "../build/$PRESET/test-results-fast.xml"
+
+      - name: Headless integration tests
+        working-directory: source
+        env:
+          PRESET: ${{ matrix.preset }}
+        run: ctest --preset "$PRESET" -L '^Integration$' -LE '^(Assets|IsolatedDisplay)$' --output-junit "../build/$PRESET/test-results-integration.xml"
+
+      - name: Isolated Vulkan tests
         working-directory: source
         env:
           PRESET: ${{ matrix.preset }}
@@ -275,7 +287,7 @@ jobs:
           test "${#lvp[@]}" -eq 1
           test -f "${lvp[0]}"
           python3 ../scripts/ci/linux/with-test-display.py env VK_DRIVER_FILES="${lvp[0]}" \
-            ctest --preset "$PRESET" --output-junit "$GITHUB_WORKSPACE/build/$PRESET/test-results.xml"
+            ctest --preset "$PRESET" -L '^IsolatedDisplay$' --output-junit "$GITHUB_WORKSPACE/build/$PRESET/test-results-renderer.xml"
 
       - name: Prepare Artifacts
         run: tarlz -c3vf ${{ matrix.artifact }}.tar.lz dist
@@ -330,7 +342,7 @@ jobs:
           name: Test-Diagnostics-${{ matrix.preset }}
           path: |
             build/${{ matrix.preset }}/Testing/Temporary/
-            build/${{ matrix.preset }}/test-results.xml
+            build/${{ matrix.preset }}/test-results-*.xml
           if-no-files-found: ignore
           retention-days: 7
 

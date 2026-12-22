@@ -16,7 +16,7 @@ on:
 
 jobs:
   sanitized:
-    name: ASan + UBSan (core_tests gate)
+    name: ASan + UBSan (NoAssets gate)
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:

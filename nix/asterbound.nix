@@ -425,7 +425,7 @@ stdenv.mkDerivation {
   doCheck = withTests;
   checkPhase = ''
     runHook preCheck
-    ${lib.optionalString sanitizers "ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 "}ctest --no-tests=error --output-on-failure -L NoAssets
+    ${lib.optionalString sanitizers "ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 "}ctest --no-tests=error --output-on-failure -L '^NoAssets$'
     runHook postCheck
   '';
 

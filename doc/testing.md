@@ -20,7 +20,9 @@ modules live in `support/`. Register each source explicitly in the
 [test manifest](../source/test/CMakeLists.txt). A source move does not change
 its GoogleTest `Suite.Case` filter or its need for assets or a display.
 
-CTest labels select whole registrations. `Unit` selects the standalone scheduler
+CTest labels select whole registrations. `ctest --test-dir build/linux-release -L '^Fast$'`
+runs the asset-free toolchain, core, scheduler, simulation boundary and logic checks
+without a display or loopback server. `Unit` selects the standalone scheduler
 and simulation boundary suites. `Contract` covers core, game and frontend logic
 and simulation boundaries. `Integration` selects the asset suites, loopback, platform,
 I/O fault and renderer checks available in the build. These groups overlap;
@@ -51,8 +53,9 @@ ctest --test-dir build/linux-release -L '^Logic$' --output-on-failure
 
 `-L '^Network$'` runs `tcp_loopback_tests` separately, including real loopback
 I/O, concurrent close, buffered EOF and connection workers. These cases are
-not repeated by `game_tests`. A `Suite.Case` keeps its name when moved;
-a suite such as `UniverseConnections` can span multiple executables.
+not repeated by `game_tests`. `UniverseConnections.All` uses an ephemeral
+loopback port, so independent processes need no port lease. A `Suite.Case` keeps
+its name when moved; a suite can span multiple executables.
 
 Run the full `game_tests` and, with `STAR_BUILD_GUI`, `frontend_tests` using owned assets:
 
@@ -75,6 +78,13 @@ per executable, with private boot configuration, storage and logs under
 (`assets/asterbound`, `assets/asterbound-compat`, `assets/asterbound-legacy`), and
 never reads normal boot configuration or saves. See
 [test registrations](../source/test/CMakeLists.txt) for labels.
+
+Linux Build CI partitions `NoAssets` into `Fast`, `Integration` excluding
+`Assets` and `IsolatedDisplay`, and `IsolatedDisplay`. Only the last group
+uses the private Vulkan display. The native matrix compiles the owned-asset
+suites on Linux x86_64 but does not run them. On other distribution builds
+`-DSTAR_BUILD_ASSET_TESTS=OFF` omits those suites from the default build and
+CTest; local test builds include them by default.
 
 Asset-free CTest presets allow **900 seconds per whole executable**, not per
 GoogleTest case. Windows CI runs verbose CTest, writes
@@ -308,23 +318,36 @@ ASTERBOUND_ASSETS=/absolute/path/to/Starbound/assets nix run .#asserts-tests
 ASTERBOUND_ASSETS=/absolute/path/to/Starbound/assets ASTERBOUND_TEST_JOBS=4 nix run .#sanitized-tests
 ```
 
-With no arguments, the [runner](../nix/run-game-tests.py) discovers cases and runs
-each in a separate process/private runtime. Arguments after `--` instead select a
-single process with streamed output. To filter without losing per-case isolation:
+Choose the [runner](../nix/run-game-tests.py) isolation level independently
+of the filter. `--mode` overrides `ASTERBOUND_TEST_MODE`.
+
+| Mode | One process and private runtime per | Use |
+|---|---|---|
+| `fast` | executable, streamed output | Local iteration; no discovery pass |
+| `grouped` | selected GoogleTest suite | Regular and assertion builds (default) |
+| `isolated` | selected case | Diagnosing order dependencies; sanitizer default |
 
 ```sh
-ASTERBOUND_ASSETS=/absolute/path/to/Starbound/assets \
-  GTEST_FILTER='DamageDatabaseTest.*:DamageManagerTest.*' nix run .#game-tests
+export ASTERBOUND_ASSETS=/absolute/path/to/Starbound/assets
+nix run .#game-tests -- --mode fast --gtest_filter='SongbookTest.*'
+nix run .#game-tests -- --mode grouped --gtest_filter='RootTest.*:SongbookTest.*'
+GTEST_FILTER='SongbookTest.*' nix run .#game-tests -- --mode isolated
 ```
+
+Grouped and isolated runs discover the matching names once using GoogleTest.
+A filter selecting no enabled cases fails. Use `--gtest_list_tests` to list
+without running. Each invocation writes a fresh `run-*` below the report root
+with `summary.txt`, per-process `results.json`, `output.log` and private
+storage. Multi-process runs also record `cases.list` and `cases.txt`.
 
 | Setting | Meaning |
 |---|---|
-| `ASTERBOUND_TEST_JOBS` | Concurrent cases in the no-argument sweep; default `1`. Increase only with sufficient memory. |
-| `ASTERBOUND_TEST_OUT` | Report/runtime directory; default `./game-tests-report`. Separate retained runs. |
-| `ASTERBOUND_TEST_TIMEOUT` | Process timeout; default 300 seconds, or 900 for assertion/sanitized apps. |
+| `ASTERBOUND_TEST_JOBS` | Concurrent groups or cases; default `1`. Increase only with sufficient memory. |
+| `ASTERBOUND_TEST_OUT` | Report root; default `./game-tests-report`. |
+| `ASTERBOUND_TEST_TIMEOUT` | Timeout per process, not per case within a group; default 300 seconds, or 900 for assertion/sanitized apps. Use `0` for no timeout. |
 
-Sweep and single-process durations repeat asset initialization differently; they
-are not comparable engine-speed measurements. Sanitized builds enable mimalloc
+Modes repeat asset initialization differently; their durations are not
+comparable engine-speed measurements. Sanitized builds enable mimalloc
 `MI_TRACK_ASAN` and `MI_DEBUG`: small overruns may be detected on free, not at the
 write. LSan checks intercepted system allocations, **not individual mimalloc
 allocations**, so a pass does not prove engine/Lua allocations leak-free.

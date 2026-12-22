@@ -2,17 +2,16 @@ import std;
 import star.algorithm;
 import star.casting;
 import star.format;
-import star.game_test;
 import star.game_types;
 import star.host_address;
 import star.list;
 import star.logging;
 import star.net_packet_socket;
 import star.net_packets;
-import star.root;
 import star.socket;
 import star.string;
 import star.tcp;
+import star.test_transport;
 import star.thread;
 import star.universe_connection;
 import star.version;
@@ -22,7 +21,6 @@ import star.version;
 using namespace Star;
 
 unsigned const PACKET_COUNT = 20;
-std::uint16_t const SERVER_PORT = 55555;
 
 unsigned const NUM_LOCAL_A_SYNC_CONNECTIONS = 5;
 unsigned const NUM_REMOTE_A_SYNC_CONNECTIONS = 5;
@@ -165,91 +163,90 @@ private:
     UniverseConnection connection_;
 };
 
-const GameTestRegistration
-    UNIVERSE_CONNECTIONS_ALL("UniverseConnections", "All", [](GameTest& fixture) {
-        auto& logger = fixture.root().logger();
-        auto server =
-            UniverseConnectionServer::create(logger,
-                                             [](UniverseConnectionServer& server,
-                                                ConnectionId clientId,
-                                                List<std::shared_ptr<::Star::Packet>> packets)
-                                                 -> std::expected<void, StarException> {
-                                                 return server.send_packets(clientId,
-                                                                            std::move(packets));
-                                             });
-        ASSERT_TRUE(server) << server.error().what();
+TEST(UniverseConnections, All) {
+    Logger logger;
+    auto server =
+        UniverseConnectionServer::create(logger,
+                                         [](UniverseConnectionServer& server, ConnectionId clientId,
+                                            List<std::shared_ptr<::Star::Packet>> packets)
+                                             -> std::expected<void, StarException> {
+                                             return server.send_packets(clientId,
+                                                                        std::move(packets));
+                                         });
+    ASSERT_TRUE(server) << server.error().what();
 
-        ConnectionId clientId = SERVER_CONNECTION_ID;
-        auto tcpServer =
-            TcpServer::create(logger, HostAddressWithPort(HostAddress::localhost(), SERVER_PORT));
-        ASSERT_TRUE(tcpServer) << tcpServer.error().what();
-        auto acceptCallback =
-            (*tcpServer)
-                ->set_accept_callback([&logger, &server,
-                                       &clientId](std::unique_ptr<::Star::TcpSocket> socket)
-                                          -> std::expected<void, StarException> {
+    ConnectionId clientId = SERVER_CONNECTION_ID;
+    auto tcpServer = TcpServer::create(logger, {HostAddress::localhost(), 0});
+    ASSERT_TRUE(tcpServer) << tcpServer.error().what();
+    auto const address = SocketTestAccess::listen_address(**tcpServer);
+    ASSERT_NE(address.port(), 0);
+    auto acceptCallback =
+        (*tcpServer)
+            ->set_accept_callback(
+                [&logger, &server, &clientId](std::unique_ptr<::Star::TcpSocket> socket)
+                    -> std::expected<void, StarException> {
                     auto packetSocket = TcpPacketSocket::open(logger, std::move(socket));
                     if (!packetSocket)
                         return std::unexpected(std::move(packetSocket.error()));
                     return (*server)->add_connection(++clientId,
                                                      UniverseConnection(std::move(*packetSocket)));
                 });
-        ASSERT_TRUE(acceptCallback) << acceptCallback.error().what();
+    ASSERT_TRUE(acceptCallback) << acceptCallback.error().what();
 
-        List<std::unique_ptr<ASyncClientThread>> localASyncClients;
-        for (unsigned i = 0; i < NUM_LOCAL_A_SYNC_CONNECTIONS; ++i) {
-            auto pair = LocalPacketSocket::open_pair();
-            ASSERT_TRUE(
-                (*server)->add_connection(++clientId, UniverseConnection(std::move(pair.first))));
-            auto client = ASyncClientThread::create(UniverseConnection(std::move(pair.second)));
-            ASSERT_TRUE(client) << client.error().what();
-            localASyncClients.push_back(std::move(*client));
-        }
+    List<std::unique_ptr<ASyncClientThread>> localASyncClients;
+    for (unsigned i = 0; i < NUM_LOCAL_A_SYNC_CONNECTIONS; ++i) {
+        auto pair = LocalPacketSocket::open_pair();
+        ASSERT_TRUE(
+            (*server)->add_connection(++clientId, UniverseConnection(std::move(pair.first))));
+        auto client = ASyncClientThread::create(UniverseConnection(std::move(pair.second)));
+        ASSERT_TRUE(client) << client.error().what();
+        localASyncClients.push_back(std::move(*client));
+    }
 
-        List<std::unique_ptr<SyncClientThread>> localSyncClients;
-        for (unsigned i = 0; i < NUM_LOCAL_SYNC_CONNECTIONS; ++i) {
-            auto pair = LocalPacketSocket::open_pair();
-            ASSERT_TRUE(
-                (*server)->add_connection(++clientId, UniverseConnection(std::move(pair.first))));
-            auto client = SyncClientThread::create(UniverseConnection(std::move(pair.second)));
-            ASSERT_TRUE(client) << client.error().what();
-            localSyncClients.push_back(std::move(*client));
-        }
+    List<std::unique_ptr<SyncClientThread>> localSyncClients;
+    for (unsigned i = 0; i < NUM_LOCAL_SYNC_CONNECTIONS; ++i) {
+        auto pair = LocalPacketSocket::open_pair();
+        ASSERT_TRUE(
+            (*server)->add_connection(++clientId, UniverseConnection(std::move(pair.first))));
+        auto client = SyncClientThread::create(UniverseConnection(std::move(pair.second)));
+        ASSERT_TRUE(client) << client.error().what();
+        localSyncClients.push_back(std::move(*client));
+    }
 
-        List<std::unique_ptr<ASyncClientThread>> remoteASyncClients;
-        for (unsigned i = 0; i < NUM_REMOTE_A_SYNC_CONNECTIONS; ++i) {
-            auto socket = TcpSocket::connect_to({HostAddress::localhost(), SERVER_PORT});
-            ASSERT_TRUE(socket) << socket.error().what();
-            auto packetSocket = TcpPacketSocket::open(logger, std::move(*socket));
-            ASSERT_TRUE(packetSocket) << packetSocket.error().what();
-            auto client = ASyncClientThread::create(UniverseConnection(std::move(*packetSocket)));
-            ASSERT_TRUE(client) << client.error().what();
-            remoteASyncClients.push_back(std::move(*client));
-        }
+    List<std::unique_ptr<ASyncClientThread>> remoteASyncClients;
+    for (unsigned i = 0; i < NUM_REMOTE_A_SYNC_CONNECTIONS; ++i) {
+        auto socket = TcpSocket::connect_to(address);
+        ASSERT_TRUE(socket) << socket.error().what();
+        auto packetSocket = TcpPacketSocket::open(logger, std::move(*socket));
+        ASSERT_TRUE(packetSocket) << packetSocket.error().what();
+        auto client = ASyncClientThread::create(UniverseConnection(std::move(*packetSocket)));
+        ASSERT_TRUE(client) << client.error().what();
+        remoteASyncClients.push_back(std::move(*client));
+    }
 
-        List<std::unique_ptr<SyncClientThread>> remoteSyncClients;
-        for (unsigned i = 0; i < NUM_REMOTE_SYNC_CONNECTIONS; ++i) {
-            auto socket = TcpSocket::connect_to({HostAddress::localhost(), SERVER_PORT});
-            ASSERT_TRUE(socket) << socket.error().what();
-            auto packetSocket = TcpPacketSocket::open(logger, std::move(*socket));
-            ASSERT_TRUE(packetSocket) << packetSocket.error().what();
-            auto client = SyncClientThread::create(UniverseConnection(std::move(*packetSocket)));
-            ASSERT_TRUE(client) << client.error().what();
-            remoteSyncClients.push_back(std::move(*client));
-        }
+    List<std::unique_ptr<SyncClientThread>> remoteSyncClients;
+    for (unsigned i = 0; i < NUM_REMOTE_SYNC_CONNECTIONS; ++i) {
+        auto socket = TcpSocket::connect_to(address);
+        ASSERT_TRUE(socket) << socket.error().what();
+        auto packetSocket = TcpPacketSocket::open(logger, std::move(*socket));
+        ASSERT_TRUE(packetSocket) << packetSocket.error().what();
+        auto client = SyncClientThread::create(UniverseConnection(std::move(*packetSocket)));
+        ASSERT_TRUE(client) << client.error().what();
+        remoteSyncClients.push_back(std::move(*client));
+    }
 
-        for (auto& c : localASyncClients)
-            EXPECT_TRUE(c->join());
+    for (auto& c : localASyncClients)
+        EXPECT_TRUE(c->join());
 
-        for (auto& c : remoteASyncClients)
-            EXPECT_TRUE(c->join());
+    for (auto& c : remoteASyncClients)
+        EXPECT_TRUE(c->join());
 
-        for (auto& c : localSyncClients)
-            EXPECT_TRUE(c->join());
+    for (auto& c : localSyncClients)
+        EXPECT_TRUE(c->join());
 
-        for (auto& c : remoteSyncClients)
-            EXPECT_TRUE(c->join());
+    for (auto& c : remoteSyncClients)
+        EXPECT_TRUE(c->join());
 
-        EXPECT_TRUE((*tcpServer)->stop());
-        (*server)->remove_all_connections();
-    });
+    EXPECT_TRUE((*tcpServer)->stop());
+    (*server)->remove_all_connections();
+}

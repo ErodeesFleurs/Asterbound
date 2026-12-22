@@ -123,7 +123,7 @@
       "hidden": true,
       "output": { "outputOnFailure": true },
       "execution": { "timeout": 900, "noTestsAction": "error" },
-      "filter": { "include": { "label": "NoAssets" } }
+      "filter": { "include": { "label": "^NoAssets$" } }
     },
     { "inherits": "base", "name": "windows-release", "configurePreset": "windows-release" },
     { "inherits": "base", "name": "windows-cross", "configurePreset": "windows-cross" },

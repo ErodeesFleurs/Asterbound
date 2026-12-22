@@ -16,7 +16,7 @@ target_link_libraries(gtest_compatibility_test PRIVATE GTest::gtest_main
                       star_build_config)
 add_test(NAME gtest_compatibility_test COMMAND gtest_compatibility_test)
 set_tests_properties(gtest_compatibility_test PROPERTIES LABELS
-                     "NoAssets;Toolchain")
+                     "NoAssets;Fast;Toolchain")
 
 set(
   star_core_tests_SOURCES
@@ -297,11 +297,11 @@ add_test(
   COMMAND simulation_boundary_tests
 )
 set_tests_properties(
-  simulation_boundary_tests PROPERTIES LABELS "NoAssets;Unit;Contract"
+  simulation_boundary_tests PROPERTIES LABELS "NoAssets;Fast;Unit;Contract"
 )
 
 set_tests_properties(fixed_scheduler_tests PROPERTIES LABELS
-                     "NoAssets;Unit;Logic")
+                     "NoAssets;Fast;Unit;Logic")
 
 if(
   STAR_BUILD_GUI
@@ -517,7 +517,14 @@ set(
   "Owned Starbound assets for isolated CTest runs"
 )
 
+option(STAR_BUILD_ASSET_TESTS
+       "Include owned-asset suites in the default build and CTest" ON)
+
 function(star_add_asset_test target)
+  if(NOT STAR_BUILD_ASSET_TESTS)
+    set_target_properties(${target} PROPERTIES EXCLUDE_FROM_ALL TRUE)
+    return()
+  endif()
   set(emulator "")
   if(CMAKE_CROSSCOMPILING)
     get_target_property(emulator ${target} CROSSCOMPILING_EMULATOR)
@@ -542,6 +549,9 @@ function(star_add_asset_test target)
       LABELS "Assets;Integration"
       SKIP_REGULAR_EXPRESSION "SKIP: set STAR_TEST_ASSETS or ASTERBOUND_ASSETS"
   )
+  if(ARGN)
+    set_property(TEST ${target} APPEND PROPERTY LABELS ${ARGN})
+  endif()
 endfunction()
 
 function(star_add_content_test target)
@@ -654,7 +664,7 @@ target_sources(
 )
 add_test(NAME game_logic_tests COMMAND game_logic_tests)
 set_tests_properties(game_logic_tests PROPERTIES LABELS
-                     "NoAssets;Contract;Logic")
+                     "NoAssets;Fast;Contract;Logic")
 
 star_add_content_test(
   game_tests
@@ -753,7 +763,6 @@ star_add_content_test(
   network/session/team_client_test.cpp
   network/replication/world_snapshot_test.cpp
   network/transport/protocol_test.cpp
-  network/transport/universe_connection_test.cpp
   network/transport/rcon_test.cpp
   game/world/weather_domain_test.cpp
   game/world/wire_processor_test.cpp
@@ -782,6 +791,7 @@ star_add_content_test(
   support/core_tests_main.cpp
   network/transport/tcp_test.cpp
   network/transport/connection_server_test.cpp
+  network/transport/universe_connection_test.cpp
 )
 target_sources(
   tcp_loopback_tests
@@ -805,7 +815,7 @@ foreach(target IN ITEMS game_logic_tests game_tests tcp_loopback_tests)
   target_link_libraries(${target} PRIVATE star_server_modules star_game_modules)
 endforeach()
 
-set_tests_properties(core_tests PROPERTIES LABELS "NoAssets;Contract")
+set_tests_properties(core_tests PROPERTIES LABELS "NoAssets;Fast;Contract")
 
 if(STAR_BUILD_GUI)
   star_add_content_test(
@@ -823,9 +833,8 @@ if(STAR_BUILD_GUI)
     frontend/widgets/text_reveal_test.cpp
   )
   add_test(NAME frontend_logic_tests COMMAND frontend_logic_tests)
-  set_tests_properties(
-    frontend_logic_tests PROPERTIES LABELS "NoAssets;Contract;Logic;Frontend"
-  )
+  set_tests_properties(frontend_logic_tests PROPERTIES LABELS
+                       "NoAssets;Fast;Contract;Logic;Frontend")
 
   star_add_content_test(
     frontend_tests
@@ -885,6 +894,5 @@ if(STAR_BUILD_GUI)
       PRIVATE "LINKER:--wrap=SDL_ShowSimpleMessageBox"
     )
   endif()
-  star_add_asset_test(frontend_tests)
-  set_property(TEST frontend_tests APPEND PROPERTY LABELS "Frontend")
+  star_add_asset_test(frontend_tests Frontend)
 endif()
