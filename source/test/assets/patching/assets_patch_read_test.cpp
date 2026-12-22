@@ -575,11 +575,12 @@ const GameTestRegistration ASSETS_REMOVED_LOOSE_JSON_PATCHES(
         }
     });
 
-const GameTestRegistration ASSETS_NESTED_PATCH_GROUPS(
-    "AssetsPatchReadTest", "NestedGroupsCommitOnlySuccessfulGroups", [](GameTest& fixture) {
-        TestDirectory directory(fixture.root().random());
-        ASSERT_TRUE(directory);
-        ASSERT_TRUE(write_json_patch_fixture(*directory, ".patch", R"([
+const GameTestRegistration
+    ASSETS_NESTED_PATCH_GROUPS("AssetsPatchReadTest", "NestedGroupsCommitOnlySuccessfulGroups",
+                               [](GameTest& fixture) {
+                                   TestDirectory directory(fixture.root().random());
+                                   ASSERT_TRUE(directory);
+                                   ASSERT_TRUE(write_json_patch_fixture(*directory, ".patch", R"([
       {"op":"add","path":"/before","value":true},
       [
         {"op":"add","path":"/discarded","value":true},
@@ -591,17 +592,17 @@ const GameTestRegistration ASSETS_NESTED_PATCH_GROUPS(
       ],
       {"op":"add","path":"/after","value":true}
     ])"));
-        Logger logger;
-        auto assets = patch_test_assets(fixture, *directory, logger);
-        ASSERT_TRUE(assets) << assets.error().what();
-        auto loaded = (*assets)->json("/target.json");
-        ASSERT_TRUE(loaded) << loaded.error().what();
-        EXPECT_EQ(*loaded, Json(JsonObject{{"base", true},
-                                           {"before", true},
-                                           {"committed", true},
-                                           {"after", true},
-                                           {"later", true}}));
-    });
+                                   Logger logger;
+                                   auto assets = patch_test_assets(fixture, *directory, logger);
+                                   ASSERT_TRUE(assets) << assets.error().what();
+                                   auto loaded = (*assets)->json("/target.json");
+                                   ASSERT_TRUE(loaded) << loaded.error().what();
+                                   EXPECT_EQ(*loaded, Json(JsonObject{{"base", true},
+                                                                      {"before", true},
+                                                                      {"committed", true},
+                                                                      {"after", true},
+                                                                      {"later", true}}));
+                               });
 
 const GameTestRegistration ASSETS_PATCH_BURST(
     "AssetsPatchReadTest", "OrderedFilesKeepGroupRollbackAndLuaBoundaries", [](GameTest& fixture) {
@@ -1260,6 +1261,15 @@ const GameTestRegistration JSON_FIELD_PROVENANCE(
         EXPECT_TRUE(exception_summary(read.error()).contains("/profile.json.patch"));
         EXPECT_TRUE(read.error().what().contains("settings_owner"));
         EXPECT_EQ(speed, 7);
+
+        auto origin = (*assets)->origin("/PROFILE.JSON");
+        ASSERT_TRUE(origin);
+        EXPECT_EQ(origin->path, "/profile.json");
+        EXPECT_FALSE((*assets)->origin("/missing.json"));
+        std::weak_ptr<Assets> generation = *assets;
+        assets->reset();
+        EXPECT_TRUE(generation.expired());
+        EXPECT_EQ(origin->provider_diagnostic(), summary->assetProvider);
     });
 
 const GameTestRegistration ASSETS_SOURCE_BYTES_READ_FAILURE(
@@ -1294,6 +1304,10 @@ const GameTestRegistration ASSETS_SOURCE_BYTES_READ_FAILURE(
         auto assets = Assets::create(logger, fixture.root().random(), fixture.root().log_map(),
                                      settings, {original, shadow});
         ASSERT_TRUE(assets) << assets.error().what();
+        auto selected = (*assets)->origin("/raw.txt");
+        ASSERT_TRUE(selected);
+        EXPECT_TRUE(selected->provider_diagnostic().contains("Raw shadow provider"));
+        EXPECT_FALSE(selected->provider_diagnostic().contains("raw_original"));
         ASSERT_TRUE(File::remove(File::relative_to(original, "raw.txt")));
         auto loaded = (*assets)->json("/caller.json");
         ASSERT_FALSE(loaded);

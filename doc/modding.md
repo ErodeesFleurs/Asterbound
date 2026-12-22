@@ -292,6 +292,20 @@ include this information in `Lua session failure` even when the game recovers.
 For equipment and status scripts the entity is the wearer, not the item or effect.
 World and interface scripts have no implicit entity owner.
 
+`Name` is the internal type or item identifier, not a player's display name.
+`Config` and `Config provider` identify the base definition selected by the
+catalog, independently of the failing Lua script or nested asset. An override
+can change the reported type without changing the file that was used. These
+fields do not identify which patch changed a particular value. Inline or
+restored data without a known definition omits that attribution. For plants,
+`Image provider` identifies the currently indexed sprite, not the plant's author.
+
+Depending on the entity, the report can include species, level and variant
+seed, equipment names, stack size, tile and orientation, projectile source ID,
+occupied vehicle seats or stagehand scripts. Seat names are defined by the
+vehicle; a passenger is not necessarily the driver. The snapshot excludes
+player names, item parameters and script storage.
+
 ### What provider information means
 
 Lua runtime errors retain their original traceback and append a deduplicated `Lua source providers` summary for scripts on the failed stack, including coroutine failures. Engine-loaded scripts use their actual loaded provider: the mod's `friendlyName`, internal `name`, and directory or `.pak` path. Syntax and indexed-script read failures also include provider context. Missing or invalid optional metadata falls back to the source path. Chunk names remain unchanged; provider snapshots are recorded during loading, not by scanning mods every frame.

@@ -304,6 +304,12 @@ ItemDescriptor ArmorWearer::item_descriptor(std::size_t slot) const {
     return {};
 }
 
+std::string_view ArmorWearer::item_name(std::size_t slot) const& {
+    if (slot < armors_.size() && armors_[slot].item)
+        return armors_[slot].item->name_ref().utf8();
+    return {};
+}
+
 bool ArmorWearer::set_cosmetic_item(std::size_t slot, std::shared_ptr<ArmorItem> item) {
     if (slot >= SLOT_COUNT - EXTRA_COSMETIC_BEGIN)
         return false;

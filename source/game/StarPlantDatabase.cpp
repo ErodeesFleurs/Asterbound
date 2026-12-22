@@ -302,8 +302,9 @@ PlantDatabase::create(ResourceInputs<PlantDatabase> const& inputs, Root& root) {
         for (auto const& files : {*stems, *foliages, *grasses, *bushes})
             if (auto queued = assets.queue_jsons(files.get()); !queued)
                 return std::unexpected(std::move(queued.error()));
-        auto read = [&](CaseInsensitiveStringSet const& files,
-                        ConfigMap& configs) -> std::expected<void, StarException> {
+        using Kind = PlantDefinition::Kind;
+        auto read = [&](CaseInsensitiveStringSet const& files, ConfigMap& configs,
+                        std::optional<Kind> kind) -> std::expected<void, StarException> {
             for (auto const& scannedFile : files) {
                 String const& file = scannedFile.string();
                 auto loaded = [&]() -> std::expected<void, StarException> {
@@ -315,8 +316,14 @@ PlantDatabase::create(ResourceInputs<PlantDatabase> const& inputs, Root& root) {
                         return std::unexpected(std::move(name.error()));
                     // The first path in the asset scan order wins a duplicate name.
                     // Settings are immutable and can share the asset's JSON storage.
+                    std::shared_ptr<PlantDefinition const> definition;
+                    if (kind)
+                        definition = std::make_shared<PlantDefinition const>(
+                            *kind, assets.origin(file), *kind == Kind::Tree ? String{} : *name,
+                            String{});
                     configs.insert(std::move(*name),
-                                   Config{AssetPath::directory(file), std::move(*config)});
+                                   Config{AssetPath::directory(file), std::move(*config),
+                                          std::move(definition)});
                     return {};
                 }();
                 if (!loaded)
@@ -326,13 +333,14 @@ PlantDatabase::create(ResourceInputs<PlantDatabase> const& inputs, Root& root) {
             }
             return {};
         };
-        if (auto result = read(stems->get(), database->treeStemConfigs_); !result)
+        if (auto result = read(stems->get(), database->treeStemConfigs_, Kind::Tree); !result)
             return result;
-        if (auto result = read(foliages->get(), database->treeFoliageConfigs_); !result)
+        if (auto result = read(foliages->get(), database->treeFoliageConfigs_, std::nullopt);
+            !result)
             return result;
-        if (auto result = read(grasses->get(), database->grassConfigs_); !result)
+        if (auto result = read(grasses->get(), database->grassConfigs_, Kind::Grass); !result)
             return result;
-        return read(bushes->get(), database->bushConfigs_);
+        return read(bushes->get(), database->bushConfigs_, Kind::Bush);
     }();
     if (!load)
         return std::unexpected(
@@ -453,6 +461,7 @@ PlantDatabase::resolve_tree_variant_(String const& stemName, Config const& stemC
         return std::unexpected(std::move(damage.error()));
 
     variant.stemName = stemName;
+    variant.definition = stemConfig.definition;
     variant.stemDirectory = stemConfig.directory;
     variant.stemSettings = stemConfig.settings;
     variant.stemHueShift = stemHueShift;
@@ -508,6 +517,7 @@ PlantDatabase::build_grass_variant(String const& name, float hueShift) const {
         .ceiling = *ceiling,
         .ephemeral = *ephemeral,
         .tileDamageParameters = std::move(*damage),
+        .definition = config.definition,
     };
 }
 
@@ -599,6 +609,10 @@ PlantDatabase::build_bush_variant(String const& bushName, float baseHueShift, St
         .ceiling = *ceiling,
         .ephemeral = *ephemeral,
         .tileDamageParameters = std::move(*damage),
+        .definition = modName.empty() ? config.definition
+                                     : std::make_shared<PlantDefinition const>(
+                                           PlantDefinition::Kind::Bush, config.definition->origin,
+                                           bushName, modName),
     };
 }
 

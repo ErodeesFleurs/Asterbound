@@ -11,6 +11,7 @@ import star.tile_damage;
 namespace Star {
 
 class Assets;
+struct AssetOrigin;
 class Root;
 class Plant;
 
@@ -20,6 +21,16 @@ struct PlantDatabaseExceptionTag {
     }
 };
 using PlantDatabaseException = StarError<PlantDatabaseExceptionTag, StarException>;
+
+// Shared by plants generated from a variant, never part of its stored representation.
+// Trees already carry both names in their sapling data.
+struct PlantDefinition {
+    enum class Kind { Tree, Grass, Bush };
+    Kind kind;
+    std::shared_ptr<AssetOrigin const> origin;
+    String name;
+    String modName;
+};
 
 // Configuration for a specific tree variant
 struct TreeVariant {
@@ -45,6 +56,7 @@ struct TreeVariant {
     Json foliageDropConfig{};
 
     TileDamageParameters tileDamageParameters{};
+    std::shared_ptr<PlantDefinition const> definition{};
 };
 
 // Configuration for a specific grass variant
@@ -63,6 +75,8 @@ struct GrassVariant {
     bool ceiling = false;
     bool ephemeral = false;
     TileDamageParameters tileDamageParameters{};
+    std::shared_ptr<PlantDefinition const> definition = std::make_shared<PlantDefinition const>(
+        PlantDefinition::Kind::Grass, nullptr, name, String{});
 };
 
 // Configuration for a specific bush variant
@@ -89,6 +103,8 @@ struct BushVariant {
     bool ceiling = false;
     bool ephemeral = false;
     TileDamageParameters tileDamageParameters{};
+    std::shared_ptr<PlantDefinition const> definition = std::make_shared<PlantDefinition const>(
+        PlantDefinition::Kind::Bush, nullptr, bushName, modName);
 };
 
 class PlantDatabase {
@@ -140,6 +156,7 @@ private:
     struct Config {
         String directory;
         Json settings;
+        std::shared_ptr<PlantDefinition const> definition;
         Json to_json() const;
     };
     using ConfigMap = StringMap<Config>;
@@ -169,6 +186,7 @@ export module star.plant_database;
 export namespace Star {
 using ::Star::PlantDatabaseExceptionTag;
 using ::Star::PlantDatabaseException;
+using ::Star::PlantDefinition;
 using ::Star::TreeVariant;
 using ::Star::GrassVariant;
 using ::Star::BushVariant;

@@ -1149,6 +1149,7 @@ ObjectDatabase::read_config_(String const& path,
         using namespace json_fields;
         auto objectConfig = std::make_shared<ObjectConfig>();
         objectConfig->path = path;
+        objectConfig->origin = assets->origin(path);
         objectConfig->config = std::move(*configResult);
         auto const& config = objectConfig->config;
         auto relativePaths = [&](Json const& value) {

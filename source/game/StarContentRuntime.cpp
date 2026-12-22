@@ -1148,6 +1148,13 @@ ContentRuntime::assets_(ContentSnapshot const& content) {
     });
 }
 
+std::shared_ptr<Assets const> ContentRuntime::loaded_assets() {
+    auto content = capture();
+    auto& slot = content.generation_->catalogs.assets;
+    std::unique_lock lock(slot.mutex, std::try_to_lock);
+    return lock ? slot.value : nullptr;
+}
+
 std::expected<AssetGraph, StarException> ContentRuntime::asset_graph() {
     auto content = capture();
     auto loaded = content.get<Assets>();

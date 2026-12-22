@@ -50,6 +50,7 @@ class AudioInstance;
 
 class RenderCallback;
 class PlantDrop;
+struct PlantDefinition;
 struct TreeVariant;
 struct GrassVariant;
 struct BushVariant;
@@ -123,6 +124,7 @@ public:
     net_store(NetCompatibilityRules rules = {}) const;
 
     EntityType entity_type() const override;
+    void describe_entity(ExceptionSummary::EntityDetail& detail) const override;
 
     [[nodiscard]] std::expected<void, StarException> init(World& world, EntityId entityId,
                                                           EntityMode mode) override;
@@ -182,6 +184,10 @@ public:
     List<PlantPiece> pieces() const;
     RectF interactive_bound_box() const override;
 private:
+    friend class PlantDrop;
+    static void describe_definition_(ExceptionSummary::EntityDetail& detail,
+                                     std::shared_ptr<PlantDefinition const> const& definition,
+                                     Json const& sapling);
     [[nodiscard]] static std::expected<std::shared_ptr<Plant>, StarException>
     create_uninitialized_(Root& root);
     [[nodiscard]] std::expected<void, StarException> initialize_(ByteArray const& netStore,
@@ -250,6 +256,7 @@ private:
     PieceGeometry pieceGeometry_;
 
     Json descriptions_;
+    std::shared_ptr<PlantDefinition const> definition_;
 
     bool ephemeral_ = false;
 

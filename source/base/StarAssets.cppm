@@ -90,6 +90,15 @@ struct AssetFingerprint {
     bool operator==(AssetFingerprint const&) const = default;
 };
 
+// Catalog definitions can outlive their asset generation. Retain just the
+// selected file and provider identity, not its archive or its patch list.
+struct AssetOrigin {
+    struct Provider;
+    String path;
+    std::shared_ptr<Provider const> provider;
+    std::string provider_diagnostic() const;
+};
+
 // The assets system can load image, font, json, and data assets from a set of
 // sources.  Each source is either a directory on the filesystem or a single
 // packed asset file.
@@ -320,6 +329,7 @@ public:
 
     [[nodiscard]] std::expected<std::optional<AssetFileDescriptor>, StarException>
     asset_descriptor(String const& path) const;
+    [[nodiscard]] std::shared_ptr<AssetOrigin const> origin(String const& path) const;
 
     // The name of the asset source within which the path exists.
     [[nodiscard]] std::expected<String, StarException> asset_source(String const& path) const;
@@ -707,6 +717,9 @@ private:
 
     // Maps an asset path to the loaded asset source and vice versa
     BiMap<String, std::shared_ptr<AssetSource>> assetSourcePaths_;
+    mutable std::unordered_map<std::shared_ptr<AssetSource>,
+                               std::shared_ptr<AssetOrigin::Provider const>>
+        originProviders_;
 
     // Maps the source asset name to the source containing it
     CaseInsensitiveStringMap<AssetFileDescriptor> files_;
@@ -734,6 +747,7 @@ using ::Star::Image;
 using ::Star::FramesSpecification;
 using ::Star::AssetIndexStats;
 using ::Star::AssetFingerprint;
+using ::Star::AssetOrigin;
 using ::Star::ContentHash;
 using ::Star::asset_path_range;
 using ::Star::Assets;

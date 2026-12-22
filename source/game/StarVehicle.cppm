@@ -74,6 +74,7 @@ import star.net_element_system;
 
 namespace Star {
 class Root;
+struct AssetOrigin;
 
 struct VehicleExceptionTag {
     static constexpr std::string_view name() {
@@ -112,6 +113,7 @@ public:
     [[nodiscard]] std::expected<void, StarException> disk_load(Json const& diskStore);
 
     EntityType entity_type() const override;
+    void describe_entity(ExceptionSummary::EntityDetail& detail) const override;
     ClientEntityMode client_entity_mode() const override;
 
     [[nodiscard]] std::expected<List<DamageSource>, StarException> damage_sources() const override;
@@ -261,6 +263,8 @@ private:
     [[nodiscard]] std::expected<Json, StarException> config_value_(String const& key,
                                                                    Json defaultValue = {}) const;
 
+    friend class VehicleDatabase;
+    std::shared_ptr<AssetOrigin const> origin_;
     String typeName_;
     Json baseConfig_;
     Json dynamicConfig_;

@@ -2937,6 +2937,22 @@ std::expected<void, StarException> Player::clear_swap() {
     return {};
 }
 
+void Player::describe_entity(ExceptionSummary::EntityDetail& detail) const {
+    detail.species = identity_.species.utf8();
+    add_entity_asset(detail, config_->origin);
+
+    // Read the live slots, including replicated tools and lounge overrides.
+    if (auto item = tools_->primary_hand_item())
+        detail.fields.emplace_back("Primary hand", item->name_ref().utf8());
+    if (auto item = tools_->alt_hand_item())
+        detail.fields.emplace_back("Alt hand", item->name_ref().utf8());
+    for (auto const& [slot, label] : EQUIPMENT_SLOT_NAMES) {
+        auto name = armor_->item_name(std::to_underlying(slot));
+        if (!name.empty())
+            detail.fields.emplace_back(std::format("Equipment ({})", label), name);
+    }
+}
+
 std::expected<void, StarException> Player::refresh_items() {
     if (is_slave())
         return {};

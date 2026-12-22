@@ -214,6 +214,7 @@ public:
 
     EntityType entity_type() const override;
     ClientEntityMode client_entity_mode() const override;
+    void describe_entity(ExceptionSummary::EntityDetail& detail) const override;
 
     [[nodiscard]] std::expected<void, StarException> init(World& world, EntityId entityId,
                                                           EntityMode mode) override;

@@ -339,6 +339,14 @@ EntityType Monster::entity_type() const {
     return EntityType::Monster;
 }
 
+void Monster::describe_entity(ExceptionSummary::EntityDetail& detail) const {
+    detail.name = monsterVariant_.type.utf8();
+    if (monsterLevel_)
+        detail.fields.emplace_back("Level", std::format("{}", *monsterLevel_));
+    detail.fields.emplace_back("Seed", std::format("{}", monsterVariant_.seed));
+    add_entity_asset(detail, monsterVariant_.origin);
+}
+
 ClientEntityMode Monster::client_entity_mode() const {
     return monsterVariant_.clientEntityMode;
 }

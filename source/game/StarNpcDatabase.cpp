@@ -294,7 +294,8 @@ std::expected<void, StarException> NpcDatabase::initialize_(Assets const& assets
                     NpcException(Star::format("Repeat npc type name '{}'", typeName)));
 
             auto baseType = config.get<String>("baseType", "");
-            types.emplace(std::move(typeName), TypeConfig{std::move(config), std::move(baseType)});
+            types.emplace(std::move(typeName),
+                          TypeConfig{std::move(config), std::move(baseType), assets.origin(file)});
 
             return {};
         }();
@@ -326,7 +327,7 @@ std::expected<NpcVariant, StarException> NpcDatabase::generate_npc_variant(
 
     RandomSource randSource(seed);
 
-    auto result6 = build_config(typeName, overrides);
+    auto result6 = build_config_(typeName, overrides, variant);
     if (!result6)
         return std::unexpected(std::move(result6.error()));
     auto config = std::move(*result6);
@@ -690,7 +691,7 @@ NpcDatabase::read_npc_variant(ByteArray const& data, NetCompatibilityRules rules
     if (!result108)
         return std::unexpected(std::move(result108.error()));
 
-    auto result109 = build_config(variant.typeName, variant.overrides);
+    auto result109 = build_config_(variant.typeName, variant.overrides, variant);
     if (!result109)
         return std::unexpected(std::move(result109.error()));
     auto config = std::move(*result109);
@@ -815,7 +816,7 @@ NpcDatabase::read_npc_variant_from_json(Json const& data) const {
     if (!header)
         return std::unexpected(std::move(header.error()));
 
-    auto result161 = build_config(variant.typeName, variant.overrides);
+    auto result161 = build_config_(variant.typeName, variant.overrides, variant);
     if (!result161)
         return std::unexpected(std::move(result161.error()));
     auto config = std::move(*result161);
@@ -973,6 +974,12 @@ std::expected<List<Drawable>, StarException> NpcDatabase::npc_portrait(
 
 std::expected<Json, StarException> NpcDatabase::build_config(String const& typeName,
                                                              Json const& overrides) const {
+    return build_config_(typeName, overrides, std::nullopt);
+}
+
+std::expected<Json, StarException> NpcDatabase::build_config_(
+    String const& typeName, Json const& overrides,
+    std::optional<std::reference_wrapper<NpcVariant>> variant) const {
     // Inheritance is right-associated: each parent receives the already merged
     // child as its override. Flattening first changes object/scalar transitions.
     Json config = overrides;
@@ -984,7 +991,11 @@ std::expected<Json, StarException> NpcDatabase::build_config(String const& typeN
         auto type = npcTypes_.get(current.get());
         if (!type)
             return std::unexpected(std::move(type.error()));
-        auto const& [base, parent] = type->get();
+        auto const& [base, parent, origin] = type->get();
+        if (variant) {
+            variant->get().origin = origin;
+            variant.reset();  // Attribute the concrete type, not an inherited base.
+        }
         config = json_merge(base, config);
         if (!parent)
             return std::unexpected(parent.error());

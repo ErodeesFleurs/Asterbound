@@ -9,6 +9,7 @@ import star.damage_types;
 import star.data_stream;
 import star.data_stream_devices;
 import star.data_stream_extra;
+import star.entity;
 import star.file;
 import star.force_regions;
 import star.format;
@@ -188,6 +189,15 @@ const GameTestRegistration PROJECTILE_TEMPLATE_CONTRACTS(
         if (!GameTest::check(master && override && nullOverride,
                              "default and override projectiles spawn"))
             return;
+        auto failure = with_entity_context(inherited.error(), **master, "update");
+        auto const& diagnostic = *failure.diagnostic_summary();
+        ASSERT_TRUE(diagnostic.entity);
+        EXPECT_EQ(diagnostic.entity->name, "templateFixture");
+        EXPECT_EQ(diagnostic.entity->configPath, "/projectiles/templates.projectile");
+        EXPECT_TRUE(diagnostic.entity->configProvider.contains("projectile_template_fixture"));
+        EXPECT_EQ(diagnostic.asset, inheritedSummary->asset);
+        EXPECT_EQ(diagnostic.assetProvider, inheritedSummary->assetProvider);
+        EXPECT_EQ(diagnostic.json, inheritedSummary->json);
         auto const& defaultMovement = (*master)->movement_controller().parameters();
         auto const& overrideMovement = (*override)->movement_controller().parameters();
         auto const& nullMovement = (*nullOverride)->movement_controller().parameters();

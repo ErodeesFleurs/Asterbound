@@ -187,8 +187,7 @@ ActiveItem::create(Root& root, Json const& config, String const& directory,
 }
 
 std::expected<std::shared_ptr<Item>, StarException> ActiveItem::clone() const {
-    return create(root(), config(), directory(), parameters())
-        .transform([](std::shared_ptr<ActiveItem> item) -> std::shared_ptr<Item> { return item; });
+    return finish_clone(create(root(), config(), directory(), parameters()));
 }
 
 std::expected<void, StarException> ActiveItem::init(ToolUserEntity& owner, ToolHand hand) {

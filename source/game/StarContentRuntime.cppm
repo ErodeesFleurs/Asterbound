@@ -233,6 +233,8 @@ public:
         return std::get<Resolver<T>>(resolvers_)(capture(), Construction::Fresh);
     }
     [[nodiscard]] std::expected<AssetGraph, StarException> asset_graph();
+    // Diagnostic lookups must not start discovery or wait for a catalog build.
+    [[nodiscard]] std::shared_ptr<Assets const> loaded_assets();
     [[nodiscard]] std::expected<void, StarException> load(ResourceKey key);
 
     // A lazy cache producer can run long after its catalog factory. Register

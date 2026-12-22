@@ -53,8 +53,7 @@ AugmentItem::create(Root& root, Json const& config, String const& directory,
 }
 
 std::expected<std::shared_ptr<Item>, StarException> AugmentItem::clone() const {
-    return create(root(), config(), directory(), parameters())
-        .transform([](std::shared_ptr<AugmentItem> item) -> std::shared_ptr<Item> { return item; });
+    return finish_clone(create(root(), config(), directory(), parameters()));
 }
 
 std::expected<StringList, StarException> AugmentItem::augment_scripts() const {

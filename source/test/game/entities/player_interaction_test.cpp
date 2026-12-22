@@ -322,6 +322,12 @@ const GameTestRegistration QUEST_FOCUS(
             !fixture.check(player.inspecting() && player.can_use_tool() && !player.lounging_in(),
                            "standing player can use the scanner"))
             return;
+        auto toolError =
+            with_entity_context(EntityException("tool probe", false), player, "update");
+        if (!fixture.check(toolError.what().contains("scanmode") &&
+                               !toolError.what().contains("inspectionAngles"),
+                           "only the selected tool identifier appears in player diagnostics"))
+            return;
         for (std::size_t i = 0; i < probes.size(); ++i) {
             auto name = probes[i]->inspection_log_name();
             if (!fixture.check(name && *name && **name == String(PROBE_NAMES[i]),

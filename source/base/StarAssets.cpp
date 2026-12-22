@@ -193,21 +193,67 @@ read_patch(AssetSource& source, String const& path, Logger& logger) {
     return std::unexpected(std::move(bytes.error()));
 }
 
+namespace {
+std::string_view provider_field(AssetSource const& source, String const& key) {
+    if (auto value = source.metadata().find_ref(key);
+        value && value->get().is_type(Json::Type::String))
+        return value->get().string_ref()->get().utf8();
+    return {};
+}
+
+std::string describe_provider(std::optional<std::reference_wrapper<String const>> sourcePath,
+                              std::string_view friendlyName, std::string_view name) {
+    auto result = sourcePath ? Star::format("asset source '{}'", sourcePath->get())
+                             : std::string("unregistered asset source");
+    if (!friendlyName.empty())
+        result += Star::format(", friendlyName '{}'", friendlyName);
+    if (!name.empty())
+        result += Star::format(", name '{}'", name);
+    return result;
+}
+}  // namespace
+
 std::string
 Assets::source_diagnostic(AssetSource const& source,
                           std::optional<std::reference_wrapper<String const>> sourcePath) {
-    auto result = sourcePath ? Star::format("asset source '{}'", sourcePath->get())
-                             : std::string("unregistered asset source");
-    auto const& metadata = source.metadata();
-    for (String const& key : {String("friendlyName"), String("name")}) {
-        if (auto value = metadata.find_ref(key)) {
-            // Invalid optional metadata must not hide the error being diagnosed.
-            auto text = value->get().string_ptr();
-            if (text && !(**text).empty())
-                result += Star::format(", {} '{}'", key, **text);
-        }
+    return describe_provider(sourcePath, provider_field(source, "friendlyName"),
+                             provider_field(source, "name"));
+}
+
+struct AssetOrigin::Provider {
+    String path;
+    std::string friendlyName;
+    std::string name;
+};
+
+std::string AssetOrigin::provider_diagnostic() const {
+    return describe_provider(std::cref(provider->path), provider->friendlyName, provider->name);
+}
+
+std::shared_ptr<AssetOrigin const> Assets::origin(String const& path) const {
+    auto key = CaseInsensitiveStringView::create(path);
+    if (!key)
+        return {};
+    std::lock_guard lock(assetsMutex_);
+    auto file = files_.find_ref(*key);
+    if (!file)
+        return {};
+    auto const& descriptor = file->get();
+    auto const& source = descriptor.source;
+    auto& provider = originProviders_[source];
+    if (!provider) {
+        auto sourcePath = assetSourcePaths_.find_left_ref(source);
+        if (!sourcePath)
+            return {};
+        provider =
+            std::make_shared<AssetOrigin::Provider const>(sourcePath->get(),
+                                                          std::string(
+                                                              provider_field(*source,
+                                                                             "friendlyName")),
+                                                          std::string(
+                                                              provider_field(*source, "name")));
     }
-    return result;
+    return std::make_shared<AssetOrigin const>(descriptor.sourceName, provider);
 }
 
 StarException Assets::with_asset_context(StarException error, String const& path,

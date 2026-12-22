@@ -874,6 +874,16 @@ ItemDatabase::create_item_(ItemType type, ItemConfig const& config) const {
 std::expected<std::shared_ptr<Item>, StarException>
 ItemDatabase::try_create_item_(ItemDescriptor const& descriptor, std::optional<float> level,
                                std::optional<std::uint64_t> seed, bool ignoreInvalid) const {
+    auto construct = [&](ItemData const& entry, Json parameters, std::optional<float> itemLevel,
+                         std::optional<std::uint64_t> itemSeed) {
+        auto item = build_item_config_(entry, std::move(parameters), itemLevel, itemSeed)
+                        .and_then([&](ItemConfig const& config) {
+                            return create_item_(entry.type, config);
+                        });
+        if (item)
+            (*item)->origin_ = entry.origin;
+        return item;
+    };
     auto instantiate =
         [&](ItemDescriptor const& current) -> std::expected<std::shared_ptr<Item>, StarException> {
         auto data =
@@ -884,10 +894,7 @@ ItemDatabase::try_create_item_(ItemDescriptor const& descriptor, std::optional<f
         if (!data)
             return std::unexpected(std::move(data.error()));
         auto const& entry = **data;
-        auto item = build_item_config_(entry, current.parameters(), level, seed)
-                        .and_then([&](ItemConfig const& config) {
-                            return create_item_(entry.type, config);
-                        });
+        auto item = construct(entry, current.parameters(), level, seed);
         if (!item && !entry.sourcePath.empty()) {
             return std::unexpected(assets_->with_asset_context(std::move(item.error()),
                                                                entry.sourcePath,
@@ -968,11 +975,8 @@ ItemDatabase::try_create_item_(ItemDescriptor const& descriptor, std::optional<f
         fallbackLevel.reset();
         fallbackSeed.reset();
     }
-    auto fallback = build_item_config_(**fallbackData, std::move(fallbackParameters), fallbackLevel,
-                                       fallbackSeed)
-                        .and_then([&](ItemConfig const& config) {
-                            return create_item_((*fallbackData)->type, config);
-                        });
+    auto fallback =
+        construct(**fallbackData, std::move(fallbackParameters), fallbackLevel, fallbackSeed);
     if (!fallback)
         return std::unexpected(std::move(fallback.error()));
     (*fallback)->set_count(descriptor.count());
@@ -1017,7 +1021,7 @@ std::expected<void, StarException> ItemDatabase::add_item_set_(Assets const& ass
             return std::pair(std::move(*name),
                              ItemData{type, std::move(*friendlyName), std::move(*tags),
                                       std::move(*scripts), std::move(*config), std::move(directory),
-                                      file, true});
+                                      file, assets.origin(file), true});
         }();
         if (!loaded)
             return std::unexpected(
@@ -1038,8 +1042,8 @@ std::expected<void, StarException> ItemDatabase::add_item_set_(Assets const& ass
 
 std::expected<void, StarException> ItemDatabase::add_object_drop_item_(Assets const& assets,
                                                                        Logger& logger,
-                                                                       String const& objectPath,
-                                                                       Json const& objectConfig) {
+                                                                       ObjectConfig const& object) {
+    auto const& objectConfig = object.config;
     auto name = objectConfig.get<String>("objectName");
     if (!name)
         return std::unexpected(std::move(name.error()));
@@ -1084,8 +1088,8 @@ std::expected<void, StarException> ItemDatabase::add_object_drop_item_(Assets co
             ItemException::format("Object drop '{}' shares name with existing item", entry->first));
     entry->second = std::make_shared<ItemData const>(
         ItemData{ItemType::ObjectItem, std::move(*friendlyName), std::move(*tags),
-                 std::move(*scripts), std::move(*config), AssetPath::directory(objectPath),
-                 objectPath});
+                 std::move(*scripts), std::move(*config), AssetPath::directory(object.path),
+                 object.path, object.origin});
     return {};
 }
 
@@ -1144,7 +1148,7 @@ ItemDatabase::add_object_items_(ResourceInputs<ItemDatabase> const& inputs, Logg
         if (!config)
             return std::unexpected(std::move(config.error()));
         if ((*config)->hasObjectItem) {
-            auto added = add_object_drop_item_(assets, logger, (*config)->path, (*config)->config);
+            auto added = add_object_drop_item_(assets, logger, **config);
             if (!added)
                 return std::unexpected(assets.with_asset_context(std::move(added.error()),
                                                                  (*config)->path,
@@ -1260,14 +1264,13 @@ std::expected<void, StarException> ItemDatabase::add_blueprints_(Assets const& a
                 return std::unexpected(std::move(rarity.error()));
             config["rarity"] = String(*rarity);
             config["price"] = base.price();
+            // Generated blueprints have no item file. The recipe defines this item;
+            // the output's directory is only for resolving relative resources.
             items_.insert(std::move(blueprintName),
-                          std::make_shared<ItemData const>(ItemData{ItemType::Blueprint,
-                                                                    std::move(*shortDescription),
-                                                                    {},
-                                                                    {},
-                                                                    std::move(config),
-                                                                    (*baseData)->directory,
-                                                                    {}}));
+                          std::make_shared<ItemData const>(
+                              ItemData{ItemType::Blueprint, std::move(*shortDescription), {}, {},
+                                       std::move(config), (*baseData)->directory, {},
+                                       assets.origin(recipe.sourcePath)}));
             return {};
         }();
         if (!created) {
@@ -1335,14 +1338,11 @@ ItemDatabase::add_codexes_(Assets const& assets, CodexDatabase const& database, 
         merged->insert_or_assign("shortdescription", book->title());
         merged->insert_or_assign("description", book->description());
         merged->insert_or_assign("codexIcon", book->icon());
-        entry->second =
-            std::make_shared<ItemData const>(ItemData{ItemType::Codex,
-                                                      book->title(),
-                                                      {},
-                                                      {},
-                                                      std::move(*merged),
-                                                      book->directory(),
-                                                      book->directory() + book->filename()});
+        auto path = book->directory() + book->filename();
+        auto origin = assets.origin(path);
+        entry->second = std::make_shared<ItemData const>(
+            ItemData{ItemType::Codex, book->title(), {}, {}, std::move(*merged), book->directory(),
+                     std::move(path), std::move(origin)});
     }
     return {};
 }

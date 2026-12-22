@@ -574,6 +574,22 @@ EntityType Vehicle::entity_type() const {
     return EntityType::Vehicle;
 }
 
+void Vehicle::describe_entity(ExceptionSummary::EntityDetail& detail) const {
+    detail.name = typeName_.utf8();
+    add_entity_asset(detail, origin_);
+    if (!in_world() || loungePositions_.empty())
+        return;
+    // Seat names are script-defined; do not assume the first rider is the driver.
+    if (auto riders = entities_lounging()) {
+        for (auto const& [id, index] : *riders) {
+            if (index < loungePositions_.size()) {
+                auto const& seat = loungePositions_.key_at(index)->get();
+                detail.fields.emplace_back("Seat", Star::format("{}: #{}", seat, id));
+            }
+        }
+    }
+}
+
 ClientEntityMode Vehicle::client_entity_mode() const {
     return clientEntityMode_;
 }

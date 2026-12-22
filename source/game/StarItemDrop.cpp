@@ -271,6 +271,12 @@ EntityType ItemDrop::entity_type() const {
     return EntityType::ItemDrop;
 }
 
+void ItemDrop::describe_entity(ExceptionSummary::EntityDetail& detail) const {
+    detail.name = item_->name_ref().utf8();
+    detail.fields.emplace_back("Count", std::format("{}", item_->count()));
+    add_entity_asset(detail, item_->origin());
+}
+
 std::expected<void, StarException> ItemDrop::init(World& world, EntityId entityId,
                                                   EntityMode mode) {
     auto initialized = Entity::init(world, entityId, mode);

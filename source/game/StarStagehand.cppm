@@ -21,6 +21,7 @@ import star.vector;
 
 namespace Star {
 class Root;
+struct AssetOrigin;
 
 class BehaviorState;
 
@@ -53,6 +54,7 @@ public:
     [[nodiscard]] std::expected<void, StarException> uninit() override;
 
     EntityType entity_type() const override;
+    void describe_entity(ExceptionSummary::EntityDetail& detail) const override;
 
     void set_position(Vec2F const& position);
 
@@ -114,6 +116,8 @@ private:
              std::same_as<typename std::invoke_result_t<Function&>::error_type, StarException>
     [[nodiscard]] auto run_script_(Function&& function) -> std::invoke_result_t<Function&>;
 
+    friend class StagehandDatabase;
+    std::shared_ptr<AssetOrigin const> origin_;
     Json config_;
 
     RectF boundBox_;

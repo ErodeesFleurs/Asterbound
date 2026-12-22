@@ -23,8 +23,9 @@ StagehandDatabase::create(ResourceInputs<StagehandDatabase> const& inputs, Root&
     database->stagehandTypes_.reserve(files->get().size());
     for (auto const& scannedFile : files->get()) {
         auto const& file = scannedFile.string();
-        auto registered = assets.json(file).and_then(
-            [&database](Json&& config) { return database->register_type_(std::move(config)); });
+        auto registered = assets.json(file).and_then([&](Json&& config) {
+            return database->register_type_({std::move(config), assets.origin(file)});
+        });
         if (!registered)
             return std::unexpected(
                 StagehandDatabaseException(Star::format("Error loading stagehand type '{}'", file),
@@ -35,11 +36,11 @@ StagehandDatabase::create(ResourceInputs<StagehandDatabase> const& inputs, Root&
     return database;
 }
 
-std::expected<void, StarException> StagehandDatabase::register_type_(Json&& config) {
-    auto type = config.get<String>("type");
+std::expected<void, StarException> StagehandDatabase::register_type_(Definition definition) {
+    auto type = definition.config.get<String>("type");
     if (!type)
         return std::unexpected(std::move(type.error()));
-    auto [entry, inserted] = stagehandTypes_.try_emplace(std::move(*type), std::move(config));
+    auto [entry, inserted] = stagehandTypes_.try_emplace(std::move(*type), std::move(definition));
     if (!inserted)
         return std::unexpected(
             StagehandDatabaseException::format("Repeat stagehand type name '{}'", entry->first));
@@ -53,12 +54,13 @@ StagehandDatabase::create_stagehand(String const& stagehandType, Json const& ove
         return std::unexpected(
             std::move(config.error())
                 .with_context(Star::format("Looking up stagehand type '{}'", stagehandType)));
-    auto stagehand = Stagehand::create(root_, json_merge(config->get(), overrides));
+    auto stagehand = Stagehand::create(root_, json_merge(config->get().config, overrides));
     if (!stagehand)
         return std::unexpected(
             std::move(stagehand.error())
                 .with_context(
                     Star::format("Creating stagehand of requested type '{}'", stagehandType)));
+    (*stagehand)->origin_ = config->get().origin;
     return stagehand;
 }
 

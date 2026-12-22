@@ -199,6 +199,16 @@ EntityType Stagehand::entity_type() const {
     return EntityType::Stagehand;
 }
 
+void Stagehand::describe_entity(ExceptionSummary::EntityDetail& detail) const {
+    if (auto type = config_.find("type");
+        type && *type && (**type).get().is_type(Json::Type::String))
+        detail.name = (**type).get().string_ref()->get().utf8();
+    add_entity_asset(detail, origin_);
+    auto const& scripts = script_ ? script_->scripts() : scripts_;
+    for (auto const& script : scripts)
+        detail.fields.emplace_back("Script", script.utf8());
+}
+
 void Stagehand::set_position(Vec2F const& position) {
     xPosition_.set(position[0]);
     yPosition_.set(position[1]);

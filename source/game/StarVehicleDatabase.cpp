@@ -41,7 +41,8 @@ VehicleDatabase::create(ResourceInputs<VehicleDatabase> const& inputs, Root& roo
                 if (!name)
                     return std::unexpected(std::move(name.error()));
                 auto [entry, inserted] =
-                    database->vehicles_.try_emplace(name->get(), file, std::move(config));
+                    database->vehicles_.try_emplace(name->get(), file, std::move(config),
+                                                    assets.origin(file));
                 if (!inserted)
                     return std::unexpected(
                         VehicleDatabaseException::format("Repeat vehicle name '{}'", entry->first));
@@ -62,8 +63,11 @@ VehicleDatabase::create(String const& vehicleName, Json extraConfig) const {
     if (!configPair)
         return std::unexpected(
             VehicleDatabaseException::format("No such vehicle named '{}'", vehicleName));
-    auto const& [path, config] = configPair->get();
-    return Vehicle::create(root_, config, path, std::move(extraConfig));
+    auto const& [path, config, origin] = configPair->get();
+    auto vehicle = Vehicle::create(root_, config, path, std::move(extraConfig));
+    if (vehicle)
+        (*vehicle)->origin_ = origin;
+    return vehicle;
 }
 
 std::expected<std::shared_ptr<Vehicle>, StarException>

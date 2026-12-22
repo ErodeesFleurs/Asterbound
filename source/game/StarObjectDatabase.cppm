@@ -55,6 +55,7 @@ namespace Star {
 
 class Root;
 class Assets;
+struct AssetOrigin;
 class MaterialDatabase;
 class ImageMetadataDatabase;
 class World;
@@ -165,6 +166,7 @@ struct ObjectConfig {
                            std::optional<Direction> directionAffinity = {});
 
     String path;
+    std::shared_ptr<AssetOrigin const> origin;
     // The JSON values that were used to configure this Object
     Json config;
 

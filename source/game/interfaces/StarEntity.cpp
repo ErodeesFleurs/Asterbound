@@ -22,6 +22,9 @@ import star.entity;
 import star.world;
 import star.world_server;
 import star.world_client;
+import star.assets;
+import star.root;
+import star.content_runtime;
 
 import star.byte_array;
 import star.rect;
@@ -77,6 +80,11 @@ StarException attach_entity(StarException error, EntityType type, std::string_vi
         detail->mode = *binding.mode == EntityMode::Master ? "Master" : "Slave";
     if (source) {
         auto const& entity = source->get();
+        entity.describe_entity(*detail);
+        detail->name.resize(diagnostic_label(detail->name).size());
+        detail->species.resize(diagnostic_label(detail->species).size());
+        for (auto& [label, value] : detail->fields)
+            value.resize(diagnostic_label(value).size());
         if (type != EntityType::Player) {
             if (auto uniqueId = entity.unique_id()) {
                 detail->uniqueId = std::move(*uniqueId).utf8();
@@ -94,6 +102,22 @@ StarException attach_entity(StarException error, EntityType type, std::string_vi
     return std::move(error).with_summary(std::move(summary));
 }
 }  // namespace
+
+void add_entity_asset(ExceptionSummary::EntityDetail& detail,
+                      std::shared_ptr<AssetOrigin const> const& origin) {
+    if (origin) {
+        detail.configPath = origin->path.utf8();
+        detail.configProvider = origin->provider_diagnostic();
+    }
+}
+
+void add_entity_image(ExceptionSummary::EntityDetail& detail, Root& root, String const& basePath) {
+    detail.imagePath = basePath.utf8();
+    if (auto assets = root.content().loaded_assets()) {
+        if (auto origin = assets->origin(basePath))
+            detail.imageProvider = origin->provider_diagnostic();
+    }
+}
 
 StarException with_entity_context(StarException error, EntityType type, std::string_view stage,
                                   EntityDiagnosticBinding binding) {

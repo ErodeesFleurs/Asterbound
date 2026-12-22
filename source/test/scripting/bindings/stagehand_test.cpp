@@ -1085,6 +1085,9 @@ const GameTestRegistration STAGEHAND_CATALOG(
         };
         if (!checked(File::create_directory(overlay), "create the isolated catalog overlay") ||
             !checked(put("preload.config", "[]"), "give the isolated catalog no preloads") ||
+            !checked(put("_metadata",
+                         R"({"name":"stagehand_source","friendlyName":"Stagehand Pack"})"),
+                     "identify the defining source") ||
             !checked(
                 put("a.stagehand",
                     R"({"type":"CaseProbe","position":[12,34],"meta":{"old":7,"overridden":8}})"),
@@ -1135,6 +1138,21 @@ const GameTestRegistration STAGEHAND_CATALOG(
                             (*merged)->config_value("meta.old") == Json(7),
                         "a type override changes the entity's reported type without replacing its "
                         "requested catalog definition");
+        auto error =
+            with_entity_context(EntityException("stagehand probe", false), **merged, "update");
+        auto const& origin = error.diagnostic_summary()->entity;
+        GameTest::check(origin && origin->name == "caseprobe" &&
+                            origin->configPath == "/a.stagehand" &&
+                            origin->configProvider.contains("Stagehand Pack") &&
+                            origin->configProvider.contains("stagehand_source"),
+                        "the effective type does not redirect the original config provider");
+        auto restored = Stagehand::create(**root, *defaultConfig);
+        if (!checked(restored, "restore an inline stagehand config"))
+            return;
+        auto inlineError =
+            with_entity_context(EntityException("inline", false), **restored, "update");
+        GameTest::check(inlineError.diagnostic_summary()->entity->configPath.empty(),
+                        "a type spelling alone cannot establish a saved stagehand's provider");
 
         auto unknown = (*catalog)->create_stagehand("CASEPROBE");
         GameTest::check(!unknown && unknown.error().is<MapException>() &&

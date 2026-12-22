@@ -25,6 +25,7 @@ import star.status_types;
 namespace Star {
 
 class Assets;
+struct AssetOrigin;
 class Root;
 class Projectile;
 
@@ -57,6 +58,7 @@ struct ProjectileConfig {
     Json config;
 
     String typeName;
+    std::shared_ptr<AssetOrigin const> origin;
     String directory;
     String description;
     RectF boundBox{-5, -5, 5, 5};

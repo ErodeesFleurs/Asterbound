@@ -187,6 +187,7 @@ std::expected<void, StarException> MonsterDatabase::initialize_(Assets const& as
 
             auto& monsterType = self.get().monsterTypes_[*typeName];
             monsterType.typeName = std::move(*typeName);
+            monsterType.origin = assets.origin(file);
             using namespace json_fields;
             auto relativePath = [&](Json const& value) {
                 return value.as<String>().transform(
@@ -882,6 +883,7 @@ MonsterDatabase::produce_monster_(String const& typeName, std::uint64_t seed,
 
     MonsterVariant variant;
     variant.type = typeName;
+    variant.origin = monsterType.origin;
     variant.shortDescription = monsterType.shortDescription;
     variant.description = monsterType.description;
     variant.seed = seed;

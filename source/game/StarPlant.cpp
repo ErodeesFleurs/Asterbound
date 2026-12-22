@@ -177,6 +177,7 @@ std::expected<void, StarException> Plant::initialize_(TreeVariant const& config,
 
     ceiling_ = config.ceiling;
     fallsWhenDead_ = true;
+    definition_ = config.definition;
     descriptions_ = config.descriptions;
     ephemeral_ = config.ephemeral;
     tileDamageParameters_ = config.tileDamageParameters;
@@ -521,6 +522,7 @@ std::expected<void, StarException> Plant::initialize_(GrassVariant const& config
                                                       std::uint64_t seed) {
     if (!is_finite(config.hueShift))
         return std::unexpected(PlantException::format("Grass hue shift must be finite"));
+    definition_ = config.definition;
     ceiling_ = config.ceiling;
     descriptions_ = config.descriptions;
     ephemeral_ = config.ephemeral;
@@ -566,6 +568,7 @@ std::expected<void, StarException> Plant::initialize_(BushVariant const& config,
                                                       std::uint64_t seed) {
     if (!is_finite(config.baseHueShift) || !is_finite(config.modHueShift))
         return std::unexpected(PlantException::format("Bush hue shifts must be finite"));
+    definition_ = config.definition;
     ceiling_ = config.ceiling;
     descriptions_ = config.descriptions;
     ephemeral_ = config.ephemeral;
@@ -713,6 +716,42 @@ Plant::Plant(Root& root) : Entity(root) {}
 
 EntityType Plant::entity_type() const {
     return EntityType::Plant;
+}
+
+void Plant::describe_definition_(ExceptionSummary::EntityDetail& detail,
+                                 std::shared_ptr<PlantDefinition const> const& definition,
+                                 Json const& sapling) {
+    if (definition) {
+        add_entity_asset(detail, definition->origin);
+        if (definition->kind != PlantDefinition::Kind::Tree) {
+            detail.name = definition->name.utf8();
+            detail.fields.emplace_back("Plant type",
+                                       definition->kind == PlantDefinition::Kind::Grass ? "Grass"
+                                                                                       : "Bush");
+            if (!definition->modName.empty())
+                detail.fields.emplace_back("Bush mod", definition->modName.utf8());
+            return;
+        }
+    }
+
+    // Saved plants and network replicas can retain sapling names, but not the
+    // original catalog. Never infer a config path from a currently installed stem.
+    if (sapling.type() != Json::Type::Object)
+        return;
+    auto stem = sapling.opt<String>("stemName");
+    if (stem && *stem)
+        detail.name = std::move(**stem).utf8();
+    auto foliage = sapling.opt<String>("foliageName");
+    if (foliage && *foliage && !(**foliage).empty())
+        detail.fields.emplace_back("Foliage", std::move(**foliage).utf8());
+    if (definition || !detail.name.empty() || (foliage && *foliage))
+        detail.fields.emplace_back("Plant type", "Tree");
+}
+
+void Plant::describe_entity(ExceptionSummary::EntityDetail& detail) const {
+    describe_definition_(detail, definition_, saplingDropConfig_);
+    if (detail.configPath.empty() && !pieces_.empty())
+        add_entity_image(detail, root(), pieces_.front().imagePath.basePath);
 }
 
 std::expected<void, StarException> Plant::init(World& world, EntityId entityId, EntityMode mode) {
@@ -1502,6 +1541,7 @@ std::expected<void, StarException> Plant::publish_fall_(World& world, PendingFal
                 if (!drop)
                     return std::unexpected(std::move(drop.error()));
                 pending.unpublishedDrop = std::move(*drop);
+                pending.unpublishedDrop->definition_ = definition_;
             }
             if (auto added = world.add_entity(pending.unpublishedDrop); !added)
                 return added;

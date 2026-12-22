@@ -482,6 +482,14 @@ EntityType Npc::entity_type() const {
     return EntityType::Npc;
 }
 
+void Npc::describe_entity(ExceptionSummary::EntityDetail& detail) const {
+    detail.name = npcVariant_.typeName.utf8();
+    detail.species = npcVariant_.species.utf8();
+    detail.fields.emplace_back("Level", std::format("{}", npcVariant_.level));
+    detail.fields.emplace_back("Seed", std::format("{}", npcVariant_.seed));
+    add_entity_asset(detail, npcVariant_.origin);
+}
+
 ClientEntityMode Npc::client_entity_mode() const {
     return clientEntityMode_;
 }

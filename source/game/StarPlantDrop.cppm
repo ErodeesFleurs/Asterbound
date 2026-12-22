@@ -22,6 +22,7 @@ import star.vector;
 
 namespace Star {
 class Root;
+struct PlantDefinition;
 
 class RenderCallback;
 class AudioInstance;
@@ -47,6 +48,7 @@ public:
     net_store(NetCompatibilityRules rules = {});
 
     EntityType entity_type() const override;
+    void describe_entity(ExceptionSummary::EntityDetail& detail) const override;
 
     [[nodiscard]] std::expected<void, StarException> init(World& world, EntityId entityId,
                                                           EntityMode mode) override;
@@ -180,6 +182,7 @@ private:
     Json stemConfig_;
     Json foliageConfig_;
     Json saplingConfig_;
+    std::shared_ptr<PlantDefinition const> definition_;
     bool master_ = false;  // Serialized: the first segment owns the break sounds.
     NetElementBool spawnedDrops_;
     std::unique_ptr<ItemDelivery> itemDelivery_;

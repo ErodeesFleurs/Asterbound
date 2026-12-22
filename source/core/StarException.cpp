@@ -46,9 +46,12 @@ void append_native_error(TextBuffer& buffer, std::string_view type, std::string_
 }  // namespace
 
 bool ExceptionSummary::EntityDetail::same_origin(EntityDetail const& other) const {
-    // Movement must not defeat script error rate limiting.
+    // Moving, changing seats or consuming items must not defeat rate limiting.
     return id == other.id && type == other.type && mode == other.mode && stage == other.stage &&
-           world == other.world && uniqueId == other.uniqueId;
+           world == other.world && uniqueId == other.uniqueId && name == other.name &&
+           species == other.species && configPath == other.configPath &&
+           configProvider == other.configProvider && imagePath == other.imagePath &&
+           imageProvider == other.imageProvider;
 }
 
 void ExceptionSummary::EntityDetail::append_to(TextBuffer& buffer) const {
@@ -60,6 +63,20 @@ void ExceptionSummary::EntityDetail::append_to(TextBuffer& buffer) const {
         std::format_to(std::back_inserter(buffer), " ({})", mode);
     if (!stage.empty())
         std::format_to(std::back_inserter(buffer), "\n    Stage: {}", stage);
+    if (!name.empty())
+        std::format_to(std::back_inserter(buffer), "\n    Name: {:?}", name);
+    if (!species.empty())
+        std::format_to(std::back_inserter(buffer), "\n    Species: {:?}", species);
+    for (auto const& [label, value] : fields)
+        std::format_to(std::back_inserter(buffer), "\n    {}: {:?}", label, value);
+    if (!configPath.empty())
+        std::format_to(std::back_inserter(buffer), "\n    Config: {:?}", configPath);
+    if (!configProvider.empty())
+        std::format_to(std::back_inserter(buffer), "\n    Config provider: {:?}", configProvider);
+    if (!imagePath.empty())
+        std::format_to(std::back_inserter(buffer), "\n    Image: {:?}", imagePath);
+    if (!imageProvider.empty())
+        std::format_to(std::back_inserter(buffer), "\n    Image provider: {:?}", imageProvider);
     if (!uniqueId.empty())
         std::format_to(std::back_inserter(buffer), "\n    Unique ID: {:?}", uniqueId);
     if (position)

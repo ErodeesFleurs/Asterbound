@@ -348,12 +348,17 @@ TEST(ExceptionTest, RepeatedScriptDiagnosticsKeepDistinctIdentitiesAndReset) {
     entity.id = 17;
     entity.stage = "update";
     entity.world = "CelestialWorld:1:2:3:4";
+    entity.name = "poptop";
+    entity.configPath = "/monsters/poptop.monstertype";
+    entity.configProvider = "monster-provider";
+    entity.fields.emplace_back("Variant", "a\nb");
     auto report = [&] {
         summary.entity = std::make_shared<ExceptionSummary::EntityDetail const>(entity);
         return logger.error_exception("Lua session failure", error.with_summary(summary));
     };
     ASSERT_TRUE(report());
     entity.position = std::array{123.5f, 42.0f};
+    entity.fields[0].second = "different state";
     ASSERT_TRUE(report());
     ASSERT_EQ(sink->records.size(), 2u);
     EXPECT_NE(sink->records[0].second.find("monster #17"), std::string::npos);
@@ -365,6 +370,16 @@ TEST(ExceptionTest, RepeatedScriptDiagnosticsKeepDistinctIdentitiesAndReset) {
     ASSERT_EQ(sink->records.size(), 6u);
     EXPECT_NE(sink->records[2].second.find("monster #18"), std::string::npos);
     EXPECT_NE(sink->records[4].second.find("CelestialWorld:1:2:3:5"), std::string::npos);
+    for (auto const& [level, text] : sink->records) {
+        EXPECT_TRUE(text.contains("poptop.monstertype"));
+        EXPECT_TRUE(text.contains("monster-provider"));
+        EXPECT_FALSE(text.contains("a\nb"));
+    }
+    EXPECT_TRUE(sink->records[0].second.contains("a\\nb"));
+    entity.configProvider = "override-provider";
+    ASSERT_TRUE(report());
+    ASSERT_EQ(sink->records.size(), 8u);
+    EXPECT_TRUE(sink->records[6].second.contains("override-provider"));
 }
 
 TEST(ExceptionTest, ScriptRepeatFilteringDoesNotHideNativeErrorsOrNewDebugDetails) {

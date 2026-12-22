@@ -459,6 +459,16 @@ EntityType Object::entity_type() const {
     return EntityType::Object;
 }
 
+void Object::describe_entity(ExceptionSummary::EntityDetail& detail) const {
+    detail.name = config_->name.utf8();
+    add_entity_asset(detail, config_->origin);
+    auto tile = tile_position();
+    detail.fields.emplace_back("Tile", std::format("({}, {})", tile[0], tile[1]));
+    if (orientationIndex_ != npos)
+        detail.fields.emplace_back("Orientation", std::to_string(orientationIndex_));
+    detail.fields.emplace_back("Facing", direction() == Direction::Left ? "left" : "right");
+}
+
 ClientEntityMode Object::client_entity_mode() const {
     return clientEntityMode_;
 }

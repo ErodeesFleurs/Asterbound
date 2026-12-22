@@ -23,6 +23,7 @@ class Root;
 
 class Rebuilder;
 class Player;
+struct AssetOrigin;
 
 struct PlayerExceptionTag {
     static constexpr std::string_view name() {
@@ -68,9 +69,10 @@ public:
           deploymentConfig(std::move(deployment)) {}
 
     [[nodiscard]] static std::expected<std::shared_ptr<PlayerConfig const>, StarException>
-    create(Root& root, Json const& json);
+    create(Root& root, Json const& json, std::shared_ptr<AssetOrigin const> origin = {});
 
     std::uint64_t publication;
+    std::shared_ptr<AssetOrigin const> origin;
     HumanoidIdentity defaultIdentity;
     Humanoid::HumanoidTiming humanoidTiming;
 

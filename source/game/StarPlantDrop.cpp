@@ -247,6 +247,12 @@ EntityType PlantDrop::entity_type() const {
     return EntityType::PlantDrop;
 }
 
+void PlantDrop::describe_entity(ExceptionSummary::EntityDetail& detail) const {
+    Plant::describe_definition_(detail, definition_, saplingConfig_);
+    if (detail.configPath.empty() && !pieces_.empty())
+        add_entity_image(detail, root(), pieces_.front().image.basePath);
+}
+
 std::expected<void, StarException> PlantDrop::init(World& world, EntityId entityId,
                                                    EntityMode mode) {
     if (auto initialized = Entity::init(world, entityId, mode); !initialized)

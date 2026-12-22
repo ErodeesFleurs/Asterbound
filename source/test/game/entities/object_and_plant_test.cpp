@@ -33,6 +33,7 @@ import star.game_test;
 import star.root;
 import star.random;
 import star.logging;
+import star.entity;
 import star.entity_rendering;
 import star.entity_rendering_types;
 import star.particle;
@@ -49,6 +50,7 @@ import star.tile_damage;
 import star.tile_entity;
 import star.plant;
 import star.plant_database;
+import star.plant_drop;
 import star.universe_client;
 import star.world_client;
 import star.world_server;
@@ -571,6 +573,87 @@ const GameTestRegistration PLANT_GENERATION_LEGACY_ORDER(
             ASSERT_TRUE(invalidBranch);
             malformed.stemSettings = *invalidBranch;
             EXPECT_FALSE(Plant::create(root, malformed, TREE_SEED));
+        }
+    });
+
+const GameTestRegistration PLANT_DIAGNOSTIC_ORIGINS(
+    "EntityDiagnostic", "PlantDefinitionsAndSerializedPieces", [](GameTest& fixture) {
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto isolated = effect_test_root(
+            fixture, *directory,
+            {{"_metadata", R"({"name":"plant-diagnostic-source"})"},
+             {"probe.modularstem", R"({
+                "name":"diagnostic-stem","description":"Display text",
+                "base":{"base":{"image":"/items/materials/dirt.png",
+                                "attachment":{"bx":0,"by":0,"x":0,"y":8}}},
+                "middle":{},"middleMinSize":0,"middleMaxSize":0
+             })"},
+             {"probe.modularfoliage", R"({"name":"diagnostic-leaves"})"},
+             {"probe.grass", R"({"name":"diagnostic-grass","images":["/items/materials/dirt.png"]})"},
+             {"probe.bush", R"({"name":"diagnostic-bush","ceiling":false,
+                "shapes":[{"base":"/items/materials/dirt.png","mods":{"red":[""]}}]})"}},
+            true);
+        ASSERT_TRUE(isolated) << isolated.error().what();
+        auto& root = **isolated;
+        auto catalog = root.content().get<PlantDatabase>();
+        ASSERT_TRUE(catalog) << catalog.error().what();
+        auto snapshot = [](Entity const& entity) {
+            auto error = with_entity_context(EntityException("failed", false), entity, "render");
+            return error.diagnostic_summary()->entity;
+        };
+        auto grass = (*catalog)->build_grass_variant("diagnostic-grass", 0);
+        ASSERT_TRUE(grass) << grass.error().what();
+        auto grassPlant = Plant::create(root, *grass, 1);
+        ASSERT_TRUE(grassPlant) << grassPlant.error().what();
+        auto grassDetail = snapshot(**grassPlant);
+        ASSERT_TRUE(grassDetail);
+        EXPECT_EQ(grassDetail->name, "diagnostic-grass");
+        EXPECT_EQ(grassDetail->configPath, "/probe.grass");
+
+        auto bush = (*catalog)->build_bush_variant("diagnostic-bush", 0, "red", 0);
+        ASSERT_TRUE(bush) << bush.error().what();
+        auto bushPlant = Plant::create(root, *bush, 1);
+        ASSERT_TRUE(bushPlant) << bushPlant.error().what();
+        auto bushDetail = snapshot(**bushPlant);
+        ASSERT_TRUE(bushDetail);
+        EXPECT_EQ(bushDetail->name, "diagnostic-bush");
+        EXPECT_EQ(bushDetail->configPath, "/probe.bush");
+        using Field = std::pair<std::string, std::string>;
+        EXPECT_TRUE(std::ranges::contains(bushDetail->fields, Field{"Bush mod", "red"}));
+
+        auto tree = (*catalog)->build_tree_variant("diagnostic-stem", 12, "diagnostic-leaves", 0);
+        ASSERT_TRUE(tree) << tree.error().what();
+        auto plant = Plant::create(root, *tree, 1);
+        ASSERT_TRUE(plant) << plant.error().what();
+        auto treeDetail = snapshot(**plant);
+        ASSERT_TRUE(treeDetail);
+        EXPECT_EQ(treeDetail->name, "diagnostic-stem");
+        EXPECT_EQ(treeDetail->configPath, "/probe.modularstem");
+        EXPECT_NE(treeDetail->configProvider.find("plant-diagnostic-source"), std::string::npos);
+
+        // The same stem still exists, but saved pieces do not prove its provenance.
+        auto stored = (*plant)->disk_store();
+        ASSERT_TRUE(stored) << stored.error().what();
+        auto restored = Plant::create(root, *stored);
+        ASSERT_TRUE(restored) << restored.error().what();
+        auto sapling = stored->get("saplingDropConfig");
+        ASSERT_TRUE(sapling);
+        auto drop = PlantDrop::create(root, (*plant)->pieces(), {}, {}, "Display text", false,
+                                      {}, {}, *sapling, true, 0);
+        ASSERT_TRUE(drop) << drop.error().what();
+        auto wire = (*drop)->net_store();
+        ASSERT_TRUE(wire) << wire.error().what();
+        auto replica = PlantDrop::create(root, *wire);
+        ASSERT_TRUE(replica) << replica.error().what();
+        for (auto const& detail : {snapshot(**restored), snapshot(**replica)}) {
+            ASSERT_TRUE(detail);
+            EXPECT_EQ(detail->name, "diagnostic-stem");
+            EXPECT_TRUE(std::ranges::contains(detail->fields, Field{"Foliage", "diagnostic-leaves"}));
+            EXPECT_TRUE(detail->configPath.empty());
+            EXPECT_TRUE(detail->configProvider.empty());
+            EXPECT_EQ(detail->imagePath, "/items/materials/dirt.png");
+            EXPECT_FALSE(detail->imageProvider.empty());
         }
     });
 

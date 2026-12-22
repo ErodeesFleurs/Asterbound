@@ -590,6 +590,18 @@ const GameTestRegistration NPC_INHERITANCE_AND_LEGACY_VARIANT(
             EXPECT_EQ(result->damageTeam, 7u);
             EXPECT_EQ(result->damageTeamType, generated->damageTeamType);
             EXPECT_EQ(catalog.write_npc_variant(*result, rules), *bytes);
+            auto npc = catalog.create_npc(std::move(*result));
+            ASSERT_TRUE(npc) << npc.error().what();
+            ExceptionSummary::EntityDetail detail{};
+            (*npc)->describe_entity(detail);
+            EXPECT_EQ(detail.name, "npc-fixture-child");
+            EXPECT_EQ(detail.species, "human");
+            EXPECT_EQ(detail.configPath, "/npc-fixture-child.npctype");
+            EXPECT_FALSE(detail.configProvider.empty());
+            using Field = std::pair<std::string, std::string>;
+            EXPECT_TRUE(std::ranges::contains(detail.fields, Field{"Seed", "1234"}));
+            EXPECT_TRUE(std::ranges::contains(detail.fields,
+                                              Field{"Level", std::format("{}", generated->level)}));
         }
         auto store = catalog.write_npc_variant_to_json(*generated);
         ASSERT_TRUE(store) << store.error().what();
@@ -601,6 +613,11 @@ const GameTestRegistration NPC_INHERITANCE_AND_LEGACY_VARIANT(
         ASSERT_TRUE(disk) << disk.error().what();
         EXPECT_FALSE(disk->description);
         EXPECT_TRUE(disk->humanoidParameters.empty());
+        auto npc = catalog.create_npc(std::move(*disk));
+        ASSERT_TRUE(npc) << npc.error().what();
+        ExceptionSummary::EntityDetail detail{};
+        (*npc)->describe_entity(detail);
+        EXPECT_EQ(detail.configPath, "/npc-fixture-child.npctype");
     });
 
 const GameTestRegistration
@@ -896,6 +913,22 @@ const GameTestRegistration
         auto created = monsters.create_monster(std::move(*fromWire), 1.0f);
         ASSERT_TRUE(created) << created.error().what();
         EXPECT_EQ((*created)->net_store(), *wire);
+        ExceptionSummary::EntityDetail detail{};
+        (*created)->describe_entity(detail);
+        EXPECT_EQ(detail.name, "generation-probe");
+        EXPECT_EQ(detail.configPath, "/generation-probe.monstertype");
+        EXPECT_FALSE(detail.configProvider.empty());
+        using Field = std::pair<std::string, std::string>;
+        EXPECT_TRUE(std::ranges::contains(detail.fields, Field{"Seed", std::to_string(SEED)}));
+        EXPECT_TRUE(std::ranges::contains(detail.fields, Field{"Level", "1"}));
+        auto unbound = monsters.create_monster(std::move(*fromDisk));
+        ASSERT_TRUE(unbound) << unbound.error().what();
+        ExceptionSummary::EntityDetail pending{};
+        (*unbound)->describe_entity(pending);
+        EXPECT_EQ(pending.configPath, detail.configPath);
+        EXPECT_TRUE(std::ranges::none_of(pending.fields, [](auto const& field) {
+            return field.first == "Level";
+        }));
     });
 
 const GameTestRegistration

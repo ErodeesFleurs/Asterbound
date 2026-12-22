@@ -21,6 +21,7 @@ import star.strong_typedef;
 
 namespace Star {
 class Root;
+struct AssetOrigin;
 class TileDrawer;
 class Item;
 class GenericItem;
@@ -60,6 +61,11 @@ public:
         return name_;
     }
     String const& name_ref() const&& = delete;
+
+    [[nodiscard]] std::shared_ptr<AssetOrigin const> const& origin() const& noexcept {
+        return origin_;
+    }
+    std::shared_ptr<AssetOrigin const> const& origin() const&& = delete;
 
     // Number of this item that is available.
     std::uint64_t count() const;
@@ -179,6 +185,10 @@ protected:
                                                   Json parameters = JsonObject());
     Root& root() const;
 
+    // Clones rebuilt from config rather than copied still belong to the original catalog.
+    [[nodiscard]] std::expected<std::shared_ptr<Item>, StarException>
+    finish_clone(std::expected<std::shared_ptr<Item>, StarException> copy) const;
+
     void set_max_stack(std::uint64_t maxStack);
     void set_description(String const& description);
     void set_short_description(String const& description);
@@ -197,7 +207,9 @@ protected:
     [[nodiscard]]
     std::expected<void, StarException> set_instance_value(String const& name, Json const& value);
 private:
+    friend class ItemDatabase;
     std::reference_wrapper<Root> root_;
+    std::shared_ptr<AssetOrigin const> origin_;
     Json config_;
     String directory_;
 

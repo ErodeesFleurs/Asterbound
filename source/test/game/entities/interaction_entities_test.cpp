@@ -89,6 +89,17 @@ const GameTestRegistration
         ASSERT_TRUE((*object)->set_tile_position({126, 53}));
         ASSERT_TRUE((*object)->init(**world, 1, EntityMode::Master));
         auto releaseObject = make_scope_exit([&] { EXPECT_TRUE((*object)->uninit()); });
+        auto objectOrigin =
+            with_entity_context(EntityException("object probe", false), **object, "update")
+                .diagnostic_summary()
+                ->entity;
+        ASSERT_TRUE(objectOrigin);
+        EXPECT_EQ(objectOrigin->name, "stoneteleporter");
+        EXPECT_TRUE(objectOrigin->configPath.ends_with(".object"));
+        EXPECT_FALSE(objectOrigin->configProvider.empty());
+        EXPECT_TRUE(
+            std::ranges::contains(objectOrigin->fields,
+                                  std::pair<std::string, std::string>{"Tile", "(126, 53)"}));
         InteractRequest request{37, {1, 57}, 1, {0, 0}};
         expect_action(**object, request, InteractActionType::ShowPopup, "configured");
         ASSERT_TRUE((*object)->eval_script("function onInteraction() return nil end"));
@@ -108,6 +119,14 @@ const GameTestRegistration
         ASSERT_TRUE((*npc)->init(**world, 2, EntityMode::Master));
         auto releaseNpc = make_scope_exit([&] { EXPECT_TRUE((*npc)->uninit()); });
         expect_actor_script(**npc, **npc, 2);
+        auto npcOrigin = with_entity_context(EntityException("npc probe", false), **npc, "update")
+                             .diagnostic_summary()
+                             ->entity;
+        ASSERT_TRUE(npcOrigin);
+        EXPECT_EQ(npcOrigin->name, "villager");
+        EXPECT_EQ(npcOrigin->species, "human");
+        EXPECT_TRUE(npcOrigin->configPath.ends_with(".npctype"));
+        EXPECT_FALSE(npcOrigin->configProvider.empty());
 
         auto monsters = root.content().get<MonsterDatabase>();
         ASSERT_TRUE(monsters);
@@ -119,6 +138,14 @@ const GameTestRegistration
         ASSERT_TRUE((*monster)->init(**world, 3, EntityMode::Master));
         auto releaseMonster = make_scope_exit([&] { EXPECT_TRUE((*monster)->uninit()); });
         expect_actor_script(**monster, **monster, 3);
+        auto monsterOrigin =
+            with_entity_context(EntityException("monster probe", false), **monster, "update")
+                .diagnostic_summary()
+                ->entity;
+        ASSERT_TRUE(monsterOrigin);
+        EXPECT_EQ(monsterOrigin->name, "poptop");
+        EXPECT_TRUE(monsterOrigin->configPath.ends_with(".monstertype"));
+        EXPECT_FALSE(monsterOrigin->configProvider.empty());
     });
 
 const GameTestRegistration VEHICLE_SEATS(

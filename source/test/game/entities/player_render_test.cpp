@@ -300,6 +300,18 @@ const GameTestRegistration PLAYER_LOUNGE_COSMETICS(
         if (!tick() || !checkCosmetic("standing", NULL_ENTITY_ID, inventoryMarker) ||
             !fixture.check(events.particles == 1, "emit equipped armor effect while standing"))
             return;
+        auto equippedError =
+            with_entity_context(EntityException("equipment probe", false), player, "update");
+        auto const& detail = equippedError.diagnostic_summary()->entity;
+        if (!fixture
+                 .check(detail && detail->species == player.species().utf8() &&
+                            detail->configPath == "/player.config" &&
+                            !detail->configProvider.empty() && detail->uniqueId.empty() &&
+                            detail->name.empty() &&
+                            equippedError.what().contains("apextier1head") &&
+                            !equippedError.what().contains(inventoryMarker.utf8()),
+                        "diagnostics show the worn item without its parameters or player identity"))
+            return;
         constexpr std::array<std::string_view, 3> SWITCH_PHASES{"switch to empty",
                                                                 "switch to unknown",
                                                                 "switch to incompatible"};

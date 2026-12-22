@@ -57,6 +57,9 @@ public:
 
     bool set_item(std::size_t slot, std::shared_ptr<ArmorItem> item, bool visible = true);
     [[nodiscard]] ItemDescriptor item_descriptor(std::size_t slot) const;
+    // Borrow only until the slot changes.
+    [[nodiscard]] std::string_view item_name(std::size_t slot) const&;
+    std::string_view item_name(std::size_t slot) const&& = delete;
 
     // Relative slots 0–11 correspond to physical slots 8–19.
     bool set_cosmetic_item(std::size_t slot, std::shared_ptr<ArmorItem> item);

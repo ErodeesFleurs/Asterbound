@@ -1626,6 +1626,7 @@ const GameTestRegistration VEHICLE_ANIMATION_SHUTDOWN(
         auto write = [&](String const& name, String const& content) {
             return File::write_file(content, File::relative_to(overlay, name));
         };
+        ASSERT_TRUE(write("_metadata", R"({"name":"vehicle_diagnostics"})"));
         ASSERT_TRUE(write("vehicle-shutdown-probe.vehicle", R"({
     "name":"vehicle-shutdown-probe", "clientEntityMode":"ClientMasterAllowed",
     "script":"/vehicle-shutdown-behavior.lua", "animationScript":"/vehicle-shutdown-animation.lua",
@@ -1695,6 +1696,9 @@ const GameTestRegistration VEHICLE_ANIMATION_SHUTDOWN(
                 EXPECT_EQ(origin->type, "vehicle");
                 EXPECT_EQ(origin->id, id);
                 EXPECT_EQ(origin->stage, "lua.uninit");
+                EXPECT_EQ(origin->name, "vehicle-shutdown-probe");
+                EXPECT_EQ(origin->configPath, "/vehicle-shutdown-probe.vehicle");
+                EXPECT_TRUE(origin->configProvider.contains("vehicle_diagnostics"));
             } else {
                 ASSERT_TRUE(removed) << removed.error().what();
             }

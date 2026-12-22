@@ -38,6 +38,8 @@ class Root;
 class Player;
 class AugmentItem;
 class Assets;
+struct AssetOrigin;
+struct ObjectConfig;
 class CodexDatabase;
 class Logger;
 
@@ -251,6 +253,7 @@ private:
         Json config;
         String directory;
         String sourcePath;
+        std::shared_ptr<AssetOrigin const> origin;
         bool assetConfig = false;
     };
 
@@ -284,8 +287,7 @@ private:
                                                      ItemPaths const& files);
     [[nodiscard]]
     std::expected<void, StarException> add_object_drop_item_(Assets const& assets, Logger& logger,
-                                                             String const& objectPath,
-                                                             Json const& objectConfig);
+                                                             ObjectConfig const& object);
 
     [[nodiscard]]
     std::expected<void, StarException> scan_items_(Assets const& assets);

@@ -32,6 +32,7 @@ class RenderCallback;
 class Root;
 class World;
 struct DamageNotification;
+struct AssetOrigin;
 
 struct EntityExceptionTag {
     static constexpr std::string_view name() {
@@ -102,6 +103,8 @@ public:
     Root& root() const;
 
     virtual EntityType entity_type() const = 0;
+    // Error path only. Read live identity, never serialize state or run scripts.
+    virtual void describe_entity(ExceptionSummary::EntityDetail&) const {}
 
     // Called when an entity is first inserted into a World.  Calling base class
     // init binds the world, entityId, and entityMode.
@@ -304,6 +307,10 @@ struct EntityDiagnosticBinding {
     std::optional<EntityMode> mode;
 };
 
+void add_entity_asset(ExceptionSummary::EntityDetail& detail,
+                      std::shared_ptr<AssetOrigin const> const& origin);
+void add_entity_image(ExceptionSummary::EntityDetail& detail, Root& root, String const& basePath);
+
 [[nodiscard]] StarException with_entity_context(StarException error, EntityType type,
                                                 std::string_view stage,
                                                 EntityDiagnosticBinding binding = {});
@@ -349,6 +356,8 @@ using ::Star::World;
 using ::Star::DamageNotification;
 using ::Star::Entity;
 using ::Star::with_entity_context;
+using ::Star::add_entity_asset;
+using ::Star::add_entity_image;
 using ::Star::EntityDiagnosticBinding;
 using ::Star::init_entity_with_context;
 using ::Star::uninit_entity_with_context;

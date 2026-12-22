@@ -13,6 +13,7 @@ namespace Star {
 class Root;
 class Rebuilder;
 class Vehicle;
+struct AssetOrigin;
 
 struct VehicleDatabaseExceptionTag {
     static constexpr std::string_view name() {
@@ -42,7 +43,12 @@ private:
 
     Root& root_;
 
-    StringMap<std::pair<String, Json>> vehicles_;
+    struct Definition {
+        String path;
+        Json config;
+        std::shared_ptr<AssetOrigin const> origin;
+    };
+    StringMap<Definition> vehicles_;
 
     std::shared_ptr<Rebuilder> rebuilder_;
 };

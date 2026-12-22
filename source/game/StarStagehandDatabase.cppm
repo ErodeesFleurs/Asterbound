@@ -9,6 +9,7 @@ import star.resource_graph;
 namespace Star {
 
 class Root;
+struct AssetOrigin;
 
 struct StagehandDatabaseExceptionTag {
     static constexpr std::string_view name() {
@@ -31,10 +32,14 @@ public:
     [[nodiscard]] std::expected<std::shared_ptr<Stagehand>, StarException>
     create_stagehand(String const& stagehandType, Json const& overrides = {}) const;
 private:
-    [[nodiscard]] std::expected<void, StarException> register_type_(Json&& config);
+    struct Definition {
+        Json config;
+        std::shared_ptr<AssetOrigin const> origin;
+    };
+    [[nodiscard]] std::expected<void, StarException> register_type_(Definition definition);
 
     Root& root_;
-    StringMap<Json> stagehandTypes_;
+    StringMap<Definition> stagehandTypes_;
 };
 
 }  // namespace Star

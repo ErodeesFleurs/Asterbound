@@ -43,6 +43,10 @@ import star.game_types;
 import star.uuid;
 import star.vector;
 import star.item_drop;
+import star.inventory_types;
+import star.player;
+import star.player_factory;
+import star.player_inventory;
 import star.rect;
 import star.world_server;
 import star.world;
@@ -56,6 +60,82 @@ import star.test_item;
 
 using namespace Star;
 using namespace Star::item_test;
+
+const GameTestRegistration PLAYER_EQUIPMENT_DIAGNOSTIC(
+    "EntityDiagnostic", "PlayerReportsEquipmentWithoutPrivateData", [](GameTest& fixture) {
+        auto& root = fixture.root();
+        auto factory = root.content().get<PlayerFactory>();
+        auto database = root.content().get<ItemDatabase>();
+        ASSERT_TRUE(factory && database);
+        auto player = (*factory)->create();
+        ASSERT_TRUE(player);
+        ASSERT_TRUE((*player)->set_name("private-player-name"));
+        (*player)->set_ship_species("not-the-player-species");
+        auto held = inventory_test_item(**database, "dirtmaterial", 3,
+                                        JsonObject{{"shortdescription", "private-item-name"}});
+        auto armor = inventory_test_item(**database, "apextier1head");
+        ASSERT_TRUE(held && *held && armor && *armor);
+        auto inventory = (*player)->inventory();
+        ASSERT_TRUE(inventory->set_swap_slot_item(*held));
+        ASSERT_EQ(inventory->set_item(EquipmentSlot::HeadCosmetic, *armor), true);
+        ASSERT_TRUE((*player)->refresh_equipment());
+
+        auto error = with_entity_context(EntityException("failed", false), **player, "update");
+        auto const& detail = error.diagnostic_summary()->entity;
+        ASSERT_TRUE(detail);
+        EXPECT_TRUE(detail->name.empty());
+        EXPECT_TRUE(detail->uniqueId.empty());
+        auto species = (*player)->species();
+        EXPECT_EQ(detail->species, species.utf8());
+        EXPECT_EQ(detail->configPath, "/player.config");
+        EXPECT_FALSE(detail->configProvider.empty());
+        auto text = exception_report(error);
+        EXPECT_NE(text.find("dirtmaterial"), std::string::npos);
+        EXPECT_NE(text.find("apextier1head"), std::string::npos);
+        EXPECT_EQ(text.find("private-"), std::string::npos);
+        auto id = (*player)->unique_id();
+        ASSERT_TRUE(id);
+        EXPECT_EQ(text.find(id->utf8()), std::string::npos);
+    });
+
+const GameTestRegistration DROP_CLONE_DIAGNOSTIC(
+    "EntityDiagnostic", "DropClonesKeepCatalogAndGeneratedOrigins", [](GameTest& fixture) {
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto overlay = File::relative_to(*directory, "assets");
+        ASSERT_TRUE(File::create_directory(overlay));
+        ASSERT_TRUE(write_test_assets(
+            overlay,
+            {{"_metadata", R"({"name":"diagnostic_drop_source"})"},
+             {"weapon.activeitem",
+              R"({"itemName":"diagnosticweapon","rarity":"common","animation":{}})"},
+             {"upgrade.augment", R"({"itemName":"diagnosticupgrade","rarity":"common"})"},
+             {"makeweapon.recipe",
+              R"({"input":[],"output":{"name":"diagnosticweapon","count":1},"groups":[]})"}}));
+        auto root = create_private_overlay_root(fixture.root_settings(), *directory, overlay);
+        ASSERT_TRUE(root);
+        auto database = (*root)->content().get<ItemDatabase>();
+        ASSERT_TRUE(database);
+        for (auto const& [name, path] :
+             {std::pair<std::string_view, std::string_view>{"diagnosticweapon",
+                                                            "/weapon.activeitem"},
+              {"diagnosticupgrade", "/upgrade.augment"},
+              {"diagnosticweapon-recipe", "/makeweapon.recipe"}}) {
+            SCOPED_TRACE(name);
+            auto item = inventory_test_item(**database, String(name));
+            ASSERT_TRUE(item && *item);
+            auto copy = (*item)->clone();
+            ASSERT_TRUE(copy && *copy);
+            auto drop = ItemDrop::create(**root, std::move(*copy));
+            ASSERT_TRUE(drop);
+            auto error = with_entity_context(EntityException("failed", false), **drop, "render");
+            auto const& detail = error.diagnostic_summary()->entity;
+            ASSERT_TRUE(detail);
+            EXPECT_EQ(detail->name, name);
+            EXPECT_EQ(detail->configPath, path);
+            EXPECT_NE(detail->configProvider.find("diagnostic_drop_source"), std::string::npos);
+        }
+    });
 
 const GameTestRegistration ITEM_DROP_TAKE_OVERFILL(
     "ItemTest", "OverfilledDropStaysTakeableUntilDrained", [](GameTest& fixture) {
@@ -73,6 +153,15 @@ const GameTestRegistration ITEM_DROP_TAKE_OVERFILL(
             auto source = (*drop)->item();
             if (!fixture.check(source->set_count(12, true) == 0, "seed overfilled drop"))
                 return;
+
+            auto error = with_entity_context(EntityException("failed", false), **drop, "take");
+            auto const& detail = error.diagnostic_summary()->entity;
+            ASSERT_TRUE(detail);
+            EXPECT_EQ(detail->name, "dropprobe");
+            EXPECT_TRUE(detail->configPath.empty());
+            EXPECT_TRUE(detail->configProvider.empty());
+            EXPECT_TRUE(std::ranges::contains(detail->fields,
+                                              std::pair{std::string("Count"), std::string("12")}));
 
             auto take = [&] { return takeBy ? (*drop)->take_by(101) : (*drop)->take(); };
             std::uint64_t remaining = source->count();
@@ -536,6 +625,12 @@ const GameTestRegistration ITEM_DROP_AGING_REPLACEMENT(
             auto update = (*drop)->update(DT, 0);
             fixture.check(!update && std::string_view(update.error().what()).contains(error),
                           "report the real aging failure");
+            ASSERT_FALSE(update);
+            auto failure = with_entity_context(update.error(), **drop, "update");
+            auto const& detail = failure.diagnostic_summary()->entity;
+            ASSERT_TRUE(detail);
+            EXPECT_EQ(detail->name, "dropagingprobe");
+            EXPECT_EQ(detail->configPath, "/dropagingprobe.item");
             DropImages retained;
             fixture.check((*drop)->item() == oldItem.lock() && (*drop)->render(retained) &&
                               retained.images == oldFrame.images && luaCheck("return seesOld()"),
@@ -546,6 +641,13 @@ const GameTestRegistration ITEM_DROP_AGING_REPLACEMENT(
                                (*drop)->update(DT, 0),
                            "retry the still-due aging operation and commit the valid replacement"))
             return;
+        auto failure = with_entity_context(EntityException("failed", false), **drop, "render");
+        auto const& detail = failure.diagnostic_summary()->entity;
+        ASSERT_TRUE(detail);
+        EXPECT_EQ(detail->name, "dirtmaterial");
+        auto path = (*database)->item_file("dirtmaterial");
+        ASSERT_TRUE(path && *path);
+        EXPECT_EQ(detail->configPath, (**path).utf8());
         DropImages newFrame;
         fixture.check(oldItem.expired() && luaCheck("return seesNew()"),
                       "saved Lua callbacks resolve the current item");

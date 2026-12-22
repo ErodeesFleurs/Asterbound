@@ -148,6 +148,14 @@ struct ExceptionSummary {
         std::optional<std::array<float, 2>> position;
         std::string world;
         std::string stage;
+        // Definition identity is distinct from a failing script, patch or nested asset.
+        std::string name;
+        std::string species;
+        std::string configPath;
+        std::string configProvider;
+        std::string imagePath;
+        std::string imageProvider;
+        std::vector<std::pair<std::string, std::string>> fields;
 
         bool same_origin(EntityDetail const& other) const;
         void append_to(TextBuffer& buffer) const;

@@ -64,6 +64,7 @@ namespace Star {
 
 class Root;
 class Assets;
+struct AssetOrigin;
 class LuaRoot;
 class Rebuilder;
 class RandomSource;
@@ -79,7 +80,7 @@ using MonsterException = StarError<MonsterExceptionTag, StarException>;
 
 struct MonsterVariant {
     String type;
-    std::uint64_t seed;
+    std::uint64_t seed{};
     Json uniqueParameters;
 
     std::optional<String> shortDescription;
@@ -143,6 +144,7 @@ struct MonsterVariant {
 
     Vec3B nametagColor;
     std::optional<ColorReplaceMap> colorSwap;
+    std::shared_ptr<AssetOrigin const> origin;
 };
 
 class MonsterDatabase {
@@ -211,6 +213,7 @@ private:
 
     struct MonsterType {
         String typeName;
+        std::shared_ptr<AssetOrigin const> origin;
         std::optional<String> shortDescription;
         std::optional<String> description;
 

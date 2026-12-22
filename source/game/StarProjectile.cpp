@@ -193,6 +193,13 @@ EntityType Projectile::entity_type() const {
     return EntityType::Projectile;
 }
 
+void Projectile::describe_entity(ExceptionSummary::EntityDetail& detail) const {
+    detail.name = config_->typeName.utf8();
+    add_entity_asset(detail, config_->origin);
+    if (sourceEntity_ != NULL_ENTITY_ID)
+        detail.fields.emplace_back("Source entity ID", std::to_string(sourceEntity_));
+}
+
 std::expected<Json, StarException> Projectile::config_value(String const& name,
                                                             Json const& def) const {
     auto fallback = config_->config.query(name, def);

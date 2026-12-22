@@ -45,6 +45,7 @@ namespace Star {
 
 class Root;
 class Assets;
+struct AssetOrigin;
 class Rebuilder;
 class ItemDatabase;
 class Item;
@@ -60,8 +61,8 @@ using NpcException = StarError<NpcExceptionTag, StarException>;
 struct NpcVariant {
     String species;
     String typeName;
-    float level;
-    std::uint64_t seed;
+    float level{};
+    std::uint64_t seed{};
 
     Json overrides;
 
@@ -95,6 +96,7 @@ struct NpcVariant {
     Vec3B nametagColor;
 
     EntitySplashConfig splashConfig;
+    std::shared_ptr<AssetOrigin const> origin;
 };
 
 class NpcDatabase {
@@ -144,7 +146,12 @@ private:
     struct TypeConfig {
         Json config;
         std::expected<String, StarException> baseType;
+        std::shared_ptr<AssetOrigin const> origin;
     };
+
+    [[nodiscard]] std::expected<Json, StarException> build_config_(
+        String const& typeName, Json const& overrides,
+        std::optional<std::reference_wrapper<NpcVariant>> variant) const;
 
     std::shared_ptr<Assets const> assets_;
     Root& root_;

@@ -255,6 +255,13 @@ Root& Item::root() const {
     return root_.get();
 }
 
+std::expected<std::shared_ptr<Item>, StarException>
+Item::finish_clone(std::expected<std::shared_ptr<Item>, StarException> copy) const {
+    if (copy)
+        (*copy)->origin_ = origin_;
+    return copy;
+}
+
 String Item::name() const {
     return name_;
 }

@@ -79,7 +79,7 @@ std::expected<DeploymentConfig, StarException> DeploymentConfig::parse(Json rawC
 }
 
 std::expected<std::shared_ptr<PlayerConfig const>, StarException>
-PlayerConfig::create(Root& root, Json const& json) {
+PlayerConfig::create(Root& root, Json const& json, std::shared_ptr<AssetOrigin const> origin) {
     if (auto object = json.object_ptr(); !object)
         return std::unexpected(std::move(object.error()));
 
@@ -98,6 +98,7 @@ PlayerConfig::create(Root& root, Json const& json) {
     auto config = std::make_shared<PlayerConfig>(ConstructionKey{}, std::move(*timing),
                                                  std::move(*deployment));
     config->publication = root.content().publication();
+    config->origin = std::move(origin);
     auto identityConfig = json.get("defaultHumanoidIdentity", {});
     if (!identityConfig)
         return std::unexpected(std::move(identityConfig.error()));
@@ -274,7 +275,7 @@ PlayerFactory::create(ResourceInputs<PlayerFactory> const& inputs, Root& root) {
         return std::unexpected(std::move(rebuilder.error()));
     String const configPath = "/player.config";
     auto config = assets.json(configPath).and_then([&](Json const& json) {
-        return PlayerConfig::create(root, json);
+        return PlayerConfig::create(root, json, assets.origin(configPath));
     });
     if (!config)
         return std::unexpected(assets.with_asset_context(std::move(config.error()), configPath,
