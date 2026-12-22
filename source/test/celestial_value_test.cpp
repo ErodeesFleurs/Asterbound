@@ -487,7 +487,10 @@ TEST(VisitableWorldParameters, SecondaryRegionListsPreserveSurplusAndRejectShort
     ASSERT_EQ(subRegions->size(), 2u);
     auto tooShort = disk->set_path("surfaceLayer.secondarySubRegions", JsonArray{});
     ASSERT_TRUE(tooShort) << tooShort.error().what();
-    EXPECT_FALSE(disk_load_visitable_world_parameters(*tooShort));
+    auto rejected = disk_load_visitable_world_parameters(*tooShort);
+    ASSERT_FALSE(rejected);
+    ASSERT_TRUE(rejected.error().diagnostic_summary()->json);
+    EXPECT_EQ(rejected.error().diagnostic_summary()->json->path(), "surfaceLayer");
 
     auto exact = disk->set_path("surfaceLayer.secondarySubRegions", JsonArray{(*subRegions)[0]});
     ASSERT_TRUE(exact) << exact.error().what();
@@ -528,7 +531,10 @@ TEST(VisitableWorldParameters, TerrestrialLiquidIdsCannotWrapOnDiskLoad) {
         for (int invalid : {-1, 256}) {
             auto changed = disk->set_path(field, invalid);
             ASSERT_TRUE(changed) << changed.error().what();
-            EXPECT_FALSE(disk_load_visitable_world_parameters(*changed));
+            auto rejected = disk_load_visitable_world_parameters(*changed);
+            ASSERT_FALSE(rejected);
+            ASSERT_TRUE(rejected.error().diagnostic_summary()->json);
+            EXPECT_EQ(rejected.error().diagnostic_summary()->json->path(), field.utf8());
         }
         for (int valid : {0, 255}) {
             auto changed = disk->set_path(field, valid);

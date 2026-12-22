@@ -493,6 +493,47 @@ const GameTestRegistration DIAGNOSTICS_RETRY(
 
 }  // namespace
 
+TEST(PacketWire, JsonSchemaKeepsDefaultsNullsAndCommittedPrefix) {
+    PausePacket pause(false, 3.0f);
+    ASSERT_TRUE(pause.read_json(JsonObject{{"pause", true}}));
+    EXPECT_EQ(pause.write_json(), (Json(JsonObject{{"pause", true}, {"timescale", 1.0f}})));
+    ASSERT_FALSE(pause.read_json(JsonObject{{"pause", false}, {"timescale", "invalid"}}));
+    EXPECT_FALSE(pause.pause);
+    EXPECT_EQ(pause.timescale, 1.0f);
+
+    ServerInfoPacket info;
+    ASSERT_TRUE(info.read_json(JsonObject{{"players", 65537}, {"maxPlayers", 30}}));
+    EXPECT_EQ(info.write_json(), (Json(JsonObject{{"players", 1}, {"maxPlayers", 30}})));
+    SetDungeonGravityPacket gravity(7, 3.0f);
+    ASSERT_TRUE(gravity.read_json(JsonObject{{"dungeonId", 4}}));
+    EXPECT_EQ(gravity.write_json(), (Json(JsonObject{{"dungeonId", 4}, {"gravity", Json()}})));
+    SetDungeonBreathablePacket breathable(7, true);
+    ASSERT_TRUE(breathable.read_json(JsonObject{{"dungeonId", 9}, {"breathable", false}}));
+    EXPECT_EQ(breathable.write_json(), (Json(JsonObject{{"dungeonId", 9}, {"breathable", false}})));
+    UpdateTileProtectionPacket protection;
+    Json update = JsonObject{{"dungeonId", 4}, {"isProtected", true}};
+    ASSERT_TRUE(protection.read_json(update));
+    EXPECT_EQ(protection.write_json(), update);
+}
+
+TEST(PacketWire, UniverseMessageJsonPreservesUuidAndStopsBeforeSenderOnError) {
+    Json source = JsonObject{{"connection", 3},
+                             {"message", "event"},
+                             {"args", JsonArray{1, false}},
+                             {"uuid", "00112233445566778899aabbccddeeff"},
+                             {"fromConnection", 5}};
+    UniverseMessage message;
+    ASSERT_TRUE(message.read_json(source));
+    EXPECT_EQ(message.write_json(), source);
+    auto malformed = source.set_all({{"uuid", "invalid"}, {"fromConnection", 6}});
+    ASSERT_TRUE(malformed);
+    auto failed = message.read_json(*malformed);
+    ASSERT_FALSE(failed);
+    ASSERT_TRUE(failed.error().diagnostic_summary()->json);
+    EXPECT_EQ(failed.error().diagnostic_summary()->json->path(), "uuid");
+    EXPECT_EQ(message.fromConnection, 5);
+}
+
 TEST(PacketWire, PauseUsesStreamVersionThroughBaseInterface) {
     PausePacket original(true, 0.5f);
     Packet const& source = original;

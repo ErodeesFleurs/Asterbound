@@ -1,6 +1,6 @@
 import star.json;
 import star.json_extra;
-import star.json_fields;
+import star.json_schema;
 import star.vector;
 import star.math_common;
 import star.poly;
@@ -65,19 +65,68 @@ auto read_world_enum(Json const& value) {
     return value.string_ref().and_then([](auto text) { return enum_value<names>(text.get()); });
 }
 
-auto required_liquid_id(std::string_view key, LiquidId& target) {
-    return json_fields::
-        required(String(key), target,
-                 [key](Json const& encoded) -> std::expected<LiquidId, StarException> {
-                     auto value = encoded.as<std::uint64_t>();
-                     if (!value)
-                         return std::unexpected(std::move(value.error()));
-                     if (!std::in_range<LiquidId>(*value))
-                         return std::unexpected(
-                             JsonException::format("{} is out of range for a liquid ID", key));
-                     return static_cast<LiquidId>(*value);
-                 });
-}
+using namespace json_fields;
+using World = VisitableWorldParameters;
+using Planet = TerrestrialWorldParameters;
+using Asteroids = AsteroidsWorldParameters;
+using Dungeon = FloatingDungeonWorldParameters;
+
+constexpr auto WORLD_SCHEMA =
+    json_schema(defaulted("typeName", &World::typeName),
+                required("threatLevel", &World::threatLevel),
+                required("worldSize", &World::worldSize),
+                defaulted("gravity", &World::gravity, 1.0f),
+                defaulted("airless", &World::airless, false),
+                defaulted("weatherPool", &World::weatherPool),
+                defaulted("environmentStatusEffects", &World::environmentStatusEffects),
+                optional("overrideTech", &World::overrideTech),
+                optional("globalDirectives", &World::globalDirectives),
+                defaulted("beamUpRule", &World::beamUpRule, BeamUpRule::Surface,
+                          converted(read_world_enum<BEAM_UP_RULE_NAMES>,
+                                    enum_name<BEAM_UP_RULE_NAMES>)),
+                defaulted("disableDeathDrops", &World::disableDeathDrops, false),
+                defaulted("terraformed", &World::terraformed, false),
+                defaulted("worldEdgeForceRegions", &World::worldEdgeForceRegions,
+                          WorldEdgeForceRegionType::None,
+                          converted(read_world_enum<WORLD_EDGE_FORCE_REGION_TYPE_NAMES>,
+                                    enum_name<WORLD_EDGE_FORCE_REGION_TYPE_NAMES>)));
+
+constexpr auto PLANET_SCHEMA =
+    WORLD_SCHEMA.extend(required("primaryBiome", &Planet::primaryBiome),
+                        Planet::liquid_id_field("surfaceLiquid", &Planet::primarySurfaceLiquid),
+                        required("sizeName", &Planet::sizeName),
+                        required("hueShift", &Planet::hueShift),
+                        required("skyColoring", &Planet::skyColoring,
+                                 converted(SkyColoring::create, &SkyColoring::to_json)),
+                        required("dayLength", &Planet::dayLength),
+                        required("blockNoise", &Planet::blockNoiseConfig),
+                        required("blendNoise", &Planet::blendNoiseConfig),
+                        required("blendSize", &Planet::blendSize),
+                        required("spaceLayer", &Planet::spaceLayer),
+                        required("atmosphereLayer", &Planet::atmosphereLayer),
+                        required("surfaceLayer", &Planet::surfaceLayer),
+                        required("subsurfaceLayer", &Planet::subsurfaceLayer),
+                        required("undergroundLayers", &Planet::undergroundLayers),
+                        required("coreLayer", &Planet::coreLayer));
+
+constexpr auto ASTEROID_SCHEMA =
+    WORLD_SCHEMA.extend(required("asteroidTopLevel", &Asteroids::asteroidTopLevel),
+                        required("asteroidBottomLevel", &Asteroids::asteroidBottomLevel),
+                        required("blendSize", &Asteroids::blendSize),
+                        required("asteroidBiome", &Asteroids::asteroidBiome),
+                        required("ambientLightLevel", &Asteroids::ambientLightLevel));
+
+constexpr auto DUNGEON_SCHEMA =
+    WORLD_SCHEMA.extend(required("dungeonBaseHeight", &Dungeon::dungeonBaseHeight),
+                        required("dungeonSurfaceHeight", &Dungeon::dungeonSurfaceHeight),
+                        required("dungeonUndergroundLevel", &Dungeon::dungeonUndergroundLevel),
+                        required("primaryDungeon", &Dungeon::primaryDungeon),
+                        optional("biome", &Dungeon::biome),
+                        required("ambientLightLevel", &Dungeon::ambientLightLevel),
+                        optional("dayMusicTrack", &Dungeon::dayMusicTrack),
+                        optional("nightMusicTrack", &Dungeon::nightMusicTrack),
+                        optional("dayAmbientNoises", &Dungeon::dayAmbientNoises),
+                        optional("nightAmbientNoises", &Dungeon::nightAmbientNoises));
 
 }  // namespace
 
@@ -113,48 +162,11 @@ VisitableWorldParameters::append_edge_force_regions(List<PhysicsForceRegion>& re
 }
 
 std::expected<void, StarException> VisitableWorldParameters::load(Json const& store) {
-    using namespace json_fields;
-    return read_fields(store, defaulted("typeName", typeName, ""),
-                       required("threatLevel", threatLevel), required("worldSize", worldSize),
-                       defaulted("gravity", gravity, 1.0f), defaulted("airless", airless, false),
-                       defaulted("weatherPool", weatherPool, {}),
-                       defaulted("environmentStatusEffects", environmentStatusEffects, {}),
-                       optional("overrideTech", overrideTech),
-                       optional("globalDirectives", globalDirectives),
-                       defaulted("beamUpRule", beamUpRule, BeamUpRule::Surface,
-                                 read_world_enum<BEAM_UP_RULE_NAMES>),
-                       defaulted("disableDeathDrops", disableDeathDrops, false),
-                       defaulted("terraformed", terraformed, false),
-                       defaulted("worldEdgeForceRegions", worldEdgeForceRegions,
-                                 WorldEdgeForceRegionType::None,
-                                 read_world_enum<WORLD_EDGE_FORCE_REGION_TYPE_NAMES>));
+    return WORLD_SCHEMA.read_into(store, *this);
 }
 
 std::expected<Json, StarException> VisitableWorldParameters::store() const {
-    auto weather = json_from_weighted_pool<String>(weatherPool);
-    if (!weather)
-        return std::unexpected(std::move(weather.error()));
-    auto beam = enum_name<BEAM_UP_RULE_NAMES>(beamUpRule);
-    if (!beam)
-        return std::unexpected(std::move(beam.error()));
-    auto edge = enum_name<WORLD_EDGE_FORCE_REGION_TYPE_NAMES>(worldEdgeForceRegions);
-    if (!edge)
-        return std::unexpected(std::move(edge.error()));
-    return JsonObject{{"typeName", typeName},
-                      {"threatLevel", threatLevel},
-                      {"worldSize", json_from_vec2u(worldSize)},
-                      {"gravity", gravity},
-                      {"airless", airless},
-                      {"weatherPool", std::move(*weather)},
-                      {"environmentStatusEffects", json_from_string_list(environmentStatusEffects)},
-                      {"overrideTech",
-                       json_from_optional(overrideTech.transform(&json_from_string_list))},
-                      {"globalDirectives",
-                       json_from_optional(globalDirectives.transform(&json_from_directives_list))},
-                      {"beamUpRule", *beam},
-                      {"disableDeathDrops", disableDeathDrops},
-                      {"terraformed", terraformed},
-                      {"worldEdgeForceRegions", *edge}};
+    return WORLD_SCHEMA.encode(*this);
 }
 
 std::expected<void, StarException> VisitableWorldParameters::read(DataStream& ds) {
@@ -204,72 +216,7 @@ std::expected<void, StarException> VisitableWorldParameters::write(DataStream& d
 std::expected<std::shared_ptr<TerrestrialWorldParameters>, StarException>
 TerrestrialWorldParameters::create(Json const& store) {
     auto result = std::make_shared<TerrestrialWorldParameters>();
-    auto base = result->load(store);
-    if (!base)
-        return std::unexpected(std::move(base.error()));
-    using namespace json_fields;
-    auto loadRegion = [](Json const& config) -> std::expected<TerrestrialRegion, StarException> {
-        TerrestrialRegion region;
-        auto fields = read_fields(config, required("biome", region.biome),
-                                  required("blockSelector", region.blockSelector),
-                                  required("fgCaveSelector", region.fgCaveSelector),
-                                  required("bgCaveSelector", region.bgCaveSelector),
-                                  required("fgOreSelector", region.fgOreSelector),
-                                  required("bgOreSelector", region.bgOreSelector),
-                                  required("subBlockSelector", region.subBlockSelector),
-                                  required_liquid_id("caveLiquid", region.caveLiquid),
-                                  required("caveLiquidSeedDensity", region.caveLiquidSeedDensity),
-                                  required_liquid_id("oceanLiquid", region.oceanLiquid),
-                                  required("oceanLiquidLevel", region.oceanLiquidLevel),
-                                  required("encloseLiquids", region.encloseLiquids),
-                                  required("fillMicrodungeons", region.fillMicrodungeons));
-        if (!fields)
-            return std::unexpected(std::move(fields.error()));
-        return region;
-    };
-    auto loadRegions = [&](Json const& entries) {
-        return json_to_list<TerrestrialRegion>(entries, loadRegion);
-    };
-    auto loadLayer = [&](Json const& config) -> std::expected<TerrestrialLayer, StarException> {
-        TerrestrialLayer layer;
-        auto fields =
-            read_fields(config, required("layerMinHeight", layer.layerMinHeight),
-                        required("layerBaseHeight", layer.layerBaseHeight),
-                        required("dungeons", layer.dungeons),
-                        required("dungeonXVariance", layer.dungeonXVariance),
-                        required("primaryRegion", layer.primaryRegion, loadRegion),
-                        required("primarySubRegion", layer.primarySubRegion, loadRegion),
-                        required("secondaryRegions", layer.secondaryRegions, loadRegions),
-                        required("secondarySubRegions", layer.secondarySubRegions, loadRegions),
-                        required("secondaryRegionSizeRange", layer.secondaryRegionSizeRange),
-                        required("subRegionSizeRange", layer.subRegionSizeRange));
-        if (!fields)
-            return std::unexpected(std::move(fields.error()));
-        auto paired = layer.validate_secondary_regions();
-        if (!paired)
-            return std::unexpected(std::move(paired.error()));
-        return layer;
-    };
-
-    auto fields =
-        read_fields(store, required("primaryBiome", result->primaryBiome),
-                    required_liquid_id("surfaceLiquid", result->primarySurfaceLiquid),
-                    required("sizeName", result->sizeName), required("hueShift", result->hueShift),
-                    required("skyColoring", result->skyColoring, SkyColoring::create),
-                    required("dayLength", result->dayLength),
-                    required("blockNoise", result->blockNoiseConfig),
-                    required("blendNoise", result->blendNoiseConfig),
-                    required("blendSize", result->blendSize),
-                    required("spaceLayer", result->spaceLayer, loadLayer),
-                    required("atmosphereLayer", result->atmosphereLayer, loadLayer),
-                    required("surfaceLayer", result->surfaceLayer, loadLayer),
-                    required("subsurfaceLayer", result->subsurfaceLayer, loadLayer),
-                    required("undergroundLayers", result->undergroundLayers,
-                             [&](Json const& entries) {
-                                 return json_to_list<TerrestrialLayer>(entries, loadLayer);
-                             }),
-                    required("coreLayer", result->coreLayer, loadLayer));
-    if (!fields)
+    if (auto fields = PLANET_SCHEMA.read_into(store, *result); !fields)
         return std::unexpected(std::move(fields.error()));
     return result;
 }
@@ -279,56 +226,7 @@ WorldParametersType TerrestrialWorldParameters::type() const {
 }
 
 std::expected<Json, StarException> TerrestrialWorldParameters::store() const {
-    auto storeTerrestrialRegion = [](TerrestrialRegion const& region) -> Json {
-        return JsonObject{{"biome", region.biome},
-                          {"blockSelector", region.blockSelector},
-                          {"fgCaveSelector", region.fgCaveSelector},
-                          {"bgCaveSelector", region.bgCaveSelector},
-                          {"fgOreSelector", region.fgOreSelector},
-                          {"bgOreSelector", region.bgOreSelector},
-                          {"subBlockSelector", region.subBlockSelector},
-                          {"caveLiquid", region.caveLiquid},
-                          {"caveLiquidSeedDensity", region.caveLiquidSeedDensity},
-                          {"oceanLiquid", region.oceanLiquid},
-                          {"oceanLiquidLevel", region.oceanLiquidLevel},
-                          {"encloseLiquids", region.encloseLiquids},
-                          {"fillMicrodungeons", region.fillMicrodungeons}};
-    };
-    auto storeTerrestrialLayer = [storeTerrestrialRegion](TerrestrialLayer const& layer) -> Json {
-        return JsonObject{{"layerMinHeight", layer.layerMinHeight},
-                          {"layerBaseHeight", layer.layerBaseHeight},
-                          {"dungeons", json_from_string_list(layer.dungeons)},
-                          {"dungeonXVariance", layer.dungeonXVariance},
-                          {"primaryRegion", storeTerrestrialRegion(layer.primaryRegion)},
-                          {"primarySubRegion", storeTerrestrialRegion(layer.primarySubRegion)},
-                          {"secondaryRegions",
-                           layer.secondaryRegions.transformed(storeTerrestrialRegion)},
-                          {"secondarySubRegions",
-                           layer.secondarySubRegions.transformed(storeTerrestrialRegion)},
-                          {"secondaryRegionSizeRange",
-                           json_from_vec2f(layer.secondaryRegionSizeRange)},
-                          {"subRegionSizeRange", json_from_vec2f(layer.subRegionSizeRange)}};
-    };
-
-    auto base = VisitableWorldParameters::store();
-    if (!base)
-        return std::unexpected(std::move(base.error()));
-    return base->set_all(
-        JsonObject{{"primaryBiome", primaryBiome},
-                   {"sizeName", sizeName},
-                   {"hueShift", hueShift},
-                   {"surfaceLiquid", primarySurfaceLiquid},
-                   {"skyColoring", skyColoring.to_json()},
-                   {"dayLength", dayLength},
-                   {"blockNoise", blockNoiseConfig},
-                   {"blendNoise", blendNoiseConfig},
-                   {"blendSize", blendSize},
-                   {"spaceLayer", storeTerrestrialLayer(spaceLayer)},
-                   {"atmosphereLayer", storeTerrestrialLayer(atmosphereLayer)},
-                   {"surfaceLayer", storeTerrestrialLayer(surfaceLayer)},
-                   {"subsurfaceLayer", storeTerrestrialLayer(subsurfaceLayer)},
-                   {"undergroundLayers", undergroundLayers.transformed(storeTerrestrialLayer)},
-                   {"coreLayer", storeTerrestrialLayer(coreLayer)}});
+    return PLANET_SCHEMA.encode(*this);
 }
 
 [[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException>
@@ -396,16 +294,7 @@ AsteroidsWorldParameters::AsteroidsWorldParameters() {
 std::expected<std::shared_ptr<AsteroidsWorldParameters>, StarException>
 AsteroidsWorldParameters::create(Json const& store) {
     auto result = std::make_shared<AsteroidsWorldParameters>();
-    auto base = result->load(store);
-    if (!base)
-        return std::unexpected(std::move(base.error()));
-    using namespace json_fields;
-    auto fields = read_fields(store, required("asteroidTopLevel", result->asteroidTopLevel),
-                              required("asteroidBottomLevel", result->asteroidBottomLevel),
-                              required("blendSize", result->blendSize),
-                              required("asteroidBiome", result->asteroidBiome),
-                              required("ambientLightLevel", result->ambientLightLevel));
-    if (!fields)
+    if (auto fields = ASTEROID_SCHEMA.read_into(store, *result); !fields)
         return std::unexpected(std::move(fields.error()));
     return result;
 }
@@ -415,14 +304,7 @@ WorldParametersType AsteroidsWorldParameters::type() const {
 }
 
 std::expected<Json, StarException> AsteroidsWorldParameters::store() const {
-    auto base = VisitableWorldParameters::store();
-    if (!base)
-        return std::unexpected(std::move(base.error()));
-    return base->set_all(JsonObject{{"asteroidTopLevel", asteroidTopLevel},
-                                    {"asteroidBottomLevel", asteroidBottomLevel},
-                                    {"blendSize", blendSize},
-                                    {"asteroidBiome", asteroidBiome},
-                                    {"ambientLightLevel", json_from_color(ambientLightLevel)}});
+    return ASTEROID_SCHEMA.encode(*this);
 }
 
 std::expected<void, StarException> AsteroidsWorldParameters::read(DataStream& ds) {
@@ -446,21 +328,7 @@ std::expected<void, StarException> AsteroidsWorldParameters::write(DataStream& d
 std::expected<std::shared_ptr<FloatingDungeonWorldParameters>, StarException>
 FloatingDungeonWorldParameters::create(Json const& store) {
     auto result = std::make_shared<FloatingDungeonWorldParameters>();
-    auto base = result->load(store);
-    if (!base)
-        return std::unexpected(std::move(base.error()));
-    using namespace json_fields;
-    auto fields = read_fields(store, required("dungeonBaseHeight", result->dungeonBaseHeight),
-                              required("dungeonSurfaceHeight", result->dungeonSurfaceHeight),
-                              required("dungeonUndergroundLevel", result->dungeonUndergroundLevel),
-                              required("primaryDungeon", result->primaryDungeon),
-                              optional("biome", result->biome),
-                              required("ambientLightLevel", result->ambientLightLevel),
-                              optional("dayMusicTrack", result->dayMusicTrack),
-                              optional("nightMusicTrack", result->nightMusicTrack),
-                              optional("dayAmbientNoises", result->dayAmbientNoises),
-                              optional("nightAmbientNoises", result->nightAmbientNoises));
-    if (!fields)
+    if (auto fields = DUNGEON_SCHEMA.read_into(store, *result); !fields)
         return std::unexpected(std::move(fields.error()));
     return result;
 }
@@ -470,20 +338,7 @@ WorldParametersType FloatingDungeonWorldParameters::type() const {
 }
 
 std::expected<Json, StarException> FloatingDungeonWorldParameters::store() const {
-    auto base = VisitableWorldParameters::store();
-    if (!base)
-        return std::unexpected(std::move(base.error()));
-    return base->set_all(
-        JsonObject{{"dungeonBaseHeight", dungeonBaseHeight},
-                   {"dungeonSurfaceHeight", dungeonSurfaceHeight},
-                   {"dungeonUndergroundLevel", dungeonUndergroundLevel},
-                   {"primaryDungeon", primaryDungeon},
-                   {"biome", json_from_optional(biome)},
-                   {"ambientLightLevel", json_from_color(ambientLightLevel)},
-                   {"dayMusicTrack", json_from_optional(dayMusicTrack)},
-                   {"nightMusicTrack", json_from_optional(nightMusicTrack)},
-                   {"dayAmbientNoises", json_from_optional(dayAmbientNoises)},
-                   {"nightAmbientNoises", json_from_optional(nightAmbientNoises)}});
+    return DUNGEON_SCHEMA.encode(*this);
 }
 
 std::expected<void, StarException> FloatingDungeonWorldParameters::read(DataStream& ds) {

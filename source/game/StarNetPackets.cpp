@@ -2,8 +2,7 @@ import star.json_extra;
 import star.sha256;
 import star.xx_hash;
 import star.json;
-import star.json_fields;
-import star.json_codec;
+import star.json_schema;
 import star.id_map;
 import star.data_stream;
 import star.list;
@@ -101,6 +100,32 @@ std::expected<Uuid, StarException> read_message_uuid(Json const& value) {
         return std::unexpected(std::move(text.error()));
     return Uuid::from_hex(text->get().utf8());
 }
+
+using namespace json_fields;
+// Preserve the packet protocol's unsigned conversion followed by narrowing.
+constexpr auto PACKET_U16 =
+    converted(json_decode<std::uint64_t>, [](std::uint16_t value) { return Json(value); });
+constexpr auto PAUSE_SCHEMA = json_schema(required("pause", &PausePacket::pause),
+                                          defaulted("timescale", &PausePacket::timescale, 1.0f));
+constexpr auto SERVER_INFO_SCHEMA =
+    json_schema(required("players", &ServerInfoPacket::players, PACKET_U16),
+                required("maxPlayers", &ServerInfoPacket::maxPlayers, PACKET_U16));
+constexpr auto PROTECTION_SCHEMA =
+    json_schema(required("dungeonId", &UpdateTileProtectionPacket::dungeonId, PACKET_U16),
+                required("isProtected", &UpdateTileProtectionPacket::isProtected));
+constexpr auto GRAVITY_SCHEMA =
+    json_schema(required("dungeonId", &SetDungeonGravityPacket::dungeonId, PACKET_U16),
+                optional("gravity", &SetDungeonGravityPacket::gravity));
+constexpr auto BREATHABLE_SCHEMA =
+    json_schema(required("dungeonId", &SetDungeonBreathablePacket::dungeonId, PACKET_U16),
+                optional("breathable", &SetDungeonBreathablePacket::breathable));
+constexpr auto UNIVERSE_MESSAGE_SCHEMA =
+    json_schema(required("connection", &UniverseMessage::connection, PACKET_U16),
+                required("message", &UniverseMessage::message),
+                required("args", &UniverseMessage::args),
+                required("uuid", &UniverseMessage::uuid,
+                         converted(read_message_uuid, [](Uuid const& id) { return id.hex(); })),
+                required("fromConnection", &UniverseMessage::fromConnection, PACKET_U16));
 
 using PacketRandomSource = std::optional<std::reference_wrapper<RandomService>>;
 
@@ -566,12 +591,11 @@ std::expected<void, StarException> PausePacket::write(DataStream& ds) const {
 }
 
 std::expected<void, StarException> PausePacket::read_json(Json const& json) {
-    using namespace json_fields;
-    return read_fields(json, required("pause", pause), defaulted("timescale", timescale, 1.0f));
+    return PAUSE_SCHEMA.read_into(json, *this);
 }
 
 std::expected<Json, StarException> PausePacket::write_json() const {
-    return JsonObject{{"pause", pause}, {"timescale", timescale}};
+    return PAUSE_SCHEMA.encode(*this);
 }
 
 ServerInfoPacket::ServerInfoPacket() = default;
@@ -589,13 +613,11 @@ std::expected<void, StarException> ServerInfoPacket::write(DataStream& ds) const
 }
 
 std::expected<void, StarException> ServerInfoPacket::read_json(Json const& json) {
-    using namespace json_fields;
-    return read_fields(json, required("players", players, json_decode<std::uint64_t>),
-                       required("maxPlayers", maxPlayers, json_decode<std::uint64_t>));
+    return SERVER_INFO_SCHEMA.read_into(json, *this);
 }
 
 std::expected<Json, StarException> ServerInfoPacket::write_json() const {
-    return JsonObject{{"players", players}, {"maxPlayers", maxPlayers}};
+    return SERVER_INFO_SCHEMA.encode(*this);
 }
 
 ClientConnectPacket::ClientConnectPacket() : playerUuid(unfilled_packet_uuid()) {}
@@ -1592,13 +1614,11 @@ std::expected<void, StarException> UpdateTileProtectionPacket::write(DataStream&
 }
 
 std::expected<void, StarException> UpdateTileProtectionPacket::read_json(Json const& json) {
-    using namespace json_fields;
-    return read_fields(json, required("dungeonId", dungeonId, json_decode<std::uint64_t>),
-                       required("isProtected", isProtected));
+    return PROTECTION_SCHEMA.read_into(json, *this);
 }
 
 std::expected<Json, StarException> UpdateTileProtectionPacket::write_json() const {
-    return JsonObject{{"dungeonId", dungeonId}, {"isProtected", isProtected}};
+    return PROTECTION_SCHEMA.encode(*this);
 }
 
 SetDungeonGravityPacket::SetDungeonGravityPacket() = default;
@@ -1616,13 +1636,11 @@ std::expected<void, StarException> SetDungeonGravityPacket::write(DataStream& ds
 }
 
 std::expected<void, StarException> SetDungeonGravityPacket::read_json(Json const& json) {
-    using namespace json_fields;
-    return read_fields(json, required("dungeonId", dungeonId, json_decode<std::uint64_t>),
-                       optional("gravity", gravity));
+    return GRAVITY_SCHEMA.read_into(json, *this);
 }
 
 std::expected<Json, StarException> SetDungeonGravityPacket::write_json() const {
-    return JsonObject{{"dungeonId", dungeonId}, {"gravity", json_from_optional<float>(gravity)}};
+    return GRAVITY_SCHEMA.encode(*this);
 }
 
 SetDungeonBreathablePacket::SetDungeonBreathablePacket() = default;
@@ -1641,14 +1659,11 @@ std::expected<void, StarException> SetDungeonBreathablePacket::write(DataStream&
 }
 
 std::expected<void, StarException> SetDungeonBreathablePacket::read_json(Json const& json) {
-    using namespace json_fields;
-    return read_fields(json, required("dungeonId", dungeonId, json_decode<std::uint64_t>),
-                       optional("breathable", breathable));
+    return BREATHABLE_SCHEMA.read_into(json, *this);
 }
 
 std::expected<Json, StarException> SetDungeonBreathablePacket::write_json() const {
-    return JsonObject{{"dungeonId", dungeonId},
-                      {"breathable", json_from_optional<bool>(breathable)}};
+    return BREATHABLE_SCHEMA.encode(*this);
 }
 
 SetPlayerStartPacket::SetPlayerStartPacket() = default;
@@ -2052,19 +2067,11 @@ std::expected<void, StarException> UniverseMessage::write(DataStream& ds) const 
 }
 
 std::expected<void, StarException> UniverseMessage::read_json(Json const& json) {
-    using namespace json_fields;
-    return read_fields(json, required("connection", connection, json_decode<std::uint64_t>),
-                       required("message", message), required("args", args),
-                       required("uuid", uuid, read_message_uuid),
-                       required("fromConnection", fromConnection, json_decode<std::uint64_t>));
+    return UNIVERSE_MESSAGE_SCHEMA.read_into(json, *this);
 }
 
 std::expected<Json, StarException> UniverseMessage::write_json() const {
-    return JsonObject{{"connection", connection},
-                      {"message", message},
-                      {"args", args},
-                      {"uuid", uuid.hex()},
-                      {"fromConnection", fromConnection}};
+    return UNIVERSE_MESSAGE_SCHEMA.encode(*this);
 }
 
 UniverseMessageResponse::UniverseMessageResponse()

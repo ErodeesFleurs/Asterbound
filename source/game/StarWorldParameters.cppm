@@ -4,6 +4,7 @@ import star.format;
 import star.type_identity;
 import star.string;
 import star.json;
+import star.json_schema;
 import star.byte_array;
 
 import star.vector;
@@ -94,6 +95,20 @@ struct VisitableWorldParameters {
 };
 
 struct TerrestrialWorldParameters : VisitableWorldParameters {
+    template <typename Owner>
+    static constexpr auto liquid_id_field(std::string_view key, LiquidId Owner::* member) {
+        using namespace json_fields;
+        auto decode = [key](Json const& encoded) -> std::expected<LiquidId, StarException> {
+            auto value = encoded.as<std::uint64_t>();
+            if (!value)
+                return std::unexpected(std::move(value.error()));
+            if (!std::in_range<LiquidId>(*value))
+                return std::unexpected(
+                    JsonException::format("{} is out of range for a liquid ID", key));
+            return static_cast<LiquidId>(*value);
+        };
+        return required(key, member, converted(decode, [](LiquidId value) { return Json(value); }));
+    }
     void query_type(TypeQuery& query) const noexcept override {
         query_type_of<TerrestrialWorldParameters, VisitableWorldParameters>(*this, query);
     }
@@ -119,6 +134,24 @@ struct TerrestrialWorldParameters : VisitableWorldParameters {
 
         bool encloseLiquids{false};
         bool fillMicrodungeons{false};
+
+        static constexpr auto schema() {
+            using namespace json_fields;
+            using R = TerrestrialRegion;
+            return json_schema(required("biome", &R::biome),
+                               required("blockSelector", &R::blockSelector),
+                               required("fgCaveSelector", &R::fgCaveSelector),
+                               required("bgCaveSelector", &R::bgCaveSelector),
+                               required("fgOreSelector", &R::fgOreSelector),
+                               required("bgOreSelector", &R::bgOreSelector),
+                               required("subBlockSelector", &R::subBlockSelector),
+                               liquid_id_field("caveLiquid", &R::caveLiquid),
+                               required("caveLiquidSeedDensity", &R::caveLiquidSeedDensity),
+                               liquid_id_field("oceanLiquid", &R::oceanLiquid),
+                               required("oceanLiquidLevel", &R::oceanLiquidLevel),
+                               required("encloseLiquids", &R::encloseLiquids),
+                               required("fillMicrodungeons", &R::fillMicrodungeons));
+        }
     };
 
     struct TerrestrialLayer {
@@ -141,6 +174,22 @@ struct TerrestrialWorldParameters : VisitableWorldParameters {
             if (secondarySubRegions.size() < secondaryRegions.size())
                 return std::unexpected(StarException("Missing subregion for a secondary region"));
             return {};
+        }
+
+        static constexpr auto schema() {
+            using namespace json_fields;
+            using L = TerrestrialLayer;
+            return json_schema(required("layerMinHeight", &L::layerMinHeight),
+                               required("layerBaseHeight", &L::layerBaseHeight),
+                               required("dungeons", &L::dungeons),
+                               required("dungeonXVariance", &L::dungeonXVariance),
+                               required("primaryRegion", &L::primaryRegion),
+                               required("primarySubRegion", &L::primarySubRegion),
+                               required("secondaryRegions", &L::secondaryRegions),
+                               required("secondarySubRegions", &L::secondarySubRegions),
+                               required("secondaryRegionSizeRange", &L::secondaryRegionSizeRange),
+                               required("subRegionSizeRange", &L::subRegionSizeRange))
+                .validate_on_read(&L::validate_secondary_regions);
         }
     };
 

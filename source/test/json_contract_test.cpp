@@ -6,7 +6,7 @@ import star.json;
 import star.array;
 import star.json_builder;
 import star.json_codec;
-import star.json_fields;
+import star.json_schema;
 import star.color;
 import star.directives;
 import star.map;
@@ -131,6 +131,103 @@ concept typed_json_access = requires(Json const& source) {
 
 static_assert(typed_json_access<PixelOffset> && typed_json_access<List<PixelOffset>>);
 static_assert(!typed_json_access<PositiveId> && !typed_json_access<Unchecked>);
+
+namespace {
+struct SchemaRange {
+    int low{};
+    int high{};
+    std::optional<int> label;
+
+    static constexpr auto schema() {
+        using namespace json_fields;
+        auto readLabel = [](Json const& json) {
+            return json.as<int>().transform([](int value) { return value - 1; });
+        };
+        auto writeLabel = [](int label) -> std::expected<Json, StarException> {
+            if (label < 0)
+                return std::unexpected(JsonException("Invalid label"));
+            return Json(std::int64_t(label) + 1);
+        };
+        return json_schema(required("min", &SchemaRange::low),
+                           defaulted("max", &SchemaRange::high, 10),
+                           optional("label", &SchemaRange::label, converted(readLabel, writeLabel)))
+            .validate_on_read([](SchemaRange const& range) -> std::expected<void, StarException> {
+                if (range.low > range.high)
+                    return std::unexpected(JsonException("Reversed range"));
+                return {};
+            });
+    }
+};
+
+struct SchemaTable {
+    List<SchemaRange> ranges;
+    static constexpr auto schema() {
+        return json_schema(json_fields::required("ranges", &SchemaTable::ranges));
+    }
+};
+
+struct DerivedTable : SchemaTable {
+    bool enabled{};
+};
+
+// Require constant evaluation, not just a well-formed call to the factory.
+template <bool Duplicate>
+concept valid_schema_keys = requires {
+    typename std::bool_constant<(static_cast<void>(
+                                     json_schema(json_fields::required("key", &SchemaRange::low),
+                                                 json_fields::defaulted(Duplicate ? "key" : "other",
+                                                                        &SchemaRange::high, 0))),
+                                 true)>;
+};
+static_assert(valid_schema_keys<false> && !valid_schema_keys<true>);
+static_assert(json_decodable<SchemaTable> && json_encodable<SchemaTable>);
+static_assert(!json_decodable<DerivedTable> && !json_encodable<DerivedTable>);
+}  // namespace
+
+TEST(JsonSchemaTest, NestedMembersNormalizeDefaultsAndPreserveWireNames) {
+    Json input =
+        JsonObject{{"ranges", JsonArray{JsonObject{{"min", 2}, {"extra", 3}},
+                                        JsonObject{{"min", 4}, {"max", Json()}, {"label", 1}}}}};
+    auto table = input.as<SchemaTable>();
+    ASSERT_TRUE(table) << table.error().what();
+    ASSERT_EQ(table->ranges.size(), 2u);
+    EXPECT_EQ(table->ranges[0].high, 10);
+    EXPECT_FALSE(table->ranges[0].label);
+    EXPECT_EQ(table->ranges[1].label, 0);
+    auto saved = json_encode(*table);
+    ASSERT_TRUE(saved) << saved.error().what();
+    Json expected =
+        JsonObject{{"ranges", JsonArray{JsonObject{{"min", 2}, {"max", 10}, {"label", Json()}},
+                                        JsonObject{{"min", 4}, {"max", 10}, {"label", 1}}}}};
+    EXPECT_EQ(*saved, expected);
+    auto restored = saved->get<List<SchemaRange>>("ranges");
+    ASSERT_TRUE(restored);
+    EXPECT_FALSE(restored->front().label);
+    EXPECT_EQ(restored->back().label, 0);
+}
+
+TEST(JsonSchemaTest, FirstFieldFailurePrecedesValidationAndKeepsBothPathDirections) {
+    Json input =
+        JsonObject{{"ranges", JsonArray{JsonObject{{"min", 2}},
+                                        JsonObject{{"min", 12}, {"label", false}}, JsonObject{}}}};
+    auto invalid = input.as<SchemaTable>();
+    ASSERT_FALSE(invalid);
+    ASSERT_TRUE(invalid.error().diagnostic_summary()->json);
+    EXPECT_EQ(invalid.error().diagnostic_summary()->json->path(), "ranges[1].label");
+    auto reversed = input.set_path("ranges[1].label", Json());
+    ASSERT_TRUE(reversed);
+    auto checked = reversed->as<SchemaTable>();
+    ASSERT_FALSE(checked);
+    ASSERT_TRUE(checked.error().diagnostic_summary()->json);
+    EXPECT_EQ(checked.error().diagnostic_summary()->json->path(), "ranges[1]");
+    EXPECT_TRUE(checked.error().diagnostic_summary()->reason.contains("Reversed range"));
+    SchemaTable table{{SchemaRange{0, 1, {}}, SchemaRange{2, 3, -1}}};
+    auto failed = json_encode(table);
+    ASSERT_FALSE(failed);
+    ASSERT_TRUE(failed.error().diagnostic_summary()->json);
+    EXPECT_EQ(failed.error().diagnostic_summary()->json->path(), "ranges[1].label");
+    EXPECT_TRUE(failed.error().diagnostic_summary()->reason.contains("Invalid label"));
+}
 
 TEST(JsonCodecTest, MemberAccessComposesWithDomainTypesAndNestedDiagnostics) {
     Json source = JsonObject{{"sprites", JsonArray{JsonArray{3, 4}, JsonArray{0, "bad"}}}};
