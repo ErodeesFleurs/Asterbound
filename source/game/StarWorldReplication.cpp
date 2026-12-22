@@ -736,7 +736,9 @@ WorldServer::WorldReplication::queue_entities_(ClientInfo& client, ContentSnapsh
                     if (i == cache.end()) {
                         auto result407 = monitoredEntity->write_net_state(version->get(), netRules);
                         if (!result407)
-                            return std::unexpected(std::move(result407.error()));
+                            return std::unexpected(with_entity_context(std::move(result407.error()),
+                                                                       *monitoredEntity,
+                                                                       "writeNetState"));
                         i = cache.insert(pair, std::move(*result407)).first;
                     }
                     const auto& netState = i->second;
@@ -760,10 +762,13 @@ WorldServer::WorldReplication::queue_entities_(ClientInfo& client, ContentSnapsh
                     // advance the observer's version. Preserve full-write order.
                     auto initial = monitoredEntity->write_net_state(0, netRules);
                     if (!initial)
-                        return std::unexpected(std::move(initial.error()));
+                        return std::unexpected(with_entity_context(std::move(initial.error()),
+                                                                   *monitoredEntity,
+                                                                   "firstNetState"));
                     auto store = batch.entityFactory->net_store_entity(monitoredEntity, netRules);
                     if (!store)
-                        return std::unexpected(std::move(store.error()));
+                        return std::unexpected(with_entity_context(std::move(store.error()),
+                                                                   *monitoredEntity, "netStore"));
                     auto packet =
                         std::make_shared<EntityCreatePacket>(monitoredEntity->entity_type(),
                                                              std::move(*store),
@@ -783,7 +788,8 @@ WorldServer::WorldReplication::queue_entities_(ClientInfo& client, ContentSnapsh
                 auto registered =
                     client.clientSlavesNetVersion.add(entityId, created->second.second);
                 if (!registered)
-                    return std::unexpected(std::move(registered.error()));
+                    return std::unexpected(with_entity_context(std::move(registered.error()),
+                                                               *monitoredEntity, "register"));
                 client.outgoingPackets.push_back(created->second.first);
             }
         }

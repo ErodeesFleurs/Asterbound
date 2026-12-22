@@ -2544,7 +2544,9 @@ WorldStorage::load_sector_to_level_(SectorResources& resources, Sector const& se
                 {
                     auto operationResult1 = entityMap_->reserve_entity_id();
                     if (!operationResult1)
-                        return std::unexpected(std::move(operationResult1.error()));
+                        return std::unexpected(
+                            with_entity_context(std::move(operationResult1.error()), *entity,
+                                                "reserveId"));
                     auto operationResult2 =
                         generatorFacade_->init_entity(*this, (*operationResult1), entity);
                     if (!operationResult2)
@@ -2553,6 +2555,8 @@ WorldStorage::load_sector_to_level_(SectorResources& resources, Sector const& se
                 {
                     auto indexed = entityMap_->add_entity(entity);
                     if (!indexed) {
+                        indexed.error() =
+                            with_entity_context(std::move(indexed.error()), *entity, "register");
                         // initEntity registers tiles by id, not by object identity. If
                         // initialization reentered the world and the id is now in use,
                         // destructEntity could erase the other entity's tile record.
@@ -2570,7 +2574,8 @@ WorldStorage::load_sector_to_level_(SectorResources& resources, Sector const& se
                 if (auto uniqueId = entity->unique_id()) {
                     auto added = readUniques.add(*uniqueId, {sector, entity->position()});
                     if (!added)
-                        return std::unexpected(std::move(added.error()));
+                        return std::unexpected(
+                            with_entity_context(std::move(added.error()), *entity, "register"));
                 }
             }
             {

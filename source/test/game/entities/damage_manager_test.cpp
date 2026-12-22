@@ -139,6 +139,62 @@ DamageSource damage_source(EntityId origin) {
     return source;
 }
 
+const GameTestRegistration SERVER_ENTITY_FAILURES(
+    "EntityDiagnostic", "ServerPreservesAssignedIdAcrossRollbackAndUninit", [](GameTest& fixture) {
+        struct FailingEntity final : TickEntity {
+            using TickEntity::TickEntity;
+            std::expected<void, StarException> init(World& world, EntityId id,
+                                                    EntityMode mode) override {
+                if (failInit)
+                    return std::unexpected(EntityException("rejected before binding", false));
+                return Entity::init(world, id, mode);
+            }
+            std::expected<void, StarException> update(float, std::uint64_t) override {
+                return std::unexpected(EntityException("tick failed", false));
+            }
+            std::expected<void, StarException> uninit() override {
+                auto result = Entity::uninit();
+                if (!result)
+                    return result;
+                return std::unexpected(EntityException("failed after detach", false));
+            }
+            bool failInit = true;
+        };
+        Trace trace;
+        auto world = damage_world(fixture.root());
+        ASSERT_TRUE(world) << world.error().what();
+        auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
+        (*world)->set_world_id("CelestialWorld:10:20:30:1");
+        auto entity = std::make_shared<FailingEntity>(fixture.root(), trace, TeamType::Friendly);
+        auto check = [](auto const& result, std::string_view stage) {
+            ASSERT_FALSE(result);
+            EXPECT_TRUE(result.error().template is<EntityException>());
+            auto const& detail = result.error().diagnostic_summary()->entity;
+            ASSERT_TRUE(detail);
+            EXPECT_EQ(detail->type, "stagehand");
+            EXPECT_EQ(detail->id, 101);
+            EXPECT_EQ(detail->mode, "Master");
+            EXPECT_EQ(detail->world, "CelestialWorld:10:20:30:1");
+            EXPECT_EQ(detail->stage, stage);
+        };
+        auto rejected = (*world)->add_entity(entity, 101);
+        check(rejected, "init");
+        ASSERT_FALSE(rejected);
+        EXPECT_EQ(rejected.error().diagnostic_summary()->reason, "rejected before binding");
+        EXPECT_TRUE(rejected.error().what().contains("failed after detach"));
+        EXPECT_FALSE((*world)->entity(101));
+        entity->failInit = false;
+        ASSERT_TRUE((*world)->add_entity(entity, 101));
+        auto tick = (*world)->update(1.0f / 60);
+        check(tick, "update");
+        ASSERT_FALSE(tick);
+        ASSERT_TRUE(tick.error().diagnostic_summary()->entity);
+        EXPECT_TRUE(tick.error().diagnostic_summary()->entity->position);
+        check((*world)->remove_entity(101, false), "uninit");
+        EXPECT_FALSE((*world)->entity(101));
+        EXPECT_FALSE(entity->in_world());
+    });
+
 const GameTestRegistration ENTITY_ERROR_SNAPSHOT(
     "EntityDiagnostic", "RetainsOriginAfterDetachAndNestedPropagation", [](GameTest& fixture) {
         auto world = damage_world(fixture.root());

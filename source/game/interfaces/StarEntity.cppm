@@ -294,11 +294,23 @@ private:
     std::uint64_t presentationEpoch_ = 0;
 };
 
-// Call on the owning thread on failure, before uninit clears the world binding.
-// World IDs are supplied by the caller when known; World has no common ID accessor.
+// Borrowed only during the call. A packet or a failed init may have an assigned
+// ID before an Entity exists or after it has already rolled its binding back.
+struct EntityDiagnosticBinding {
+    std::optional<std::reference_wrapper<World>> world;
+    EntityId id = NULL_ENTITY_ID;
+    std::optional<EntityMode> mode;
+};
+
+[[nodiscard]] StarException with_entity_context(StarException error, EntityType type,
+                                                std::string_view stage,
+                                                EntityDiagnosticBinding binding = {});
 [[nodiscard]] StarException with_entity_context(StarException error, Entity const& entity,
                                                 std::string_view stage,
                                                 std::string_view worldId = {});
+[[nodiscard]] std::expected<void, StarException>
+init_entity_with_context(Entity& entity, World& world, EntityId id, EntityMode mode);
+[[nodiscard]] std::expected<void, StarException> uninit_entity_with_context(Entity& entity);
 
 template <typename EntityT>
 using EntityCallbackOf =
@@ -335,6 +347,9 @@ using ::Star::World;
 using ::Star::DamageNotification;
 using ::Star::Entity;
 using ::Star::with_entity_context;
+using ::Star::EntityDiagnosticBinding;
+using ::Star::init_entity_with_context;
+using ::Star::uninit_entity_with_context;
 using ::Star::EntityExceptionTag;
 using ::Star::EntityException;
 using ::Star::ClientEntityMode;

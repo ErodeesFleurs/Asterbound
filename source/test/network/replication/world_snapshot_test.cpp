@@ -2425,6 +2425,10 @@ const GameTestRegistration PROJECTILE_COLLISION_ACTION_CURSOR(
         ASSERT_TRUE(root.hot_reload());
         auto id = projectile.entity_id();
         auto failedReap = world.remove_entity(id, true);
+        ASSERT_FALSE(failedReap);
+        ASSERT_TRUE(failedReap.error().diagnostic_summary()->entity);
+        EXPECT_EQ(failedReap.error().diagnostic_summary()->entity->id, id);
+        EXPECT_EQ(failedReap.error().diagnostic_summary()->entity->stage, "destroy");
         if (!fixture.check(!failedReap && world.entity(id) == *source,
                            "failed master reap stays available for retry") ||
             !fixture.check(markers() == std::array{2u, 1u, 1u, 1u, 0u, 0u},
@@ -2646,6 +2650,10 @@ const GameTestRegistration PROJECTILE_RENDER_COMMIT(
                 return;
         }
         auto masterFailed = world->remove_entity(masterId, true);
+        ASSERT_FALSE(masterFailed);
+        ASSERT_TRUE(masterFailed.error().diagnostic_summary()->entity);
+        EXPECT_EQ(masterFailed.error().diagnostic_summary()->entity->id, masterId);
+        EXPECT_EQ(masterFailed.error().diagnostic_summary()->entity->stage, "destroy");
         if (!fixture.check(!masterFailed && world->entity(masterId) == *master,
                            "master failure stays attached") ||
             !fixture.check(!world->entity(REPLICA_ID) && replica->in_world(),
@@ -3278,8 +3286,9 @@ const GameTestRegistration ENTITY_UPDATE_SET_BORROWS_PACKET(
                 }));
                 ASSERT_TRUE((*server)->handle_incoming_packets(observer, replies));
             } else {
-                ASSERT_TRUE((*server)->handle_incoming_packets(
-                    owner, {std::make_shared<WorldStartAcknowledgePacket>()}));
+                ASSERT_TRUE(
+                    (*server)->handle_incoming_packets(owner, {std::make_shared<
+                                                                  WorldStartAcknowledgePacket>()}));
             }
         }
 

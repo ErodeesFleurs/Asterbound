@@ -1,5 +1,6 @@
 import std;
 import star.format;
+import star.output_proxy;
 import star.logging;
 import star.json;
 import star.string;
@@ -348,36 +349,35 @@ std::expected<void, StarException> WorldClient::retire_entity_(EntityId entityId
             presentation_.publish_events(renderCallback, directive);
             if (!collected || !destroyed) {
                 auto error =
-                    collected ? std::move(destroyed.error()) : std::move(collected.error());
+                    with_entity_context(collected ? std::move(destroyed.error())
+                                                  : std::move(collected.error()),
+                                        *entity, collected ? "destroy" : "collectRenderEvents");
                 if (entity->is_master())
                     return std::unexpected(std::move(error));
                 detachedProjectile.emplace(
-                    DetachedProjectileEffects{entity, entityId, worldState_.current_step(), hidden,
+                    DetachedProjectileEffects{entity, worldState_.current_step(), hidden,
                                               !collected,
                                               directive ? directive->get() : Directives{}});
                 projectileFailure.emplace(std::move(error));
             }
         } else {
             if (!collected) {
+                auto error = with_entity_context(std::move(collected.error()), *entity,
+                                                 "collectRenderEvents");
                 if (entity->is_master())
-                    return std::unexpected(std::move(collected.error()));
-                auto issue = Star::print_exception(collected.error(), true);
-                if (!entityExceptionsLogged_.insert(hash_of(issue)).second)
-                    issue = collected.error().what();
-                auto logged =
-                    services().logger.error("WorldClient: Exception caught collecting entity "
-                                            "{} presentation events during removal: {}",
-                                            entityId, issue);
-                if (!logged)
-                    return std::unexpected(std::move(logged.error()));
+                    return std::unexpected(std::move(error));
+                if (auto logged = report_entity_failure_(error, false); !logged)
+                    return logged;
             }
             if (auto destroyed = entity->destroy(std::ref(events)); !destroyed)
-                return destroyed;
+                return std::unexpected(
+                    with_entity_context(std::move(destroyed.error()), *entity, "destroy"));
 
             auto directive = select_directive(directive_parameters_(), entityId);
             if (!headless_ && has_pending_plant_effects(entity))
                 detachedEffects.emplace(
-                    DetachedPlantEffects{entity, entityId, worldState_.current_step(), hidden,
+                    DetachedPlantEffects{entity, entityId, *entity->entity_mode(),
+                                         worldState_.current_step(), hidden,
                                          directive ? directive->get() : Directives{}});
             presentation_.publish_events(renderCallback, directive);
         }
@@ -393,9 +393,9 @@ std::expected<void, StarException> WorldClient::retire_entity_(EntityId entityId
     presentation_.hidden.remove(entityId);
     if (detachedProjectile) {
         presentation_.detachedProjectileEffects.push_back(std::move(*detachedProjectile));
-        return report_projectile_effect_failure_(entityId, *projectileFailure);
+        return report_entity_failure_(*projectileFailure, true);
     }
-    if (auto uninitialized = entity->uninit(); !uninitialized)
+    if (auto uninitialized = uninit_entity_with_context(*entity); !uninitialized)
         return uninitialized;
     if (detachedEffects)
         presentation_.detachedPlantEffects.push_back(std::move(*detachedEffects));
@@ -412,14 +412,20 @@ void WorldClient::WorldPresentation::publish_events(
     samples.append_range(std::move(events.audios));
 }
 
-std::expected<void, StarException>
-WorldClient::report_projectile_effect_failure_(EntityId id, StarException const& error) {
-    auto issue = Star::print_exception(error, true);
-    if (!entityExceptionsLogged_.insert(hash_of(issue)).second)
+std::expected<void, StarException> WorldClient::report_entity_failure_(StarException const& error,
+                                                                       bool once) {
+    // Do not hash rendered diagnostics: a moving replica changes position every tick.
+    auto const& summary = *error.diagnostic_summary();
+    auto const& entity = *summary.entity;
+    auto key = hash_of(entity.id, entity.type, entity.stage, entity.uniqueId, summary.category,
+                       summary.reason, summary.operation, summary.asset);
+    for (auto const& location : summary.locations)
+        hash_combine(key, hash_of(location.source, location.line, location.provider));
+    bool first = entityExceptionsLogged_.insert(key).second;
+    if (!first && once)
         return {};
-    return services()
-        .logger.error("WorldClient: Exception caught dispatching projectile {} events: {}", id,
-                      issue);
+    return services().logger.error("WorldClient: Exception caught in entity: {}",
+                                   Star::output_exception(error, first));
 }
 
 std::expected<void, StarException> WorldClient::collect_detached_projectile_effects_() {
@@ -446,10 +452,15 @@ std::expected<void, StarException> WorldClient::collect_detached_projectile_effe
                                              ? std::nullopt
                                              : std::optional{std::cref(pending.directive)});
         if (!drained) {
-            result = report_projectile_effect_failure_(pending.id, drained.error());
+            result = report_entity_failure_(with_entity_context(std::move(drained.error()),
+                                                                *pending.source,
+                                                                pending.collectLive
+                                                                    ? "collectRenderEvents"
+                                                                    : "destroy"),
+                                            true);
             return false;
         }
-        result = pending.source->uninit();
+        result = uninit_entity_with_context(*pending.source);
         return true;
     });
     return result;
@@ -470,13 +481,13 @@ std::expected<void, StarException> WorldClient::collect_detached_plant_effects_(
                                          events.directive.empty()
                                              ? std::nullopt
                                              : std::optional{std::cref(events.directive)});
-        if (!collected) {
-            auto issue = Star::print_exception(collected.error(), true);
-            if (entityExceptionsLogged_.insert(hash_of(issue)).second)
-                result = services().logger.error("WorldClient: Exception caught collecting "
-                                                 "detached plant {} presentation events: {}",
-                                                 events.id, issue);
-        }
+        if (!collected)
+            result = report_entity_failure_(with_entity_context(std::move(collected.error()),
+                                                                events.source->entity_type(),
+                                                                "collectRenderEvents",
+                                                                {std::ref(*this), events.id,
+                                                                 events.mode}),
+                                            true);
         return !has_pending_plant_effects(events.source);
     });
     return result;
@@ -529,24 +540,18 @@ std::expected<void, StarException> WorldClient::collect_entity_events_(
                                              select_directive(directives, entity->entity_id()));
                 return {};
             };
-            if (!collected && entity->entity_type() == EntityType::Projectile) {
-                if (auto published = publish(); !published)
-                    return published;
-                if (entity->is_master())
-                    return std::unexpected(std::move(collected.error()));
-                return report_projectile_effect_failure_(entity->entity_id(), collected.error());
-            }
             if (!collected) {
+                auto error = with_entity_context(std::move(collected.error()), *entity,
+                                                 "collectRenderEvents");
+                bool projectile = entity->entity_type() == EntityType::Projectile;
+                if (projectile) {
+                    if (auto published = publish(); !published)
+                        return published;
+                }
                 if (entity->is_master())
-                    return std::unexpected(std::move(collected.error()));
-                auto issue = Star::print_exception(collected.error(), true);
-                if (!entityExceptionsLogged_.insert(hash_of(issue)).second)
-                    issue = collected.error().what();
-                auto logged = services().logger.error("WorldClient: Exception caught collecting "
-                                                      "entity {} presentation events: {}",
-                                                      entity->entity_id(), issue);
-                if (!logged)
-                    return std::unexpected(std::move(logged.error()));
+                    return std::unexpected(std::move(error));
+                if (auto logged = report_entity_failure_(error, projectile); !logged || projectile)
+                    return logged;
             }
             return publish();
         });
@@ -1243,34 +1248,19 @@ WorldClient::render(WorldRenderData& renderData, unsigned bufferTiles,
 
             auto rendered = entity->render(renderCallback);
             if (!rendered) {
-                auto const& e = rendered.error();
+                auto error = with_entity_context(std::move(rendered.error()), *entity, "render");
                 if (entity->is_master()) {
-                    return std::unexpected(std::move(rendered.error()));
+                    return std::unexpected(std::move(error));
                 } else {
-                    // this is THEIR problem!!
-                    auto issue = Star::print_exception(e, true);
-                    auto hash = hash_of(issue);
-                    if (!self.entityExceptionsLogged_.contains(hash)) {
-                        self.entityExceptionsLogged_.insert(hash);
-                    } else {
-                        issue = e.what();
-                    }
-
-                    auto typeName = enum_name<ENTITY_TYPE_NAMES>(entity->entity_type());
-                    if (!typeName)
-                        return std::unexpected(std::move(typeName.error()));
-                    auto result64 =
-                        self.services()
-                            .logger.error("WorldClient: Exception caught in {}::render ({}): {}",
-                                          *typeName, entity->entity_id(), issue);
-                    if (!result64)
-                        return std::unexpected(std::move(result64.error()));
+                    if (auto logged = self.report_entity_failure_(error, false); !logged)
+                        return logged;
                     auto toolUser = as<ToolUserEntity>(entity);
                     String image = "/rendering/sprites/error.png";
                     if (toolUser) {
                         auto result65 = enum_name<DIRECTION_NAMES>(toolUser->facing_direction());
                         if (!result65)
-                            return std::unexpected(std::move(result65.error()));
+                            return std::unexpected(with_entity_context(std::move(result65.error()),
+                                                                       *entity, "renderFallback"));
                         image = Star::format("/rendering/sprites/error_{}.png", *result65);
                     }
                     Color color =
@@ -1279,17 +1269,20 @@ WorldClient::render(WorldRenderData& renderData, unsigned bufferTiles,
                                                 0.2f,
                                      0.0f, 0.0f);
                     if (auto loaded = acquireMetadata(); !loaded)
-                        return loaded;
+                        return std::unexpected(with_entity_context(std::move(loaded.error()),
+                                                                   *entity, "renderFallback"));
                     auto result67 = Drawable::make_image(*imageMetadata, image, 1.0f / TILE_PIXELS,
                                                          true, entity->position(), color);
                     if (!result67)
-                        return std::unexpected(std::move(result67.error()));
+                        return std::unexpected(with_entity_context(std::move(result67.error()),
+                                                                   *entity, "renderFallback"));
                     auto drawable = (std::move(*result67));
                     drawable.fullbright = true;
                     auto result68 = renderCallback.add_drawable(std::move(drawable),
                                                                 RENDER_LAYER_MIDDLE_PARTICLE);
                     if (!result68)
-                        return std::unexpected(std::move(result68.error()));
+                        return std::unexpected(with_entity_context(std::move(result68.error()),
+                                                                   *entity, "renderFallback"));
                 }
             }
 
@@ -1298,11 +1291,15 @@ WorldClient::render(WorldRenderData& renderData, unsigned bufferTiles,
                     for (auto& d : layer.second) {
                         if (d.is_image()) {
                             if (auto loaded = acquireMetadata(); !loaded)
-                                return loaded;
+                                return std::unexpected(
+                                    with_entity_context(std::move(loaded.error()), *entity,
+                                                        "render"));
                             auto result70 = d.image_part().add_directives(*imageMetadata,
                                                                           selected->get(), true);
                             if (!result70)
-                                return std::unexpected(std::move(result70.error()));
+                                return std::unexpected(
+                                    with_entity_context(std::move(result70.error()), *entity,
+                                                        "render"));
                         }
                     }
                 }
@@ -1320,7 +1317,8 @@ WorldClient::render(WorldRenderData& renderData, unsigned bufferTiles,
                 if (auto inspectable = as<InspectableEntity>(entity)) {
                     auto result71 = self.mainPlayer_->inspection_highlight(inspectable);
                     if (!result71)
-                        return std::unexpected(std::move(result71.error()));
+                        return std::unexpected(with_entity_context(std::move(result71.error()),
+                                                                   *entity, "inspectionHighlight"));
                     ed.highlightEffect = (std::move(*result71));
                     ed.highlightEffect.level *= self.presentation_.inspectionFlickerMultiplier;
                 }
@@ -1722,7 +1720,11 @@ std::expected<void, StarException> WorldClient::WorldPresentation::prepare_light
         auto sampled = sample(scene.geometry(), *scene.entities, *entity, presentation);
         lightingCallback.positionOffset = sampled.offset;
         lightingCallback.sampleContext = sampled.context;
-        return entity->render_light_sources(lightingCallback);
+        auto rendered = entity->render_light_sources(lightingCallback);
+        if (!rendered)
+            return std::unexpected(
+                with_entity_context(std::move(rendered.error()), *entity, "renderLightSources"));
+        return {};
     };
     auto lights = scene.entities->for_all_entities(std::ref(gather));
     if (lights) {

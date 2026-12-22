@@ -537,6 +537,7 @@ private:
         // the map and never receives another update, query, or draw.
         std::shared_ptr<Entity> source;
         EntityId id;
+        EntityMode mode;
         std::uint64_t detachedStep;
         bool hidden;
         Directives directive;
@@ -548,7 +549,6 @@ private:
         // Detached from lookup/presentation immediately, initialized until its
         // already-started death dispatch and output drain finish.
         std::shared_ptr<Entity> source;
-        EntityId id;
         std::uint64_t detachedStep;
         bool hidden;
         bool collectLive;
@@ -557,7 +557,7 @@ private:
 
     [[nodiscard]] std::expected<void, StarException> collect_detached_projectile_effects_();
     [[nodiscard]] std::expected<void, StarException>
-    report_projectile_effect_failure_(EntityId id, StarException const& error);
+    report_entity_failure_(StarException const& error, bool once);
 
     struct DamageNumber {
         float amount;

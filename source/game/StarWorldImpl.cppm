@@ -944,7 +944,8 @@ light_level(ContentSnapshot const& content, std::shared_ptr<Tiles> const& tiles,
     for (auto const& entity : *entities) {
         auto lights = entity->light_sources();
         if (!lights)
-            return std::unexpected(std::move(lights.error()));
+            return std::unexpected(
+                with_entity_context(std::move(lights.error()), *entity, "lightSources"));
         for (auto const& light : *lights) {
             Vec2F position = worldGeometry.nearest_to(Vec2F(region.min()), light.position);
             if (light.type == LightType::Spread)

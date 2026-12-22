@@ -84,8 +84,9 @@ import star.game_test;
 namespace Star {
 struct WorldClientTestAccess {
     static PredictedTile::Time age_foreground(WorldClient& world, Vec2I position,
-                                             std::chrono::milliseconds age) {
-        auto& paint = world.predictedTiles_.find_ref(position).value().get().foregroundPaint.value();
+                                              std::chrono::milliseconds age) {
+        auto& paint =
+            world.predictedTiles_.find_ref(position).value().get().foregroundPaint.value();
         auto const now = paint.time;
         paint.time -= age;
         return now;
@@ -703,6 +704,72 @@ public:
 
 }  // namespace
 
+const GameTestRegistration CLIENT_ENTITY_FAILURES(
+    "EntityDiagnostic", "ClientLogsReplicaErrorsAndPropagatesMasterRenderFailure",
+    [](GameTest& fixture) {
+        struct Failure final : PresentationLifecycleEntity {
+            using PresentationLifecycleEntity::PresentationLifecycleEntity;
+            std::expected<void, StarException> update(float, std::uint64_t) override {
+                return std::unexpected(EntityException("replica update failed", false));
+            }
+            std::expected<void, StarException> render(RenderCallback&) override {
+                return std::unexpected(EntityException("sprite failed", false));
+            }
+        };
+        struct Capture final : LogSink {
+            std::expected<void, StarException> log(std::string_view message, LogLevel) override {
+                if (message.contains("replica update failed") || message.contains("sprite failed"))
+                    reports.emplace_back(message);
+                return {};
+            }
+            std::vector<std::string> reports;
+        };
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto root = Root::create(private_root_settings(fixture.root_settings(), *directory));
+        ASSERT_TRUE(root) << root.error().what();
+        TestClientWorld scene(**root);
+        auto started = scene.start();
+        ASSERT_TRUE(started) << started.error().what();
+        auto const& world = scene.world();
+        world->set_full_bright(true);
+        world->set_async_lighting(false);
+        auto sink = std::make_shared<Capture>();
+        sink->set_level(LogLevel::Error);
+        (*root)->logger().add_sink(sink);
+        auto entity = std::make_shared<Failure>(**root);
+        entity->currentPosition = Vec2F(world->client_window().center());
+        ASSERT_TRUE(world->add_entity(entity));
+        auto id = entity->entity_id();
+        ASSERT_TRUE(world->update(1.0f / 60));
+        WorldRenderData display;
+        auto draw = [&] { return world->render(display, 0, std::nullopt, PresentationContext()); };
+        ASSERT_TRUE(draw());
+        ASSERT_EQ(sink->reports.size(), 2u);
+        auto label = std::format("stagehand #{} (Slave)", id);
+        EXPECT_TRUE(sink->reports[0].contains(label));
+        EXPECT_TRUE(sink->reports[0].contains("Stage: update"));
+        EXPECT_TRUE(sink->reports[1].contains(label));
+        EXPECT_TRUE(sink->reports[1].contains("Stage: render"));
+        bool fallback = false;
+        for (auto const& entry : display.entityDrawables)
+            for (auto const& layer : entry.layers)
+                for (auto const& drawable : layer.second)
+                    fallback |= drawable.is_image() && drawable.image_part().image.basePath ==
+                                                           "/rendering/sprites/error.png";
+        EXPECT_TRUE(fallback);
+        ASSERT_TRUE(entity->promote(*world));
+        auto failed = draw();
+        ASSERT_FALSE(failed);
+        auto const& detail = failed.error().diagnostic_summary()->entity;
+        ASSERT_TRUE(detail);
+        EXPECT_EQ(detail->stage, "render");
+        EXPECT_EQ(detail->id, id);
+        EXPECT_EQ(detail->mode, "Master");
+        EXPECT_EQ(sink->reports.size(), 2u);
+        ASSERT_TRUE(world->remove_entity(id, false));
+    });
+
 const GameTestRegistration WORLD_ACTION_LIFETIMES(
     "WorldClientTest", "TimersFollowWorldAndReplicaLifetimes", [](GameTest& fixture) {
         auto& root = fixture.root();
@@ -1117,7 +1184,11 @@ const GameTestRegistration PRESENTATION_REMOVAL_LIFECYCLE(
         ASSERT_TRUE(world->add_entity(master));
         ASSERT_TRUE(master->promote(*world));
         auto masterId = master->entity_id();
-        EXPECT_FALSE(world->remove_entity(masterId, true));
+        auto failed = world->remove_entity(masterId, true);
+        ASSERT_FALSE(failed);
+        ASSERT_TRUE(failed.error().diagnostic_summary()->entity);
+        EXPECT_EQ(failed.error().diagnostic_summary()->entity->id, masterId);
+        EXPECT_EQ(failed.error().diagnostic_summary()->entity->stage, "collectRenderEvents");
         EXPECT_TRUE(world->entity(masterId));
         EXPECT_EQ(master->destructions, 0u);
         EXPECT_EQ(master->uninitializations, 0u);

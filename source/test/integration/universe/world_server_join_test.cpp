@@ -820,6 +820,12 @@ const GameTestRegistration FIRST_REPLICA_RETRY(
         if (!fixture.check(!failed && failed.error().is<PlayerException>(),
                            "player store rejects the missing identity"))
             return;
+        auto const& origin = failed.error().diagnostic_summary()->entity;
+        ASSERT_TRUE(origin);
+        EXPECT_EQ(origin->id, id);
+        EXPECT_EQ(origin->type, "player");
+        EXPECT_EQ(origin->stage, "netStore");
+        EXPECT_TRUE(origin->uniqueId.empty());
         collect();
         fixture.check(creates == 0, "a failed store publishes no player");
         if (!fixture.check(send().has_value(),

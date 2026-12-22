@@ -954,7 +954,13 @@ const GameTestRegistration TRANSIENT_SNAPSHOTS(
             SCOPED_TRACE(static_cast<unsigned>(entity->entity_type()));
             ASSERT_TRUE(setup.world->add_entity(entity));
             EXPECT_FALSE((*factory)->disk_store_entity(entity));
-            EXPECT_FALSE((*factory)->disk_load_entity(entity->entity_type(), JsonObject{}));
+            auto disk = (*factory)->disk_load_entity(entity->entity_type(), JsonObject{});
+            ASSERT_FALSE(disk);
+            ASSERT_TRUE(disk.error().diagnostic_summary()->entity);
+            EXPECT_EQ(disk.error().diagnostic_summary()->entity->stage, "diskLoad");
+            EXPECT_EQ(disk.error().diagnostic_summary()->entity->type,
+                      entity->entity_type() == EntityType::Projectile ? "projectile" : "plantDrop");
+            EXPECT_FALSE(disk.error().diagnostic_summary()->entity->id);
             auto baseline = entity->write_net_state(0, rules);
             ASSERT_TRUE(baseline) << baseline.error().what();
             auto result = snapshot(setup, entity->entity_id());

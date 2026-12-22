@@ -19,6 +19,9 @@ import star.status_types;
 import star.damage;
 import star.light_source;
 import star.entity;
+import star.world;
+import star.world_server;
+import star.world_client;
 
 import star.byte_array;
 import star.rect;
@@ -45,34 +48,81 @@ std::string_view diagnostic_label(std::string_view label) {
     }
     return label;
 }
-}  // namespace
 
-StarException with_entity_context(StarException error, Entity const& entity, std::string_view stage,
-                                  std::string_view worldId) {
+EntityDiagnosticBinding binding_of(Entity const& entity) {
+    return {entity.maybe_world(), entity.entity_id(), entity.entity_mode()};
+}
+
+StarException attach_entity(StarException error, EntityType type, std::string_view stage,
+                            EntityDiagnosticBinding binding,
+                            std::optional<std::reference_wrapper<Entity const>> source = {},
+                            std::string_view worldId = {}) {
     if (error.diagnostic_summary()->entity)
         return error;
-
     auto detail = std::make_shared<ExceptionSummary::EntityDetail>();
-    auto type = entity.entity_type();
     detail->type = PerfectEnumMap<ENTITY_TYPE_NAMES>::find_name(type).value_or("unknown");
     detail->stage = stage;
-    detail->world = diagnostic_label(worldId);
-    if (type != EntityType::Player) {
-        if (auto uniqueId = entity.unique_id()) {
-            detail->uniqueId = std::move(*uniqueId).utf8();
-            detail->uniqueId.resize(diagnostic_label(detail->uniqueId).size());
-        }
+    if (!worldId.empty())
+        detail->world = diagnostic_label(worldId);
+    else if (binding.world) {
+        auto& world = binding.world->get();
+        if (auto server = as_ref<WorldServer>(world))
+            detail->world = diagnostic_label(server->get().world_id().utf8());
+        else if (auto client = as_ref<WorldClient>(world))
+            detail->world = std::format("ClientSubWorld:{}", client->get().sub_world_id());
     }
-    // Detached entities may not have a usable movement controller yet.
-    if (auto mode = entity.entity_mode()) {
-        detail->id = entity.entity_id();
-        detail->mode = *mode == EntityMode::Master ? "Master" : "Slave";
-        auto pos = entity.position();
-        detail->position = std::array{pos[0], pos[1]};
+    if (binding.id != NULL_ENTITY_ID)
+        detail->id = binding.id;
+    if (binding.mode)
+        detail->mode = *binding.mode == EntityMode::Master ? "Master" : "Slave";
+    if (source) {
+        auto const& entity = source->get();
+        if (type != EntityType::Player) {
+            if (auto uniqueId = entity.unique_id()) {
+                detail->uniqueId = std::move(*uniqueId).utf8();
+                detail->uniqueId.resize(diagnostic_label(detail->uniqueId).size());
+            }
+        }
+        // A detached entity may not have a usable movement controller.
+        if (entity.in_world()) {
+            auto pos = entity.position();
+            detail->position = std::array{pos[0], pos[1]};
+        }
     }
     auto summary = *error.diagnostic_summary();
     summary.entity = std::move(detail);
     return std::move(error).with_summary(std::move(summary));
+}
+}  // namespace
+
+StarException with_entity_context(StarException error, EntityType type, std::string_view stage,
+                                  EntityDiagnosticBinding binding) {
+    return attach_entity(std::move(error), type, stage, binding);
+}
+
+StarException with_entity_context(StarException error, Entity const& entity, std::string_view stage,
+                                  std::string_view worldId) {
+    return attach_entity(std::move(error), entity.entity_type(), stage, binding_of(entity),
+                         std::cref(entity), worldId);
+}
+
+std::expected<void, StarException> init_entity_with_context(Entity& entity, World& world,
+                                                            EntityId id, EntityMode mode) {
+    auto result = entity.init(world, id, mode);
+    if (!result)
+        return std::unexpected(attach_entity(std::move(result.error()), entity.entity_type(),
+                                             "init", {std::ref(world), id, mode},
+                                             std::cref(entity)));
+    return {};
+}
+
+std::expected<void, StarException> uninit_entity_with_context(Entity& entity) {
+    auto binding = binding_of(entity);
+    auto result = entity.uninit();
+    if (!result)
+        return std::unexpected(attach_entity(std::move(result.error()), entity.entity_type(),
+                                             "uninit", binding, std::cref(entity)));
+    return {};
 }
 
 Entity::~Entity() = default;

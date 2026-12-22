@@ -1038,16 +1038,27 @@ const GameTestRegistration STAGEHAND_STORES(
             return (*client)->entity(ID) == replica && replica->in_world() &&
                    replica->position() == Vec2F(40.5f, 48.25f);
         };
-        if (!GameTest::check(!replace(*unknownMode, replacementState->first) && unchanged(),
+        auto unavailable = replace(*unknownMode, replacementState->first);
+        if (!GameTest::check(!unavailable && unchanged(),
                              "an unavailable creation config leaves the existing replica attached"))
             return;
+        auto checkOrigin = [&](StarException const& error, std::string_view stage) {
+            auto const& origin = error.diagnostic_summary()->entity;
+            GameTest::check(origin && origin->type == "stagehand" && origin->id == ID &&
+                                origin->stage == stage && origin->mode == "Slave" &&
+                                !origin->position && origin->uniqueId.empty(),
+                            "report the incoming packet without borrowing the old replica's state");
+        };
+        checkOrigin(unavailable.error(), "netLoad");
         auto partialState = replacementState->first;
         if (!GameTest::check(partialState.size() > 1, "first state contains a payload"))
             return;
         partialState.resize(partialState.size() - 1);
-        if (!GameTest::check(!replace(*replacementStore, partialState) && unchanged(),
+        auto incomplete = replace(*replacementStore, partialState);
+        if (!GameTest::check(!incomplete && unchanged(),
                              "an incomplete first state leaves the existing replica attached"))
             return;
+        checkOrigin(incomplete.error(), "firstNetState");
         if (!checked(replace(*replacementStore, replacementState->first),
                      "apply the complete replacement"))
             return;

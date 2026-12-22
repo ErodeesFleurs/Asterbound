@@ -36,8 +36,8 @@ public:
     [[nodiscard]] std::expected<ByteArray, StarException>
     net_store_entity(std::shared_ptr<Entity> const& entity, NetCompatibilityRules rules = {}) const;
     [[nodiscard]] std::expected<std::shared_ptr<Entity>, StarException>
-    net_load_entity(EntityType type, ByteArray const& netStore,
-                    NetCompatibilityRules rules = {}) const;
+    net_load_entity(EntityType type, ByteArray const& netStore, NetCompatibilityRules rules = {},
+                    EntityDiagnosticBinding binding = {}) const;
 
     [[nodiscard]] std::expected<Json, StarException>
     disk_store_entity(std::shared_ptr<Entity> const& entity) const;
@@ -56,6 +56,9 @@ public:
     store_versioned_entity(std::shared_ptr<Entity> const& entity) const;
 private:
     EntityFactory(ResourceInputs<EntityFactory> const& inputs, Root& root);
+    std::expected<std::shared_ptr<Entity>, StarException>
+    net_load_entity_locked_(EntityType type, ByteArray const& netStore,
+                            NetCompatibilityRules rules) const;
     std::expected<Json, StarException>
     disk_store_entity_locked_(std::shared_ptr<Entity> const& entity) const;
     std::expected<std::shared_ptr<Entity>, StarException>

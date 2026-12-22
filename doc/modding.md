@@ -275,6 +275,18 @@ After installing dependencies, restart and check the actual asset-source names. 
 | `-verbose` | Enables stdout logging; does **not** enable Debug. |
 | `-quiet` | Disables stdout logging, not the configured log file. |
 
+### Identifying a failing entity
+
+For errors returned by entity creation, initialization, updates, removal or rendering,
+look for `Entity` and `Stage`. The report includes the runtime ID, authority and
+position when available. A failed network create may identify the incoming ID
+before it has a position. `ClientSubWorld` identifies a local client world slot,
+not a celestial address. Player UUIDs are omitted from the entity fields.
+
+The entity is the innermost one reporting the failure, not necessarily the source
+of damage or the mod responsible. Script errors handled inside a Lua session
+may not reach an entity boundary.
+
 ### What provider information means
 
 Lua runtime errors retain their original traceback and append a deduplicated `Lua source providers` summary for scripts on the failed stack, including coroutine failures. Engine-loaded scripts use their actual loaded provider: the mod's `friendlyName`, internal `name`, and directory or `.pak` path. Syntax and indexed-script read failures also include provider context. Missing or invalid optional metadata falls back to the source path. Chunk names remain unchanged; provider snapshots are recorded during loading, not by scanning mods every frame.

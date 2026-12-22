@@ -272,7 +272,8 @@ WorldClient::ClientReplication::resend(ContentSnapshot const& content,
     auto netRules = clientState->net_compatibility_rules();
     auto state = entity->write_net_state(*fromVersion, netRules);
     if (!state)
-        return std::unexpected(std::move(state.error()));
+        return std::unexpected(
+            with_entity_context(std::move(state.error()), *entity, "finalNetState"));
     packets.push_back(
         std::make_shared<EntityDestroyPacket>(entity->entity_id(), std::move(state->first), false));
     Births births{content, {}};
@@ -291,7 +292,8 @@ WorldClient::ClientReplication::notify_create(std::shared_ptr<Entity> const& ent
     auto const rules = clientState->net_compatibility_rules();
     auto firstState = entity->write_net_state(0, rules);
     if (!firstState)
-        return std::unexpected(std::move(firstState.error()));
+        return std::unexpected(
+            with_entity_context(std::move(firstState.error()), *entity, "firstNetState"));
     if (!births.factory) {
         auto loaded = births.content.get<EntityFactory>();
         if (!loaded)
@@ -300,7 +302,7 @@ WorldClient::ClientReplication::notify_create(std::shared_ptr<Entity> const& ent
     }
     auto store = births.factory->net_store_entity(entity, rules);
     if (!store)
-        return std::unexpected(std::move(store.error()));
+        return std::unexpected(with_entity_context(std::move(store.error()), *entity, "netStore"));
     packets.push_back(std::make_shared<EntityCreatePacket>(entity->entity_type(), std::move(*store),
                                                            std::move(firstState->first), entityId));
     masterEntitiesNetVersion_[entityId] = firstState->second;
@@ -313,7 +315,8 @@ WorldClient::ClientReplication::notify_destroy(Entity& entity, EntityId entityId
         auto netRules = clientState->net_compatibility_rules();
         auto state = entity.write_net_state(version->get(), netRules);
         if (!state)
-            return std::unexpected(std::move(state.error()));
+            return std::unexpected(
+                with_entity_context(std::move(state.error()), entity, "finalNetState"));
         packets.push_back(std::make_shared<EntityDestroyPacket>(entity.entity_id(),
                                                                 std::move(state->first), andDie));
         masterEntitiesNetVersion_.erase(entityId);
@@ -362,7 +365,8 @@ std::expected<void, StarException> WorldClient::ClientReplication::queue_updates
                 if (auto version = self.masterEntitiesNetVersion_.find_ref(entity->entity_id())) {
                     auto result209 = entity->write_net_state(version->get(), netRules);
                     if (!result209)
-                        return std::unexpected(std::move(result209.error()));
+                        return std::unexpected(with_entity_context(std::move(result209.error()),
+                                                                   *entity, "writeNetState"));
                     auto updateAndVersion = (std::move(*result209));
                     if (!updateAndVersion.first.empty()) {
                         entityUpdateSet->deltas[entity->entity_id()] =
@@ -901,14 +905,18 @@ WorldClient::handle_incoming_packets(std::span<std::shared_ptr<Packet> const> pa
                 return acquired;
 
             auto const rules = replication_.clientState->net_compatibility_rules();
+            EntityDiagnosticBinding origin{std::ref(*this), entityCreate->entityId,
+                                           EntityMode::Slave};
             auto loaded = entityFactory->net_load_entity(entityCreate->entityType,
-                                                         entityCreate->storeData, rules);
+                                                         entityCreate->storeData, rules, origin);
             if (!loaded)
                 return std::unexpected(std::move(loaded.error()));
             auto entity = std::move(*loaded);
             if (auto state = entity->read_net_state(entityCreate->firstNetState, 0.0f, rules);
                 !state)
-                return std::unexpected(std::move(state.error()));
+                return std::unexpected(with_entity_context(std::move(state.error()),
+                                                           entityCreate->entityType,
+                                                           "firstNetState", origin));
 
             // The previous replica survives malformed create data. Free its identity
             // before initializing or registering the successfully decoded replacement.
@@ -924,22 +932,24 @@ WorldClient::handle_incoming_packets(std::span<std::shared_ptr<Packet> const> pa
                     return std::unexpected(std::move(removed.error()));
             }
 
-            if (auto initialized = entity->init(*this, entityId, EntityMode::Slave); !initialized)
-                return std::unexpected(std::move(initialized.error()));
+            if (auto initialized =
+                    init_entity_with_context(*entity, *this, entityId, EntityMode::Slave);
+                !initialized)
+                return initialized;
             if (auto added = worldState_.entities->add_entity(entity); !added) {
-                auto cleared = entity->uninit();
-                if (!cleared)
-                    return std::unexpected(added.error().with_context(
-                        Star::format("Error uninitializing rejected entity: {}",
-                                     cleared.error().what())));
-                return std::unexpected(std::move(added.error()));
+                auto error = with_entity_context(std::move(added.error()), *entity, "register");
+                if (auto cleared = uninit_entity_with_context(*entity); !cleared)
+                    error = std::move(error).with_related(cleared.error(),
+                                                          "Error uninitializing rejected entity");
+                return std::unexpected(std::move(error));
             }
 
             if (replication_.interpolation.interpolation_enabled()) {
                 auto result104 =
                     entity->enable_interpolation(replication_.interpolation.extrapolation_hint());
                 if (!result104)
-                    return std::unexpected(std::move(result104.error()));
+                    return std::unexpected(with_entity_context(std::move(result104.error()),
+                                                               *entity, "enableInterpolation"));
 
                 // Reveal the same replica whose interpolation delay started here.
                 presentation_.hidden.add(entityId);
@@ -970,8 +980,12 @@ WorldClient::handle_incoming_packets(std::span<std::shared_ptr<Packet> const> pa
                     if constexpr (Star::DEBUG_ENABLED)
                         Star::star_assert_failed((entity->is_slave()));
                     auto const delta = deltas.find_ref(entityId);
-                    return entity->read_net_state(delta ? delta->get() : emptyDelta,
-                                                  interpolationLeadTime, rules);
+                    auto state = entity->read_net_state(delta ? delta->get() : emptyDelta,
+                                                        interpolationLeadTime, rules);
+                    if (!state)
+                        return std::unexpected(
+                            with_entity_context(std::move(state.error()), *entity, "readNetState"));
+                    return {};
                 });
             if (!applied)
                 return std::unexpected(std::move(applied.error()));
@@ -982,7 +996,8 @@ WorldClient::handle_incoming_packets(std::span<std::shared_ptr<Packet> const> pa
                                            replication_.interpolation.interpolation_lead_time(),
                                            replication_.clientState->net_compatibility_rules());
                 if (!result107)
-                    return std::unexpected(std::move(result107.error()));
+                    return std::unexpected(with_entity_context(std::move(result107.error()),
+                                                               *entity, "finalNetState"));
 
                 // Before destroying the entity, we should make sure that the entity is
                 // using the absolute latest data, so we disable interpolation.
@@ -998,13 +1013,17 @@ WorldClient::handle_incoming_packets(std::span<std::shared_ptr<Packet> const> pa
                               if (!dying || self.entity(id) != dying)
                                   return {};
                               if (auto disabled = dying->disable_interpolation(); !disabled)
-                                  return disabled;
+                                  return std::unexpected(
+                                      with_entity_context(std::move(disabled.error()), *dying,
+                                                          "disableInterpolation"));
                               return self.retire_entity_(id, true);
                           });
                 } else {
                     auto result110 = entity->disable_interpolation();
                     if (!result110)
-                        return std::unexpected(std::move(result110.error()));
+                        return std::unexpected(with_entity_context(std::move(result110.error()),
+                                                                   *entity,
+                                                                   "disableInterpolation"));
                     auto result111 = retire_entity_(entityDestroy->entityId, entityDestroy->death);
                     if (!result111)
                         return std::unexpected(std::move(result111.error()));

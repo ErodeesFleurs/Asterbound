@@ -350,17 +350,23 @@ std::expected<void, StarException> WorldClient::spawn_player_(std::shared_ptr<Pl
                                                               Vec2F const& footPosition) {
     if (player->in_world())
         return std::unexpected(
-            WorldClientException("Cannot spawn a player that is already initialized"));
+            with_entity_context(WorldClientException(
+                                    "Cannot spawn a player that is already initialized"),
+                                *player, "create"));
     auto id = worldState_.entities->reserve_entity_id();
     if (!id)
-        return std::unexpected(std::move(id.error()));
+        return std::unexpected(with_entity_context(std::move(id.error()), *player, "reserveId"));
 
     bool const wasDead = player->is_dead();
     std::uint64_t reviveCost = 0;
     auto reject = [&](StarException error) -> std::expected<void, StarException> {
         if (player->in_world()) {
-            if (auto cleared = player->uninit(); !cleared)
+            error = with_entity_context(std::move(error), *player, "register");
+            if (auto cleared = uninit_entity_with_context(*player); !cleared)
                 error = error.with_related(cleared.error(), "Uninitializing rejected player");
+        } else {
+            error = with_entity_context(std::move(error), EntityType::Player, "spawn",
+                                        {std::ref(*this), *id, EntityMode::Master});
         }
         // Revival may already have restored health before a later step failed.
         if (wasDead && !player->is_dead()) {
@@ -382,9 +388,12 @@ std::expected<void, StarException> WorldClient::spawn_player_(std::shared_ptr<Pl
             return reject(std::move(revived.error()));
         reviveCost = previousBalance - std::min(previousBalance, player->currency("money"));
     } else if (auto moved = player->move_to(footPosition); !moved) {
-        return std::unexpected(std::move(moved.error()));
+        return std::unexpected(with_entity_context(std::move(moved.error()), EntityType::Player,
+                                                   "spawn",
+                                                   {std::ref(*this), *id, EntityMode::Master}));
     }
-    if (auto initialized = player->init(*this, *id, EntityMode::Master); !initialized)
+    if (auto initialized = init_entity_with_context(*player, *this, *id, EntityMode::Master);
+        !initialized)
         return reject(std::move(initialized.error()));
     if (auto added = worldState_.entities->add_entity(player); !added)
         return reject(std::move(added.error()));
@@ -1189,29 +1198,14 @@ WorldClient::update_entities_(float dt, std::pmr::vector<EntityHandle>& toRemove
             -> std::expected<void, StarException> {
             auto updated = entity->update(dt, self.worldState_.current_step());
             if (!updated) {
-                auto const& e = updated.error();
-                if (entity->is_master()) {
-                    return std::unexpected(std::move(updated.error()));
-                } else {
-                    // this is THEIR problem!!
-                    auto issue = Star::print_exception(e, true);
-                    auto hash = hash_of(issue);
-                    if (!self.entityExceptionsLogged_.contains(hash)) {
-                        self.entityExceptionsLogged_.insert(hash);
-                    } else {
-                        issue = e.what();
-                    }
-
-                    auto typeName = enum_name<ENTITY_TYPE_NAMES>(entity->entity_type());
-                    if (!typeName)
-                        return std::unexpected(std::move(typeName.error()));
-                    auto result157 =
-                        self.services()
-                            .logger.error("WorldClient: Exception caught in {}::update ({}): {}",
-                                          *typeName, entity->entity_id(), issue);
-                    if (!result157)
-                        return std::unexpected(std::move(result157.error()));
-                }
+                if (entity->is_master())
+                    return updated;  // EntityMap attaches the failing update's origin.
+                auto logged =
+                    self.report_entity_failure_(with_entity_context(std::move(updated.error()),
+                                                                    *entity, "update"),
+                                                false);
+                if (!logged)
+                    return logged;
             }
 
             if (!self.worldState_.entities->contains(handle))
@@ -1219,7 +1213,8 @@ WorldClient::update_entities_(float dt, std::pmr::vector<EntityHandle>& toRemove
             {
                 auto result159 = entity->should_destroy();
                 if (!result159)
-                    return std::unexpected(std::move(result159.error()));
+                    return std::unexpected(with_entity_context(std::move(result159.error()),
+                                                               *entity, "shouldDestroy"));
                 if ((std::move(*result159)) && entity->entity_mode() == EntityMode::Master) {
                     toRemove.push_back(handle);
                 }
@@ -1407,21 +1402,30 @@ std::expected<void, StarException> WorldClient::add_entity(std::shared_ptr<Entit
         return {};
     if (!in_world())
         return std::unexpected(
-            WorldClientException("Cannot add an entity outside an active world"));
+            with_entity_context(WorldClientException(
+                                    "Cannot add an entity outside an active world"),
+                                *entity, "create"));
     if (entity->client_entity_mode() != ClientEntityMode::ClientSlaveOnly) {
         if (entity->maybe_world())
             return std::unexpected(
-                WorldClientException("Cannot add an entity that is already initialized"));
+                with_entity_context(WorldClientException(
+                                        "Cannot add an entity that is already initialized"),
+                                    *entity, "create"));
         auto reserved = worldState_.entities->reserve_entity_id(entityId);
         if (!reserved)
-            return std::unexpected(std::move(reserved.error()));
+            return std::unexpected(
+                with_entity_context(std::move(reserved.error()), entity->entity_type(), "reserveId",
+                                    {std::ref(*this), entityId, EntityMode::Master}));
         auto reject = [&](StarException error) -> std::expected<void, StarException> {
-            if (auto cleared = entity->uninit(); !cleared)
-                error = error.with_context(Star::format("Error uninitializing rejected entity: {}",
-                                                        cleared.error().what()));
+            error = with_entity_context(std::move(error), *entity, "register");
+            if (auto cleared = uninit_entity_with_context(*entity); !cleared)
+                error = std::move(error).with_related(cleared.error(),
+                                                      "Error uninitializing rejected entity");
             return std::unexpected(std::move(error));
         };
-        if (auto initialized = entity->init(*this, *reserved, EntityMode::Master); !initialized)
+        if (auto initialized =
+                init_entity_with_context(*entity, *this, *reserved, EntityMode::Master);
+            !initialized)
             return reject(std::move(initialized.error()));
         if (auto added = worldState_.entities->add_entity(entity); !added)
             return reject(std::move(added.error()));
@@ -1438,10 +1442,11 @@ std::expected<void, StarException> WorldClient::add_entity(std::shared_ptr<Entit
     auto rules = replication_.clientState->net_compatibility_rules();
     auto store = (*factory)->net_store_entity(entity, rules);
     if (!store)
-        return std::unexpected(std::move(store.error()));
+        return std::unexpected(with_entity_context(std::move(store.error()), *entity, "netStore"));
     auto state = entity->write_net_state(0, rules);
     if (!state)
-        return std::unexpected(std::move(state.error()));
+        return std::unexpected(
+            with_entity_context(std::move(state.error()), *entity, "firstNetState"));
     // Without a spawn acknowledgement, queueing is the commit point for this client.
     replication_.packets.push_back(std::make_shared<SpawnEntityPacket>(entity->entity_type(),
                                                                        std::move(*store),
@@ -1826,6 +1831,7 @@ std::expected<void, StarException> WorldClient::clear_world_() {
     reset_presentation();
     presentation_.hidden.clear();
     presentation_.detachedPlantEffects.clear();
+    entityExceptionsLogged_.clear();
     replication_.broadcastVerifiers.clear();
     std::optional<StarException> error;
     auto remember = [&](auto result) {
@@ -1839,7 +1845,7 @@ std::expected<void, StarException> WorldClient::clear_world_() {
         }
     };
     for (auto const& effects : presentation_.detachedProjectileEffects)
-        remember(effects.source->uninit());
+        remember(uninit_entity_with_context(*effects.source));
     presentation_.detachedProjectileEffects.clear();
     for (auto&& p : scripts_.contexts)
         remember(recover_lua_script_error(p.second->invoke("preUninit")));
@@ -1849,7 +1855,7 @@ std::expected<void, StarException> WorldClient::clear_world_() {
             remember(retire_entity_(entityId, false));
             // A failed final net snapshot must not leave an initialized entity attached.
             if (auto entity = worldState_.entities->remove_entity(handle))
-                remember(entity->uninit());
+                remember(uninit_entity_with_context(*entity));
         }
     }
     scripts_.uninit(remember);

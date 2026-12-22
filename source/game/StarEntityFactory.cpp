@@ -117,10 +117,19 @@ EntityFactory::net_store_entity(std::shared_ptr<Entity> const& entity,
 
 std::expected<std::shared_ptr<Entity>, StarException>
 EntityFactory::net_load_entity(EntityType type, ByteArray const& netStore,
-                               NetCompatibilityRules rules) const {
+                               NetCompatibilityRules rules, EntityDiagnosticBinding binding) const {
     std::unique_lock locker(mutex_, std::defer_lock);
     lock_with_diagnostics(locker);
+    auto loaded = net_load_entity_locked_(type, netStore, rules);
+    if (!loaded)
+        return std::unexpected(
+            with_entity_context(std::move(loaded.error()), type, "netLoad", binding));
+    return loaded;
+}
 
+std::expected<std::shared_ptr<Entity>, StarException>
+EntityFactory::net_load_entity_locked_(EntityType type, ByteArray const& netStore,
+                                       NetCompatibilityRules rules) const {
     switch (type) {
         case EntityType::Player:
             return playerFactory_->net_load_player(netStore, rules);
@@ -199,7 +208,10 @@ std::expected<std::shared_ptr<Entity>, StarException>
 EntityFactory::disk_load_entity(EntityType type, Json const& diskStore) const {
     std::unique_lock locker(mutex_, std::defer_lock);
     lock_with_diagnostics(locker);
-    return disk_load_entity_locked_(type, diskStore);
+    auto loaded = disk_load_entity_locked_(type, diskStore);
+    if (!loaded)
+        return std::unexpected(with_entity_context(std::move(loaded.error()), type, "diskLoad"));
+    return loaded;
 }
 
 std::expected<std::shared_ptr<Entity>, StarException>
@@ -256,8 +268,11 @@ EntityFactory::load_versioned_entity(VersionedJson const& versionedJson) const {
         return std::unexpected(std::move(type.error()));
     auto store = versioningDatabase_->load_versioned_json(versionedJson, versionedJson.identifier);
     if (!store)
-        return std::unexpected(std::move(store.error()));
-    return disk_load_entity_locked_(*type, *store);
+        return std::unexpected(with_entity_context(std::move(store.error()), *type, "migrate"));
+    auto loaded = disk_load_entity_locked_(*type, *store);
+    if (!loaded)
+        return std::unexpected(with_entity_context(std::move(loaded.error()), *type, "diskLoad"));
+    return loaded;
 }
 
 std::expected<VersionedJson, StarException>

@@ -1544,13 +1544,14 @@ std::expected<void, StarException> WorldGenerator::terraform_sector(WorldStorage
 std::expected<void, StarException>
 WorldGenerator::init_entity(WorldStorage&, EntityId entityId,
                             std::shared_ptr<Entity> const& entity) {
-    auto initialized = entity->init(worldServer_, entityId, EntityMode::Master);
+    auto initialized =
+        init_entity_with_context(*entity, worldServer_, entityId, EntityMode::Master);
     if (!initialized)
         return std::unexpected(std::move(initialized.error()));
     if (auto tileEntity = as<TileEntity>(entity)) {
-        auto operationResult1 = worldServer_.update_tile_entity_tiles(tileEntity, false, false);
-        if (!operationResult1)
-            return std::unexpected(std::move(operationResult1.error()));
+        auto tiles = worldServer_.update_tile_entity_tiles(tileEntity, false, false);
+        if (!tiles)
+            return std::unexpected(with_entity_context(std::move(tiles.error()), *entity, "init"));
     }
 
     return {};
@@ -1559,18 +1560,17 @@ WorldGenerator::init_entity(WorldStorage&, EntityId entityId,
 std::expected<void, StarException>
 WorldGenerator::destruct_entity(WorldStorage&, std::shared_ptr<Entity> const& entity) {
     if (entity->is_slave())
-        return std::unexpected(StarException(
-            "Cannot destruct slave entity in WorldStorage, something has gone wrong!"));
+        return std::unexpected(
+            with_entity_context(StarException("Cannot destruct slave entity in WorldStorage, "
+                                              "something has gone wrong!"),
+                                *entity, "uninit"));
     if (auto tileEntity = as<TileEntity>(entity)) {
-        auto operationResult1 = worldServer_.update_tile_entity_tiles(tileEntity, true, false);
-        if (!operationResult1)
-            return std::unexpected(std::move(operationResult1.error()));
+        auto tiles = worldServer_.update_tile_entity_tiles(tileEntity, true, false);
+        if (!tiles)
+            return std::unexpected(
+                with_entity_context(std::move(tiles.error()), *entity, "uninit"));
     }
-    auto uninitialized = entity->uninit();
-    if (!uninitialized)
-        return std::unexpected(std::move(uninitialized.error()));
-
-    return {};
+    return uninit_entity_with_context(*entity);
 }
 
 std::expected<bool, StarException>

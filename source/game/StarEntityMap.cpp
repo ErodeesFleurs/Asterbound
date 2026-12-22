@@ -590,17 +590,20 @@ EntityMap::update_entries_(LiveCallback const& callback, SortOrder const& sortOr
                         continue;
                     auto& shot = entry.flight->get();
                     if (auto result = shot.Projectile::update(motion->dt, motion->step); !result)
-                        return result;
+                        return std::unexpected(
+                            with_entity_context(std::move(result.error()), shot, "update"));
                     if (!slot.handle.generation)
                         continue;
                     auto dead = shot.Projectile::should_destroy();
                     if (!dead)
-                        return std::unexpected(std::move(dead.error()));
+                        return std::unexpected(
+                            with_entity_context(std::move(dead.error()), shot, "shouldDestroy"));
                     if (*dead && shot.is_master())
                         motion->removals->get().push_back(slot.handle);
                     mark(native);
                     if (auto result = updateEntityInfo(entry, shot); !result)
-                        return result;
+                        return std::unexpected(
+                            with_entity_context(std::move(result.error()), shot, "refresh"));
                     mark(refresh);
                 } while (!remaining.empty() && remaining.front().flight);
                 continue;
@@ -614,12 +617,14 @@ EntityMap::update_entries_(LiveCallback const& callback, SortOrder const& sortOr
                 auto result = callback(slot.handle, slot.owner);
                 mark(callbacks);
                 if (!result)
-                    return std::unexpected(std::move(result.error()));
+                    return std::unexpected(
+                        with_entity_context(std::move(result.error()), *slot.owner, "update"));
                 if (!slot.handle.generation)
                     continue;
             }
             if (auto result = updateEntityInfo(entry, *slot.owner); !result)
-                return result;
+                return std::unexpected(
+                    with_entity_context(std::move(result.error()), *slot.owner, "refresh"));
             mark(refresh);
         }
         return {};
