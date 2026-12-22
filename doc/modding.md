@@ -284,8 +284,13 @@ before it has a position. `ClientSubWorld` identifies a local client world slot,
 not a celestial address. Player UUIDs are omitted from the entity fields.
 
 The entity is the innermost one reporting the failure, not necessarily the source
-of damage or the mod responsible. Script errors handled inside a Lua session
-may not reach an entity boundary.
+of damage or the mod responsible. For example, if one NPC calls a second NPC's
+script and that script fails, look for the second NPC. Entity-owned scripts
+include this information in `Lua session failure` even when the game recovers.
+`Stage` distinguishes message handlers (`lua.message`), function calls
+(`lua.invoke`), updates (`lua.update`) and completion callbacks (`lua.callback`).
+For equipment and status scripts the entity is the wearer, not the item or effect.
+World and interface scripts have no implicit entity owner.
 
 ### What provider information means
 

@@ -609,7 +609,7 @@ std::expected<void, StarException> Object::init(World& world, EntityId entityId,
                 scriptComponent.add_callbacks("animator", std::move(animatorCallbacks));
             if (!operation8)
                 return std::unexpected(std::move(operation8.error()));
-            auto operation9 = recover_lua_script_error(scriptComponent.init(world));
+            auto operation9 = recover_lua_script_error(scriptComponent.init(world, *this));
             if (!operation9)
                 return std::unexpected(std::move(operation9.error()));
         }
@@ -654,7 +654,7 @@ std::expected<void, StarException> Object::init(World& world, EntityId entityId,
             auto operation14 = scriptedAnimator.add_callbacks("entity", std::move(entityCallbacks));
             if (!operation14)
                 return std::unexpected(std::move(operation14.error()));
-            auto operation15 = recover_lua_script_error(scriptedAnimator.init(world));
+            auto operation15 = recover_lua_script_error(scriptedAnimator.init(world, *this));
             if (!operation15)
                 return std::unexpected(std::move(operation15.error()));
         }

@@ -25,6 +25,7 @@ import star.lua_root;
 import star.lua_converters;
 import star.lua_game_converters;
 import star.world;
+import star.entity;
 import star.world_lua_bindings;
 import star.periodic;
 import star.game_types;
@@ -199,7 +200,7 @@ std::expected<bool, StarException> LuaBaseComponent::init() {
         return initialized();
     }
     auto result = execute<bool>(
-        "init", "Exception while initializing Lua session", ErrorPolicy::DisableContext,
+        "init", Operation::Init, ErrorPolicy::DisableContext,
         [&]() -> std::expected<std::optional<bool>, StarException> {
             initPending_ = false;
             publication_ = content().publication();
@@ -245,7 +246,7 @@ std::expected<void, StarException> LuaBaseComponent::uninit(String const& before
         return {};
     }
     auto result = execute<bool>(
-        "uninit", "Exception while uninitializing Lua session", ErrorPolicy::KeepContext,
+        "uninit", Operation::Uninit, ErrorPolicy::KeepContext,
         [&]() -> std::expected<std::optional<bool>, StarException> {
             initPending_ = false;
             publication_ = content().publication();
@@ -275,7 +276,7 @@ std::expected<void, StarException> LuaBaseComponent::shutdown_context(String con
     };
     auto invokeHook = [&](String const& name) {
         auto result = execute<LuaValue>(
-            name, "Exception while calling Lua shutdown hook", ErrorPolicy::KeepContext,
+            name, Operation::ShutdownHook, ErrorPolicy::KeepContext,
             [&] { return script_result(context_->invoke_path_if_present<LuaValue>(name.utf8())); },
             Entry::Lifecycle);
         if (!result)
@@ -296,7 +297,7 @@ std::expected<void, StarException> LuaBaseComponent::shutdown_context(String con
 
 std::expected<bool, StarException> LuaBaseComponent::has_method(String const& name) {
     auto result =
-        execute<bool>(name, "Exception while finding Lua method", ErrorPolicy::KeepContext,
+        execute<bool>(name, Operation::Lookup, ErrorPolicy::KeepContext,
                       [&]() -> std::expected<std::optional<bool>, StarException> {
                           auto value = script_result(context_->get_path(name.utf8()));
                           if (!value)
@@ -387,6 +388,48 @@ std::expected<void, StarException> LuaBaseComponent::retire_context() {
     return stopped;
 }
 
+StarException LuaBaseComponent::execution_error_(StarException error, StringView name,
+                                                 Operation operation) const {
+    auto describe = [&](std::string_view stage, std::string_view description) {
+        auto context = Star::format("{} '{}'", description, name);
+        if (error.diagnostic_summary()->operation.empty()) {
+            auto summary = *error.diagnostic_summary();
+            summary.operation = name.empty() ? std::string(description) : context;
+            error = std::move(error).with_summary(std::move(summary));
+        }
+        if (entityOwner_ && !error.diagnostic_summary()->entity)
+            error = with_entity_context(std::move(error), entityOwner_->get(), stage);
+        return std::move(error).with_context(std::move(context));
+    };
+    switch (operation) {
+        case Operation::Init:
+            return describe("lua.init", "Exception while initializing Lua session");
+        case Operation::Uninit:
+            return describe("lua.uninit", "Exception while uninitializing Lua session");
+        case Operation::ShutdownHook:
+            return describe("lua.uninit", "Exception while calling Lua shutdown hook");
+        case Operation::Lookup:
+            return describe("lua.lookup", "Exception while finding Lua method");
+        case Operation::Invoke:
+            return describe(name == "update" ? "lua.update"
+                            : name == "init" ? "lua.init"
+                                             : "lua.invoke",
+                            "Exception while invoking Lua function");
+        case Operation::Callback:
+            return describe("lua.callback", "Exception while invoking Lua callback");
+        case Operation::Eval:
+            return describe("lua.eval", "Exception while evaluating Lua");
+        case Operation::Update:
+            return describe("lua.update", "Exception while updating Lua session");
+        case Operation::ThreadMessage:
+            return describe("lua.threadMessage",
+                            "Exception while invoking Lua thread message handler");
+        case Operation::Message:
+            return describe("lua.message", "Exception while invoking Lua message handler");
+    }
+    std::unreachable();
+}
+
 std::expected<void, StarException> LuaBaseComponent::finish_execution() {
     // Teardown callbacks may reenter, but cannot recursively finish the boundary.
     ++activeCalls_;
@@ -401,7 +444,8 @@ std::expected<void, StarException> LuaBaseComponent::finish_execution() {
         cleanup = retire_context();
         shuttingDown_ = false;
     }
-    if (pendingWorldUninit_) {
+    bool const detach = pendingWorldUninit_.has_value();
+    if (detach) {
         auto& world = pendingWorldUninit_->get();
         pendingWorldUninit_.reset();
         auto detached = world.finish_shutdown_();
@@ -423,8 +467,17 @@ std::expected<void, StarException> LuaBaseComponent::finish_execution() {
         }
     }
     pendingCallbackRemovals_.clear();
-    if (!cleanup && !boundaryError_)
-        boundaryError_ = cleanup.error();
+    if (!cleanup) {
+        if (entityOwner_ && !cleanup.error().diagnostic_summary()->entity)
+            cleanup.error() =
+                with_entity_context(std::move(cleanup.error()), entityOwner_->get(), "lua.cleanup");
+        if (!boundaryError_)
+            boundaryError_ = cleanup.error();
+    }
+    // Automatic context replacement keeps its owner. Only a completed world
+    // detach ends the borrow, after any deferred hooks have reported failures.
+    if (detach)
+        entityOwner_.reset();
     auto error = std::move(boundaryError_);
     boundaryError_.reset();
     if (error) {
@@ -760,8 +813,7 @@ std::expected<void, StarException> LuaScriptUpdate::drain_thread_messages_() {
 [[nodiscard]] MessageResponseResult
 LuaScriptUpdate::handle_thread_message_(ThreadMessage const& message) {
     return host_.execute<
-        ChainableJsonMessageResponse>(message.message,
-                                      "Exception while invoking Lua thread message handler",
+        ChainableJsonMessageResponse>(message.message, LuaBaseComponent::Operation::ThreadMessage,
                                       LuaBaseComponent::ErrorPolicy::DisableContext,
                                       [&]() -> MessageResponseResult {
                                           auto handler =
@@ -845,7 +897,8 @@ LuaScriptUpdate::finish_shutdown(std::expected<void, StarException> stopped,
     return shutdown;
 }
 
-[[nodiscard]] std::expected<void, StarException> LuaScriptWorld::init(World& world) {
+[[nodiscard]] std::expected<void, StarException>
+LuaScriptWorld::init(World& world, LuaBaseComponent::EntityOwner owner) {
     auto binding = host_.content().pin();
     if (host_.initialized()) {
         if (auto result = uninit(); !result)
@@ -862,6 +915,7 @@ LuaScriptUpdate::finish_shutdown(std::expected<void, StarException> stopped,
         return std::unexpected(std::move(worldCallbacks.error()));
     if (auto result = host_.add_callbacks("world", std::move(*worldCallbacks)); !result)
         return std::unexpected(std::move(result.error()));
+    host_.entityOwner_ = owner;
     auto result = [&]() -> std::expected<void, StarException> {
         if (auto added = host_.add_thread_callbacks("world", std::move(*threadWorldCallbacks));
             !added)
@@ -963,7 +1017,7 @@ LuaScriptUpdate::finish_shutdown(std::expected<void, StarException> stopped,
 [[nodiscard]] MessageResponseResult
 LuaScriptMessages::handle_message(String const& message, bool local, JsonArray const& args) {
     return host_.execute<ChainableJsonMessageResponse>(
-        message, "Exception while invoking Lua message handler",
+        message, LuaBaseComponent::Operation::Message,
         LuaBaseComponent::ErrorPolicy::DisableContext, [&]() -> MessageResponseResult {
             auto handler = messageHandlers_.find_ref(message);
             if (!handler || (handler->get().localOnly && !local))

@@ -47,6 +47,7 @@ recover_lua_script_error(std::expected<T, StarException> result) {
     return result;
 }
 
+class Entity;
 class Root;
 class ScriptableThread;
 class LuaScriptWorld;
@@ -56,6 +57,8 @@ class LuaScriptWorld;
 // while eval failures leave it usable. Active Lua frames are never retired.
 class LuaBaseComponent {
 public:
+    // Borrowed for the same lifetime as the world callbacks, never by child threads.
+    using EntityOwner = std::optional<std::reference_wrapper<Entity const>>;
     explicit LuaBaseComponent(Root& root);
     Root& root() const;
     ContentRuntime& content() const;
@@ -117,9 +120,21 @@ protected:
     bool has_callbacks(String const& groupName) const;
     enum class ErrorPolicy { KeepContext, DisableContext };
     enum class Entry { ReadyContext, Lifecycle, Update };
+    enum class Operation {
+        Init,
+        Uninit,
+        ShutdownHook,
+        Lookup,
+        Invoke,
+        Callback,
+        Eval,
+        Update,
+        ThreadMessage,
+        Message
+    };
     template <typename Ret, typename Function>
     [[nodiscard]] std::expected<std::optional<Ret>, StarException>
-    execute(StringView name, char const* operation, ErrorPolicy policy, Function&& function,
+    execute(StringView name, Operation operation, ErrorPolicy policy, Function&& function,
             Entry entry = Entry::ReadyContext);
     [[nodiscard]] std::expected<void, StarException> shutdown_context(String const& beforeUninit);
     [[nodiscard]] std::expected<void, StarException> retire_context();
@@ -150,6 +165,8 @@ private:
     friend class LuaScriptWorld;
     static thread_local std::optional<std::reference_wrapper<LuaBaseComponent>> gActiveComponent;
     bool has_unjoined_threads_() const;
+    [[nodiscard]] StarException execution_error_(StarException error, StringView name,
+                                                 Operation operation) const;
 
     Root& root_;
     StringList scripts_;
@@ -172,6 +189,7 @@ private:
     std::optional<String> pendingUninit_;
     StringList pendingCallbackRemovals_;
     std::optional<std::reference_wrapper<LuaScriptWorld>> pendingWorldUninit_;
+    EntityOwner entityOwner_;
     std::optional<StarException> boundaryError_;
     std::optional<String> error_;
     StringMap<std::shared_ptr<ScriptableThread>> threads_;
@@ -257,7 +275,8 @@ public:
     explicit LuaScriptWorld(LuaBaseComponent& host) : host_(host) {}
     LuaScriptWorld(LuaScriptWorld const&) = delete;
     LuaScriptWorld& operator=(LuaScriptWorld const&) = delete;
-    [[nodiscard]] std::expected<void, StarException> init(World& world);
+    [[nodiscard]] std::expected<void, StarException> init(World& world,
+                                                          LuaBaseComponent::EntityOwner owner);
     [[nodiscard]] std::expected<void, StarException> uninit();
 private:
     friend class LuaBaseComponent;
@@ -287,7 +306,7 @@ private:
 
 template <typename Ret, typename Function>
 [[nodiscard]] std::expected<std::optional<Ret>, StarException>
-LuaBaseComponent::execute(StringView name, char const* operation, ErrorPolicy policy,
+LuaBaseComponent::execute(StringView name, Operation operation, ErrorPolicy policy,
                           Function&& function, Entry entry) {
     // Pin before checking the session: replacement, dispatch and deferred
     // teardown must agree even when a nested native callback publishes content.
@@ -295,7 +314,9 @@ LuaBaseComponent::execute(StringView name, char const* operation, ErrorPolicy po
     auto binding = runtime.pin();
     if (context_ && publication_ != binding.snapshot().publication() && runtime.validating())
         return std::unexpected(
-            LuaComponentException("Cannot enter a live Lua session during content validation"));
+            execution_error_(LuaComponentException(
+                                 "Cannot enter a live Lua session during content validation"),
+                             name, operation));
     if (entry != Entry::Lifecycle) {
         auto ready = check_initialization();
         if (!ready)
@@ -323,13 +344,7 @@ LuaBaseComponent::execute(StringView name, char const* operation, ErrorPolicy po
     };
     auto result = std::forward<Function>(function)();
     if (!result) {
-        if (result.error().diagnostic_summary()->operation.empty()) {
-            auto summary = *result.error().diagnostic_summary();
-            summary.operation =
-                name.empty() ? std::string(operation) : Star::format("{} '{}'", operation, name);
-            result.error() = std::move(result.error()).with_summary(std::move(summary));
-        }
-        result.error() = result.error().with_context(Star::format("{} '{}'", operation, name));
+        result.error() = execution_error_(std::move(result.error()), name, operation);
         if (!boundaryError_)
             boundaryError_ = result.error();
         if (policy == ErrorPolicy::DisableContext) {
@@ -355,21 +370,17 @@ LuaBaseComponent::execute(StringView name, char const* operation, ErrorPolicy po
 template <typename Ret, typename... V>
 [[nodiscard]] std::expected<std::optional<Ret>, StarException>
 LuaBaseComponent::invoke(String const& name, V&&... args) {
-    return execute<Ret>(name, "Exception while invoking Lua function", ErrorPolicy::DisableContext,
-                        [&] {
-                            return script_result(
-                                context_->template invoke_path_if_present<Ret>(name.utf8(),
-                                                                               std::forward<V>(
-                                                                                   args)...));
-                        });
+    return execute<Ret>(name, Operation::Invoke, ErrorPolicy::DisableContext, [&] {
+        return script_result(
+            context_->template invoke_path_if_present<Ret>(name.utf8(), std::forward<V>(args)...));
+    });
 }
 
 template <typename Ret, typename... V>
 [[nodiscard]] std::expected<std::optional<Ret>, StarException>
 LuaBaseComponent::invoke_callback(LuaFunction const& function, V&&... args) {
     auto lifetime = callbackScope_.get_token();
-    return execute<Ret>("callback", "Exception while invoking Lua callback",
-                        ErrorPolicy::DisableContext,
+    return execute<Ret>("callback", Operation::Callback, ErrorPolicy::DisableContext,
                         [&]() -> std::expected<std::optional<Ret>, StarException> {
                             // Automatic reload can retire the callback's session during entry.
                             if (lifetime.stop_requested())
@@ -385,7 +396,7 @@ LuaBaseComponent::invoke_callback(LuaFunction const& function, V&&... args) {
 template <typename Ret>
 [[nodiscard]] std::expected<std::optional<Ret>, StarException>
 LuaBaseComponent::eval(String const& code) {
-    return execute<Ret>({}, "Exception while evaluating Lua", ErrorPolicy::KeepContext,
+    return execute<Ret>({}, Operation::Eval, ErrorPolicy::KeepContext,
                         [&]() -> std::expected<std::optional<Ret>, StarException> {
                             auto result = script_result(context_->template eval<Ret>(code));
                             if (!result)
@@ -410,8 +421,7 @@ template <typename Ret, bool deferred, typename... V>
 [[nodiscard]] std::expected<std::optional<Ret>, StarException>
 LuaScriptUpdate::update_(V&&... args) {
     return host_.execute<Ret>(
-        "update", "Exception while updating Lua session",
-        LuaBaseComponent::ErrorPolicy::KeepContext,
+        "update", LuaBaseComponent::Operation::Update, LuaBaseComponent::ErrorPolicy::KeepContext,
         [&]() -> std::expected<std::optional<Ret>, StarException> {
             if (auto drained = drain_thread_messages_(); !drained)
                 return std::unexpected(std::move(drained.error()));
@@ -437,8 +447,8 @@ LuaScriptUpdate::update_(V&&... args) {
 class LuaWorldScript final : public LuaBaseComponent {
 public:
     explicit LuaWorldScript(Root& root) : LuaBaseComponent(root), world_(*this) {}
-    [[nodiscard]] std::expected<void, StarException> init(World& world) {
-        return world_.init(world);
+    [[nodiscard]] std::expected<void, StarException> init(World& world, EntityOwner owner = {}) {
+        return world_.init(world, owner);
     }
     [[nodiscard]] std::expected<void, StarException> uninit() {
         return world_.uninit();
@@ -595,8 +605,8 @@ public:
     ~LuaWorldUpdateScript() override {
         update_.destroy();
     }
-    [[nodiscard]] std::expected<void, StarException> init(World& world) {
-        return world_.init(world);
+    [[nodiscard]] std::expected<void, StarException> init(World& world, EntityOwner owner = {}) {
+        return world_.init(world, owner);
     }
     [[nodiscard]] std::expected<void, StarException> uninit() {
         return world_.uninit();
@@ -662,8 +672,8 @@ public:
     ~LuaEntityScript() override {
         update_.destroy();
     }
-    [[nodiscard]] std::expected<void, StarException> init(World& world) {
-        return world_.init(world);
+    [[nodiscard]] std::expected<void, StarException> init(World& world, EntityOwner owner = {}) {
+        return world_.init(world, owner);
     }
     [[nodiscard]] std::expected<void, StarException> uninit() {
         return world_.uninit();
@@ -739,8 +749,8 @@ public:
     ~LuaStoredEntityScript() override {
         update_.destroy();
     }
-    [[nodiscard]] std::expected<void, StarException> init(World& world) {
-        return world_.init(world);
+    [[nodiscard]] std::expected<void, StarException> init(World& world, EntityOwner owner = {}) {
+        return world_.init(world, owner);
     }
     [[nodiscard]] std::expected<void, StarException> uninit() {
         return world_.uninit();

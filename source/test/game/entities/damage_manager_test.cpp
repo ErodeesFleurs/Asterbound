@@ -22,6 +22,7 @@ import star.json;
 import star.line;
 import star.list;
 import star.logging;
+import star.message_types;
 import star.mixer;
 import star.net_packets;
 import star.particle;
@@ -152,6 +153,10 @@ const GameTestRegistration SERVER_ENTITY_FAILURES(
             std::expected<void, StarException> update(float, std::uint64_t) override {
                 return std::unexpected(EntityException("tick failed", false));
             }
+            MessageResponseResult receive_message(ConnectionId, String const&,
+                                                  JsonArray const&) override {
+                return std::unexpected(EntityException("message failed", false));
+            }
             std::expected<void, StarException> uninit() override {
                 auto result = Entity::uninit();
                 if (!result)
@@ -185,6 +190,7 @@ const GameTestRegistration SERVER_ENTITY_FAILURES(
         EXPECT_FALSE((*world)->entity(101));
         entity->failInit = false;
         ASSERT_TRUE((*world)->add_entity(entity, 101));
+        check((*world)->send_entity_message(EntityId{101}, "probe", {}), "receiveMessage");
         auto tick = (*world)->update(1.0f / 60);
         check(tick, "update");
         ASSERT_FALSE(tick);

@@ -432,7 +432,7 @@ std::expected<void, StarException> Monster::init(World& world, EntityId entityId
         if (!result63)
             return std::unexpected(std::move(result63.error()));
 
-        auto result64 = recover_lua_script_error(scriptComponent_.init(world));
+        auto result64 = recover_lua_script_error(scriptComponent_.init(world, *this));
         if (!result64)
             return std::unexpected(std::move(result64.error()));
     }
@@ -473,7 +473,7 @@ std::expected<void, StarException> Monster::init(World& world, EntityId entityId
         if (!result71)
             return std::unexpected(std::move(result71.error()));
 
-        auto result72 = recover_lua_script_error(scriptedAnimator_.init(world));
+        auto result72 = recover_lua_script_error(scriptedAnimator_.init(world, *this));
         if (!result72)
             return std::unexpected(std::move(result72.error()));
     }
@@ -777,8 +777,8 @@ std::expected<List<DamageSource>, StarException> Monster::damage_sources() const
             auto source = DamageSource::create(damageConfig);
             if (!source)
                 return std::unexpected(std::move(source.error()));
-            part.emplace(AnimationDamageSourceTemplate{std::move(anchor), std::move(*source),
-                                                       std::nullopt});
+            part.emplace(
+                AnimationDamageSourceTemplate{std::move(anchor), std::move(*source), std::nullopt});
         }
 
         auto const& source = part->source;

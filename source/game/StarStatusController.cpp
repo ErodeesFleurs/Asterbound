@@ -1496,7 +1496,7 @@ std::expected<void, StarException> StatusController::init_primary_script_() {
     auto world = parentEntity_->get().world();
     if (!world)
         return std::unexpected(std::move(world.error()));
-    auto initialized = primaryScript_.init(world->get());
+    auto initialized = primaryScript_.init(world->get(), parentEntity_->get());
     if (!initialized && !initialized.error().is<LuaScriptError>())
         return std::unexpected(std::move(initialized.error()));
     return {};
@@ -1564,7 +1564,7 @@ StatusController::init_unique_effect_script_(UniqueEffectInstance& uniqueEffect)
     auto world = parentEntity_->get().world();
     if (!world)
         return std::unexpected(std::move(world.error()));
-    auto initialized = uniqueEffect.script.init(world->get());
+    auto initialized = uniqueEffect.script.init(world->get(), parentEntity_->get());
     if (!initialized && !initialized.error().is<LuaScriptError>())
         return std::unexpected(std::move(initialized.error()));
     return {};

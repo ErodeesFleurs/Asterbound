@@ -1006,7 +1006,7 @@ std::expected<void, StarException> Player::init(World& world, EntityId entityId,
                 if (auto result = p.second->add_callbacks("client", std::move(*callbacks)); !result)
                     return std::unexpected(std::move(result.error()));
             }
-            if (auto result = p.second->init(world); !result)
+            if (auto result = p.second->init(world, *this); !result)
                 return std::unexpected(std::move(result.error()));
         }
         for (auto& p : inventory_->pull_overflow()) {
@@ -1047,7 +1047,7 @@ std::expected<void, StarException> Player::init(World& world, EntityId entityId,
         if (auto result = scriptedAnimator_.add_callbacks("entity", std::move(entityCallbacks));
             !result)
             return std::unexpected(std::move(result.error()));
-        if (auto result = recover_lua_script_error(scriptedAnimator_.init(world)); !result)
+        if (auto result = recover_lua_script_error(scriptedAnimator_.init(world, *this)); !result)
             return std::unexpected(std::move(result.error()));
     }
     xAimPositionNetState_.set_interpolator(world.geometry().x_lerp_function());
@@ -3407,7 +3407,7 @@ std::expected<void, StarException> Player::process_secondary_interactions() {
                             .logger()
                             .warn("Ignoring interaction message from unowned entity {}",
                                   action.entityId);
-                    auto received = receive_message(*owner, *type, *arguments);
+                    auto received = dispatch_message(*owner, *type, *arguments);
                     if (!received)
                         return std::unexpected(std::move(received.error()));
                     return {};
@@ -5383,7 +5383,7 @@ std::expected<void, StarException> Player::refresh_humanoid_parameters() {
             if (auto result = scriptedAnimator_.add_callbacks("entity", std::move(entityCallbacks));
                 !result)
                 return std::unexpected(std::move(result.error()));
-            if (auto result = recover_lua_script_error(scriptedAnimator_.init(currentWorld));
+            if (auto result = recover_lua_script_error(scriptedAnimator_.init(currentWorld, *this));
                 !result)
                 return std::unexpected(std::move(result.error()));
         }

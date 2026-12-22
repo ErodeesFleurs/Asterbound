@@ -803,7 +803,8 @@ std::expected<void, StarException> TechController::initialize_modules_() {
             auto world = parentEntity_->get().world();
             if (!world)
                 return std::unexpected(std::move(world.error()));
-            if (auto result = recover_lua_script_error(module.scriptComponent.init(world->get()));
+            if (auto result = recover_lua_script_error(
+                    module.scriptComponent.init(world->get(), parentEntity_->get()));
                 !result)
                 return std::unexpected(std::move(result.error()));
         }

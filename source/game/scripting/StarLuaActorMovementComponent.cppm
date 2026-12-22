@@ -510,8 +510,8 @@ public:
     ~LuaActorScript() override {
         update_.destroy();
     }
-    [[nodiscard]] std::expected<void, StarException> init(World& world) {
-        return world_.init(world);
+    [[nodiscard]] std::expected<void, StarException> init(World& world, EntityOwner owner = {}) {
+        return world_.init(world, owner);
     }
     [[nodiscard]] std::expected<void, StarException> uninit() {
         return world_.uninit();
@@ -638,8 +638,8 @@ public:
     ~LuaActionScript() override {
         update_.destroy();
     }
-    [[nodiscard]] std::expected<void, StarException> init(World& world) {
-        return world_.init(world);
+    [[nodiscard]] std::expected<void, StarException> init(World& world, EntityOwner owner = {}) {
+        return world_.init(world, owner);
     }
     [[nodiscard]] std::expected<void, StarException> uninit() {
         return world_.uninit();
@@ -751,8 +751,8 @@ public:
     ~LuaStatusScript() override {
         update_.destroy();
     }
-    [[nodiscard]] std::expected<void, StarException> init(World& world) {
-        return world_.init(world);
+    [[nodiscard]] std::expected<void, StarException> init(World& world, EntityOwner owner = {}) {
+        return world_.init(world, owner);
     }
     [[nodiscard]] std::expected<void, StarException> uninit() {
         return world_.uninit();

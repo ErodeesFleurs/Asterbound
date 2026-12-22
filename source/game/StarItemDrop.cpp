@@ -320,7 +320,7 @@ std::expected<void, StarException> ItemDrop::init(World& world, EntityId entityI
                                                 *movementController_));
             !added)
             return std::unexpected(std::move(added.error()));
-        return recover_lua_script_error(scriptComponent_.init(world));
+        return recover_lua_script_error(scriptComponent_.init(world, *this));
     }();
     if (!setup) {
         auto cleaned = uninit();

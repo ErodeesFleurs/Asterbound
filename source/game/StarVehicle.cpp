@@ -655,7 +655,7 @@ std::expected<void, StarException> Vehicle::init(World& world, EntityId entityId
         auto result1251 = scriptComponent_.add_callbacks("animator", std::move(*result1250));
         if (!result1251)
             return std::unexpected(std::move(result1251.error()));
-        auto result1252 = recover_lua_script_error(scriptComponent_.init(world));
+        auto result1252 = recover_lua_script_error(scriptComponent_.init(world, *this));
         if (!result1252)
             return std::unexpected(std::move(result1252.error()));
     } else {
@@ -692,7 +692,7 @@ std::expected<void, StarException> Vehicle::init(World& world, EntityId entityId
         if (!result1258)
             return std::unexpected(std::move(result1258.error()));
 
-        auto result1259 = recover_lua_script_error(scriptedAnimator_.init(world));
+        auto result1259 = recover_lua_script_error(scriptedAnimator_.init(world, *this));
         if (!result1259)
             return std::unexpected(std::move(result1259.error()));
     }

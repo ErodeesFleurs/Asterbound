@@ -574,7 +574,7 @@ std::expected<void, StarException> Npc::init(World& world, EntityId entityId, En
         if (!result103)
             return std::unexpected(std::move(result103.error()));
 
-        auto result104 = recover_lua_script_error(scriptComponent_.init(world));
+        auto result104 = recover_lua_script_error(scriptComponent_.init(world, *this));
         if (!result104)
             return std::unexpected(std::move(result104.error()));
     }
@@ -599,7 +599,7 @@ std::expected<void, StarException> Npc::init(World& world, EntityId entityId, En
         if (!result113)
             return std::unexpected(std::move(result113.error()));
 
-        auto result114 = recover_lua_script_error(scriptedAnimator_.init(world));
+        auto result114 = recover_lua_script_error(scriptedAnimator_.init(world, *this));
         if (!result114)
             return std::unexpected(std::move(result114.error()));
     }

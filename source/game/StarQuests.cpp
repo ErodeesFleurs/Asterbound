@@ -1221,7 +1221,7 @@ std::expected<void, StarException> Quest::init_script_bindings_() {
     if (!movement)
         return std::unexpected(std::move(movement.error()));
     inited_ = true;
-    return recover_lua_script_error(scriptComponent_.init(world_->get()));
+    return recover_lua_script_error(scriptComponent_.init(world_->get(), player_->get()));
 }
 std::expected<void, StarException> Quest::uninit_script_() {
     std::optional<StarException> error;

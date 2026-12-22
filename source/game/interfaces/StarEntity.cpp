@@ -231,6 +231,15 @@ Entity::destroy(std::optional<std::reference_wrapper<RenderCallback>>) {
     return {};
 }
 
+MessageResponseResult Entity::dispatch_message(ConnectionId sendingConnection,
+                                               String const& message, JsonArray const& args) {
+    auto result = receive_message(sendingConnection, message, args);
+    if (!result)
+        return std::unexpected(
+            with_entity_context(std::move(result.error()), *this, "receiveMessage"));
+    return result;
+}
+
 MessageResponseResult Entity::receive_message(ConnectionId, String const&, JsonArray const&) {
     return {};
 }

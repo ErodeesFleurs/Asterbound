@@ -51,6 +51,7 @@ import star.root;
 import star.rpc_promise;
 import star.scripted_entity;
 import star.scriptable_thread;
+import star.stagehand;
 import star.string;
 import star.status_controller;
 import star.status_types;
@@ -141,7 +142,8 @@ void expect_promise_status(RpcPromise<Json> const& promise, RpcPromiseStatus exp
 }
 
 template <typename Function>
-auto expect_logged_failure(Function&& function, std::string_view detail) {
+auto expect_logged_failure(Function&& function, std::string_view detail,
+                           std::initializer_list<std::string_view> context = {}) {
     testing::TestPartResultArray errors;
     auto result = [&] {
         testing::ScopedFakeTestPartResultReporter
@@ -155,6 +157,8 @@ auto expect_logged_failure(Function&& function, std::string_view detail) {
         EXPECT_EQ(error.type(), testing::TestPartResult::kNonFatalFailure);
         auto message = std::string_view(error.message());
         EXPECT_NE(message.find(detail), std::string_view::npos);
+        for (auto field : context)
+            EXPECT_NE(message.find(field), std::string_view::npos) << field << " in " << message;
     }
     return result;
 }
@@ -1059,6 +1063,92 @@ const GameTestRegistration NPC_APPEARANCE_TRANSACTION(
         EXPECT_TRUE((*replica)->portrait(PortraitMode::Full));
     });
 
+const GameTestRegistration NESTED_ENTITY_SCRIPT_DIAGNOSTICS(
+    "EntityDiagnostic", "ScriptFailureIdentifiesCalleeAndLeavesCallerUsable",
+    [](GameTest& fixture) {
+        auto setup = npc_recovery_world(fixture.root());
+        ASSERT_TRUE(setup) << setup.error().what();
+        auto closed = make_scope_exit([&] { EXPECT_TRUE(setup->world->close()); });
+        auto target =
+            Stagehand::create(fixture.root(), JsonObject{{"type", "callee"},
+                                                         {"position", JsonArray{1024, 1024}},
+                                                         {"scripts", JsonArray{}}});
+        ASSERT_TRUE(target) << target.error().what();
+        ASSERT_TRUE(setup->world->add_entity(*target));
+        auto id = (*target)->entity_id();
+        ASSERT_TRUE((*target)->eval_script("function explode() error('callee fault', 0) end"));
+        auto called = expect_logged_failure(
+            [&] {
+                return setup->npc->eval_script(
+                    Star::format("world.callScriptedEntity({}, 'explode'); return true", id));
+            },
+            "callee fault",
+            {std::format("Entity: stagehand #{} (Master)", id), "Stage: lua.invoke", "explode"});
+        ASSERT_TRUE(called && *called);
+        EXPECT_EQ(std::get<LuaBoolean>(**called), true);
+        auto caller = expect_logged_failure(
+            [&] { return setup->npc->eval_script("error('caller eval fault', 0)"); },
+            "caller eval fault",
+            {std::format("Entity: npc #{} (Master)", setup->npc->entity_id()), "Stage: lua.eval"});
+        ASSERT_TRUE(caller);
+        EXPECT_FALSE(*caller);
+        auto healthy = setup->npc->eval_script("return true");
+        ASSERT_TRUE(healthy && *healthy);
+    });
+
+const GameTestRegistration LUA_SESSION_OWNER_LIFETIME(
+    "EntityDiagnostic", "OwnerSurvivesDeferredShutdownButNotWorldDetach", [](GameTest& fixture) {
+        auto setup = npc_recovery_world(fixture.root());
+        ASSERT_TRUE(setup) << setup.error().what();
+        auto closed = make_scope_exit([&] { EXPECT_TRUE(setup->world->close()); });
+        LuaEntityScript component(fixture.root());
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(component.uninit()); });
+        LuaCallbacks host;
+        ASSERT_TRUE(host.register_callback("retire", [&] { return component.uninit(); }));
+        ASSERT_TRUE(component.add_callbacks("host", std::move(host)));
+        ASSERT_TRUE(component.init(*setup->world, *setup->npc));
+        ASSERT_TRUE(component.eval<LuaValue>(R"LUA(
+            function uninit() error("deferred hook fault", 0) end
+            message.setHandler("retire", function() host.retire() end)
+        )LUA"));
+        auto retired =
+            expect_logged_failure([&] { return component.handle_message("retire", true); },
+                                  "deferred hook fault", {"Stage: lua.uninit"});
+        ASSERT_FALSE(retired);
+        EXPECT_TRUE(retired.error().is<LuaScriptError>());
+        auto detail = retired.error().diagnostic_summary()->entity;
+        ASSERT_TRUE(detail);
+        EXPECT_EQ(detail->id, setup->npc->entity_id());
+        EXPECT_FALSE(component.initialized());
+
+        ASSERT_TRUE(component.init(*setup->world));
+        auto unbound = expect_logged_failure(
+            [&] { return component.eval<LuaValue>("error('world eval fault', 0)"); },
+            "world eval fault");
+        ASSERT_FALSE(unbound);
+        EXPECT_FALSE(unbound.error().diagnostic_summary()->entity);
+        ASSERT_TRUE(component.uninit());
+
+        ASSERT_TRUE(component.init(*setup->world, *setup->npc));
+        auto request = RpcPromise<Json>::make_pair();
+        ASSERT_TRUE(component.context()->set("request", request.first));
+        ASSERT_TRUE(component.eval<LuaValue>(R"LUA(
+            script.onCompletion(request, function() error("completion fault", 0) end)
+        )LUA"));
+        ASSERT_TRUE(request.second.fulfill(Json(true)));
+        setup->npc->set_position({1010, 1011});
+        auto completed = expect_logged_failure([&] { return component.update(); },
+                                               "completion fault", {"Stage: lua.callback"});
+        ASSERT_FALSE(completed);
+        EXPECT_TRUE(completed.error().is<LuaScriptError>());
+        auto origin = completed.error().diagnostic_summary()->entity;
+        ASSERT_TRUE(origin && origin->position);
+        EXPECT_EQ(origin->id, detail->id);
+        EXPECT_EQ((*origin->position)[0], 1010);
+        EXPECT_NE(origin->position, detail->position);
+        EXPECT_FALSE(component.initialized());
+    });
+
 const GameTestRegistration NPC_UPDATE_RECOVERY(
     "LuaHostRecovery", "NpcUpdateFailureRemovesNpcWithoutFailingWorld", [](GameTest& fixture) {
         auto setup = npc_recovery_world(fixture.root());
@@ -1069,7 +1159,8 @@ const GameTestRegistration NPC_UPDATE_RECOVERY(
             "function update(dt) error('npc update recovery fault', 0) end"));
         auto updated = expect_logged_failure(
             [&] { return setup->world->update(fixture.root().timing().server_time_step()); },
-            "npc update recovery fault");
+            "npc update recovery fault",
+            {std::format("Entity: npc #{} (Master)", id), "Stage: lua.update"});
         ASSERT_TRUE(updated) << updated.error().what();
         EXPECT_FALSE(setup->world->entity(id));
         ASSERT_TRUE(setup->world->update(fixture.root().timing().server_time_step()));
@@ -1096,7 +1187,9 @@ const GameTestRegistration NPC_MESSAGE_RECOVERY(
                                                   JsonArray{}, uuid, client);
         auto handled = expect_logged_failure(
             [&] { return setup->world->handle_incoming_packets(client, {packet}); },
-            "npc message recovery fault");
+            "npc message recovery fault",
+            {std::format("Entity: npc #{} (Master)", setup->npc->entity_id()), "Stage: lua.message",
+             "recoveryProbe"});
         ASSERT_TRUE(handled) << handled.error().what();
         EXPECT_TRUE(setup->world->has_client(client));
         auto packets = setup->world->get_outgoing_packets(client);
@@ -1597,6 +1690,11 @@ const GameTestRegistration VEHICLE_ANIMATION_SHUTDOWN(
             if (failBehavior) {
                 ASSERT_FALSE(removed);
                 EXPECT_TRUE(removed.error().is<LuaHostError>()) << removed.error().what();
+                auto origin = removed.error().diagnostic_summary()->entity;
+                ASSERT_TRUE(origin);
+                EXPECT_EQ(origin->type, "vehicle");
+                EXPECT_EQ(origin->id, id);
+                EXPECT_EQ(origin->stage, "lua.uninit");
             } else {
                 ASSERT_TRUE(removed) << removed.error().what();
             }
@@ -2472,8 +2570,8 @@ const GameTestRegistration THREAD_CALLBACK_CHANGES(
       end
     )LUA"),
                                      File::relative_to(overlay, "thread-callbacks.lua")));
-        auto root = create_private_overlay_root(
-            fixture.root_settings(), *directory, overlay, "thread-callbacks.config");
+        auto root = create_private_overlay_root(fixture.root_settings(), *directory, overlay,
+                                                "thread-callbacks.config");
         ASSERT_TRUE(root);
         auto luaRoot = LuaRoot::create(**root);
         ASSERT_TRUE(luaRoot);
@@ -2551,8 +2649,8 @@ const GameTestRegistration WORKER_CHAINED_REPLY_CLOSURE(
       end
     )LUA"),
                                      File::relative_to(overlay, "p6-worker.lua")));
-        auto root = create_private_overlay_root(
-            fixture.root_settings(), *directory, overlay, "p6-worker.config");
+        auto root = create_private_overlay_root(fixture.root_settings(), *directory, overlay,
+                                                "p6-worker.config");
         ASSERT_TRUE(root);
         auto producer = RpcPromise<Json>::make_pair();
         std::promise<void> entered;

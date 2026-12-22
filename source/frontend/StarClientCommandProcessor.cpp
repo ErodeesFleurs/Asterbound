@@ -397,7 +397,7 @@ ClientCommandProcessor::execute_command_(String const& commandLine, StringList& 
         auto owner = connection_for_entity(player->entity_id());
         if (!owner)
             return std::unexpected(StarException("Command player has no owning connection"));
-        auto response = player->receive_message(*owner, "/" + *command, {*arguments});
+        auto response = player->dispatch_message(*owner, "/" + *command, {*arguments});
         if (!response)
             return std::unexpected(std::move(response.error()));
         if (*response) {

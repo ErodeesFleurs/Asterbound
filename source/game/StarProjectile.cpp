@@ -286,7 +286,8 @@ std::expected<void, StarException> Projectile::init(World& world, EntityId entit
                                                       *movementController_));
                 !result)
                 return result;
-            if (auto result = recover_lua_script_error(scriptComponent_->init(world)); !result)
+            if (auto result = recover_lua_script_error(scriptComponent_->init(world, *this));
+                !result)
                 return result;
         }
     }

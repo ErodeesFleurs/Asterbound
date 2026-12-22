@@ -448,7 +448,7 @@ WorldClient::ClientReplication::deliver(EntityMessagePacket const& request,
     } else {
         std::weak_ptr const requestWorld = scene.entities;
         auto received =
-            entity->receive_message(request.fromConnection, request.message, request.args);
+            entity->dispatch_message(request.fromConnection, request.message, request.args);
         if (!received)
             return std::unexpected(std::move(received.error()));
         // A handler can reenter and change worlds. Never answer an old world's request in the new one.
@@ -566,7 +566,7 @@ WorldClient::send_entity_message(std::variant<EntityId, String> const& targetId,
     }
 
     if (entity && entity->is_master()) {
-        return to_message_promise(entity->receive_message(worldState_.connection(), message, args),
+        return to_message_promise(entity->dispatch_message(worldState_.connection(), message, args),
                                   "Message not handled by entity");
     }
     return replication_.send_message(services().random, targetId, message, args);

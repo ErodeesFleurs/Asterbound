@@ -163,7 +163,7 @@ std::expected<void, StarException> FireableItem::init(ToolUserEntity& owner, Too
         auto itemWorld = world();
         if (!itemWorld)
             return std::unexpected(std::move(itemWorld.error()));
-        return recover_lua_script_error(scriptComponent->init(itemWorld->get()));
+        return recover_lua_script_error(scriptComponent->init(itemWorld->get(), owner));
     }
     return {};
 }

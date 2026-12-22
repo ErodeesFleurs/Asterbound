@@ -277,7 +277,7 @@ std::expected<void, StarException> ActiveItem::init(ToolUserEntity& owner, ToolH
         auto itemWorld = world();
         if (!itemWorld)
             return std::unexpected(std::move(itemWorld.error()));
-        auto scriptInitialized = recover_lua_script_error(script_.init(itemWorld->get()));
+        auto scriptInitialized = recover_lua_script_error(script_.init(itemWorld->get(), owner));
         if (!scriptInitialized)
             return std::unexpected(std::move(scriptInitialized.error()));
         currentFireMode_ = FireMode::None;
@@ -335,7 +335,7 @@ std::expected<void, StarException> ActiveItem::init(ToolUserEntity& owner, ToolH
             if (!configCallbacks)
                 return std::unexpected(std::move(configCallbacks.error()));
             auto animationInitialized =
-                recover_lua_script_error(scriptedAnimator_.init(itemWorld->get()));
+                recover_lua_script_error(scriptedAnimator_.init(itemWorld->get(), owner));
             if (!animationInitialized)
                 return std::unexpected(std::move(animationInitialized.error()));
         }

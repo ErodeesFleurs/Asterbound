@@ -1711,7 +1711,7 @@ MainInterface::handle_interact_action(InteractAction interactAction) {
                 .logger()
                 .warn("Ignoring interaction message from unowned entity {}",
                       interactAction.entityId);
-        auto received = client_->main_player()->receive_message(*owner, *type, *arguments);
+        auto received = client_->main_player()->dispatch_message(*owner, *type, *arguments);
         if (!received)
             return std::unexpected(std::move(received.error()));
     }

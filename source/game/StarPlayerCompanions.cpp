@@ -348,7 +348,7 @@ std::expected<void, StarException> PlayerCompanions::init(Player& player, World&
                                             }));
             !result)
             return std::unexpected(std::move(result.error()));
-        return recover_lua_script_error(scriptComponent_.init(world));
+        return recover_lua_script_error(scriptComponent_.init(world, player));
     }();
     if (!setup) {
         auto cleanup = uninit();

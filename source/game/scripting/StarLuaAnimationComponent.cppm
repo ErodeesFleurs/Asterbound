@@ -99,7 +99,7 @@ public:
         for (auto [id, index] : submissions_) {
             auto [it, inserted] = current_.try_emplace(id, drawables[index].first.position);
             if (!inserted)
-                it->second.reset(); // A scratch table submitted twice has no unique trajectory.
+                it->second.reset();  // A scratch table submitted twice has no unique trajectory.
         }
         offsets_.clear();
         for (auto [id, index] : submissions_) {
@@ -119,7 +119,6 @@ public:
     Vec2F offset(std::size_t index) const {
         return index < offsets_.size() ? offsets_[index] : Vec2F{};
     }
-
 private:
     std::optional<LuaTable> identities_;
     LuaInt lastId_ = 0;
@@ -200,40 +199,42 @@ private:
                                         });
         !result)
         return std::unexpected(std::move(result.error()));
-    if (auto result = callbacks.register_callback("clearDrawables", [&self = *this]() {
-            self.drawables_.clear();
-            if (self.motion_)
-                self.motion_->get().clear();
-        });
+    if (auto result = callbacks.register_callback("clearDrawables",
+                                                  [&self = *this]() {
+                                                      self.drawables_.clear();
+                                                      if (self.motion_)
+                                                          self.motion_->get().clear();
+                                                  });
         !result)
         return std::unexpected(std::move(result.error()));
     if (auto result =
-            callbacks.register_callback("addDrawable",
-                                        [&self = *this](LocalDrawableArgument input,
-                                                        std::optional<String> layerName)
-                                            -> std::expected<void, StarException> {
-                                            std::optional<EntityRenderLayer> layer;
-                                            if (layerName) {
-                                                auto parsed = parse_render_layer(*layerName);
-                                                if (!parsed)
-                                                    return std::unexpected(
-                                                        std::move(parsed.error()));
-                                                layer = *parsed;
-                                            }
-                                            if (self.motion_) {
-                                                auto tracked = self.motion_->get().submit(
-                                                    input.source, self.drawables_.size());
-                                                if (!tracked)
-                                                    return tracked;
-                                            }
-                                            auto& drawable = input.drawable;
-                                            if (std::holds_alternative<Drawable::ImagePart>(
-                                                    drawable.part))
-                                                std::get<Drawable::ImagePart>(drawable.part)
-                                                    .transformation.scale(0.125f);
-                                            self.drawables_.push_back({std::move(drawable), layer});
-                                            return {};
-                                        });
+            callbacks
+                .register_callback("addDrawable",
+                                   [&self = *this](LocalDrawableArgument input,
+                                                   std::optional<String> layerName)
+                                       -> std::expected<void, StarException> {
+                                       std::optional<EntityRenderLayer> layer;
+                                       if (layerName) {
+                                           auto parsed = parse_render_layer(*layerName);
+                                           if (!parsed)
+                                               return std::unexpected(std::move(parsed.error()));
+                                           layer = *parsed;
+                                       }
+                                       if (self.motion_) {
+                                           auto tracked =
+                                               self.motion_->get().submit(input.source,
+                                                                          self.drawables_.size());
+                                           if (!tracked)
+                                               return tracked;
+                                       }
+                                       auto& drawable = input.drawable;
+                                       if (std::holds_alternative<Drawable::ImagePart>(
+                                               drawable.part))
+                                           std::get<Drawable::ImagePart>(drawable.part)
+                                               .transformation.scale(0.125f);
+                                       self.drawables_.push_back({std::move(drawable), layer});
+                                       return {};
+                                   });
         !result)
         return std::unexpected(std::move(result.error()));
     if (auto result =
@@ -354,8 +355,8 @@ public:
     ~LuaAnimationScript() override {
         update_.destroy();
     }
-    [[nodiscard]] std::expected<void, StarException> init(World& world) {
-        return world_.init(world);
+    [[nodiscard]] std::expected<void, StarException> init(World& world, EntityOwner owner = {}) {
+        return world_.init(world, owner);
     }
     [[nodiscard]] std::expected<void, StarException> uninit() {
         return world_.uninit();
@@ -441,8 +442,8 @@ public:
     ~LuaDeploymentScript() override {
         update_.destroy();
     }
-    [[nodiscard]] std::expected<void, StarException> init(World& world) {
-        return world_.init(world);
+    [[nodiscard]] std::expected<void, StarException> init(World& world, EntityOwner owner = {}) {
+        return world_.init(world, owner);
     }
     [[nodiscard]] std::expected<void, StarException> uninit() {
         return world_.uninit();

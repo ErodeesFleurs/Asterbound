@@ -1233,8 +1233,8 @@ WorldServer::handle_incoming_packets(ConnectionId clientId,
                                                                       String("Unknown entity")),
                                                                   entityMessagePacket->uuid));
             } else if (entity->is_master()) {
-                auto received = entity->receive_message(clientId, entityMessagePacket->message,
-                                                        entityMessagePacket->args);
+                auto received = entity->dispatch_message(clientId, entityMessagePacket->message,
+                                                         entityMessagePacket->args);
                 if (!received)
                     return std::unexpected(std::move(received.error()));
 
@@ -4209,7 +4209,7 @@ WorldServer::send_entity_message(std::variant<EntityId, String> const& targetId,
     if (!entity) {
         return RpcPromise<Json>::make_failed("Unknown entity");
     } else if (entity->is_master()) {
-        return to_message_promise(entity->receive_message(SERVER_CONNECTION_ID, message, args),
+        return to_message_promise(entity->dispatch_message(SERVER_CONNECTION_ID, message, args),
                                   "Message not handled by entity");
     } else {
         auto owner = connection_for_entity(entity->entity_id());

@@ -172,7 +172,7 @@ std::expected<void, StarException> Stagehand::init_script_(World& world) {
             add("behavior", lua_bindings::make_behavior_callbacks(root(), script.behaviors));
         !result)
         return result;
-    return run_script_([&] { return script.init(world); });
+    return run_script_([&] { return script.init(world, *this); });
 }
 
 std::expected<void, StarException> Stagehand::uninit() {
