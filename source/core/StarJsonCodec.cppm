@@ -86,7 +86,9 @@ struct JsonCodec<WeightedPool<T>> {
 namespace json_codec_detail {
 // Existing domain readers retain their shape, numeric and error-order rules.
 template <typename T, auto& Read, auto& Write>
-struct Domain {
+// Geometry and color readers never invoke an extension decoder. Their
+// component borrows are valid without acquiring another shared owner.
+struct Domain : json_detail::NativeCodec {
     static std::expected<T, StarException> decode(Json const& value) {
         return Read(value);
     }

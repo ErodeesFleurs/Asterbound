@@ -825,6 +825,25 @@ TEST(JsonTest, Utf8TokensMatchGenericInputAcrossEscapesAndSequence) {
     }
 }
 
+TEST(JsonTest, Utf8StringRunsTrackRawNewlinesAndStopAtNul) {
+    using namespace std::string_view_literals;
+    auto valid = Json::parse_json(String("[\"abc水\né\txyz\",\"abc水\né\txyz\\n\"]"sv));
+    ASSERT_TRUE(valid);
+    EXPECT_EQ(*valid, (JsonArray{"abc水\né\txyz", "abc水\né\txyz\n"}));
+
+    for (auto [input, unicode] : std::array<std::pair<std::string_view, bool>, 3>{
+             {{"[\"alpha水é\nxyz水abc\xff\"]"sv, true},
+              {"[\"alpha水é\nxyz水abc\0\xff\"]"sv, false},
+              {"[\"alpha水é\n水é\txyz\\q\xff\"]"sv, false}}}) {
+        auto result = input_utf8_json(input.begin(), input.end(), JsonParseType::Top);
+        ASSERT_FALSE(result);
+        EXPECT_EQ(result.error().is<UnicodeException>(), unicode);
+        EXPECT_EQ(result.error().is<JsonParsingException>(), !unicode);
+        auto diagnostic = Star::print_exception(result.error(), false);
+        EXPECT_NE(diagnostic.find("Error parsing json at 2:8"), std::string::npos);
+    }
+}
+
 TEST(JsonTest, Utf8StringBoundariesPreserveFirstError) {
     struct RejectStrings : JsonBuilderStream {
         std::expected<void, StarException> put_string(std::span<char32_t const>) override {
@@ -1066,6 +1085,26 @@ TEST(JsonTest, Utf8OutputPreservesExactEscapesUnicodeAndFormatting) {
             EXPECT_EQ(appendedOutput, wideOutput.utf8());
         }
     }
+}
+
+TEST(JsonTest, Utf8EscapedKeysValidateBeforeIndentAndDispatchToStringOverride) {
+    using namespace std::string_view_literals;
+    struct Writer : JsonWriter<JsonUtf8StringOutputIterator, true, true> {
+        using JsonWriter::JsonWriter;
+        std::expected<void, StarException> put_string_utf8(std::string_view text) override {
+            EXPECT_EQ(text, "水\0tail"sv);
+            return JsonWriter::put_string_utf8("a\"水\\b\0c"sv);
+        }
+    };
+    std::string output;
+    Writer writer{JsonUtf8StringOutputIterator(output), 2};
+    ASSERT_TRUE(writer.begin_object());
+    auto invalid = writer.object_key_utf8("水\0\xff"sv);
+    ASSERT_FALSE(invalid);
+    EXPECT_TRUE(invalid.error().is<UnicodeException>());
+    EXPECT_EQ(output, "{");
+    ASSERT_TRUE(writer.object_key_utf8("水\0tail"sv));
+    EXPECT_EQ(output, "{\n  \"a\\\"水\\\\b\\u0000c\" ");
 }
 
 TEST(JsonTest, Utf8OutputValidatesCurrentStringBeforeWriting) {

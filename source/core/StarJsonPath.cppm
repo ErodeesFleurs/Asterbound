@@ -197,24 +197,84 @@ template <bool optionalMisses, typename Value>
 using PathResult =
     std::expected<std::conditional_t<optionalMisses, std::optional<Value>, Value>, StarException>;
 
+// Keep only the last successful spelling per thread, never a document, borrow
+// or resolved index. The same digits may address an object or an array.
+struct QueryPlan {
+    struct Key {
+        std::uint8_t offset;
+        std::uint8_t size;
+    };
+    std::array<char, 128> spelling;
+    std::array<Key, 16> keys;
+    std::uint8_t length;
+    std::uint8_t count;
+};
+
+inline QueryPlan& recent_query() {
+    static thread_local constinit QueryPlan plan{};
+    return plan;
+}
+
+std::expected<TypeHint, StarException> parse_query_view(std::string_view& key, String const& path,
+                                                        Utf8Cursor& cursor, std::string_view text);
+
+template <typename Visit>
+std::expected<bool, StarException> walk_query(String const& path, Visit& visit) {
+    std::string_view text = path.utf8();
+    if (text.empty())
+        return true;
+    auto& plan = recent_query();
+    if (text == std::string_view(plan.spelling.data(), plan.length)) {
+        for (auto key : std::span(plan.keys).first(plan.count)) {
+            auto result = visit(text.substr(key.offset, key.size));
+            if (!result || !*result)
+                return result;
+        }
+        return true;
+    }
+
+    // Record offsets during normal lazy traversal. Do not parse ahead or
+    // publish partial paths when a lookup stops before a malformed suffix.
+    decltype(plan.keys) keys;
+    std::size_t count = 0;
+    Utf8Cursor cursor(text);
+    while (!cursor.at_end()) {
+        auto begin = cursor.offset();
+        std::string_view key;
+        auto parsed = parse_query_view(key, path, cursor, text);
+        if (!parsed)
+            return std::unexpected(std::move(parsed.error()));
+        auto result = visit(key);
+        if (!result || !*result)
+            return result;
+        if (count < keys.size()) {
+            // Query keys are literal UTF-8 slices; brackets and dots are syntax.
+            begin += *parsed == TypeHint::Array;
+            keys[count] = {static_cast<std::uint8_t>(begin), static_cast<std::uint8_t>(key.size())};
+        }
+        ++count;
+    }
+    if (text.size() <= plan.spelling.size() && count <= keys.size()) {
+        std::ranges::copy(text, plan.spelling.begin());
+        std::copy_n(keys.begin(), count, plan.keys.begin());
+        plan.length = static_cast<std::uint8_t>(text.size());
+        plan.count = static_cast<std::uint8_t>(count);
+    }
+    return true;
+}
+
 template <bool optionalMisses, typename JsonLike, typename Current, json_path_parser Parser>
 PathResult<optionalMisses, Current> read_path(Current current, Parser& parser, String const& path) {
     if (!callable_available<String&, String const&, Utf8Cursor&>(parser))
         return std::unexpected(ParsingException("Cannot invoke an empty Json path parser"));
-    String buffer;
-    buffer.reserve(path.utf8_size());
-    Utf8Cursor cursor(path.utf8());
     auto miss = []<typename... Args>(std::format_string<Args...> format,
-                                     Args const&... args) -> PathResult<optionalMisses, Current> {
+                                     Args const&... args) -> std::expected<bool, StarException> {
         if constexpr (optionalMisses)
-            return std::nullopt;
+            return false;
         else
             return std::unexpected(TraversalException::format(format, args...));
     };
-    while (!cursor.at_end()) {
-        auto parsed = std::invoke(parser, buffer, path, cursor);
-        if (!parsed)
-            return std::unexpected(std::move(parsed.error()));
+    auto visit = [&](auto const& buffer) -> std::expected<bool, StarException> {
         auto& value = [&]() -> auto& {
             if constexpr (std::same_as<Current, JsonLike>)
                 return current;
@@ -243,11 +303,41 @@ PathResult<optionalMisses, Current> read_path(Current current, Parser& parser, S
             return miss("Tried to get key '{}' in non-object type in pathGet(\"{}\")", buffer,
                         path);
         }
-    }
-    if constexpr (optionalMisses)
+        return true;
+    };
+    auto walk = [&]() -> std::expected<bool, StarException> {
+        // Only the built-in Json traversal has no callbacks between keys.
+        if constexpr (std::same_as<JsonLike, Json>) {
+            if constexpr (std::same_as<std::remove_cvref_t<Parser>, QueryParser>)
+                return walk_query(path, visit);
+            else if constexpr (std::same_as<std::decay_t<Parser>, decltype(&parse_query_path)>) {
+                if (parser == &parse_query_path)
+                    return walk_query(path, visit);
+            }
+        }
+        String buffer;
+        buffer.reserve(path.utf8_size());
+        Utf8Cursor cursor(path.utf8());
+        while (!cursor.at_end()) {
+            auto parsed = std::invoke(parser, buffer, path, cursor);
+            if (!parsed)
+                return std::unexpected(std::move(parsed.error()));
+            auto result = visit(buffer);
+            if (!result || !*result)
+                return result;
+        }
+        return true;
+    };
+    auto result = walk();
+    if (!result)
+        return std::unexpected(std::move(result.error()));
+    if constexpr (optionalMisses) {
+        if (!*result)
+            return std::nullopt;
         return std::optional<Current>(std::move(current));
-    else
+    } else {
         return current;
+    }
 }
 
 template <bool optionalMisses, json_path_readable JsonLike, json_path_parser Parser>
@@ -271,18 +361,21 @@ PathResult<optionalMisses, JsonLike> read_path_value(JsonLike const& base, Parse
     using ParserType = std::remove_cvref_t<Parser>;
     constexpr bool BUILTIN_TAG =
         std::same_as<ParserType, PointerParser> || std::same_as<ParserType, QueryParser>;
-    if constexpr (std::same_as<JsonLike, Json> ||
-                  (std::same_as<JsonLike, FormattedJson> && BUILTIN_TAG)) {
+    constexpr bool NATIVE = std::same_as<JsonLike, Json> || std::same_as<JsonLike, FormattedJson>;
+    if constexpr (NATIVE && BUILTIN_TAG) {
         return copy_path_value<optionalMisses>(base, parser, path);
     } else {
-        if constexpr (std::same_as<JsonLike, FormattedJson> &&
-                      std::same_as<std::decay_t<Parser>, decltype(&parse_pointer)>) {
+        if constexpr (NATIVE && std::same_as<std::decay_t<Parser>, decltype(&parse_pointer)>) {
             if (parser == &parse_pointer || parser == &parse_query_path)
                 return copy_path_value<optionalMisses>(base, parser, path);
         }
-        // Retain an owned snapshot for external adapters and for FormattedJson
-        // with custom parsers, which may replace the source during a callback.
-        return read_path<optionalMisses, JsonLike>(base, parser, path);
+        // A custom parser may replace the caller's root between lookups.
+        if constexpr (std::same_as<JsonLike, Json>) {
+            Json const snapshot = base;
+            return copy_path_value<optionalMisses>(snapshot, parser, path);
+        } else {
+            return read_path<optionalMisses, JsonLike>(base, parser, path);
+        }
     }
 }
 }  // namespace detail
@@ -333,10 +426,9 @@ struct SetChild {
 template <json_path_rebuildable JsonLike, json_path_parser Parser, typename Operation,
           typename Rebuild>
 requires json_parent_operation<Operation, JsonLike>
-std::expected<JsonLike, StarException> apply_path(String& buffer, JsonLike const& value,
-                                                  Parser& parser, String const& path,
-                                                  Utf8Cursor cursor, Operation& operation,
-                                                  Rebuild& rebuild) {
+std::expected<JsonLike, StarException>
+apply_path(String& buffer, JsonLike const& value, Parser& parser, String const& path,
+           Utf8Cursor cursor, Operation& operation, Rebuild& rebuild) {
     if (cursor.at_end())
         return std::invoke(operation, value, std::optional<String>{});
     auto parsed = std::invoke(parser, buffer, path, cursor);
@@ -502,8 +594,7 @@ path_apply(JsonLike const& base, Parser&& parser, String const& path, RootOperat
 // same lazy parsing, bounds checks and terminal operations as immutable edits.
 template <typename RootOperation, typename ObjectOperation, typename ArrayOperation,
           typename Rebuild>
-requires json_root_operation<RootOperation, Json> &&
-         json_object_operation<ObjectOperation, Json> &&
+requires json_root_operation<RootOperation, Json> && json_object_operation<ObjectOperation, Json> &&
          json_array_operation<ArrayOperation, Json>
 std::expected<Json, StarException>
 path_apply(Json const& base, String const& pointer, RootOperation&& rootOperation,

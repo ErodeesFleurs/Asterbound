@@ -161,9 +161,9 @@ public:
             return point_;
         if constexpr (std::contiguous_iterator<InputIterator> &&
                       std::same_as<std::iter_value_t<InputIterator>, char>) {
-            auto decoded = utf8_decode_char(std::string_view(current_, end_), point_);
+            auto decoded = unicode_detail::decode_char(std::string_view(current_, end_), point_);
             if (!decoded)
-                return std::unexpected(std::move(decoded.error()));
+                return std::unexpected(unicode_detail::decode_exception(decoded.error()));
             width_ = *decoded;
             return point_;
         }
@@ -189,12 +189,23 @@ public:
     }
 
     std::expected<void, StarException> advance() {
-        auto point = read();
-        if (!point)
-            return std::unexpected(std::move(point.error()));
+        if (!width_) {
+            auto point = read();
+            if (!point)
+                return std::unexpected(std::move(point.error()));
+        }
         std::advance(current_, width_);
         width_ = 0;
         return {};
+    }
+
+    // The parser has decoded this entire prefix of utf8_remaining().
+    void advance_validated_utf8(std::size_t bytes)
+    requires(std::contiguous_iterator<InputIterator> &&
+             std::same_as<std::iter_value_t<InputIterator>, char>)
+    {
+        std::advance(current_, bytes);
+        width_ = 0;
     }
 
     std::string_view utf8_remaining() const

@@ -260,12 +260,11 @@ std::expected<void, StarException> stream_borrowed(Json const& val, JsonStream& 
                     return std::unexpected(std::move(value.error()));
                 // digits10 excludes the final decimal digit; reserve that digit and a sign.
                 std::array<char, std::numeric_limits<std::int64_t>::digits10 + 2> text;
-                auto formatted = std::format_to_n(text.data(), text.size(), "{}", *value);
-                if (formatted.size > static_cast<decltype(formatted.size)>(text.size()))
+                auto [end, error] = std::to_chars(text.data(), text.data() + text.size(), *value);
+                if (error != std::errc{})
                     return std::unexpected(
                         JsonException("JSON integer formatting buffer exhausted"));
-                return stream.put_integer(
-                    std::string_view(text.data(), static_cast<std::size_t>(formatted.size)));
+                return stream.put_integer(std::string_view(text.data(), end));
             }
         case Json::Type::String:
             {

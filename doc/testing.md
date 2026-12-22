@@ -1106,6 +1106,14 @@ These are algorithm/compatibility guarantees, not measured runtime speedups.
   array edits include result destruction. Formatted token-only and
   serialize/destroy rows are separate; validate complete tokens/text and fixture
   fingerprints outside timing.
+- `Json/Read/` in `json_benchmarks` measures one lookup, including typed
+  conversion. Compare repeated and alternating query paths separately.
+- `game_benchmarks --benchmark_filter='^(Json/ProjectileFilesParseDestroy|ProjectileDatabase/ColdEntireCatalogParse_WarmAssets|ObjectDatabase/ColdConfigParse_WarmAssets)'`
+  separates parsing and destroying resident raw files from constructing the
+  catalog and decoding object configs with warm Assets. Compare input/output
+  fingerprints and counts first. Array capacities are logical slots,
+  short strings count values (not keys) up to the empty `std::string` capacity,
+  and variant sizes are per node, not process memory or allocator savings.
 - Patch/path rows include serialization and destruction; do not attribute the
   complete timing to mutation alone. Keep identical consumer tokens apart from
   renamed APIs, compile flags, fixture/result labels and runtime dependencies.

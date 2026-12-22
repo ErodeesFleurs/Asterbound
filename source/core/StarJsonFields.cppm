@@ -8,7 +8,7 @@ import star.json_diagnostic;
 import star.json_extra;
 import star.string;
 
-namespace Star::json_fields::detail {
+export namespace Star::json_fields::detail {
 enum class Mode { Required, Defaulted, Optional, IfPresent };
 struct UseCodec {};
 
@@ -16,11 +16,12 @@ template <typename T, typename Converter>
 concept field_decoder =
     (std::same_as<Converter, UseCodec> && json_decodable<T>) || json_converter<T, Converter&, Json>;
 
-template <Mode mode, typename T, typename Converter>
+template <Mode mode, typename T, typename Converter, typename Key = String>
 struct Field {
     using Target = std::conditional_t<mode == Mode::Optional, std::optional<T>, T>;
 
-    String key;
+    // Runtime descriptors own their names. Schema names have static storage.
+    Key key;
     Target& target;
     [[no_unique_address]] Converter converter;
     [[no_unique_address]] std::conditional_t<mode == Mode::Defaulted, T, std::monostate> fallback;
@@ -44,8 +45,8 @@ struct Field {
     std::expected<void, StarException> read(Json const& source) {
         auto result = read_value(source);
         if (!result)
-            return std::unexpected(
-                json_diagnostic::child<T>(std::move(result.error()), source, key));
+            return std::unexpected(json_diagnostic::child<T>(std::move(result.error()), source,
+                                                             json_detail::KeyView(key)));
         return {};
     }
 
@@ -115,10 +116,10 @@ requires detail::field_decoder<T, Converter> && std::is_move_assignable_v<T>
 
 // Pin one immutable snapshot: a converter or destination can replace the caller's
 // root. Commit in declaration order, leaving the successful prefix on failure.
-template <detail::Mode... modes, typename... T, typename... Converter>
+template <detail::Mode... modes, typename... T, typename... Converter, typename... Key>
 requires(sizeof...(T) > 0)
 [[nodiscard]] std::expected<void, StarException>
-read_fields(Json source, detail::Field<modes, T, Converter>... fields) {
+read_fields(Json source, detail::Field<modes, T, Converter, Key>... fields) {
     std::expected<void, StarException> result;
     auto read = [&](auto& field) {
         result = field.read(source);

@@ -5,6 +5,7 @@ import star.xx_hash;
 
 import star.data_stream;
 import star.string;
+import star.string_view;
 import star.list;
 import star.map;
 import star.type_identity;
@@ -28,6 +29,22 @@ struct JsonParsingExceptionTag {
 using JsonParsingException = StarError<JsonParsingExceptionTag, StarException>;
 
 class Json;
+
+namespace json_detail {
+// Parameter only: unlike a stored StringView, a synchronous lookup may also
+// borrow a temporary owner for the duration of the call.
+struct KeyView {
+    template <typename Text>
+    requires std::convertible_to<Text const&, StringView>
+    constexpr KeyView(Text const& text) : bytes(StringView(text).utf8()) {}
+
+    std::string_view bytes;
+};
+
+using Lookup = std::expected<std::optional<std::reference_wrapper<Json const>>, StarException>;
+Lookup lookup(std::reference_wrapper<Json const> source, KeyView& key, bool required,
+              bool retainKey = false);
+}  // namespace json_detail
 
 using JsonArray = List<Json>;
 
@@ -182,12 +199,13 @@ public:
     [[nodiscard]] std::expected<T, StarException> as() const;
 
     template <json_decodable T>
-    [[nodiscard]] std::expected<T, StarException> get(String const& key) const;
+    [[nodiscard]] std::expected<T, StarException> get(json_detail::KeyView key) const;
     template <json_decodable T>
     [[nodiscard]] std::expected<T, StarException> get(std::size_t index) const;
     template <json_decodable T, typename Default = T>
     requires std::convertible_to<Default&&, T>
-    [[nodiscard]] std::expected<T, StarException> get(String const& key, Default&& def) const;
+    [[nodiscard]] std::expected<T, StarException> get(json_detail::KeyView key,
+                                                      Default&& def) const;
     template <json_decodable T, typename Default = T>
     requires std::convertible_to<Default&&, T>
     [[nodiscard]] std::expected<T, StarException> get(std::size_t index, Default&& def) const;
@@ -195,7 +213,8 @@ public:
     template <json_decodable T>
     [[nodiscard]] std::expected<std::optional<T>, StarException> opt() const;
     template <json_decodable T>
-    [[nodiscard]] std::expected<std::optional<T>, StarException> opt(String const& key) const;
+    [[nodiscard]] std::expected<std::optional<T>, StarException>
+    opt(json_detail::KeyView key) const;
     template <json_decodable T>
     [[nodiscard]] std::expected<std::optional<T>, StarException> opt(std::size_t index) const;
 
@@ -220,11 +239,11 @@ public:
     std::expected<std::optional<std::reference_wrapper<Json const>>, StarException>
     find(std::size_t index) const&;
     std::expected<std::optional<std::reference_wrapper<Json const>>, StarException>
-    find(String const& key) const&;
+    find(json_detail::KeyView key) const&;
     std::expected<std::optional<std::reference_wrapper<Json const>>, StarException>
     find(std::size_t index) const&& = delete;
     std::expected<std::optional<std::reference_wrapper<Json const>>, StarException>
-    find(String const& key) const&& = delete;
+    find(json_detail::KeyView key) const&& = delete;
 
     // If this json is array type, get the value at the given index
     std::expected<Json, StarException> get(std::size_t index) const;
@@ -234,18 +253,18 @@ public:
     std::expected<Json, StarException> get(std::size_t index, Json def) const;
 
     // If object type, whether object contains key
-    std::expected<bool, StarException> contains(String const& key) const;
+    std::expected<bool, StarException> contains(json_detail::KeyView key) const;
 
     // If this json is object type, get the value for the given key
-    std::expected<Json, StarException> get(String const& key) const;
+    std::expected<Json, StarException> get(json_detail::KeyView key) const;
 
     // Keyed defaults apply on missing or null, except get<Json> and untyped
     // get preserve a present null.
-    std::expected<Json, StarException> get(String const& key, Json def) const;
+    std::expected<Json, StarException> get(json_detail::KeyView key, Json def) const;
 
     // Works the same way as opt methods above.  Will never return a null value,
     // if there is a null entry it will just return an empty std::optional.
-    std::expected<std::optional<Json>, StarException> opt(String const& key) const;
+    std::expected<std::optional<Json>, StarException> opt(json_detail::KeyView key) const;
 
     // Combines gets recursively in friendly expressions.  For
     // example, call like this: json.query("path.to.array[3][4]")
@@ -314,6 +333,8 @@ private:
     friend Json json_merge_nulling(Json const& base, Json const& merger);
     friend bool json_partial_match(Json const& base, Json const& compare);
     friend class JsonPatchStorage;
+    friend json_detail::Lookup json_detail::lookup(std::reference_wrapper<Json const>,
+                                                   json_detail::KeyView&, bool, bool);
 
     // Native conversion primitives. Only the built-in codecs select these readers.
     friend struct JsonCodec<double>;
@@ -347,25 +368,23 @@ std::expected<std::reference_wrapper<Json const>, StarException> require_index(J
                                                                                std::size_t index);
 std::expected<std::reference_wrapper<Json const>, StarException>
 require_index(Json const&&, std::size_t) = delete;
-std::expected<std::reference_wrapper<Json const>, StarException> require_field(Json const& owner,
-                                                                               String const& key);
 std::expected<std::reference_wrapper<Json const>, StarException>
-require_field(Json const&&, String const&) = delete;
-std::expected<std::reference_wrapper<String const>, StarException> string_field(Json const& owner,
-                                                                                String const& key);
+require_field(Json const& owner, json_detail::KeyView key);
+std::expected<std::reference_wrapper<Json const>, StarException>
+require_field(Json const&&, json_detail::KeyView) = delete;
 std::expected<std::reference_wrapper<String const>, StarException>
-string_field(Json const&&, String const&) = delete;
+string_field(Json const& owner, json_detail::KeyView key);
+std::expected<std::reference_wrapper<String const>, StarException>
+string_field(Json const&&, json_detail::KeyView) = delete;
 // Immutable borrows never escape the read. A query uses the same parser and
 // short-circuiting miss rules as the untyped accessors.
 struct Query {
     String const& path;
 };
-using Lookup = std::expected<std::optional<std::reference_wrapper<Json const>>, StarException>;
-Lookup lookup(std::reference_wrapper<Json const> source, String const& key, bool required);
 Lookup lookup(std::reference_wrapper<Json const> source, std::size_t index, bool required);
 Lookup lookup(std::reference_wrapper<Json const> source, Query query, bool required);
 StarException decode_error(StarException error, Json const& value, std::string_view expected);
-StarException lookup_error(StarException error, Json const& source, String const& key,
+StarException lookup_error(StarException error, Json const& source, json_detail::KeyView key,
                            std::string_view expected);
 StarException lookup_error(StarException error, Json const& source, std::size_t index,
                            std::string_view expected);
@@ -437,16 +456,22 @@ std::expected<T, StarException> decode(Json const& value) {
 enum class ReadMode { Required, Defaulted, Optional };
 
 template <ReadMode mode, json_decodable T, typename Key, typename... Default>
-auto read(ReadSource<T> source, Key const& key, Default&&... def)
+auto read(Json const& input, Key key, Default&&... def)
     -> std::expected<std::conditional_t<mode == ReadMode::Optional, std::optional<T>, T>,
                      StarException> {
-    auto fail = [&](StarException error) {
+    auto fail = [&](StarException error, Json const& source) {
         return std::unexpected(
             lookup_error(std::move(error), source, key, json_diagnostic::expected_type<T>()));
     };
-    auto value = lookup(std::cref(source), key, mode == ReadMode::Required);
+    auto value = [&] {
+        constexpr bool REQUIRED = mode == ReadMode::Required;
+        if constexpr (std::same_as<Key, KeyView> && !std::derived_from<JsonCodec<T>, NativeCodec>)
+            return lookup(std::cref(input), key, REQUIRED, true);
+        else
+            return lookup(std::cref(input), key, REQUIRED);
+    }();
     if (!value)
-        return fail(std::move(value.error()));
+        return fail(std::move(value.error()), input);
     if constexpr (mode == ReadMode::Optional) {
         if (!*value || (*value)->get().is_null())
             return std::nullopt;
@@ -455,9 +480,12 @@ auto read(ReadSource<T> source, Key const& key, Default&&... def)
         if (!*value || (DEFAULT_NULL && (*value)->get().is_null()))
             return std::expected<T, StarException>(std::in_place, std::forward<Default>(def)...);
     }
+    // No callback can replace the document during lookup. Pin only when a
+    // selected value is actually passed to an extension codec.
+    ReadSource<T> source = input;
     auto converted = decode<T>((*value)->get());
     if (!converted)
-        return fail(std::move(converted.error()));
+        return fail(std::move(converted.error()), source);
     if constexpr (mode == ReadMode::Optional)
         return std::optional<T>(std::in_place, std::move(*converted));
     else
@@ -472,7 +500,7 @@ std::expected<T, StarException> Json::as() const {
 }
 
 template <json_decodable T>
-std::expected<T, StarException> Json::get(String const& key) const {
+std::expected<T, StarException> Json::get(json_detail::KeyView key) const {
     return json_detail::read<json_detail::ReadMode::Required, T>(*this, key);
 }
 
@@ -483,7 +511,7 @@ std::expected<T, StarException> Json::get(std::size_t index) const {
 
 template <json_decodable T, typename Default>
 requires std::convertible_to<Default&&, T>
-std::expected<T, StarException> Json::get(String const& key, Default&& def) const {
+std::expected<T, StarException> Json::get(json_detail::KeyView key, Default&& def) const {
     return json_detail::read<json_detail::ReadMode::Defaulted, T>(*this, key,
                                                                   std::forward<Default>(def));
 }
@@ -506,7 +534,7 @@ std::expected<std::optional<T>, StarException> Json::opt() const {
 }
 
 template <json_decodable T>
-std::expected<std::optional<T>, StarException> Json::opt(String const& key) const {
+std::expected<std::optional<T>, StarException> Json::opt(json_detail::KeyView key) const {
     return json_detail::read<json_detail::ReadMode::Optional, T>(*this, key);
 }
 
@@ -696,6 +724,8 @@ using ::Star::json_diagnostic::expected_type;
 }
 
 export namespace Star::json_detail {
+using ::Star::json_detail::KeyView;
+using ::Star::json_detail::NativeCodec;
 using ::Star::json_detail::Lookup;
 using ::Star::json_detail::Query;
 using ::Star::json_detail::lookup;

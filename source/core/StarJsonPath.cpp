@@ -63,9 +63,13 @@ std::expected<TypeHint, StarException> parse_pointer(String& buffer, String cons
     return TypeHint::Object;
 }
 
-std::expected<TypeHint, StarException> parse_query_path(String& buffer, String const& path,
-                                                        Utf8Cursor& cursor) {
-    buffer.clear();
+namespace {
+// A built-in read can slice the path; the public parser must also support a
+// caller-supplied cursor and preserve partial buffer writes on error.
+template <typename Buffer>
+std::expected<TypeHint, StarException> query_component(Buffer& buffer, String const& path,
+                                                       Utf8Cursor& cursor, std::string_view text) {
+    [[maybe_unused]] auto begin = cursor.offset();
     if (cursor.at_end())
         return TypeHint::Object;
     auto character = cursor.read();
@@ -87,9 +91,11 @@ std::expected<TypeHint, StarException> parse_query_path(String& buffer, String c
                 return std::unexpected(std::move(character.error()));
             if (*character < '0' || *character > '9')
                 break;
-            auto appended = buffer.append(*character);
-            if (!appended)
-                return std::unexpected(std::move(appended.error()));
+            if constexpr (std::same_as<Buffer, String>) {
+                auto appended = buffer.append(*character);
+                if (!appended)
+                    return std::unexpected(std::move(appended.error()));
+            }
             advanced = cursor.advance();
             if (!advanced)
                 return std::unexpected(std::move(advanced.error()));
@@ -109,13 +115,19 @@ std::expected<TypeHint, StarException> parse_query_path(String& buffer, String c
                 return std::unexpected(std::move(character.error()));
             if (*character == '.' || *character == '[')
                 break;
-            auto appended = buffer.append(*character);
-            if (!appended)
-                return std::unexpected(std::move(appended.error()));
+            if constexpr (std::same_as<Buffer, String>) {
+                auto appended = buffer.append(*character);
+                if (!appended)
+                    return std::unexpected(std::move(appended.error()));
+            }
             auto advanced = cursor.advance();
             if (!advanced)
                 return std::unexpected(std::move(advanced.error()));
         }
+    }
+    if constexpr (std::same_as<Buffer, std::string_view>) {
+        auto bracket = hint == TypeHint::Array;
+        buffer = text.substr(begin + bracket, cursor.offset() - begin - 2 * bracket);
     }
     // Consume a single trailing dot without inspecting the following component.
     if (!cursor.at_end()) {
@@ -130,4 +142,18 @@ std::expected<TypeHint, StarException> parse_query_path(String& buffer, String c
     }
     return hint;
 }
+}  // namespace
+
+std::expected<TypeHint, StarException> parse_query_path(String& buffer, String const& path,
+                                                        Utf8Cursor& cursor) {
+    buffer.clear();
+    return query_component(buffer, path, cursor, {});
+}
+
+namespace detail {
+std::expected<TypeHint, StarException> parse_query_view(std::string_view& key, String const& path,
+                                                        Utf8Cursor& cursor, std::string_view text) {
+    return query_component(key, path, cursor, text);
+}
+}  // namespace detail
 }  // namespace Star::json_path

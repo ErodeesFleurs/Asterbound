@@ -475,23 +475,66 @@ private:
         return first == 'n' ? stream_.put_null() : stream_.put_boolean(first == 't');
     }
 
-    std::expected<void, StarException> parse_string_(bool key = false) {
-        if (character_ != '"')
-            return error_("bad string, should be '\"'");
-        auto advanced = next_();
-        if (!advanced)
-            return std::unexpected(std::move(advanced.error()));
-        CharArray text;
-        if constexpr (json_utf8_view_input<InputIterator>) {
-            // Decode only visited codepoints, retaining a borrowed byte token until
-            // an escape actually requires the existing UTF-32 assembly path.
+    // Consume the opening quote and borrow up to the first escape or terminator.
+    std::expected<std::string_view, StarException> string_prefix_()
+    requires json_utf8_view_input<InputIterator>
+    {
+        if constexpr (requires(std::size_t bytes) {
+                          { current_.advance_validated_utf8(bytes) } -> std::same_as<void>;
+                      }) {
+            auto bytes = current_.utf8_remaining();
+            std::size_t offset = 1;
+            auto column = column_ + 1;
+            while (offset < bytes.size()) {
+                auto c = static_cast<unsigned char>(bytes[offset]);
+                if (c == '"' || c == '\\' || c == 0)
+                    break;
+                if (c < 0x80) {
+                    ++offset;
+                } else {
+                    char32_t point;
+                    auto width = unicode_detail::decode_char(bytes.substr(offset), point);
+                    if (!width)
+                        break;  // read_ reports the error at the first invalid byte.
+                    offset += *width;
+                }
+                if (c == '\n') {
+                    ++line_;
+                    column = 0;
+                } else {
+                    ++column;
+                }
+            }
+            column_ = column;
+            current_.advance_validated_utf8(offset);
+            auto result = read_();
+            if (!result)
+                return std::unexpected(std::move(result.error()));
+            return bytes.substr(1, offset - 1);
+        } else {
+            auto advanced = next_();
+            if (!advanced)
+                return std::unexpected(std::move(advanced.error()));
             auto begin = current_.utf8_remaining();
             while (character_ != '\\' && character_ != '"' && character_ != 0) {
                 advanced = next_();
                 if (!advanced)
                     return std::unexpected(std::move(advanced.error()));
             }
-            auto bytes = begin.substr(0, begin.size() - current_.utf8_remaining().size());
+            return begin.substr(0, begin.size() - current_.utf8_remaining().size());
+        }
+    }
+
+    std::expected<void, StarException> parse_string_(bool key = false) {
+        if (character_ != '"')
+            return error_("bad string, should be '\"'");
+        std::expected<void, StarException> advanced;
+        CharArray text;
+        if constexpr (json_utf8_view_input<InputIterator>) {
+            auto prefix = string_prefix_();
+            if (!prefix)
+                return std::unexpected(std::move(prefix.error()));
+            auto bytes = *prefix;
             if (character_ == '"') {
                 advanced = next_();
                 if (!advanced)
@@ -503,6 +546,10 @@ private:
             });
             if (!decoded)
                 return std::unexpected(std::move(decoded.error()));
+        } else {
+            advanced = next_();
+            if (!advanced)
+                return std::unexpected(std::move(advanced.error()));
         }
         while (true) {
             if (character_ == '\\') {
@@ -731,9 +778,9 @@ public:
         return pretty_ ? write_(' ') : std::expected<void, StarException>{};
     }
     std::expected<void, StarException> object_key_utf8(std::string_view bytes) override {
-        auto valid = utf8_length(bytes);
-        if (!valid)
-            return std::unexpected(std::move(valid.error()));
+        auto prefix = validated_prefix_<true>(bytes);
+        if (!prefix)
+            return std::unexpected(std::move(prefix.error()));
         if (state_() != ObjectElement)
             parserState_.push_back(ObjectElement);
         auto r = indent_();
@@ -750,8 +797,7 @@ public:
             return std::unexpected(std::move(r.error()));
         // Object keys historically bypass value escaping and stop at the first
         // NUL. Validate the entire key above, including that unprinted suffix.
-        auto end = bytes.find('\0');
-        r = utf8_text_(bytes.substr(0, end));
+        r = utf8_text_(bytes.substr(0, *prefix));
         if (!r)
             return std::unexpected(std::move(r.error()));
         r = write_('"');
@@ -789,32 +835,32 @@ public:
     std::expected<void, StarException> put_string_utf8(std::string_view bytes) override {
         // Preserve wide_string's all-or-nothing validation before start_value_() or any
         // output, but do not inspect later JSON values before earlier output.
-        auto valid = utf8_length(bytes);
-        if (!valid)
-            return std::unexpected(std::move(valid.error()));
+        auto prefix = validated_prefix_<false>(bytes);
+        if (!prefix)
+            return std::unexpected(std::move(prefix.error()));
         auto r = start_value_();
         if (!r)
             return std::unexpected(std::move(r.error()));
         r = write_('"');
         if (!r)
             return std::unexpected(std::move(r.error()));
+        auto count = *prefix;
         while (!bytes.empty()) {
-            std::size_t count = 0;
-            while (count < bytes.size()) {
-                auto c = static_cast<unsigned char>(bytes[count]);
-                if (c < 0x20 || c == '"' || c == '\\')
-                    break;
-                ++count;
-            }
             if (count != 0) {
                 r = utf8_text_(bytes.substr(0, count));
+                if (!r)
+                    return std::unexpected(std::move(r.error()));
                 bytes.remove_prefix(count);
-            } else {
-                r = escaped_(static_cast<unsigned char>(bytes.front()));
-                bytes.remove_prefix(1);
+                if (bytes.empty())
+                    break;
             }
+            r = escaped_(static_cast<unsigned char>(bytes.front()));
             if (!r)
                 return std::unexpected(std::move(r.error()));
+            bytes.remove_prefix(1);
+            count = 0;
+            while (count < bytes.size() && !needs_escape_(bytes[count]))
+                ++count;
         }
         return write_('"');
     }
@@ -853,6 +899,34 @@ public:
     }
 private:
     enum State { Top, Object, ObjectElement, Array, ArrayElement };
+    static bool needs_escape_(unsigned char c) {
+        return c < 0x20 || c == '"' || c == '\\';
+    }
+    // Validate the whole token before writing, returning its first verbatim run.
+    // A raw key stops at NUL, but the suffix must still be valid UTF-8.
+    template <bool rawKey>
+    static std::expected<std::size_t, StarException> validated_prefix_(std::string_view bytes) {
+        std::size_t offset = 0;
+        while (offset < bytes.size()) {
+            auto c = static_cast<unsigned char>(bytes[offset]);
+            if (rawKey ? c == 0 : needs_escape_(c)) {
+                auto valid = utf8_length(bytes.substr(offset + 1));
+                if (!valid)
+                    return std::unexpected(std::move(valid.error()));
+                break;
+            }
+            if (c < 0x80) {
+                ++offset;
+            } else {
+                char32_t point;
+                auto width = unicode_detail::decode_char(bytes.substr(offset), point);
+                if (!width)
+                    return std::unexpected(unicode_detail::decode_exception(width.error()));
+                offset += *width;
+            }
+        }
+        return offset;
+    }
     std::expected<void, StarException> quoted_(std::span<char32_t const> s) {
         auto r = write_('"');
         if (!r)

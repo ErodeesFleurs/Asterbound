@@ -385,6 +385,51 @@ TEST(JsonPathPatchTest, BorrowedLookupKeepsNullAndLazyErrorPrecedence) {
     EXPECT_EQ(escaped->get(), Json(2));
 }
 
+TEST(JsonPathPatchTest, RepeatedQueryResolvesEachKeyAgainstTheCurrentDocument) {
+    Json object = JsonObject{{"雪", JsonObject{{"01", JsonArray{11}}}}};
+    Json array = JsonObject{{"雪", JsonArray{0, JsonObject{{"0", 22}}}}};
+    String path = "雪[01].0.";
+    EXPECT_EQ(object.query<int>(path), 11);
+    EXPECT_EQ(array.query<int>(path), 22);
+    EXPECT_EQ(object.query<int>(path, -1), 11);
+    EXPECT_EQ(json_path::QueryPath(path).get(array), Json(22));
+    path = "雪[00].0.";
+    EXPECT_EQ(object.query<int>(path, -1), -1);
+    EXPECT_EQ(array.query<int>(path, -1), -1);
+}
+
+TEST(JsonPathPatchTest, RepeatedQueryOnlyReportsReachableSyntaxErrors) {
+    Json empty = JsonObject{{"items", JsonArray{}}};
+    Json present = JsonObject{{"items", JsonArray{1}}};
+    String path = "items[0].[x]";
+    EXPECT_EQ(empty.query<int>(path, 7), 7);
+    auto malformed = present.query<int>(path, 7);
+    ASSERT_FALSE(malformed);
+    EXPECT_TRUE(malformed.error().is<json_path::ParsingException>());
+    auto missing = empty.query<int>(path);
+    ASSERT_FALSE(missing);
+    EXPECT_TRUE(missing.error().is<json_path::TraversalException>());
+    ASSERT_TRUE(missing.error().diagnostic_summary()->json);
+    EXPECT_EQ(missing.error().diagnostic_summary()->json->path(), "items[0]");
+}
+
+TEST(JsonPathPatchTest, CustomQueryParserKeepsSnapshotAndRunsDespiteRepeatedPath) {
+    Json root = JsonObject{{"items", JsonArray{1}}};
+    String path = "items[0]";
+    EXPECT_EQ(root.query<int>(path), 1);
+    int calls = 0;
+    auto parser = [&](String& key, String const& text, Utf8Cursor& cursor) {
+        if (++calls == 2) {
+            root = JsonObject{{"items", JsonArray{2}}, {"other", 3}};
+            EXPECT_EQ(root.query<int>("other"), 3);
+        }
+        return json_path::parse_query_path(key, text, cursor);
+    };
+    EXPECT_EQ(json_path::path_get(root, parser, path), Json(1));
+    EXPECT_EQ(calls, 2);
+    EXPECT_EQ(root.query<int>(path), 2);
+}
+
 TEST(JsonPathPatchTest, FormattedBuiltinPathsPreserveTokensAndOwnTheResult) {
     auto base =
         FormattedJson::parse(R"({"items":[{"v":[1],"v":[ 2.00 /* keep */, -0 ]}],"null":null})");

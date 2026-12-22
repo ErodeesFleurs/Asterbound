@@ -94,7 +94,7 @@ StarException element(StarException error, Key const& key, Json const& value) {
 export template <typename Key>
 StarException child(StarException error, Json const& source, Key const& key,
                     std::string_view expected) {
-    constexpr bool object = std::same_as<Key, String>;
+    constexpr bool object = std::same_as<Key, String> || std::same_as<Key, json_detail::KeyView>;
     if (!error.diagnostic_summary()->asset.empty())
         return error;
     if (!error.diagnostic_summary()->json) {
@@ -107,7 +107,7 @@ StarException child(StarException error, Json const& source, Key const& key,
             error = missing(std::move(error), expected);
     }
     if constexpr (object)
-        return at(std::move(error), key.utf8());
+        return at(std::move(error), json_detail::KeyView(key).bytes);
     else
         return at(std::move(error), key);
 }

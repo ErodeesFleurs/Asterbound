@@ -6,6 +6,7 @@ import star.hash;
 import star.xx_hash;
 import star.string;
 import star.list;
+import star.small_vector;
 import star.map;
 import star.data_stream;
 import star.algorithm;
@@ -23,20 +24,20 @@ namespace Star {
 namespace {
 using JsonReference = std::expected<std::reference_wrapper<Json const>, StarException>;
 
-template <typename Key>
-concept json_key = std::same_as<Key, String> || std::same_as<Key, std::size_t>;
-
-template <json_key Key>
-JsonReference require_json(Json const& owner, Key const& key) {
-    auto value = owner.find(key);
+JsonReference require_json(Json const& owner, std::size_t index) {
+    auto value = owner.find(index);
     if (!value)
         return std::unexpected(std::move(value.error()));
     if (*value)
         return **value;
-    if constexpr (std::same_as<Key, String>)
-        return std::unexpected(JsonException::format("No such key in Json::get(\"{}\")", key));
-    else
-        return std::unexpected(JsonException::format("Json::get({}) out of range", key));
+    return std::unexpected(JsonException::format("Json::get({}) out of range", index));
+}
+
+JsonReference require_json(Json const& owner, json_detail::KeyView key) {
+    auto value = json_detail::lookup(std::cref(owner), key, true);
+    if (!value)
+        return std::unexpected(std::move(value.error()));
+    return **value;
 }
 
 // The checked entry points validate bounds before this single result allocation.
@@ -103,10 +104,26 @@ std::optional<std::int64_t> exact_json_integer(double value) {
 }  // namespace
 
 namespace json_detail {
-Lookup lookup(std::reference_wrapper<Json const> source, String const& key, bool required) {
-    if (required)
-        return require_field(source.get(), key);
-    return source.get().find(key);
+Lookup lookup(std::reference_wrapper<Json const> source, KeyView& key, bool required,
+              bool retainKey) {
+    auto const& owner = source.get();
+    if (owner.type() != Json::Type::Object)
+        return std::unexpected(
+            JsonException::format("Cannot call get with key on Json type {}, must be Object type",
+                                  owner.type_name()));
+    auto const& object = *std::get<std::shared_ptr<JsonObject const>>(owner.data_);
+    auto entry = object.find(key.bytes);
+    if (entry == object.end()) {
+        if (required)
+            return std::unexpected(
+                JsonException::format("No such key in Json::get(\"{}\")", key.bytes));
+        return std::nullopt;
+    }
+    // A failing user decoder can invalidate the caller's text. Diagnostics
+    // must refer to the matched key in the retained document instead.
+    if (retainKey)
+        key = entry->first;
+    return std::cref(entry->second);
 }
 
 Lookup lookup(std::reference_wrapper<Json const> source, std::size_t index, bool required) {
@@ -125,7 +142,7 @@ StarException decode_error(StarException error, Json const& value, std::string_v
     return json_diagnostic::leaf(std::move(error), value, expected);
 }
 
-StarException lookup_error(StarException error, Json const& source, String const& key,
+StarException lookup_error(StarException error, Json const& source, json_detail::KeyView key,
                            std::string_view expected) {
     return json_diagnostic::child(std::move(error), source, key, expected);
 }
@@ -193,12 +210,12 @@ JsonReference json_detail::require_index(Json const& owner, std::size_t index) {
     return require_json(owner, index);
 }
 
-JsonReference json_detail::require_field(Json const& owner, String const& key) {
+JsonReference json_detail::require_field(Json const& owner, json_detail::KeyView key) {
     return require_json(owner, key);
 }
 
 std::expected<std::reference_wrapper<String const>, StarException>
-json_detail::string_field(Json const& owner, String const& key) {
+json_detail::string_field(Json const& owner, json_detail::KeyView key) {
     auto value = require_json(owner, key);
     if (!value)
         return std::unexpected(std::move(value.error()));
@@ -535,9 +552,9 @@ std::expected<std::size_t, StarException> Json::size() const {
     return std::unexpected(JsonException("size() called on improper json type"));
 }
 
-std::expected<bool, StarException> Json::contains(String const& key) const {
+std::expected<bool, StarException> Json::contains(json_detail::KeyView key) const {
     if (type() == Type::Object)
-        return std::get<std::shared_ptr<JsonObject const>>(data_)->contains(key);
+        return std::get<std::shared_ptr<JsonObject const>>(data_)->contains(key.bytes);
     return std::unexpected(JsonException("contains() called on improper json type"));
 }
 
@@ -556,13 +573,13 @@ std::expected<Json, StarException> Json::get(std::size_t index, Json def) const 
     return def;
 }
 
-std::expected<Json, StarException> Json::get(String const& key) const {
+std::expected<Json, StarException> Json::get(json_detail::KeyView key) const {
     auto value = require_json(*this, key);
     if (!value)
         return std::unexpected(std::move(value.error()));
     return value->get();
 }
-std::expected<Json, StarException> Json::get(String const& key, Json def) const {
+std::expected<Json, StarException> Json::get(json_detail::KeyView key, Json def) const {
     auto value = find(key);
     if (!value)
         return std::unexpected(std::move(value.error()));
@@ -571,7 +588,7 @@ std::expected<Json, StarException> Json::get(String const& key, Json def) const 
     return def;
 }
 
-std::expected<std::optional<Json>, StarException> Json::opt(String const& key) const {
+std::expected<std::optional<Json>, StarException> Json::opt(json_detail::KeyView key) const {
     auto value = find(key);
     if (!value)
         return std::unexpected(std::move(value.error()));
@@ -992,6 +1009,22 @@ std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(Data
     return std::ref(ds);
 }
 
+namespace {
+// Keep inline scratch local to multi-key objects, not every array or scalar
+// frame. References stay valid while recursively hashing the immutable tree.
+void hash_object_members(JsonObject const& object, XXHash3& hasher) {
+    SmallVector<JsonObject::const_iterator, 8> order;
+    order.reserve(object.size());
+    for (auto it = object.begin(); it != object.end(); ++it)
+        order.push_back(it);
+    std::sort(order.begin(), order.end(), [](auto a, auto b) { return a->first < b->first; });
+    for (auto it : order) {
+        hasher.push(std::span<char const>(it->first.utf8()));
+        it->second.get_hash(hasher);
+    }
+}
+}  // namespace
+
 void Json::get_hash(XXHash3& hasher) const {
     auto pushScalar = [&hasher](auto const& value) {
         hasher.push(std::bit_cast<std::array<char, sizeof(value)>>(value));
@@ -1033,17 +1066,7 @@ void Json::get_hash(XXHash3& hasher) const {
                 iter->second.get_hash(hasher);
                 return;
             }
-            List<JsonObject::const_iterator> iterators;
-            iterators.reserve(object.size());
-            for (auto i = object.begin(); i != object.end(); ++i)
-                iterators.push_back(i);
-            iterators.sort([](JsonObject::const_iterator a, JsonObject::const_iterator b) {
-                return a->first < b->first;
-            });
-            for (auto& iter : iterators) {
-                hasher.push(std::span<char const>(iter->first.utf8()));
-                iter->second.get_hash(hasher);
-            }
+            hash_object_members(object, hasher);
         }
     }
 }
@@ -1068,14 +1091,8 @@ Json::find(std::size_t index) const& {
 }
 
 std::expected<std::optional<std::reference_wrapper<Json const>>, StarException>
-Json::find(String const& key) const& {
-    if (type() != Type::Object)
-        return std::unexpected(
-            JsonException::format("Cannot call get with key on Json type {}, must be Object type",
-                                  type_name()));
-    auto const& map = std::get<std::shared_ptr<JsonObject const>>(data_);
-
-    return map->find_ref(key);
+Json::find(json_detail::KeyView key) const& {
+    return json_detail::lookup(std::cref(*this), key, false);
 }
 
 namespace {

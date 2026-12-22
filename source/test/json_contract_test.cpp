@@ -18,6 +18,7 @@ import star.json_extra;
 import star.list;
 import star.vector;
 import star.string;
+import star.string_view;
 import star.data_stream_devices;
 import star.bytes;
 import star.io_device;
@@ -262,6 +263,12 @@ TEST(JsonCodecTest, ReentrantCodecRetainsDocumentAndMovesOnlySelectedDefaults) {
     EXPECT_TRUE(root.is_null());
     EXPECT_EQ(*id->number, 8);
     ASSERT_TRUE(fallback.number);
+    root = JsonObject{{"id", "bad"}};
+    auto key = root.object_ref()->get().begin();
+    auto invalid = root.get<ReadTicket>(StringView(key->first));
+    ASSERT_FALSE(invalid);
+    EXPECT_TRUE(root.is_null());
+    EXPECT_EQ(invalid.error().diagnostic_summary()->json->path(), "id");
     root = JsonObject{{"id", JsonArray{"bad"}}};
     auto failed = root.query<ReadTicket>("id[0]");
     ASSERT_FALSE(failed);
@@ -648,6 +655,17 @@ TEST(JsonContractTest, ObjectHashFastPathsPreserveHistoricalStreamAndEquivalentK
         bytes.append(reinterpret_cast<char const*>(&value), sizeof(value));
         return bytes;
     };
+    for (auto count : {8, 9}) {
+        JsonObject object;
+        auto bytes = objectBytes();
+        for (int i = 0; i < count; ++i) {
+            object.try_emplace(String(std::to_string(count - i - 1)), count - i - 1);
+            bytes += std::to_string(i) + integerBytes(i);
+        }
+        XXHash3 historical;
+        historical.push(std::span<char const>(bytes));
+        EXPECT_EQ(Star::ValueHash<Json>()(Json(std::move(object))), historical.digest());
+    }
     auto emptyBytes = objectBytes();
     auto singletonBytes = objectBytes() + "value" + integerBytes(0);
     auto nestedBytes = objectBytes() + "child" + singletonBytes;
@@ -677,6 +695,30 @@ TEST(JsonContractTest, ObjectHashFastPathsPreserveHistoricalStreamAndEquivalentK
         EXPECT_EQ(Star::ValueHash<Json>()(entry.stored), historical.digest());
         EXPECT_EQ(Star::ValueHash<Json>()(entry.equivalent), historical.digest());
     }
+}
+
+TEST(JsonContractTest, HeterogeneousKeysDistinguishBoundedArraysFromByteViews) {
+    char const key[] = {'a', '\0', 'b'};
+    char const raw[] = {'a', 'b'};
+    std::string bytes(key, sizeof(key));
+    Json object = JsonObject{{"a", 1}, {"ab", 2}, {String(bytes), 3}, {"0", 4}};
+    EXPECT_EQ(object.get<int>(key), 1);
+    EXPECT_EQ(object.get<int>(raw), 2);
+    EXPECT_EQ(object.get<int>(std::string_view(bytes)), 3);
+    EXPECT_EQ(object.get<int>(StringView(bytes), 0), 3);
+    EXPECT_EQ(object.get<int>(std::string("0")), 4);
+    EXPECT_EQ(object.get<int>(String("ab")), 2);
+    EXPECT_EQ(object.contains(StringView(bytes)), true);
+    auto value = object.find(std::string_view(bytes));
+    ASSERT_TRUE(value && *value);
+    EXPECT_EQ((**value).get(), Json(3));
+    auto optional = object.opt<int>(StringView(bytes));
+    ASSERT_TRUE(optional);
+    EXPECT_EQ(*optional, 3);
+    EXPECT_EQ(Json(JsonArray{9}).get<int>(0), 9);
+    auto absent = object.get<int>(std::string_view("absent-tail", 6));
+    ASSERT_FALSE(absent);
+    EXPECT_EQ(absent.error().diagnostic_summary()->json->path(), "absent");
 }
 
 TEST(JsonContractTest, CheckedBorrowsPreserveSnapshotsAndConversionErrors) {

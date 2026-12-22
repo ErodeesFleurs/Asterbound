@@ -5,6 +5,8 @@ import std;
 import star.format;
 import star.formatted_json;
 import star.json;
+import star.json_codec;
+import star.vector;
 import star.json_patch;
 import star.json_path;
 import star.list;
@@ -653,6 +655,51 @@ void bm_formatted_edit_destroy(benchmark::State& state) {
         return;
     state.SetItemsProcessed(state.iterations() * BATCH);
 }
+
+enum class ReadKind { Literal, Slice, Vector, Repeated, Alternating };
+
+template <ReadKind kind>
+void bm_read(benchmark::State& state) {
+    constexpr std::string_view KEY = "anObjectMemberLongerThanInlineCapacity";
+    std::string backing = std::string(KEY) + ":ignored";
+    std::string_view slice(backing.data(), KEY.size());
+    Json const root = JsonObject{{"count", 42},
+                                 {String(KEY), 42},
+                                 {"position", JsonArray{42, 5}},
+                                 {"nested", JsonObject{{"values", JsonArray{42, 73}}}}};
+    std::array<String, 2> paths{"nested.values[0]", "nested.values[1]"};
+    auto read = [&](std::size_t i) {
+        if constexpr (kind == ReadKind::Literal)
+            return root.get<int>("count");
+        else if constexpr (kind == ReadKind::Slice)
+            return root.get<int>(slice);
+        else if constexpr (kind == ReadKind::Vector)
+            return root.get<Star::Vec2I>("position").transform([](auto v) { return v[0]; });
+        else
+            return root.query<int>(paths[kind == ReadKind::Repeated ? 0 : i % 2]);
+    };
+    for (std::size_t i = 0; i < 2; ++i) {
+        auto result = read(i);
+        if (!checked(state, result) ||
+            !require(state, *result == (kind == ReadKind::Alternating && i ? 73 : 42),
+                     "Unexpected JSON selection"))
+            return;
+    }
+    std::size_t i = 0;
+    for (auto _ : state) {
+        (void)_;
+        auto result = read(i++);
+        if (!checked(state, result))
+            return;
+        benchmark::DoNotOptimize(*result);
+    }
+}
+
+BENCHMARK_TEMPLATE(bm_read, ReadKind::Literal)->Name("Json/Read/Literal");
+BENCHMARK_TEMPLATE(bm_read, ReadKind::Slice)->Name("Json/Read/LongSlice");
+BENCHMARK_TEMPLATE(bm_read, ReadKind::Vector)->Name("Json/Read/Vec2I");
+BENCHMARK_TEMPLATE(bm_read, ReadKind::Repeated)->Name("Json/Read/RepeatedQuery");
+BENCHMARK_TEMPLATE(bm_read, ReadKind::Alternating)->Name("Json/Read/AlternatingQueries");
 
 BENCHMARK_TEMPLATE(bm_parse_destroy, ParseKind::Numbers)
     ->Name("Json/Parse/AsciiNumbersDestroy")

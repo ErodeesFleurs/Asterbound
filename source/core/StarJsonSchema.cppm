@@ -24,7 +24,7 @@ concept bidirectional = (std::same_as<Codec, Native> && json_decodable<T> && jso
                             json_extra_detail::convert<Json>(codec.encode, value);
                         };
 
-enum class Mode { Required, Defaulted, Optional };
+using json_fields::detail::Mode;
 
 template <Mode mode, typename Owner, typename T, typename Codec, typename Default = std::monostate>
 struct Member {
@@ -38,18 +38,15 @@ struct Member {
 
     // Reuse the runtime field reader for null policy, pinning and first-error order.
     auto bind(Owner& object) const {
-        auto bindWith = [&](auto const&... decoder) {
-            if constexpr (mode == Mode::Required)
-                return json_fields::required(String(key), object.*member, decoder...);
-            else if constexpr (mode == Mode::Optional)
-                return json_fields::optional(String(key), object.*member, decoder...);
-            else if constexpr (std::same_as<Default, std::monostate>)
-                return json_fields::defaulted(String(key), object.*member, T{}, decoder...);
+        auto bindWith = [&]<typename Decoder>(Decoder&& decoder) {
+            using Binding = json_fields::detail::Field<mode, T, Decoder, std::string_view>;
+            if constexpr (mode == Mode::Defaulted && !std::same_as<Default, std::monostate>)
+                return Binding{key, object.*member, std::forward<Decoder>(decoder), T(fallback)};
             else
-                return json_fields::defaulted(String(key), object.*member, T(fallback), decoder...);
+                return Binding{key, object.*member, std::forward<Decoder>(decoder), {}};
         };
         if constexpr (std::same_as<Codec, Native>)
-            return bindWith();
+            return bindWith(json_fields::detail::UseCodec{});
         else
             return bindWith(codec.decode);
     }

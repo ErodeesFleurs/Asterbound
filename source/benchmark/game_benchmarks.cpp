@@ -1414,6 +1414,123 @@ void object_warm_lookup(benchmark::State& state, BenchmarkSession& session) {
     state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(fixture->names.size()));
 }
 
+// Count logical occurrences and container slots, not RSS or allocator bytes.
+struct JsonLayout {
+    std::size_t nodes = 0, objects = 0, smallObjects = 0, members = 0, smallMembers = 0;
+    std::size_t arrays = 0, elements = 0, slots = 0, strings = 0, shortStrings = 0;
+
+    void observe(Json const& value) {
+        ++nodes;
+        if (value.type() == Json::Type::Object) {
+            auto const& object = value.object_ref()->get();
+            ++objects;
+            smallObjects += object.size() <= 8;
+            members += object.size();
+            if (object.size() <= 8)
+                smallMembers += object.size();
+            for (auto const& entry : object)
+                observe(entry.second);
+        } else if (value.type() == Json::Type::Array) {
+            auto const& array = value.array_ref()->get();
+            ++arrays;
+            elements += array.size();
+            slots += array.capacity();
+            for (auto const& element : array)
+                observe(element);
+        } else if (value.type() == Json::Type::String) {
+            ++strings;
+            shortStrings += value.string_ref()->get().utf8_size() <= std::string().capacity();
+        }
+    }
+};
+
+// Keep raw inputs resident. No asset patches, file reads or factory work in
+// the timed loop; the separate catalog benchmark covers the effective configs.
+void projectile_json_parse(benchmark::State& state, BenchmarkSession& session) {
+    auto assets = session.root.assets();
+    if (!assets) {
+        session.fail(state, assets.error());
+        return;
+    }
+    auto files = (*assets)->scan_extension("projectile");
+    if (!files) {
+        session.fail(state, files.error());
+        return;
+    }
+    std::vector<String> inputs;
+    inputs.reserve(files->get().size());
+    for (auto const& file : files->get())
+        inputs.emplace_back(file.string());
+    if (inputs.empty()) {
+        session.fail(state, "Empty projectile corpus");
+        return;
+    }
+    std::ranges::sort(inputs);
+    JsonLayout layout;
+    std::uint64_t fingerprint = 14695981039346656037ull;
+    std::int64_t bytes = 0;
+    for (auto& input : inputs) {
+        auto raw = (*assets)->bytes(input);
+        if (!raw) {
+            session.fail(state, raw.error());
+            return;
+        }
+        auto data = (*raw)->span();
+        input = String(std::string_view(data.data(), data.size()));
+        bytes += data.size();
+        auto parsed = Json::parse_json(input);
+        if (!parsed) {
+            session.fail(state, parsed.error());
+            return;
+        }
+        auto name = parsed->get<String>("projectileName");
+        if (!name) {
+            session.fail(state, name.error());
+            return;
+        }
+        auto text = parsed->repr(0, true);
+        if (!text) {
+            session.fail(state, text.error());
+            return;
+        }
+        for (auto const& str : {std::cref(input), std::cref(*text)})
+            for (unsigned char byte : str.get().utf8())
+                fingerprint = (fingerprint ^ byte) * 1099511628211ull;
+        layout.observe(*parsed);
+    }
+    state.SetLabel(std::format("input+output-fnv1a={:016x}; files={}; bytes={}", fingerprint,
+                               inputs.size(), bytes));
+    for (auto _ : state) {
+        (void)_;
+        for (auto const& input : inputs) {
+            auto value = Json::parse_json(input);
+            if (!value) {
+                session.fail(state, value.error());
+                return;
+            }
+            benchmark::DoNotOptimize(*value);
+        }
+    }
+    state.SetBytesProcessed(state.iterations() * bytes);
+    state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(inputs.size()));
+    state.counters["nodes"] = layout.nodes;
+    state.counters["objects"] = layout.objects;
+    state.counters["objects_le8"] = layout.smallObjects;
+    state.counters["members"] = layout.members;
+    state.counters["members_in_small_objects"] = layout.smallMembers;
+    state.counters["arrays"] = layout.arrays;
+    state.counters["elements"] = layout.elements;
+    state.counters["slots"] = layout.slots;
+    state.counters["strings"] = layout.strings;
+    state.counters["short_strings"] = layout.shortStrings;
+    state.counters["short_bytes"] = std::string().capacity();
+    state.counters["node_bytes"] = sizeof(Json);
+    using InlineVariant =
+        std::variant<std::monostate, double, bool, std::int64_t, String,
+                     std::shared_ptr<JsonArray const>, std::shared_ptr<JsonObject const>>;
+    state.counters["inline_variant_bytes"] = sizeof(InlineVariant);
+}
+
 void projectile_cold_catalog_parse(benchmark::State& state, BenchmarkSession& session) {
     // readConfig is private and construction eagerly parses the entire catalog.
     // Measure the honest public factory, not projectileConfig's cached JSON copy.
@@ -2708,6 +2825,13 @@ int main(int argc, char** argv) {
                                  })
         ->MinTime(0.1)
         ->UseRealTime();
+    benchmark::RegisterBenchmark("Json/ProjectileFilesParseDestroy",
+                                 [&](benchmark::State& state) {
+                                     projectile_json_parse(state, session);
+                                 })
+        ->Iterations(5)
+        ->UseRealTime()
+        ->Unit(benchmark::kMillisecond);
     benchmark::RegisterBenchmark("ProjectileDatabase/ColdEntireCatalogParse_WarmAssets",
                                  [&](benchmark::State& state) {
                                      projectile_cold_catalog_parse(state, session);
