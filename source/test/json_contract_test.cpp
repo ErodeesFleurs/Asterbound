@@ -5,6 +5,7 @@ import star.xx_hash;
 import star.json;
 import star.json_builder;
 import star.json_codec;
+import star.json_fields;
 import star.color;
 import star.directives;
 import star.map;
@@ -160,6 +161,94 @@ TEST(JsonCodecTest, WeightedColorsAcceptBothEntryFormsAndPreserveDomainErrors) {
     auto invalid = json_decode<Palette>(JsonArray{JsonArray{0, "#ggg"}, JsonArray{"bad"}});
     ASSERT_FALSE(invalid);
     EXPECT_TRUE(invalid.error().is<ColorException>());
+}
+
+TEST(JsonFieldsTest, MissingAndNullHaveDistinctUpdatePolicies) {
+    using namespace json_fields;
+    for (Json const& input : {Json(JsonObject{}), Json(JsonObject{{"x", Json()}})}) {
+        int fallback = 2;
+        std::optional<int> cleared = 7;
+        Json kept = 11;
+        ASSERT_TRUE(read_fields(input, defaulted("x", fallback, 4), optional("x", cleared),
+                                if_present("x", kept)));
+        EXPECT_EQ(fallback, 4);
+        EXPECT_FALSE(cleared);
+        EXPECT_EQ(kept, input.get("x", 11));
+    }
+
+    Json raw = 1;
+    int typed = 2;
+    auto failed =
+        read_fields(JsonObject{{"x", Json()}}, required("x", raw), if_present("x", typed));
+    ASSERT_FALSE(failed);
+    EXPECT_TRUE(failed.error().is<JsonException>());
+    EXPECT_TRUE(raw.is_null());
+    EXPECT_EQ(typed, 2);
+    EXPECT_FALSE(read_fields(JsonObject{}, required("x", raw)));
+    EXPECT_FALSE(read_fields(JsonArray{}, defaulted("x", typed, 9)));
+    EXPECT_EQ(typed, 2);
+}
+
+TEST(JsonFieldsTest, InferredCodecsAndCustomConversionsCommitOnlyTheSuccessfulPrefix) {
+    using namespace json_fields;
+    struct Reader {
+        int calls = 0;
+        Reader() = default;
+        Reader(Reader const&) = delete;
+        std::expected<int, StarException> operator()(Json const& value) & {
+            ++calls;
+            if (value.is_null())
+                return std::unexpected(ColorException("missing channel"));
+            return json_decode<int>(value).transform([&](int n) { return calls * n; });
+        }
+    } reader;
+    Json input = JsonObject{{"position", JsonArray{3, -2}}, {"a", 4}, {"b", 5}, {"c", Json()}};
+    Vec2I position;
+    int first = 0, skipped = 1, bad = 2, tail = 3;
+    std::optional<int> second;
+    auto result = read_fields(input, required("position", position), required("a", first, reader),
+                              defaulted("c", skipped, 9, reader), optional("b", second, reader),
+                              if_present("c", bad, reader), required("a", tail, reader),
+                              required("absent", tail));
+    ASSERT_FALSE(result);
+    EXPECT_TRUE(result.error().is<ColorException>());
+    EXPECT_EQ(position, Vec2I(3, -2));
+    EXPECT_EQ(first, 4);
+    EXPECT_EQ(skipped, 9);
+    EXPECT_EQ(second, 10);
+    EXPECT_EQ(reader.calls, 3);
+    EXPECT_EQ(bad, 2);
+    EXPECT_EQ(tail, 3);
+}
+
+TEST(JsonFieldsTest, AssigningTheSourceAndReentrantConversionKeepTheOriginalSnapshot) {
+    using namespace json_fields;
+    Json source = JsonObject{{"first", 1}, {"next", 2}, {"last", 3}};
+    int next = 0, last = 0;
+    auto replace = [&](Json const& value) {
+        source = JsonObject{{"last", 9}};
+        return value.to_int();
+    };
+    ASSERT_TRUE(read_fields(source, required("first", source), required("next", next, replace),
+                            required("last", last)));
+    EXPECT_EQ(next, 2);
+    EXPECT_EQ(last, 3);
+    EXPECT_EQ(source, Json(JsonObject{{"last", 9}}));
+}
+
+TEST(JsonFieldsTest, OptionalConversionFailureKeepsThePreviousPayload) {
+    using namespace json_fields;
+    std::optional<int> value = 3;
+    std::function<int(Json const&)> empty;
+    ASSERT_TRUE(read_fields(JsonObject{}, if_present("x", value, empty)));
+    EXPECT_FALSE(read_fields(JsonObject{{"x", 5}}, optional("x", value, empty)));
+    EXPECT_EQ(value, 3);
+    ASSERT_TRUE(
+        read_fields(JsonObject{{"x", true}},
+                    optional("x", value, [offset = std::make_unique<int>(7)](Json const& v) {
+                        return v.is_type(Json::Type::Bool) ? *offset : 0;
+                    })));
+    EXPECT_EQ(value, 7);
 }
 
 TEST(JsonContractTest, VectorConversionChecksShapeBeforeFirstInvalidComponent) {

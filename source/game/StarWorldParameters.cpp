@@ -1,5 +1,6 @@
 import star.json;
 import star.json_extra;
+import star.json_fields;
 import star.vector;
 import star.math_common;
 import star.poly;
@@ -59,6 +60,11 @@ inline constexpr auto WORLD_EDGE_FORCE_REGION_TYPE_NAMES =
 
 namespace {
 
+template <auto const& names>
+auto read_world_enum(Json const& value) {
+    return value.string_ref().and_then([](auto text) { return enum_value<names>(text.get()); });
+}
+
 std::expected<LiquidId, StarException> read_liquid_id(Json const& config, String const& key) {
     auto value = config.get_uint(key);
     if (!value)
@@ -115,92 +121,21 @@ VisitableWorldParameters::append_edge_force_regions(List<PhysicsForceRegion>& re
 }
 
 std::expected<void, StarException> VisitableWorldParameters::load(Json const& store) {
-    auto typeNameValue1 = store.get_string("typeName", "");
-    if (!typeNameValue1)
-        return std::unexpected(std::move(typeNameValue1.error()));
-    typeName = std::move(*typeNameValue1);
-    auto threatLevelValue1 = store.get_float("threatLevel");
-    if (!threatLevelValue1)
-        return std::unexpected(std::move(threatLevelValue1.error()));
-    threatLevel = std::move(*threatLevelValue1);
-    auto worldSizeValue1 = store.get("worldSize");
-    if (!worldSizeValue1)
-        return std::unexpected(std::move(worldSizeValue1.error()));
-    auto worldSizeValue2 = json_to_vec2u((*worldSizeValue1));
-    if (!worldSizeValue2)
-        return std::unexpected(std::move(worldSizeValue2.error()));
-    worldSize = std::move(*worldSizeValue2);
-    auto gravityValue1 = store.get_float("gravity", 1.0f);
-    if (!gravityValue1)
-        return std::unexpected(std::move(gravityValue1.error()));
-    gravity = std::move(*gravityValue1);
-    auto airlessValue1 = store.get_bool("airless", false);
-    if (!airlessValue1)
-        return std::unexpected(std::move(airlessValue1.error()));
-    airless = std::move(*airlessValue1);
-    auto weatherPoolValue1 = store.get_array("weatherPool", JsonArray());
-    if (!weatherPoolValue1)
-        return std::unexpected(std::move(weatherPoolValue1.error()));
-    auto weatherPoolValue2 = json_to_weighted_pool<String>((*weatherPoolValue1));
-    if (!weatherPoolValue2)
-        return std::unexpected(std::move(weatherPoolValue2.error()));
-    weatherPool = std::move(*weatherPoolValue2);
-    auto environmentStatusEffectsJson = store.opt("environmentStatusEffects");
-    if (!environmentStatusEffectsJson)
-        return std::unexpected(std::move(environmentStatusEffectsJson.error()));
-    if (*environmentStatusEffectsJson) {
-        auto parsed = json_to_string_list(**environmentStatusEffectsJson);
-        if (!parsed)
-            return std::unexpected(std::move(parsed.error()));
-        environmentStatusEffects = std::move(*parsed);
-    } else {
-        environmentStatusEffects = StringList{};
-    }
-    auto overrideTechJson = store.opt("overrideTech");
-    if (!overrideTechJson)
-        return std::unexpected(std::move(overrideTechJson.error()));
-    if (*overrideTechJson) {
-        auto parsed = json_to_string_list(**overrideTechJson);
-        if (!parsed)
-            return std::unexpected(std::move(parsed.error()));
-        overrideTech = std::move(*parsed);
-    } else {
-        overrideTech = std::nullopt;
-    }
-    auto globalDirectivesJson = store.opt("globalDirectives");
-    if (!globalDirectivesJson)
-        return std::unexpected(std::move(globalDirectivesJson.error()));
-    if (*globalDirectivesJson) {
-        auto parsed = json_to_directives_list(**globalDirectivesJson);
-        if (!parsed)
-            return std::unexpected(std::move(parsed.error()));
-        globalDirectives = std::move(*parsed);
-    } else {
-        globalDirectives = std::nullopt;
-    }
-    auto beamUpRuleValue1 = store.get_string("beamUpRule", "Surface");
-    if (!beamUpRuleValue1)
-        return std::unexpected(std::move(beamUpRuleValue1.error()));
-    auto beamUpRuleValue2 = enum_value<BEAM_UP_RULE_NAMES>(*beamUpRuleValue1);
-    if (!beamUpRuleValue2)
-        return std::unexpected(std::move(beamUpRuleValue2.error()));
-    beamUpRule = *beamUpRuleValue2;
-    auto disableDeathDropsValue1 = store.get_bool("disableDeathDrops", false);
-    if (!disableDeathDropsValue1)
-        return std::unexpected(std::move(disableDeathDropsValue1.error()));
-    disableDeathDrops = std::move(*disableDeathDropsValue1);
-    auto terraformedValue1 = store.get_bool("terraformed", false);
-    if (!terraformedValue1)
-        return std::unexpected(std::move(terraformedValue1.error()));
-    terraformed = std::move(*terraformedValue1);
-    auto edgeName = store.get_string("worldEdgeForceRegions", "None");
-    if (!edgeName)
-        return std::unexpected(std::move(edgeName.error()));
-    auto edgeType = enum_value<WORLD_EDGE_FORCE_REGION_TYPE_NAMES>(*edgeName);
-    if (!edgeType)
-        return std::unexpected(std::move(edgeType.error()));
-    worldEdgeForceRegions = *edgeType;
-    return {};
+    using namespace json_fields;
+    return read_fields(store, defaulted("typeName", typeName, ""),
+                       required("threatLevel", threatLevel), required("worldSize", worldSize),
+                       defaulted("gravity", gravity, 1.0f), defaulted("airless", airless, false),
+                       defaulted("weatherPool", weatherPool, {}),
+                       defaulted("environmentStatusEffects", environmentStatusEffects, {}),
+                       optional("overrideTech", overrideTech),
+                       optional("globalDirectives", globalDirectives),
+                       defaulted("beamUpRule", beamUpRule, BeamUpRule::Surface,
+                                 read_world_enum<BEAM_UP_RULE_NAMES>),
+                       defaulted("disableDeathDrops", disableDeathDrops, false),
+                       defaulted("terraformed", terraformed, false),
+                       defaulted("worldEdgeForceRegions", worldEdgeForceRegions,
+                                 WorldEdgeForceRegionType::None,
+                                 read_world_enum<WORLD_EDGE_FORCE_REGION_TYPE_NAMES>));
 }
 
 std::expected<Json, StarException> VisitableWorldParameters::store() const {

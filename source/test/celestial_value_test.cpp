@@ -3,6 +3,9 @@ import star.byte_array;
 import star.celestial_coordinate;
 import star.celestial_parameters;
 import star.data_stream_devices;
+import star.directives;
+import star.list;
+import star.weighted_pool;
 import star.format;
 import star.json;
 import star.string;
@@ -428,6 +431,49 @@ std::expected<Json, StarException> legacy_terrestrial_disk() {
     return net_load_visitable_world_parameters(wire.span()).and_then([](auto const& world) {
         return disk_store_visitable_world_parameters(world);
     });
+}
+
+TEST(VisitableWorldParameters, LoadingAgainResetsMissingAndNullFieldsButKeepsEmptyTech) {
+    AsteroidsWorldParameters world;
+    Json populated = JsonObject{{"worldSize", JsonArray{512, 128}},
+                                {"threatLevel", 0.75},
+                                {"gravity", 1.25},
+                                {"weatherPool", JsonArray{JsonArray{2, "snow"}}},
+                                {"environmentStatusEffects", JsonArray{"cold"}},
+                                {"overrideTech", JsonArray{"dash"}},
+                                {"globalDirectives", JsonArray{"?flipx"}},
+                                {"beamUpRule", "Anywhere"},
+                                {"worldEdgeForceRegions", "Top"}};
+    ASSERT_TRUE(world.load(populated));
+    ASSERT_EQ(world.weatherPool.size(), 1u);
+    EXPECT_EQ(world.weatherPool.items().front().second, String("snow"));
+    ASSERT_TRUE(world.overrideTech);
+    ASSERT_TRUE(world.globalDirectives);
+    EXPECT_EQ(world.beamUpRule, BeamUpRule::Anywhere);
+    EXPECT_EQ(world.worldEdgeForceRegions, WorldEdgeForceRegionType::Top);
+
+    Json sparse = JsonObject{{"worldSize", JsonArray{256, 64}}, {"threatLevel", 2},
+                             {"weatherPool", Json()},           {"gravity", Json()},
+                             {"overrideTech", JsonArray{}},     {"beamUpRule", Json()}};
+    ASSERT_TRUE(world.load(sparse));
+    EXPECT_EQ(world.worldSize, Vec2U(256, 64));
+    EXPECT_EQ(world.gravity, 1.0f);
+    EXPECT_TRUE(world.environmentStatusEffects.empty());
+    EXPECT_EQ(world.weatherPool.size(), 0u);
+    ASSERT_TRUE(world.overrideTech);
+    EXPECT_TRUE(world.overrideTech->empty());
+    EXPECT_FALSE(world.globalDirectives);
+    EXPECT_EQ(world.beamUpRule, BeamUpRule::Surface);
+    EXPECT_EQ(world.worldEdgeForceRegions, WorldEdgeForceRegionType::None);
+
+    auto invalid = populated.set_all(
+        {{"beamUpRule", "invalid"}, {"overrideTech", Json()}, {"disableDeathDrops", true}});
+    ASSERT_TRUE(invalid);
+    EXPECT_FALSE(world.load(*invalid));
+    EXPECT_FALSE(world.overrideTech);
+    EXPECT_EQ(world.beamUpRule, BeamUpRule::Surface);
+    EXPECT_FALSE(world.disableDeathDrops);
+    EXPECT_EQ(world.worldEdgeForceRegions, WorldEdgeForceRegionType::None);
 }
 
 TEST(VisitableWorldParameters, SecondaryRegionListsPreserveSurplusAndRejectShortPairs) {

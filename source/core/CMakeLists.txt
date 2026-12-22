@@ -47,6 +47,7 @@ target_sources(
         StarJsonValueCodec.cppm
         StarJsonCodec.cppm
         StarJsonExtra.cppm
+        StarJsonFields.cppm
         StarLuaConverters.cppm
         StarNetImpl.cppm
         scripting/StarUtilityLuaBindings.cppm

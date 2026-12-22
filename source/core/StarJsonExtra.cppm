@@ -498,6 +498,10 @@ Polygon<Float> fix_inside_out_poly(Polygon<Float> p) {
 
 export module star.json_extra;
 
+export namespace Star::json_extra_detail {
+using ::Star::json_extra_detail::convert;
+}
+
 export namespace Star {
 using ::Star::json_to_size;
 using ::Star::json_from_size;
