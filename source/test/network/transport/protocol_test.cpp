@@ -981,10 +981,7 @@ const GameTestRegistration SUBWORLD_RETIREMENT(
 namespace {
 
 template <typename ResponsePacket>
-void message_response_wire_compatibility() {
-    auto uuid = Uuid::from_hex("00112233445566778899aabbccddeeff");
-    ASSERT_TRUE(uuid);
-
+void message_response_wire_compatibility(Uuid const& uuid) {
     ResponsePacket defaultPacket;
     ASSERT_FALSE(defaultPacket.response.has_value());
     EXPECT_TRUE(defaultPacket.response.error().empty());
@@ -1002,7 +999,7 @@ void message_response_wire_compatibility() {
                                                          Json(JsonObject{{"answer", 42},
                                                                          {"message", "received"}})};
     for (auto const& response : responses) {
-        ResponsePacket packet(response, *uuid);
+        ResponsePacket packet(response, uuid);
         DataStreamBuffer wire;
         ASSERT_TRUE(packet.write(wire));
 
@@ -1013,14 +1010,14 @@ void message_response_wire_compatibility() {
             ASSERT_TRUE(legacyWire.write(*response));
         else
             ASSERT_TRUE(legacyWire.write(response.error()));
-        ASSERT_TRUE(legacyWire.write(*uuid));
+        ASSERT_TRUE(legacyWire.write(uuid));
         EXPECT_EQ(wire.data(), legacyWire.data());
 
         ResponsePacket decoded;
         ASSERT_TRUE(wire.seek(0));
         ASSERT_TRUE(decoded.read(wire));
         EXPECT_EQ(decoded.response, response);
-        EXPECT_EQ(decoded.uuid, *uuid);
+        EXPECT_EQ(decoded.uuid, uuid);
         auto atEnd = wire.at_end();
         ASSERT_TRUE(atEnd);
         EXPECT_TRUE(*atEnd);
@@ -1028,23 +1025,19 @@ void message_response_wire_compatibility() {
 }
 
 template <typename ResponsePacket>
-void message_response_unknown_tags() {
-    auto uuid = Uuid::from_hex("00112233445566778899aabbccddeeff");
-    ASSERT_TRUE(uuid);
-    std::array<std::expected<Json, String>, 3> previousResponses{std::unexpected(String{}),
-                                                                 std::unexpected(
-                                                                     String("previous error")),
-                                                                 Json("previous success")};
+void message_response_unknown_tags(Uuid const& uuid,
+                                   std::span<std::expected<Json, String> const> previousResponses) {
     for (std::uint8_t tag : {0, 3, 255}) {
+        SCOPED_TRACE(static_cast<unsigned>(tag));
         DataStreamBuffer wire;
         ASSERT_TRUE(wire.write(tag));
-        ASSERT_TRUE(wire.write(*uuid));
+        ASSERT_TRUE(wire.write(uuid));
         for (auto const& previous : previousResponses) {
             ResponsePacket decoded(previous, Uuid::nil());
             ASSERT_TRUE(wire.seek(0));
             ASSERT_TRUE(decoded.read(wire));
             EXPECT_EQ(decoded.response, previous);
-            EXPECT_EQ(decoded.uuid, *uuid);
+            EXPECT_EQ(decoded.uuid, uuid);
             auto atEnd = wire.at_end();
             ASSERT_TRUE(atEnd);
             EXPECT_TRUE(*atEnd);
@@ -1062,16 +1055,11 @@ void message_response_unknown_tags() {
 }
 
 template <typename ResponsePacket>
-void message_response_decode_failures() {
-    auto uuid = Uuid::from_hex("00112233445566778899aabbccddeeff");
-    ASSERT_TRUE(uuid);
+void message_response_decode_failures(
+    Uuid const& uuid, std::span<std::expected<Json, String> const> previousResponses) {
     std::array<std::expected<Json, String>, 2> responses{std::unexpected(String("new error")),
                                                          Json(JsonObject{
                                                              {"new", JsonArray{1, 2, 3}}})};
-    std::array<std::expected<Json, String>, 3> previousResponses{std::unexpected(String{}),
-                                                                 std::unexpected(
-                                                                     String("previous error")),
-                                                                 Json("previous success")};
     for (auto const& response : responses) {
         DataStreamBuffer wire;
         ASSERT_TRUE(wire.write<std::uint8_t>(response.has_value() ? 2 : 1));
@@ -1080,7 +1068,7 @@ void message_response_decode_failures() {
         else
             ASSERT_TRUE(wire.write(response.error()));
         auto payloadEnd = wire.size();
-        ASSERT_TRUE(wire.write(*uuid));
+        ASSERT_TRUE(wire.write(uuid));
 
         for (auto const& previous : previousResponses) {
             for (std::size_t length = 0; length < wire.size(); ++length) {
@@ -1097,31 +1085,27 @@ void message_response_decode_failures() {
     }
 }
 
+template <typename ResponsePacket>
+void check_message_response(GameTest&) {
+    auto uuid = Uuid::from_hex("00112233445566778899aabbccddeeff");
+    ASSERT_TRUE(uuid);
+    std::expected<Json, String> const previous[]{
+        std::unexpected(String{}), std::unexpected(String("previous error")),
+        Json("previous success")};
+    message_response_wire_compatibility<ResponsePacket>(*uuid);
+    message_response_unknown_tags<ResponsePacket>(*uuid, previous);
+    message_response_decode_failures<ResponsePacket>(*uuid, previous);
+}
+
 }  // namespace
 
-const GameTestRegistration ENTITY_MESSAGE_RESPONSE_WIRE_COMPATIBILITY(
+const GameTestRegistration ENTITY_MESSAGE_RESPONSE(
     "MessageResponsePackets", "EntityWireCompatibility",
-    [](GameTest&) { message_response_wire_compatibility<EntityMessageResponsePacket>(); });
+    check_message_response<EntityMessageResponsePacket>);
 
-const GameTestRegistration UNIVERSE_MESSAGE_RESPONSE_WIRE_COMPATIBILITY(
+const GameTestRegistration UNIVERSE_MESSAGE_RESPONSE(
     "MessageResponsePackets", "UniverseWireCompatibility",
-    [](GameTest&) { message_response_wire_compatibility<UniverseMessageResponse>(); });
-
-const GameTestRegistration ENTITY_MESSAGE_RESPONSE_UNKNOWN_TAGS(
-    "MessageResponsePackets", "EntityUnknownTags",
-    [](GameTest&) { message_response_unknown_tags<EntityMessageResponsePacket>(); });
-
-const GameTestRegistration UNIVERSE_MESSAGE_RESPONSE_UNKNOWN_TAGS(
-    "MessageResponsePackets", "UniverseUnknownTags",
-    [](GameTest&) { message_response_unknown_tags<UniverseMessageResponse>(); });
-
-const GameTestRegistration ENTITY_MESSAGE_RESPONSE_DECODE_FAILURES(
-    "MessageResponsePackets", "EntityDecodeFailures",
-    [](GameTest&) { message_response_decode_failures<EntityMessageResponsePacket>(); });
-
-const GameTestRegistration UNIVERSE_MESSAGE_RESPONSE_DECODE_FAILURES(
-    "MessageResponsePackets", "UniverseDecodeFailures",
-    [](GameTest&) { message_response_decode_failures<UniverseMessageResponse>(); });
+    check_message_response<UniverseMessageResponse>);
 
 namespace {
 

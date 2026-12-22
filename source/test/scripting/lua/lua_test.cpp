@@ -715,14 +715,12 @@ TEST(LuaTest, OptionalConversionDistinguishesNilFromFailure) {
     ASSERT_TRUE(numberValue);
     auto number = engine->lua_maybe_to<std::optional<int>>(*numberValue);
     ASSERT_TRUE(number);
-    ASSERT_TRUE(number);
     ASSERT_TRUE(*number);
     ASSERT_TRUE(**number);
     EXPECT_EQ(***number, 17);
     auto booleanValue = context.eval<LuaValue>("false");
     ASSERT_TRUE(booleanValue);
     auto boolean = engine->lua_maybe_to<std::optional<bool>>(*booleanValue);
-    ASSERT_TRUE(boolean);
     ASSERT_TRUE(boolean);
     ASSERT_TRUE(*boolean);
     ASSERT_TRUE(**boolean);

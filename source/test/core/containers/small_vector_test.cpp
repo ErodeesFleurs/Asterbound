@@ -13,8 +13,7 @@ static_assert(std::ranges::contiguous_range<SmallVector<int, 0> const>);
 TEST(SmallVectorTest, InsertErase) {
     typedef SmallVector<int, 2> SV;
     SV a = {1, 2, 3, 4};
-    EXPECT_EQ(a.size(), 4u);
-    EXPECT_EQ(a, SV({1, 2, 3, 4}));
+    EXPECT_TRUE(std::ranges::equal(a, std::array{1, 2, 3, 4}));
     EXPECT_NE(a, SV({1, 2, 3}));
     a.insert(a.begin(), 0);
     a.insert(a.begin(), -1);

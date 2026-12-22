@@ -33,6 +33,9 @@ The [native presets](../source/CMakePresets.json) select asset-free tests:
 ctest --test-dir build/linux-release -L '^NoAssets$' --output-on-failure
 ```
 
+`gtest_compatibility_test` checks the installed GoogleTest UTF-8 printers separately
+from `core_tests`. Run it with `-L '^Toolchain$'` in a test-enabled build.
+
 `NoAssets` includes `tcp_loopback_tests`: selected `game_tests` cases for
 partial writes, buffered EOF and concurrent close, using real loopback sockets
 and an isolated boot configuration. Run just this group with `-L '^Network$'`.

@@ -29,10 +29,6 @@ void check_profile(GameTest& fixture, String const& properties, auto verify) {
     verify(parse_material_render_profile(**metadata, Json(std::move(spec))));
 }
 
-void expect_rejected(GameTest& fixture, String const& properties) {
-    check_profile(fixture, properties, [](auto const& profile) { EXPECT_FALSE(profile.has_value()); });
-}
-
 const GameTestRegistration OPTICAL_PRESENT(
     "MaterialOpticalProperties", "ParsesOpticalPropertiesWhenPresent", [](GameTest& fixture) {
         check_profile(fixture, R"({
@@ -53,16 +49,13 @@ const GameTestRegistration OPTICAL_PRESENT(
         });
     });
 
-const GameTestRegistration OPTICAL_ABSENT(
-    "MaterialOpticalProperties", "AbsentWhenNotSpecified", [](GameTest& fixture) {
+const GameTestRegistration OPTICAL_DEFAULTS(
+    "MaterialOpticalProperties", "DistinguishesAbsentOpticsFromOptionalFieldDefaults",
+    [](GameTest& fixture) {
         check_profile(fixture, {}, [](auto const& profile) {
             ASSERT_TRUE(profile) << profile.error().what();
             EXPECT_FALSE(profile->opticalProperties.has_value());
         });
-    });
-
-const GameTestRegistration OPTICAL_DEFAULTS(
-    "MaterialOpticalProperties", "UsesDefaultsForOptionalFields", [](GameTest& fixture) {
         check_profile(fixture, R"({"absorption":[1.0,1.5,2.0]})", [](auto const& profile) {
             ASSERT_TRUE(profile) << profile.error().what();
             ASSERT_TRUE(profile->opticalProperties.has_value());
@@ -73,26 +66,23 @@ const GameTestRegistration OPTICAL_DEFAULTS(
         });
     });
 
-const GameTestRegistration OPTICAL_INVALID_ABSORPTION(
-    "MaterialOpticalProperties", "RejectsInvalidAbsorption",
-    [](GameTest& fixture) { expect_rejected(fixture, R"({"absorption":[1.0,2.0]})"); });
-
-const GameTestRegistration OPTICAL_NEGATIVE_ABSORPTION(
-    "MaterialOpticalProperties", "RejectsNegativeAbsorption",
-    [](GameTest& fixture) { expect_rejected(fixture, R"({"absorption":[0.1,-0.1,0.1]})"); });
-
-const GameTestRegistration OPTICAL_NONFINITE_ABSORPTION(
-    "MaterialOpticalProperties", "RejectsNonFiniteAbsorption",
-    [](GameTest& fixture) { expect_rejected(fixture, R"({"absorption":[1e100,0,0]})"); });
-
-const GameTestRegistration OPTICAL_REFLECTIVITY_RANGE(
-    "MaterialOpticalProperties", "RejectsReflectivityOutsideUnitRange", [](GameTest& fixture) {
-        expect_rejected(fixture, R"({"absorption":[0,0,0],"reflectivity":1.25})");
-    });
-
-const GameTestRegistration OPTICAL_SPECULARITY_RANGE(
-    "MaterialOpticalProperties", "RejectsNonFiniteSpecularity", [](GameTest& fixture) {
-        expect_rejected(fixture, R"({"absorption":[0,0,0],"specularity":-1e100})");
+const GameTestRegistration OPTICAL_INVALID(
+    "MaterialOpticalProperties", "RejectsMalformedAndOutOfRangeFields", [](GameTest& fixture) {
+        check_profile(fixture, R"({"absorption":[1.0,2.0]})", [](auto const& profile) {
+            ASSERT_FALSE(profile);
+            EXPECT_TRUE(profile.error().template is<JsonException>());
+        });
+        for (std::string_view properties : {
+                 R"({"absorption":[0.1,-0.1,0.1]})",
+                 R"({"absorption":[1e100,0,0]})",
+                 R"({"absorption":[0,0,0],"reflectivity":1.25})",
+                 R"({"absorption":[0,0,0],"specularity":-1e100})",
+             }) {
+            check_profile(fixture, String(properties), [](auto const& profile) {
+                ASSERT_FALSE(profile);
+                EXPECT_TRUE(profile.error().template is<MaterialRenderProfileException>());
+            });
+        }
     });
 
 }  // namespace

@@ -306,7 +306,7 @@ void gather_tile_oracle(CellularLightingCalculator& calculator, ClientTileSector
     }
 }
 
-void check_wide_lighting_snapshot(GameTest& fixture, RectI const& query) {
+void check_wide_lighting_snapshots(GameTest& fixture) {
     auto materials = fixture.root().content().get<MaterialDatabase>();
     ASSERT_TRUE(materials);
     auto liquids = fixture.root().content().get<LiquidsDatabase>();
@@ -367,7 +367,9 @@ void check_wide_lighting_snapshot(GameTest& fixture, RectI const& query) {
                         }));
 
     Vec3F environment{0.13f, 0.23f, 0.37f};
-    for (bool monochrome : {false, true}) {
+    auto check = [&](RectI const& query, bool monochrome) {
+        SCOPED_TRACE(std::format("origin=({}, {}) monochrome={}", query.x_min(), query.y_min(),
+                                 monochrome));
         CellularLightingCalculator oracle(monochrome);
         ASSERT_TRUE(oracle.set_parameters(*parameters));
         ASSERT_TRUE(oracle.begin(query));
@@ -378,7 +380,7 @@ void check_wide_lighting_snapshot(GameTest& fixture, RectI const& query) {
         std::vector<float> snapshot(std::from_range, expected.span());
         ASSERT_TRUE(std::ranges::any_of(snapshot, [](float value) { return value > 0.0f; }));
         for (bool parallel : {false, true}) {
-            SCOPED_TRACE(std::format("monochrome={} parallel={}", monochrome, parallel));
+            SCOPED_TRACE(std::format("parallel={}", parallel));
             CellularLightingCalculator actual(monochrome);
             ASSERT_TRUE(actual.set_parameters(*parameters));
             ASSERT_TRUE(actual.begin(query));
@@ -393,6 +395,11 @@ void check_wide_lighting_snapshot(GameTest& fixture, RectI const& query) {
                                   output.span().size_bytes()),
                       0);
         }
+    };
+    for (auto const& query : {RectI(-19, -5, 45, 47), RectI(-173, 11, 97, 67),
+                              RectI(139, 31, 299, 91)}) {
+        for (bool monochrome : {false, true})
+            check(query, monochrome);
     }
     ASSERT_TRUE(caller.finish());
 }
@@ -1242,17 +1249,9 @@ const GameTestRegistration CLIENT_LIGHTING_BEGIN_CLEARS_PREVIOUS_SNAPSHOT(
         }
     });
 
-const GameTestRegistration CLIENT_LIGHTING_WIDE_ACROSS_SEAM(
-    "ClientLightingWideSnapshot", "AcrossSeam",
-    [](GameTest& fixture) { check_wide_lighting_snapshot(fixture, RectI(-19, -5, 45, 47)); });
-
-const GameTestRegistration CLIENT_LIGHTING_WIDE_NEGATIVE_ORIGIN(
-    "ClientLightingWideSnapshot", "SeveralWrapsNegativeOrigin",
-    [](GameTest& fixture) { check_wide_lighting_snapshot(fixture, RectI(-173, 11, 97, 67)); });
-
-const GameTestRegistration CLIENT_LIGHTING_WIDE_POSITIVE_ORIGIN(
-    "ClientLightingWideSnapshot", "SeveralWrapsPositiveOrigin",
-    [](GameTest& fixture) { check_wide_lighting_snapshot(fixture, RectI(139, 31, 299, 91)); });
+const GameTestRegistration CLIENT_LIGHTING_WIDE_SNAPSHOTS(
+    "ClientLightingWideSnapshot", "AcrossSeamAndMultipleWrapsFromEitherOrigin",
+    check_wide_lighting_snapshots);
 
 const GameTestRegistration WORLD_SCALAR_SKY_LIGHT(
     "WorldScalarLighting", "SkyUsesEachLoadedRowAboveUnderground", [](GameTest& fixture) {

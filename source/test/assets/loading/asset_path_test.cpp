@@ -41,21 +41,12 @@ TEST(AssetPathTest, FilenameRangesExcludeSubPathsAndDirectiveSlashes) {
         {"/a/file.:x", "/a/", "file.", ""},
         {"/a\\b.png:x", "/", "a\\b.png", "png"},
         {"/é/\0名.p\0ng:x?flipx"sv, "/é/", "\0名.p\0ng"sv, "p\0ng"sv},
-    };
-    for (auto const& testCase : cases) {
-        SCOPED_TRACE(std::string(testCase.path));
-        String const path(testCase.path);
-        EXPECT_EQ(AssetPath::directory(path).utf8(), testCase.directory);
-        EXPECT_EQ(AssetPath::filename(path).utf8(), testCase.filename);
-        EXPECT_EQ(AssetPath::extension(path).utf8(), testCase.extension);
-    }
-}
-
-TEST(AssetPathTest, EmptyAndDirectoryOnlyLocatorsHaveNoFilename) {
-    FilenameCase const cases[] = {
-        {"", "", "", ""},         {"/", "/", "", ""},
-        {"/a/", "/a/", "", ""},   {"/a.ext/:x?replace=/b.png", "/a.ext/", "", ""},
-        {":x?flipx", "", "", ""}, {"?replace=/a/b.png", "", "", ""},
+        {"", "", "", ""},
+        {"/", "/", "", ""},
+        {"/a/", "/a/", "", ""},
+        {"/a.ext/:x?replace=/b.png", "/a.ext/", "", ""},
+        {":x?flipx", "", "", ""},
+        {"?replace=/a/b.png", "", "", ""},
     };
     for (auto const& testCase : cases) {
         SCOPED_TRACE(std::string(testCase.path));

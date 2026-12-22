@@ -8,6 +8,12 @@ if(NOT gtest_library_type STREQUAL "STATIC_LIBRARY")
   )
 endif()
 
+# Exercise the installed archive's C++20 UTF-8 printers without linking the engine.
+add_executable(gtest_compatibility_test core/toolchain/gtest_compatibility_test.cpp)
+target_link_libraries(gtest_compatibility_test PRIVATE GTest::gtest_main star_build_config)
+add_test(NAME gtest_compatibility_test COMMAND gtest_compatibility_test)
+set_tests_properties(gtest_compatibility_test PROPERTIES LABELS "NoAssets;Toolchain")
+
 set(
   star_core_tests_SOURCES
   support/core_tests_main.cpp
@@ -37,7 +43,6 @@ set(
   core/io/file_native_test.cpp
   core/io/file_test.cpp
   core/media/font_bitmap_test.cpp
-  core/toolchain/gtest_compatibility_test.cpp
   core/serialization/hash_test.cpp
   core/serialization/hash_append_test.cpp
   network/protocol/host_address_test.cpp

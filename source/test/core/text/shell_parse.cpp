@@ -22,11 +22,8 @@ void expect_words(Star::String const& command, Star::StringList const& expected)
 }
 }  // namespace
 
-TEST(ShellParser, Simple) {
+TEST(ShellParser, SplitsPlainAndUnicodeWords) {
     expect_words("The first test.", {"The", "first", "test."});
-}
-
-TEST(ShellParser, DirectUnicode) {
     expect_words("Unicode Symbols: ❤ ☀ ☆ ☂ ☻ ♞ ☯ ☭ ☢ € → ☎ ❄ ♫ ✂ ▷ ✇ ♎ ⇧ ☮ ♻ ⌘ ⌛ ☘",
                  {"Unicode", "Symbols:", "❤", "☀", "☆", "☂", "☻",  "♞", "☯", "☭", "☢", "€",  "→",
                   "☎",       "❄",        "♫", "✂", "▷", "✇", "♎", "⇧", "☮", "♻", "⌘", "⌛", "☘"});
@@ -41,17 +38,11 @@ TEST(ShellParser, EmptyArgumentsAndSeparators) {
     expect_words("a\vb\fc '\uFEFF' \\\uFEFF", {"a\vb\fc", "\uFEFF", "\uFEFF"});
 }
 
-TEST(ShellParser, SimpleQuotes) {
+TEST(ShellParser, QuotesPreserveInnerTextAndConcatenateAdjacentFragments) {
     expect_words(R"("This is a test" 'This is another test')",
                  {"This is a test", "This is another test"});
-}
-
-TEST(ShellParser, ComplexQuotes) {
     expect_words(R"("'asdf' 'asdf asdf'" '"omg" omg omg')",
                  {"'asdf' 'asdf asdf'", R"("omg" omg omg)"});
-}
-
-TEST(ShellParser, SpacelessQuotes) {
     expect_words(R"("asdf"asdf 'asdf'asdf asdf)", {"asdfasdf", "asdfasdf", "asdf"});
     expect_words(R"(a""b x'y z'"!")", {"ab", "xy z!"});
 }
@@ -61,11 +52,8 @@ TEST(ShellParser, UnmatchedQuotesExtendToEnd) {
     expect_words("one \"", {"one", ""});
 }
 
-TEST(ShellParser, EscapedSpaces) {
-    expect_words(R"(This\ is\ a test)", {"This is a", "test"});
-}
-
 TEST(ShellParser, EscapesInsideAndOutsideQuotes) {
+    expect_words(R"(This\ is\ a test)", {"This is a", "test"});
     expect_words(R"('\n\t\r\b\v\f\a' \\ \" \' \q \水 end\)",
                  {"\n\t\r\b\v\f\a", "\\", "\"", "'", "q", "水", "end\\"});
 }

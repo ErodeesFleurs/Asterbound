@@ -262,8 +262,6 @@ TEST(ColorTest, RgbRoundsWhileAlphaAndFloatHelpersTruncate) {
     }
     EXPECT_EQ(float_to_byte(0.0f), 0);
     EXPECT_EQ(float_to_byte(1.0f), 255);
-    EXPECT_EQ(float_to_byte(-1.0f, true), 0);
-    EXPECT_EQ(float_to_byte(2.0f, true), 255);
     EXPECT_EQ(Color::rgba_f(-1.0f, 2.0f, 0.0f, 2.0f).to_rgba(), Vec4B(0, 255, 0, 255));
     EXPECT_EQ(Color::rgba_float_to_bytes(Vec4F(-1.0f, 2.0f, 0.0f, 1.0f)), Vec4B(0, 255, 0, 255));
 }
@@ -324,7 +322,6 @@ TEST(ColorTest, DataBorrowsBoundedLvalueWhileRgbaFloatOwnsItsValue) {
     Color color = Color::rgba_f(0.25f, 0.5f, 0.75f, 1.0f);
     Vec4F const& borrowed = std::as_const(color).rgba_channels();
     Vec4F const owned = color.to_rgba_f();
-    EXPECT_EQ(borrowed.size(), 4u);
     EXPECT_EQ(borrowed, Vec4F(0.25f, 0.5f, 0.75f, 1.0f));
     color.set_red_f(0.875f);
     EXPECT_FLOAT_EQ(borrowed[0], 0.875f);

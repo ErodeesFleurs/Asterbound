@@ -1,5 +1,6 @@
 import std;
 import star.json;
+import star.json_path;
 import star.ordered_map;
 import star.bi_map;
 import star.io_device;
@@ -190,11 +191,10 @@ TEST(ConfigurationTest, ProtectsOnlyTheParsedVersionRoot) {
     }
     for (String const& path :
          {String(".nested"), String("nested..field"), String("nested[not-an-index]")}) {
-        auto expectedError = initial.set_path(path, 2);
-        ASSERT_FALSE(expectedError);
+        SCOPED_TRACE(path.utf8());
         auto result = config.set_path(path, 2);
         ASSERT_FALSE(result);
-        EXPECT_EQ(result.error().what(), expectedError.error().what());
+        EXPECT_TRUE(result.error().is<json_path::ParsingException>());
     }
     EXPECT_EQ(config.snapshot().revision, 0u);
     EXPECT_EQ(config.current_configuration(), initial);

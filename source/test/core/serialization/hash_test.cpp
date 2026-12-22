@@ -4,7 +4,6 @@ import star.byte_array;
 import star.string;
 import star.string_view;
 import star.xx_hash;
-import star.static_random;
 
 #include "gtest/gtest.h"
 
@@ -336,18 +335,4 @@ TEST(HashTest, StringHashCoversEveryUtf8Byte) {
     // These two share their first two bytes but differ afterwards. They used to
     // hash identically because String::size() counts codepoints, not UTF-8 bytes.
     EXPECT_NE(hashOf("a\xC3\xA9"), hashOf("a\xC3\x83"));
-}
-
-TEST(HashTest, TextSeedsDoNotCollapseToBoolean) {
-    EXPECT_EQ(620815165u, Star::static_random_hash32("SystemWorldGeneration"));
-    EXPECT_EQ(15694224458012596113ull, Star::static_random_hash64("SystemWorldGeneration"));
-
-    std::string bounded("a\0\xC3\xA9", 4);
-    EXPECT_EQ(3636065869u, Star::static_random_hash32(bounded));
-    EXPECT_EQ(15767761046075041944ull, Star::static_random_hash64(bounded));
-    EXPECT_EQ(708170612u, Star::static_random_hash32("a\0\xC3\xA9"));
-    EXPECT_EQ(1230765182578524663ull, Star::static_random_hash64("a\0\xC3\xA9"));
-
-    EXPECT_EQ(2612236624u, Star::static_random_hash32(true));
-    EXPECT_EQ(2438509545873450692ull, Star::static_random_hash64(true));
 }

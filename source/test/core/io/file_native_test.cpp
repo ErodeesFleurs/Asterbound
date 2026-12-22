@@ -58,6 +58,7 @@ TEST_F(FileNativeTest, StatusDistinguishesMissingWrongTypeAndMetadata) {
     auto regular = child("regular");
     ASSERT_TRUE(File::write_file(String("payload"), regular));
     for (auto const& missing : {child("missing"), File::relative_to(regular, "child")}) {
+        SCOPED_TRACE(missing.utf8());
         EXPECT_EQ(File::exists(missing), false);
         EXPECT_EQ(File::is_regular_file(missing), false);
         EXPECT_EQ(File::is_directory(missing), false);

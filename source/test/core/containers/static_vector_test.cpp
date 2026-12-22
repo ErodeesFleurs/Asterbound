@@ -14,8 +14,7 @@ TEST(StaticVectorTest, InsertErase) {
     auto created = SV::create({1, 2, 3, 4});
     ASSERT_TRUE(created);
     auto& a = *created;
-    EXPECT_EQ(a.size(), 4u);
-    EXPECT_EQ(a, SV::create({1, 2, 3, 4}));
+    EXPECT_TRUE(std::ranges::equal(a, std::array{1, 2, 3, 4}));
     auto shorter = SV::create({1, 2, 3});
     ASSERT_TRUE(shorter);
     EXPECT_NE(a, *shorter);

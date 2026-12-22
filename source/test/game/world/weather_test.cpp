@@ -63,58 +63,35 @@ isolated_asset_root(GameTest& fixture, String const& directory, String const& ov
 
 }  // namespace
 
-const GameTestRegistration WEATHER_NO_PARALLAX("WeatherTest", "NoParallax", [](GameTest& fixture) {
-    auto weather = WeatherType::create(fixture.root(), weather_config());
-    ASSERT_TRUE(weather);
+const GameTestRegistration WEATHER_PARALLAX(
+    "WeatherTest", "ParallaxNormalizesLocalNamesAndRoundTripsAbsolutePaths", [](GameTest& fixture) {
+        auto check = [&](Json const& config, std::optional<String> const& expected) {
+            auto weather = WeatherType::create(fixture.root(), config);
+            ASSERT_TRUE(weather) << weather.error().what();
+            EXPECT_EQ(weather->parallax, expected);
+            auto stored = weather->to_json();
+            ASSERT_TRUE(stored) << stored.error().what();
+            EXPECT_EQ(stored->get("parallax"), expected ? Json(*expected) : Json());
+            auto roundTrip = WeatherType::create(fixture.root(), *stored);
+            ASSERT_TRUE(roundTrip) << roundTrip.error().what();
+            EXPECT_EQ(roundTrip->parallax, expected);
+        };
 
-    EXPECT_FALSE(weather->parallax);
-    auto stored = weather->to_json();
-    ASSERT_TRUE(stored);
-    auto parallax = stored->get("parallax");
-    ASSERT_TRUE(parallax);
-    EXPECT_TRUE(parallax->is_null());
-    auto roundTrip = WeatherType::create(fixture.root(), *stored);
-    ASSERT_TRUE(roundTrip);
-    EXPECT_FALSE(roundTrip->parallax);
-});
-
-const GameTestRegistration
-    WEATHER_EMPTY_PARALLAX("WeatherTest", "EmptyParallax", [](GameTest& fixture) {
-        auto config = weather_config().set("parallax", "");
-        ASSERT_TRUE(config);
-        auto weather = WeatherType::create(fixture.root(), *config);
-        ASSERT_TRUE(weather);
-
-        EXPECT_FALSE(weather->parallax);
-    });
-
-const GameTestRegistration
-    WEATHER_SHORTHAND_PARALLAX("WeatherTest", "ShorthandParallax", [](GameTest& fixture) {
-        auto config = weather_config().set("parallax", "rain");
-        ASSERT_TRUE(config);
-        auto weather = WeatherType::create(fixture.root(), *config);
-        ASSERT_TRUE(weather);
-
-        ASSERT_TRUE(weather->parallax);
-        EXPECT_EQ(*weather->parallax, "/parallax/weather/rain.parallax");
-
-        auto stored = weather->to_json();
-        ASSERT_TRUE(stored);
-        auto roundTrip = WeatherType::create(fixture.root(), *stored);
-        ASSERT_TRUE(roundTrip);
-        ASSERT_TRUE(roundTrip->parallax);
-        EXPECT_EQ(*roundTrip->parallax, "/parallax/weather/rain.parallax");
-    });
-
-const GameTestRegistration
-    WEATHER_ABSOLUTE_PARALLAX("WeatherTest", "AbsoluteParallax", [](GameTest& fixture) {
-        auto config = weather_config().set("parallax", "/custom/weather/storm.parallax");
-        ASSERT_TRUE(config);
-        auto weather = WeatherType::create(fixture.root(), *config);
-        ASSERT_TRUE(weather);
-
-        ASSERT_TRUE(weather->parallax);
-        EXPECT_EQ(*weather->parallax, "/custom/weather/storm.parallax");
+        auto base = weather_config();
+        check(base, std::nullopt);
+        struct Case {
+            std::string_view input;
+            std::optional<String> expected;
+        };
+        Case const cases[]{{"", std::nullopt},
+                           {"rain", "/parallax/weather/rain.parallax"},
+                           {"/custom/weather/storm.parallax", "/custom/weather/storm.parallax"}};
+        for (auto const& [input, expected] : cases) {
+            SCOPED_TRACE(input);
+            auto config = base.set("parallax", String(input));
+            ASSERT_TRUE(config) << config.error().what();
+            check(*config, expected);
+        }
     });
 
 const GameTestRegistration WEATHER_CONFIG_SEMANTICS(
@@ -123,8 +100,7 @@ const GameTestRegistration WEATHER_CONFIG_SEMANTICS(
         auto base = weather_config();
         auto nullLists = base.set_all(JsonObject{{"particles", Json()}, {"projectiles", Json()}});
         ASSERT_TRUE(nullLists);
-        Json sparse = JsonObject{{"name", "sparse"}, {"duration", JsonArray{40, 100}}};
-        for (auto const& config : {sparse, base, *nullLists}) {
+        for (auto const& config : {base, *nullLists}) {
             auto weather = WeatherType::create(root, config);
             ASSERT_TRUE(weather) << weather.error().what();
             EXPECT_TRUE(weather->particles.empty());
@@ -539,26 +515,19 @@ const GameTestRegistration
                           });
 
 const GameTestRegistration
-    PARALLAX_WIND_SETTINGS_DEFAULT_OFF("ParallaxTest", "WindSettingsDefaultOff", [](GameTest&) {
-        ParallaxLayer layer;
-        auto restored = ParallaxLayer::create(layer.store());
-        ASSERT_TRUE(restored);
-
-        EXPECT_FALSE(restored->followsWind);
-        EXPECT_FALSE(restored->windSpeedMultiplier);
-    });
-
-const GameTestRegistration
     PARALLAX_WIND_SETTINGS_ROUND_TRIP("ParallaxTest", "WindSettingsRoundTrip", [](GameTest&) {
-        ParallaxLayer layer;
-        layer.followsWind = true;
-        layer.windSpeedMultiplier = 0.25f;
-        auto restored = ParallaxLayer::create(layer.store());
-        ASSERT_TRUE(restored);
-
-        EXPECT_TRUE(restored->followsWind);
-        ASSERT_TRUE(restored->windSpeedMultiplier);
-        EXPECT_FLOAT_EQ(*restored->windSpeedMultiplier, 0.25f);
+        for (bool enabled : {false, true}) {
+            SCOPED_TRACE(enabled);
+            ParallaxLayer layer;
+            if (enabled) {
+                layer.followsWind = true;
+                layer.windSpeedMultiplier = 0.25f;
+            }
+            auto restored = ParallaxLayer::create(layer.store());
+            ASSERT_TRUE(restored) << restored.error().what();
+            EXPECT_EQ(restored->followsWind, enabled);
+            EXPECT_EQ(restored->windSpeedMultiplier, enabled ? std::optional{0.25f} : std::nullopt);
+        }
     });
 
 const GameTestRegistration

@@ -939,11 +939,6 @@ TEST(FileTest, DirectoryHelpersPreserveFailureBoundaries) {
     EXPECT_FALSE(File::remove(missing));
     EXPECT_FALSE(File::remove_all(missing));
     EXPECT_EQ(File::exists(missing), false);
-    EXPECT_EQ(File::is_regular_file(missing), false);
-    EXPECT_EQ(File::is_directory(missing), false);
-    EXPECT_EQ(File::is_symlink(missing), false);
-    EXPECT_EQ(File::exists(File::relative_to(file, "child")), false);
-    EXPECT_EQ(File::is_directory(File::relative_to(file, "child")), false);
     EXPECT_FALSE(File::create_directory(""));
     EXPECT_FALSE(File::create_directories(""));
 #ifdef STAR_SYSTEM_FAMILY_WINDOWS
