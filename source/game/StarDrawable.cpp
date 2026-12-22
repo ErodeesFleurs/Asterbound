@@ -445,7 +445,11 @@ Drawable::local_bound_box(ImageMetadataDatabase const& imageMetadata, bool cropI
         region = RectF({}, Vec2F(*size));
     }
 
-    auto const& transform = image.transformation;
+    return image.transformed_bounds(region);
+}
+
+RectF Drawable::ImagePart::transformed_bounds(RectF const& region) const {
+    auto const& transform = transformation;
     RectF bounds(transform.transform_point(region.min()), transform.transform_point(region.max()));
     bounds.make_positive();
     // Opposite corners suffice for translations and signed axis-aligned scales.

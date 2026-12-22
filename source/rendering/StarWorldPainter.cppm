@@ -210,6 +210,7 @@ private:
     // particle/highlight drawables. The camera scale is fixed for the pass.
     struct ProjectedShape {
         std::reference_wrapper<Drawable::ImagePart const> part;
+        Vec2F size;
         RectF offsets;
     };
     std::array<std::optional<ProjectedShape>, 32> entityShapes_;

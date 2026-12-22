@@ -1659,12 +1659,21 @@ std::expected<RectF, StarException> WorldPainter::entity_bounds_(Drawable const&
                                                                  Vec2F position) {
     auto const& part = drawable.image_part();
     auto& slot = entityShapes_[hash_of(part.image) % entityShapes_.size()];
-    if (!slot || slot->part.get() != part) {
-        auto local = projected_bounds_(drawable, {});
-        if (!local)
-            return std::unexpected(std::move(local.error()));
-        slot.emplace(std::cref(part), *local);
+    // Different poses of the same sprite share dimensions, not projected bounds.
+    Vec2F size;
+    if (slot && slot->part.get().image == part.image) {
+        if (slot->part.get().transformation == part.transformation)
+            return slot->offsets.translated(position);
+        size = slot->size;
+    } else {
+        auto dimensions = imageMetadata_->image_size(part.image);
+        if (!dimensions)
+            return std::unexpected(std::move(dimensions.error()));
+        size = Vec2F(*dimensions);
     }
+    auto local = part.transformed_bounds(RectF({}, size));
+    slot.emplace(std::cref(part), size,
+                 RectF(local.min() * worldScale_, local.max() * worldScale_));
     return slot->offsets.translated(position);
 }
 

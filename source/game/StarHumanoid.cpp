@@ -2248,34 +2248,44 @@ struct HumanoidImageLayers {
                 return std::unexpected(std::move(acquired.error()));
             metadata = std::move(*acquired);
         }
-        auto layer = Drawable::make_image(*metadata, AssetPath(image), pixelSize, true, position);
-        if (!layer)
-            return layer;
-        auto& part = layer->image_part();
+        // All stages keep the same center. Validate intermediate paths in order
+        // but build just one owned path and center the final image once.
+        AssetPath path(image);
         for (auto entry : directives) {
-            auto applied = part.add_directives(*metadata, entry.get(), true);
-            if (!applied)
-                return std::unexpected(std::move(applied.error()));
+            if (entry.get().empty())
+                continue;
+            if (auto size = metadata->image_size(path); !size)
+                return std::unexpected(std::move(size.error()));
+            path.directives += entry.get();
         }
-        if (mask) {
-            auto applied = part.add_directives_group(*metadata, mask->get(), true);
-            if (!applied)
-                return std::unexpected(std::move(applied.error()));
+        if (mask && !mask->get().empty()) {
+            if (auto size = metadata->image_size(path); !size)
+                return std::unexpected(std::move(size.error()));
+            for (auto const& directive : mask->get().list())
+                path.directives += directive;
         }
-        return layer;
+        return Drawable::make_image(*metadata, std::move(path), pixelSize, true, position);
     }
 };
 }  // namespace
 
 std::expected<List<Drawable>, StarException>
 Humanoid::render(bool withItems, bool withRotationAndScale, float interpolation) {
+    if (!useAnimation_)
+        return render_pose_(withItems, withRotationAndScale, std::clamp(interpolation, 0.f, 1.f),
+                            std::nullopt);
     auto sample = networkedAnimator_->sample(interpolation);
     return render(sample, withItems, withRotationAndScale);
 }
 
 std::expected<List<Drawable>, StarException>
 Humanoid::render(NetworkedAnimator::Sample& sample, bool withItems, bool withRotationAndScale) {
-    float interpolation = sample.interpolation();
+    return render_pose_(withItems, withRotationAndScale, sample.interpolation(), std::ref(sample));
+}
+
+std::expected<List<Drawable>, StarException>
+Humanoid::render_pose_(bool withItems, bool withRotationAndScale, float interpolation,
+                       std::optional<std::reference_wrapper<NetworkedAnimator::Sample>> animator) {
     float headRotation = presentationHistory_
                              ? angle_lerp(interpolation, previousPose_.headRotation, headRotation_)
                              : headRotation_;
@@ -2315,6 +2325,7 @@ Humanoid::render(NetworkedAnimator::Sample& sample, bool withItems, bool withRot
     };
 
     if (useAnimation_) {
+        auto& sample = animator->get();
         auto posed = apply_animator_pose_(sample, frontHand, backHand, frontAngle, backAngle,
                                           headRotation, danceStep, withItems);
         if (!posed)
@@ -2373,6 +2384,7 @@ Humanoid::render(NetworkedAnimator::Sample& sample, bool withItems, bool withRot
     headPosition += danceStep ? danceStep->get().headOffset / TILE_PIXELS : base_head_offset_();
     HumanoidImageLayers images{root_, 1.f / TILE_PIXELS};
     List<Drawable> drawables;
+    drawables.reserve(legacyLayerCount_);
     appendPrefix(
         drawables);  // Legacy attachments bypass facing but share the final world transforms.
     auto addDrawable = [&](Drawable drawable, bool fullbright = false) -> Drawable& {
@@ -2658,6 +2670,7 @@ Humanoid::render(NetworkedAnimator::Sample& sample, bool withItems, bool withRot
         }
         drawable.rebase();
     }
+    legacyLayerCount_ = drawables.size();
     return drawables;
 }
 

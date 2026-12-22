@@ -524,8 +524,9 @@ private:
     [[nodiscard]] std::expected<Json, StarException>
     query_part_next_property_(String const& partName, String const& propertyName,
                               SampleView sample) const;
+    template <typename Groups>
     [[nodiscard]] std::expected<Mat3F, StarException>
-    query_group_transformation_(std::span<String const> groups, SampleView sample) const;
+    query_group_transformation_(Groups const& groups, SampleView sample) const;
     [[nodiscard]] std::expected<Mat3F, StarException>
     query_part_transformation_(String const& partName, SampleView sample,
                                std::optional<std::reference_wrapper<AnchorPath const>> path) const;
@@ -702,7 +703,6 @@ private:
     std::uint8_t animatorVersion_;
 
     AnimatedPartSet animatedParts_;
-    StringList animationStateTypes_;
     OrderedHashMap<String, StateInfo> stateInfo_;
     OrderedHashMap<String, RotationGroup> rotationGroups_;
     OrderedHashMap<String, TransformationGroup> transformationGroups_;
@@ -736,8 +736,10 @@ private:
     mutable StringMap<CachedPartDrawable> cachedPartDrawables_;
     struct Presentation {
         struct Group {
-            Mat3F localTransform;
-            Mat3F transform;
+            Mat3F& local_transform(TransformationGroup const& group, float interpolation);
+
+            std::optional<Mat3F> localTransform;
+            std::optional<Mat3F> transform;
             Mat3F animationTransform;
             std::uint64_t stateGeneration = 0;
         };

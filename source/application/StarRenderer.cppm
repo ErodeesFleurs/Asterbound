@@ -349,6 +349,14 @@ public:
     [[nodiscard]] virtual std::expected<void, StarException>
     set_multi_sampling(unsigned multiSampling) = 0;
     [[nodiscard]] virtual std::expected<void, StarException> set_main_hdr(bool enabled) = 0;
+    // One ordered barrier for the per-frame pair. Keep an accepted sampling
+    // change if HDR fails, and never attempt HDR if sampling failed.
+    [[nodiscard]] virtual std::expected<void, StarException>
+    set_frame_settings(unsigned samples, bool hdr) {
+        if (auto sampling = set_multi_sampling(samples); !sampling)
+            return sampling;
+        return set_main_hdr(hdr);
+    }
     // Only OutputPreferenceRejected guarantees a usable old output. Other
     // errors, including failed restoration, must reach the renderer boundary.
     [[nodiscard]] virtual std::expected<void, StarException>

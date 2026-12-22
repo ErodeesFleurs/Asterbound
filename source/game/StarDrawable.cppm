@@ -48,6 +48,7 @@ struct Drawable {
         // the final drawn space
         Mat3F transformation;
         bool operator==(ImagePart const&) const = default;
+        RectF transformed_bounds(RectF const& region) const;
 
         // Add directives to this ImagePart, while optionally keeping the
         // transformed center of the image the same if the directives change the

@@ -741,8 +741,9 @@ AnimatedPartSet::freshen_active_state_(StateType const& stateType,
     auto& propertyState = cache ? cache->get().propertyState : stateType.propertyState;
     auto& propertyFrame = cache ? cache->get().propertyFrame : stateType.propertyFrame;
     auto& propertyNextFrame = cache ? cache->get().propertyNextFrame : stateType.propertyNextFrame;
-    if (propertyState != definition || propertyFrame != active.frame ||
-        propertyNextFrame != active.nextFrame) {
+    if (propertyState != definition ||
+        (!state.stateFrameProperties.empty() &&
+         (propertyFrame != active.frame || propertyNextFrame != active.nextFrame))) {
         propertyState.reset();
         auto result =
             compose_frame_properties(active.properties, active.nextProperties,
@@ -751,9 +752,9 @@ AnimatedPartSet::freshen_active_state_(StateType const& stateType,
         if (!result)
             return result;
         propertyState = definition;
-        propertyFrame = active.frame;
-        propertyNextFrame = active.nextFrame;
     }
+    propertyFrame = active.frame;
+    propertyNextFrame = active.nextFrame;
     dirty = false;
     return {};
 }
@@ -901,30 +902,36 @@ AnimatedPartSet::freshen_active_part_(Part const& part,
     };
     std::optional<Selection> selected;
     // Resolve only enabled types with a part-state table, in priority order.
-    for (auto const& [name, type] : stateTypes_) {
-        if (!type.enabled)
-            continue;
-        auto matches = part.partStates.find_ref(name);
-        if (!matches)
-            continue;
-        auto state = resolve_state_(type, sample);
-        if (!state)
-            return std::unexpected(std::move(state.error()));
-        if (auto match = matches->get().find_ref(state->get().stateName)) {
-            auto const& definition =
-                sample ? sample->get().states[type.presentationIndex].propertyState
-                       : type.activeStateReference;
-            selected.emplace(state->get(), match->get(), definition);
-            break;
+    if (!part.partStates.empty()) {
+        for (auto const& [name, type] : stateTypes_) {
+            if (!type.enabled)
+                continue;
+            auto matches = part.partStates.find_ref(name);
+            if (!matches)
+                continue;
+            auto state = resolve_state_(type, sample);
+            if (!state)
+                return std::unexpected(std::move(state.error()));
+            if (auto match = matches->get().find_ref(state->get().stateName)) {
+                auto const& definition =
+                    sample ? sample->get().states[type.presentationIndex].propertyState
+                           : type.activeStateReference;
+                selected.emplace(state->get(), match->get(), definition);
+                break;
+            }
         }
     }
 
     unsigned frame = selected ? selected->state.frame : 0;
     unsigned nextFrame = selected ? selected->state.nextFrame : 0;
+    // An image may use <frame> even when neither property table varies by
+    // frame. Refresh the cursor in that case, not the maps and endpoints.
     bool compose =
         !cache || !cache->get().propertiesValid || mutablePartsExposed_ ||
         (selected ? cache->get().state != selected->definition : bool(cache->get().state)) ||
-        cache->get().frame != frame || cache->get().nextFrame != nextFrame;
+        (selected && (cache->get().frame != frame || cache->get().nextFrame != nextFrame) &&
+         (!selected->partState.partStateFrameProperties.empty() ||
+          !selected->definition->stateFrameProperties.empty()));
     if (compose) {
         if (cache)
             cache->get().propertiesValid = false;
@@ -944,6 +951,8 @@ AnimatedPartSet::freshen_active_part_(Part const& part,
         }
     } else if (selected) {
         active.activeState->timer = selected->state.timer;
+        active.activeState->frame = frame;
+        active.activeState->nextFrame = nextFrame;
         active.activeState->frameProgress = selected->state.frameProgress;
         active.activeState->reverse = selected->state.reverse;
     }
@@ -968,16 +977,17 @@ AnimatedPartSet::freshen_active_part_(Part const& part,
                     entry.state = selected->definition;
                 else
                     entry.state.reset();
-                entry.frame = frame;
-                entry.nextFrame = nextFrame;
             }
             entry.propertiesValid = true;
         }
     }
-    if (cache)
+    if (cache) {
+        cache->get().frame = frame;
+        cache->get().nextFrame = nextFrame;
         cache->get().generation = sample->get().partGeneration;
-    else
+    } else {
         part.activePartDirty = false;
+    }
     return {};
 }
 

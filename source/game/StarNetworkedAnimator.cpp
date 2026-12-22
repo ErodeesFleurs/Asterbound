@@ -153,6 +153,17 @@ auto gProcessTransforms = [](Mat3F mat, Json const& transforms,
 };
 }  // namespace
 
+Mat3F& NetworkedAnimator::Presentation::Group::local_transform(TransformationGroup const& group,
+                                                               float interpolation) {
+    if (!localTransform) {
+        localTransform = group.presentationHistory
+                             ? sample_affine(interpolation, group.previousLocalTransform,
+                                             group.localTransform)
+                             : group.localTransform;
+    }
+    return *localTransform;
+}
+
 void NetworkedAnimator::Presentation::invalidate_part_transforms() {
     // Group and state overrides can change any anchored descendant.
     if (++poseGeneration == 0) {
@@ -191,16 +202,11 @@ NetworkedAnimator::Sample::Sample(NetworkedAnimator const& animator, float inter
     presentation.invalidate_state();
     for (auto&& [name, tag] : presentation.tags)
         tag.active = false;
-    for (auto const& [name, group] : animator.transformationGroups_) {
-        auto& cache = presentation.groups[group.presentationIndex];
-        cache.localTransform = group.localTransform;
-        cache.transform = group.affine_transform();
-        if (group.presentationHistory) {
-            cache.transform =
-                sample_affine(interpolation_, group.previousTransform, cache.transform);
-            cache.localTransform =
-                sample_affine(interpolation_, group.previousLocalTransform, group.localTransform);
-        }
+    // A light-only view may never use a group. Pose overrides can also replace
+    // a local matrix outright, without needing its interpolated starting value.
+    for (auto& group : presentation.groups) {
+        group.localTransform.reset();
+        group.transform.reset();
     }
     presentation.users = 1;
 }
@@ -512,7 +518,8 @@ NetworkedAnimator::Sample::rotate_local_transformation_group(String const& name,
     auto group = animator_.transformationGroups_.get(name);
     if (!group)
         return std::unexpected(std::move(group.error()));
-    auto& matrix = presentation_.get().groups[group->get().presentationIndex].localTransform;
+    auto& matrix = presentation_.get().groups[group->get().presentationIndex].local_transform(
+        group->get(), interpolation_);
     matrix = Mat3F::rotation(rotation, center) * matrix;
     presentation_.get().invalidate_part_transforms();
     return {};
@@ -524,7 +531,8 @@ NetworkedAnimator::Sample::translate_local_transformation_group(String const& na
     auto group = animator_.transformationGroups_.get(name);
     if (!group)
         return std::unexpected(std::move(group.error()));
-    auto& matrix = presentation_.get().groups[group->get().presentationIndex].localTransform;
+    auto& matrix = presentation_.get().groups[group->get().presentationIndex].local_transform(
+        group->get(), interpolation_);
     matrix = Mat3F::translation(translation) * matrix;
     presentation_.get().invalidate_part_transforms();
     return {};
@@ -535,7 +543,8 @@ NetworkedAnimator::Sample::get_local_transformation_group(String const& name) co
     auto group = animator_.transformationGroups_.get(name);
     if (!group)
         return std::unexpected(std::move(group.error()));
-    return presentation_.get().groups[group->get().presentationIndex].localTransform;
+    return presentation_.get().groups[group->get().presentationIndex].local_transform(
+        group->get(), interpolation_);
 }
 
 NetworkedAnimator::DynamicTarget::~DynamicTarget() {
@@ -671,7 +680,6 @@ std::expected<void, StarException> NetworkedAnimator::load_config_(Json config,
         return std::unexpected(std::move(error));
     }
     animatedParts_ = std::move(*parts);
-    animationStateTypes_ = animatedParts_.state_types();
     relativePath_ = AssetPath::directory(relativePath);
     auto globalTagDefaultsConfig = config.get("globalTagDefaults", JsonObject());
     if (!globalTagDefaultsConfig)
@@ -1038,8 +1046,8 @@ std::expected<void, StarException> NetworkedAnimator::load_config_(Json config,
     lights_.sort_by_key();
     sounds_.sort_by_key();
     effects_.sort_by_key();
-    for (auto const& stateType : animatedParts_.state_types())
-        stateInfo_[stateType].wasUpdated = true;
+    for (auto const& [name, type] : animatedParts_.stateTypes_)
+        stateInfo_[name].wasUpdated = true;
     stateInfo_.sort_by_key();
     return setup_net_states_();
 }
@@ -1058,7 +1066,6 @@ NetworkedAnimator::create(NetworkedAnimator const& animator) {
     auto result = std::make_shared<NetworkedAnimator>(ConstructionKey{}, animator.root_.get());
     result->relativePath_ = animator.relativePath_;
     result->animatedParts_ = animator.animatedParts_;
-    result->animationStateTypes_ = animator.animationStateTypes_;
     result->stateInfo_ = animator.stateInfo_;
     result->transformationGroups_ = animator.transformationGroups_;
     result->rotationGroups_ = animator.rotationGroups_;
@@ -1300,10 +1307,10 @@ std::expected<Mat3F, StarException>
 NetworkedAnimator::animation_group_transformation_(String const& name,
                                                    TransformationGroup const& group,
                                                    Mat3F const& base, SampleView sample) const {
-    for (auto const& stateType : animationStateTypes_) {
-        auto state =
-            sample ? animatedParts_.active_state(stateType, sample->get().presentation_.get().parts)
-                   : animatedParts_.active_state(stateType);
+    auto parts = sample.transform(
+        [](auto view) { return std::ref(view.get().presentation_.get().parts); });
+    for (auto const& [stateType, type] : animatedParts_.stateTypes_) {
+        auto state = animatedParts_.resolve_state_(type, parts);
         if (!state)
             return std::unexpected(std::move(state.error()));
         auto const& active = state->get();
@@ -1325,11 +1332,11 @@ NetworkedAnimator::animation_group_transformation_(String const& name,
     return base;
 }
 
+template <typename Groups>
 std::expected<Mat3F, StarException>
-NetworkedAnimator::query_group_transformation_(std::span<String const> groups,
-                                               SampleView sample) const {
+NetworkedAnimator::query_group_transformation_(Groups const& groups, SampleView sample) const {
     auto mat = Mat3F::identity();
-    for (auto const& name : groups) {
+    for (String const& name : groups) {
         auto group = transformationGroups_.get(name);
         if (!group)
             return std::unexpected(std::move(group.error()));
@@ -1350,7 +1357,15 @@ NetworkedAnimator::query_group_transformation_(std::span<String const> groups,
                 }
                 cache.stateGeneration = presentation.stateGeneration;
             }
-            mat = cache.transform * cache.localTransform * cache.animationTransform * mat;
+            auto alpha = sample->get().interpolation();
+            if (!cache.transform) {
+                auto current = value.affine_transform();
+                cache.transform = value.presentationHistory
+                                      ? sample_affine(alpha, value.previousTransform, current)
+                                      : current;
+            }
+            mat = *cache.transform * cache.local_transform(value, alpha) * cache.animationTransform *
+                  mat;
         } else {
             mat = value.affine_transform() * value.local_affine_transform() *
                   value.animation_affine_transform() * mat;
@@ -1405,10 +1420,20 @@ std::expected<Mat3F, StarException> NetworkedAnimator::query_part_transformation
     transformation = part.animation_affine_transform() * transformation;
     auto groupTransform = Mat3F::identity();
     if (auto groupsJson = part.properties.find_ref("transformationGroups")) {
-        auto groups = json_to_string_list(groupsJson->get());
-        if (!groups)
-            return std::unexpected(std::move(groups.error()));
-        auto group = query_group_transformation_(*groups, sample);
+        auto entries = groupsJson->get().array_ref();
+        if (!entries)
+            return std::unexpected(std::move(entries.error()));
+        // Check the entire list before resolving even the first group. The
+        // active part owns the strings for the duration of this query.
+        SmallList<std::reference_wrapper<String const>, 4> groups;
+        groups.reserve(entries->get().size());
+        for (auto const& entry : entries->get()) {
+            auto name = entry.string_ref();
+            if (!name)
+                return std::unexpected(std::move(name.error()));
+            groups.push_back(*name);
+        }
+        auto group = query_group_transformation_(groups, sample);
         if (!group)
             return std::unexpected(std::move(group.error()));
         groupTransform = *group;
@@ -1416,10 +1441,10 @@ std::expected<Mat3F, StarException> NetworkedAnimator::query_part_transformation
     transformation = groupTransform * transformation;
     if (auto rotationJson = part.properties.find_ref("rotationGroup");
         rotationJson && !rotationJson->get().is_null()) {
-        auto rotationName = rotationJson->get().to_string();
+        auto rotationName = rotationJson->get().string_ref();
         if (!rotationName)
             return std::unexpected(std::move(rotationName.error()));
-        auto rotation = rotationGroups_.get(*rotationName);
+        auto rotation = rotationGroups_.get(rotationName->get());
         if (!rotation)
             return std::unexpected(std::move(rotation.error()));
         auto const& value = rotation->get();
@@ -1438,12 +1463,12 @@ std::expected<Mat3F, StarException> NetworkedAnimator::query_part_transformation
         transformation = Mat3F::rotation(angle, center) * transformation;
     }
     if (auto anchorJson = part.properties.find_ref("anchorPart")) {
-        auto anchorName = anchorJson->get().to_string();
+        auto anchorName = anchorJson->get().string_ref();
         if (!anchorName)
             return std::unexpected(std::move(anchorName.error()));
         // A stack-local link is unwound automatically on both success and failure.
         AnchorPath current{partName, path};
-        auto anchor = query_part_transformation_(*anchorName, sample, std::cref(current));
+        auto anchor = query_part_transformation_(anchorName->get(), sample, std::cref(current));
         if (!anchor)
             return std::unexpected(std::move(anchor.error()));
         transformation = *anchor * transformation;
@@ -1557,10 +1582,10 @@ NetworkedAnimator::animation_tags_(SampleView sample) const {
     }
     if (version() > 0) {
         tags.set("relativePath", relativePath_);
-        for (auto const& name : animationStateTypes_) {
-            auto active =
-                sample ? animatedParts_.active_state(name, sample->get().presentation_.get().parts)
-                       : animatedParts_.active_state(name);
+        auto parts = sample.transform(
+            [](auto view) { return std::ref(view.get().presentation_.get().parts); });
+        for (auto const& [name, type] : animatedParts_.stateTypes_) {
+            auto active = animatedParts_.resolve_state_(type, parts);
             if (!active)
                 return std::unexpected(std::move(active.error()));
             auto const& state = active->get();
@@ -2077,7 +2102,7 @@ NetworkedAnimator::collect_drawables_(Vec2F const& position, SampleView sample) 
     if (!partCount)
         return drawables;
 
-    List<std::reference_wrapper<Directives const>> effectDirectives;
+    SmallList<std::reference_wrapper<Directives const>, 4> effectDirectives;
     for (auto const& [name, effect] : effects_) {
         if (!effect.enabled.get())
             continue;
@@ -2101,7 +2126,7 @@ NetworkedAnimator::collect_drawables_(Vec2F const& position, SampleView sample) 
         std::span<Drawable const> attachments;
         float z;
     };
-    List<Part> parts;
+    SmallList<Part, 16> parts;
     parts.reserve(partCount);
     std::size_t drawableCount = partCount;
     auto const portraitFlip =
@@ -2149,8 +2174,9 @@ NetworkedAnimator::collect_drawables_(Vec2F const& position, SampleView sample) 
         return std::unexpected(std::move(collected.error()));
     std::sort(parts.begin(), parts.end(), [](Part const& a, Part const& b) { return a.z < b.z; });
 
-    drawables.reserve(drawableCount);
     auto emit = [&](Drawable drawable, Mat3F const& transform, float z) {
+        if (drawables.empty())
+            drawables.reserve(drawableCount);
         drawable.transform(transform);
         if constexpr (std::same_as<Output, Drawable>)
             drawables.push_back(std::move(drawable));
@@ -2176,13 +2202,13 @@ NetworkedAnimator::collect_drawables_(Vec2F const& position, SampleView sample) 
             hasAnimationTags && flipped ? active.properties.find_ref("flippedImage") : std::nullopt;
         bool const useFlippedImage = flippedImage && !flippedImage->get().is_null();
         auto imageProperty = useFlippedImage ? flippedImage : active.properties.find_ref("image");
-        std::shared_ptr<String const> image;
+        std::optional<std::reference_wrapper<String const>> image;
         if (imageProperty &&
             (useFlippedImage || imageProperty->get().is_type(Json::Type::String))) {
-            auto checked = imageProperty->get().string_ptr();
+            auto checked = imageProperty->get().string_ref();
             if (!checked)
                 return std::unexpected(std::move(checked.error()));
-            image = std::move(*checked);
+            image = *checked;
         }
         auto centeredValue = active.properties.value("centered").opt_bool();
         if (!centeredValue)
@@ -2203,18 +2229,18 @@ NetworkedAnimator::collect_drawables_(Vec2F const& position, SampleView sample) 
             auto property = properties.find_ref("processingDirectives");
             if (!property || property->get().is_null())
                 return Directives{};
-            auto text = property->get().string_ptr();
+            auto text = property->get().string_ref();
             if (!text)
                 return std::unexpected(std::move(text.error()));
-            if ((**text).empty())
+            if (text->get().empty())
                 return Directives{};
             if (hasAnimationTags) {
-                auto applied = (**text).maybe_lookup_tags_view(
+                auto applied = text->get().maybe_lookup_tags_view(
                     [&](StringView tag) { return context.lookup(tag); });
                 if (applied)
                     return Directives(std::move(*applied));
             }
-            return Directives(**text);
+            return Directives(text->get());
         };
         auto partDirectives = processing(active.properties);
         if (!partDirectives)
@@ -2231,9 +2257,9 @@ NetworkedAnimator::collect_drawables_(Vec2F const& position, SampleView sample) 
         transform.translate(position);
 
         if (image) {
-            auto processed = image->maybe_lookup_tags_view(
+            auto processed = image->get().maybe_lookup_tags_view(
                 [&](StringView tag) { return context.lookup_image(tag); });
-            String const& usedImage = processed ? *processed : *image;
+            String const& usedImage = processed ? *processed : image->get();
             if (!usedImage.empty()) {
                 auto initial = usedImage.at(0);
                 if (!initial)
@@ -2308,6 +2334,8 @@ NetworkedAnimator::collect_drawables_(Vec2F const& position, SampleView sample) 
 std::expected<void, StarException>
 NetworkedAnimator::append_light_sources_(List<LightSource>& lights, Vec2F const& translate,
                                          SampleView sample) const {
+    if (lights_.empty())
+        return {};
     auto initialSize = lights.size();
     auto rollback = [&](StarException&& error) {
         lights.resize(initialSize);
@@ -2848,9 +2876,10 @@ std::expected<void, StarException> NetworkedAnimator::finish_animations() {
 void NetworkedAnimator::commit_local_reset_(Sample const& staged) {
     auto const& presentation = staged.presentation_.get();
     animatedParts_.commit_finished_states_(presentation.parts);
-    for (auto& [name, group] : transformationGroups_)
-        group.set_local_affine_transform(
-            presentation.groups[group.presentationIndex].localTransform);
+    for (auto& [name, group] : transformationGroups_) {
+        if (auto const& local = presentation.groups[group.presentationIndex].localTransform)
+            group.set_local_affine_transform(*local);
+    }
     for (auto const& [name, tag] : presentation.tags)
         if (tag.active)
             set_local_tag(name, tag.value);

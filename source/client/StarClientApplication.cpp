@@ -1086,12 +1086,10 @@ std::expected<void, StarException> ClientApplication::render() {
     auto const& preferences = guiContext_->render_preferences();
     auto& renderer = Application::renderer();
 
-    auto sampling = renderer->set_multi_sampling(preferences.antiAliasing ? 4 : 0);
-    if (!sampling)
-        return std::unexpected(std::move(sampling.error()));
-    auto mainHdr = renderer->set_main_hdr(preferences.hdr);
-    if (!mainHdr)
-        return std::unexpected(std::move(mainHdr.error()));
+    if (auto settings = renderer->set_frame_settings(preferences.antiAliasing ? 4 : 0,
+                                                     preferences.hdr);
+        !settings)
+        return settings;
     auto effect = renderer->switch_effect_config("interface");
     if (!effect)
         return std::unexpected(std::move(effect.error()));

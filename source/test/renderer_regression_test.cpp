@@ -884,6 +884,35 @@ TEST_F(VulkanRendererRegression, ThreadedShaderLoadReportsFailureAndAllowsOrdere
     EXPECT_FALSE(renderer->scissor_rect());
 }
 
+TEST_F(VulkanRendererRegression, ThreadedFrameSettingsStopAtFirstErrorAndAllowRetry) {
+    MainThreadDispatcher dispatcher;
+    ThreadedRenderer frontend(renderer, dispatcher);
+    checked(frontend.load_config(json(R"({"frameBuffers":{"main":{"hdr":"FromSetting"}}})")));
+    checked(frontend.start_frame());
+    checked(frontend.set_frame_settings(0, false));
+    auto before = frontend.surface_effect_revision();
+    auto clip = RectI(2, 3, 14, 17);
+    checked(frontend.set_scissor_rect(clip));
+
+    // Invalid sampling must report synchronously after preceding state changes,
+    // without rebuilding the HDR target or poisoning the in-progress frame.
+    auto rejected = frontend.set_frame_settings(3, true);
+    ASSERT_FALSE(rejected);
+    EXPECT_NE(rejected.error().what().find("power of two"), std::string::npos);
+    EXPECT_EQ(renderer->scissor_rect(), clip);
+    EXPECT_EQ(renderer->surface_effect_revision(), before);
+    checked(frontend.set_frame_settings(0, true));
+    EXPECT_NE(frontend.surface_effect_revision(), before);
+    EXPECT_EQ(frontend.surface_effect_revision(), renderer->surface_effect_revision());
+
+    checked(frontend.finish_frame());
+    auto ticket = frontend.frame_ticket();
+    checked(frontend.consume_frame(ticket));
+    ImDrawData empty;
+    EXPECT_TRUE(checked(static_cast<VulkanRenderer&>(*renderer).present(empty)));
+    checked(frontend.retire(ticket));
+}
+
 TEST_F(VulkanRendererRegression, ThreadedGetterRetainsAsynchronousFailure) {
     effect("probe", json(R"({
         "effectParameters":{
@@ -3047,6 +3076,18 @@ TEST_F(VulkanRendererRegression, WorldBarsAndHighlightsPreserveLayerBoundaries) 
     frame.geometry = WorldGeometry(128, 128);
     painter->camera().set_pixel_ratio(1.0f);
     painter->set_camera_position(frame.geometry, {32, 24});
+    // Same image and anchor: only the expanded pose crosses the left screen edge.
+    frame.entityDrawables.resize(1);
+    auto& sprites = frame.entityDrawables.front().layers;
+    sprites.append(RENDER_LAYER_PLAYER, marker({24.5f, 26}));
+    auto wide = marker({24.5f, 26});
+    wide.image_part().transformation.scale(2.f);
+    sprites.append(RENDER_LAYER_PLAYER, std::move(wide));
+    auto posed = paint();
+    expect_pixel(posed, WIDTH, 1, 49, {255, 255, 255, 255});
+    expect_pixel(posed, WIDTH, 5, 49, {0, 0, 0, 255});
+    frame.entityDrawables.clear();
+
     frame.entityDrawables.resize(2);
     frame.entityDrawables[0].highlightEffect = {EntityHighlightEffectType::Interactive, 1.f};
     frame.entityDrawables[0].layers.append(RENDER_LAYER_PLAYER, marker({31, 24}));
@@ -4227,10 +4268,12 @@ TEST_F(VulkanRendererRegression, OverwriteRequiresFullCoverageAndKeepsPersistent
         Pixel base{static_cast<unsigned char>(64 * (frame + 1)), 255,
                    static_cast<unsigned char>(frame * 255), 255};
         expect_pixel(image, WIDTH, WIDTH - 4, HEIGHT - 4, base);
-        expect_pixel(image, WIDTH, 4, HEIGHT - 4, {static_cast<unsigned char>(base[0] / 2), 127,
-                                                   static_cast<unsigned char>(base[2] / 2), 255});
-        expect_pixel(image, WIDTH, WIDTH - 4, 4, {static_cast<unsigned char>(base[0] / 2), 127,
-                                                  static_cast<unsigned char>(base[2] / 2), 255});
+        expect_pixel(image, WIDTH, 4, HEIGHT - 4,
+                     {static_cast<unsigned char>(base[0] / 2), 127,
+                      static_cast<unsigned char>(base[2] / 2), 255});
+        expect_pixel(image, WIDTH, WIDTH - 4, 4,
+                     {static_cast<unsigned char>(base[0] / 2), 127,
+                      static_cast<unsigned char>(base[2] / 2), 255});
         if (native.gpu_timing_supported()) {
             auto timing = native.gpu_timings();
             ASSERT_TRUE(timing);
@@ -4256,15 +4299,16 @@ TEST_F(VulkanRendererRegression, PostProcessSurfaceRequiresCurrentWorldTextureAn
         "effectParameters":{
             "terrainOffset":{"type":"vec2","uniform":"tileOrigin"},
             "terrainScale":{"type":"vec2","uniform":"tileSize"}
-        }})"), R"(
+        }})"),
+           R"(
         if (starColorState.w != 0) {
             ivec2 p = ivec2(floor((gl_FragCoord.xy - tileOrigin) / tileSize));
             outColor = vec4(texelFetch(mapInput, p, 0).r, 1, 0, 1);
         } else {
             outColor = vec4(0, 0, 1, 1);
         })");
-    std::array<RgbaF, 4> cells{{{0.25f, 0, 0, -1}, {0.5f, 0, 0, -2},
-                                {0.75f, 0, 0, -1}, {1, 0, 0, -2}}};
+    std::array<RgbaF, 4> cells{
+        {{0.25f, 0, 0, -1}, {0.5f, 0, 0, -2}, {0.75f, 0, 0, -1}, {1, 0, 0, -2}}};
     auto map = float_image({2, 2}, cells);
     auto empty = float_image({1, 1}, std::span(cells).first(1));
     auto draw = [&](char const* source, Image const& terrain, bool geometry, bool enabled) {

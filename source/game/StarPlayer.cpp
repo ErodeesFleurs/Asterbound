@@ -1144,29 +1144,34 @@ std::expected<List<Drawable>, StarException> Player::drawables_(float interpolat
             auto renderedResult = humanoid()->render(true, true, interpolation);
             if (!renderedResult)
                 return std::unexpected(std::move(renderedResult.error()));
-            auto rendered = std::move(*renderedResult);
-            drawables.reserve(drawables.size() + rendered.size() + tech->front.size());
-            for (auto& drawable : rendered) {
-                drawable.translate(position() + techController_->parent_offset());
-                if (drawable.is_image()) {
-                    auto metadataResult = root().content().get<ImageMetadataDatabase>();
-                    if (!metadataResult)
-                        return std::unexpected(std::move(metadataResult.error()));
-                    auto metadata = std::move(*metadataResult);
-                    if (auto result =
-                            drawable.image_part().add_directives_group(*metadata, directives, true);
-                        !result)
-                        return std::unexpected(std::move(result.error()));
-                    if (auto anchor = as<LoungeAnchor>(movementController_->entity_anchor())) {
-                        if (auto const& extra = anchor->directives) {
-                            if (auto result =
-                                    drawable.image_part().add_directives(*metadata, *extra, true);
-                                !result)
-                                return std::unexpected(std::move(result.error()));
-                        }
-                    }
+            auto const offset = position() + techController_->parent_offset();
+            auto const anchor = as<LoungeAnchor>(movementController_->entity_anchor());
+            bool const hasExtra = anchor && anchor->directives && !anchor->directives->empty();
+            std::shared_ptr<ImageMetadataDatabase const> metadata;
+            for (auto& drawable : *renderedResult) {
+                drawable.translate(offset);
+                if (!drawable.is_image() || (directives.empty() && !hasExtra))
+                    continue;
+                if (!metadata) {
+                    auto loaded = root().content().get<ImageMetadataDatabase>();
+                    if (!loaded)
+                        return std::unexpected(std::move(loaded.error()));
+                    metadata = std::move(*loaded);
                 }
-                drawables.push_back(std::move(drawable));
+                auto& part = drawable.image_part();
+                if (auto applied = part.add_directives_group(*metadata, directives, true); !applied)
+                    return std::unexpected(std::move(applied.error()));
+                if (hasExtra) {
+                    if (auto applied = part.add_directives(*metadata, *anchor->directives, true);
+                        !applied)
+                        return std::unexpected(std::move(applied.error()));
+                }
+            }
+            if (drawables.empty()) {
+                drawables = std::move(*renderedResult);
+            } else {
+                drawables.reserve(drawables.size() + renderedResult->size() + tech->front.size());
+                drawables.append_range(std::move(*renderedResult));
             }
         }
         drawables.append_range(std::move(tech->front));
@@ -3048,7 +3053,8 @@ std::expected<bool, StarException> Player::add_collectable(String const& collect
     auto config = live_config_();
     if (!config)
         return std::unexpected(std::move(config.error()));
-    auto message = (*config)->collectableUnlock
+    auto message = (*config)
+                       ->collectableUnlock
                        .and_then([&](String const& text) {
                            return text.replace("<collectable>", entry->title);
                        })

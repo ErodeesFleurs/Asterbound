@@ -513,6 +513,10 @@ private:
     [[nodiscard]] std::expected<void, StarException>
     prepare_animator_pose_(Animator& animator, float interpolation, bool withItems);
 
+    [[nodiscard]] std::expected<List<Drawable>, StarException>
+    render_pose_(bool withItems, bool withRotationAndScale, float interpolation,
+                 std::optional<std::reference_wrapper<NetworkedAnimator::Sample>> animator);
+
     struct Config {
         HumanoidTiming timing;
         Vec2F globalOffset;
@@ -623,6 +627,7 @@ private:
     bool presentationHistory_ = false;
 
     bool useAnimation_ = false;
+    std::size_t legacyLayerCount_ = 0;
 
     std::shared_ptr<NetworkedAnimator> networkedAnimator_;
 

@@ -42,6 +42,7 @@ enum class Operation {
     MultiTexture,
     MultiSampling,
     HDR,
+    FrameSettings,
     OutputSettings,
     DeleteTexture,
     DeleteGroup,
@@ -598,6 +599,8 @@ std::expected<void, StarException> ThreadedRendererState::execute(CommandSlot& s
                     return backend->set_multi_sampling(command.number);
                 case Operation::HDR:
                     return backend->set_main_hdr(command.flag);
+                case Operation::FrameSettings:
+                    return backend->set_frame_settings(command.number, command.flag);
                 case Operation::OutputSettings:
                     return backend->set_output_settings(slot.outputSettings[command.payload]);
                 case Operation::DeleteTexture:
@@ -922,6 +925,15 @@ std::expected<void, StarException> ThreadedRenderer::set_main_hdr(bool enabled) 
     if (!command)
         return std::unexpected(std::move(command.error()));
     command->get().flag = enabled;
+    command->get().synchronous = true;
+    return state_->barrier();
+}
+std::expected<void, StarException> ThreadedRenderer::set_frame_settings(unsigned samples, bool hdr) {
+    auto command = state_->append(Operation::FrameSettings);
+    if (!command)
+        return std::unexpected(std::move(command.error()));
+    command->get().number = samples;
+    command->get().flag = hdr;
     command->get().synchronous = true;
     return state_->barrier();
 }

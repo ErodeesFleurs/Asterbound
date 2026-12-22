@@ -1049,21 +1049,10 @@ public:
             auto observed = dispatcher_.generation();
             if (pollingEnabled_)
                 poll_native_events_();
-            // A worker may already have queued a getter for N+1. Consume N before
-            // draining it, so partial command flushes cannot overtake this frame.
-            consume_pending_frame_();
-            {
-                // Publication and native dispatch share only this short boundary, not
-                // a world/update lock. A frame published after our first check wins
-                // over any N+1 synchronous getter queued immediately afterward.
-                std::lock_guard boundary(pipelineMutex_);
-                if (!pendingFrame_)
-                    dispatcher_.drain();
-            }
+            dispatch_pending_();
             dispatcher_.wait(observed, std::chrono::milliseconds(2));
         }
-        consume_pending_frame_();
-        dispatcher_.drain();
+        dispatch_pending_();
         auto result = worker->finish();
         renderer_.reset();
         release_resources_();
@@ -1192,23 +1181,30 @@ private:
         std::int64_t setupUs = 0;
     };
 
-    void consume_pending_frame_() {
-        std::optional<PresentedFrame> frame;
-        {
-            std::lock_guard lock(pipelineMutex_);
-            if (!pendingFrame_)
-                return;
-            frame = std::move(pendingFrame_);
+    void dispatch_pending_() {
+        // Serialize publication with native dispatch, not with GPU consumption.
+        // A queued N+1 getter must never flush past a newly published frame.
+        std::unique_lock boundary(pipelineMutex_);
+        if (pendingFrame_) {
+            auto frame = std::move(*pendingFrame_);
             pendingFrame_.reset();
+            boundary.unlock();
+            consume_frame_(frame);
+            boundary.lock();
         }
+        if (!pendingFrame_)
+            dispatcher_.drain();
+    }
+
+    void consume_frame_(PresentedFrame& frame) {
         auto finishStart = frame_time_();
-        frame->timings.queued = (finishStart - frame->sealed).count();
-        vulkanRenderer_->set_gpu_timing_enabled(frame->gpuTimingEnabled);
-        auto result = renderer_->consume_frame(frame->ticket);
+        frame.timings.queued = (finishStart - frame.sealed).count();
+        vulkanRenderer_->set_gpu_timing_enabled(frame.gpuTimingEnabled);
+        auto result = renderer_->consume_frame(frame.ticket);
         auto presentStart = frame_time_();
         bool presented = false;
         if (result) {
-            auto nativePresent = vulkanRenderer_->present(*frame->drawData);
+            auto nativePresent = vulkanRenderer_->present(*frame.drawData);
             if (!nativePresent)
                 result = std::unexpected(std::move(nativePresent.error()));
             else
@@ -1216,22 +1212,22 @@ private:
         }
         auto presentEnd = frame_time_();
         if (presented) {
-            captureKeyboard_ = frame->captureKeyboard;
-            captureText_ = frame->captureText;
-            captureMouse_ = frame->captureMouse;
+            captureKeyboard_ = frame.captureKeyboard;
+            captureText_ = frame.captureText;
+            captureMouse_ = frame.captureMouse;
         }
-        frame->timings.finish += (presentStart - finishStart).count();
-        frame->timings.present = (presentEnd - presentStart).count();
-        frame->timings.total = (presentEnd - frame->started).count();
-        if (frame->gpuTimingEnabled)
-            frame->timings.gpu = vulkanRenderer_->gpu_timings();
+        frame.timings.finish += (presentStart - finishStart).count();
+        frame.timings.present = (presentEnd - presentStart).count();
+        frame.timings.total = (presentEnd - frame.started).count();
+        if (frame.gpuTimingEnabled)
+            frame.timings.gpu = vulkanRenderer_->gpu_timings();
         float rate = presented ? renderTicker_.tick() : completedRenderRate_;
         {
             // Input already polled used the previous frame's capture policy
             // and must see its camera too. One frame in flight means one cut
             // in the event stream, including when the stream is empty.
             std::lock_guard lock(eventMutex_);
-            completedTimings_ = frame->timings;
+            completedTimings_ = frame.timings;
             completedRenderRate_ = rate;
             if (!result)
                 pipelineError_.emplace(std::move(result.error()));
@@ -1240,43 +1236,40 @@ private:
         }
         dispatcher_.wake();
         if (traceFrames_ && presented) {
-            auto const& t = frame->timings;
+            auto const& t = frame.timings;
             auto previous = std::exchange(lastPresent_, presentEnd);
             std::println(stderr,
                          "cpu-frame {} interval_us={} updates={} simulation_us={} setup_us={} "
                          "prepare_us={} gui_us={} seal_us={} queue_us={} consume_us={} "
                          "present_us={} input_us={} width={} height={}",
-                         frame->ticket.generation, previous ? (presentEnd - *previous).count() : -1,
-                         t.updateCount, t.updates, frame->setupUs, t.render - frame->setupUs, t.gui,
+                         frame.ticket.generation, previous ? (presentEnd - *previous).count() : -1,
+                         t.updateCount, t.updates, frame.setupUs, t.render - frame.setupUs, t.gui,
                          t.finish - (presentStart - finishStart).count(), t.queued,
                          (presentStart - finishStart).count(), t.present,
-                         frame->input ? (presentEnd - *frame->input).count() : -1, windowSize_[0],
+                         frame.input ? (presentEnd - *frame.input).count() : -1, windowSize_[0],
                          windowSize_[1]);
         }
     }
 
     [[nodiscard]] std::expected<void, StarException> acknowledge_frame_() {
         while (ownerFrame_) {
-            auto observed = dispatcher_.generation();
-            bool completed;
-            bool presented = false;
+            bool presented;
             std::optional<StarException> error;
             {
-                std::lock_guard lock(eventMutex_);
-                completed = completedAfter_.has_value();
-                if (completed) {
-                    completedAfter_.reset();
-                    renderRate_ = completedRenderRate_;
-                    presented = framePresented_;
-                    application_->record_frame_timings(completedTimings_);
-                    error = std::move(pipelineError_);
-                    pipelineError_.reset();
+                std::unique_lock lock(eventMutex_);
+                if (!completedAfter_) {
+                    // Only shutdown can arrive early. Take the token before
+                    // unlocking so main cannot publish completion in between.
+                    auto observed = dispatcher_.generation();
+                    lock.unlock();
+                    dispatcher_.wait(observed, std::chrono::milliseconds(10));
+                    continue;
                 }
-            }
-            if (!completed) {
-                // Only shutdown can arrive before the completion marker.
-                dispatcher_.wait(observed, std::chrono::milliseconds(10));
-                continue;
+                completedAfter_.reset();
+                renderRate_ = completedRenderRate_;
+                presented = framePresented_;
+                application_->record_frame_timings(completedTimings_);
+                error = std::exchange(pipelineError_, {});
             }
             auto ticket = *ownerFrame_;
             ownerFrame_.reset();

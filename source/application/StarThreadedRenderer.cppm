@@ -85,6 +85,8 @@ public:
     [[nodiscard]] std::expected<void, StarException> set_multi_sampling(unsigned samples) override;
     [[nodiscard]] std::expected<void, StarException> set_main_hdr(bool enabled) override;
     [[nodiscard]] std::expected<void, StarException>
+    set_frame_settings(unsigned samples, bool hdr) override;
+    [[nodiscard]] std::expected<void, StarException>
     set_output_settings(RenderOutputSettings const& settings) override;
     [[nodiscard]] std::expected<std::shared_ptr<TextureGroup>, StarException>
     create_texture_group(TextureGroupSize size = TextureGroupSize::Medium,
