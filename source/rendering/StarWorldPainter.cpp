@@ -865,6 +865,8 @@ WorldPainter::render_layers_(WorldRenderData const& renderData, LightingPass con
     auto const pixelRatio = camera_.pixel_ratio();
     auto const renderWindow = viewport_.padded(particleSettings_->padding);
     auto const textPixelSize = particleSettings_->fontSize * pixelRatio;
+    auto const worldCenter = camera_.center_world_position();
+    auto const screenCenter = viewport_.center();
     // Keep only frame-local indices, in submission order. Resolve assets at the original
     // draw point so a later layer cannot report an error ahead of an earlier one.
     for (auto& layer : particleLayers_)
@@ -875,10 +877,12 @@ WorldPainter::render_layers_(WorldRenderData const& renderData, LightingPass con
         if (layerIndex >= particleLayers_.size())
             continue;
         if (particle.type == Particle::Type::Ember) {
-            auto center = camera_.center_world_position();
-            auto relative = renderData.geometry.nearest_to(center, particle.position) - center;
-            auto reach = std::abs(particle.size) * pixelRatio;
-            if (viewport_.padded(reach).contains(relative * worldScale_ + viewport_.center()))
+            auto relative =
+                renderData.geometry.nearest_to(worldCenter, particle.position) - worldCenter;
+            // Match both ember projection paths before packing the compute input.
+            auto position = relative * worldScale_ + screenCenter;
+            auto radius = Vec2F::filled(std::abs(particle.size) * pixelRatio * 0.5f);
+            if (viewport_.intersects(RectF(position - radius, position + radius), false))
                 particleLayers_[layerIndex].push_back({i, relative, 0});
             continue;
         }

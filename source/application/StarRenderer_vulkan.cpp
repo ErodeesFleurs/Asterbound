@@ -1231,6 +1231,8 @@ struct Target {
     std::shared_ptr<GpuImage> resolve;
     // A transient allocation can be reused next frame, but its pixels cannot.
     bool stale = false;
+    // Logical opaque black until sampled or first written as an attachment.
+    bool pendingClear = false;
 };
 // Only detached render targets enter this cache. Frame pins survive until
 // GPU completion and descriptor pool reset, including across resizes.
@@ -1281,6 +1283,7 @@ struct TargetPool {
             color->use = {};
             resolve->use = {};
             auto target = std::move(it->target);
+            target.pendingClear = false;
             used -= it->bytes;
             entries.erase(it);
             return target;
@@ -1457,6 +1460,13 @@ struct Frame {
             sample.*timingGroups[i - 1] += ms;
             sample.total += ms;
         }
+        if (device->traceFrames)
+            std::println(stderr,
+                         "vk-passes {} total={} world={} shadow={} bounce={} mask={} "
+                         "reflection={} water={} post={} other={}",
+                         submission, sample.total, sample.world, sample.terrainShadow,
+                         sample.terrainBounce, sample.waterSpriteMask, sample.worldReflection,
+                         sample.water, sample.postProcess, sample.other);
     }
     using Clock = std::chrono::steady_clock;
     static double elapsed(Clock::time_point start) {
@@ -1798,13 +1808,12 @@ struct VulkanRenderer::State {
     Result<void> replace_pixels(std::shared_ptr<GpuImage> const&, ImageView const&, bool lightMap);
     void barrier(GpuImage&, ImageUse);
     void end_rendering();
-    Result<void> begin_rendering(Target&, bool alpha,
-                                 std::optional<std::reference_wrapper<Target const>> emission = {},
-                                 bool overwrite = false);
-    Result<void> clear(Target const&, bool alpha);
-    Result<void> clear_targets();
-    Result<void> blit(Target const&, Target&, bool flip = false);
-    Result<void> transform(Target const&, Target&, Vec4F const&, bool flip = false);
+    void begin_rendering(Target&, std::optional<std::reference_wrapper<Target>> emission = {},
+                         bool overwrite = false);
+    void materialize_clear(Target&);
+    void clear_targets();
+    Result<void> blit(Target&, Target&, bool flip = false);
+    Result<void> transform(Target&, Target&, Vec4F const&, bool flip = false);
     Result<void> draw(std::shared_ptr<Geometry> const&, Mat3F const&, bool retained,
                       std::optional<RingSlice> generated = {});
     Result<VkPipeline> pipeline(Effect&, PipelineKey);
@@ -3061,6 +3070,7 @@ void VulkanRenderer::State::retire_transients() {
                 released = true;
             } else {
                 target.stale = true;
+                target.pendingClear = false;
             }
         }
     }
@@ -3076,7 +3086,7 @@ Result<void> VulkanRenderer::State::rebuild_targets(Json const& definition) {
     // A reload or MSAA/HDR change can follow start_frame. Even disabled
     // producers can have their output bound as a sampled image before a draw.
     if (active)
-        return clear_targets();
+        clear_targets();
     return {};
 }
 
@@ -3221,74 +3231,48 @@ Result<std::reference_wrapper<Target>> VulkanRenderer::State::target() {
     return std::ref(target);
 }
 
-Result<void> VulkanRenderer::State::clear(Target const& target, bool alpha) {
-    VkClearColorValue black{};
-    black.float32[3] = 1;
-    VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-    // vkCmdClearColorImage requires single-sample images. Multisample targets
-    // are initialized through a dynamic rendering clear and automatic resolve.
-    if (target.color->samples == VK_SAMPLE_COUNT_1_BIT) {
-        barrier(*target.color, TRANSFER_WRITE);
-        vkCmdClearColorImage(active->get().command, target.color->handle,
-                             VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &range);
-    } else {
-        barrier(*target.color, COLOR_WRITE);
-        barrier(*target.resolve, COLOR_WRITE);
-        VkRenderingAttachmentInfo color{};
-        color.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
-        color.imageView = target.color->view;
-        color.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-        color.resolveMode = VK_RESOLVE_MODE_AVERAGE_BIT;
-        color.resolveImageView = target.resolve->view;
-        color.resolveImageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-        color.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-        color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-        color.clearValue.color = black;
-        VkRenderingInfo info{};
-        info.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
-        info.renderArea.extent = {target.color->size[0], target.color->size[1]};
-        info.layerCount = 1;
-        info.colorAttachmentCount = 1;
-        info.pColorAttachments = &color;
-        vkCmdBeginRendering(active->get().command, &info);
-        vkCmdEndRendering(active->get().command);
-    }
-    active->get().imagePins.push_back(target.color);
-    active->get().imagePins.push_back(target.resolve);
-    (void)alpha;  // Clear color alpha matches the existing renderer for both modes.
-    return {};
+void VulkanRenderer::State::materialize_clear(Target& target) {
+    if (!target.pendingClear)
+        return;
+    begin_rendering(target);
+    end_rendering();
 }
 
-Result<void> VulkanRenderer::State::clear_targets() {
+void VulkanRenderer::State::clear_targets() {
     for (auto& [name, framebuffer] : framebuffers) {
         if (framebuffer.transient)
             continue;
         for (unsigned i = 0; i < (framebuffer.doubleBuffered ? 2u : 1u); ++i) {
-            auto const& target = framebuffer.targets[i];
+            auto& target = framebuffer.targets[i];
+            // A clear copied into persistent history may still be unconsumed.
             if (framebuffer.clear || target.color->use.layout == VK_IMAGE_LAYOUT_UNDEFINED)
-                RENDER_REQUIRE(clear(target, framebuffer.alpha));
+                target.pendingClear = true;
         }
     }
-    return {};
 }
 
-Result<void>
-VulkanRenderer::State::begin_rendering(Target& target, bool alpha,
-                                       std::optional<std::reference_wrapper<Target const>> emission,
-                                       bool overwrite) {
+void VulkanRenderer::State::begin_rendering(Target& target,
+                                            std::optional<std::reference_wrapper<Target>> emission,
+                                            bool overwrite) {
     // Uploads, layout transitions and effect changes already end rendering.
     // Keep consecutive draws on the same attachments in rasterization order
     // without another store, MSAA resolve, barrier and reload per batch.
     auto emissionView = emission ? emission->get().color->view : VK_NULL_HANDLE;
     if (renderingColor == target.color->view && renderingEmission == emissionView)
-        return {};
-    auto attachment = [&](Target const& image) {
-        barrier(*image.color, overwrite ? COLOR_WRITE : COLOR_LOAD_STORE);
+        return;
+    auto attachment = [&](Target& image) {
+        bool clear = image.pendingClear || image.stale ||
+                     image.color->use.layout == VK_IMAGE_LAYOUT_UNDEFINED;
+        image.pendingClear = image.stale = false;
+        barrier(*image.color, overwrite || clear ? COLOR_WRITE : COLOR_LOAD_STORE);
         VkRenderingAttachmentInfo color{};
         color.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
         color.imageView = image.color->view;
         color.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-        color.loadOp = overwrite ? VK_ATTACHMENT_LOAD_OP_DONT_CARE : VK_ATTACHMENT_LOAD_OP_LOAD;
+        color.loadOp = overwrite ? VK_ATTACHMENT_LOAD_OP_DONT_CARE
+                       : clear   ? VK_ATTACHMENT_LOAD_OP_CLEAR
+                                 : VK_ATTACHMENT_LOAD_OP_LOAD;
+        color.clearValue.color.float32[3] = 1;
         color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
         if (image.color != image.resolve) {
             barrier(*image.resolve, COLOR_WRITE);
@@ -3300,9 +3284,6 @@ VulkanRenderer::State::begin_rendering(Target& target, bool alpha,
         active->get().imagePins.push_back(image.resolve);
         return color;
     };
-    if (!overwrite && (target.stale || target.color->use.layout == VK_IMAGE_LAYOUT_UNDEFINED))
-        RENDER_REQUIRE(clear(target, alpha));
-    target.stale = false;
     std::array<VkRenderingAttachmentInfo, 2> colors{attachment(target)};
     if (emission)
         colors[1] = attachment(emission->get());
@@ -3315,7 +3296,6 @@ VulkanRenderer::State::begin_rendering(Target& target, bool alpha,
     vkCmdBeginRendering(active->get().command, &info);
     renderingColor = target.color->view;
     renderingEmission = emissionView;
-    return {};
 }
 
 Result<VkPipeline> VulkanRenderer::State::pipeline(Effect& effect, PipelineKey key) {
@@ -3452,7 +3432,7 @@ Result<void> VulkanRenderer::State::draw(std::shared_ptr<Geometry> const& geomet
                 return std::unexpected(std::move(created.error()));
             worldEmission = std::move(*created);
         }
-        RENDER_REQUIRE(clear(worldEmission, alpha));
+        worldEmission.pendingClear = true;
         worldEmissionReady = true;
     }
     bool instanced = generated || (!geometry->sprites.empty() && effect->spriteVertex);
@@ -3460,9 +3440,9 @@ Result<void> VulkanRenderer::State::draw(std::shared_ptr<Geometry> const& geomet
         geometry->expand();
     else if (transform == Mat3F::identity())
         geometry->group_sprites();
-    bool overwrite = effect->fullOverwrite && !scissor && !writeEmission && !generated &&
-                     transform == Mat3F::identity() &&
-                     geometry->fullscreen_quad(size, target.color->size);
+    bool overwrite = !scissor && (copying || (effect->fullOverwrite && !writeEmission &&
+                                              !generated && transform == Mat3F::identity() &&
+                                              geometry->fullscreen_quad(size, target.color->size)));
     auto selectedPipeline = pipeline(*effect, {target.color->format, target.color->samples, alpha,
                                                !copying && !overwrite, writeEmission, instanced});
     if (!selectedPipeline)
@@ -3602,10 +3582,10 @@ Result<void> VulkanRenderer::State::draw(std::shared_ptr<Geometry> const& geomet
         auto descriptor = frame.descriptor(effect->descriptors, frame.uniformInfo, imageInfos);
         if (!descriptor)
             return std::unexpected(std::move(descriptor.error()));
-        std::optional<std::reference_wrapper<Target const>> emission;
+        std::optional<std::reference_wrapper<Target>> emission;
         if (writeEmission)
-            emission = std::cref(worldEmission);
-        RENDER_REQUIRE(begin_rendering(target, alpha, emission, overwrite));
+            emission = std::ref(worldEmission);
+        begin_rendering(target, emission, overwrite);
         auto& bound = frame.bindings;
         VkExtent2D extent{target.color->size[0], target.color->size[1]};
         if (!bound.pipeline || bound.viewport.width != extent.width ||
@@ -3668,9 +3648,17 @@ Result<void> VulkanRenderer::State::flush(Mat3F const& transform) {
     return result;
 }
 
-Result<void> VulkanRenderer::State::blit(Target const& source, Target& destination, bool flip) {
+Result<void> VulkanRenderer::State::blit(Target& source, Target& destination, bool flip) {
     if (!active || source.resolve == destination.resolve)
         return {};
+    // An unclipped copy of a cleared buffer is black at any scale. Do not
+    // propagate through color transforms or through the transient white fallback.
+    if (source.pendingClear && !source.stale && !transforming && !scissor) {
+        destination.pendingClear = true;
+        destination.stale = false;
+        return {};
+    }
+    materialize_clear(source);
     // Render a copy, rather than transfer into an MSAA image (which Vulkan
     // forbids). This also handles HDR conversion, scaling and MSAA resolves.
     auto const& geometry = copyGeometry;
@@ -3704,7 +3692,7 @@ Result<void> VulkanRenderer::State::blit(Target const& source, Target& destinati
     return draw(geometry, Mat3F::identity(), false);
 }
 
-Result<void> VulkanRenderer::State::transform(Target const& source, Target& destination,
+Result<void> VulkanRenderer::State::transform(Target& source, Target& destination,
                                               Vec4F const& parameters, bool flip) {
     struct Restore {
         State& state;
@@ -3751,9 +3739,7 @@ Result<void> VulkanRenderer::State::choose_effect(String const& name) {
         if (!framebuffer.doubleBuffered && !framebuffer.transient) {
             RENDER_REQUIRE(allocate_target(framebuffer, 1 - framebuffer.current));
             framebuffer.doubleBuffered = true;
-            if (active)
-                RENDER_REQUIRE(
-                    clear(framebuffer.targets[1 - framebuffer.current], framebuffer.alpha));
+            framebuffer.targets[1 - framebuffer.current].pendingClear = true;
         }
         framebuffer.current = 1 - framebuffer.current;
     }
@@ -3762,7 +3748,9 @@ Result<void> VulkanRenderer::State::choose_effect(String const& name) {
         auto inputIndex = effect->pingPong && effect->output && framebufferName == *effect->output
                               ? 1 - framebuffer.current
                               : framebuffer.current;
-        auto const& input = framebuffer.targets[inputIndex];
+        auto& input = framebuffer.targets[inputIndex];
+        if (active)
+            materialize_clear(input);
         effect->textures.at(texture).image = input.stale ? nullptr : input.resolve;
     }
     currentEffect = name;
@@ -4515,6 +4503,8 @@ Result<void> VulkanRenderer::render_terrain_bounce(unsigned dirtyMask) {
         inputs[index++] = {image->sampler, image->sampledView ? image->sampledView : image->view,
                            SAMPLE_TEXTURE.layout};
     }
+    // Sparse dispatches must preserve the untouched receiver patches.
+    state_->materialize_clear(target->get());
     state_->barrier(*output, COMPUTE_WRITE);
     VkDescriptorImageInfo destination{VK_NULL_HANDLE, output->view, COMPUTE_WRITE.layout};
     std::array<VkWriteDescriptorSet, 2> writes{};
@@ -4628,7 +4618,7 @@ Result<void> VulkanRenderer::start_frame() {
         vkCmdWriteTimestamp(frame.command, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, frame.statsPool, 0);
         vkCmdWriteTimestamp(frame.command, VK_PIPELINE_STAGE_TRANSFER_BIT, frame.statsPool, 1);
     }
-    if (state.gpuTimingEnabled) {
+    if (state.gpuTimingEnabled || (device.traceFrames && device.timestampMask)) {
         if (auto timed = frame.begin_timing(); !timed) {
             device.timestampMask = 0;
             set_gpu_timing_enabled(false);
@@ -4636,8 +4626,9 @@ Result<void> VulkanRenderer::start_frame() {
                 state.logger.warn("Vulkan GPU timings unavailable: {}", timed.error().what()));
         }
     }
-    RENDER_REQUIRE(state.clear(state.screen, true));
-    return state.clear_targets();
+    state.screen.pendingClear = true;
+    state.clear_targets();
+    return {};
 }
 Result<void> VulkanRenderer::finish_frame() {
     RENDER_REQUIRE(state_->flush());
@@ -4703,6 +4694,7 @@ VulkanRenderer::present_(ImDrawData& drawData,
     auto& frame = state.active->get();
     state.end_rendering();
     frame.time_group(&GpuTimings::other);
+    state.materialize_clear(state.screen);
     bool hdrOutput = state.outputSettings.mode == RenderOutputMode::Hdr10;
     if (hdrOutput) {
         // Flip the game's bottom-left image exactly once before top-left ImGui.
@@ -4710,7 +4702,7 @@ VulkanRenderer::present_(ImDrawData& drawData,
         RENDER_REQUIRE(
             state.transform(state.screen, state.guiComposition, Vec4F(0, 0, 0, 0), true));
         if (state.gui) {
-            RENDER_REQUIRE(state.begin_rendering(state.guiComposition, true));
+            state.begin_rendering(state.guiComposition);
             ImGui_ImplVulkan_RenderDrawData(&drawData, frame.command);
             frame.bindings = {};
             state.end_rendering();

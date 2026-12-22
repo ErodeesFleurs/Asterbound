@@ -4223,6 +4223,41 @@ TEST_F(VulkanRendererRegression, PrimitiveCornersKeepPixelUvsVertexColorsAndBlen
     expect_pixel(frame, WIDTH, 76, 16, blended(76, BACKGROUND_PIXEL));
 }
 
+TEST_F(VulkanRendererRegression, DeferredClearSurvivesHistoryAndClippedCopies) {
+    checked(renderer->load_config(json(R"({"frameBuffers":{
+        "source":{}, "history":{"clear":false}}})")));
+    solid("paint", R"({"frameBuffer":"history"})");
+    solid("reset", R"({"frameBuffer":"history","blitFrameBuffer":"source"})");
+    solid("show", R"({"blitFrameBuffer":"history"})");
+    solid("window", "{}");
+    constexpr Pixel RED{255, 0, 0, 255}, BLACK{0, 0, 0, 255};
+
+    checked(renderer->start_frame());
+    select("paint");
+    quad(WIDTH, HEIGHT, RED);
+    select("show");
+    expect_pixel(pixels(), WIDTH, 16, 12, RED);
+
+    checked(renderer->start_frame());
+    select("window");
+    quad(WIDTH, HEIGHT, RED);
+    select("reset");
+    expect_pixel(pixels(), WIDTH, 16, 12, RED);
+
+    checked(renderer->start_frame());
+    select("window");
+    quad(WIDTH, HEIGHT, RED);
+    checked(renderer->set_scissor_rect(RectI(0, 0, WIDTH / 2, HEIGHT)));
+    select("show");
+    checked(renderer->set_scissor_rect({}));
+    auto image = pixels();
+    expect_pixel(image, WIDTH, 16, 12, BLACK);
+    expect_pixel(image, WIDTH, 74, 12, RED);
+
+    checked(renderer->start_frame());
+    expect_pixel(pixels(), WIDTH, 74, 12, BLACK);
+}
+
 TEST_F(VulkanRendererRegression, RepeatedPingPongPassesSamplePreviousResult) {
     repeated_passes();
 }
