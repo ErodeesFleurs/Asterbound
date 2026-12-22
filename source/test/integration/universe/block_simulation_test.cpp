@@ -62,9 +62,8 @@ using namespace Star;
 
 const GameTestRegistration WORLD_CONTENT_TICK(
     "WorldSnapshot", "ReloadInsideTimerPreservesTickAndQueuedWater", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto overlay = File::relative_to(*directory, "assets");
         auto materials = fixture.root().content().get<MaterialDatabase>().value();
         auto liquids = fixture.root().content().get<LiquidsDatabase>().value();
@@ -349,9 +348,8 @@ const GameTestRegistration FALLING_BLOCK_PROTECTION(
 
 const GameTestRegistration FALLING_BLOCK_PARTIAL_DROP(
     "FallingBlocksWorld", "RetryAfterSecondProtectedDropFails", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto overlay = File::relative_to(*directory, "assets");
         auto items = File::relative_to(overlay, "items/generic/crafting");
         ASSERT_TRUE(File::create_directories(items));
@@ -362,14 +360,7 @@ const GameTestRegistration FALLING_BLOCK_PARTIAL_DROP(
                 write_file(String(
                                R"([{"op":"add","path":"/itemDrop","value":{"scripts":[false]}}])"),
                            File::relative_to(items, "copperore.item.patch")));
-        auto settings = fixture.root_settings();
-        settings.assetSources.push_back(overlay);
-        settings.storageDirectory = File::relative_to(*directory, "storage");
-        settings.runtimeConfigFile = {};
-        settings.logDirectory = {};
-        settings.logFile = {};
-        settings.includeUGC = false;
-        auto root = Root::create(std::move(settings));
+        auto root = create_private_overlay_root(fixture.root_settings(), *directory, overlay);
         ASSERT_TRUE(root) << root.error().what();
         auto created = create_scheduling_world(**root);
         ASSERT_TRUE(created) << created.error().what();

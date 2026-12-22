@@ -158,18 +158,15 @@ const GameTestRegistration
 
 const GameTestRegistration QUEST_TEMPLATE_CATALOG_BOUNDARIES(
     "RootTest", "QuestTemplateCatalogBoundaries", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        if (!fixture.check(directory.has_value(), "allocate private template catalog"))
-            return;
-        auto cleanup = make_scope_exit(
-            [&] { fixture.check(bool(File::remove_all(*directory)), "remove catalog fixture"); });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto settings =
             isolation_settings(fixture.root_settings(), *directory, "quest-template-catalog");
         if (!fixture.check(settings.has_value(), "prepare isolated template settings"))
             return;
         auto overlay = File::relative_to(*directory, "assets");
         settings->assetSources = {overlay};
-        if (!fixture.check(bool(write_isolation_modules(
+        if (!fixture.check(bool(write_test_assets(
                                overlay,
                                {{"preload.config", "[]"},
                                 {"catalog-probe.questtemplate",
@@ -222,7 +219,7 @@ const GameTestRegistration QUEST_TEMPLATE_CATALOG_BOUNDARIES(
                           sink->misses == 4,
                       "borrowed lookup propagates logger failure without retry");
 
-        if (!fixture.check(bool(write_isolation_modules(
+        if (!fixture.check(bool(write_test_assets(
                                overlay,
                                {{"catalog-probe.questtemplate",
                                  R"({"id":"catalog-probe","scriptConfig":{"value":2}})"}})) &&
@@ -243,7 +240,7 @@ const GameTestRegistration QUEST_TEMPLATE_CATALOG_BOUNDARIES(
                       "owned template outlives released catalog");
 
         auto overflow = static_cast<std::uint64_t>(std::numeric_limits<unsigned>::max()) + 1;
-        if (!fixture.check(bool(write_isolation_modules(
+        if (!fixture.check(bool(write_test_assets(
                                overlay,
                                {{"catalog-probe.questtemplate",
                                  String(Star::format(R"({{"id":"catalog-probe","updateDelta":{}}})",
@@ -263,13 +260,12 @@ const GameTestRegistration QUEST_TEMPLATE_CATALOG_BOUNDARIES(
 
 const GameTestRegistration
     BUSH_SHAPE_BOUNDARIES("RootTest", "BushShapeBoundaries", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto settings = isolation_settings(fixture.root_settings(), *directory, "bush-shapes");
         ASSERT_TRUE(settings) << settings.error().what();
         auto overlay = File::relative_to(*directory, "assets");
-        ASSERT_TRUE(write_isolation_modules(
+        ASSERT_TRUE(write_test_assets(
             overlay,
             {{"borrowed-no-mods.bush",
               R"JSON({"name":"borrowed-no-mods","shapes":[{"base":"base.png"}]})JSON"},
@@ -325,16 +321,15 @@ const GameTestRegistration
 
 const GameTestRegistration PLANT_CATALOG_VARIANTS(
     "PlantCatalogTest", "TreeIdentityLegacyFlagsAndDuplicatePriority", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto settings = isolation_settings(fixture.root_settings(), *directory, "plant-catalog");
         ASSERT_TRUE(settings) << settings.error().what();
         auto overlay = File::relative_to(*directory, "assets");
         ASSERT_TRUE(File::create_directory(File::relative_to(overlay, "catalog-a")));
         ASSERT_TRUE(File::create_directory(File::relative_to(overlay, "catalog-b")));
         ASSERT_TRUE(
-            write_isolation_modules(overlay, {
+            write_test_assets(overlay, {
                                                  {"catalog-a/duplicate.modularstem", R"JSON({
       "name":"catalog-probe","shape":"catalog-probe","ephemeral":true,"allowsBlockPlacement":false,
       "avianDescription":"First fixture", "health":5, "dropConfig":{"catalogKind":"stem"},
@@ -463,15 +458,14 @@ const GameTestRegistration PLANT_CATALOG_VARIANTS(
 
 const GameTestRegistration GENDER_NAME_RULES(
     "NameGeneratorConsumerTest", "SpeciesAndNpcUseTheirOwnGenderRules", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto settings =
             isolation_settings(fixture.root_settings(), *directory, "gender-name-rules");
         ASSERT_TRUE(settings) << settings.error().what();
         auto overlay = File::relative_to(*directory, "assets");
         ASSERT_TRUE(File::create_directory(File::relative_to(overlay, "species")));
-        auto written = write_isolation_modules(
+        auto written = write_test_assets(
             overlay,
             {
                 {"species/human.species.patch",
@@ -610,12 +604,11 @@ const GameTestRegistration
 
 const GameTestRegistration NPC_INHERITANCE_AND_LEGACY_VARIANT(
     "RootTest", "NpcInheritanceAndLegacyVariant", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto settings = isolation_settings(fixture.root_settings(), *directory, "npc-inheritance");
         ASSERT_TRUE(settings) << settings.error().what();
-        auto written = write_isolation_modules(
+        auto written = write_test_assets(
             File::relative_to(*directory, "assets"),
             {
                 {"npc-fixture-base.npctype",
@@ -741,14 +734,13 @@ const GameTestRegistration
 
 const GameTestRegistration
     MONSTER_PART_MERGE("RootTest", "MonsterPartShallowMerge", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto settings =
             isolation_settings(fixture.root_settings(), *directory, "monster-part-merge");
         ASSERT_TRUE(settings) << settings.error().what();
         auto overlay = File::relative_to(*directory, "assets");
-        ASSERT_TRUE(write_isolation_modules(overlay, {{"merge-probe.animation", "{}"},
+        ASSERT_TRUE(write_test_assets(overlay, {{"merge-probe.animation", "{}"},
                                                       {"merge-probe.monstertype", R"JSON({
       "type":"merge-probe","categories":["merge-probe"],"parts":["body","tail","eyes","legs"],
       "animation":"merge-probe.animation",
@@ -855,14 +847,13 @@ const GameTestRegistration
 
 const GameTestRegistration
     MONSTER_GENERATION_RNG("RootTest", "MonsterGenerationRng", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto settings =
             isolation_settings(fixture.root_settings(), *directory, "monster-generation");
         ASSERT_TRUE(settings) << settings.error().what();
         auto overlay = File::relative_to(*directory, "assets");
-        ASSERT_TRUE(write_isolation_modules(overlay, {{"generation-probe.animation", "{}"},
+        ASSERT_TRUE(write_test_assets(overlay, {{"generation-probe.animation", "{}"},
                                                       {"generation-probe.monstertype", R"JSON({
       "type":"generation-probe","categories":["generation-probe"],"parts":["body","tail"],
       "animation":"generation-probe.animation","dropPools":["pool0","pool1","pool2"],
@@ -1002,16 +993,15 @@ const GameTestRegistration
 
 const GameTestRegistration
     MONSTER_PART_POOL_DUPLICATE("RootTest", "MonsterPartPoolDuplicate", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto settings =
             isolation_settings(fixture.root_settings(), *directory, "monster-part-pool-duplicate");
         ASSERT_TRUE(settings) << settings.error().what();
         auto overlay = File::relative_to(*directory, "assets");
         String part =
             R"({"name":"repeated","category":"part-pool-probe","type":"body","frames":{}})";
-        ASSERT_TRUE(write_isolation_modules(overlay, {{"part-pool-first.monsterpart", part},
+        ASSERT_TRUE(write_test_assets(overlay, {{"part-pool-first.monsterpart", part},
                                                       {"part-pool-second.monsterpart", part}}));
         auto root = Root::create(std::move(*settings));
         ASSERT_TRUE(root) << root.error().what();

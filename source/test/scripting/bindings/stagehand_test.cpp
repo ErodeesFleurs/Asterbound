@@ -56,12 +56,7 @@ bool checked(stagehand_result auto const& result, std::string_view operation,
 }
 
 Root::Settings isolated_settings(GameTest const& test, String const& directory) {
-    auto settings = test.root_settings();
-    settings.storageDirectory = File::relative_to(directory, "storage");
-    settings.runtimeConfigFile = {};
-    settings.logFile = {};
-    settings.logDirectory = {};
-    settings.includeUGC = false;
+    auto settings = private_root_settings(test.root_settings(), directory);
     settings.mixRandomEntropy = false;
     return settings;
 }

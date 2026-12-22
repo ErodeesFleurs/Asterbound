@@ -54,11 +54,8 @@ using namespace Star::item_test;
 
 const GameTestRegistration
     RANKED_RECIPES("ItemTest", "SparseContainerChoosesHighestScoringRecipe", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        if (!fixture.check(bool(directory), "create private recipe directory"))
-            return;
-        auto cleanup = make_scope_exit(
-            [&] { fixture.check(bool(File::remove_all(*directory)), "clean recipe directory"); });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto overlay = File::relative_to(*directory, "assets");
         if (!fixture.check(bool(File::create_directory(overlay)), "create recipe overlay"))
             return;
@@ -89,14 +86,7 @@ const GameTestRegistration
                                put("null.recipe", R"({"input":[],"output":null})"),
                            "write ranking fixtures"))
             return;
-        auto settings = fixture.root_settings();
-        settings.assetSources.push_back(overlay);
-        settings.storageDirectory = File::relative_to(*directory, "storage");
-        settings.runtimeConfigFile.reset();
-        settings.logDirectory.reset();
-        settings.logFile.reset();
-        settings.includeUGC = false;
-        auto root = Root::create(std::move(settings));
+        auto root = create_private_overlay_root(fixture.root_settings(), *directory, overlay);
         if (!fixture.check(bool(root), "create private root"))
             return;
         auto database = (*root)->content().get<ItemDatabase>();
@@ -679,13 +669,7 @@ end
     "groups":[],"collectables":{}
   })"));
 
-        auto settings = fixture.root_settings();
-        settings.assetSources.push_back(overlay);
-        settings.storageDirectory = File::relative_to(directory, "storage");
-        settings.runtimeConfigFile = {};
-        settings.logDirectory = {};
-        settings.logFile = {};
-        settings.includeUGC = false;
+        auto settings = private_root_settings(fixture.root_settings(), directory, overlay);
         auto createdRoot = Root::create(settings);
         ASSERT_TRUE(createdRoot);
         auto& root = **createdRoot;
@@ -733,22 +717,14 @@ namespace {
 
 void with_treasure_assets(GameTest& fixture, std::initializer_list<std::pair<String, String>> files,
                           auto const& run) {
-    auto directory = File::temporary_directory(fixture.root().random());
-    ASSERT_TRUE(directory) << directory.error().what();
-    auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+    TestDirectory directory(fixture.root().random());
+    ASSERT_TRUE(directory);
     auto overlay = File::relative_to(*directory, "assets");
     ASSERT_TRUE(File::create_directory(overlay));
     for (auto const& [name, contents] : files)
         ASSERT_TRUE(File::write_file(contents, File::relative_to(overlay, name))) << name.utf8();
 
-    auto settings = fixture.root_settings();
-    settings.assetSources.push_back(overlay);
-    settings.storageDirectory = File::relative_to(*directory, "storage");
-    settings.runtimeConfigFile.reset();
-    settings.logDirectory.reset();
-    settings.logFile.reset();
-    settings.includeUGC = false;
-    auto root = Root::create(std::move(settings));
+    auto root = create_private_overlay_root(fixture.root_settings(), *directory, overlay);
     ASSERT_TRUE(root) << root.error().what();
     run(**root, overlay);
 }

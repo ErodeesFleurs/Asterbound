@@ -218,9 +218,8 @@ TEST(DamageValueTest, RequestAndNotificationRetainLegacyLayout) {
 const GameTestRegistration DAMAGE_LOOKUP(
     "DamageDatabaseTest", "CaseInsensitiveKindsAndIndependentElementalTypes",
     [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto database = damage_fixture(fixture, *directory,
                                        {{"damage/default.damage", R"({"kind":"DeFaUlT"})"},
                                         {"damage/mixed.damage",
@@ -274,9 +273,8 @@ const GameTestRegistration DAMAGE_LOOKUP(
 
 const GameTestRegistration DAMAGE_DUPLICATES(
     "DamageDatabaseTest", "RejectsExactAndCaseOnlyKindDuplicates", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         for (String const& duplicate : {String("MiXeD"), String("mIxEd")}) {
             SCOPED_TRACE(duplicate.utf8());
             auto caseDirectory = File::relative_to(*directory, duplicate);
@@ -339,9 +337,8 @@ const GameTestRegistration DAMAGE_DUPLICATE_PAYLOAD(
 
 const GameTestRegistration DAMAGE_UNDEFINED_ELEMENT(
     "DamageDatabaseTest", "RejectsUndefinedElementalTypeDuringLoad", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto database =
             damage_fixture(fixture, *directory,
                            {{"damage/invalid.damage",
@@ -354,9 +351,8 @@ const GameTestRegistration DAMAGE_UNDEFINED_ELEMENT(
 
 const GameTestRegistration DAMAGE_NESTED_EFFECTS(
     "DamageDatabaseTest", "NestedEffectsPreservePayloadsAndNullDefaults", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto database =
             damage_fixture(fixture, *directory,
                            {{"damage/elementaltypes.config", R"({
@@ -403,9 +399,8 @@ const GameTestRegistration DAMAGE_NESTED_EFFECTS(
 
 const GameTestRegistration DAMAGE_NESTED_FAILURES(
     "DamageDatabaseTest", "NestedTypesAndHitNamesRetainFirstErrorOrder", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         struct Failure {
             String elements;
             String damage;

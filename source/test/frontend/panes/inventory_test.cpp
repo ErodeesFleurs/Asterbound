@@ -93,9 +93,8 @@ using namespace Star::frontend_test;
 namespace {
 
 void exercise_inventory_pet_panel(GameTest& fixture, Application const& application) {
-    auto directory = File::temporary_directory(fixture.root().random());
+    TestDirectory directory(fixture.root().random());
     ASSERT_TRUE(directory);
-    auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
     auto overlay = File::relative_to(*directory, "assets");
     auto configs = File::relative_to(overlay, "interface/windowconfig");
     ASSERT_TRUE(File::create_directories(configs));
@@ -602,11 +601,8 @@ void exercise_tooltip_effect_sources(GameTest& fixture, Application const& appli
     Json const effective = JsonObject{{"stat", "fixturePower"}, {"effectiveMultiplier", 0.5}};
 
     for (bool poisonCatalog : {true, false}) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        if (!fixture.check(bool(directory), "create tooltip fixture directory"))
-            return;
-        auto cleanup = make_scope_exit(
-            [&] { fixture.check(bool(File::remove_all(*directory)), "remove tooltip fixture"); });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto overlay = File::relative_to(*directory, "assets");
         if (!fixture.check(bool(File::create_directories(
                                File::relative_to(overlay, "interface/stats"))),
@@ -1322,9 +1318,8 @@ const GameTestRegistration CRAFTING_PRINTER_SCAN_REFRESH(
     [](GameTest& fixture) { run_surface_scenario(fixture, exercise_printer_scan_refresh); });
 
 void exercise_merchant_purchase(GameTest& fixture, Application const& application) {
-    auto directory = File::temporary_directory(fixture.root().random());
-    ASSERT_TRUE(directory) << directory.error().what();
-    auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+    TestDirectory directory(fixture.root().random());
+    ASSERT_TRUE(directory);
     auto overlay = File::relative_to(*directory, "assets");
     ASSERT_TRUE(File::create_directory(overlay));
     ASSERT_TRUE(File::write_file(

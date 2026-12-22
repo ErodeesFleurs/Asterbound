@@ -667,14 +667,7 @@ std::expected<std::unique_ptr<Root>, StarException> make_flag_root(GameTest cons
     if (!written)
         return std::unexpected(std::move(written.error()));
 
-    auto settings = fixture.root_settings();
-    settings.assetSources.push_back(std::move(overlay));
-    settings.storageDirectory = File::relative_to(directory, "storage");
-    settings.runtimeConfigFile.reset();
-    settings.logDirectory = {};
-    settings.logFile = {};
-    settings.includeUGC = false;
-    return Root::create(std::move(settings));
+    return create_private_overlay_root(fixture.root_settings(), directory, std::move(overlay));
 }
 
 const PlaceDungeonFlagAction FIRST_FLAG_ACTION{"transportFirst", "transportTarget", {3, 5}};
@@ -695,9 +688,8 @@ void expect_flag_actions(List<PlaceDungeonFlagAction> const& actions,
 
 const GameTestRegistration
     LUA_FLAG_REPLAY("ContextTransport", "LuaFlagSnapshotsAndActionReplay", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto root = make_flag_root(fixture, *directory);
         ASSERT_TRUE(root) << root.error().what();
         auto settings = UniverseSettings::create(**root);
@@ -763,9 +755,8 @@ const GameTestRegistration
 const GameTestRegistration FLAG_LOG_REENTRY(
     "ContextTransport", "FlagLogFailureKeepsCommittedActionsAndAllowsReentry",
     [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto root = make_flag_root(fixture, *directory);
         ASSERT_TRUE(root) << root.error().what();
         auto settings = UniverseSettings::create(**root);

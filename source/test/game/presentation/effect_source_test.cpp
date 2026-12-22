@@ -101,12 +101,8 @@ const GameTestRegistration EFFECT_SOURCE_PARTICLE_CACHE(
 const GameTestRegistration EFFECT_DUPLICATE_KINDS(
     "EffectSourceTest", "RejectsCaseAliasesInEitherFileOrder", [](GameTest& fixture) {
         for (bool reversed : {false, true}) {
-            auto directory = File::temporary_directory(fixture.root().random());
-            if (!GameTest::check(bool(directory), "create duplicate effect-source fixture"))
-                return;
-            auto cleanup = make_scope_exit([&] {
-                GameTest::check(bool(File::remove_all(*directory)), "remove duplicate fixture");
-            });
+            TestDirectory directory(fixture.root().random());
+            ASSERT_TRUE(directory);
             String mixed = R"({"kind":"Spark"})";
             String lower = R"({"kind":"spark"})";
             auto root = effect_test_root(fixture, *directory,
@@ -147,12 +143,8 @@ const GameTestRegistration EFFECT_DUPLICATE_KINDS(
 
 const GameTestRegistration EFFECT_DEFINITION_SNAPSHOTS(
     "EffectSourceTest", "ValidatesDefinitionOnUseAndKeepsRetiredSnapshots", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        if (!GameTest::check(bool(directory), "create effect-source snapshot fixture"))
-            return;
-        auto cleanup = make_scope_exit([&] {
-            GameTest::check(bool(File::remove_all(*directory)), "remove snapshot fixture");
-        });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto root = effect_test_root(
             fixture, *directory,
             {{"missing.effectsource", R"({"kind":"Missing"})"},
@@ -222,12 +214,8 @@ const GameTestRegistration EFFECT_DEFINITION_SNAPSHOTS(
 const GameTestRegistration EFFECT_PARTICLE_PAYLOAD(
     "EffectSourceTest", "ParticleHelperPreservesChoiceOrderPositionsAndRandomDraws",
     [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        if (!GameTest::check(bool(directory), "create effect particle fixture"))
-            return;
-        auto cleanup = make_scope_exit([&] {
-            GameTest::check(bool(File::remove_all(*directory)), "remove effect particle fixture");
-        });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto root = effect_test_root(
             fixture, *directory,
             {{"spark.particle",
@@ -303,12 +291,8 @@ const GameTestRegistration EFFECT_PARTICLE_PAYLOAD(
 const GameTestRegistration EFFECT_SOUND_PAYLOAD(
     "EffectSourceTest", "SoundHelperPreservesChoiceOrderPositionsAndRandomDraws",
     [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        if (!GameTest::check(bool(directory), "create effect sound fixture"))
-            return;
-        auto cleanup = make_scope_exit([&] {
-            GameTest::check(bool(File::remove_all(*directory)), "remove effect sound fixture");
-        });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto root = effect_test_root(fixture, *directory, {});
         if (!GameTest::check(bool(root), root ? "open effect sound fixture" : root.error().what()))
             return;
@@ -396,9 +380,8 @@ const GameTestRegistration PARTICLE_CATALOG_DUPLICATE_KINDS(
     [](GameTest& fixture) {
         for (bool reversed : {false, true}) {
             SCOPED_TRACE(reversed);
-            auto directory = File::temporary_directory(fixture.root().random());
+            TestDirectory directory(fixture.root().random());
             ASSERT_TRUE(directory);
-            auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
             String mixed = R"({"kind":"Spark","definition":{}})";
             String lower = R"({"kind":"spark","definition":{}})";
             auto root = effect_test_root(fixture, *directory,
@@ -432,9 +415,8 @@ const GameTestRegistration PARTICLE_CATALOG_DUPLICATE_KINDS(
 const GameTestRegistration PARTICLE_CATALOG_VARIANTS(
     "ParticleDatabase", "NamedAndInlineDirectAndReusableParticlesMatchEveryDraw",
     [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         String definition = R"({
       "type":"textured","image":"spark.png","size":20,"position":[21,22],
       "initialVelocity":[23,24],"finalVelocity":[25,26],"rotation":60,"angularVelocity":120,
@@ -521,9 +503,8 @@ const GameTestRegistration PARTICLE_CATALOG_VARIANTS(
 
 const GameTestRegistration EFFECT_IDENTITY_WIRE(
     "EffectSourceTest", "CanonicalRunningIdentityPreservesRawWireAndDisk", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto root = effect_test_root(
             fixture, *directory,
             {{"spark.effectsource",
@@ -591,9 +572,8 @@ const GameTestRegistration EFFECT_IDENTITY_WIRE(
 
 const GameTestRegistration EFFECT_EMISSION_RETRY(
     "EffectSourceTest", "RetriesOnlyUnacceptedEventsWithoutNewDraws", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto root = effect_test_root(
             fixture, *directory,
             {{"sample.particle",
@@ -686,9 +666,8 @@ const GameTestRegistration EFFECT_EMISSION_RETRY(
 
 const GameTestRegistration OBJECT_EVENT_RETRY(
     "ObjectRenderTest", "RetriesRejectedItemsAndPreservesRandomStream", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto root = effect_test_root(fixture, *directory,
                                      {{"event-retry-probe.object", R"({
       "objectName":"event-retry-probe","hasObjectItem":false,"health":10,
@@ -859,9 +838,8 @@ const GameTestRegistration OBJECT_EVENT_RETRY(
 
 const GameTestRegistration EFFECT_AUDIO_REPAIR(
     "EffectSourceTest", "AudioRepairResumesBatchAndPreservesLaterTick", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto root = effect_test_root(fixture, *directory,
                                      {{"sample.particle",
                                        R"({"kind":"sample","definition":{"type":"ember"}})"},

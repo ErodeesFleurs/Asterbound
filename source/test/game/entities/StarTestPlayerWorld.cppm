@@ -109,14 +109,7 @@ headless_player_root(GameTest& fixture, String const& directory, JsonArray patch
                          File::relative_to(quests, "quests.config.patch"));
     if (!initialQuests)
         return std::unexpected(std::move(initialQuests.error()));
-    auto settings = fixture.root_settings();
-    settings.assetSources.push_back(overlay);
-    settings.storageDirectory = File::relative_to(directory, "storage");
-    settings.runtimeConfigFile = {};
-    settings.logDirectory = {};
-    settings.logFile = {};
-    settings.includeUGC = false;
-    return Root::create(std::move(settings));
+    return create_private_overlay_root(fixture.root_settings(), directory, std::move(overlay));
 }
 
 }  // namespace Star

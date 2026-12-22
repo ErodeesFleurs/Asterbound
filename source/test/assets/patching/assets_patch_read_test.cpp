@@ -33,16 +33,10 @@ std::filesystem::path patch_fs_path(String const& path) {
 
 std::expected<void, StarException>
 write_json_patch_fixture(String const& directory, String const& suffix, String const& patch) {
-    for (auto const& [name, contents] :
-         std::array{std::pair{String("preload.config"), String("[]")},
-                    std::pair{String("target.json"), String(R"({"base":true})")},
-                    std::pair{String("target.json") + suffix, patch},
-                    std::pair{String("target.json.patch1"), String(R"({"later":true})")}}) {
-        auto written = File::write_file(contents, File::relative_to(directory, name));
-        if (!written)
-            return std::unexpected(std::move(written.error()));
-    }
-    return {};
+    return write_test_assets(directory, {{"preload.config", "[]"},
+                                         {"target.json", R"({"base":true})"},
+                                         {String("target.json") + suffix, patch},
+                                         {"target.json.patch1", R"({"later":true})"}});
 }
 
 std::expected<std::shared_ptr<Assets>, StarException>
@@ -55,21 +49,8 @@ patch_test_assets(GameTest& fixture, String const& directory, Logger& logger) {
 }
 
 struct PatchReadContext {
-    PatchReadContext() = default;
-    PatchReadContext(PatchReadContext const&) = delete;
-    PatchReadContext& operator=(PatchReadContext const&) = delete;
-
-    ~PatchReadContext() {
-        assets.reset();
-        if (!directory.empty())
-            EXPECT_TRUE(File::remove_all(directory));
-    }
-
-    std::expected<void, StarException> init(GameTest& fixture, String const& suffix) {
-        auto created = File::temporary_directory(fixture.root().random());
-        if (!created)
-            return std::unexpected(std::move(created.error()));
-        directory = std::move(*created);
+    std::expected<void, StarException> init(GameTest& fixture, String const& directory,
+                                            String const& suffix) {
         auto written =
             write_json_patch_fixture(directory, suffix,
                                      suffix == ".patch"
@@ -85,7 +66,6 @@ struct PatchReadContext {
         return {};
     }
 
-    String directory;
     String patchPath;
     Logger logger;
     std::shared_ptr<Assets> assets;
@@ -140,9 +120,8 @@ write_patch_provider(String const& directory,
 const GameTestRegistration INHERITED_PATCH_READS(
     "AssetsPatchReadTest", "InheritedSelectorsReplayNestedReadsAndRejectStatefulResults",
     [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto base = File::relative_to(*directory, "base");
         ASSERT_TRUE(write_patch_provider(
             base,
@@ -242,9 +221,8 @@ const GameTestRegistration INHERITED_PATCH_READS(
 
 const GameTestRegistration QUEUED_PATCH_READS(
     "AssetsPatchReadTest", "QueuedSelectorsReplayNestedAndSharedChunkReads", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto base = File::relative_to(*directory, "base");
         ASSERT_TRUE(write_patch_provider(
             base,
@@ -312,9 +290,8 @@ const GameTestRegistration QUEUED_PATCH_READS(
 
 const GameTestRegistration FRAME_AND_DIRECTIVE_READS(
     "AssetsPatchReadTest", "CachedImageReplaysAliasReferenceAndFrameSearch", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         ASSERT_TRUE(write_image_patch_fixture(fixture, *directory, R"(
             function patch(image) assets.exists("/flip.config") return image end
         )"));
@@ -359,9 +336,8 @@ const GameTestRegistration FRAME_AND_DIRECTIVE_READS(
 const GameTestRegistration FALLBACK_READS(
     "AssetsPatchReadTest", "CachedPlaceholderRetainsMissingAndReplacementInputs",
     [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         ASSERT_TRUE(write_image_patch_fixture(fixture, *directory, R"(
             function patch(image) assets.exists("/placeholder.config") return image end
         )"));
@@ -388,9 +364,8 @@ const GameTestRegistration FALLBACK_READS(
 
 const GameTestRegistration RETRIED_PATCH_READS(
     "AssetsPatchReadTest", "SupersededDecoderDoesNotLeakReadsIntoRetry", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto base = File::relative_to(*directory, "base");
         ASSERT_TRUE(write_patch_provider(base, {{"preload.config", "[]"},
                                                 {"target.json", "{}"},
@@ -441,9 +416,8 @@ const GameTestRegistration RETRIED_PATCH_READS(
 
 const GameTestRegistration FAILED_PATCH_READS(
     "AssetsPatchReadTest", "CachedFailureAndEmptyScansKeepTheirOwnInputs", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto base = File::relative_to(*directory, "base");
         ASSERT_TRUE(write_patch_provider(base, {{"preload.config", "[]"},
                                                 {"target.json", "{}"},
@@ -476,9 +450,8 @@ const GameTestRegistration FAILED_PATCH_READS(
 
 const GameTestRegistration SHARED_FRAME_FILES(
     "AssetsTest", "UnpatchedFrameFilesShareAndParseErrorsRemainRetryable", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto base = File::relative_to(*directory, "base");
         ASSERT_TRUE(write_patch_provider(base, {{"preload.config", "[]"},
                                                 {"default.frames", "{}"},
@@ -515,9 +488,8 @@ const GameTestRegistration SHARED_FRAME_FILES(
 const GameTestRegistration STATEFUL_FRAME_FILES(
     "AssetsTest", "StatefulFramePatchesKeepPerImageExecutionAndRequestSpelling",
     [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto base = File::relative_to(*directory, "base");
         ASSERT_TRUE(write_patch_provider(base, {{"preload.config", "[]"},
                                                 {"default.frames", "{}"},
@@ -546,9 +518,8 @@ const GameTestRegistration STATEFUL_FRAME_FILES(
 const GameTestRegistration CATALOG_FRAME_FILES(
     "AssetsTest", "LoadScriptsInvalidatePositiveNegativeAndPatchedFrameSelections",
     [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto base = File::relative_to(*directory, "base");
         ASSERT_TRUE(write_patch_provider(
             base,
@@ -587,9 +558,8 @@ const GameTestRegistration ASSETS_REMOVED_LOOSE_JSON_PATCHES(
     "AssetsPatchReadTest", "RemovedLooseJsonPatchesKeepBaseAndLaterPatch", [](GameTest& fixture) {
         for (String const& suffix : {String(".patch"), String(".patch.lua")}) {
             SCOPED_TRACE(suffix.utf8());
-            auto directory = File::temporary_directory(fixture.root().random());
+            TestDirectory directory(fixture.root().random());
             ASSERT_TRUE(directory);
-            auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
             auto patch = suffix == ".patch"
                              ? String(R"({"removed":true})")
                              : String("function patch(data) data.removed = true return data end");
@@ -607,9 +577,8 @@ const GameTestRegistration ASSETS_REMOVED_LOOSE_JSON_PATCHES(
 
 const GameTestRegistration ASSETS_NESTED_PATCH_GROUPS(
     "AssetsPatchReadTest", "NestedGroupsCommitOnlySuccessfulGroups", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         ASSERT_TRUE(write_json_patch_fixture(*directory, ".patch", R"([
       {"op":"add","path":"/before","value":true},
       [
@@ -636,9 +605,8 @@ const GameTestRegistration ASSETS_NESTED_PATCH_GROUPS(
 
 const GameTestRegistration ASSETS_PATCH_BURST(
     "AssetsPatchReadTest", "OrderedFilesKeepGroupRollbackAndLuaBoundaries", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto base = File::relative_to(*directory, "base");
         ASSERT_TRUE(
             write_patch_provider(base,
@@ -706,9 +674,8 @@ const GameTestRegistration ASSETS_PATCH_BURST(
 const GameTestRegistration ASSETS_REMOVED_CACHED_LUA_PATCH(
     "AssetsPatchReadTest", "RemovedCachedLuaPatchIsNotInvokedForAnotherTarget",
     [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         ASSERT_TRUE(
             write_json_patch_fixture(*directory, ".patch.lua",
                                      "function patch(data) data.removed = true return data end"));
@@ -741,9 +708,8 @@ const GameTestRegistration ASSETS_PATCH_SYNTAX_AND_RUNTIME_ERRORS(
                                   String("function patch(data) error('deliberate patch failure') "
                                          "end")}}) {
             SCOPED_TRACE(patch.utf8());
-            auto directory = File::temporary_directory(fixture.root().random());
+            TestDirectory directory(fixture.root().random());
             ASSERT_TRUE(directory);
-            auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
             ASSERT_TRUE(write_json_patch_fixture(*directory, suffix, patch));
             Logger logger;
             auto assets = patch_test_assets(fixture, *directory, logger);
@@ -758,8 +724,10 @@ const GameTestRegistration ASSETS_PATCH_REPLACED_WITH_DIRECTORY(
     "AssetsPatchReadTest", "PatchReplacedWithDirectoryRemainsFailure", [](GameTest& fixture) {
         for (String const& suffix : {String(".patch"), String(".patch.lua")}) {
             SCOPED_TRACE(suffix.utf8());
+            TestDirectory directory(fixture.root().random());
+            ASSERT_TRUE(directory);
             PatchReadContext setup;
-            auto initialized = setup.init(fixture, suffix);
+            auto initialized = setup.init(fixture, *directory, suffix);
             ASSERT_TRUE(initialized) << initialized.error().what();
             auto const& patchPath = setup.patchPath;
             ASSERT_TRUE(File::remove(patchPath));
@@ -776,13 +744,15 @@ const GameTestRegistration ASSETS_PATCH_REPLACED_WITH_BROKEN_SYMLINK(
     "AssetsPatchReadTest", "PatchReplacedWithBrokenSymlinkRemainsFailure", [](GameTest& fixture) {
         for (String const& suffix : {String(".patch"), String(".patch.lua")}) {
             SCOPED_TRACE(suffix.utf8());
+            TestDirectory directory(fixture.root().random());
+            ASSERT_TRUE(directory);
             PatchReadContext setup;
-            auto initialized = setup.init(fixture, suffix);
+            auto initialized = setup.init(fixture, *directory, suffix);
             ASSERT_TRUE(initialized) << initialized.error().what();
             auto const& patchPath = setup.patchPath;
             ASSERT_TRUE(File::remove(patchPath));
             std::error_code ec;
-            std::filesystem::create_symlink(patch_fs_path(File::relative_to(setup.directory,
+            std::filesystem::create_symlink(patch_fs_path(File::relative_to(*directory,
                                                                             "absent-link-target")),
                                             patch_fs_path(patchPath), ec);
             if (ec)
@@ -800,8 +770,10 @@ const GameTestRegistration ASSETS_UNREADABLE_PATCH(
     "AssetsPatchReadTest", "UnreadablePatchRemainsFailure", [](GameTest& fixture) {
         for (String const& suffix : {String(".patch"), String(".patch.lua")}) {
             SCOPED_TRACE(suffix.utf8());
+            TestDirectory directory(fixture.root().random());
+            ASSERT_TRUE(directory);
             PatchReadContext setup;
-            auto initialized = setup.init(fixture, suffix);
+            auto initialized = setup.init(fixture, *directory, suffix);
             ASSERT_TRUE(initialized) << initialized.error().what();
             auto path = patch_fs_path(setup.patchPath);
             std::error_code ec;
@@ -827,9 +799,8 @@ const GameTestRegistration ASSETS_UNREADABLE_PATCH(
 const GameTestRegistration ASSETS_REMOVED_LOOSE_IMAGE_LUA_PATCH(
     "AssetsPatchReadTest", "RemovedLooseImageLuaPatchKeepsPixelsAndLaterPatch",
     [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         ASSERT_TRUE(
             write_image_patch_fixture(fixture, *directory,
                                       "function patch(image) return image:process('?flipx') end"));
@@ -854,9 +825,8 @@ const GameTestRegistration ASSETS_IMAGE_LUA_PATCH_ERRORS(
              {String("function patch(image) this is not Lua end"),
               String("function patch(image) error('deliberate image patch failure') end")}) {
             SCOPED_TRACE(patch.utf8());
-            auto directory = File::temporary_directory(fixture.root().random());
+            TestDirectory directory(fixture.root().random());
             ASSERT_TRUE(directory);
-            auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
             ASSERT_TRUE(write_image_patch_fixture(fixture, *directory, patch));
             Logger logger;
             auto assets = patch_test_assets(fixture, *directory, logger);
@@ -869,9 +839,8 @@ const GameTestRegistration ASSETS_IMAGE_LUA_PATCH_ERRORS(
 const GameTestRegistration REENTRANT_IMAGE_PATCH_CONTEXT(
     "AssetsPatchReadTest", "ImageAndJsonShareContextAfterReentrantChunkLoad",
     [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         ASSERT_TRUE(write_image_patch_fixture(fixture, *directory, R"lua(
             local sum = 0
             for i = 1, 32 do
@@ -1028,9 +997,8 @@ const GameTestRegistration ASSETS_LUA_PATCH_PROVIDER(
 const GameTestRegistration ASSETS_MISSING_RESOURCE_SUMMARY(
     "AssetsPatchReadTest", "MissingResourceKeepsUnderlyingReasonInStructuredSummary",
     [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         ASSERT_TRUE(
             File::write_file(String("[]"), File::relative_to(*directory, "preload.config")));
         Logger logger;
@@ -1050,9 +1018,8 @@ const GameTestRegistration ASSETS_MISSING_RESOURCE_SUMMARY(
 const GameTestRegistration ASSETS_SOURCE_SPECIFIC_PATCH_REPLACEMENT(
     "AssetsPatchReadTest", "SourceSpecificReplacementPreservesOrderAndSameContextReads",
     [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto base = File::relative_to(*directory, "base");
         auto original = File::relative_to(*directory, "original");
         auto shadow = File::relative_to(*directory, "shadow");
@@ -1135,9 +1102,8 @@ const GameTestRegistration ASSETS_SOURCE_SPECIFIC_PATCH_REPLACEMENT(
 const GameTestRegistration ASSETS_REPLACE_PREVIOUSLY_FAILED_PATCH(
     "AssetsPatchReadTest", "SourceSpecificReplacementInvalidatesEarlierFailure",
     [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto base = File::relative_to(*directory, "base");
         auto repair = File::relative_to(*directory, "repair");
         ASSERT_TRUE(
@@ -1170,9 +1136,8 @@ const GameTestRegistration ASSETS_REPLACE_PREVIOUSLY_FAILED_PATCH(
 
 const GameTestRegistration ASSETS_REPLACEMENT_PATCH_PROVIDER(
     "AssetsPatchReadTest", "ReplacementFailureUsesHeldReplacementProvider", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto base = File::relative_to(*directory, "base");
         auto replacement = File::relative_to(*directory, "replacement");
         auto shadow = File::relative_to(*directory, "shadow");
@@ -1223,9 +1188,8 @@ const GameTestRegistration ASSETS_REPLACEMENT_PATCH_PROVIDER(
 const GameTestRegistration FROZEN_SHADOWED_PATCH_DELTA(
     "AssetsPatchReadTest", "HiddenPatchEditInvalidatesTargetButNotRawWinner",
     [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto base = File::relative_to(*directory, "base");
         auto overlay = File::relative_to(*directory, "overlay");
         ASSERT_TRUE(write_patch_provider(base, {{"_metadata", R"({"name":"first"})"},
@@ -1258,9 +1222,8 @@ const GameTestRegistration FROZEN_SHADOWED_PATCH_DELTA(
 const GameTestRegistration JSON_FIELD_PROVENANCE(
     "AssetsPatchReadTest", "JsonFieldFailureKeepsSelectedProviderAndCandidatePatches",
     [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto original = File::relative_to(*directory, "original");
         auto overlay = File::relative_to(*directory, "overlay");
         ASSERT_TRUE(
@@ -1301,9 +1264,8 @@ const GameTestRegistration JSON_FIELD_PROVENANCE(
 
 const GameTestRegistration ASSETS_SOURCE_BYTES_READ_FAILURE(
     "AssetsPatchReadTest", "SourceBytesReadFailureKeepsRequestedProvider", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto original = File::relative_to(*directory, "original");
         auto shadow = File::relative_to(*directory, "shadow");
         ASSERT_TRUE(write_patch_provider(
@@ -1350,9 +1312,8 @@ const GameTestRegistration ASSETS_SOURCE_BYTES_READ_FAILURE(
 const GameTestRegistration ASSETS_RETARGET_SOURCE_SPECIFIC_PATCH(
     "AssetsPatchReadTest", "SourceSpecificRetargetAppendsAndPreservesForeignPatches",
     [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto base = File::relative_to(*directory, "base");
         auto original = File::relative_to(*directory, "original");
         auto foreign = File::relative_to(*directory, "foreign");
@@ -1423,9 +1384,8 @@ const GameTestRegistration ASSETS_RETARGET_SOURCE_SPECIFIC_PATCH(
 const GameTestRegistration ASSETS_LOAD_SCRIPT_REPLACEMENT(
     "AssetsPatchReadTest", "LoadScriptReplacementPreservesDeclarationsAndProviderIsolation",
     [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto original = File::relative_to(*directory, "original");
         auto shadow = File::relative_to(*directory, "shadow");
         auto repair = File::relative_to(*directory, "repair");
@@ -1502,9 +1462,8 @@ const GameTestRegistration ASSETS_LOAD_SCRIPT_REPLACEMENT_PROVIDER(
     [](GameTest& fixture) {
         for (bool syntax : {false, true}) {
             SCOPED_TRACE(syntax ? "compile" : "invoke");
-            auto directory = File::temporary_directory(fixture.root().random());
+            TestDirectory directory(fixture.root().random());
             ASSERT_TRUE(directory);
-            auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
             auto original = File::relative_to(*directory, "original");
             auto replacement = File::relative_to(*directory, "replacement");
             auto shadow = File::relative_to(*directory, "shadow");
@@ -1588,9 +1547,8 @@ const GameTestRegistration ASSETS_LOAD_SCRIPT_REPLACEMENT_PROVIDER(
 const GameTestRegistration ASSETS_PACKED_SOURCE_BYTES(
     "AssetsPatchReadTest", "SourceBytesPreservesExactPackedMembershipAndRawBinary",
     [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto original = File::relative_to(*directory, "original");
         auto shadow = File::relative_to(*directory, "shadow");
         auto packed = File::relative_to(*directory, "original.pak");
@@ -1635,9 +1593,8 @@ const GameTestRegistration ASSETS_PACKED_SOURCE_BYTES(
 const GameTestRegistration GUARDED_COLLECTION_REPAIRS(
     "AssetsPatchReadTest", "CollectionRepairsKeepUnknownContentAndRejectPartialEdits",
     [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto known = File::relative_to(*directory, "known");
         auto future = File::relative_to(*directory, "future");
         auto foreign = File::relative_to(*directory, "foreign");
@@ -1769,9 +1726,8 @@ const GameTestRegistration GUARDED_COLLECTION_REPAIRS(
 
 const GameTestRegistration STAGED_PATCH_RESULTS(
     "AssetsPatchReadTest", "StagedPatchesKeepTargetBytesAndImageResults", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto base = File::relative_to(*directory, "base");
         ASSERT_TRUE(
             write_patch_provider(base,

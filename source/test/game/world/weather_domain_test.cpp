@@ -115,13 +115,10 @@ weather_transition_root(GameTest& fixture, String const& directory) {
         if (!written)
             return std::unexpected(std::move(written.error()));
     }
-    auto settings = fixture.root_settings();
+    auto settings = private_root_settings(fixture.root_settings(), directory);
+    settings.logDirectory = fixture.root_settings().logDirectory;
     settings.assetDirectories.clear();
     settings.assetSources = {overlay};
-    settings.storageDirectory = File::relative_to(directory, "storage");
-    settings.runtimeConfigFile = {};
-    settings.logFile = {};
-    settings.includeUGC = false;
     settings.mixRandomEntropy = false;
     return Root::create(std::move(settings));
 }
@@ -137,9 +134,8 @@ void expect_active_weather(ServerWeather const& weather, std::optional<String> e
 const GameTestRegistration WEATHER_REGION_CHANGES(
     "WeatherDomainTest", "ProjectileSectionsFollowCallbacksAndGeometryChanges",
     [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto overlay = File::relative_to(*directory, "assets");
         ASSERT_TRUE(File::create_directory(overlay));
         String config(R"({
@@ -152,12 +148,8 @@ const GameTestRegistration WEATHER_REGION_CHANGES(
             ]
         })");
         ASSERT_TRUE(File::write_file(config, File::relative_to(overlay, "regionChanges.weather")));
-        auto settings = fixture.root_settings();
-        settings.assetSources.push_back(overlay);
-        settings.storageDirectory = File::relative_to(*directory, "storage");
-        settings.runtimeConfigFile = {};
-        settings.logFile = {};
-        settings.includeUGC = false;
+        auto settings = private_root_settings(fixture.root_settings(), *directory, overlay);
+        settings.logDirectory = fixture.root_settings().logDirectory;
         settings.mixRandomEntropy = false;
         auto root = Root::create(std::move(settings));
         ASSERT_TRUE(root) << root.error().what();
@@ -201,9 +193,8 @@ const GameTestRegistration WEATHER_REGION_CHANGES(
 
 const GameTestRegistration WEATHER_FORCE_RESCHEDULE(
     "WeatherDomainTest", "UnforceSchedulesCurrentWeather", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto root = weather_transition_root(fixture, *directory);
         ASSERT_TRUE(root) << root.error().what();
         auto server = ServerWeather::create(**root);
@@ -266,9 +257,8 @@ const GameTestRegistration WEATHER_FORCE_RESCHEDULE(
 
 const GameTestRegistration WEATHER_FAILED_TRANSITION(
     "WeatherDomainTest", "FailedWeatherTransitionsKeepActiveState", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto root = weather_transition_root(fixture, *directory);
         ASSERT_TRUE(root) << root.error().what();
         auto server = ServerWeather::create(**root);
@@ -312,9 +302,8 @@ const GameTestRegistration WEATHER_FAILED_TRANSITION(
 
 const GameTestRegistration WEATHER_TRANSITION_DRAW_ORDER(
     "WeatherDomainTest", "ManualAndAutomaticWeatherKeepDrawOrder", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto root = weather_transition_root(fixture, *directory);
         ASSERT_TRUE(root) << root.error().what();
         auto server = ServerWeather::create(**root);
@@ -559,12 +548,8 @@ const GameTestRegistration TERRAFORM_RETRY(
                            "install a valid sky config patch"))
             return;
 
-        auto settings = fixture.root_settings();
-        settings.assetSources.push_back(overlay);
-        settings.storageDirectory = File::relative_to(*directory, "storage");
-        settings.runtimeConfigFile = {};
-        settings.logFile = {};
-        settings.includeUGC = false;
+        auto settings = private_root_settings(fixture.root_settings(), *directory, overlay);
+        settings.logDirectory = fixture.root_settings().logDirectory;
         settings.mixRandomEntropy = false;
         auto isolated = Root::create(std::move(settings));
         if (!fixture.check(bool(isolated),

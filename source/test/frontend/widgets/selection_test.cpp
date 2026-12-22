@@ -50,9 +50,8 @@ namespace {
 #if defined(__linux__)
 void exercise_stale_character_selection(GameTest& fixture, Application const& application) {
     auto& root = fixture.root();
-    auto directory = File::temporary_directory(root.random());
+    TestDirectory directory(root.random());
     ASSERT_TRUE(directory);
-    auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
     auto config = root.configuration();
     ASSERT_TRUE(config);
     ASSERT_TRUE((*config)->set("bindings", JsonObject{}));

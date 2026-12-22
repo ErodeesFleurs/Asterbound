@@ -152,6 +152,18 @@ import star.player_factory;
 
 namespace Star {
 
+std::expected<std::shared_ptr<Player>, StarException> create_test_player(Root& root) {
+    auto factory = root.content().get<PlayerFactory>();
+    if (!factory)
+        return std::unexpected(std::move(factory.error()));
+    auto player = (*factory)->create();
+    if (!player)
+        return std::unexpected(std::move(player.error()));
+    if (auto finalized = (*player)->finalize_creation(); !finalized)
+        return std::unexpected(std::move(finalized.error()));
+    return player;
+}
+
 TestUniverse::TestUniverse(Vec2U clientWindowSize) : clientWindowSize_(clientWindowSize) {}
 
 std::expected<std::unique_ptr<TestUniverse>, StarException>
@@ -192,16 +204,10 @@ TestUniverse::create(Root& root, Vec2U clientWindowSize, bool forceLegacy,
     auto started = fixture->server_->start();
     if (!started)
         return std::unexpected(std::move(started.error()));
-    auto playerFactory = root.content().get<PlayerFactory>();
-    if (!playerFactory)
-        return std::unexpected(std::move(playerFactory.error()));
-    auto player = (*playerFactory)->create();
+    auto player = create_test_player(root);
     if (!player)
         return std::unexpected(std::move(player.error()));
     fixture->mainPlayer_ = std::move(*player);
-    auto finalized = fixture->mainPlayer_->finalize_creation();
-    if (!finalized)
-        return std::unexpected(std::move(finalized.error()));
     // A player only carries a ship species once it has been saved and loaded
     // (Player::diskStore falls back to the identity species, Player's save/load
     // ctor reads it back), which is what the real client always does

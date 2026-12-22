@@ -25,6 +25,7 @@ import star.assets;
 import star.root_base;
 import star.configuration;
 import star.root;
+import star.test_universe;
 import star.content_runtime;
 
 #include "gtest/gtest.h"
@@ -439,11 +440,8 @@ const GameTestRegistration INVENTORY_FULL_BAGS_ACCEPT_SWAP_MATERIAL(
         auto database = root.content().get<ItemDatabase>();
         if (!fixture.check(factory && assets && database, "load player and inventory resources"))
             return;
-        auto directory = File::temporary_directory(root.random());
-        if (!fixture.check(bool(directory), "create isolated statistics directory"))
-            return;
-        auto cleanup = make_scope_exit(
-            [&] { fixture.check(bool(File::remove_all(*directory)), "remove pickup statistics"); });
+        TestDirectory directory(root.random());
+        ASSERT_TRUE(directory);
         auto statistics = Statistics::create(root, *directory);
         auto player = (*factory)->create();
         if (!fixture.check(player && statistics, "create pickup player and statistics"))
@@ -778,9 +776,8 @@ const GameTestRegistration FILTERED_LUA_CONSUMPTION(
 const GameTestRegistration
     CRAFTING_BATCH_ACCOUNTING("ItemTest", "CraftingBatchAccounting", [](GameTest& fixture) {
         auto& root = fixture.root();
-        auto directory = File::temporary_directory(root.random());
+        TestDirectory directory(root.random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto statistics = Statistics::create(root, *directory);
         ASSERT_TRUE(statistics);
         auto db = root.content().get<ItemDatabase>();
@@ -1401,11 +1398,8 @@ const GameTestRegistration INVENTORY_DELTA_VISIBILITY(
         auto world = WorldServer::create(root, Vec2U(2048, 2048), std::move(*storage));
         ASSERT_TRUE(world);
         auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
-        auto factory = root.content().get<PlayerFactory>();
-        ASSERT_TRUE(factory);
-        auto player = (*factory)->create();
-        ASSERT_TRUE(player);
-        ASSERT_TRUE((*player)->finalize_creation());
+        auto player = create_test_player(root);
+        ASSERT_TRUE(player) << player.error().what();
         Entity& entity = **player;
         ASSERT_TRUE(entity.init(**world, 100, EntityMode::Slave));
         auto uninit = make_scope_exit([&] { EXPECT_TRUE(entity.uninit()); });

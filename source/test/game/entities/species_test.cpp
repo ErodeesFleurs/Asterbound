@@ -82,9 +82,8 @@ namespace {
 
 template <std::invocable<Root&, String const&> Run>
 void with_species_assets(GameTest& fixture, Run&& run) {
-    auto directory = File::temporary_directory(fixture.root().random());
-    ASSERT_TRUE(directory) << directory.error().what();
-    auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+    TestDirectory directory(fixture.root().random());
+    ASSERT_TRUE(directory);
     auto const overlay = File::relative_to(*directory, "assets");
     ASSERT_TRUE(File::create_directories(File::relative_to(overlay, "names")));
     ASSERT_TRUE(File::write_file(String("[]"), File::relative_to(overlay, "preload.config")));
@@ -100,14 +99,9 @@ void with_species_assets(GameTest& fixture, Run&& run) {
                            R"({"marker":"old","personalities":[["idle.1","idle.2",[1,2],[3,4]]]})"),
                        File::relative_to(overlay, "test-humanoid.config")));
 
-    auto settings = fixture.root_settings();
+    auto settings = private_root_settings(fixture.root_settings(), *directory);
     settings.assetDirectories.clear();
     settings.assetSources = {overlay};
-    settings.storageDirectory = File::relative_to(*directory, "storage");
-    settings.logDirectory = {};
-    settings.logFile = {};
-    settings.runtimeConfigFile = {};
-    settings.includeUGC = false;
     settings.mixRandomEntropy = false;
     auto root = Root::create(std::move(settings));
     ASSERT_TRUE(root) << root.error().what();
@@ -595,9 +589,8 @@ TEST(HumanoidEmoteTest, WireAndAssetLayout) {
 
 const GameTestRegistration
     GENERATOR_CONTRACT("NameGeneratorTest", "RulesFilteringAndSeededMarkov", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto const overlay = File::relative_to(*directory, "assets");
         ASSERT_TRUE(File::create_directories(File::relative_to(overlay, "names")));
         auto write = [&](String const& name, String const& contents) {
@@ -639,14 +632,9 @@ const GameTestRegistration
         ASSERT_TRUE(retryRules) << retryRules.error().what();
         ASSERT_NO_FATAL_FAILURE(write("retry.config", *retryRules));
 
-        auto settings = fixture.root_settings();
+        auto settings = private_root_settings(fixture.root_settings(), *directory);
         settings.assetDirectories.clear();
         settings.assetSources = {overlay};
-        settings.storageDirectory = File::relative_to(*directory, "storage");
-        settings.logDirectory = {};
-        settings.logFile = {};
-        settings.runtimeConfigFile = {};
-        settings.includeUGC = false;
         auto root = Root::create(settings);
         ASSERT_TRUE(root) << root.error().what();
         auto generator = (*root)->content().construct<PatternedNameGenerator>();

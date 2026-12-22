@@ -1526,9 +1526,8 @@ const GameTestRegistration VEHICLE_ANIMATION_SHUTDOWN(
             std::vector<std::string> animationHooks;
         };
 
-        auto directory = File::temporary_directory(fixture.root().random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto overlay = File::relative_to(*directory, "assets");
         ASSERT_TRUE(File::create_directory(overlay));
         auto write = [&](String const& name, String const& content) {
@@ -1557,14 +1556,7 @@ const GameTestRegistration VEHICLE_ANIMATION_SHUTDOWN(
       sb.logInfo("vehicle probe animation shutdown: " .. self.id)
     end
   )LUA"));
-        auto settings = fixture.root_settings();
-        settings.assetSources.push_back(overlay);
-        settings.storageDirectory = File::relative_to(*directory, "storage");
-        settings.runtimeConfigFile = {};
-        settings.logDirectory = {};
-        settings.logFile = {};
-        settings.includeUGC = false;
-        auto root = Root::create(std::move(settings));
+        auto root = create_private_overlay_root(fixture.root_settings(), *directory, overlay);
         ASSERT_TRUE(root) << root.error().what();
         auto universe = TestUniverse::create(**root, {100, 100});
         ASSERT_TRUE(universe) << universe.error().what();
@@ -1840,23 +1832,19 @@ std::expected<Root::Settings, StarException> binding_test_settings(GameTest& fix
         return std::unexpected(std::move(r.error()));
     if (auto r = File::write_file(String("[]"), File::relative_to(assets, "preload.config")); !r)
         return std::unexpected(std::move(r.error()));
-    auto settings = fixture.root_settings();
+    auto settings = private_root_settings(fixture.root_settings(), directory, {}, "input.config");
+    settings.logDirectory = fixture.root_settings().logDirectory;
     settings.assetDirectories.clear();
     settings.assetSources = {assets};
     settings.assetsSettings.workerPoolSize = 1;
-    settings.storageDirectory = File::relative_to(directory, "storage");
-    settings.runtimeConfigFile = String("input.config");
-    settings.logFile = {};
-    settings.includeUGC = false;
     return settings;
 }
 
 const GameTestRegistration LUA_CONTENT_PUBLICATION(
     "LuaComponentLifecycle", "CandidateIsolationAndNestedReloadUseOnePublication",
     [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto settings = binding_test_settings(fixture, *directory);
         ASSERT_TRUE(settings);
         auto assets = settings->assetSources[0];
@@ -1989,9 +1977,8 @@ const GameTestRegistration LUA_CONTENT_PUBLICATION(
 
 const GameTestRegistration FAILED_BINDING_RELOAD(
     "InputBindings", "FailedAssetReloadKeepsHeldEntriesAndMappings", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto settings = binding_test_settings(fixture, *directory);
         ASSERT_TRUE(settings);
         auto const& assets = settings->assetSources[0];
@@ -2044,9 +2031,8 @@ const GameTestRegistration FAILED_BINDING_RELOAD(
 
 const GameTestRegistration LITERAL_BINDING_IDS(
     "InputBindings", "LiteralOverridesPreserveSiblingsAcrossColdStart", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto settings = binding_test_settings(fixture, *directory);
         ASSERT_TRUE(settings);
         ASSERT_TRUE(
@@ -2108,9 +2094,8 @@ const GameTestRegistration LITERAL_BINDING_IDS(
 const GameTestRegistration FAILED_BINDING_WRITE(
     "InputBindings", "FailedConfigurationReloadKeepsWritableBindingsAndHeldSource",
     [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto settings = binding_test_settings(fixture, *directory);
         ASSERT_TRUE(settings);
         auto path = File::relative_to(settings->storageDirectory, *settings->runtimeConfigFile);
@@ -2602,9 +2587,8 @@ const GameTestRegistration CLOSED_WORKER_MESSAGES(
 const GameTestRegistration THREAD_CALLBACK_CHANGES(
     "LuaComponentLifecycle", "RunningChildrenRejectCallbackChangesWithoutPartialApplication",
     [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto removeDirectory = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto overlay = File::relative_to(*directory, "assets");
         ASSERT_TRUE(File::create_directory(overlay));
         ASSERT_TRUE(File::write_file(String(R"LUA(
@@ -2615,14 +2599,8 @@ const GameTestRegistration THREAD_CALLBACK_CHANGES(
       end
     )LUA"),
                                      File::relative_to(overlay, "thread-callbacks.lua")));
-        auto settings = fixture.root_settings();
-        settings.assetSources.push_back(overlay);
-        settings.storageDirectory = File::relative_to(*directory, "storage");
-        settings.runtimeConfigFile = String("thread-callbacks.config");
-        settings.logDirectory = {};
-        settings.logFile = {};
-        settings.includeUGC = false;
-        auto root = Root::create(std::move(settings));
+        auto root = create_private_overlay_root(
+            fixture.root_settings(), *directory, overlay, "thread-callbacks.config");
         ASSERT_TRUE(root);
         auto luaRoot = LuaRoot::create(**root);
         ASSERT_TRUE(luaRoot);
@@ -2690,9 +2668,8 @@ const GameTestRegistration THREAD_CALLBACK_CHANGES(
 const GameTestRegistration WORKER_CHAINED_REPLY_CLOSURE(
     "LuaComponentLifecycle", "ActualWorkerClosureCancelsDelegatedReplyWithoutCancellingProducer",
     [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto removeDirectory = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto overlay = File::relative_to(*directory, "assets");
         ASSERT_TRUE(File::create_directory(overlay));
         ASSERT_TRUE(File::write_file(String(R"LUA(
@@ -2701,14 +2678,8 @@ const GameTestRegistration WORKER_CHAINED_REPLY_CLOSURE(
       end
     )LUA"),
                                      File::relative_to(overlay, "p6-worker.lua")));
-        auto settings = fixture.root_settings();
-        settings.assetSources.push_back(overlay);
-        settings.storageDirectory = File::relative_to(*directory, "storage");
-        settings.runtimeConfigFile = String("p6-worker.config");
-        settings.logDirectory = {};
-        settings.logFile = {};
-        settings.includeUGC = false;
-        auto root = Root::create(std::move(settings));
+        auto root = create_private_overlay_root(
+            fixture.root_settings(), *directory, overlay, "p6-worker.config");
         ASSERT_TRUE(root);
         auto producer = RpcPromise<Json>::make_pair();
         std::promise<void> entered;
@@ -3026,9 +2997,8 @@ const GameTestRegistration
 const GameTestRegistration
     BEHAVIOR_MODULES("Behavior", "ModuleCyclesAndEmptyComposites", [](GameTest& fixture) {
         auto& root = fixture.root();
-        auto directory = File::temporary_directory(root.random());
+        TestDirectory directory(root.random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto put = [&](String const& name, String const& data) {
             return File::write_file(data, File::relative_to(*directory, name));
         };

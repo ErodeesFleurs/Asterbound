@@ -201,9 +201,8 @@ const GameTestRegistration SIGNED_BROADCAST_LIFECYCLE(
 
 const GameTestRegistration
     LUA_CONFIGURATION_PATHS("RootTest", "LuaConfigurationPaths", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto settings = isolation_settings(fixture.root_settings(), *directory, "lua-paths");
         ASSERT_TRUE(settings) << settings.error().what();
         auto root = Root::create(std::move(*settings));
@@ -349,9 +348,8 @@ const GameTestRegistration MOD_PUBLICATION(
 
 const GameTestRegistration MOD_STORAGE_METADATA_RELOAD(
     "RootTest", "ModStorageMetadataReloadKeepsSourceIdentity", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto mods = File::relative_to(*directory, "mods");
         auto source = File::relative_to(mods, "source");
         auto metadata = File::relative_to(source, "_metadata");
@@ -359,14 +357,9 @@ const GameTestRegistration MOD_STORAGE_METADATA_RELOAD(
         ASSERT_TRUE(File::create_directory(source));
         ASSERT_TRUE(File::write_file(String(R"({"name":"OriginalOwner"})"), metadata));
         ASSERT_TRUE(File::write_file(String("[]"), File::relative_to(source, "preload.config")));
-        auto settings = fixture.root_settings();
+        auto settings = private_root_settings(fixture.root_settings(), *directory);
         settings.assetDirectories = {mods};
         settings.assetSources.clear();
-        settings.storageDirectory = File::relative_to(*directory, "storage");
-        settings.runtimeConfigFile = {};
-        settings.logDirectory = {};
-        settings.logFile = {};
-        settings.includeUGC = false;
         auto root = Root::create(std::move(settings));
         ASSERT_TRUE(root) << root.error().what();
         auto oldAssets = (*root)->assets();
@@ -445,9 +438,8 @@ const GameTestRegistration
 
 const GameTestRegistration
     LUA_HTTP_CANCELLATION("RootTest", "LuaHttpCancellation", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto settings = isolation_settings(fixture.root_settings(), *directory, "http");
         ASSERT_TRUE(settings) << settings.error().what();
         auto root = Root::create(std::move(*settings));
@@ -771,18 +763,17 @@ make_tenant_test_root(GameTest& fixture, String const& directory,
     auto overlay = File::relative_to(directory, "assets");
     settings->assetDirectories.clear();
     settings->assetSources = {overlay};
-    if (auto written = write_isolation_modules(overlay, {{"preload.config", "[]"}}); !written)
+    if (auto written = write_test_assets(overlay, {{"preload.config", "[]"}}); !written)
         return std::unexpected(std::move(written.error()));
-    if (auto written = write_isolation_modules(overlay, definitions); !written)
+    if (auto written = write_test_assets(overlay, definitions); !written)
         return std::unexpected(std::move(written.error()));
     return Root::create(std::move(*settings));
 }
 
 const GameTestRegistration TENANT_LUA_CONFIGS(
     "TenantDatabaseTest", "LuaReturnsOriginalConfigsInTenantNameOrder", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         String const original(R"JSON({
           "name": "z-furnished",
           "priority": 2,
@@ -865,9 +856,8 @@ const GameTestRegistration TENANT_LUA_CONFIGS(
 
 const GameTestRegistration TENANT_LUA_LAZY_ERRORS(
     "TenantDatabaseTest", "LuaValidatesNonmatchingConfigsOnDemand", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto root = make_tenant_test_root(fixture, *directory,
                                           {
                                               {"valid.tenant", R"JSON({

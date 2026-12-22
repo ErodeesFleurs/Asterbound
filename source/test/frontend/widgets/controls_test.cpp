@@ -64,9 +64,8 @@ namespace {
 
 const GameTestRegistration ITEM_SLOT_INDICATOR(
     "ItemSlotWidget", "NewIndicatorRequiresTriggerAndRestarts", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto overlay = File::relative_to(*directory, "assets");
         ASSERT_TRUE(File::create_directory(overlay));
         ASSERT_TRUE(File::create_directory(File::relative_to(overlay, "interface")));
@@ -383,9 +382,8 @@ const GameTestRegistration LIST_POINTER("ListWidget", "OverlappingHoverInvalidMo
                                         });
 
 void exercise_radio_images(GameTest& fixture, Application const& application) {
-    auto directory = File::temporary_directory(fixture.root().random());
+    TestDirectory directory(fixture.root().random());
     ASSERT_TRUE(directory);
-    auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
     auto overlay = File::relative_to(*directory, "assets");
     ASSERT_TRUE(File::create_directory(overlay));
     auto icon = [&](String const& name, Vec2U size, Vec4B color) {
@@ -713,9 +711,8 @@ TEST(ScrollAreaRepeat, HoldDistanceDoesNotDependOnRenderRate) {
 }
 
 void exercise_scroll_buttons(GameTest& fixture, Application const& application) {
-    auto directory = File::temporary_directory(fixture.root().random());
+    TestDirectory directory(fixture.root().random());
     ASSERT_TRUE(directory);
-    auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
     auto overlay = File::relative_to(*directory, "assets");
     ASSERT_TRUE(File::create_directory(overlay));
     ASSERT_TRUE(File::write_file(String(R"({"scrollArea":{"buttonAdvance":7}})"),

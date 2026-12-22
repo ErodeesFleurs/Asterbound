@@ -234,9 +234,8 @@ geometry_probe_delta(std::span<GeometryProbePiece const> pieces, bool truncate =
 
 const GameTestRegistration PLANT_GEOMETRY(
     "PlantGeometry", "RescansReplaceShapeAndRetryFailedPayloads", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto overlay = File::relative_to(*directory, "assets");
         ASSERT_TRUE(File::create_directory(overlay));
         auto writePng = [&](String const& filename, unsigned tilesWide) {
@@ -256,13 +255,7 @@ const GameTestRegistration PLANT_GEOMETRY(
         for (auto const& name : repairNames)
             ASSERT_TRUE(File::write_file(String("not a PNG"), File::relative_to(overlay, name)));
 
-        auto settings = fixture.root_settings();
-        settings.assetSources.push_back(overlay);
-        settings.storageDirectory = File::relative_to(*directory, "storage");
-        settings.runtimeConfigFile = {};
-        settings.logDirectory = {};
-        settings.logFile = {};
-        settings.includeUGC = false;
+        auto settings = private_root_settings(fixture.root_settings(), *directory, overlay);
         settings.assetsSettings.missingImage = {};
         auto root = Root::create(std::move(settings));
         ASSERT_TRUE(root) << root.error().what();
@@ -955,15 +948,9 @@ const GameTestRegistration WORLD_WORKER_MESSAGE_FENCE_ON_STOP(
 const GameTestRegistration WORLD_WORKER_MESSAGE_FENCE_ON_FAULT(
     "WorldSnapshot", "WorldWorkerMessageFenceOnFault", [](GameTest& fixture) {
         // This world deliberately logs an error; don't use the suite's error-failing log sink.
-        auto directory = File::temporary_directory(fixture.root().random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
-        auto settings = fixture.root_settings();
-        settings.storageDirectory = File::relative_to(*directory, "storage");
-        settings.runtimeConfigFile = {};
-        settings.logDirectory = {};
-        settings.logFile = {};
-        settings.includeUGC = false;
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto settings = private_root_settings(fixture.root_settings(), *directory);
         auto root = Root::create(std::move(settings));
         ASSERT_TRUE(root) << root.error().what();
         check_world_worker_message_lifecycle(**root, true);
@@ -972,9 +959,8 @@ const GameTestRegistration WORLD_WORKER_MESSAGE_FENCE_ON_FAULT(
 const GameTestRegistration TERRAIN_NAMED_SELECTOR(
     "TerrainDatabaseTest", "UnknownNamesAndSeededNamedSelectorsPreserveSampling",
     [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         ASSERT_TRUE(
             File::write_file(String("[]"), File::relative_to(*directory, "preload.config")));
         ASSERT_TRUE(File::write_file(String(R"({
@@ -1155,9 +1141,8 @@ const GameTestRegistration TERRAIN_CATALOG_TYPE_PRECEDENCE(
     "TerrainDatabaseTest", "CatalogReportsMalformedComposedTypeBeforeDuplicateWithFileContext",
     [](GameTest& fixture) {
         auto& root = fixture.root();
-        auto directory = File::temporary_directory(root.random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(root.random());
+        ASSERT_TRUE(directory);
         ASSERT_TRUE(
             File::write_file(String("[]"), File::relative_to(*directory, "preload.config")));
         ASSERT_TRUE(File::write_file(String(R"({"name":"collision","type":false})"),
@@ -1179,7 +1164,7 @@ const GameTestRegistration TERRAIN_CATALOG_TYPE_PRECEDENCE(
             auto const& summary = *database.error().diagnostic_summary();
             EXPECT_EQ(summary.asset, "/bad.terrain");
             EXPECT_EQ(summary.operation, "Loading terrain configuration");
-            EXPECT_NE(summary.assetProvider.find(directory->utf8()), std::string::npos);
+            EXPECT_NE(summary.assetProvider.find((*directory).utf8()), std::string::npos);
             if (malformed) {
                 EXPECT_TRUE(database.error().is<JsonException>());
                 EXPECT_EQ(summary.reason, "Cannot convert from int to string");
@@ -1260,9 +1245,8 @@ const GameTestRegistration
 const GameTestRegistration CELESTIAL_CHUNK_RESPONSE(
     "CelestialDatabase", "ChunkResponsePreservesWireBytesAndCachedSystems", [](GameTest& fixture) {
         auto& root = fixture.root();
-        auto directory = File::temporary_directory(root.random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(root.random());
+        ASSERT_TRUE(directory);
         auto path = File::relative_to(*directory, "universe.chunks");
 
         CelestialChunk seed;
@@ -1585,18 +1569,13 @@ const GameTestRegistration SHARED_WEIGHTING_SAMPLES(
 
 const GameTestRegistration BLOCK_SAMPLING_CONFIG_BRANCHES(
     "WorldTemplate", "SamplingConfigErrorsFollowOriginalBranches", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto overlay = File::relative_to(*directory, "assets");
         ASSERT_TRUE(File::create_directory(overlay));
         auto patchPath = File::relative_to(overlay, "world_template.config.patch");
-        auto settings = fixture.root_settings();
-        settings.assetSources.push_back(overlay);
-        settings.storageDirectory = File::relative_to(*directory, "storage");
-        settings.runtimeConfigFile.reset();
-        settings.logFile.reset();
-        settings.includeUGC = false;
+        auto settings = private_root_settings(fixture.root_settings(), *directory, overlay);
+        settings.logDirectory = fixture.root_settings().logDirectory;
 
         Vec2U const size{20, 16};
         WorldRegion region;
@@ -2342,9 +2321,8 @@ const GameTestRegistration STOPPED_WORLD_RETAINS_CLIENTS_AND_EXPORTS_RECOVERABLE
 
 const GameTestRegistration FACTORY_ISOLATES_FLAGS_USING_UNIVERSE_CATALOG(
     "WorldSnapshot", "FactoryIsolatesFlagsUsingUniverseCatalog", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto overlay = File::relative_to(*directory, "assets");
         ASSERT_TRUE(File::create_directory(overlay));
         auto flagsPath = File::relative_to(overlay, "universeflags.config");
@@ -2356,14 +2334,8 @@ const GameTestRegistration FACTORY_ISOLATES_FLAGS_USING_UNIVERSE_CATALOG(
                                R"("targetPosition":[4,8]}]}})"),
                            flagsPath));
 
-        auto settings = fixture.root_settings();
-        settings.assetSources.push_back(overlay);
-        settings.storageDirectory = File::relative_to(*directory, "storage");
-        settings.runtimeConfigFile = {};
-        settings.logDirectory = {};
-        settings.logFile = {};
-        settings.includeUGC = false;
-        auto createdRoot = Root::create(std::move(settings));
+        auto createdRoot =
+            create_private_overlay_root(fixture.root_settings(), *directory, overlay);
         ASSERT_TRUE(createdRoot) << createdRoot.error().what();
         auto& root = **createdRoot;
         auto live = UniverseSettings::create(root);
@@ -2597,13 +2569,7 @@ const GameTestRegistration FIRST_CONTACT_TRIGGERS_COLLISION_ACTION_ONCE(
 
 Root::Settings projectile_dispatch_settings(GameTest& fixture, String const& directory,
                                             String const& overlay) {
-    auto settings = fixture.root_settings();
-    settings.assetSources.push_back(overlay);
-    settings.storageDirectory = File::relative_to(directory, "storage");
-    settings.runtimeConfigFile = {};
-    settings.logDirectory = {};
-    settings.logFile = {};
-    settings.includeUGC = false;
+    auto settings = private_root_settings(fixture.root_settings(), directory, overlay);
     settings.mixRandomEntropy = false;
     return settings;
 }
@@ -2641,13 +2607,8 @@ std::expected<void, StarException> write_projectile_action(Json const& action, S
 const GameTestRegistration PROJECTILE_COLLISION_ACTION_CURSOR(
     "ProjectileLifecycle", "CollisionAndReapResumeNestedActionsWithoutReplay",
     [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        if (!fixture.check(directory.has_value(), "create isolated projectile test storage"))
-            return;
-        auto cleanup = make_scope_exit([&] {
-            fixture.check(File::remove_all(*directory).has_value(),
-                          "remove projectile fixture storage");
-        });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto overlay = File::relative_to(*directory, "assets");
         if (!fixture.check(File::create_directory(overlay).has_value(),
                            "create projectile action overlay"))
@@ -2867,9 +2828,8 @@ struct ProjectileParticleSink : NullRenderCallback {
 
 const GameTestRegistration PROJECTILE_SPAWN_AUDIO(
     "ProjectileActions", "ZeroTimeOneShotSurvivesReplicaStartupHiding", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto overlay = File::relative_to(*directory, "assets");
         ASSERT_TRUE(File::create_directory(overlay));
         // Snap prediction to the injected heartbeat, independently of server uptime.
@@ -2933,13 +2893,8 @@ const GameTestRegistration PROJECTILE_SPAWN_AUDIO(
 const GameTestRegistration PROJECTILE_RENDER_COMMIT(
     "ProjectileLifecycle", "ClientPublishesAcknowledgedEffectsOnMasterAndReplicaFailure",
     [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        if (!fixture.check(directory.has_value(), "create isolated client projectile fixture"))
-            return;
-        auto cleanup = make_scope_exit([&] {
-            fixture.check(File::remove_all(*directory).has_value(),
-                          "remove client projectile fixture");
-        });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto overlay = File::relative_to(*directory, "assets");
         if (!fixture.check(File::create_directory(overlay).has_value(),
                            "create client projectile action overlay"))
@@ -3807,15 +3762,9 @@ const GameTestRegistration ENTITY_UPDATE_SET_BORROWS_PACKET(
 
 const GameTestRegistration WORLD_REPLAY_MATCHES_REAL_SERVER(
     "WorldReplay", "RecordReplayMatchesRealServerWithMutationsAndPackets", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
-        auto settings = fixture.root_settings();
-        settings.storageDirectory = File::relative_to(*directory, "storage");
-        settings.runtimeConfigFile = {};
-        settings.logDirectory = {};
-        settings.logFile = {};
-        settings.includeUGC = false;
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto settings = private_root_settings(fixture.root_settings(), *directory);
         settings.mixRandomEntropy = false;
         auto isolated = Root::create(std::move(settings));
         ASSERT_TRUE(isolated) << isolated.error().what();

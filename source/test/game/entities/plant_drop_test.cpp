@@ -117,9 +117,8 @@ Json plant_test_particles(float density) {
 const GameTestRegistration PLANT_ITEM_DELIVERY(
     "PlantDrop", "RetriesSecondNativeItemPublicationAndPreservesSaplingAndRng",
     [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto root = plant_test_root(fixture, *directory);
         ASSERT_TRUE(root) << root.error().what();
         ASSERT_TRUE((*root)->content().get<ItemDatabase>());
@@ -227,9 +226,8 @@ const GameTestRegistration PLANT_ITEM_DELIVERY(
 
 const GameTestRegistration PLANT_EFFECT_DELIVERY(
     "PlantDrop", "FallingAndStandingEffectsRetryOnlyRejectedOutput", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto root = plant_test_root(fixture, *directory);
         ASSERT_TRUE(root) << root.error().what();
         ASSERT_TRUE((*root)->content().get<ParticleDatabase>());
@@ -332,9 +330,8 @@ const GameTestRegistration PLANT_EFFECT_DELIVERY(
 const GameTestRegistration PLANT_PARTICLE_BUDGET(
     "PlantDrop", "SparseSamplesResumeAndTransparentOrInvalidInputsTerminate",
     [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto overlay = File::relative_to(*directory, "assets");
         ASSERT_TRUE(File::create_directory(overlay));
         constexpr unsigned WIDTH_IN_TILES = 16;

@@ -95,9 +95,8 @@ const GameTestRegistration ANIMATION_DRAWABLE_TRANSFORM(
 
 const GameTestRegistration
     METADATA_OCCUPANCY("AssetsTest", "MetadataOccupancyQueryOrderAndLimits", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto overlay = File::relative_to(*directory, "assets");
         ASSERT_TRUE(File::create_directory(overlay));
         Image pattern(8, 8, PixelFormat::RGBA32);
@@ -108,13 +107,10 @@ const GameTestRegistration
         ASSERT_TRUE(pattern.write_png(fixture.root().logger(), buffer));
         ASSERT_TRUE(File::write_file(buffer.span(), File::relative_to(overlay, "pattern.png")));
         ASSERT_TRUE(File::write_file(String("[]"), File::relative_to(overlay, "preload.config")));
-        auto settings = fixture.root_settings();
+        auto settings = private_root_settings(fixture.root_settings(), *directory);
+        settings.logDirectory = fixture.root_settings().logDirectory;
         settings.assetDirectories.clear();
         settings.assetSources = {overlay};
-        settings.storageDirectory = File::relative_to(*directory, "storage");
-        settings.runtimeConfigFile = {};
-        settings.logFile = {};
-        settings.includeUGC = false;
         auto root = Root::create(std::move(settings));
         ASSERT_TRUE(root);
         AssetPath path("/pattern.png");
@@ -182,9 +178,8 @@ const GameTestRegistration
 
 const GameTestRegistration DRAWABLE_DIRECTIVES_RETRY(
     "DrawableTest", "DirectivesRetryAndUncenteredFastPath", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto overlay = File::relative_to(*directory, "assets");
         ASSERT_TRUE(File::create_directory(overlay));
         auto framesPath = File::relative_to(overlay, "sample.frames");
@@ -204,13 +199,10 @@ const GameTestRegistration DRAWABLE_DIRECTIVES_RETRY(
                              File::relative_to(overlay, "generate.lua")));
         ASSERT_TRUE(File::write_file(frames, framesPath));
         ASSERT_TRUE(File::write_file(String("[]"), File::relative_to(overlay, "preload.config")));
-        auto settings = fixture.root_settings();
+        auto settings = private_root_settings(fixture.root_settings(), *directory);
+        settings.logDirectory = fixture.root_settings().logDirectory;
         settings.assetDirectories.clear();
         settings.assetSources = {overlay};
-        settings.storageDirectory = File::relative_to(*directory, "storage");
-        settings.runtimeConfigFile = {};
-        settings.logFile = {};
-        settings.includeUGC = false;
         settings.assetsSettings.missingImage = {};
         auto root = Root::create(std::move(settings));
         ASSERT_TRUE(root) << root.error().what();
@@ -325,9 +317,8 @@ const GameTestRegistration
 
 const GameTestRegistration PLANT_GENERATION_LEGACY_ORDER(
     "PlantGenerationTest", "LegacyOrderAndIndependentRandomStreams", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto rootResult = effect_test_root(fixture, *directory, {});
         ASSERT_TRUE(rootResult) << rootResult.error().what();
         auto& root = **rootResult;
@@ -586,15 +577,9 @@ const GameTestRegistration PLANT_GENERATION_LEGACY_ORDER(
 const GameTestRegistration OBJECT_CURSOR_PREVIEW_RANDOM_ISOLATION(
     "AssetsTest", "ObjectCursorPreviewColdAndWarmCachesPreserveGameplayRandom",
     [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
-        auto settings = fixture.root_settings();
-        settings.storageDirectory = File::relative_to(*directory, "storage");
-        settings.runtimeConfigFile = {};
-        settings.logDirectory = {};
-        settings.logFile = {};
-        settings.includeUGC = false;
+        auto settings = private_root_settings(fixture.root_settings(), *directory);
         auto isolatedRoot = Root::create(std::move(settings));
         ASSERT_TRUE(isolatedRoot) << isolatedRoot.error().what();
         auto& root = **isolatedRoot;
@@ -659,9 +644,8 @@ const GameTestRegistration OBJECT_CURSOR_PREVIEW_RANDOM_ISOLATION(
 
 const GameTestRegistration OBJECT_EFFECTIVE_ORIENTATION(
     "ObjectDatabase", "CustomOrientationsDrivePlacementPreviewAndEntity", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto isolated = effect_test_root(
             fixture, *directory,
             {{"orientation-effective-open.object", R"({
@@ -752,12 +736,8 @@ const GameTestRegistration OBJECT_EFFECTIVE_ORIENTATION(
 
 const GameTestRegistration OBJECT_PLACEHOLDER_RECOVERY(
     "ObjectDatabase", "RestoresMissingModObjectFromSavedPlaceholder", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        if (!fixture.check(bool(directory), "create temporary object recovery fixture"))
-            return;
-        auto cleanup = make_scope_exit([&] {
-            fixture.check(bool(File::remove_all(*directory)), "remove object recovery fixture");
-        });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto overlay = File::relative_to(*directory, "mod");
         if (!fixture.check(bool(File::create_directory(overlay)), "create object mod directory"))
             return;
@@ -891,9 +871,8 @@ const GameTestRegistration OBJECT_PLACEHOLDER_RECOVERY(
 
 const GameTestRegistration OBJECT_TREASURE_CONSUMERS(
     "ObjectTreasureConsumers", "ContainerFillAndDropPrecedence", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto isolated =
             effect_test_root(fixture, *directory, {{"object-treasure-probe.treasurepools", R"({
             "objectTreasureProbe": [[0, {"fill": [{"item": "bandage"}], "poolRounds": 0}]]
@@ -999,9 +978,8 @@ const GameTestRegistration OBJECT_TREASURE_CONSUMERS(
 
 const GameTestRegistration OBJECT_OPTIONAL_LISTS(
     "ObjectDatabase", "OptionalListsDistinguishMissingFromNull", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto object = [](String name, String fields) {
             return Star::format(R"({{"objectName":"{}","orientations":[{{"imageLayers":[]}}]{}}})",
                                 name, fields);
@@ -1042,9 +1020,8 @@ const GameTestRegistration OBJECT_OPTIONAL_LISTS(
 
 const GameTestRegistration OBJECT_CATALOG_RETRY(
     "ObjectDatabase", "ConcurrentReadersShareRetriedConfig", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto isolated = effect_test_root(fixture, *directory, {{"orientation-retry.object", R"({
       "objectName":"orientation-retry", "orientations":[{"imageLayers":[],"frames":0}]
     })"}},
@@ -1091,9 +1068,8 @@ const GameTestRegistration OBJECT_CATALOG_RETRY(
 
 const GameTestRegistration OBJECT_SIGNED_EMISSION_COOLDOWN(
     "ObjectRenderTest", "StockNegativeAndZeroSampledRatesPreserveCooldown", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto isolated = effect_test_root(fixture, *directory, {{"signed-emission-probe.object", R"({
     "objectName":"signed-emission-probe","hasObjectItem":false,"orientations":[{"imageLayers":[]}]
   })"}},

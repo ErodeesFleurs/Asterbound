@@ -101,9 +101,8 @@ const GameTestRegistration ASSETS_SHUTDOWN_WITH_QUEUED_IMAGE_DEPENDENCIES(
 
 const GameTestRegistration ASSETS_QUEUED_LUA_PATCHES(
     "AssetsTest", "QueuedLuaPatchErrorsDoNotDiscardOtherResults", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         ASSERT_TRUE(
             File::write_file(String("[]"), File::relative_to(*directory, "preload.config")));
         ASSERT_TRUE(File::write_file(String("{}"), File::relative_to(*directory, "broken.json")));
@@ -147,9 +146,8 @@ const GameTestRegistration ASSETS_QUEUED_LUA_PATCHES(
 
 const GameTestRegistration ASSETS_SHARED_PATCH_STATE_ACROSS_DRAINS(
     "AssetsTest", "SharedPatchStateSurvivesQueueDrainsAndErrors", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         ASSERT_TRUE(
             File::write_file(String("[]"), File::relative_to(*directory, "preload.config")));
         StringList paths;
@@ -226,9 +224,8 @@ end
 
 const GameTestRegistration IMAGE_PATCH_WORKER_RESULTS(
     "AssetsTest", "ImageLuaPatchResultsSurviveWorkerErrors", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         ASSERT_TRUE(
             File::write_file(String("[]"), File::relative_to(*directory, "preload.config")));
         Logger logger;

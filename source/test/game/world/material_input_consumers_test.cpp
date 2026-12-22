@@ -316,14 +316,9 @@ const GameTestRegistration AUTHORED_BLOCK_KEYS(
         }
         if (!write_structure_layout(fixture, overlay))
             return;
-        auto settings = fixture.root_settings();
+        auto settings = private_root_settings(fixture.root_settings(), *directory);
         settings.assetDirectories.clear();
         settings.assetSources = {overlay};
-        settings.includeUGC = false;
-        settings.storageDirectory = File::relative_to(*directory, "storage");
-        settings.runtimeConfigFile = {};
-        settings.logDirectory = {};
-        settings.logFile = {};
         auto root = Root::create(std::move(settings));
         if (!check_result(root, "create dedicated fixture root"))
             return;

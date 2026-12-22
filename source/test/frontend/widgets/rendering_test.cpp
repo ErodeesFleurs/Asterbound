@@ -77,9 +77,8 @@ namespace {
 
 #if defined(__linux__)
 void exercise_gui_texture_reload(GameTest& fixture, Application const& application) {
-    auto directory = File::temporary_directory(fixture.root().random());
-    ASSERT_TRUE(directory) << directory.error().what();
-    auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+    TestDirectory directory(fixture.root().random());
+    ASSERT_TRUE(directory);
     auto overlay = File::relative_to(*directory, "assets");
     ASSERT_TRUE(File::create_directory(overlay));
     auto writeIcon = [&](Vec2U size) {
@@ -249,9 +248,8 @@ const GameTestRegistration GUI_TEXTURE_RELOAD(
     [](GameTest& fixture) { run_surface_scenario(fixture, exercise_gui_texture_reload); });
 
 void exercise_portrait_layout(GameTest& fixture, Application const& application) {
-    auto directory = File::temporary_directory(fixture.root().random());
+    TestDirectory directory(fixture.root().random());
     ASSERT_TRUE(directory);
-    auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
     auto overlay = File::relative_to(*directory, "assets");
     ASSERT_TRUE(File::create_directory(overlay));
     auto image = [&](String const& name, Vec2U size) {
@@ -931,9 +929,8 @@ void exercise_drawable_projection(GameTest& fixture, Application const& applicat
 }
 
 void exercise_fuel_gauge(GameTest& fixture, Application const& application) {
-    auto directory = File::temporary_directory(fixture.root().random());
+    TestDirectory directory(fixture.root().random());
     ASSERT_TRUE(directory);
-    auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
     auto overlay = File::relative_to(*directory, "assets");
     ASSERT_TRUE(File::create_directory(overlay));
     ASSERT_TRUE(File::create_directory(File::relative_to(overlay, "interface")));

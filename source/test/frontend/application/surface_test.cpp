@@ -387,9 +387,8 @@ TEST(ApplicationBinding, RendererFailureShutsDownWithBinding) {
 }
 
 void exercise_world_nameplates(GameTest& fixture, Application const& application) {
-    auto directory = File::temporary_directory(fixture.root().random());
+    TestDirectory directory(fixture.root().random());
     ASSERT_TRUE(directory);
-    auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
     auto overlay = File::relative_to(*directory, "assets");
     ASSERT_TRUE(File::create_directory(overlay));
     ASSERT_TRUE(File::write_file(String(R"([{"op":"replace","path":"/nametag/showMasterNames",
@@ -512,9 +511,8 @@ const GameTestRegistration STOCK_CREATION_PREVIEW(
     [](GameTest& fixture) { run_surface_scenario(fixture, exercise_stock_creation_preview); });
 
 void exercise_ordered_creation_species(GameTest& fixture, Application const& application) {
-    auto directory = File::temporary_directory(fixture.root().random());
-    ASSERT_TRUE(directory) << directory.error().what();
-    auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+    TestDirectory directory(fixture.root().random());
+    ASSERT_TRUE(directory);
     auto overlay = File::relative_to(*directory, "assets");
     auto layoutDirectory = File::relative_to(overlay, "interface/windowconfig");
     auto speciesDirectory = File::relative_to(overlay, "species");
@@ -623,16 +621,11 @@ const GameTestRegistration ORDERED_CREATION_SPECIES(
     [](GameTest& fixture) { run_surface_scenario(fixture, exercise_ordered_creation_species); });
 
 void exercise_head_rotation_options(GameTest& fixture, Application const& application) {
-    auto directory = File::temporary_directory(fixture.root().random());
-    ASSERT_TRUE(directory) << directory.error().what();
-    auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+    TestDirectory directory(fixture.root().random());
+    ASSERT_TRUE(directory);
 
-    auto settings = fixture.root_settings();
-    settings.storageDirectory = File::relative_to(*directory, "storage");
-    settings.runtimeConfigFile = "options.config";
-    settings.logDirectory.reset();
-    settings.logFile.reset();
-    settings.includeUGC = false;
+    auto settings =
+        private_root_settings(fixture.root_settings(), *directory, {}, "options.config");
     settings.defaultConfiguration =
         json_merge(settings.defaultConfiguration,
                    JsonObject{{"bindings", JsonObject{}},
@@ -700,15 +693,10 @@ const GameTestRegistration HEAD_ROTATION_OPTIONS(
     [](GameTest& fixture) { run_surface_scenario(fixture, exercise_head_rotation_options); });
 
 void exercise_surface_optics_options(GameTest& fixture, Application const& application) {
-    auto directory = File::temporary_directory(fixture.root().random());
-    ASSERT_TRUE(directory) << directory.error().what();
-    auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
-    auto settings = fixture.root_settings();
-    settings.storageDirectory = File::relative_to(*directory, "storage");
-    settings.runtimeConfigFile = "surface-options.config";
-    settings.logDirectory.reset();
-    settings.logFile.reset();
-    settings.includeUGC = false;
+    TestDirectory directory(fixture.root().random());
+    ASSERT_TRUE(directory);
+    auto settings =
+        private_root_settings(fixture.root_settings(), *directory, {}, "surface-options.config");
     settings.defaultConfiguration =
         json_merge(settings.defaultConfiguration,
                    JsonObject{{"bindings", JsonObject{}},
@@ -947,9 +935,8 @@ const GameTestRegistration UNAVAILABLE_MICROPHONE(
     });
 
 void exercise_optional_ui_content(GameTest& fixture, Application const& application) {
-    auto directory = File::temporary_directory(fixture.root().random());
+    TestDirectory directory(fixture.root().random());
     ASSERT_TRUE(directory);
-    auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
     auto overlay = File::relative_to(*directory, "assets");
     ASSERT_TRUE(File::create_directory(overlay));
     ASSERT_TRUE(

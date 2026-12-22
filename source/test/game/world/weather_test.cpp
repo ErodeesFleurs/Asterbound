@@ -53,13 +53,10 @@ isolated_asset_root(GameTest& fixture, String const& directory, String const& ov
     auto preload = File::write_file(String("[]"), File::relative_to(overlay, "preload.config"));
     if (!preload)
         return std::unexpected(std::move(preload.error()));
-    auto settings = fixture.root_settings();
+    auto settings = private_root_settings(fixture.root_settings(), directory);
+    settings.logDirectory = fixture.root_settings().logDirectory;
     settings.assetDirectories.clear();
     settings.assetSources = {overlay};
-    settings.storageDirectory = File::relative_to(directory, "storage");
-    settings.runtimeConfigFile = {};
-    settings.logFile = {};
-    settings.includeUGC = false;
     settings.mixRandomEntropy = false;
     return Root::create(std::move(settings));
 }
@@ -252,9 +249,8 @@ const GameTestRegistration WEATHER_TYPE_LEGACY_WIRE(
 
 const GameTestRegistration WEATHER_CLIENT_RESOLUTION(
     "WeatherTest", "ClientResolutionFollowsPoolAndBiomeCatalog", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto overlay = File::relative_to(*directory, "assets");
         ASSERT_TRUE(File::create_directories(overlay));
         ASSERT_TRUE(File::write_file(
@@ -314,9 +310,8 @@ const GameTestRegistration WEATHER_CLIENT_RESOLUTION(
 
 const GameTestRegistration WEATHER_ANIMATED_RESOLUTION(
     "WeatherTest", "AnimatedResolutionKeepsVariantAndSpawnDrawOrder", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto overlay = File::relative_to(*directory, "assets");
         ASSERT_TRUE(File::create_directories(overlay));
         ASSERT_TRUE(File::write_file(String(R"({"name":"animated","duration":[10,10],
@@ -401,9 +396,8 @@ const GameTestRegistration WEATHER_ANIMATED_RESOLUTION(
 
 const GameTestRegistration WEATHER_SERVER_TIMING(
     "WeatherTest", "TimingFollowsAssetReloadsAndRetriesErrors", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto overlay = File::relative_to(*directory, "assets");
         ASSERT_TRUE(File::create_directories(overlay));
         ASSERT_TRUE(File::write_file(String(R"({"name":"timed","duration":[10,10]})"),
@@ -569,9 +563,8 @@ const GameTestRegistration
 
 const GameTestRegistration
     PARALLAX_FIXED_SEED_GENERATION("ParallaxTest", "FixedSeedGeneration", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto overlay = File::relative_to(*directory, "assets");
         auto base = File::relative_to(overlay, "parallax/images/fixture/varied/base");
         ASSERT_TRUE(File::create_directories(base));
@@ -705,9 +698,8 @@ const GameTestRegistration
 
 const GameTestRegistration PARALLAX_ASSET_NUMERIC_BOUNDS(
     "ParallaxTest", "AssetNumericBoundsWithLayerContext", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto overlay = File::relative_to(*directory, "assets");
         ASSERT_TRUE(File::create_directory(overlay));
         auto beyondInt = std::int64_t(std::numeric_limits<int>::max()) + 1;
@@ -863,12 +855,8 @@ weather_spawn_fixture_root(GameTest& fixture, String const& directory) {
     if (!omittedWritten)
         return std::unexpected(std::move(omittedWritten.error()));
 
-    auto settings = fixture.root_settings();
-    settings.assetSources.push_back(overlay);
-    settings.storageDirectory = File::relative_to(directory, "storage");
-    settings.runtimeConfigFile = {};
-    settings.logFile = {};
-    settings.includeUGC = false;
+    auto settings = private_root_settings(fixture.root_settings(), directory, overlay);
+    settings.logDirectory = fixture.root_settings().logDirectory;
     settings.mixRandomEntropy = false;
     return Root::create(std::move(settings));
 }
@@ -891,9 +879,8 @@ Vec2F spawn_fixture_position(RandomSource& random, RectF const& zone) {
 
 const GameTestRegistration WEATHER_PROJECTILE_OVERLAP_AND_SEAM(
     "WeatherTest", "ProjectileSpawnPreservesOrderedOverlapAndSeam", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto root = weather_spawn_fixture_root(fixture, *directory);
         ASSERT_TRUE(root) << root.error().what();
         auto server = ServerWeather::create(**root);
@@ -1013,9 +1000,8 @@ const GameTestRegistration WEATHER_PROJECTILE_OVERLAP_AND_SEAM(
 
 const GameTestRegistration WEATHER_PARTICLE_WRAPPED_SWEEP(
     "WeatherTest", "ParticleSpawnPreservesWrappedSweptViewport", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto root = weather_spawn_fixture_root(fixture, *directory);
         ASSERT_TRUE(root) << root.error().what();
         WorldGeometry geometry(32, 64);

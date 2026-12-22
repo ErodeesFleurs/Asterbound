@@ -156,16 +156,10 @@ const GameTestRegistration ITEM_FALLBACK_DIAGNOSTICS(
                 return {};
             }
         };
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
-        auto settings = fixture.root_settings();
-        settings.storageDirectory = File::relative_to(*directory, "storage");
-        settings.runtimeConfigFile = {};
-        settings.logDirectory = {};
-        settings.logFile = {};
+        auto settings = private_root_settings(fixture.root_settings(), *directory);
         settings.logLevel = LogLevel::Error;
-        settings.includeUGC = false;
         auto root = Root::create(std::move(settings));
         ASSERT_TRUE(root);
         auto database = (*root)->content().get<ItemDatabase>();

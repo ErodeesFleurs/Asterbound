@@ -14,28 +14,20 @@ import star.memory;
 using namespace Star;
 
 TEST(VlqTest, All) {
-    std::array<char, MAX_VLQ_BYTES> buffer;
-    std::int64_t result;
-
-    EXPECT_EQ(write_vlq_i(-1, std::span(buffer)), 1u);
-    EXPECT_EQ(read_vlq_i(result, std::span(buffer)), 1u);
-    EXPECT_EQ(result, -1);
-
-    EXPECT_EQ(write_vlq_i(-65, std::span(buffer)), 2u);
-    EXPECT_EQ(read_vlq_i(result, std::span(buffer)), 2u);
-    EXPECT_EQ(result, -65);
-
-    EXPECT_EQ(write_vlq_i(-64, std::span(buffer)), 1u);
-    EXPECT_EQ(read_vlq_i(result, std::span(buffer)), 1u);
-    EXPECT_EQ(result, -64);
-
-    EXPECT_EQ(write_vlq_i(std::numeric_limits<std::int64_t>::min(), std::span(buffer)), 10u);
-    EXPECT_EQ(read_vlq_i(result, std::span(buffer)), 10u);
-    EXPECT_EQ(result, std::numeric_limits<std::int64_t>::min());
-
-    EXPECT_EQ(write_vlq_i(0, std::span(buffer)), 1u);
-    EXPECT_EQ(read_vlq_i(result, std::span(buffer)), 1u);
-    EXPECT_EQ(result, 0);
+    struct Case {
+        std::int64_t value;
+        std::size_t width;
+    };
+    constexpr Case CASES[]{{-1, 1}, {-65, 2}, {-64, 1},
+                           {std::numeric_limits<std::int64_t>::min(), 10}, {0, 1}};
+    for (auto [value, width] : CASES) {
+        SCOPED_TRACE(value);
+        std::array<char, MAX_VLQ_BYTES> buffer{};
+        ASSERT_EQ(write_vlq_i(value, std::span(buffer)), width);
+        std::int64_t result = 0;
+        ASSERT_EQ(read_vlq_i(result, std::span(buffer)), width);
+        EXPECT_EQ(result, value);
+    }
 }
 
 TEST(VlqTest, BoundedFailureRetainsBothDestinations) {
@@ -43,6 +35,7 @@ TEST(VlqTest, BoundedFailureRetainsBothDestinations) {
     input.fill(0x81);
     input.back() = 0;
     for (std::size_t length = 0; length <= input.size(); ++length) {
+        SCOPED_TRACE(length);
         auto bytes = std::span(input).first(length);
         std::uint64_t u = 97;
         std::int64_t i = -97;

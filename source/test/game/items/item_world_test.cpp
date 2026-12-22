@@ -24,6 +24,7 @@ import star.assets;
 import star.root_base;
 import star.configuration;
 import star.root;
+import star.test_universe;
 import star.content_runtime;
 
 #include "gtest/gtest.h"
@@ -224,9 +225,8 @@ const GameTestRegistration UNIVERSE_MAP_LUA_BINDINGS(
 
 const GameTestRegistration OBJECT_PLACEMENT_TRANSACTION(
     "ItemTest", "ObjectPlacementCommitsOnceOrRestoresStackAndTiles", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto overlay = File::relative_to(*directory, "assets");
         ASSERT_TRUE(File::create_directories(overlay));
         ASSERT_TRUE(
@@ -249,14 +249,7 @@ const GameTestRegistration OBJECT_PLACEMENT_TRANSACTION(
     end
   )"),
                                      File::relative_to(overlay, "placementtransactionprobe.lua")));
-        auto settings = fixture.root_settings();
-        settings.assetSources.push_back(overlay);
-        settings.storageDirectory = File::relative_to(*directory, "storage");
-        settings.runtimeConfigFile = {};
-        settings.logDirectory = {};
-        settings.logFile = {};
-        settings.includeUGC = false;
-        auto root = Root::create(std::move(settings));
+        auto root = create_private_overlay_root(fixture.root_settings(), *directory, overlay);
         ASSERT_TRUE(root) << root.error().what();
         auto storage = File::ephemeral_file((*root)->random());
         ASSERT_TRUE(storage) << storage.error().what();
@@ -266,11 +259,8 @@ const GameTestRegistration OBJECT_PLACEMENT_TRANSACTION(
         (*world)->set_tile_protection_enabled(false);
         ASSERT_TRUE((*world)->generate_region(RectI(1008, 1008, 1040, 1040)));
 
-        auto factory = (*root)->content().get<PlayerFactory>();
-        ASSERT_TRUE(factory);
-        auto player = (*factory)->create();
-        ASSERT_TRUE(player);
-        ASSERT_TRUE((*player)->finalize_creation());
+        auto player = create_test_player(**root);
+        ASSERT_TRUE(player) << player.error().what();
         auto uuid = (*player)->uuid();
         ASSERT_TRUE(uuid);
         auto context =
@@ -405,12 +395,8 @@ const GameTestRegistration OBJECT_PLACEMENT_TRANSACTION(
 
 const GameTestRegistration LIQUID_COLLECTION_OVERFLOW(
     "ItemTest", "LiquidCollectionPreflightsOverflowWithoutUpdatingTiles", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        if (!fixture.check(bool(directory), "create private root directory"))
-            return;
-        auto cleanup = make_scope_exit([&] {
-            fixture.check(bool(File::remove_all(*directory)), "remove private root directory");
-        });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto overlay = File::relative_to(*directory, "assets");
         if (!fixture.check(bool(File::create_directories(File::relative_to(overlay, "items"))),
                            "create liquid fixture assets"))
@@ -441,14 +427,7 @@ const GameTestRegistration LIQUID_COLLECTION_OVERFLOW(
                            "isolate collection from the liquid tick"))
             return;
 
-        auto settings = fixture.root_settings();
-        settings.assetSources.push_back(overlay);
-        settings.storageDirectory = File::relative_to(*directory, "storage");
-        settings.runtimeConfigFile = {};
-        settings.logDirectory = {};
-        settings.logFile = {};
-        settings.includeUGC = false;
-        auto root = Root::create(std::move(settings));
+        auto root = create_private_overlay_root(fixture.root_settings(), *directory, overlay);
         if (!fixture.check(bool(root), root ? "create private liquid root" : root.error().what()))
             return;
         auto storage = File::ephemeral_file((*root)->random());
@@ -560,9 +539,8 @@ const GameTestRegistration LIQUID_COLLECTION_OVERFLOW(
 
 const GameTestRegistration COLLECTION_RESOLUTION(
     "CollectionTest", "UnlockRetryLazySourceAndBuilderDirectory", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto overlay = File::relative_to(*directory, "assets");
         ASSERT_TRUE(File::create_directories(File::relative_to(overlay, "probes")));
         auto put = [&](String const& name, String const& contents) {
@@ -591,14 +569,7 @@ const GameTestRegistration COLLECTION_RESOLUTION(
     return c,p end)"));
         ASSERT_TRUE(put("player.config.patch",
                         R"([{"op":"replace","path":"/collectableUnlock","value":false}])"));
-        auto settings = fixture.root_settings();
-        settings.assetSources.push_back(overlay);
-        settings.storageDirectory = File::relative_to(*directory, "storage");
-        settings.runtimeConfigFile = {};
-        settings.logDirectory = {};
-        settings.logFile = {};
-        settings.includeUGC = false;
-        auto created = Root::create(std::move(settings));
+        auto created = create_private_overlay_root(fixture.root_settings(), *directory, overlay);
         ASSERT_TRUE(created);
         auto& root = **created;
         auto factory = root.content().get<PlayerFactory>();
@@ -653,9 +624,8 @@ const GameTestRegistration COLLECTION_RESOLUTION(
 
 const GameTestRegistration CODEX_ITEM_MESSAGES(
     "ItemTest", "CodexItemPreservesLearningStateOnHintFailure", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto overlay = File::relative_to(*directory, "assets");
         ASSERT_TRUE(File::create_directory(overlay));
         ASSERT_TRUE(File::write_file(String(R"({
@@ -668,14 +638,8 @@ const GameTestRegistration CODEX_ITEM_MESSAGES(
       {"op":"replace","path":"/messages/alreadyKnown","value":false}
     ])"),
                                      patchPath));
-        auto settings = fixture.root_settings();
-        settings.assetSources.push_back(overlay);
-        settings.storageDirectory = File::relative_to(*directory, "storage");
-        settings.runtimeConfigFile = {};
-        settings.logDirectory = {};
-        settings.logFile = {};
-        settings.includeUGC = false;
-        auto createdRoot = Root::create(std::move(settings));
+        auto createdRoot =
+            create_private_overlay_root(fixture.root_settings(), *directory, overlay);
         ASSERT_TRUE(createdRoot);
         auto& root = **createdRoot;
         auto storage = File::ephemeral_file(root.random());
@@ -761,9 +725,8 @@ const GameTestRegistration CODEX_ITEM_MESSAGES(
 const GameTestRegistration BLUEPRINT_LEARNING(
     "ItemTest", "BlueprintLearningConstructsOnlyWhenNeededAndPreservesFailureState",
     [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto overlay = File::relative_to(*directory, "assets");
         ASSERT_TRUE(File::create_directories(overlay));
         auto patchPath = File::relative_to(overlay, "player.config.patch");
@@ -776,14 +739,7 @@ const GameTestRegistration BLUEPRINT_LEARNING(
       "itemName":"blueprintlearningfixture","rarity":"common","maxStack":2
     })"),
                                      File::relative_to(overlay, "learning.blueprint")));
-        auto settings = fixture.root_settings();
-        settings.assetSources.push_back(overlay);
-        settings.storageDirectory = File::relative_to(*directory, "storage");
-        settings.runtimeConfigFile = {};
-        settings.logDirectory = {};
-        settings.logFile = {};
-        settings.includeUGC = false;
-        auto root = Root::create(std::move(settings));
+        auto root = create_private_overlay_root(fixture.root_settings(), *directory, overlay);
         ASSERT_TRUE(root) << root.error().what();
         auto factory = (*root)->content().get<PlayerFactory>();
         ASSERT_TRUE(factory) << factory.error().what();
@@ -944,9 +900,8 @@ const GameTestRegistration OBJECT_CONFIG_DOMAINS(
         ASSERT_TRUE(originalDatabase);
         auto original = (*originalDatabase)->get_config("perfectlygenericitem");
         ASSERT_TRUE(original) << original.error().what();
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto overlay = File::relative_to(*directory, "assets");
         auto relativeDirectory = AssetPath::directory((*original)->path).substr(1);
         ASSERT_TRUE(relativeDirectory);
@@ -1029,14 +984,7 @@ const GameTestRegistration OBJECT_CONFIG_DOMAINS(
                 File::write_file(*contents, File::relative_to(objectDirectory,
                                                               String(test.name) + ".object")));
         }
-        auto settings = fixture.root_settings();
-        settings.assetSources.push_back(overlay);
-        settings.storageDirectory = File::relative_to(*directory, "storage");
-        settings.runtimeConfigFile = {};
-        settings.logDirectory = {};
-        settings.logFile = {};
-        settings.includeUGC = false;
-        auto root = Root::create(std::move(settings));
+        auto root = create_private_overlay_root(fixture.root_settings(), *directory, overlay);
         ASSERT_TRUE(root) << root.error().what();
         auto database = (*root)->content().get<ObjectDatabase>();
         ASSERT_TRUE(database) << database.error().what();

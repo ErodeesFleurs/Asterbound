@@ -84,13 +84,10 @@ std::expected<std::unique_ptr<Root>, StarException> metadata_root(GameTest& fixt
                                                                   String const& directory) {
     if (auto written = write_reference_cache_assets(fixture, directory); !written)
         return std::unexpected(std::move(written.error()));
-    auto settings = fixture.root_settings();
+    auto settings = private_root_settings(fixture.root_settings(), directory);
+    settings.logDirectory = fixture.root_settings().logDirectory;
     settings.assetDirectories.clear();
     settings.assetSources = {directory};
-    settings.storageDirectory = File::relative_to(directory, "storage");
-    settings.runtimeConfigFile = {};
-    settings.logFile = {};
-    settings.includeUGC = false;
     settings.assetsSettings.missingImage = {};
     return Root::create(std::move(settings));
 }
@@ -123,9 +120,8 @@ void expect_independent_image(std::weak_ptr<Image const> const& result,
 
 const GameTestRegistration ASSETS_CACHE_RETIRE_BATCHES(
     "AssetsTest", "ZeroBudgetDrainsAcrossBatchesAndPreservesHeldDocuments", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         ASSERT_TRUE(File::write_file(String("[]"), File::relative_to(*directory, "preload.config")));
         StringList paths;
         for (unsigned i = 0; i < 300; ++i) {
@@ -160,9 +156,8 @@ const GameTestRegistration ASSETS_CACHE_RETIRE_BATCHES(
 
 const GameTestRegistration METADATA_DIRECTIVE_ALPHA(
     "ImageMetadataTest", "DirectiveAlphaMatchesLoadedPixels", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto root = metadata_root(fixture, *directory);
         ASSERT_TRUE(root) << root.error().what();
         auto assets = (*root)->assets();
@@ -234,9 +229,8 @@ const GameTestRegistration METADATA_DIRECTIVE_ALPHA(
 
 const GameTestRegistration
     DRAWABLE_LOCAL_BOUNDS("DrawableTest", "LocalBoundsAndCenteredHighlight", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto root = metadata_root(fixture, *directory);
         ASSERT_TRUE(root) << root.error().what();
         ImageMetadataDatabase metadata((*root)->content(), (*root)->presentation_random());
@@ -288,9 +282,8 @@ const GameTestRegistration
 
 const GameTestRegistration ASSETS_INHERIT_FRAME_INPUTS(
     "AssetsTest", "InheritedImagesTrackFrameProbesReferencesAndFallbacks", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         ASSERT_TRUE(write_reference_cache_assets(fixture, *directory));
         ASSERT_TRUE(
             File::write_file(String(R"({"frameList":{"all":[0,0,2,2]},"aliases":{"part":"all"}})"),
@@ -366,9 +359,8 @@ const GameTestRegistration ASSETS_INHERIT_FRAME_INPUTS(
 const GameTestRegistration ASSETS_INHERIT_PRELOAD_POLICY(
     "AssetsTest", "InheritedCacheKeepsDestinationPreloadsAndPendingRequests",
     [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         ASSERT_TRUE(write_reference_cache_assets(fixture, *directory));
         auto& host = fixture.root();
         auto settings = reference_cache_settings();
@@ -414,9 +406,8 @@ const GameTestRegistration ASSETS_INHERIT_PRELOAD_POLICY(
 
 const GameTestRegistration ASSETS_CACHE_PRESSURE(
     "AssetsTest", "CachePressureTrimsLeastRecentAndRespectsPreloads", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         ASSERT_TRUE(write_reference_cache_assets(fixture, *directory));
         auto preload = File::relative_to(*directory, "preload.config");
         ASSERT_TRUE(
@@ -457,9 +448,8 @@ const GameTestRegistration ASSETS_CACHE_PRESSURE(
 
 const GameTestRegistration ASSETS_JSON_SELECTOR_RESIDENCY(
     "AssetsTest", "SelectorsShareOneDocumentAndSurviveItsEviction", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto preload = File::relative_to(*directory, "preload.config");
         ASSERT_TRUE(File::write_file(String("[]"), preload));
         ASSERT_TRUE(File::write_file(String(R"({"items":[{"id":7}]})"),
@@ -498,9 +488,8 @@ const GameTestRegistration ASSETS_JSON_SELECTOR_RESIDENCY(
 
 const GameTestRegistration ASSETS_CACHE_HOT_SET(
     "AssetsTest", "RepeatedAccessSurvivesAColdScanAndCanBeDemoted", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         ASSERT_TRUE(write_reference_cache_assets(fixture, *directory));
         auto settings = reference_cache_settings();
         settings.assetTimeToLive = 3600;
@@ -527,9 +516,8 @@ const GameTestRegistration ASSETS_CACHE_HOT_SET(
 
 const GameTestRegistration ASSETS_JSON_OVERCOMMITTED(
     "AssetsTest", "PinnedJsonDoesNotFlushTheWorkingSetEveryCleanup", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         ASSERT_TRUE(File::write_file(String(R"([{"type":"json","path":"/pinned.json"}])"),
                                      File::relative_to(*directory, "preload.config")));
         ASSERT_TRUE(File::write_file(String("[\"" + std::string(8192, 'x') + "\"]"),
@@ -558,9 +546,8 @@ const GameTestRegistration ASSETS_JSON_OVERCOMMITTED(
 
 const GameTestRegistration ASSETS_ZERO_BUDGET_PINS(
     "AssetsTest", "ZeroBudgetsReleaseRawJsonAudioAndFontAfterLastPin", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto& host = fixture.root();
         auto source = host.assets();
         ASSERT_TRUE(source);
@@ -622,9 +609,8 @@ const GameTestRegistration ASSETS_ZERO_BUDGET_PINS(
 
 const GameTestRegistration ASSETS_REFERENCE_CACHE_RETAINS_BLEND_AND_MASK(
     "AssetsTest", "ReferenceCacheRetainsBlendAndMask", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         ASSERT_TRUE(write_reference_cache_assets(fixture, *directory));
         auto assets = reference_cache_assets(fixture, *directory, reference_cache_settings());
         ASSERT_TRUE(assets) << assets.error().what();
@@ -651,9 +637,8 @@ const GameTestRegistration ASSETS_REFERENCE_CACHE_RETAINS_BLEND_AND_MASK(
 
 const GameTestRegistration ASSETS_REFERENCE_CACHE_EXTENSION_CAN_BE_DISABLED(
     "AssetsTest", "ReferenceCacheExtensionCanBeDisabled", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         ASSERT_TRUE(write_reference_cache_assets(fixture, *directory));
         for (auto const& settings :
              std::array{reference_cache_settings(0), reference_cache_settings(4, -1),
@@ -676,9 +661,8 @@ const GameTestRegistration ASSETS_REFERENCE_CACHE_EXTENSION_CAN_BE_DISABLED(
 
 const GameTestRegistration ASSETS_REFERENCE_CACHE_SKIPS_OVERSIZED_CANDIDATES(
     "AssetsTest", "ReferenceCacheSkipsOversizedCandidates", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         ASSERT_TRUE(write_reference_cache_assets(fixture, *directory));
         auto assets = reference_cache_assets(fixture, *directory, reference_cache_settings(4));
         ASSERT_TRUE(assets) << assets.error().what();
@@ -701,9 +685,8 @@ const GameTestRegistration ASSETS_REFERENCE_CACHE_SKIPS_OVERSIZED_CANDIDATES(
 
 const GameTestRegistration ASSETS_REFERENCE_CACHE_RECENT_REFERENCE_HIT_WINS_BUDGET(
     "AssetsTest", "ReferenceCacheRecentReferenceHitWinsBudget", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         ASSERT_TRUE(write_reference_cache_assets(fixture, *directory));
         auto assets = reference_cache_assets(fixture, *directory, reference_cache_settings(4));
         ASSERT_TRUE(assets) << assets.error().what();
@@ -729,9 +712,8 @@ const GameTestRegistration ASSETS_REFERENCE_CACHE_RECENT_REFERENCE_HIT_WINS_BUDG
 
 const GameTestRegistration ASSETS_REFERENCE_CACHE_CLEAR_DISREGARDS_EXTENDED_TTL(
     "AssetsTest", "ReferenceCacheClearDisregardsExtendedTtl", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         ASSERT_TRUE(write_reference_cache_assets(fixture, *directory));
         auto assets = reference_cache_assets(fixture, *directory, reference_cache_settings(4));
         ASSERT_TRUE(assets) << assets.error().what();
@@ -748,9 +730,8 @@ const GameTestRegistration ASSETS_REFERENCE_CACHE_CLEAR_DISREGARDS_EXTENDED_TTL(
 
 const GameTestRegistration ASSETS_REFERENCE_CACHE_EXTERNAL_HANDLES_PERSIST(
     "AssetsTest", "ReferenceCacheExternalHandlesPersist", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         ASSERT_TRUE(write_reference_cache_assets(fixture, *directory));
         for (std::uint64_t budget : {0u, 4u}) {
             SCOPED_TRACE(::testing::Message() << "budget=" << budget);
@@ -796,9 +777,8 @@ const GameTestRegistration ASSETS_FONT_CLONES_RETAIN_CACHE(
         ASSERT_TRUE(sourceAssets);
         auto bytes = (*sourceAssets)->bytes("/font/unifont.woff2");
         ASSERT_TRUE(bytes) << bytes.error().what();
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         ASSERT_TRUE(
             File::write_file(String("[]"), File::relative_to(*directory, "preload.config")));
         ASSERT_TRUE(File::write_file(**bytes, File::relative_to(*directory, "sample.woff2")));

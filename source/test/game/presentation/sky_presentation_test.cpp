@@ -128,9 +128,8 @@ const GameTestRegistration SKY_DERIVED_PARAMETERS(
 
 const GameTestRegistration FLOATING_DUNGEON_PARALLAX(
     "SkyPresentationTest", "FloatingDungeonFadesParallaxWithItsBiomeSky", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto overlay = File::relative_to(*directory, "assets");
         auto textures = File::relative_to(overlay, "parallax/images/layout-sky-fade/base");
         ASSERT_TRUE(File::create_directories(textures));
@@ -163,14 +162,7 @@ const GameTestRegistration FLOATING_DUNGEON_PARALLAX(
         ASSERT_TRUE(texture.write_png(fixture.root().logger(), png));
         ASSERT_TRUE(File::write_file(png.take_data(), File::relative_to(textures, "1.png")));
 
-        auto settings = fixture.root_settings();
-        settings.assetSources.push_back(overlay);
-        settings.storageDirectory = File::relative_to(*directory, "storage");
-        settings.runtimeConfigFile = {};
-        settings.logDirectory = {};
-        settings.logFile = {};
-        settings.includeUGC = false;
-        auto root = Root::create(std::move(settings));
+        auto root = create_private_overlay_root(fixture.root_settings(), *directory, overlay);
         ASSERT_TRUE(root) << root.error().what();
         auto assets = (*root)->assets();
         ASSERT_TRUE(assets) << assets.error().what();

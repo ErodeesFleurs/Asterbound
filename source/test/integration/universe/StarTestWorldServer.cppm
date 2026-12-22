@@ -164,14 +164,7 @@ public:
 
 std::expected<std::unique_ptr<Root>, StarException>
 plant_test_root(GameTest& fixture, String const& directory, String const& overlay = {}) {
-    auto settings = fixture.root_settings();
-    if (!overlay.empty())
-        settings.assetSources.push_back(overlay);
-    settings.storageDirectory = File::relative_to(directory, "storage");
-    settings.runtimeConfigFile = {};
-    settings.logDirectory = {};
-    settings.logFile = {};
-    settings.includeUGC = false;
+    auto settings = private_root_settings(fixture.root_settings(), directory, overlay);
     settings.mixRandomEntropy = false;
     return Root::create(std::move(settings));
 }

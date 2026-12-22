@@ -221,9 +221,8 @@ const GameTestRegistration TEMP_WORLD_LEVEL_IDENTITY(
     "UniverseServerTempWorlds", "RetainsDistinctLevelsAcrossIndexReopenAndExpiry",
     [](GameTest& fixture) {
         using Access = UniverseServerTempWorldTestAccess;
-        auto directory = File::temporary_directory(fixture.root().random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto const overlay = File::relative_to(*directory, "assets");
         auto const storage = File::relative_to(*directory, "universe");
         ASSERT_TRUE(File::create_directory(overlay));
@@ -298,9 +297,8 @@ const GameTestRegistration TEMP_WORLD_LIFECYCLE(
     "UniverseServerTempWorlds", "PublishesAndExpiresOnlyInactiveUndockedWorlds",
     [](GameTest& fixture) {
         using Access = UniverseServerTempWorldTestAccess;
-        auto directory = File::temporary_directory(fixture.root().random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto overlay = File::relative_to(*directory, "assets");
         auto storage = File::relative_to(*directory, "universe");
         ASSERT_TRUE(File::create_directory(overlay));
@@ -411,9 +409,8 @@ const GameTestRegistration TEMP_WORLD_EXPIRY_FAILURE(
     "UniverseServerTempWorlds", "ExpiryFailureRetainsCurrentAndLaterEntries",
     [](GameTest& fixture) {
         using Access = UniverseServerTempWorldTestAccess;
-        auto directory = File::temporary_directory(fixture.root().random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         // The shared game-test root clears universe files during server startup.
         auto root = temp_index_root(fixture, *directory);
         ASSERT_TRUE(root) << root.error().what();
@@ -458,9 +455,8 @@ const GameTestRegistration FLAG_ACTION_DELIVERY(
     "UniverseServerFlags", "RetriesLookupAndPlacementWithoutReorderingOrReplaying",
     [](GameTest& fixture) {
         using Access = UniverseServerTempWorldTestAccess;
-        auto directory = File::temporary_directory(fixture.root().random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto overlay = File::relative_to(*directory, "assets");
         auto storage = File::relative_to(*directory, "universe");
         ASSERT_TRUE(File::create_directory(overlay));
@@ -874,9 +870,8 @@ void expect_system_save(SystemWorldServer& world, String const& path) {
 const GameTestRegistration FAILED_THREAD_CLOSE(
     "SystemWorld", "CloseSavesAfterWorkerFailureAndRetriesFailedFinalWrite", [](GameTest& fixture) {
         auto& root = fixture.root();
-        auto directory = File::temporary_directory(root.random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(root.random());
+        ASSERT_TRUE(directory);
         constexpr char WORKER_ERROR[] = "system fixture worker failure";
         for (bool blocked : {false, true}) {
             SCOPED_TRACE(blocked);
@@ -926,9 +921,8 @@ const GameTestRegistration NORMAL_THREAD_CLOSE(
         auto& root = fixture.root();
         std::shared_ptr<SystemWorldServer> world;
         ASSERT_NO_FATAL_FAILURE(load_system_fixture(root, world));
-        auto directory = File::temporary_directory(root.random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(root.random());
+        ASSERT_TRUE(directory);
         auto path = File::relative_to(*directory, "checkpoint.system");
         std::optional<std::expected<VersionedJson, StarException>> checkpoint;
         std::atomic<bool> sampled{false};
@@ -1564,9 +1558,8 @@ const GameTestRegistration
 const GameTestRegistration TIMEOUT_REREGISTRATION(
     "CelestialDatabase", "ExpiredSystemRequestCanBeRegisteredAgain", [](GameTest& fixture) {
         auto& root = fixture.root();
-        auto directory = File::temporary_directory(root.random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(root.random());
+        ASSERT_TRUE(directory);
         ASSERT_TRUE(
             File::write_file(String("[]"), File::relative_to(*directory, "preload.config")));
         ASSERT_TRUE(File::write_file(String(R"({"requestTimeout":0})"),
@@ -1689,9 +1682,8 @@ const GameTestRegistration INVALID_GEOMETRY(
         ASSERT_TRUE(assets) << assets.error().what();
         auto config = (*assets)->json("/celestial.config");
         ASSERT_TRUE(config) << config.error().what();
-        auto directory = File::temporary_directory(fixture.root().random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto overlay = File::relative_to(*directory, "assets");
         ASSERT_TRUE(File::create_directory(overlay));
         ASSERT_TRUE(File::write_file(String("[]"), File::relative_to(overlay, "preload.config")));
@@ -1707,14 +1699,9 @@ const GameTestRegistration INVALID_GEOMETRY(
             auto text = changed->repr();
             ASSERT_TRUE(text);
             ASSERT_TRUE(File::write_file(*text, File::relative_to(overlay, "celestial.config")));
-            auto settings = fixture.root_settings();
+            auto settings = private_root_settings(fixture.root_settings(), *directory);
             settings.assetDirectories.clear();
             settings.assetSources = {overlay};
-            settings.storageDirectory = File::relative_to(*directory, "storage");
-            settings.runtimeConfigFile = {};
-            settings.logDirectory = {};
-            settings.logFile = {};
-            settings.includeUGC = false;
             settings.assetsSettings.workerPoolSize = 1;
             auto root = Root::create(std::move(settings));
             ASSERT_TRUE(root) << root.error().what();

@@ -202,11 +202,8 @@ effect_test_root(GameTest& fixture, String const& directory,
     auto created = File::create_directory(overlay);
     if (!created)
         return std::unexpected(std::move(created.error()));
-    for (auto const& [name, contents] : files) {
-        auto written = File::write_file(contents, File::relative_to(overlay, name));
-        if (!written)
-            return std::unexpected(std::move(written.error()));
-    }
+    if (auto written = write_test_assets(overlay, files); !written)
+        return std::unexpected(std::move(written.error()));
     auto wave = std::bit_cast<std::array<char, PCM_TEST_WAVE.size()>>(PCM_TEST_WAVE);
     auto audio =
         File::write_file(std::span<char const>(wave), File::relative_to(overlay, "loop.wav"));
@@ -217,16 +214,13 @@ effect_test_root(GameTest& fixture, String const& directory,
         if (!preload)
             return std::unexpected(std::move(preload.error()));
     }
-    auto settings = fixture.root_settings();
+    auto settings = private_root_settings(fixture.root_settings(), directory);
+    settings.logDirectory = fixture.root_settings().logDirectory;
     if (!includeGameAssets) {
         settings.assetDirectories.clear();
         settings.assetSources.clear();
     }
-    settings.assetSources.push_back(overlay);
-    settings.storageDirectory = File::relative_to(directory, "storage");
-    settings.runtimeConfigFile = {};
-    settings.logFile = {};
-    settings.includeUGC = false;
+    settings.assetSources.push_back(std::move(overlay));
     settings.mixRandomEntropy = false;
     settings.assetsSettings.missingAudio = {};
     return Root::create(std::move(settings));

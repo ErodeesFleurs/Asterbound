@@ -93,9 +93,8 @@ std::vector<String> sample_textures(WorldRenderData const& frame) {
 
 const GameTestRegistration WEATHER_RETRY_AND_TRANSITION_SNAPSHOTS(
     "ParallaxSnapshotTest", "WeatherRetryAndTransitionSnapshots", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto overlay = File::relative_to(*directory, "assets");
         ASSERT_TRUE(File::create_directory(overlay));
         auto writeAsset = [&](String const& name, String const& contents) {
@@ -130,12 +129,8 @@ const GameTestRegistration WEATHER_RETRY_AND_TRANSITION_SNAPSHOTS(
         ASSERT_TRUE(writeAsset("snapshot-next.parallax", R"({"layers":[
       {"kind":"snapshot-next","parallax":1,"noRandomOffset":true}]})"));
 
-        auto settings = fixture.root_settings();
-        settings.assetSources.push_back(overlay);
-        settings.storageDirectory = File::relative_to(*directory, "storage");
-        settings.runtimeConfigFile = {};
-        settings.logFile = {};
-        settings.includeUGC = false;
+        auto settings = private_root_settings(fixture.root_settings(), *directory, overlay);
+        settings.logDirectory = fixture.root_settings().logDirectory;
         settings.mixRandomEntropy = false;
         auto isolated = Root::create(std::move(settings));
         ASSERT_TRUE(isolated) << isolated.error().what();

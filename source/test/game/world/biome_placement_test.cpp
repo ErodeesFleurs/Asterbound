@@ -395,9 +395,8 @@ const GameTestRegistration LAYOUT_IDS(
 const GameTestRegistration LAYOUT_BIOME_CAPACITY(
     "BiomePlacement", "WorldLayoutRegistersLastBiomeWithoutLeakingRejectedAdd",
     [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto overlay = File::relative_to(*directory, "assets");
         ASSERT_TRUE(File::create_directory(overlay));
         ASSERT_TRUE(File::write_file(
@@ -406,14 +405,7 @@ const GameTestRegistration LAYOUT_BIOME_CAPACITY(
         ASSERT_TRUE(File::write_file(String(R"({"name":"layout-codec-flat","type":"flatSurface"})"),
                                      File::relative_to(overlay, "layout-codec.terrain")));
 
-        auto settings = fixture.root_settings();
-        settings.assetSources.push_back(overlay);
-        settings.storageDirectory = File::relative_to(*directory, "storage");
-        settings.runtimeConfigFile = {};
-        settings.logDirectory = {};
-        settings.logFile = {};
-        settings.includeUGC = false;
-        auto root = Root::create(std::move(settings));
+        auto root = create_private_overlay_root(fixture.root_settings(), *directory, overlay);
         ASSERT_TRUE(root) << root.error().what();
 
         constexpr BiomeIndex LAST_ID = std::numeric_limits<BiomeIndex>::max();
@@ -501,22 +493,14 @@ const GameTestRegistration REJECTED_NAMES(
     });
 
 auto generation_test_root(GameTest& fixture, String const& directory, String const& overlay) {
-    auto settings = fixture.root_settings();
-    settings.assetSources.push_back(overlay);
-    settings.storageDirectory = File::relative_to(directory, "storage");
-    settings.runtimeConfigFile = {};
-    settings.logDirectory = {};
-    settings.logFile = {};
-    settings.includeUGC = false;
-    return Root::create(std::move(settings));
+    return create_private_overlay_root(fixture.root_settings(), directory, overlay);
 }
 
 const GameTestRegistration TERRESTRIAL_PARAMETER_GENERATION(
     "WorldParameters", "TerrestrialRegionPairsRetainChoicesAndCheckBounds", [](GameTest& fixture) {
         constexpr std::uint64_t SEED = 0x839f2a107506eacbULL;
-        auto directory = File::temporary_directory(fixture.root().random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto overlay = File::relative_to(*directory, "assets");
         ASSERT_TRUE(File::create_directory(overlay));
         auto config = Json::parse(R"({
@@ -720,9 +704,8 @@ const GameTestRegistration TERRESTRIAL_PARAMETER_GENERATION(
 const GameTestRegistration NONTERRESTRIAL_PARAMETER_GENERATION(
     "WorldParameters", "WorldKindsRetainDefaultsAndSharedTrackPrecedence", [](GameTest& fixture) {
         constexpr std::uint64_t SEED = 0x839f2a107506eacbULL;
-        auto directory = File::temporary_directory(fixture.root().random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto overlay = File::relative_to(*directory, "assets");
         ASSERT_TRUE(File::create_directory(overlay));
         ASSERT_TRUE(File::write_file(String(R"({
@@ -815,9 +798,8 @@ void check_plant_root_adjustment(GameTest& fixture, bool dungeonPlacement) {
     constexpr int Y = 48;
     constexpr std::array ANCHORS{8, 40, 72};
 
-    auto directory = File::temporary_directory(fixture.root().random());
-    ASSERT_TRUE(directory) << directory.error().what();
-    auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+    TestDirectory directory(fixture.root().random());
+    ASSERT_TRUE(directory);
     auto overlay = File::relative_to(*directory, "assets");
     ASSERT_TRUE(File::create_directory(overlay));
     ASSERT_TRUE(
@@ -836,14 +818,7 @@ void check_plant_root_adjustment(GameTest& fixture, bool dungeonPlacement) {
     ASSERT_TRUE(
         File::write_file(png.take_data(), File::relative_to(overlay, "root-adjustment-bush.png")));
 
-    auto settings = fixture.root_settings();
-    settings.assetSources.push_back(overlay);
-    settings.storageDirectory = File::relative_to(*directory, "storage");
-    settings.runtimeConfigFile = {};
-    settings.logDirectory = {};
-    settings.logFile = {};
-    settings.includeUGC = false;
-    auto rootResult = Root::create(std::move(settings));
+    auto rootResult = create_private_overlay_root(fixture.root_settings(), *directory, overlay);
     ASSERT_TRUE(rootResult) << rootResult.error().what();
     auto& root = **rootResult;
     auto materials = root.content().get<MaterialDatabase>();

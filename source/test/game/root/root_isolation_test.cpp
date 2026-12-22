@@ -141,14 +141,13 @@ void expect_isolation_module_error(Json const& result, String const& field,
 
 const GameTestRegistration LUA_MODULES_EXECUTE_ONCE_PER_CONTEXT(
     "RootTest", "LuaModulesExecuteOncePerContext", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto settings = isolation_settings(fixture.root_settings(), *directory, "modules");
         ASSERT_TRUE(settings) << settings.error().what();
         auto overlay = File::relative_to(*directory, "assets");
         ASSERT_TRUE(
-            write_isolation_modules(overlay, {{"p5-top.lua", R"LUA(
+            write_test_assets(overlay, {{"p5-top.lua", R"LUA(
       topRuns = (topRuns or 0) + 1
       state = {value = 10}
       function advance() state.value = state.value + 1; return state.value end
@@ -200,14 +199,13 @@ const GameTestRegistration LUA_MODULES_EXECUTE_ONCE_PER_CONTEXT(
 
 const GameTestRegistration LUA_MODULES_RETRY_FAILURES_AND_CYCLES(
     "RootTest", "LuaModulesRetryFailuresAndCycles", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto settings = isolation_settings(fixture.root_settings(), *directory, "module-retries");
         ASSERT_TRUE(settings) << settings.error().what();
         auto overlay = File::relative_to(*directory, "assets");
         ASSERT_TRUE(
-            write_isolation_modules(overlay, {{"p5-dependency.lua",
+            write_test_assets(overlay, {{"p5-dependency.lua",
                                                "dependencyRuns = (dependencyRuns or 0) + 1"},
                                               {"p5-failure.lua", R"LUA(
       failureRuns = (failureRuns or 0) + 1
@@ -347,14 +345,13 @@ const GameTestRegistration LUA_MODULES_RETRY_FAILURES_AND_CYCLES(
 
 const GameTestRegistration LUA_MODULES_REJECT_STALE_CONTEXTS(
     "RootTest", "LuaModulesRejectStaleContexts", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto settings = isolation_settings(fixture.root_settings(), *directory, "module-revisions");
         ASSERT_TRUE(settings) << settings.error().what();
         auto overlay = File::relative_to(*directory, "assets");
         ASSERT_TRUE(
-            write_isolation_modules(overlay,
+            write_test_assets(overlay,
                                     {{"p5-version.lua", "versionRuns = (versionRuns or 0) + 1; "
                                                         "function version() return 1 end"},
                                      {"p5-after-reload.lua", "function afterReload() return 1 end"},
@@ -368,7 +365,7 @@ const GameTestRegistration LUA_MODULES_REJECT_STALE_CONTEXTS(
         auto original = (*lua)->create_context("/p5-version.lua");
         ASSERT_TRUE(original) << original.error().what();
         EXPECT_EQ(original->invoke_path<int>("version"), 1);
-        ASSERT_TRUE(write_isolation_modules(overlay, {{"p5-version.lua",
+        ASSERT_TRUE(write_test_assets(overlay, {{"p5-version.lua",
                                                        "versionRuns = (versionRuns or 0) + "
                                                        "1; function version() return 2 end"},
                                                       {"p5-after-reload.lua",
@@ -398,7 +395,7 @@ const GameTestRegistration LUA_MODULES_REJECT_STALE_CONTEXTS(
         ASSERT_TRUE(beforeRestart) << beforeRestart.error().what();
         // The asset has never been fetched. Restart retires the engine but
         // cannot make a disk edit visible in this frozen content generation.
-        ASSERT_TRUE(write_isolation_modules(overlay, {{"p5-after-restart.lua",
+        ASSERT_TRUE(write_test_assets(overlay, {{"p5-after-restart.lua",
                                                        "function afterRestart() return 3 end"}}));
         ASSERT_TRUE((*lua)->restart());
         auto staleRestart = beforeRestart->eval<Json>(R"LUA(
@@ -431,14 +428,13 @@ const GameTestRegistration LUA_MODULES_REJECT_STALE_CONTEXTS(
 
 const GameTestRegistration LUA_MODULES_REJECT_REENTRANT_INVALIDATION(
     "RootTest", "LuaModulesRejectReentrantInvalidation", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto settings =
             isolation_settings(fixture.root_settings(), *directory, "module-reentrancy");
         ASSERT_TRUE(settings) << settings.error().what();
         auto overlay = File::relative_to(*directory, "assets");
-        ASSERT_TRUE(write_isolation_modules(overlay, {{"p5-late.lua", "lateVersion = 1"},
+        ASSERT_TRUE(write_test_assets(overlay, {{"p5-late.lua", "lateVersion = 1"},
                                                       {"p5-reentrant.lua", R"LUA(
       moduleRuns = (moduleRuns or 0) + 1
       if invalidateDuringLoad then test.invalidate() end
@@ -463,7 +459,7 @@ const GameTestRegistration LUA_MODULES_REJECT_REENTRANT_INVALIDATION(
             ASSERT_TRUE(context) << context.error().what();
             ASSERT_TRUE(context->set_callbacks("test", callbacks));
             if (!restart)
-                ASSERT_TRUE(write_isolation_modules(overlay, {{"p5-late.lua", "lateVersion = 2"}}));
+                ASSERT_TRUE(write_test_assets(overlay, {{"p5-late.lua", "lateVersion = 2"}}));
             auto interrupted = context->eval<Json>(R"LUA(
       invalidateDuringLoad = true
       local ok, message = pcall(require, "/p5-reentrant.lua")
@@ -504,12 +500,10 @@ const GameTestRegistration LUA_MODULES_REJECT_REENTRANT_INVALIDATION(
 
 const GameTestRegistration
     SIMULTANEOUS_ROOTS("RootTest", "SimultaneousRoots", [](GameTest& fixture) {
-        auto directoryA = File::temporary_directory(fixture.root().random());
-        ASSERT_TRUE(directoryA) << directoryA.error().what();
-        auto cleanupA = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directoryA)); });
-        auto directoryB = File::temporary_directory(fixture.root().random());
-        ASSERT_TRUE(directoryB) << directoryB.error().what();
-        auto cleanupB = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directoryB)); });
+        TestDirectory directoryA(fixture.root().random());
+        ASSERT_TRUE(directoryA);
+        TestDirectory directoryB(fixture.root().random());
+        ASSERT_TRUE(directoryB);
         auto settingsResultA = isolation_settings(fixture.root_settings(), *directoryA, "A");
         ASSERT_TRUE(settingsResultA) << settingsResultA.error().what();
         auto settingsA = std::move(*settingsResultA);
@@ -995,15 +989,14 @@ const GameTestRegistration
 
 const GameTestRegistration
     MONSTER_APPEARANCE("RootTest", "MonsterAppearanceScaleAndPalettes", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto settings =
             isolation_settings(fixture.root_settings(), *directory, "monster-appearance");
         ASSERT_TRUE(settings) << settings.error().what();
         auto overlay = File::relative_to(*directory, "assets");
         ASSERT_TRUE(
-            write_isolation_modules(overlay,
+            write_test_assets(overlay,
                                     {{"appearance-probe.animation", R"JSON({
       "animatedParts":{"parts":{"body":{"properties":{"image":"<partImage>"}}}}
     })JSON"},
@@ -1196,12 +1189,10 @@ const GameTestRegistration
             ++material;
         ASSERT_LT(material, FIRST_META_MATERIAL_ID);
 
-        auto directoryA = File::temporary_directory(fixture.root().random());
-        ASSERT_TRUE(directoryA) << directoryA.error().what();
-        auto cleanupA = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directoryA)); });
-        auto directoryB = File::temporary_directory(fixture.root().random());
-        ASSERT_TRUE(directoryB) << directoryB.error().what();
-        auto cleanupB = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directoryB)); });
+        TestDirectory directoryA(fixture.root().random());
+        ASSERT_TRUE(directoryA);
+        TestDirectory directoryB(fixture.root().random());
+        ASSERT_TRUE(directoryB);
         auto settingsA = isolation_settings(fixture.root_settings(), *directoryA, "A");
         ASSERT_TRUE(settingsA) << settingsA.error().what();
         auto settingsB = isolation_settings(fixture.root_settings(), *directoryB, "B");

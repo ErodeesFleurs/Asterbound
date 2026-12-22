@@ -590,12 +590,8 @@ const GameTestRegistration NEGATIVE_MAXIMUM_PLAYER_AND_LUA(
 const GameTestRegistration STATUS_DISK_PREDECODE(
     "StatusControllerTest", "MalformedLateDiskFieldsLeaveControllerAndLuaUnchanged",
     [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        if (!fixture.check(bool(directory), "create an isolated status disk fixture"))
-            return;
-        auto cleanup = make_scope_exit([&] {
-            fixture.check(bool(File::remove_all(*directory)), "remove the isolated fixture");
-        });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto overlay = File::relative_to(*directory, "assets");
         if (!fixture.check(
                 File::create_directory(overlay) &&
@@ -629,14 +625,8 @@ const GameTestRegistration STATUS_DISK_PREDECODE(
                 "write real passive and scripted status effects"))
             return;
 
-        auto settings = fixture.root_settings();
-        settings.assetSources.push_back(overlay);
-        settings.storageDirectory = File::relative_to(*directory, "storage");
-        settings.runtimeConfigFile = String("status-disk.config");
-        settings.logDirectory = {};
-        settings.logFile = {};
-        settings.includeUGC = false;
-        auto root = Root::create(std::move(settings));
+        auto root = create_private_overlay_root(
+            fixture.root_settings(), *directory, overlay, "status-disk.config");
         if (!fixture.check(bool(root), root ? "create the isolated Root" : root.error().what()))
             return;
         auto storage = File::ephemeral_file((*root)->random());

@@ -62,13 +62,7 @@ const GameTestRegistration WORLD_TRACKING_ORDER(
                                            File::relative_to(questAssets, "quests.config.patch")),
                           "write explicit-seed initial quest config"))
             return;
-        auto settings = fixture.root_settings();
-        settings.assetSources.push_back(overlay);
-        settings.storageDirectory = File::relative_to(*directory, "storage");
-        settings.logDirectory = {};
-        settings.logFile = {};
-        settings.runtimeConfigFile = {};
-        settings.includeUGC = false;
+        auto settings = private_root_settings(fixture.root_settings(), *directory, overlay);
         settings.mixRandomEntropy = false;
         auto isolatedRoot = Root::create(std::move(settings));
         if (!check_result(isolatedRoot, "open isolated quest assets without random entropy mixing"))

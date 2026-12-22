@@ -613,9 +613,8 @@ public:
 
 const GameTestRegistration SUBWORLD_RETIREMENT(
     "UniverseConnections", "SubworldRetirementFencesMailboxAndIdReuse", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto overlay = File::relative_to(*directory, "assets");
         ASSERT_TRUE(File::create_directory(overlay));
         ASSERT_TRUE(File::write_file(String(R"([
@@ -677,14 +676,7 @@ const GameTestRegistration SUBWORLD_RETIREMENT(
     end
   )"),
                                      File::relative_to(overlay, "subworld_mailbox.lua")));
-        auto settings = fixture.root_settings();
-        settings.assetSources.push_back(overlay);
-        settings.storageDirectory = File::relative_to(*directory, "storage");
-        settings.runtimeConfigFile = {};
-        settings.logDirectory = {};
-        settings.logFile = {};
-        settings.includeUGC = false;
-        auto root = Root::create(std::move(settings));
+        auto root = create_private_overlay_root(fixture.root_settings(), *directory, overlay);
         ASSERT_TRUE(root) << root.error().what();
         auto config = (*root)->configuration();
         ASSERT_TRUE(config);

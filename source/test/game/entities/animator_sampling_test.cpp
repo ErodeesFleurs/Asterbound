@@ -246,11 +246,8 @@ const GameTestRegistration SAMPLE_LAYOUT_BOUNDARIES(
 
 const GameTestRegistration ANIMATOR_INCLUDE_CHAIN(
     "HumanoidRenderTest", "AnimatorAllowsSharedIncludesAndRejectsCycles", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        if (!fixture.check(bool(directory), "create private include fixture"))
-            return;
-        auto cleanup = make_scope_exit(
-            [&] { fixture.check(bool(File::remove_all(*directory)), "remove include fixture"); });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto overlay = File::relative_to(*directory, "assets");
         if (!fixture.check(bool(File::create_directories(overlay)),
                            "create include asset directory"))
@@ -265,14 +262,7 @@ const GameTestRegistration ANIMATOR_INCLUDE_CHAIN(
             !asset("left.config", R"({"includes":["shared.config"]})") ||
             !asset("right.config", R"({"includes":["shared.config"]})"))
             return;
-        auto settings = fixture.root_settings();
-        settings.assetSources.push_back(overlay);
-        settings.storageDirectory = File::relative_to(*directory, "storage");
-        settings.runtimeConfigFile = {};
-        settings.logDirectory = {};
-        settings.logFile = {};
-        settings.includeUGC = false;
-        auto root = Root::create(std::move(settings));
+        auto root = create_private_overlay_root(fixture.root_settings(), *directory, overlay);
         if (!fixture.check(bool(root), "open private include root"))
             return;
         auto cyclic =

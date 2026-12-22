@@ -70,9 +70,8 @@ namespace {
 
 #if defined(__linux__)
 void exercise_chat_history(GameTest& fixture, Application const& application) {
-    auto directory = File::temporary_directory(fixture.root().random());
+    TestDirectory directory(fixture.root().random());
     ASSERT_TRUE(directory);
-    auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
     auto overlay = File::relative_to(*directory, "assets");
     ASSERT_TRUE(File::create_directory(overlay));
     ASSERT_TRUE(File::create_directory(File::relative_to(overlay, "interface")));
@@ -325,9 +324,8 @@ void expect_isolated_pane_error(Function&& operation) {
 
 const GameTestRegistration PANE_ERROR_ISOLATION(
     "ScriptPane", "ManagerIsolatesScriptFailuresAndCompletesLifecycle", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto overlay = File::relative_to(*directory, "assets");
         ASSERT_TRUE(File::create_directory(overlay));
         // This renderer-free script/config pair also serves as a native PaneManager probe fixture.

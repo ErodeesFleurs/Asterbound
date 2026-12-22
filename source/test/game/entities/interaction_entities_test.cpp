@@ -47,14 +47,7 @@ make_entity_asset_root(GameTest& fixture, String const& directory,
         if (auto written = File::write_file(contents, path); !written)
             return std::unexpected(std::move(written.error()));
     }
-    auto settings = fixture.root_settings();
-    settings.assetSources.push_back(overlay);
-    settings.storageDirectory = File::relative_to(directory, "storage");
-    settings.runtimeConfigFile = {};
-    settings.logDirectory = {};
-    settings.logFile = {};
-    settings.includeUGC = false;
-    return Root::create(std::move(settings));
+    return create_private_overlay_root(fixture.root_settings(), directory, overlay);
 }
 
 void expect_action(InteractiveEntity& entity, InteractRequest const& request,
@@ -297,9 +290,8 @@ const GameTestRegistration VEHICLE_CONTROL(
 
 const GameTestRegistration ENTITY_DISK_REPAIR(
     "InteractionEntities", "DiskRepairRestoresMonsterNpcAndVehicleState", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto root = make_entity_asset_root(fixture, *directory,
                                            {
                                                {"_metadata", R"({
@@ -385,9 +377,8 @@ const GameTestRegistration ENTITY_DISK_REPAIR(
 const GameTestRegistration VEHICLE_DUPLICATE(
     "InteractionEntities", "VehicleCatalogDuplicateReportsSecondScannedAsset",
     [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto root =
             make_entity_asset_root(fixture, *directory,
                                    {
@@ -425,9 +416,8 @@ const GameTestRegistration VEHICLE_DUPLICATE(
 const GameTestRegistration VEHICLE_RELATIVE_ASSETS(
     "InteractionEntities", "VehicleCatalogResolvesRelativeScriptAndAnimation",
     [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto root =
             make_entity_asset_root(fixture, *directory,
                                    {
@@ -464,9 +454,8 @@ const GameTestRegistration VEHICLE_RELATIVE_ASSETS(
 
 const GameTestRegistration VEHICLE_TYPE_REPAIR(
     "InteractionEntities", "VehicleDiskRepairSwitchesTypeAfterPartialLoad", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto root = make_entity_asset_root(fixture, *directory,
                                            {
                                                {"_metadata", R"({

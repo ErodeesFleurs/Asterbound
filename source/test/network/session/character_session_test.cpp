@@ -601,9 +601,8 @@ const GameTestRegistration REPLACE_CURRENT(
 
 const GameTestRegistration REPLACE_SAVE_FAILURE(
     "CharacterSession", "ReplaceSaveFailureKeepsFocusAndAllowsRetry", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanupAssets = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto overlay = File::relative_to(*directory, "assets");
         ASSERT_TRUE(File::create_directory(overlay));
         ASSERT_TRUE(File::write_file(
@@ -620,13 +619,8 @@ function uninit()
 end
 )LUA"),
                                      File::relative_to(overlay, "teardownProbe.lua")));
-        auto settings = fixture.root_settings();
-        settings.assetSources.push_back(overlay);
-        settings.storageDirectory = File::relative_to(*directory, "storage");
-        settings.runtimeConfigFile = "character-session.config";
-        settings.logDirectory = {};
-        settings.logFile = {};
-        settings.includeUGC = false;
+        auto settings = private_root_settings(
+            fixture.root_settings(), *directory, overlay, "character-session.config");
         auto root = Root::create(settings);
         ASSERT_TRUE(root) << root.error().what();
         CharacterSession session;

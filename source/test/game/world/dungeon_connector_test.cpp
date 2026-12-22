@@ -289,14 +289,7 @@ const GameTestRegistration CONNECTOR_PLACEMENT(
                             {"tileproperties", std::move(tileProperties)}}))
             return;
 
-        auto settings = fixture.root_settings();
-        settings.assetSources.push_back(overlay);
-        settings.storageDirectory = File::relative_to(*directory, "storage");
-        settings.runtimeConfigFile.reset();
-        settings.logDirectory.reset();
-        settings.logFile.reset();
-        settings.includeUGC = false;
-        auto root = Root::create(std::move(settings));
+        auto root = create_private_overlay_root(fixture.root_settings(), *directory, overlay);
         if (!check_result(fixture, root, "open connector test root"))
             return;
         auto storage = File::ephemeral_file((*root)->random());

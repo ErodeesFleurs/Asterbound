@@ -684,9 +684,8 @@ const GameTestRegistration FOREGROUND_TILE_DAMAGE_BATCH(
 const GameTestRegistration ROOTED_TILE_DAMAGE_BATCH(
     "WorldServerTileDamage", "RootHitReachesUnlistedOriginAcrossWrappedDuplicates",
     [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto root = plant_felling_test_root(fixture, *directory);
         ASSERT_TRUE(root) << root.error().what();
         auto created = create_scheduling_world(**root);
@@ -926,9 +925,8 @@ const GameTestRegistration SWAP_MIXED_LAYER_DAMAGE(
 
 const GameTestRegistration SWAP_ROOTED_GROUP_DAMAGE(
     "WorldServerTileSwap", "GroupedSwingsReachARootedPlantOnce", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto root = plant_felling_test_root(fixture, *directory);
         ASSERT_TRUE(root) << root.error().what();
         auto created = create_scheduling_world(**root);
@@ -1094,9 +1092,8 @@ std::expected<std::unique_ptr<Root>, StarException> tile_swap_test_root(GameTest
 
 const GameTestRegistration SWAP_SEPARATE_MODS(
     "WorldServerTileSwap", "SeparateModsAreMinedOnlyByTheDamagePath", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto isolated = tile_swap_test_root(fixture, *directory);
         ASSERT_TRUE(isolated) << isolated.error().what();
         auto& root = **isolated;
@@ -1163,9 +1160,8 @@ const GameTestRegistration SWAP_SEPARATE_MODS(
 
 const GameTestRegistration SWAP_DROP_COMMIT(
     "WorldServerTileSwap", "DoesNotReplayAfterOneDropWasPublished", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto root = tile_swap_test_root(fixture, *directory);
         ASSERT_TRUE(root) << root.error().what();
         auto created = create_scheduling_world(**root);
@@ -1334,9 +1330,8 @@ const GameTestRegistration SWAP_MATERIAL_ITEM_PROTOCOL(
 
 const GameTestRegistration PLANT_FELLING(
     "PlantFelling", "WrappedTiesAndRetryAfterSecondPublicationFails", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto root = plant_felling_test_root(fixture, *directory);
         ASSERT_TRUE(root) << root.error().what();
         auto created = create_scheduling_world(**root);

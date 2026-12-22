@@ -31,7 +31,6 @@ import star.lua_converters;
 import star.lua_game_converters;
 import star.pane;
 import star.game_types;
-import star.file;
 import star.logging;
 import star.renderer;
 import star.mixer;
@@ -58,17 +57,6 @@ make_creation_context(Root& root, Application const& application, Input& input) 
     return context;
 }
 #endif
-
-auto create_private_overlay_root(Root::Settings settings, String const& directory,
-                                 String const& overlay, String runtimeConfig) {
-    settings.assetSources.push_back(overlay);
-    settings.storageDirectory = File::relative_to(directory, "storage");
-    settings.runtimeConfigFile = std::move(runtimeConfig);
-    settings.logDirectory = {};
-    settings.logFile = {};
-    settings.includeUGC = false;
-    return Root::create(settings);
-}
 
 std::expected<std::shared_ptr<GuiContext>, StarException> text_editor_context(GameTest& fixture) {
     auto configuration = fixture.root().configuration();

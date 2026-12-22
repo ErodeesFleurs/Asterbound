@@ -56,14 +56,7 @@ std::expected<std::unique_ptr<Root>, StarException> human_animation_root(GameTes
                                       File::relative_to(overlay, "species/human.species.patch"));
         !wrote)
         return std::unexpected(std::move(wrote.error()));
-    auto settings = fixture.root_settings();
-    settings.assetSources.push_back(overlay);
-    settings.storageDirectory = File::relative_to(directory, "storage");
-    settings.runtimeConfigFile = {};
-    settings.logDirectory = {};
-    settings.logFile = {};
-    settings.includeUGC = false;
-    return Root::create(std::move(settings));
+    return create_private_overlay_root(fixture.root_settings(), directory, overlay);
 }
 }  // namespace
 
@@ -238,9 +231,8 @@ static void exercise_dummy_preview(Root& root, Json const& config) {
 
 const GameTestRegistration EMOTE_TRANSACTION(
     "HumanoidRenderTest", "EmoteTransitionsAndForcedResetAreRetryable", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto root = human_animation_root(fixture, *directory);
         ASSERT_TRUE(root) << root.error().what();
         auto built =
@@ -325,9 +317,8 @@ const GameTestRegistration EMOTE_TRANSACTION(
 const GameTestRegistration HUMANOID_ANIMATED_PORTRAITS(
     "HumanoidRenderTest", "AnimatedPortraitModesMatchIsolatedZeroTickAndPreserveLivePose",
     [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto created = human_animation_root(fixture, *directory);
         ASSERT_TRUE(created) << created.error().what();
         auto& root = **created;
@@ -534,9 +525,8 @@ const GameTestRegistration MONSTER_ANIMATED_PORTRAITS(
 const GameTestRegistration HUMANOID_TICK_OWNED_POSE(
     "HumanoidRenderTest", "TickPoseAndFreshLightSamplesDoNotDependOnPreviousRender",
     [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto createdRoot = human_animation_root(fixture, *directory);
         ASSERT_TRUE(createdRoot) << createdRoot.error().what();
         auto& root = **createdRoot;
@@ -631,9 +621,8 @@ const GameTestRegistration HUMANOID_TICK_OWNED_POSE(
 
 const GameTestRegistration HUMANOID_DANCE_PLAYBACK(
     "HumanoidRenderTest", "DancePoseItemsTimingAndReloadOnBothRenderers", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto overlay = File::relative_to(*directory, "assets");
         ASSERT_TRUE(File::create_directories(overlay));
         auto dancePath = File::relative_to(overlay, "renderprobe.dance");
@@ -875,11 +864,8 @@ const GameTestRegistration HUMANOID_DANCE_PLAYBACK(
 const GameTestRegistration ANIMATOR_SOUND_RETRY(
     "HumanoidRenderTest", "AnimatorSoundSwitchesAndSignalOrderSurviveFailedLoads",
     [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        if (!GameTest::check(bool(directory), "create private sound fixture"))
-            return;
-        auto cleanup = make_scope_exit(
-            [&] { GameTest::check(bool(File::remove_all(*directory)), "remove sound fixture"); });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto overlay = File::relative_to(*directory, "assets");
         auto soundDirectory = File::relative_to(overlay, "eventprobe");
         if (!GameTest::check(bool(File::create_directories(soundDirectory)),

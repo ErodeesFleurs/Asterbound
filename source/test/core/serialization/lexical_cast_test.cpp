@@ -116,6 +116,16 @@ auto cast_number(std::string_view text) {
 }
 
 template <typename Type>
+void check_numbers(std::initializer_list<std::pair<std::string_view, Type>> cases) {
+    for (auto const& [text, expected] : cases) {
+        SCOPED_TRACE(text);
+        auto result = cast_number<Type>(text);
+        ASSERT_TRUE(result) << result.error().what();
+        EXPECT_EQ(*result, expected);
+    }
+}
+
+template <typename Type>
 bool try_number(Type& value, std::string_view text) {
     return try_lexical_cast(value, text);
 }
@@ -139,6 +149,7 @@ FloatingBits<Type> magnitude_bits(Type const& value) {
 template <typename Type>
 void check_floating_ranges() {
     for (std::string_view text : {"1e99999", "-1e99999", "1e-99999", "-1e-99999"}) {
+        SCOPED_TRACE(text);
         auto result = cast_number<Type>(text);
         ASSERT_TRUE(result);
         EXPECT_EQ(std::signbit(*result), text[0] == '-');
@@ -187,31 +198,21 @@ void check_floating_ranges() {
 }  // namespace
 
 TEST(LexicalCastTest, IntegersPreserveSignednessAndBoundaryValues) {
-    auto minimum = cast_number<std::int64_t>("-9223372036854775808");
-    ASSERT_TRUE(minimum);
-    EXPECT_EQ(*minimum, std::numeric_limits<std::int64_t>::min());
-    auto maximum = cast_number<std::int64_t>("9223372036854775807");
-    ASSERT_TRUE(maximum);
-    EXPECT_EQ(*maximum, std::numeric_limits<std::int64_t>::max());
-    auto unsignedMaximum = cast_number<std::uint64_t>("18446744073709551615");
-    ASSERT_TRUE(unsignedMaximum);
-    EXPECT_EQ(*unsignedMaximum, std::numeric_limits<std::uint64_t>::max());
+    using Signed = std::numeric_limits<std::int64_t>;
+    check_numbers<std::int64_t>({{"-9223372036854775808", Signed::min()},
+                                 {"9223372036854775807", Signed::max()}});
+    check_numbers<std::uint64_t>({{"18446744073709551615", std::numeric_limits<std::uint64_t>::max()}});
     EXPECT_FALSE(cast_number<std::uint64_t>("-1"));
     EXPECT_FALSE(cast_number<std::uint64_t>("-0"));
-    auto narrowMinimum = cast_number<std::int8_t>("-128");
-    ASSERT_TRUE(narrowMinimum);
-    EXPECT_EQ(*narrowMinimum, -128);
-    auto narrowMaximum = cast_number<std::uint8_t>("255");
-    ASSERT_TRUE(narrowMaximum);
-    EXPECT_EQ(*narrowMaximum, 255);
-    auto leadingZeros = cast_number<int>("-000001");
-    ASSERT_TRUE(leadingZeros);
-    EXPECT_EQ(*leadingZeros, -1);
+    check_numbers<std::int8_t>({{"-128", -128}});
+    check_numbers<std::uint8_t>({{"255", 255}});
+    check_numbers<int>({{"-000001", -1}});
 }
 
 TEST(LexicalCastTest, IntegerOverflowSucceedsWithoutChangingTheDestination) {
     for (std::string_view text : {"9223372036854775808", "-9223372036854775809",
                                   "18446744073709551616", "999999999999999999999999999999999999"}) {
+        SCOPED_TRACE(text);
         std::int64_t value = 37;
         EXPECT_TRUE(try_number(value, text));
         EXPECT_EQ(value, 37);
@@ -239,6 +240,7 @@ TEST(LexicalCastTest, IntegerOverflowSucceedsWithoutChangingTheDestination) {
 TEST(LexicalCastTest, UnsignedOverflowDoesNotWrapTwentyDigitTokens) {
     for (std::string_view text : {"28446744073709551616", "30000000000000000000",
                                   "000030000000000000000000", "99999999999999999999"}) {
+        SCOPED_TRACE(text);
         std::uint64_t value = 37;
         EXPECT_TRUE(try_number(value, text));
         EXPECT_EQ(value, 37u);
@@ -254,6 +256,7 @@ TEST(LexicalCastTest, UnsignedOverflowDoesNotWrapTwentyDigitTokens) {
 
 TEST(LexicalCastTest, NumbersRequireTheEntireUnpaddedDecimalToken) {
     for (std::string_view text : {"", "-", "+1", " 1", "1 ", "1x", "0x1", "1e", "1e+", "1,5"}) {
+        SCOPED_TRACE(text);
         auto integer = cast_number<int>(text);
         ASSERT_FALSE(integer);
         EXPECT_TRUE(integer.error().is<BadLexicalCast>());
@@ -277,30 +280,16 @@ TEST(LexicalCastTest, FloatingRangeErrorsProduceSignedInfinityAndZero) {
 }
 
 TEST(LexicalCastTest, FloatingRoundingPreservesNormalAndSubnormalBoundaries) {
-    auto floatMaximum = cast_number<float>("3.4028234663852886e38");
-    ASSERT_TRUE(floatMaximum);
-    EXPECT_EQ(*floatMaximum, std::numeric_limits<float>::max());
-    auto floatSubnormal = cast_number<float>("1.401298464324817e-45");
-    ASSERT_TRUE(floatSubnormal);
-    EXPECT_EQ(*floatSubnormal, std::numeric_limits<float>::denorm_min());
-    auto floatHalf = cast_number<float>("7.006492321624085e-46");
-    ASSERT_TRUE(floatHalf);
-    EXPECT_EQ(*floatHalf, 0.0f);
-    auto floatAboveHalf = cast_number<float>("7.006492321624086e-46");
-    ASSERT_TRUE(floatAboveHalf);
-    EXPECT_EQ(*floatAboveHalf, std::numeric_limits<float>::denorm_min());
-    auto doubleMaximum = cast_number<double>("1.7976931348623157e308");
-    ASSERT_TRUE(doubleMaximum);
-    EXPECT_EQ(*doubleMaximum, std::numeric_limits<double>::max());
-    auto doubleSubnormal = cast_number<double>("4.9406564584124654e-324");
-    ASSERT_TRUE(doubleSubnormal);
-    EXPECT_EQ(*doubleSubnormal, std::numeric_limits<double>::denorm_min());
-    auto doubleHalf = cast_number<double>("2.4703282292062327e-324");
-    ASSERT_TRUE(doubleHalf);
-    EXPECT_EQ(*doubleHalf, 0.0);
-    auto doubleAboveHalf = cast_number<double>("2.4703282292062328e-324");
-    ASSERT_TRUE(doubleAboveHalf);
-    EXPECT_EQ(*doubleAboveHalf, std::numeric_limits<double>::denorm_min());
+    using Float = std::numeric_limits<float>;
+    using Double = std::numeric_limits<double>;
+    check_numbers<float>({{"3.4028234663852886e38", Float::max()},
+                          {"1.401298464324817e-45", Float::denorm_min()},
+                          {"7.006492321624085e-46", 0.0f},
+                          {"7.006492321624086e-46", Float::denorm_min()}});
+    check_numbers<double>({{"1.7976931348623157e308", Double::max()},
+                           {"4.9406564584124654e-324", Double::denorm_min()},
+                           {"2.4703282292062327e-324", 0.0},
+                           {"2.4703282292062328e-324", Double::denorm_min()}});
 }
 
 TEST(LexicalCastTest, FloatingSpecialValuesKeepSignsAndDiscardNanPayloads) {

@@ -29,6 +29,8 @@ class Player;
 class Root;
 class WorldClient;
 
+[[nodiscard]] std::expected<std::shared_ptr<Player>, StarException> create_test_player(Root& root);
+
 class TestUniverse {
 public:
     struct ReadyWorld {
@@ -83,6 +85,7 @@ private:
 export module star.test_universe;
 
 export namespace Star {
+using ::Star::create_test_player;
 using ::Star::TestUniverse;
 using ::Star::TestUniverseException;
 using ::Star::TestUniverseTimeoutException;

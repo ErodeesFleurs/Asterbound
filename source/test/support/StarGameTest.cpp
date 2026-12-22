@@ -1,6 +1,9 @@
 #include "gtest/gtest.h"
 import std;
 import star.format;
+import star.file;
+import star.random;
+import star.string;
 import star.game_test;
 import star.root;
 import star.configuration;
@@ -9,6 +12,54 @@ import star.item_descriptor;
 import star.text_formatter;
 
 namespace Star {
+
+TestDirectory::TestDirectory(RandomService& random, std::source_location at)
+    : path_(File::temporary_directory(random)),
+      at_(at) {}
+
+TestDirectory::~TestDirectory() {
+    if (path_) {
+        auto removed = File::remove_all(*path_);
+        if (!removed)
+            ADD_FAILURE_AT(at_.file_name(), static_cast<int>(at_.line()))
+                << "Removing " << path_->utf8() << ": " << removed.error().what();
+    }
+}
+
+TestDirectory::operator testing::AssertionResult() const {
+    if (!path_)
+        return testing::AssertionFailure() << path_.error().what();
+    return testing::AssertionSuccess();
+}
+
+Root::Settings private_root_settings(Root::Settings settings, String const& directory,
+                                     String overlay, std::optional<String> runtimeConfig) {
+    if (!overlay.empty())
+        settings.assetSources.push_back(std::move(overlay));
+    settings.storageDirectory = File::relative_to(directory, "storage");
+    settings.runtimeConfigFile = std::move(runtimeConfig);
+    settings.logDirectory.reset();
+    settings.logFile.reset();
+    settings.includeUGC = false;
+    return settings;
+}
+
+std::expected<std::unique_ptr<Root>, StarException>
+create_private_overlay_root(Root::Settings settings, String const& directory, String overlay,
+                            std::optional<String> runtimeConfig) {
+    return Root::create(private_root_settings(std::move(settings), directory, std::move(overlay),
+                                              std::move(runtimeConfig)));
+}
+
+std::expected<void, StarException>
+write_test_assets(String const& directory, std::initializer_list<std::pair<String, String>> files) {
+    for (auto const& [name, contents] : files) {
+        auto written = File::write_file(contents, File::relative_to(directory, name));
+        if (!written)
+            return std::unexpected(std::move(written.error()));
+    }
+    return {};
+}
 
 void PrintTo(ItemDescriptor const& descriptor, std::ostream* stream) {
     TextBuffer output;

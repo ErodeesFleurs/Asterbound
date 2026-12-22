@@ -162,15 +162,9 @@ const GameTestRegistration
 
 const GameTestRegistration BEAM_PRESENTATION_BOUNDARY(
     "ItemTest", "BeamTransitionsBelongToTicksNotDisplaySampling", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
-        auto settings = fixture.root_settings();
-        settings.storageDirectory = File::relative_to(*directory, "storage");
-        settings.runtimeConfigFile = {};
-        settings.logDirectory = {};
-        settings.logFile = {};
-        settings.includeUGC = false;
+        auto settings = private_root_settings(fixture.root_settings(), *directory);
         auto createdRoot = Root::create(std::move(settings));
         ASSERT_TRUE(createdRoot);
         auto& root = **createdRoot;
@@ -366,20 +360,13 @@ const GameTestRegistration BEAM_PRESENTATION_BOUNDARY(
 namespace {
 void with_scripted_item_owner(GameTest& fixture, String const& script,
                               std::invocable<Root&, Player&> auto&& test) {
-    auto directory = File::temporary_directory(fixture.root().random());
+    TestDirectory directory(fixture.root().random());
     ASSERT_TRUE(directory);
-    auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
     auto overlay = File::relative_to(*directory, "assets");
     ASSERT_TRUE(File::create_directories(overlay));
     ASSERT_TRUE(File::write_file(script, File::relative_to(overlay, "active-item-test.lua")));
-    auto settings = fixture.root_settings();
-    settings.assetSources.push_back(overlay);
-    settings.storageDirectory = File::relative_to(*directory, "storage");
-    settings.runtimeConfigFile = {};
-    settings.logDirectory = {};
-    settings.logFile = {};
+    auto settings = private_root_settings(fixture.root_settings(), *directory, overlay);
     settings.logLevel = LogLevel::Error;
-    settings.includeUGC = false;
     auto createdRoot = Root::create(std::move(settings));
     ASSERT_TRUE(createdRoot);
     auto& root = **createdRoot;

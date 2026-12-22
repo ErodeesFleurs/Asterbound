@@ -103,13 +103,7 @@ test_root(GameTest& test, String const& directory, Json const& config) {
                                       {"air"}, 1, {2, 3})});
         !result)
         return std::unexpected(std::move(result.error()));
-    auto settings = test.root_settings();
-    settings.assetSources.push_back(overlay);
-    settings.storageDirectory = File::relative_to(directory, "storage");
-    settings.runtimeConfigFile = {};
-    settings.logDirectory = {};
-    settings.logFile = {};
-    settings.includeUGC = false;
+    auto settings = private_root_settings(test.root_settings(), directory, overlay);
     settings.mixRandomEntropy = false;
     return Root::create(std::move(settings));
 }

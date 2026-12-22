@@ -41,9 +41,8 @@ const GameTestRegistration PERSISTENCE(
         auto& root = fixture.root();
         Vec2I const chunk{0, 0};
         CelestialCoordinate const coordinate(Vec3I(1, 1, 1));
-        auto directory = File::temporary_directory(root.random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(root.random());
+        ASSERT_TRUE(directory);
         auto path = File::relative_to(*directory, "universe.chunks");
         auto check = [&](CelestialMasterDatabase& database, bool persisted) {
             auto response = database.respond_to_request(make_left(chunk));
@@ -76,9 +75,8 @@ const GameTestRegistration PERSISTENCE(
 const GameTestRegistration CHUNK_SUB_MIGRATION(
     "CelestialDatabase", "AppliesChunkSubMigrationOnlyOnceAcrossReopens", [](GameTest& fixture) {
         auto& baseRoot = fixture.root();
-        auto directory = File::temporary_directory(baseRoot.random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(baseRoot.random());
+        ASSERT_TRUE(directory);
         auto path = File::relative_to(*directory, "universe.chunks");
         Vec2I const index{0, 0};
         std::size_t originalCount{};
@@ -118,14 +116,7 @@ const GameTestRegistration CHUNK_SUB_MIGRATION(
         )"),
                                      File::relative_to(versioning, script)));
 
-        auto settings = fixture.root_settings();
-        settings.assetSources.push_back(overlay);
-        settings.storageDirectory = File::relative_to(*directory, "storage");
-        settings.runtimeConfigFile = {};
-        settings.logDirectory = {};
-        settings.logFile = {};
-        settings.includeUGC = false;
-        auto root = Root::create(std::move(settings));
+        auto root = create_private_overlay_root(fixture.root_settings(), *directory, overlay);
         ASSERT_TRUE(root) << root.error().what();
         for (int reopen = 1; reopen <= 2; ++reopen) {
             SCOPED_TRACE(reopen);
@@ -152,9 +143,8 @@ const GameTestRegistration REPLACE_INCOMPATIBLE(
         auto& root = fixture.root();
         for (auto const& identifier : std::array{String("Celestial1"), String("Celestial2")}) {
             SCOPED_TRACE(identifier.utf8());
-            auto directory = File::temporary_directory(root.random());
+            TestDirectory directory(root.random());
             ASSERT_TRUE(directory);
-            auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
             auto path = File::relative_to(*directory, "universe.chunks");
             ByteArray const key(4, 'k'), value(8, 'v');
             {
@@ -218,22 +208,15 @@ const GameTestRegistration REPLACE_INCOMPATIBLE(
 
 const GameTestRegistration MIXED_QUEUE(
     "CelestialDatabase", "ServerDeliversMapDataAfterOneChunkFails", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto overlay = File::relative_to(*directory, "assets");
         ASSERT_TRUE(File::create_directory(overlay));
         // A client retry must not mask a lost successful response from the first batch.
         ASSERT_TRUE(
             File::write_file(String(R"([{"op":"replace","path":"/requestTimeout","value":300}])"),
                              File::relative_to(overlay, "celestial.config.patch")));
-        auto settings = fixture.root_settings();
-        settings.assetSources.push_back(overlay);
-        settings.storageDirectory = File::relative_to(*directory, "storage");
-        settings.runtimeConfigFile = {};
-        settings.logDirectory = {};
-        settings.logFile = {};
-        settings.includeUGC = false;
+        auto settings = private_root_settings(fixture.root_settings(), *directory, overlay);
         settings.defaultConfiguration =
             settings.defaultConfiguration.set("clearUniverseFiles", false).value();
         auto root = Root::create(std::move(settings));
@@ -324,9 +307,8 @@ const GameTestRegistration
         // Re-exec: neither SIGXFSZ nor the soft file size limit affects the test runner.
         auto exercise = [&] {
             auto& root = fixture.root();
-            auto directory = File::temporary_directory(root.random());
+            TestDirectory directory(root.random());
             ASSERT_TRUE(directory);
-            auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
             auto disk = CelestialMasterDatabase::create(root, File::relative_to(*directory,
                                                                                 "retry.chunks"));
             ASSERT_TRUE(disk) << disk.error().what();

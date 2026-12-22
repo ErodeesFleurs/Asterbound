@@ -287,9 +287,8 @@ const GameTestRegistration
 
 const GameTestRegistration RUNTIME_CONFIG_OVERRIDE(
     "RootLoaderTest", "RuntimeConfigOverridePersistsAndReloadsHeadRotation", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto storage = File::relative_to(*directory, "storage");
         auto boot = File::relative_to(*directory, "sbinit.config");
         auto bootConfig =

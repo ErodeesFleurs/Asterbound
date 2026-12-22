@@ -571,12 +571,8 @@ const GameTestRegistration TECH_INPUT_CADENCE(
 
 const GameTestRegistration DAMAGE_LUA_LOOKUP(
     "DamageLuaTest", "ResolvesDamageKindAgainstCurrentElementCatalog", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        if (!fixture.check(bool(directory), "create damage Lua fixture directory"))
-            return;
-        auto cleanup = make_scope_exit([&] {
-            fixture.check(bool(File::remove_all(*directory)), "remove damage Lua fixture");
-        });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto settings = isolation_settings(fixture.root_settings(), *directory, "damage-lua");
         if (!fixture.check(bool(settings), "prepare damage Lua overlay"))
             return;
@@ -653,9 +649,8 @@ const GameTestRegistration
 
 const GameTestRegistration LUA_NAME_SEED(
     "NameGeneratorConsumerTest", "LuaSeedOnlyDrawsFromRootWhenOmitted", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto settings = isolation_settings(fixture.root_settings(), *directory, "lua-name-seed");
         ASSERT_TRUE(settings) << settings.error().what();
         auto created = Root::create(std::move(*settings));
@@ -718,9 +713,8 @@ const GameTestRegistration MATERIAL_CONFIG_BINDING(
 
 const GameTestRegistration
     TIMED_DANCE("DanceTest", "RefreshAndFailedReplacement", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto settings = isolation_settings(fixture.root_settings(), *directory, "dance");
         ASSERT_TRUE(settings) << settings.error().what();
         auto overlay = File::relative_to(*directory, "assets");
@@ -748,9 +742,8 @@ const GameTestRegistration
 
 const GameTestRegistration
     SECURE_IDENTITY("RootTest", "SecureIdentityStability", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto settings = isolation_settings(fixture.root_settings(), *directory, "identity");
         ASSERT_TRUE(settings) << settings.error().what();
         auto created = Root::create(std::move(*settings));

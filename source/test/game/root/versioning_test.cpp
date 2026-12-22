@@ -184,18 +184,17 @@ make_versioning_test_root(GameTest& fixture, String const& directory,
     settings->assetSources = {overlay};
     if (auto made = File::create_directory(File::relative_to(overlay, "versioning")); !made)
         return std::unexpected(std::move(made.error()));
-    if (auto written = write_isolation_modules(overlay, {{"preload.config", "[]"}}); !written)
+    if (auto written = write_test_assets(overlay, {{"preload.config", "[]"}}); !written)
         return std::unexpected(std::move(written.error()));
-    if (auto written = write_isolation_modules(overlay, definitions); !written)
+    if (auto written = write_test_assets(overlay, definitions); !written)
         return std::unexpected(std::move(written.error()));
     return Root::create(std::move(*settings));
 }
 
 const GameTestRegistration VERSIONING_VERSION_BOUNDS(
     "VersioningDatabase", "ValidatesConfigurationAndFilenameVersions", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto root =
             make_versioning_test_root(fixture, *directory,
                                       {{"versioning.config", R"({"Edge":4294967295,"Zero":0})"},
@@ -252,9 +251,8 @@ const GameTestRegistration VERSIONING_VERSION_BOUNDS(
 
 const GameTestRegistration VERSIONING_MIGRATIONS(
     "VersioningDatabase", "RunsLuaAtEachReachedVersion", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto root = make_versioning_test_root(
             fixture, *directory,
             {// No migration may require a usable celestial catalog until the Lua call.
@@ -320,9 +318,8 @@ const GameTestRegistration VERSIONING_MIGRATIONS(
 const GameTestRegistration VERSIONING_MIGRATION_SCOPE(
     "VersioningDatabase", "IsolatesNestedLuaContextsAndKeepsMigrationFlagSticky",
     [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto root = make_versioning_test_root(fixture, *directory,
                                               {{"versioning.config",
                                                 R"({"Outer":2,"Nested":1,"Failure":2,"Probe":1})"},

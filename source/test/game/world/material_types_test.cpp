@@ -363,9 +363,8 @@ JsonObject material_fixture(std::int64_t id, String name = "fixture") {
 
 const GameTestRegistration MATERIAL_PREVIEW(
     "MaterialTypesTest", "GeneratedPreviewKeepsAtlasSeedAndRetries", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto overlay = File::relative_to(*directory, "assets");
         ASSERT_TRUE(File::create_directory(overlay));
         auto put = [&](String const& name, String const& contents) {
@@ -415,14 +414,7 @@ const GameTestRegistration MATERIAL_PREVIEW(
             ASSERT_TRUE(put(name + ".material", *text));
         }
 
-        auto settings = fixture.root_settings();
-        settings.assetSources.push_back(overlay);
-        settings.storageDirectory = File::relative_to(*directory, "storage");
-        settings.runtimeConfigFile.reset();
-        settings.logDirectory.reset();
-        settings.logFile.reset();
-        settings.includeUGC = false;
-        auto root = Root::create(std::move(settings));
+        auto root = create_private_overlay_root(fixture.root_settings(), *directory, overlay);
         ASSERT_TRUE(root) << root.error().what();
         auto drawer = TileDrawer::create(**root);
         ASSERT_TRUE(drawer) << drawer.error().what();

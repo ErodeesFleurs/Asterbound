@@ -139,9 +139,8 @@ const GameTestRegistration TILE_PREFLIGHT_PREDICTED_SUPPORT(
         ASSERT_TRUE(dirt) << dirt.error().what();
         ASSERT_TRUE(water) << water.error().what();
 
-        auto directory = File::temporary_directory(root.random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(root.random());
+        ASSERT_TRUE(directory);
         auto universe =
             UniverseClient::create(root, {}, {}, File::relative_to(*directory, "client"));
         ASSERT_TRUE(universe) << universe.error().what();
@@ -221,9 +220,8 @@ const GameTestRegistration MONITORED_TILE_RETENTION(
         ASSERT_TRUE(materials);
         auto dirt = (*materials)->material_id("dirt");
         ASSERT_TRUE(dirt);
-        auto directory = File::temporary_directory(root.random());
+        TestDirectory directory(root.random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto universe =
             UniverseClient::create(root, {}, {}, File::relative_to(*directory, "client"));
         ASSERT_TRUE(universe) << universe.error().what();
@@ -1177,9 +1175,8 @@ const GameTestRegistration
 const GameTestRegistration INSPECTION_SIGHT_CLIENT_STATE(
     "InspectionSight", "ClientSkipsTraversalUntilWorldStart", [](GameTest& fixture) {
         auto& root = fixture.root();
-        auto directory = File::temporary_directory(root.random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(root.random());
+        ASSERT_TRUE(directory);
         auto universe =
             UniverseClient::create(root, {}, {}, File::relative_to(*directory, "client"));
         ASSERT_TRUE(universe) << universe.error().what();
@@ -2114,9 +2111,8 @@ const GameTestRegistration PARALLEL_WORLD_COLLISIONS(
         EXPECT_FALSE(*serverBlocks);
         expect_same_collision_blocks_by_space(serverObserved, *expected);
 
-        auto directory = File::temporary_directory(root.random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(root.random());
+        ASSERT_TRUE(directory);
         auto universe =
             UniverseClient::create(root, {}, {}, File::relative_to(*directory, "client"));
         ASSERT_TRUE(universe) << universe.error().what();

@@ -28,10 +28,10 @@ import star.material_database;
 import star.material_types;
 import star.net_packets;
 import star.player;
-import star.player_factory;
 import star.random;
 import star.rect;
 import star.root;
+import star.test_universe;
 import star.simulation_batches;
 import star.sky;
 import star.sky_parameters;
@@ -1560,15 +1560,9 @@ public:
 const GameTestRegistration CLIENT_LIGHTING_FRAME_HANDOFF(
     "ClientLightingWorld", "OneShotAndLatestPublishWithOwnedInputsAndRetireOnWorldStop",
     [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
-        auto settings = fixture.root_settings();
-        settings.storageDirectory = File::relative_to(*directory, "storage");
-        settings.runtimeConfigFile = {};
-        settings.logDirectory = {};
-        settings.logFile = {};
-        settings.includeUGC = false;
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto settings = private_root_settings(fixture.root_settings(), *directory);
         auto owned = Root::create(std::move(settings));
         ASSERT_TRUE(owned) << owned.error().what();
         auto& root = **owned;
@@ -1579,11 +1573,8 @@ const GameTestRegistration CLIENT_LIGHTING_FRAME_HANDOFF(
         auto callbacks = lua_bindings::make_input_callbacks(**input);
         ASSERT_TRUE(callbacks) << callbacks.error().what();
         ASSERT_TRUE((*universe)->set_lua_callbacks("input", *callbacks));
-        auto factory = root.content().get<PlayerFactory>();
-        ASSERT_TRUE(factory) << factory.error().what();
-        auto player = (*factory)->create();
+        auto player = create_test_player(root);
         ASSERT_TRUE(player) << player.error().what();
-        ASSERT_TRUE((*player)->finalize_creation());
         auto uuid = (*player)->uuid();
         ASSERT_TRUE(uuid) << uuid.error().what();
         auto context =

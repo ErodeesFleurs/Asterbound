@@ -60,9 +60,8 @@ static_assert(asset_path_range<std::array<String, 2>> && !asset_path_range<std::
 
 const GameTestRegistration
     ASSETS_ATOMIC_BATCH_QUEUES("AssetsTest", "AtomicBatchQueues", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         ASSERT_TRUE(
             File::write_file(String("[]"), File::relative_to(*directory, "preload.config")));
         // Zero workers: every published ID remains observable, including partial batches.
@@ -95,9 +94,8 @@ const GameTestRegistration
 
 const GameTestRegistration DISCOVERY_MIXED_ORDER_AND_DIGEST(
     "AssetsTest", "DiscoveryMixedOrderAndDigest", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto mods = File::relative_to(*directory, "mods");
         auto packInput = File::relative_to(*directory, "pack-input");
         auto packed = File::relative_to(mods, "z-archive.pak");
@@ -177,9 +175,8 @@ const GameTestRegistration DISCOVERY_MIXED_ORDER_AND_DIGEST(
 const GameTestRegistration FROZEN_INCREMENTAL_INDEX(
     "AssetsTest", "FrozenIncrementalBlobReuseAndOverrides", [](GameTest& fixture) {
         auto& host = fixture.root();
-        auto temp = File::temporary_directory(host.random());
+        TestDirectory temp(host.random());
         ASSERT_TRUE(temp);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*temp)); });
         auto root = File::full_path(*temp);
         ASSERT_TRUE(root);
         auto base = File::relative_to(*root, "base");
@@ -318,9 +315,8 @@ const GameTestRegistration FROZEN_INCREMENTAL_INDEX(
 const GameTestRegistration FROZEN_ORDERED_FINGERPRINT(
     "AssetsTest", "FrozenFingerprintTracksPatchOrderAndShadowedChanges", [](GameTest& fixture) {
         auto& host = fixture.root();
-        auto temp = File::temporary_directory(host.random());
+        TestDirectory temp(host.random());
         ASSERT_TRUE(temp);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*temp)); });
         auto base = File::relative_to(*temp, "base");
         auto first = File::relative_to(*temp, "first");
         auto second = File::relative_to(*temp, "second");
@@ -389,9 +385,8 @@ const GameTestRegistration FROZEN_ORDERED_FINGERPRINT(
 const GameTestRegistration FROZEN_ALIAS_FALLBACK(
     "AssetsTest", "FrozenSymlinkDisablesEventOnlyRefresh", [](GameTest& fixture) {
         auto& host = fixture.root();
-        auto temp = File::temporary_directory(host.random());
+        TestDirectory temp(host.random());
         ASSERT_TRUE(temp);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*temp)); });
         auto source = File::relative_to(*temp, "assets");
         ASSERT_TRUE(File::create_directory(source));
         ASSERT_TRUE(File::write_file(String("[]"), File::relative_to(source, "preload.config")));
@@ -416,9 +411,8 @@ const GameTestRegistration FROZEN_ALIAS_FALLBACK(
 
 const GameTestRegistration FROZEN_DIRECTORY_GENERATIONS(
     "AssetsTest", "FrozenDirectorySurvivesFailedReloadAndUnreportedEdits", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto root =
             effect_test_root(fixture, *directory,
                              {{"_metadata",
@@ -481,9 +475,8 @@ const GameTestRegistration FROZEN_DIRECTORY_GENERATIONS(
 
 const GameTestRegistration FROZEN_PACKED_GENERATIONS(
     "AssetsTest", "FrozenPackFollowsOpenFileAndRejectsInPlaceWrites", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto input = File::relative_to(*directory, "input");
         ASSERT_TRUE(File::create_directory(input));
         auto packed = File::relative_to(*directory, "source.pak");
@@ -554,9 +547,8 @@ const GameTestRegistration FROZEN_PACKED_GENERATIONS(
 
 const GameTestRegistration DISCOVERY_VALIDATES_SHADOWED_PACKED_INDEX(
     "AssetsTest", "DiscoveryValidatesShadowedPackedIndex", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto input = File::relative_to(*directory, "input");
         auto winner = File::relative_to(*directory, "winner");
         auto packed = File::relative_to(*directory, "shadowed.pak");
@@ -594,9 +586,8 @@ const GameTestRegistration DISCOVERY_VALIDATES_SHADOWED_PACKED_INDEX(
 
 const GameTestRegistration DISCOVERY_REOPENS_AFTER_ON_LOAD(
     "AssetsTest", "DiscoveryReopensAfterOnLoad", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto first = File::relative_to(*directory, "first");
         auto later = File::relative_to(*directory, "later");
         auto packInput = File::relative_to(*directory, "input");
@@ -690,9 +681,8 @@ const GameTestRegistration DISCOVERY_REOPENS_AFTER_ON_LOAD(
 
 const GameTestRegistration
     ASSETS_FILTERED_SCANS("AssetsTest", "FilteredScanOrderAndErrors", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         ASSERT_TRUE(
             File::write_file(String("[]"), File::relative_to(*directory, "preload.config")));
         for (auto const& name : StringList{"水One.item.JSON", "水Two.item.json",

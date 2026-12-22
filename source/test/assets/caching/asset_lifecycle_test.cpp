@@ -45,9 +45,8 @@ const GameTestRegistration RELOAD_DURING_AUDIO_POST(
         ASSERT_TRUE(source);
         auto ogg = (*source)->bytes("/sfx/interface/voice_on.ogg");
         ASSERT_TRUE(ogg) << ogg.error().what();
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         ASSERT_TRUE(File::write_file(String(R"([{"type":"audio","path":"/test.ogg"}])"),
                                      File::relative_to(*directory, "preload.config")));
         ASSERT_TRUE(File::write_file(**ogg, File::relative_to(*directory, "test.ogg")));
@@ -164,9 +163,8 @@ const GameTestRegistration HOT_AUDIO_PROMOTION(
         ASSERT_TRUE(source);
         auto ogg = (*source)->bytes("/sfx/interface/voice_on.ogg");
         ASSERT_TRUE(ogg) << ogg.error().what();
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         ASSERT_TRUE(
             File::write_file(String("[]"), File::relative_to(*directory, "preload.config")));
         ASSERT_TRUE(File::write_file(**ogg, File::relative_to(*directory, "loop.ogg")));
@@ -234,9 +232,8 @@ const GameTestRegistration ASSETS_CLEANUP_BOUNDARIES(
         ASSERT_TRUE(source);
         auto ogg = (*source)->bytes("/sfx/interface/voice_on.ogg");
         ASSERT_TRUE(ogg) << ogg.error().what();
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         ASSERT_TRUE(
             File::write_file(String("[]"), File::relative_to(*directory, "preload.config")));
         ASSERT_TRUE(File::write_file(**ogg, File::relative_to(*directory, "queued.ogg")));
@@ -296,9 +293,8 @@ const GameTestRegistration ASSETS_CLEANUP_BOUNDARIES(
 const GameTestRegistration ASSETS_LOAD_GROUP_INVALIDATES_RESULTS(
     "AssetsTest", "LoadScriptGroupPublicationInvalidatesSuccessfulAndFailedReads",
     [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         constexpr std::pair<std::string_view, std::string_view> FILES[] = {
             {"_metadata", R"({"scripts":{"onLoad":["/stage.lua"],"postLoad":["/observe.lua"]}})"},
             {"preload.config", "[]"},
@@ -335,9 +331,8 @@ const GameTestRegistration ASSETS_LOAD_GROUP_INVALIDATES_RESULTS(
 
 const GameTestRegistration ASSETS_FAILURE_CACHE_RELOAD(
     "AssetsTest", "QueuedFailureSurvivesCacheClearAndRecoversAfterReload", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         ASSERT_TRUE(
             File::write_file(String("[]"), File::relative_to(*directory, "preload.config")));
         auto path = File::relative_to(*directory, "failure.json");
@@ -379,9 +374,8 @@ const GameTestRegistration ASSETS_FAILURE_CACHE_RELOAD(
 const GameTestRegistration RECOVERABLE_DATABASE_PROVIDER(
     "AssetsTest", "RecoverableDatabaseFailureReportsProviderAndKeepsFallback",
     [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         ASSERT_TRUE(
             File::write_file(String("[]"), File::relative_to(*directory, "preload.config")));
         ASSERT_TRUE(File::write_file(
@@ -439,7 +433,7 @@ const GameTestRegistration RECOVERABLE_DATABASE_PROVIDER(
         EXPECT_NE(errors->messages.find("/broken.dance"), std::string::npos);
         EXPECT_NE(errors->messages.find("JsonException"), std::string::npos);
         EXPECT_NE(errors->messages.find("Dance Recovery Provider"), std::string::npos);
-        EXPECT_NE(errors->messages.find(directory->utf8()), std::string::npos);
+        EXPECT_NE(errors->messages.find((*directory).utf8()), std::string::npos);
         auto recovered = (*database)->get_dance("broken");
         ASSERT_TRUE(recovered);
         EXPECT_EQ((*recovered)->name, "assetmissing");

@@ -76,23 +76,17 @@ tmx_test_root(GameTest const& fixture, String const& directory,
         if (auto written = File::write_file(contents, File::relative_to(overlay, name)); !written)
             return std::unexpected(std::move(written.error()));
     }
-    auto settings = fixture.root_settings();
+    auto settings = private_root_settings(fixture.root_settings(), directory);
     settings.assetDirectories.clear();
     settings.assetSources = {overlay};
-    settings.includeUGC = false;
     settings.mixRandomEntropy = false;
-    settings.storageDirectory = File::relative_to(directory, "storage");
-    settings.runtimeConfigFile.reset();
-    settings.logDirectory.reset();
-    settings.logFile.reset();
     return Root::create(std::move(settings));
 }
 
 const GameTestRegistration TMX_READER(
     "DungeonTmxTest", "OrderedObjectCoordinatesCodecsAndMultiMapStop", [](GameTest& fixture) {
-        auto dir = File::temporary_directory(fixture.root().random());
+        TestDirectory dir(fixture.root().random());
         ASSERT_TRUE(dir);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*dir)); });
         auto root = tmx_test_root(
             fixture, *dir,
             {
@@ -173,13 +167,8 @@ const GameTestRegistration TMX_READER(
 
 const GameTestRegistration SPARSE_TMX_GIDS(
     "DungeonTmxTest", "SparseGidsRespectLayerFallbackOverlapAndBounds", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        if (!fixture.check(directory.has_value(), "create temporary TMX tileset directory"))
-            return;
-        auto cleanup = make_scope_exit([&] {
-            fixture.check(File::remove_all(*directory).has_value(),
-                          "remove temporary TMX tileset directory");
-        });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto root = tmx_test_root(
             fixture, *directory,
             {
@@ -283,13 +272,8 @@ const GameTestRegistration SPARSE_TMX_GIDS(
 
 const GameTestRegistration TMX_PROPERTY_PRECEDENCE(
     "DungeonTmxTest", "InheritMixedPropertyFormsAndPreserveWideWireId", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        if (!fixture.check(directory.has_value(), "create temporary TMX property directory"))
-            return;
-        auto cleanup = make_scope_exit([&] {
-            fixture.check(File::remove_all(*directory).has_value(),
-                          "remove temporary TMX property directory");
-        });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto root = tmx_test_root(
             fixture, *directory,
             {
@@ -663,9 +647,8 @@ const GameTestRegistration SURFACE_LAYERS(
 
 const GameTestRegistration STABLE_BRUSH_ORDER(
     "DungeonTmxTest", "StableBrushesKeepLayerOrderAndFailureBoundary", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto root =
             tmx_test_root(fixture, *directory,
                           {
@@ -866,14 +849,7 @@ const GameTestRegistration WRITER_RESET(
                      "write writer test vehicle"))
             return;
 
-        auto settings = fixture.root_settings();
-        settings.assetSources.push_back(overlay);
-        settings.storageDirectory = File::relative_to(*directory, "storage");
-        settings.runtimeConfigFile.reset();
-        settings.logDirectory.reset();
-        settings.logFile.reset();
-        settings.includeUGC = false;
-        auto root = Root::create(std::move(settings));
+        auto root = create_private_overlay_root(fixture.root_settings(), *directory, overlay);
         if (!checked(root, "load root with writer test vehicle"))
             return;
         auto storage = File::ephemeral_file((*root)->random());
@@ -1066,14 +1042,7 @@ const GameTestRegistration MICRO_DUNGEON_ANCHOR(
     })"))
             return;
 
-        auto settings = fixture.root_settings();
-        settings.assetSources.push_back(overlay);
-        settings.storageDirectory = File::relative_to(*directory, "storage");
-        settings.runtimeConfigFile.reset();
-        settings.logDirectory.reset();
-        settings.logFile.reset();
-        settings.includeUGC = false;
-        auto root = Root::create(std::move(settings));
+        auto root = create_private_overlay_root(fixture.root_settings(), *directory, overlay);
         if (!checked(root, "load root with microdungeon fixture"))
             return;
         auto storage = File::ephemeral_file((*root)->random());

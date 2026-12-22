@@ -73,17 +73,12 @@ namespace {
 
 const GameTestRegistration ITEM_SHARED_BUILDER_SEEDS(
     "ItemDatabaseTest", "SharedBuilderSeedsUseRequestIdentity", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        if (!GameTest::check(directory.has_value(), "creating the builder fixture directory"))
-            return;
-        auto cleanup = make_scope_exit([&] {
-            GameTest::check(bool(File::remove_all(*directory)),
-                            "removing the builder fixture directory");
-        });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto settings = isolation_settings(fixture.root_settings(), *directory, "item-seed-probe");
         if (!GameTest::check(settings.has_value(), "configuring the builder fixture"))
             return;
-        auto written = write_isolation_modules(File::relative_to(*directory, "assets"),
+        auto written = write_test_assets(File::relative_to(*directory, "assets"),
                                                {{"item-seed-probe.item", R"({
       "itemName":"item-seed-probe","rarity":"common","maxStack":10,"builder":"/item-seed-probe.lua"
     })"},
@@ -528,13 +523,8 @@ const GameTestRegistration INVENTORY_DISK_RETRY(
 
 const GameTestRegistration INVENTORY_NETWORK_RETRY(
     "PlayerInventoryTest", "NetworkItemRetriesAfterBuilderFailure", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        if (!GameTest::check(directory.has_value(), "create a private fixture directory"))
-            return;
-        auto cleanup = make_scope_exit([&] {
-            GameTest::check(bool(File::remove_all(*directory)),
-                            "remove the private fixture directory");
-        });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto settings =
             isolation_settings(fixture.root_settings(), *directory, "inventory-net-retry");
         if (!GameTest::check(settings.has_value(), "configure the isolated fixture root"))
@@ -546,7 +536,7 @@ const GameTestRegistration INVENTORY_NETWORK_RETRY(
         if (!GameTest::check(bool(File::create_directory(File::relative_to(overlay, "items"))),
                              "create item defaults directory"))
             return;
-        auto written = write_isolation_modules(
+        auto written = write_test_assets(
             overlay,
             {{"preload.config", "[]"},
              {"metamaterials.config", "[]"},
@@ -957,7 +947,7 @@ std::expected<std::unique_ptr<Root>, StarException> make_radio_test_root(GameTes
         return std::unexpected(std::move(settings.error()));
     auto overlay = File::relative_to(directory, "assets");
     settings->assetSources = {overlay};
-    auto written = write_isolation_modules(overlay, {
+    auto written = write_test_assets(overlay, {
                                                         {"preload.config", "[]"},
                                                         {"radiomessages.config", R"({
       "messageDefaults": {
@@ -985,12 +975,8 @@ std::expected<std::unique_ptr<Root>, StarException> make_radio_test_root(GameTes
 
 const GameTestRegistration HUD_RADIO_DEFAULT_VARIANTS(
     "HudDomainTest", "RadioDefaultSpeciesAndAliasResolution", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        if (!fixture.check(bool(directory), directory ? "" : directory.error().what()))
-            return;
-        auto cleanup = make_scope_exit([&] {
-            fixture.check(bool(File::remove_all(*directory)), "remove radio catalog fixture");
-        });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto root = make_radio_test_root(fixture, *directory);
         if (!fixture.check(bool(root), root ? "" : root.error().what()))
             return;
@@ -1039,12 +1025,8 @@ const GameTestRegistration HUD_RADIO_DEFAULT_VARIANTS(
 
 const GameTestRegistration HUD_RADIO_VALIDATION(
     "HudDomainTest", "RadioValidationRejectsUnknownAndUnselectedBranches", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        if (!fixture.check(bool(directory), directory ? "" : directory.error().what()))
-            return;
-        auto cleanup = make_scope_exit([&] {
-            fixture.check(bool(File::remove_all(*directory)), "remove radio validation fixture");
-        });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto root = make_radio_test_root(fixture, *directory);
         if (!fixture.check(bool(root), root ? "" : root.error().what()))
             return;
@@ -1084,12 +1066,8 @@ const GameTestRegistration HUD_RADIO_VALIDATION(
 
 const GameTestRegistration
     HUD_RADIO_NUMBERS("HudDomainTest", "RadioTimingAndFrameDomains", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        if (!fixture.check(bool(directory), directory ? "" : directory.error().what()))
-            return;
-        auto cleanup = make_scope_exit([&] {
-            fixture.check(bool(File::remove_all(*directory)), "remove radio timing fixture");
-        });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto root = make_radio_test_root(fixture, *directory);
         if (!fixture.check(bool(root), root ? "" : root.error().what()))
             return;

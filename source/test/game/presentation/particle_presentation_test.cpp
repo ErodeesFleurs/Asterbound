@@ -541,9 +541,8 @@ const GameTestRegistration PARTICLE_MOVE_OWNERSHIP(
 const GameTestRegistration PARTICLE_TICK_RETRIES(
     "ParticlePresentation", "LazyAnimationFailureKeepsBatchAndHistoryUntilRepaired",
     [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto overlay = File::relative_to(*directory, "assets");
         ASSERT_TRUE(File::create_directory(overlay));
         auto writeAsset = [&](String const& name, String const& text) {
@@ -554,15 +553,10 @@ const GameTestRegistration PARTICLE_TICK_RETRIES(
             R"({"mode":"LoopForever","frameNumber":4,"variants":2,"frames":"/tick-sheet.png","centered":false})";
         ASSERT_TRUE(writeAsset("ready.animation", validConfig));
         ASSERT_TRUE(writeAsset("repair.animation", R"({"frameNumber":0})"));
-        auto settings = fixture.root_settings();
+        auto settings = private_root_settings(fixture.root_settings(), *directory);
         settings.assetDirectories.clear();
         settings.assetSources = {overlay};
-        settings.includeUGC = false;
         settings.mixRandomEntropy = false;
-        settings.storageDirectory = File::relative_to(*directory, "storage");
-        settings.runtimeConfigFile = {};
-        settings.logDirectory = {};
-        settings.logFile = {};
         auto isolated = Root::create(std::move(settings));
         ASSERT_TRUE(isolated) << isolated.error().what();
         auto& root = **isolated;

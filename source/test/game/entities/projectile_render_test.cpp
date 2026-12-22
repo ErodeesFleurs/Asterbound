@@ -39,12 +39,8 @@ namespace {
 const GameTestRegistration PROJECTILE_PRESENTATION(
     "ProjectileLifecycle", "SamplesAnimationPhasesAndReloadsDisplayedFrameGeometry",
     [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        if (!GameTest::check(bool(directory), "create private projectile fixture directory"))
-            return;
-        auto cleanup = make_scope_exit([&] {
-            GameTest::check(bool(File::remove_all(*directory)), "remove projectile fixture");
-        });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto overlay = File::relative_to(*directory, "assets");
         if (!GameTest::check(bool(File::create_directory(overlay)), "create projectile overlay"))
             return;
@@ -109,14 +105,8 @@ const GameTestRegistration PROJECTILE_PRESENTATION(
                                            {{"frameNumber", 2}, {"animationCycle", 1e-45}}),
                              "write valid and invalid catalog entries"))
             return;
-        auto settings = fixture.root_settings();
-        settings.assetSources.push_back(overlay);
+        auto settings = private_root_settings(fixture.root_settings(), *directory, overlay);
         settings.assetsSettings.missingImage.reset();
-        settings.storageDirectory = File::relative_to(*directory, "storage");
-        settings.runtimeConfigFile = {};
-        settings.logDirectory = {};
-        settings.logFile = {};
-        settings.includeUGC = false;
         auto root = Root::create(std::move(settings));
         if (!GameTest::check(bool(root),
                              root ? "open projectile fixture Root" : root.error().what()))

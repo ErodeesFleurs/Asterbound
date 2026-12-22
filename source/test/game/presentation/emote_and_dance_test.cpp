@@ -29,9 +29,8 @@ using namespace Star;
 
 const GameTestRegistration
     EMOTE_MATCHER_DIFFERENTIAL("AssetsTest", "EmoteMatcherDifferential", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         ASSERT_TRUE(
             File::write_file(String("[]"), File::relative_to(*directory, "preload.config")));
         Logger logger;
@@ -186,9 +185,8 @@ const GameTestRegistration
 #pragma float_control(precise, on, push)
 const GameTestRegistration
     DANCE_STEP_FORMATS("AssetsTest", "DanceStepFormatsAndFrameBoundaries", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         ASSERT_TRUE(
             File::write_file(String("[]"), File::relative_to(*directory, "preload.config")));
         ASSERT_TRUE(File::write_file(String(R"({

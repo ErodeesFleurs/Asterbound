@@ -181,9 +181,8 @@ const GameTestRegistration ROOT_ALL("RootTest", "All", [](GameTest& fixture) {
 
 const GameTestRegistration CODEX_CATALOG(
     "CodexCatalog", "EmptyDefaultsRelativeIconsAndDuplicateSource", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto path = [&](String const& name) { return File::relative_to(*directory, name); };
         ASSERT_TRUE(File::create_directories(path("books")));
         ASSERT_TRUE(File::write_file(String("[]"), path("preload.config")));
@@ -228,9 +227,8 @@ const GameTestRegistration CODEX_CATALOG(
 const GameTestRegistration CONTENT_PUBLICATION(
     "ContentRuntime", "SnapshotsPinMatchingProvidersAndReleaseRetiredCatalogs",
     [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         std::array<String, 2> const names{"first", "second"};
         std::array<String, 2> mods;
         for (unsigned i = 0; i < mods.size(); ++i) {
@@ -247,14 +245,9 @@ const GameTestRegistration CONTENT_PUBLICATION(
                     R"(","states":[],"steps":[],"duration":2,"cycle":1,"cyclic":false})",
                 File::relative_to(source, "pose.dance")));
         }
-        auto settings = fixture.root_settings();
-        settings.storageDirectory = File::relative_to(*directory, "storage");
+        auto settings = private_root_settings(fixture.root_settings(), *directory);
         settings.assetDirectories.clear();
         settings.assetSources.clear();
-        settings.runtimeConfigFile.reset();
-        settings.logFile.reset();
-        settings.logDirectory.reset();
-        settings.includeUGC = false;
         auto created = Root::create(std::move(settings));
         ASSERT_TRUE(created) << created.error().what();
         auto& root = **created;
@@ -345,9 +338,8 @@ const GameTestRegistration
 const GameTestRegistration CONTENT_PATCH_DELTA(
     "ContentRuntime", "SelectiveReloadTracksWarmPatchesScansMissesAndOverrides",
     [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto settings = isolation_settings(fixture.root_settings(), *directory, "first");
         ASSERT_TRUE(settings);
         auto source = File::relative_to(*directory, "assets");
@@ -452,9 +444,8 @@ const GameTestRegistration CONTENT_PATCH_DELTA(
 const GameTestRegistration CONTENT_MATERIAL_DELTA(
     "ContentRuntime", "MaterialEditsPropagateToLiquidsWithoutRetiringOtherCatalogs",
     [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto settings = isolation_settings(fixture.root_settings(), *directory, "unchanged");
         ASSERT_TRUE(settings);
         auto source = File::relative_to(*directory, "assets");
@@ -515,9 +506,8 @@ const GameTestRegistration CONTENT_MATERIAL_DELTA(
 const GameTestRegistration CONTENT_ROLLBACK(
     "ContentRuntime", "RejectedCandidateKeepsFrozenBytesCatalogAndNotifications",
     [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto settings = isolation_settings(fixture.root_settings(), *directory, "before");
         ASSERT_TRUE(settings);
         auto source = File::relative_to(*directory, "assets");
@@ -571,9 +561,8 @@ const GameTestRegistration CONTENT_ROLLBACK(
 const GameTestRegistration CONTENT_ASYNC(
     "ContentRuntime", "SupersededRequestsMergeCancelAndDrainWithoutLatePublication",
     [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto settings = isolation_settings(fixture.root_settings(), *directory, "before");
         ASSERT_TRUE(settings);
         auto source = File::relative_to(*directory, "assets");
@@ -640,9 +629,8 @@ const GameTestRegistration CONTENT_ASYNC(
 const GameTestRegistration CONTENT_LAZY_RETRY(
     "ContentRuntime", "LazyFailureRetriesOnNewGenerationAndOldSourcesStayFrozen",
     [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto settings = isolation_settings(fixture.root_settings(), *directory, "before");
         ASSERT_TRUE(settings);
         auto source = File::relative_to(*directory, "assets");
@@ -676,9 +664,8 @@ const GameTestRegistration CONTENT_LAZY_RETRY(
 const GameTestRegistration CONTENT_RELOAD_CONFIGURATION_CONFLICT(
     "ContentRuntime", "ConfigurationRevisionConflictRejectsReloadAndKeepsPublishedGeneration",
     [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto settings = isolation_settings(fixture.root_settings(), *directory, "before");
         ASSERT_TRUE(settings);
         auto source = File::relative_to(*directory, "assets");

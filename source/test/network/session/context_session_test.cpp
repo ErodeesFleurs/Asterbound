@@ -212,9 +212,8 @@ const GameTestRegistration MAIN_WORLD_BATCH(
     "UniverseConnections", "MainWorldBatchRequiresEchoAndOwnedFlatUpdates", [](GameTest& fixture) {
         using Access = UniverseServerPersistenceTestAccess;
         auto& root = fixture.root();
-        auto directory = File::temporary_directory(root.random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(root.random());
+        ASSERT_TRUE(directory);
         auto universe = UniverseServer::create(root, *directory);
         ASSERT_TRUE(universe) << universe.error().what();
         auto close = make_scope_exit([&] { EXPECT_TRUE((*universe)->close()); });
@@ -517,9 +516,8 @@ const GameTestRegistration RELOAD_PREFLIGHT(
 
 const GameTestRegistration REMOTE_DEFERRED_REPLIES(
     "UniverseMessages", "RemoteDeferredRepliesPreserveNullAndFailure", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto overlay = File::relative_to(*directory, "assets");
         ASSERT_TRUE(File::create_directory(overlay));
         ASSERT_TRUE(File::write_file(
@@ -530,14 +528,7 @@ const GameTestRegistration REMOTE_DEFERRED_REPLIES(
                 message.setHandler("deferred", function(_, _, index) return probe.reply(index) end)
             end)"),
                                      File::relative_to(overlay, "reply.lua")));
-        auto settings = fixture.root_settings();
-        settings.assetSources.push_back(overlay);
-        settings.storageDirectory = File::relative_to(*directory, "storage");
-        settings.runtimeConfigFile.reset();
-        settings.logDirectory = {};
-        settings.logFile = {};
-        settings.includeUGC = false;
-        auto root = Root::create(std::move(settings));
+        auto root = create_private_overlay_root(fixture.root_settings(), *directory, overlay);
         ASSERT_TRUE(root) << root.error().what();
         std::array replies{RpcPromise<Json>::make_pair(), RpcPromise<Json>::make_pair()};
         std::array<bool, 2> received{};
@@ -717,9 +708,8 @@ const GameTestRegistration SYSTEM_ENUMERATION(
 const GameTestRegistration PAUSED_SYSTEM_PACKETS(
     "UniverseServerTest", "PausedSystemPublishesPacketsWithoutSimulating", [](GameTest& fixture) {
         auto& root = fixture.root();
-        auto directory = File::temporary_directory(root.random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(root.random());
+        ASSERT_TRUE(directory);
         auto universe = UniverseServer::create(root, *directory);
         ASSERT_TRUE(universe) << universe.error().what();
         auto& server = **universe;
@@ -858,9 +848,8 @@ const GameTestRegistration
 const GameTestRegistration
     STARTUP_WORLD_LOAD("ContextSession", "LuaInitCanPreloadCustomWorld", [](GameTest& fixture) {
         using Access = UniverseServerPersistenceTestAccess;
-        auto directory = File::temporary_directory(fixture.root().random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto overlay = File::relative_to(*directory, "assets");
         ASSERT_TRUE(File::create_directory(overlay));
         ASSERT_TRUE(File::write_file(
@@ -870,14 +859,7 @@ const GameTestRegistration
                 universe.createCustomWorldFromConfig("startup", {type = "Asteroids", seed = 42})
             end)"),
                                      File::relative_to(overlay, "preload.lua")));
-        auto settings = fixture.root_settings();
-        settings.assetSources.push_back(overlay);
-        settings.storageDirectory = File::relative_to(*directory, "storage");
-        settings.runtimeConfigFile.reset();
-        settings.logDirectory = {};
-        settings.logFile = {};
-        settings.includeUGC = false;
-        auto root = Root::create(std::move(settings));
+        auto root = create_private_overlay_root(fixture.root_settings(), *directory, overlay);
         ASSERT_TRUE(root) << root.error().what();
         auto universe = UniverseServer::create(**root, (*root)->to_storage_path("universe"));
         ASSERT_TRUE(universe) << universe.error().what();
@@ -894,17 +876,11 @@ const GameTestRegistration
 const GameTestRegistration FAILED_WORLD_LOAD(
     "ContextSession", "RetiredWorldLoadFailureDoesNotFailShutdown", [](GameTest& fixture) {
         using Access = UniverseServerPersistenceTestAccess;
-        auto directory = File::temporary_directory(fixture.root().random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         // The missing catalog entry intentionally emits a world-creation error.
         // Use a private Root rather than the suite's error-failing log sink.
-        auto settings = fixture.root_settings();
-        settings.storageDirectory = File::relative_to(*directory, "storage");
-        settings.runtimeConfigFile.reset();
-        settings.logDirectory = {};
-        settings.logFile = {};
-        settings.includeUGC = false;
+        auto settings = private_root_settings(fixture.root_settings(), *directory);
         auto root = Root::create(std::move(settings));
         ASSERT_TRUE(root) << root.error().what();
         auto universe = UniverseServer::create(**root, (*root)->to_storage_path("universe"));
@@ -924,9 +900,8 @@ const GameTestRegistration FAILED_WORLD_LOAD(
 const GameTestRegistration PERIODIC_STORAGE_FAILURE(
     "ContextSession", "PeriodicIndexFailureSurvivesSuccessfulFinalSave", [](GameTest& fixture) {
         using Access = UniverseServerPersistenceTestAccess;
-        auto directory = File::temporary_directory(fixture.root().random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto universe = UniverseServer::create(fixture.root(), *directory);
         ASSERT_TRUE(universe) << universe.error().what();
         auto& server = **universe;
@@ -1072,9 +1047,8 @@ const GameTestRegistration
     TEAM_SYNC("UniverseServerTest", "SynchronizesPartyChatAndPvpTeams", [](GameTest& fixture) {
         using Access = UniverseServerPersistenceTestAccess;
         auto& root = fixture.root();
-        auto directory = File::temporary_directory(root.random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(root.random());
+        ASSERT_TRUE(directory);
         auto universe = UniverseServer::create(root, *directory);
         ASSERT_TRUE(universe) << universe.error().what();
         auto& server = **universe;
@@ -1257,9 +1231,8 @@ const GameTestRegistration PENDING_DISCONNECTION_RETRY(
     "ContextSession", "FailedDisconnectPreservesUnvisitedSessionAndReason", [](GameTest& fixture) {
         using Access = UniverseServerPersistenceTestAccess;
         auto& root = fixture.root();
-        auto directory = File::temporary_directory(root.random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(root.random());
+        ASSERT_TRUE(directory);
         auto universe = UniverseServer::create(root, *directory);
         ASSERT_TRUE(universe) << universe.error().what();
         auto& server = **universe;

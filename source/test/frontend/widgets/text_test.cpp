@@ -178,9 +178,8 @@ const GameTestRegistration REPLACE_FIXED_FONTS(
 
 const GameTestRegistration TEXT_FONT_RELOAD_RETRY(
     "TextPainter", "RetriesFailedFontReloadAcrossPublications", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto overlay = File::relative_to(*directory, "assets");
         ASSERT_TRUE(File::create_directory(overlay));
         auto patch = File::relative_to(overlay, "interface.config.patch");
@@ -640,9 +639,8 @@ const GameTestRegistration GUI_HEADLESS_SERVICES(
 
 #if defined(__linux__)
 void exercise_gui_cursor_reload(GameTest& fixture, Application const& application) {
-    auto directory = File::temporary_directory(fixture.root().random());
+    TestDirectory directory(fixture.root().random());
     ASSERT_TRUE(directory);
-    auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
     auto overlay = File::relative_to(*directory, "assets");
     ASSERT_TRUE(File::create_directory(overlay));
     auto writeCursor = [&](Vec2U size) {

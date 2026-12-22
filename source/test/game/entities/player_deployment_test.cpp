@@ -106,12 +106,8 @@ const GameTestRegistration DEPLOYMENT_CONFIG_LIMITS(
 
 const GameTestRegistration DEPLOYMENT_LIFECYCLE(
     "PlayerDeployment", "RetriesAdmissionAndRetiresAnimationOutput", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        if (!fixture.check(bool(directory), "create private deployment directory"))
-            return;
-        auto cleanup = make_scope_exit([&] {
-            fixture.check(bool(File::remove_all(*directory)), "remove deployment directory");
-        });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto overlay = File::relative_to(*directory, "assets");
         if (!fixture.check(bool(File::create_directory(overlay)), "create deployment overlay"))
             return;
@@ -311,12 +307,8 @@ const GameTestRegistration DEPLOYMENT_LIFECYCLE(
 
 const GameTestRegistration DEPLOYMENT_DRAWABLE_MOTION(
     "PlayerDeployment", "SamplesRelativePositionsByTableAcrossTicks", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        if (!fixture.check(bool(directory), "create deployment directory"))
-            return;
-        auto cleanup = make_scope_exit([&] {
-            fixture.check(bool(File::remove_all(*directory)), "remove deployment directory");
-        });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto overlay = File::relative_to(*directory, "assets");
         auto script = File::relative_to(overlay, "motion-test.lua");
         if (!fixture.check(bool(File::create_directory(overlay)) && File::write_file(String(R"LUA(
@@ -400,12 +392,8 @@ const GameTestRegistration DEPLOYMENT_DRAWABLE_MOTION(
 
 const GameTestRegistration COMPANION_LOAD(
     "PlayerCompanions", "LiveScriptAndCategoriesCommitTogether", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        if (!fixture.check(bool(directory), "create private companion directory"))
-            return;
-        auto cleanup = make_scope_exit([&] {
-            fixture.check(bool(File::remove_all(*directory)), "remove companion directory");
-        });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto overlay = File::relative_to(*directory, "assets");
         if (!fixture.check(bool(File::create_directory(overlay)), "create companion assets"))
             return;
@@ -490,13 +478,8 @@ const GameTestRegistration COMPANION_LOAD(
 const GameTestRegistration COMPANION_PORTRAIT_RELOAD(
     "PlayerCompanions", "LuaPublicationKeepsExactJsonAndRefreshesCenteredPortrait",
     [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        if (!fixture.check(bool(directory), "create private companion portrait directory"))
-            return;
-        auto cleanup = make_scope_exit([&] {
-            fixture.check(bool(File::remove_all(*directory)),
-                          "remove companion portrait directory");
-        });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto overlay = File::relative_to(*directory, "assets");
         if (!fixture.check(bool(File::create_directory(overlay)),
                            "create companion portrait overlay"))

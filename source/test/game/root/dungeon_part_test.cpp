@@ -174,7 +174,7 @@ create_dungeon_image_root(GameTest& fixture, String const& directory, String con
     settings->assetDirectories.clear();
     settings->assetSources = {overlay};
     settings->mixRandomEntropy = false;
-    if (auto written = write_isolation_modules(overlay, {{"preload.config", "[]"}}); !written)
+    if (auto written = write_test_assets(overlay, {{"preload.config", "[]"}}); !written)
         return std::unexpected(std::move(written.error()));
     for (auto const& asset : images) {
         Image image(asset.width, static_cast<unsigned>(asset.pixels.size() / asset.width),
@@ -211,7 +211,7 @@ const GameTestRegistration DUNGEON_TMX_PAINT_PLAN(
         auto const overlay = File::relative_to(*directory, "assets");
         settings->assetDirectories.clear();
         settings->assetSources = {overlay};
-        auto written = write_isolation_modules(
+        auto written = write_test_assets(
             overlay,
             {{"preload.config", "[]"},
              {"part-plan.dungeon", R"JSON({

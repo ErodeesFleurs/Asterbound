@@ -63,11 +63,8 @@ std::expected<std::shared_ptr<Player>, StarException> create_player(Root& root,
 
 const GameTestRegistration MODE_PUBLICATION(
     "PlayerTypes", "FailedModeSwitchKeepsLiveRulesAndCanRetry", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        if (!fixture.check(bool(directory), "create private player mode fixture"))
-            return;
-        auto cleanup = make_scope_exit(
-            [&] { fixture.check(bool(File::remove_all(*directory)), "remove mode fixture"); });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto assets = File::relative_to(*directory, "assets");
         if (!fixture.check(bool(File::create_directory(assets)), "create mode overlay"))
             return;
@@ -79,14 +76,7 @@ const GameTestRegistration MODE_PUBLICATION(
                     R"({"casual":{"hunger":false},"survival":{"hunger":true,"permadeath":"broken"}})")),
                 "supply a late malformed survival rule"))
             return;
-        auto settings = fixture.root_settings();
-        settings.assetSources.push_back(assets);
-        settings.storageDirectory = File::relative_to(*directory, "storage");
-        settings.logDirectory = {};
-        settings.logFile = {};
-        settings.runtimeConfigFile = {};
-        settings.includeUGC = false;
-        auto root = Root::create(std::move(settings));
+        auto root = create_private_overlay_root(fixture.root_settings(), *directory, assets);
         if (!fixture.check(bool(root), "open isolated mode assets"))
             return;
         auto player = create_player(**root, "Mode reader");
@@ -137,9 +127,8 @@ static_assert(!can_borrow_player_tech<Player> && !can_borrow_player_tech<Player 
 
 const GameTestRegistration TECH_CATALOG(
     "TechDatabaseTest", "CatalogValidationAndDuplicatePrecedence", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto techDirectory = File::relative_to(*directory, "tech");
         ASSERT_TRUE(File::create_directory(techDirectory));
         ASSERT_TRUE(
@@ -297,11 +286,8 @@ private:
 
 const GameTestRegistration
     LEGACY_TECH_SLOTS("PlayerTech", "LegacySlotsAndTransactionalReload", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        if (!fixture.check(bool(directory), "create private tech storage fixture"))
-            return;
-        auto cleanup = make_scope_exit(
-            [&] { fixture.check(bool(File::remove_all(*directory)), "remove tech fixture"); });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto root = create_player_tech_root(fixture, *directory);
         if (!fixture.check(bool(root), "open player root with a known tech"))
             return;
@@ -435,11 +421,8 @@ const GameTestRegistration
 
 const GameTestRegistration
     LUA_TECH_PROGRESSION("PlayerTech", "LuaProgressionAndSnapshotIsolation", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        if (!fixture.check(bool(directory), "create private Lua tech fixture"))
-            return;
-        auto cleanup = make_scope_exit(
-            [&] { fixture.check(bool(File::remove_all(*directory)), "remove tech fixture"); });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto root = create_player_tech_root(fixture, *directory);
         if (!fixture.check(bool(root), "open player root with a known tech"))
             return;
@@ -807,9 +790,8 @@ const GameTestRegistration FACTORY_DEFAULTS(
 const GameTestRegistration FACTORY_LIVE_SETTINGS(
     "PlayerFactory", "LiveSettingsFollowBoundContentWithoutReadingEvictedAssets",
     [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto overlay = File::relative_to(*directory, "assets");
         ASSERT_TRUE(File::create_directory(overlay));
         ASSERT_TRUE(File::write_file(String(R"({"name":"snapshot-arrival","defaultDuration":5})"),
@@ -822,14 +804,8 @@ const GameTestRegistration FACTORY_LIVE_SETTINGS(
             {"op":"remove","path":"/blueprintAlreadyKnown"}
         ])"),
                                      patch));
-        auto settings = fixture.root_settings();
-        settings.assetSources.push_back(overlay);
+        auto settings = private_root_settings(fixture.root_settings(), *directory, overlay);
         settings.assetsSettings.budget.jsonBytes = 0;
-        settings.storageDirectory = File::relative_to(*directory, "storage");
-        settings.runtimeConfigFile = {};
-        settings.logDirectory = {};
-        settings.logFile = {};
-        settings.includeUGC = false;
         auto created = Root::create(std::move(settings));
         ASSERT_TRUE(created) << created.error().what();
         auto& root = **created;
@@ -885,11 +861,8 @@ const GameTestRegistration FACTORY_LIVE_SETTINGS(
 
 const GameTestRegistration FACTORY_REPAIR(
     "PlayerFactory", "RepairsOnlyChangedSavesAndReportsTheLastFailure", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        if (!fixture.check(bool(directory), "create repair fixture directory"))
-            return;
-        auto cleanup = make_scope_exit(
-            [&] { fixture.check(bool(File::remove_all(*directory)), "remove repair fixture"); });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto overlay = File::relative_to(*directory, "assets");
         if (!fixture.check(bool(File::create_directory(overlay)), "create repair fixture assets"))
             return;
@@ -921,14 +894,7 @@ const GameTestRegistration FACTORY_REPAIR(
   )"),
                            "install two ordered player repair handlers"))
             return;
-        auto settings = fixture.root_settings();
-        settings.assetSources.push_back(overlay);
-        settings.storageDirectory = File::relative_to(*directory, "storage");
-        settings.runtimeConfigFile = {};
-        settings.logDirectory = {};
-        settings.logFile = {};
-        settings.includeUGC = false;
-        auto root = Root::create(std::move(settings));
+        auto root = create_private_overlay_root(fixture.root_settings(), *directory, overlay);
         if (!fixture.check(bool(root), "open isolated repair root"))
             return;
         auto player = create_player(**root, "Recovered explorer");
@@ -970,12 +936,8 @@ const GameTestRegistration FACTORY_REPAIR(
 const GameTestRegistration FACTORY_SNAPSHOT(
     "PlayerFactory", "RetainsSettingsAcrossReloadWithoutSharingMutablePlayerState",
     [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        if (!fixture.check(bool(directory), "create config snapshot directory"))
-            return;
-        auto cleanup = make_scope_exit([&] {
-            fixture.check(bool(File::remove_all(*directory)), "remove configuration fixture");
-        });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto overlay = File::relative_to(*directory, "assets");
         if (!fixture.check(bool(File::create_directory(overlay)), "create configuration overlay"))
             return;
@@ -988,14 +950,7 @@ const GameTestRegistration FACTORY_SNAPSHOT(
         };
         if (!fixture.check(bool(setRadius(11)), "write original radius"))
             return;
-        auto settings = fixture.root_settings();
-        settings.assetSources.push_back(overlay);
-        settings.storageDirectory = File::relative_to(*directory, "storage");
-        settings.runtimeConfigFile = {};
-        settings.logDirectory = {};
-        settings.logFile = {};
-        settings.includeUGC = false;
-        auto root = Root::create(std::move(settings));
+        auto root = create_private_overlay_root(fixture.root_settings(), *directory, overlay);
         if (!fixture.check(bool(root), "open isolated snapshot root"))
             return;
         auto first = (*root)->content().get<PlayerFactory>();
@@ -1547,12 +1502,8 @@ const GameTestRegistration ORDER_RETRY(
 
 const GameTestRegistration CODEX_RELOAD(
     "PlayerCodexes", "FailedDefaultListKeepsLiveLibraryUntilRetry", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        if (!fixture.check(bool(directory), "create private codex directory"))
-            return;
-        auto cleanup = make_scope_exit([&] {
-            fixture.check(bool(File::remove_all(*directory)), "remove private codex directory");
-        });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto overlay = File::relative_to(*directory, "assets");
         if (!fixture.check(bool(File::create_directory(overlay)), "create codex asset overlay"))
             return;
@@ -1568,13 +1519,8 @@ const GameTestRegistration CODEX_RELOAD(
                         File::relative_to(overlay, "default.codex")),
                 "write codex fixtures"))
             return;
-        auto settings = fixture.root_settings();
-        settings.assetSources.push_back(overlay);
-        settings.storageDirectory = File::relative_to(*directory, "storage");
-        settings.runtimeConfigFile = "codex.config";
-        settings.logDirectory = {};
-        settings.logFile = {};
-        settings.includeUGC = false;
+        auto settings =
+            private_root_settings(fixture.root_settings(), *directory, overlay, "codex.config");
         auto root = Root::create(settings);
         if (!fixture.check(bool(root), "open isolated codex root"))
             return;
@@ -1627,9 +1573,8 @@ const GameTestRegistration CODEX_RELOAD(
 
 const GameTestRegistration CODEX_STATE(
     "PlayerCodexes", "DefaultsSaveReadTransitionsAndPinnedCatalog", [](GameTest& fixture) {
-        auto temp = File::temporary_directory(fixture.root().random());
-        ASSERT_TRUE(temp) << temp.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*temp)); });
+        TestDirectory temp(fixture.root().random());
+        ASSERT_TRUE(temp);
         auto overlay = File::relative_to(*temp, "assets");
         ASSERT_TRUE(File::create_directory(overlay));
         auto firstPath = File::relative_to(overlay, "test-z.codex");
@@ -1655,13 +1600,8 @@ const GameTestRegistration CODEX_STATE(
     {"op":"add","path":"/defaultCodexes/testinvalid","value":["test-z",false]}
   ])"),
                                      File::relative_to(overlay, "player.config.patch")));
-        auto settings = fixture.root_settings();
-        settings.assetSources.push_back(overlay);
-        settings.storageDirectory = File::relative_to(*temp, "storage");
-        settings.runtimeConfigFile = "domain.config";
-        settings.logDirectory = {};
-        settings.logFile = {};
-        settings.includeUGC = false;
+        auto settings =
+            private_root_settings(fixture.root_settings(), *temp, overlay, "domain.config");
         auto root = Root::create(settings);
         ASSERT_TRUE(root) << root.error().what();
         PlayerCodexes domain(**root);

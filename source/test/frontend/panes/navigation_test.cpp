@@ -94,9 +94,8 @@ using namespace Star::frontend_test;
 namespace {
 
 void exercise_sail(GameTest& fixture, Application const& application) {
-    auto directory = File::temporary_directory(fixture.root().random());
-    ASSERT_TRUE(directory) << directory.error().what();
-    auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+    TestDirectory directory(fixture.root().random());
+    ASSERT_TRUE(directory);
     auto overlay = File::relative_to(*directory, "assets");
     ASSERT_TRUE(File::create_directory(overlay));
     String const formatted("^red;A\r\nB\x1breset;界\v.");

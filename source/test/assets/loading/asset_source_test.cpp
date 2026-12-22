@@ -61,9 +61,8 @@ void expect_batch_matches_scalar(AssetSource& source, std::span<String const> pa
 const GameTestRegistration DIRECTORY_IGNORE_ORDER(
     "AssetsTest", "DirectoryIgnoreCompilesOnlyReachedCaseInsensitivePartialPatterns",
     [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto branch = File::relative_to(*directory, "branch");
         ASSERT_TRUE(File::create_directory(branch));
         StringList patterns{"^/branch$", "IXE", "[", "("};
@@ -98,9 +97,8 @@ const GameTestRegistration DIRECTORY_IGNORE_ORDER(
 const GameTestRegistration DIRECTORY_INDEX_AND_METADATA(
     "AssetsTest", "DirectoryBorrowsSortedPathsAndUpdatesPreferredMetadataFile",
     [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto preferred = File::relative_to(*directory, "_metadata");
         auto fallback = File::relative_to(*directory, ".metadata");
         ASSERT_TRUE(File::write_file(String(R"({"version":1})"), preferred));
@@ -153,9 +151,8 @@ const GameTestRegistration DIRECTORY_INDEX_AND_METADATA(
 const GameTestRegistration DIRECTORY_METADATA_NUMERIC_TYPES(
     "AssetsTest", "DirectoryMetadataDistinguishesDiskRepresentationFromMemoryEquality",
     [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto metadataPath = File::relative_to(*directory, "_metadata");
         ASSERT_TRUE(File::write_file(String(R"({"count":1})"), metadataPath));
         ASSERT_TRUE(File::write_file(String("x"), File::relative_to(*directory, "x")));
@@ -204,9 +201,8 @@ const GameTestRegistration DIRECTORY_METADATA_NUMERIC_TYPES(
 const GameTestRegistration DIRECTORY_ANCESTOR_WARNINGS(
     "AssetsTest", "DirectoryCyclesWarnForEachLexicalAliasAndPropagateLoggingFailure",
     [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto real = File::relative_to(*directory, "real");
         auto deep = File::relative_to(real, "deep");
         ASSERT_TRUE(File::create_directory(real));
@@ -299,9 +295,8 @@ const GameTestRegistration ASSETS_SYMLINK_LOOP_IS_NOT_FOLLOWED(
 
 const GameTestRegistration ASSET_METADATA_LENGTHS(
     "AssetsTest", "MetadataLengthsStayFreshAndRejectMissingOrReplacedFiles", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto path = File::relative_to(*directory, "mutable.json");
         ASSERT_TRUE(File::write_file(String("{}"), path));
         ASSERT_TRUE(
@@ -409,9 +404,8 @@ const GameTestRegistration ASSET_METADATA_LENGTHS(
 const GameTestRegistration PACKED_STREAMED_BUILD(
     "AssetsTest", "PackedBuildStreamsExactBytesInProgressOrderBeforeReplacement",
     [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto input = File::relative_to(*directory, "input");
         ASSERT_TRUE(File::create_directory(input));
         ByteArray large;
@@ -495,9 +489,8 @@ const GameTestRegistration PACKED_STREAMED_BUILD(
 
 const GameTestRegistration PACKED_BUILD_FOLDED_TIES(
     "AssetsTest", "PackedBuildKeepsLegacyOrderForEquivalentFoldedPaths", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto input = File::relative_to(*directory, "input");
         ASSERT_TRUE(File::create_directory(input));
 
@@ -569,9 +562,8 @@ const GameTestRegistration PACKED_BUILD_FOLDED_TIES(
 
 const GameTestRegistration PACKED_BUILD_ROLLBACK(
     "AssetsTest", "PackedBuildDiscardsOnlyItsStageOnCallbackAndInputErrors", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto input = File::relative_to(*directory, "input");
         ASSERT_TRUE(File::create_directory(input));
         auto a = File::relative_to(input, "a");
@@ -619,9 +611,8 @@ const GameTestRegistration PACKED_BUILD_ROLLBACK(
 
 const GameTestRegistration PACKED_INDEX_BOUNDARIES(
     "AssetsTest", "PackedIndexCrossesBuffersAndIgnoresTrailingData", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto path = File::relative_to(*directory, "index.pak");
         DataStreamBuffer pack;
         ASSERT_TRUE(pack.write_data(std::span("SBAsset6", 8)));
@@ -652,9 +643,8 @@ const GameTestRegistration PACKED_INDEX_BOUNDARIES(
 const GameTestRegistration PACKED_METADATA_LENGTHS(
     "AssetsTest", "PackedMetadataLengthsValidateFreshExtentAndMalformedEntries",
     [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto original = File::relative_to(*directory, "original");
         std::error_code ec;
         ASSERT_TRUE(std::filesystem::create_directory(fs_path(original), ec));
@@ -771,9 +761,8 @@ const GameTestRegistration PACKED_METADATA_LENGTHS(
 
 const GameTestRegistration PACKED_EMPTY_READ_EXTENT(
     "AssetsTest", "PackedEmptyReadsValidateFreshExtentBeforeReturning", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto path = File::relative_to(*directory, "empty.pak");
         DataStreamBuffer bytes;
         ASSERT_TRUE(bytes.write_data(std::span("SBAsset6", 8)));
@@ -811,9 +800,8 @@ const GameTestRegistration DIRECTORY_OVERSIZED_READ(
     "AssetsTest", "DirectoryReadRejectsUnrepresentableBufferLength", [](GameTest& fixture) {
         constexpr auto MAXIMUM = ByteArray::max_size();
         if constexpr (std::cmp_less(MAXIMUM, std::numeric_limits<StreamOffset>::max())) {
-            auto directory = File::temporary_directory(fixture.root().random());
+            TestDirectory directory(fixture.root().random());
             ASSERT_TRUE(directory);
-            auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
             auto path = File::relative_to(*directory, "oversized");
             ASSERT_TRUE(File::write_file(String("x"), path));
             auto source = DirectoryAssetSource::create(fixture.root().logger(), *directory);
@@ -841,9 +829,8 @@ const GameTestRegistration DIRECTORY_OVERSIZED_READ(
 #ifdef STAR_SYSTEM_LINUX
 const GameTestRegistration DIRECTORY_READ_METADATA_EXTENT(
     "AssetsTest", "DirectoryReadsUseMetadataExtentRatherThanReadingToEof", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto path = File::relative_to(*directory, "command-line");
         std::error_code ec;
         std::filesystem::create_symlink("/proc/self/cmdline", fs_path(path), ec);
@@ -865,9 +852,8 @@ const GameTestRegistration DIRECTORY_SHORT_READ(
         if (!contents || !size || !std::cmp_greater(*size, contents->size()))
             GTEST_SKIP() << "page-sized sysfs metadata is unavailable";
 
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         std::error_code ec;
         std::filesystem::create_symlink(ATTRIBUTE, fs_path(File::relative_to(*directory, "cpus")),
                                         ec);
@@ -884,9 +870,8 @@ const GameTestRegistration DIRECTORY_SHORT_READ(
 const GameTestRegistration ASSET_METADATA_DIGEST(
     "AssetsTest", "MetadataDigestMatchesFormerReaderBytesForDirectoryAndPackedSources",
     [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto original = File::relative_to(*directory, "original");
         std::error_code ec;
         ASSERT_TRUE(std::filesystem::create_directory(fs_path(original), ec));
@@ -946,9 +931,8 @@ const GameTestRegistration ASSET_METADATA_DIGEST(
 const GameTestRegistration DIGEST_IGNORE_PATTERN_ORDER(
     "AssetsTest", "DigestIgnoreCompilesOnlyReachedCaseInsensitivePartialPatterns",
     [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         ASSERT_TRUE(
             File::write_file(String("[]"), File::relative_to(*directory, "preload.config")));
         ASSERT_TRUE(File::write_file(String("hello"), File::relative_to(*directory, "mixed.txt")));
@@ -986,9 +970,8 @@ const GameTestRegistration DIGEST_IGNORE_PATTERN_ORDER(
 const GameTestRegistration ASSET_BATCH_DIGEST_PATCH_PROVIDERS(
     "AssetsTest", "BatchDigestMatchesReaderOracleWithInlineAndMemoryPatchProviders",
     [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto original = File::relative_to(*directory, "original");
         auto patches = File::relative_to(*directory, "patches");
         ASSERT_TRUE(File::create_directory(original));
@@ -1043,9 +1026,8 @@ assets.add('/target.json.patch', '[{"op":"add","path":"/memory","value":9}]')
 const GameTestRegistration ASSET_BATCH_DIGEST_ERROR_ORDER(
     "AssetsTest", "BatchDigestRetainsGlobalFirstErrorAcrossInterleavedProvidersAndPatches",
     [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         using Index = StringMap<std::pair<std::uint64_t, std::uint64_t>>;
         auto writePacked = [](String const& path,
                               Index const& index) -> std::expected<void, StarException> {

@@ -1,6 +1,7 @@
 export module star.root_test_support;
 
 import std;
+import star.game_test;
 import star.json;
 import star.ordered_map;
 import star.list;
@@ -54,7 +55,6 @@ export namespace Star::root_test_support {
 
 [[nodiscard]] std::expected<Root::Settings, StarException>
 isolation_settings(Root::Settings const& base, String const& directory, String const& owner) {
-    auto settings = base;
     auto overlay = File::relative_to(directory, "assets");
     auto makeOverlay = File::create_directory(overlay);
     if (!makeOverlay)
@@ -64,15 +64,10 @@ isolation_settings(Root::Settings const& base, String const& directory, String c
         return std::unexpected(std::move(writeAssets.error()));
     // Keep the fixture's legal base pak and production mod sources; only the
     // test-owned overlay, runtime configuration, storage, and logs are private.
-    settings.assetSources.push_back(overlay);
+    auto settings = private_root_settings(base, directory, std::move(overlay), "root-isolation.config");
     // Isolate explicit reload invalidation from maintenance-thread TTL eviction
     // while loading the real pak on slower test hosts.
     settings.assetsSettings.assetTimeToLive = std::numeric_limits<float>::max();
-    settings.storageDirectory = File::relative_to(directory, "storage");
-    settings.runtimeConfigFile = String("root-isolation.config");
-    settings.logDirectory = {};
-    settings.logFile = {};
-    settings.includeUGC = false;
     auto configuration = settings.defaultConfiguration.set("rootIsolationOwner", owner);
     if (!configuration)
         return std::unexpected(std::move(configuration.error()));
@@ -97,17 +92,6 @@ isolation_lua(Root& root, bool utilities = false) {
         (*lua)->add_callbacks("sb", *utilityCallbacks);
     }
     return std::move(*lua);
-}
-
-[[nodiscard]] std::expected<void, StarException>
-write_isolation_modules(String const& overlay,
-                        std::initializer_list<std::pair<String, String>> modules) {
-    for (auto const& [name, source] : modules) {
-        auto written = File::write_file(source, File::relative_to(overlay, name));
-        if (!written)
-            return std::unexpected(std::move(written.error()));
-    }
-    return {};
 }
 
 }  // namespace Star::root_test_support

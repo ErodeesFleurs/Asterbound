@@ -17,8 +17,8 @@ import star.list;
 import star.logging;
 import star.map;
 import star.player;
-import star.player_factory;
 import star.root;
+import star.test_universe;
 import star.string;
 import star.team_client;
 import star.team_manager;
@@ -166,9 +166,8 @@ Json line_portrait(double width) {
 
 const GameTestRegistration TEAM_POLL_CADENCE(
     "TeamClientTest", "SoloRepliesAndDelayedInvitationsRespectPollingGates", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         // Expired from the initial zero timestamp, but not during these immediate exchanges.
         auto elapsed = std::chrono::steady_clock::now().time_since_epoch();
         auto interval = std::chrono::duration<double>(elapsed).count() / 2;
@@ -274,9 +273,8 @@ const GameTestRegistration TEAM_RPC_RETIREMENT(
 const GameTestRegistration TEAM_STATUS_SYNCHRONIZATION(
     "TeamClientTest", "AppearanceSyncRetainsDynamicStatusAndPendingForceAcrossReplies",
     [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         // Drive each RPC explicitly; ordinary polling must not add unrelated requests.
         String intervalPatch = R"([
       {"op":"replace","path":"/invitationPollInterval","value":1000000000000},
@@ -286,11 +284,8 @@ const GameTestRegistration TEAM_STATUS_SYNCHRONIZATION(
         auto intervalPath = File::relative_to(*directory, "assets/interface.config.patch");
         auto root = team_root(fixture, *directory, intervalPatch);
         ASSERT_TRUE(root);
-        auto factory = (*root)->content().get<PlayerFactory>();
-        ASSERT_TRUE(factory);
-        auto player = (*factory)->create();
-        ASSERT_TRUE(player);
-        ASSERT_TRUE((*player)->finalize_creation());
+        auto player = create_test_player(**root);
+        ASSERT_TRUE(player) << player.error().what();
         auto uuid = (*player)->uuid();
         ASSERT_TRUE(uuid);
         auto name = (*player)->name();
@@ -512,9 +507,8 @@ const GameTestRegistration TEAM_STATUS_SYNCHRONIZATION(
 const GameTestRegistration TEAM_TRANSFER_AND_DISCONNECT(
     "TeamManagerTest", "FullTargetPreservesOldTeamAndTransferDisbandsOldPair",
     [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto root = team_root(fixture, *directory);
         ASSERT_TRUE(root) << root.error().what();
         auto manager = server_team_manager(**root);
@@ -576,9 +570,8 @@ const GameTestRegistration TEAM_TRANSFER_AND_DISCONNECT(
 const GameTestRegistration TEAM_STATUS_ATOMICITY(
     "TeamManagerTest", "LateStatusAndPortraitErrorsPreservePublishedSnapshot",
     [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto root = team_root(fixture, *directory);
         ASSERT_TRUE(root) << root.error().what();
         auto manager = server_team_manager(**root);
@@ -658,9 +651,8 @@ const GameTestRegistration TEAM_STATUS_ATOMICITY(
 const GameTestRegistration TEAM_AUTHENTICATED_REPLIES(
     "TeamManagerTest", "BoundIdentityOverridesRequestAndKeepsMethodSpecificReplies",
     [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto root = team_root(fixture, *directory);
         ASSERT_TRUE(root) << root.error().what();
         auto manager = server_team_manager(**root);
@@ -733,9 +725,8 @@ const GameTestRegistration TEAM_AUTHENTICATED_REPLIES(
 const GameTestRegistration TEAM_INVITATION_LIFETIME(
     "TeamManagerTest", "PollConsumesQueuedInvitationAndReplacementOrExpiryInvalidatesAccept",
     [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto root = team_root(fixture, *directory);
         ASSERT_TRUE(root) << root.error().what();
         auto manager = server_team_manager(**root);

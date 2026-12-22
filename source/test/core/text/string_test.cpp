@@ -213,12 +213,14 @@ TEST(StringTest, starts_with) {
 }
 
 TEST(StringTest, trim) {
-    EXPECT_EQ(String("").trim(), String());
-    EXPECT_EQ(String("   ").trim(), String());
-    EXPECT_EQ(String(" \t ").trim(), String());
-    EXPECT_EQ(String("   something   ").trim(), "something");
-    EXPECT_EQ(String("something").trim(), "something");
-    EXPECT_EQ(String("\tsomething\t\t  \t").trim(), "something");
+    for (std::string_view text : {"", "   ", " \t "}) {
+        SCOPED_TRACE(text);
+        EXPECT_EQ(String(text).trim(), String());
+    }
+    for (std::string_view text : {"   something   ", "something", "\tsomething\t\t  \t"}) {
+        SCOPED_TRACE(text);
+        EXPECT_EQ(String(text).trim(), "something");
+    }
 
     EXPECT_EQ(String("thththsomethingthththt").trim("th"), "something");
     EXPECT_EQ(String("mmmmmmsomethingmmmmmmm").trim("m"), "something");
@@ -230,14 +232,17 @@ TEST(StringTest, trim) {
 
 TEST(StringTest, extract) {
     String test("xxxfooxxxfooxxxfooxxxbarxxx");
-    EXPECT_EQ(test.rextract("x"), "bar");
-    EXPECT_EQ(test, "xxxfooxxxfooxxxfoo");
-    EXPECT_EQ(test.rextract("x"), "foo");
-    EXPECT_EQ(test, "xxxfooxxxfoo");
-    EXPECT_EQ(test.rextract("x"), "foo");
-    EXPECT_EQ(test, "xxxfoo");
-    EXPECT_EQ(test.rextract("x"), "foo");
-    EXPECT_EQ(test, "");
+    struct Step {
+        std::string_view token;
+        std::string_view remaining;
+    };
+    constexpr Step STEPS[]{{"bar", "xxxfooxxxfooxxxfoo"}, {"foo", "xxxfooxxxfoo"},
+                           {"foo", "xxxfoo"}, {"foo", ""}};
+    for (auto [token, remaining] : STEPS) {
+        SCOPED_TRACE(test.utf8());
+        EXPECT_EQ(test.rextract("x"), String(token));
+        EXPECT_EQ(test, String(remaining));
+    }
 }
 
 TEST(StringTest, TrimKeepsBinaryInteriorAndValidatesSourceBeforeLazyDelimiters) {

@@ -38,9 +38,8 @@ std::expected<Json, StarException> stored_object(String const& directory, String
 
 const GameTestRegistration
     JSON_PERSISTENCE("ModStorageTest", "JsonKeysAndNamespacesRoundTrip", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         Logger logger;
         auto opened = ModStorage::create(logger, *directory);
         ASSERT_TRUE(opened) << opened.error().what();
@@ -78,9 +77,8 @@ const GameTestRegistration
 
 const GameTestRegistration
     EXACT_QUOTA("ModStorageTest", "ExactQuotaRejectsWithoutChangingData", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         Logger logger;
         auto storage = ModStorage::create(logger, *directory);
         ASSERT_TRUE(storage);
@@ -106,9 +104,8 @@ const GameTestRegistration
 
 const GameTestRegistration WRITE_RETRY(
     "ModStorageTest", "FailedFlushRetainsDataAndRetriesIdenticalValue", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         Logger logger;
         auto storage = ModStorage::create(logger, *directory);
         ASSERT_TRUE(storage);
@@ -133,9 +130,8 @@ const GameTestRegistration WRITE_RETRY(
 
 const GameTestRegistration LOAD_RECOVERY(
     "ModStorageTest", "InvalidFilesRemainUntouchedAndCanBeRepaired", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         Logger logger;
         auto storage = ModStorage::create(logger, *directory);
         ASSERT_TRUE(storage);
@@ -158,9 +154,8 @@ const GameTestRegistration LOAD_RECOVERY(
 
 const GameTestRegistration FINITE_AND_DEPTH(
     "ModStorageTest", "InvalidValuesDoNotMutateAndLargeFloatsReload", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         Logger logger;
         auto storage = ModStorage::create(logger, *directory);
         ASSERT_TRUE(storage);
@@ -194,9 +189,8 @@ const GameTestRegistration FINITE_AND_DEPTH(
 
 const GameTestRegistration CONCURRENT_FLUSH(
     "ModStorageTest", "ConcurrentFlushesPersistLatestWrites", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         Logger logger;
         auto storage = ModStorage::create(logger, *directory);
         ASSERT_TRUE(storage);
@@ -231,12 +225,7 @@ const GameTestRegistration CONCURRENT_FLUSH(
 
 std::expected<Root::Settings, StarException> private_settings(GameTest& fixture,
                                                               String const& directory) {
-    auto settings = fixture.root_settings();
-    settings.storageDirectory = File::relative_to(directory, "storage");
-    settings.logDirectory = {};
-    settings.logFile = {};
-    settings.runtimeConfigFile = {};
-    settings.includeUGC = false;
+    auto settings = private_root_settings(fixture.root_settings(), directory);
     auto safe = settings.defaultConfiguration.set("safeScripts", true);
     if (!safe)
         return std::unexpected(std::move(safe.error()));
@@ -257,9 +246,8 @@ std::expected<std::shared_ptr<LuaRoot>, StarException> storage_lua(Root& root) {
 
 const GameTestRegistration LUA_SCOPES(
     "ModStorageTest", "LuaAssetScopesExplicitNamesReloadAndRestart", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto settings = private_settings(fixture, *directory);
         ASSERT_TRUE(settings);
         for (auto name : {String("StorageA"), String("StorageB")}) {
@@ -345,9 +333,8 @@ const GameTestRegistration LUA_SCOPES(
 
 const GameTestRegistration SOURCE_COLLISIONS(
     "ModStorageTest", "DuplicateSourcesAndRootsDoNotShareNamespaces", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto settings = private_settings(fixture, *directory);
         ASSERT_TRUE(settings);
         std::vector<String> sources;

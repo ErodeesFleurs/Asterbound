@@ -654,14 +654,7 @@ const GameTestRegistration CLIENT_LIQUID_PREDICTION(
                                                             "defaultParameters.config.patch")),
                          "write one-unit bucket patch"))
             return;
-        auto settings = fixture.root_settings();
-        settings.assetSources.push_back(overlay);
-        settings.storageDirectory = File::relative_to(*directory, "storage");
-        settings.runtimeConfigFile = {};
-        settings.logDirectory = {};
-        settings.logFile = {};
-        settings.includeUGC = false;
-        auto root = Root::create(std::move(settings));
+        auto root = create_private_overlay_root(fixture.root_settings(), *directory, overlay);
         if (!checkResult(root, "create private liquid prediction root"))
             return;
         auto universe = TestUniverse::create(**root, {100, 100});
@@ -940,9 +933,8 @@ public:
 const GameTestRegistration WORLD_ACTION_LIFETIMES(
     "WorldClientTest", "TimersFollowWorldAndReplicaLifetimes", [](GameTest& fixture) {
         auto& root = fixture.root();
-        auto directory = File::temporary_directory(root.random());
+        TestDirectory directory(root.random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto universe = UniverseClient::create(root, {}, {}, *directory);
         ASSERT_TRUE(universe) << universe.error().what();
         auto client = WorldClient::create(root, MIN_CLIENT_SUB_WORLD_ID, **universe);
@@ -1012,9 +1004,8 @@ const GameTestRegistration PRESENTATION_REMOVAL_LIFECYCLE(
     "SpawnTest", "PresentationRemovalCollectsOnceAndIsolatesSlaveFailures", [](GameTest& fixture) {
         // Failure isolation is the subject here; use a private Root rather than
         // the shared fixture's sink that fails on every expected Error record.
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto settings = fixture.root_settings();
         // Sampled text has no image processing payload; exercise the hit path
         // with a real textured damage particle rather than an animated stock hit.
@@ -1364,9 +1355,8 @@ const GameTestRegistration PRESENTATION_REMOVAL_LIFECYCLE(
 const GameTestRegistration DETACHED_PLANT_IMPACT(
     "PlantDrop", "FinalSparseImpactContinuesAfterDeathPacketWithoutLateReplay",
     [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto overlay = File::relative_to(*directory, "assets");
         ASSERT_TRUE(File::create_directory(overlay));
         constexpr unsigned WIDTH_IN_TILES = 8;
@@ -1380,13 +1370,7 @@ const GameTestRegistration DETACHED_PLANT_IMPACT(
         ASSERT_TRUE(File::write_file(png.take_data(),
                                      File::relative_to(overlay, "plant-retired-sparse.png")));
 
-        auto settings = fixture.root_settings();
-        settings.assetSources.push_back(overlay);
-        settings.storageDirectory = File::relative_to(*directory, "storage");
-        settings.runtimeConfigFile = {};
-        settings.logDirectory = {};
-        settings.logFile = {};
-        settings.includeUGC = false;
+        auto settings = private_root_settings(fixture.root_settings(), *directory, overlay);
         settings.mixRandomEntropy = false;
         auto createdRoot = Root::create(std::move(settings));
         ASSERT_TRUE(createdRoot) << createdRoot.error().what();

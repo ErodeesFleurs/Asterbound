@@ -246,9 +246,8 @@ const GameTestRegistration WORLD_CLIENT_STATE_ATOMIC_DELTA(
 const GameTestRegistration WORLD_CENTRAL_STRUCTURE(
     "WorldServerStructure", "InstallsBitmapLayersAndPreservesActiveShipWithoutSpawn",
     [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto overlay = File::relative_to(*directory, "assets");
         ASSERT_TRUE(File::create_directory(overlay));
         auto image = Image::filled({5, 3}, {0, 0, 0, 255});

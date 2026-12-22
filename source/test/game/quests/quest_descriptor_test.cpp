@@ -170,13 +170,7 @@ test_root(GameTest& test, String const& directory,
     for (auto const& [name, contents] : files)
         if (auto written = File::write_file(contents, File::relative_to(overlay, name)); !written)
             return std::unexpected(std::move(written.error()));
-    auto settings = test.root_settings();
-    settings.assetSources.push_back(overlay);
-    settings.storageDirectory = File::relative_to(directory, "storage");
-    settings.runtimeConfigFile.reset();
-    settings.logDirectory.reset();
-    settings.logFile.reset();
-    settings.includeUGC = false;
+    auto settings = private_root_settings(test.root_settings(), directory, overlay);
     settings.mixRandomEntropy = false;
     return Root::create(std::move(settings));
 }

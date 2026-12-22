@@ -557,9 +557,8 @@ const GameTestRegistration STORAGE_SAVE_REOPEN_LIFECYCLE(
         auto stone = (*materials)->material_id("cobblestone");
         ASSERT_TRUE(dirt) << dirt.error().what();
         ASSERT_TRUE(stone) << stone.error().what();
-        auto directory = File::temporary_directory(root.random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(root.random());
+        ASSERT_TRUE(directory);
         auto path = File::relative_to(*directory, "world");
         auto file = File::create_new_read_write(path);
         ASSERT_TRUE(file) << file.error().what();
@@ -884,14 +883,7 @@ const GameTestRegistration MICRO_DUNGEON_RETRY(
                      "write surface tile"))
             return;
 
-        auto settings = fixture.root_settings();
-        settings.assetSources.push_back(overlay);
-        settings.storageDirectory = File::relative_to(*directory, "storage");
-        settings.runtimeConfigFile = {};
-        settings.logDirectory = {};
-        settings.logFile = {};
-        settings.includeUGC = false;
-        auto rootResult = Root::create(std::move(settings));
+        auto rootResult = create_private_overlay_root(fixture.root_settings(), *directory, overlay);
         if (!checked(rootResult, "create fixture root"))
             return;
         auto& root = **rootResult;

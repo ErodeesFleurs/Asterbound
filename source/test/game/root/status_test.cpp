@@ -84,13 +84,13 @@ void with_status_catalog_root(GameTest& fixture,
     if (!check_status_catalog_result(File::create_directory(File::relative_to(overlay, "effects")),
                                      "create effect directory") ||
         !check_status_catalog_result(
-            write_isolation_modules(overlay,
+            write_test_assets(overlay,
                                     {
                                         {"preload.config", "[]"},
                                         {"_metadata", R"({"name":"StatusCatalogFixture"})"},
                                     }),
             "write minimal asset source") ||
-        !check_status_catalog_result(write_isolation_modules(overlay, definitions),
+        !check_status_catalog_result(write_test_assets(overlay, definitions),
                                      "write status effect definitions"))
         return;
     auto root = Root::create(std::move(*settings));
@@ -133,7 +133,7 @@ const GameTestRegistration STATUS_CATALOG_INVALID(
                      {R"({"name":"bad","animationConfig":false,"label":[]})",
                       "Cannot convert from bool to string"},
                  }) {
-                if (!check_status_catalog_result(write_isolation_modules(overlay,
+                if (!check_status_catalog_result(write_test_assets(overlay,
                                                                          {{"effects/"
                                                                            "invalid.statuseffect",
                                                                            content}}),
@@ -207,7 +207,7 @@ const GameTestRegistration STATUS_CATALOG_DELTA(
                 for (auto const& delta : {std::string("-1"), Star::format("{}", OVERFLOW)}) {
                     auto content = String(
                         Star::format(R"({{"name":"invalid-delta","scriptDelta":{}}})", delta));
-                    if (!check_status_catalog_result(write_isolation_modules(overlay,
+                    if (!check_status_catalog_result(write_test_assets(overlay,
                                                                              {{"effects/"
                                                                                "range.statuseffect",
                                                                                content}}),
@@ -501,13 +501,12 @@ const GameTestRegistration STATUS_LUA_CODEC(
 
 const GameTestRegistration STATUS_LIFECYCLE(
     "StatusControllerTest", "ReentrantLuaRemovalPreservesInstanceIdentity", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto settings = isolation_settings(fixture.root_settings(), *directory, "status-lifecycle");
         ASSERT_TRUE(settings) << settings.error().what();
         auto overlay = File::relative_to(*directory, "assets");
-        ASSERT_TRUE(write_isolation_modules(
+        ASSERT_TRUE(write_test_assets(
             overlay,
             {{"sample-a.statuseffect", R"({"name":"sample-a","defaultDuration":5})"},
              {"sample-b.statuseffect", R"({"name":"sample-b","defaultDuration":5})"},
@@ -819,16 +818,15 @@ const GameTestRegistration STATUS_LIFECYCLE(
 
 const GameTestRegistration STATUS_GENERATION(
     "StatusControllerTest", "ExistingDefaultDurationSurvivesAssetReload", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto settings =
             isolation_settings(fixture.root_settings(), *directory, "status-generation");
         ASSERT_TRUE(settings) << settings.error().what();
         auto overlay = File::relative_to(*directory, "assets");
         settings->assetSources = {overlay};
         ASSERT_TRUE(
-            write_isolation_modules(overlay, {{"preload.config", "[]"},
+            write_test_assets(overlay, {{"preload.config", "[]"},
                                               {"probe.statuseffect",
                                                R"({"name":"probe","defaultDuration":5})"}}));
         auto root = Root::create(std::move(*settings));
@@ -840,7 +838,7 @@ const GameTestRegistration STATUS_GENERATION(
         ASSERT_TRUE(status) << status.error().what();
         ASSERT_TRUE((*status)->add_ephemeral_effect({"probe", 1}));
         ASSERT_TRUE(
-            write_isolation_modules(overlay, {{"probe.statuseffect",
+            write_test_assets(overlay, {{"probe.statuseffect",
                                                R"({"name":"probe","defaultDuration":9})"}}));
         ASSERT_TRUE((*root)->reload());
         ASSERT_TRUE((*status)->add_ephemeral_effect({"probe", {}}));
@@ -859,18 +857,14 @@ const GameTestRegistration STATUS_GENERATION(
 
 const GameTestRegistration STATUS_METADATA_WIRE(
     "StatusControllerTest", "ReplicatesNamesOnlyForNegotiatedPeers", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        if (!fixture.check(bool(directory), "create isolated status wire directory"))
-            return;
-        auto cleanup = make_scope_exit([&] {
-            fixture.check(bool(File::remove_all(*directory)), "remove status wire directory");
-        });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto settings = isolation_settings(fixture.root_settings(), *directory, "status-wire");
         if (!fixture.check(bool(settings), "configure isolated status wire root"))
             return;
         auto overlay = File::relative_to(*directory, "assets");
         settings->assetSources = {overlay};
-        if (!fixture.check(bool(write_isolation_modules(
+        if (!fixture.check(bool(write_test_assets(
                                overlay, {{"preload.config", "[]"},
                                          {"first.statuseffect",
                                           R"({"name":"wire-first","defaultDuration":4})"},

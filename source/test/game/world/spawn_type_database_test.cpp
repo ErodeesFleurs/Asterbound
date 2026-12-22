@@ -324,13 +324,7 @@ const GameTestRegistration BIOME_GROUPS(
            {"select":5,"pool":[]}
          ]}})"))
             return;
-        auto settings = test.root_settings();
-        settings.assetSources.push_back(overlay);
-        settings.storageDirectory = File::relative_to(*directory, "storage");
-        settings.runtimeConfigFile = {};
-        settings.logDirectory = {};
-        settings.logFile = {};
-        settings.includeUGC = false;
+        auto settings = private_root_settings(test.root_settings(), *directory, overlay);
         settings.mixRandomEntropy = false;
         auto root = Root::create(std::move(settings));
         if (!checked(test, root, "open root with biome fixtures"))

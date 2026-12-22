@@ -517,9 +517,8 @@ const GameTestRegistration POPUP_PRESENTATION(
 
 const GameTestRegistration SONGBOOK_PRESENTATION(
     "LuaSongbook", "NativeListLiteralFilteringResourceBytesBandAndReload", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto overlay = File::relative_to(*directory, "assets");
         ASSERT_TRUE(File::create_directory(overlay));
         ASSERT_TRUE(File::create_directory(File::relative_to(overlay, "songs")));
@@ -789,9 +788,8 @@ const GameTestRegistration SONGBOOK_CALLBACK_SCOPE(
 
 const GameTestRegistration PLANET_TEXT_PRESENTATION(
     "LuaPlanetText", "NativeTimerDomainAndPersistentSessionPresentation", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto overlay = File::relative_to(*directory, "assets");
         ASSERT_TRUE(File::create_directory(overlay));
         auto patchPath = File::relative_to(overlay, "interface.config.patch");

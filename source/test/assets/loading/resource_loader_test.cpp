@@ -40,20 +40,14 @@ static_assert(!declared_input<ParticleDatabase, MaterialDatabase>);
 static_assert(!resource_catalog<Root>);
 
 Root::Settings isolated_settings(GameTest& fixture, String const& directory) {
-    auto settings = fixture.root_settings();
-    settings.storageDirectory = File::relative_to(directory, "storage");
-    settings.runtimeConfigFile = {};
-    settings.logDirectory = {};
-    settings.logFile = {};
-    settings.includeUGC = false;
+    auto settings = private_root_settings(fixture.root_settings(), directory);
     settings.mixRandomEntropy = false;
     return settings;
 }
 
 void with_private_assets(GameTest& fixture, auto exercise) {
-    auto directory = File::temporary_directory(fixture.root().random());
+    TestDirectory directory(fixture.root().random());
     ASSERT_TRUE(directory);
-    auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
     auto settings = isolated_settings(fixture, *directory);
     auto source = File::relative_to(*directory, "assets");
     ASSERT_TRUE(File::create_directory(source));
@@ -67,9 +61,8 @@ void with_private_assets(GameTest& fixture, auto exercise) {
 
 const GameTestRegistration LOAD_GRAPH(
     "ResourceLoader", "RealCatalogsRespectReadinessAndCriticalPath", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto root = Root::create(isolated_settings(fixture, *directory));
         ASSERT_TRUE(root) << root.error().what();
         Root::Loading loading(**root);

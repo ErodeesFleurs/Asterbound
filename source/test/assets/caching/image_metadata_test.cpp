@@ -256,9 +256,8 @@ struct PatchGate : LogSink {
 
 const GameTestRegistration METADATA_RELOAD(
     "ImageMetadataTest", "ReloadRefreshesLayoutOccupancyAndRegion", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto file = File::relative_to(*directory, "sprite.png");
         auto writeSprite = [&](unsigned width) {
             Image image(width, 8, PixelFormat::RGBA32);
@@ -270,13 +269,10 @@ const GameTestRegistration METADATA_RELOAD(
         ASSERT_NO_FATAL_FAILURE(writeSprite(8));
         ASSERT_TRUE(
             File::write_file(String("[]"), File::relative_to(*directory, "preload.config")));
-        auto settings = fixture.root_settings();
+        auto settings = private_root_settings(fixture.root_settings(), *directory);
+        settings.logDirectory = fixture.root_settings().logDirectory;
         settings.assetDirectories.clear();
         settings.assetSources = {*directory};
-        settings.storageDirectory = File::relative_to(*directory, "storage");
-        settings.runtimeConfigFile = {};
-        settings.logFile = {};
-        settings.includeUGC = false;
         settings.assetsSettings.missingImage = {};
         auto root = Root::create(std::move(settings));
         ASSERT_TRUE(root) << root.error().what();
@@ -328,9 +324,8 @@ const GameTestRegistration METADATA_RELOAD(
 
 const GameTestRegistration METADATA_RELOAD_DURING_FRAME_PATCH(
     "ImageMetadataTest", "ReloadFencesInFlightLayout", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto file = File::relative_to(*directory, "sprite.png");
         auto png = png_test_bytes(fixture.root().logger());
         ASSERT_TRUE(png);
@@ -342,13 +337,10 @@ const GameTestRegistration METADATA_RELOAD_DURING_FRAME_PATCH(
         ASSERT_TRUE(File::write_file(
             String(R"(function patch(data) sb.logInfo("epoch checkpoint") return data end)"),
             File::relative_to(*directory, "sprite.frames.patch.lua")));
-        auto settings = fixture.root_settings();
+        auto settings = private_root_settings(fixture.root_settings(), *directory);
+        settings.logDirectory = fixture.root_settings().logDirectory;
         settings.assetDirectories.clear();
         settings.assetSources = {*directory};
-        settings.storageDirectory = File::relative_to(*directory, "storage");
-        settings.runtimeConfigFile = {};
-        settings.logFile = {};
-        settings.includeUGC = false;
         settings.assetsSettings.missingImage = {};
         auto root = Root::create(std::move(settings));
         ASSERT_TRUE(root) << root.error().what();
@@ -388,9 +380,8 @@ const GameTestRegistration METADATA_RELOAD_DURING_FRAME_PATCH(
 
 const GameTestRegistration NEGATIVE_FRAME_FILE_CACHE(
     "AssetsTest", "OnlyCatalogFrameMissesAreInterned", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         ASSERT_TRUE(
             File::write_file(String("[]"), File::relative_to(*directory, "preload.config")));
         ASSERT_TRUE(File::write_file(String(""), File::relative_to(*directory, "catalog.png")));
@@ -414,9 +405,8 @@ const GameTestRegistration NEGATIVE_FRAME_FILE_CACHE(
 const GameTestRegistration FRAME_ALIAS_RESOLUTION(
     "AssetsTest", "FrameAliasesCompressSharedChainsAndOverridePhysicalFrames",
     [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         ASSERT_TRUE(
             File::write_file(String("[]"), File::relative_to(*directory, "preload.config")));
         ASSERT_TRUE(File::write_file(String(R"({"frameList":{"target":[1,2,3,4],"shared":[5,6,7,8]},
@@ -455,9 +445,8 @@ const GameTestRegistration FRAME_ALIAS_RESOLUTION(
 const GameTestRegistration FRAME_ALIAS_FAILURES(
     "AssetsTest", "FrameAliasDiagnosticsPreserveErrorTypeAndDefinitionOrder",
     [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         ASSERT_TRUE(
             File::write_file(String("[]"), File::relative_to(*directory, "preload.config")));
         String const cycle(R"({"aliases":{"entry":"a","a":"b","b":"a"}})");
@@ -510,9 +499,8 @@ const GameTestRegistration FRAME_ALIAS_FAILURES(
 
 const GameTestRegistration RELOAD_DURING_FRAME_PATCH(
     "AssetsTest", "ReloadFencesFramePublicationAndRetriesTopLevelLookup", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto path = File::relative_to(*directory, "default.frames");
         auto patch = File::relative_to(*directory, "default.frames.patch.lua");
         ASSERT_TRUE(
@@ -560,9 +548,8 @@ const GameTestRegistration RELOAD_DURING_LUA_PATCH(
             for (bool fail : {false, true}) {
                 SCOPED_TRACE(::testing::Message()
                              << "worker=" << worker << ", old failure=" << fail);
-                auto directory = File::temporary_directory(fixture.root().random());
+                TestDirectory directory(fixture.root().random());
                 ASSERT_TRUE(directory);
-                auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
                 auto target = File::relative_to(*directory, "target.json");
                 auto dependency = File::relative_to(*directory, "dependency.json");
                 auto patch = File::relative_to(*directory, "target.json.patch.lua");

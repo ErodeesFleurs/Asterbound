@@ -1363,14 +1363,8 @@ struct FeedbackFixture {
         })"))
             return false;
 
-        auto settings = fixture.root_settings();
-        settings.assetSources.push_back(overlay);
+        auto settings = private_root_settings(fixture.root_settings(), directory, overlay);
         settings.assetsSettings.missingAudio.reset();
-        settings.storageDirectory = File::relative_to(directory, "storage");
-        settings.runtimeConfigFile = {};
-        settings.logDirectory = {};
-        settings.logFile = {};
-        settings.includeUGC = false;
         settings.mixRandomEntropy = false;
         auto isolated = Root::create(std::move(settings));
         if (!check_feedback_result(isolated, "create isolated feedback root"))

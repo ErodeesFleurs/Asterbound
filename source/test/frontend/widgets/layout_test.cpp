@@ -906,9 +906,8 @@ const GameTestRegistration LABEL_LAYOUT("LabelWidget", "ExplicitSizeFractionalSc
                                         });
 
 void exercise_label_recovery(GameTest& fixture, Application const& application) {
-    auto directory = File::temporary_directory(fixture.root().random());
+    TestDirectory directory(fixture.root().random());
     ASSERT_TRUE(directory);
-    auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
     auto overlay = File::relative_to(*directory, "assets");
     ASSERT_TRUE(File::create_directory(overlay));
     auto patch = File::relative_to(overlay, "interface.config.patch");
@@ -974,9 +973,8 @@ const GameTestRegistration
     });
 
 void exercise_widget_anchors(GameTest& fixture, Application const& application) {
-    auto directory = File::temporary_directory(fixture.root().random());
+    TestDirectory directory(fixture.root().random());
     ASSERT_TRUE(directory);
-    auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
     auto overlay = File::relative_to(*directory, "assets");
     ASSERT_TRUE(File::create_directory(overlay));
     auto background = [&](String const& name, Vec2U size) {

@@ -61,9 +61,8 @@ namespace {
 
 const GameTestRegistration GUI_READER_INCLUDES(
     "GuiReader", "RecursiveIncludesRejectOnlyActivePathsAndRecover", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto overlay = File::relative_to(*directory, "assets");
         ASSERT_TRUE(File::create_directory(overlay));
         auto direct = File::relative_to(overlay, "direct.config");
@@ -1001,9 +1000,8 @@ const GameTestRegistration PANE_INPUT_CLIP(
     [](GameTest& fixture) { run_surface_scenario(fixture, exercise_pane_input_and_clip); });
 
 void exercise_manager_tooltip(GameTest& fixture, Application const& application) {
-    auto directory = File::temporary_directory(fixture.root().random());
+    TestDirectory directory(fixture.root().random());
     ASSERT_TRUE(directory);
-    auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
     auto overlay = File::relative_to(*directory, "assets");
     ASSERT_TRUE(File::create_directory(overlay));
     auto patch = File::relative_to(overlay, "panes.config.patch");

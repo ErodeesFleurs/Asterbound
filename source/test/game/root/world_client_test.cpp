@@ -428,13 +428,8 @@ const GameTestRegistration
 const GameTestRegistration DEATH_DROP_WORLD(
     "WorldClientTest", "DeathDropPolicyDefersInvalidTypesAndDropsOnlySelectedItems",
     [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        if (!fixture.check(bool(directory), "create death-drop fixture directory"))
-            return;
-        auto cleanup = make_scope_exit([&] {
-            fixture.check(bool(File::remove_all(*directory)),
-                          "remove death-drop fixture directory");
-        });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto settings =
             isolation_settings(fixture.root_settings(), *directory, "death-drop-policy");
         if (!fixture.check(bool(settings), "isolate death-drop configuration"))
@@ -675,9 +670,8 @@ const GameTestRegistration VANISHED_WARP_TARGET(
 const GameTestRegistration HIGHLIGHT_SETTINGS_ASSET_INVALIDATION(
     "WorldClientTest", "HighlightSettingsFollowAssetInvalidationAndLiveOption",
     [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto settings = isolation_settings(fixture.root_settings(), *directory, "highlights");
         ASSERT_TRUE(settings) << settings.error().what();
         auto path = File::relative_to(settings->assetSources.back(), "highlights.config.patch");

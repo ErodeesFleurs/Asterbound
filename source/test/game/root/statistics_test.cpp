@@ -129,7 +129,7 @@ make_statistics_test_root(GameTest& fixture, String const& directory,
     if (auto made = File::create_directory(File::relative_to(overlay, "versioning")); !made)
         return std::unexpected(std::move(made.error()));
     if (auto written =
-            write_isolation_modules(overlay,
+            write_test_assets(overlay,
                                     {
                                         {"preload.config", "[]"},
                                         {"versioning.config", R"({"Statistics":1})"},
@@ -146,7 +146,7 @@ make_statistics_test_root(GameTest& fixture, String const& directory,
                                     });
         !written)
         return std::unexpected(std::move(written.error()));
-    if (auto written = write_isolation_modules(overlay, extra); !written)
+    if (auto written = write_test_assets(overlay, extra); !written)
         return std::unexpected(std::move(written.error()));
     return Root::create(std::move(*settings));
 }
@@ -461,7 +461,7 @@ const GameTestRegistration STATISTICS_CATALOG_LAZY_ERRORS(
             if (!check_statistics_result(File::create_directory(path), "create source directory"))
                 return;
         if (!check_statistics_result(
-                write_isolation_modules(
+                write_test_assets(
                     oldSource,
                     {
                         {"_metadata", R"({"name":"CatalogOriginalProvider"})"},
@@ -472,7 +472,7 @@ const GameTestRegistration STATISTICS_CATALOG_LAZY_ERRORS(
                 "write original definitions with invalid scripts"))
             return;
         if (!check_statistics_result(
-                write_isolation_modules(
+                write_test_assets(
                     newSource,
                     {
                         {"_metadata", R"({"name":"CatalogReplacementProvider"})"},
@@ -590,9 +590,8 @@ make_statistics_wave_root(GameTest& fixture, String const& directory) {
 const GameTestRegistration STATISTICS_PLATFORM_DELIVERY(
     "StatisticsTest", "LateServiceAndNativeFailuresDoNotReplayLocalOrAcceptedWork",
     [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto root = make_statistics_test_root(fixture, *directory);
         ASSERT_TRUE(root) << root.error().what();
         auto service = std::make_shared<DeliveryTestStatisticsService>();
@@ -670,9 +669,8 @@ const GameTestRegistration STATISTICS_PLATFORM_DELIVERY(
 const GameTestRegistration STATISTICS_LOCAL_EVENTS_WITHOUT_PLATFORM_SUPPORT(
     "StatisticsTest", "UnsupportedPlatformEventsStillRunLocalScriptsAndSubmitProgress",
     [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto root = make_statistics_wave_root(fixture, *directory);
         ASSERT_TRUE(root) << root.error().what();
         auto service = std::make_shared<DeliveryTestStatisticsService>();
@@ -708,9 +706,8 @@ const GameTestRegistration STATISTICS_LOCAL_EVENTS_WITHOUT_PLATFORM_SUPPORT(
 const GameTestRegistration STATISTICS_IDLE_PLATFORM_STATUS(
     "StatisticsTest", "OnlyActiveNotReadyInvalidatesTheMergeAndIdleErrorsDetach",
     [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto root = make_statistics_test_root(fixture, *directory);
         ASSERT_TRUE(root) << root.error().what();
         auto service = std::make_shared<DeliveryTestStatisticsService>();
@@ -762,9 +759,8 @@ const GameTestRegistration STATISTICS_IDLE_PLATFORM_STATUS(
 
 const GameTestRegistration STATISTICS_ACHIEVEMENT_WAVES(
     "StatisticsTest", "NestedChecksBreakCyclesAndPreserveTheNextWave", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto root = make_statistics_wave_root(fixture, *directory);
         ASSERT_TRUE(root) << root.error().what();
         auto service = std::make_shared<DeliveryTestStatisticsService>();
@@ -799,9 +795,8 @@ const GameTestRegistration STATISTICS_ACHIEVEMENT_WAVES(
 const GameTestRegistration STATISTICS_PERMANENT_UNLOCK_REJECTION(
     "StatisticsTest", "PermanentlyRejectedUnlockStaysLocalWithoutBlockingLaterUnlocks",
     [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto root = make_statistics_wave_root(fixture, *directory);
         ASSERT_TRUE(root) << root.error().what();
         String malformed(std::string_view("first\0mod", 9));
@@ -844,9 +839,8 @@ const GameTestRegistration STATISTICS_PERMANENT_UNLOCK_REJECTION(
 
 const GameTestRegistration STATISTICS_PENDING_RESET(
     "StatisticsTest", "ResetAcceptanceControlsRetirementOfPendingWork", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto root = make_statistics_wave_root(fixture, *directory);
         ASSERT_TRUE(root) << root.error().what();
 
@@ -895,9 +889,8 @@ const GameTestRegistration STATISTICS_PENDING_RESET(
 
 const GameTestRegistration STATISTICS_FINAL_SAVE(
     "StatisticsTest", "RejectsPartialSaveAndSettlesFinalEventBeforeWriting", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto root = make_statistics_wave_root(fixture, *directory);
         ASSERT_TRUE(root) << root.error().what();
         VersionedJson malformed{"Statistics",
@@ -941,9 +934,8 @@ const GameTestRegistration STATISTICS_FINAL_SAVE(
 const GameTestRegistration STATISTICS_CATALOG_RETRY(
     "StatisticsTest", "RetriesUnstartedEventWithoutReplayingScriptedSideEffects",
     [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto root = make_statistics_test_root(fixture, *directory,
                                               {
                                                   {"repair.event",
@@ -965,7 +957,7 @@ const GameTestRegistration STATISTICS_CATALOG_RETRY(
 
         auto overlay = File::relative_to(*directory, "assets");
         ASSERT_TRUE(
-            write_isolation_modules(overlay,
+            write_test_assets(overlay,
                                     {
                                         {"repair.event",
                                          R"({"eventName":"repair","scripts":["/counter.lua"]})"},

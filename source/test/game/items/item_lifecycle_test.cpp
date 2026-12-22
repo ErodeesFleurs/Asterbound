@@ -96,12 +96,8 @@ const GameTestRegistration ITEM_DROP_TAKE_OVERFILL(
 
 const GameTestRegistration ITEM_DROP_MERGE(
     "ItemTest", "MergeTransfersOneWholeStackAcrossSeamAndReplicatesCount", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        if (!fixture.check(bool(directory), "create private drop root directory"))
-            return;
-        auto cleanup = make_scope_exit([&] {
-            fixture.check(bool(File::remove_all(*directory)), "remove private drop root directory");
-        });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto overlay = File::relative_to(*directory, "assets");
         if (!fixture.check(bool(File::create_directory(overlay)), "create drop fixture assets"))
             return;
@@ -133,14 +129,7 @@ const GameTestRegistration ITEM_DROP_MERGE(
                            "write stateful pickup permission script"))
             return;
 
-        auto settings = fixture.root_settings();
-        settings.assetSources.push_back(overlay);
-        settings.storageDirectory = File::relative_to(*directory, "storage");
-        settings.runtimeConfigFile.reset();
-        settings.logDirectory.reset();
-        settings.logFile.reset();
-        settings.includeUGC = false;
-        auto root = Root::create(std::move(settings));
+        auto root = create_private_overlay_root(fixture.root_settings(), *directory, overlay);
         if (!fixture.check(bool(root), "create private drop root"))
             return;
         auto database = (*root)->content().get<ItemDatabase>();
@@ -293,9 +282,8 @@ const GameTestRegistration ITEM_DROP_MERGE(
 
 const GameTestRegistration ITEM_SCRIPT_LIFECYCLE(
     "ItemTest", "AugmentAndAgingSettleScriptLifecycleBeforeCommittingItems", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto overlay = File::relative_to(*directory, "assets");
         ASSERT_TRUE(File::create_directory(overlay));
         ASSERT_TRUE(File::write_file(String(R"({
@@ -341,14 +329,7 @@ function uninit()
 end
     )"),
                                      File::relative_to(overlay, "lifecycle.lua")));
-        auto settings = fixture.root_settings();
-        settings.assetSources.push_back(overlay);
-        settings.storageDirectory = File::relative_to(*directory, "storage");
-        settings.runtimeConfigFile = {};
-        settings.logDirectory = {};
-        settings.logFile = {};
-        settings.includeUGC = false;
-        auto root = Root::create(std::move(settings));
+        auto root = create_private_overlay_root(fixture.root_settings(), *directory, overlay);
         ASSERT_TRUE(root) << root.error().what();
         auto database = (*root)->content().get<ItemDatabase>();
         ASSERT_TRUE(database) << database.error().what();
@@ -461,11 +442,8 @@ struct DropImages : NullRenderCallback {
 
 const GameTestRegistration ITEM_DROP_AGING_REPLACEMENT(
     "ItemTest", "DropAgingKeepsStateUntilReplacementCommits", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        if (!fixture.check(bool(directory), "create isolated asset directory"))
-            return;
-        auto cleanup = make_scope_exit(
-            [&] { fixture.check(bool(File::remove_all(*directory)), "remove isolated assets"); });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto overlay = File::relative_to(*directory, "assets");
         if (!fixture.check(bool(File::create_directory(overlay)), "create asset overlay"))
             return;
@@ -498,14 +476,8 @@ const GameTestRegistration ITEM_DROP_AGING_REPLACEMENT(
                            "write the aging script"))
             return;
 
-        auto settings = fixture.root_settings();
-        settings.assetSources.push_back(overlay);
-        settings.storageDirectory = File::relative_to(*directory, "storage");
-        settings.runtimeConfigFile = {};
-        settings.logDirectory = {};
-        settings.logFile = {};
-        settings.includeUGC = false;
-        auto createdRoot = Root::create(std::move(settings));
+        auto createdRoot =
+            create_private_overlay_root(fixture.root_settings(), *directory, overlay);
         if (!fixture.check(bool(createdRoot), "load the isolated item assets"))
             return;
         auto& root = **createdRoot;
@@ -586,11 +558,8 @@ const GameTestRegistration ITEM_DROP_AGING_REPLACEMENT(
 
 const GameTestRegistration ITEM_DROP_REPLICA_REPLACEMENT(
     "ItemTest", "DropReplicaRetriesReplacementsAndKeepsOverflow", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        if (!fixture.check(bool(directory), "create private replica storage"))
-            return;
-        auto cleanup = make_scope_exit(
-            [&] { fixture.check(bool(File::remove_all(*directory)), "clean replica storage"); });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto settings = fixture.root_settings();
         settings.storageDirectory = *directory;
         settings.runtimeConfigFile.reset();

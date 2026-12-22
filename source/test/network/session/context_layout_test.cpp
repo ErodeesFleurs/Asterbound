@@ -547,13 +547,8 @@ TEST(ContextLayout, ChunkDifferenceDistinguishesMissingDeletedAndEmpty) {
 
 const GameTestRegistration PROJECTILE_TEMPLATE_CONTRACTS(
     "ProjectileLifecycle", "NormalizedTemplatesPreserveCatalogAndWire", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        if (!GameTest::check(directory.has_value(), "create a private projectile asset directory"))
-            return;
-        auto cleanup = make_scope_exit([&] {
-            GameTest::check(File::remove_all(*directory).has_value(),
-                            "remove the private projectile fixture");
-        });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto overlay = File::relative_to(*directory, "assets");
         if (!GameTest::check(File::create_directory(overlay).has_value(),
                              "create an isolated asset source") ||
@@ -608,12 +603,8 @@ const GameTestRegistration PROJECTILE_TEMPLATE_CONTRACTS(
                 return;
         }
 
-        auto settings = fixture.root_settings();
-        settings.assetSources.push_back(overlay);
-        settings.storageDirectory = File::relative_to(*directory, "storage");
-        settings.runtimeConfigFile = {};
-        settings.logFile = {};
-        settings.includeUGC = false;
+        auto settings = private_root_settings(fixture.root_settings(), *directory, overlay);
+        settings.logDirectory = fixture.root_settings().logDirectory;
         settings.mixRandomEntropy = false;
         auto isolated = Root::create(std::move(settings));
         if (!GameTest::check(isolated.has_value(), "create the isolated projectile Root"))

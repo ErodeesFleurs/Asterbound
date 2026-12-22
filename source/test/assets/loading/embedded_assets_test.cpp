@@ -136,17 +136,11 @@ binary_path(std::span<char const> bytes,
 
 std::expected<Root::Settings, StarException>
 embedded_root_settings(GameTest& fixture, String const& directory, bool allowRemote) {
-    auto settings = fixture.root_settings();
-    settings.storageDirectory = File::relative_to(directory, "storage");
-    settings.runtimeConfigFile = {};
-    settings.logDirectory = {};
-    settings.logFile = {};
+    auto settings = private_root_settings(fixture.root_settings(), directory, directory);
     settings.quiet = true;
-    settings.includeUGC = false;
     settings.assetsSettings.missingImage = {};
     settings.assetsSettings.missingAudio = {};
     settings.assetsSettings.assetTimeToLive = std::numeric_limits<float>::max();
-    settings.assetSources.push_back(directory);
     auto config = settings.defaultConfiguration.set_path("safe.allowRemoteAssets", allowRemote);
     if (!config)
         return std::unexpected(std::move(config.error()));
@@ -459,9 +453,8 @@ const GameTestRegistration EMBEDDED_SCRIPT_BOUNDARY(
     "EmbeddedAssetsTest", "RootCallbacksAndScriptLoadingKeepSeparatePermissions",
     [](GameTest& fixture) {
         RandomService random(0x534352495054);
-        auto directory = File::temporary_directory(random);
+        TestDirectory directory(random);
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         ASSERT_TRUE(File::write_file(String("embeddedControl = 17"),
                                      File::relative_to(*directory, "embedded-control.lua")));
         auto settings = embedded_root_settings(fixture, *directory, true);
@@ -556,9 +549,8 @@ const GameTestRegistration EMBEDDED_DISABLED(
 const GameTestRegistration EMBEDDED_ESCAPED_FRAME_NAMES(
     "EmbeddedAssetsTest", "TextFramesPreserveQuotedBackslashAndNulNames", [](GameTest& fixture) {
         RandomService random(0x4652414d454e414d);
-        auto directory = File::temporary_directory(random);
+        TestDirectory directory(random);
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto settings = embedded_root_settings(fixture, *directory, true);
         ASSERT_TRUE(settings) << settings.error().what();
         auto root = Root::create(std::move(*settings));

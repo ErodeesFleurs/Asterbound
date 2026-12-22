@@ -127,11 +127,8 @@ const GameTestRegistration
 
 const GameTestRegistration PLAYER_LOUNGE_COSMETICS(
     "HumanoidRenderTest", "PlayerLoungeCosmeticsRestoreAndKeepEmitting", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        if (!fixture.check(bool(directory), "create an isolated lounge asset directory"))
-            return;
-        auto cleanup = make_scope_exit(
-            [&] { fixture.check(bool(File::remove_all(*directory)), "remove lounge assets"); });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto overlay = File::relative_to(*directory, "assets");
         if (!fixture.check(bool(File::create_directory(overlay)), "create lounge asset overlay"))
             return;
@@ -165,14 +162,7 @@ const GameTestRegistration PLAYER_LOUNGE_COSMETICS(
                                                 File::relative_to(overlay, "lounge.particle")),
                            "write a looping lounge effect"))
             return;
-        auto settings = fixture.root_settings();
-        settings.assetSources.push_back(overlay);
-        settings.storageDirectory = File::relative_to(*directory, "storage");
-        settings.runtimeConfigFile = {};
-        settings.logDirectory = {};
-        settings.logFile = {};
-        settings.includeUGC = false;
-        auto root = Root::create(std::move(settings));
+        auto root = create_private_overlay_root(fixture.root_settings(), *directory, overlay);
         if (!fixture.check(bool(root), root ? "create lounge root" : root.error().what()))
             return;
 
@@ -525,9 +515,8 @@ const GameTestRegistration SLEEVE_LIGHTING(
 
 const GameTestRegistration PLAYER_TECH_DRAWABLE_LAYERS(
     "HumanoidRenderTest", "PlayerKeepsTechDrawableLayersAndAnimatorOrder", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto overlay = File::relative_to(*directory, "assets");
         ASSERT_TRUE(File::create_directory(overlay));
         auto writeAsset = [&](String const& name, String const& source) {
@@ -683,9 +672,8 @@ const GameTestRegistration PLAYER_TECH_DRAWABLE_LAYERS(
 const GameTestRegistration TRANSIENT_MOVEMENT_ANIMATION(
     "HumanoidRenderTest", "PlayerMovementRequestIsTransientRotatedAndNetworked",
     [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto overlay = File::relative_to(*directory, "assets");
         ASSERT_TRUE(File::create_directories(overlay));
         ASSERT_TRUE(File::write_file(String(R"([
@@ -703,14 +691,7 @@ const GameTestRegistration TRANSIENT_MOVEMENT_ANIMATION(
       end
     )LUA"),
                                      File::relative_to(overlay, "pose.lua")));
-        auto settings = fixture.root_settings();
-        settings.assetSources.push_back(overlay);
-        settings.storageDirectory = File::relative_to(*directory, "storage");
-        settings.runtimeConfigFile = {};
-        settings.logDirectory = {};
-        settings.logFile = {};
-        settings.includeUGC = false;
-        auto root = Root::create(std::move(settings));
+        auto root = create_private_overlay_root(fixture.root_settings(), *directory, overlay);
         ASSERT_TRUE(root) << root.error().what();
         PlayerWorldContext setup;
         auto initialized = setup.init(**root);

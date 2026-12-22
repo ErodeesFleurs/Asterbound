@@ -19,9 +19,8 @@ using namespace Star;
 namespace {
 
 void with_source(GameTest& fixture, bool automatic, auto exercise) {
-    auto dir = File::temporary_directory(fixture.root().random());
+    TestDirectory dir(fixture.root().random());
     ASSERT_TRUE(dir);
-    auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*dir)); });
     auto settings = fixture.root_settings();
     settings.storageDirectory = File::relative_to(*dir, "storage");
     settings.runtimeConfigFile.reset();
@@ -48,9 +47,8 @@ void with_source(GameTest& fixture, bool automatic, auto exercise) {
 const GameTestRegistration RESTART_INDEX(
     "ContentRuntime", "RestartChecksLiveNamesFiltersAndBytesBeforeReusingOrder",
     [](GameTest& fixture) {
-        auto dir = File::temporary_directory(fixture.root().random());
+        TestDirectory dir(fixture.root().random());
         ASSERT_TRUE(dir);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*dir)); });
         auto source = File::relative_to(*dir, "input");
         ASSERT_TRUE(File::create_directory(source));
         auto settings = fixture.root_settings();

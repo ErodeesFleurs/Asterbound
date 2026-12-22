@@ -84,9 +84,8 @@ const GameTestRegistration SERVER_RUN("ServerTest", "Run", [](GameTest& fixture)
 
 const GameTestRegistration
     COMMAND_DISPATCH("ServerTest", "CommandDispatchAndPatchedHelp", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto overlay = File::relative_to(*directory, "assets");
         ASSERT_TRUE(File::create_directory(overlay));
         ASSERT_TRUE(File::write_file(String(R"([
@@ -108,14 +107,7 @@ const GameTestRegistration
     end
   )"),
                                      File::relative_to(overlay, "command_probe.lua")));
-        auto settings = fixture.root_settings();
-        settings.assetSources.push_back(overlay);
-        settings.storageDirectory = File::relative_to(*directory, "storage");
-        settings.runtimeConfigFile = {};
-        settings.logDirectory = {};
-        settings.logFile = {};
-        settings.includeUGC = false;
-        auto root = Root::create(std::move(settings));
+        auto root = create_private_overlay_root(fixture.root_settings(), *directory, overlay);
         ASSERT_TRUE(root) << root.error().what();
         auto config = (*root)->configuration();
         ASSERT_TRUE(config) << config.error().what();
@@ -180,9 +172,8 @@ const GameTestRegistration
 
 const GameTestRegistration
     UNIVERSE_DIRECTORY_LOCK("ServerTest", "DirectoryLockPrecedesLuaInit", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto overlay = File::relative_to(*directory, "assets");
         ASSERT_TRUE(File::create_directory(overlay));
         ASSERT_TRUE(File::write_file(String(R"([
@@ -195,14 +186,7 @@ const GameTestRegistration
     end
   )"),
                                      File::relative_to(overlay, "lock_probe.lua")));
-        auto settings = fixture.root_settings();
-        settings.assetSources.push_back(overlay);
-        settings.storageDirectory = File::relative_to(*directory, "storage");
-        settings.runtimeConfigFile = {};
-        settings.logDirectory = {};
-        settings.logFile = {};
-        settings.includeUGC = false;
-        auto root = Root::create(std::move(settings));
+        auto root = create_private_overlay_root(fixture.root_settings(), *directory, overlay);
         ASSERT_TRUE(root) << root.error().what();
         auto config = (*root)->configuration();
         ASSERT_TRUE(config) << config.error().what();
@@ -278,9 +262,8 @@ universe_settings_test_root(GameTest& fixture, String const& directory,
 
 const GameTestRegistration WORKER_ERROR_SURVIVES_CLOSE(
     "ServerTest", "WorkerErrorSurvivesCloseAndCleanupRetry", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto overlay = File::relative_to(*directory, "assets");
         ASSERT_TRUE(File::create_directory(overlay));
         ASSERT_TRUE(File::write_file(
@@ -363,9 +346,8 @@ List<String> universe_settings_backups(List<std::pair<String, bool>> const& entr
 
 const GameTestRegistration FLAG_CATALOG_PRESERVES_SAVED_SETTINGS(
     "ServerTest", "FlagCatalogFailurePreservesSavedSettings", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto validOverlay = File::relative_to(*directory, "valid-assets");
         ASSERT_TRUE(File::create_directory(validOverlay));
         ASSERT_TRUE(
@@ -431,9 +413,8 @@ const GameTestRegistration FLAG_CATALOG_PRESERVES_SAVED_SETTINGS(
 
 const GameTestRegistration MALFORMED_UNIVERSE_SETTINGS_RECOVER(
     "ServerTest", "MalformedSavedSettingsRecoverToDefaults", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto root = universe_settings_test_root(fixture, File::relative_to(*directory, "storage"));
         ASSERT_TRUE(root) << root.error().what();
         auto universe = File::relative_to(*directory, "universe");
@@ -478,9 +459,8 @@ const GameTestRegistration MALFORMED_UNIVERSE_SETTINGS_RECOVER(
 
 const GameTestRegistration RESTORED_UNIVERSE_SETTINGS_PRESERVE_RNG(
     "ServerTest", "RestoredSettingsDoNotGenerateUuid", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        ASSERT_TRUE(directory) << directory.error().what();
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto root = universe_settings_test_root(fixture, *directory);
         ASSERT_TRUE(root) << root.error().what();
         auto uuid = Uuid::from_hex(SAVED_UNIVERSE_UUID);

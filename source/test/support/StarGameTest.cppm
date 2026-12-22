@@ -8,11 +8,44 @@ void PrintTo(ItemDescriptor const& descriptor, std::ostream* stream);
 }  // namespace Star
 
 #include "gtest/gtest.h"
+import star.format;
+import star.random;
 import star.root;
+import star.string;
 
 namespace Star {
 
 class GameTest;
+
+// Declare before the resources it backs so those resources close before removal.
+class TestDirectory {
+public:
+    explicit TestDirectory(RandomService& random,
+                           std::source_location at = std::source_location::current());
+    TestDirectory(TestDirectory const&) = delete;
+    TestDirectory& operator=(TestDirectory const&) = delete;
+    ~TestDirectory();
+
+    operator testing::AssertionResult() const;
+    String const& operator*() const& {
+        return *path_;
+    }
+private:
+    std::expected<String, StarException> path_;
+    std::source_location at_;
+};
+
+[[nodiscard]] Root::Settings private_root_settings(Root::Settings settings, String const& directory,
+                                                  String overlay = {},
+                                                  std::optional<String> runtimeConfig = {});
+
+[[nodiscard]] std::expected<std::unique_ptr<Root>, StarException>
+create_private_overlay_root(Root::Settings settings, String const& directory, String overlay,
+                            std::optional<String> runtimeConfig = {});
+
+[[nodiscard]] std::expected<void, StarException>
+write_test_assets(String const& directory,
+                  std::initializer_list<std::pair<String, String>> files);
 
 class GameTestEnvironment : public testing::Environment {
 public:
@@ -65,6 +98,10 @@ void register_game_tests(GameTestEnvironment& environment);
 export module star.game_test;
 export namespace Star {
 using ::Star::PrintTo;
+using ::Star::TestDirectory;
+using ::Star::private_root_settings;
+using ::Star::create_private_overlay_root;
+using ::Star::write_test_assets;
 using ::Star::GameTest;
 using ::Star::GameTestEnvironment;
 using ::Star::GameTestRegistration;

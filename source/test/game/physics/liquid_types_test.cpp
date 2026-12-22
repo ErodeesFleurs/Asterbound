@@ -1860,12 +1860,8 @@ open_liquid_fixture_assets(GameTest& fixture, String const& directory, Logger& l
 
 const GameTestRegistration LIQUID_BUCKET_CONFIG(
     "LiquidConfigTest", "RequiresFinitePositiveBucketSize", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        if (!fixture.check(bool(directory), "create bucket config fixture directory"))
-            return;
-        auto cleanup = make_scope_exit([&] {
-            fixture.check(bool(File::remove_all(*directory)), "remove bucket config fixture");
-        });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto items = File::relative_to(*directory, "items");
         if (!fixture.check(bool(File::create_directories(items)),
                            "create bucket config asset directory"))
@@ -1901,12 +1897,8 @@ const GameTestRegistration LIQUID_BUCKET_CONFIG(
 const GameTestRegistration LIQUID_MATERIAL_CONFIG(
     "LiquidConfigTest", "ConsumptionIsNonnegativeAndFitsFloat", [](GameTest& fixture) {
         auto& root = fixture.root();
-        auto directory = File::temporary_directory(root.random());
-        if (!fixture.check(bool(directory), "create material reaction fixture directory"))
-            return;
-        auto cleanup = make_scope_exit([&] {
-            fixture.check(bool(File::remove_all(*directory)), "remove material reaction fixture");
-        });
+        TestDirectory directory(root.random());
+        ASSERT_TRUE(directory);
         auto tiles = File::relative_to(*directory, "tiles");
         if (!fixture.check(bool(File::create_directories(tiles)),
                            "create damage config asset directory") ||
@@ -2024,12 +2016,8 @@ Json liquid_engine_config() {
 
 const GameTestRegistration LIQUID_ENGINE_FIELDS(
     "LiquidsDatabaseTest", "RequiredFloatFieldsUseAssetConfiguration", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        if (!fixture.check(bool(directory), "create isolated liquid test directory"))
-            return;
-        auto cleanup = make_scope_exit([&] {
-            fixture.check(bool(File::remove_all(*directory)), "remove liquid test directory");
-        });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto engine = liquid_engine_config();
         auto valid = liquids_fixture(fixture, File::relative_to(*directory, "valid"),
                                      JsonObject{{"liquidEngineParameters", engine},
@@ -2108,9 +2096,8 @@ JsonObject liquid_asset(std::int64_t id, String name, std::int64_t tickDelta = 1
 const GameTestRegistration LIQUID_CONFLICT_PROVIDERS(
     "LiquidsDatabaseTest", "SummaryIdentifiesBothDeclarationProviders", [](GameTest& fixture) {
         auto& root = fixture.root();
-        auto directory = File::temporary_directory(root.random());
+        TestDirectory directory(root.random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto a = File::relative_to(*directory, "one");
         auto b = File::relative_to(*directory, "two");
         ASSERT_TRUE(File::create_directories(a));
@@ -2146,12 +2133,8 @@ const GameTestRegistration LIQUID_CONFLICT_PROVIDERS(
 
 const GameTestRegistration LIQUID_CATALOG_IDENTITY(
     "LiquidsDatabaseTest", "RejectsDuplicateAndReservedIdentities", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        if (!fixture.check(bool(directory), "create isolated liquid test directory"))
-            return;
-        auto cleanup = make_scope_exit([&] {
-            fixture.check(bool(File::remove_all(*directory)), "remove liquid test directory");
-        });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         Json config =
             JsonObject{{"liquidEngineParameters", liquid_engine_config()}, {"backgroundDrain", 0}};
         auto expectRejected = [&](String const& reason, Json first, Json second) {
@@ -2169,12 +2152,8 @@ const GameTestRegistration LIQUID_CATALOG_IDENTITY(
 
 const GameTestRegistration LIQUID_CATALOG_WIDTHS(
     "LiquidsDatabaseTest", "RejectsOutOfRangeLiquidIdsAndTickDelta", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        if (!fixture.check(bool(directory), "create isolated liquid test directory"))
-            return;
-        auto cleanup = make_scope_exit([&] {
-            fixture.check(bool(File::remove_all(*directory)), "remove liquid test directory");
-        });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         Json config =
             JsonObject{{"liquidEngineParameters", liquid_engine_config()}, {"backgroundDrain", 0}};
         auto expectRejected = [&](String const& reason, Json liquid) {
@@ -2202,12 +2181,8 @@ const GameTestRegistration LIQUID_CATALOG_WIDTHS(
 const GameTestRegistration LIQUID_CATALOG_LOOKUP(
     "LiquidsDatabaseTest", "SparseLookupPreservesInteractionsAndLazyDescriptions",
     [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        if (!fixture.check(bool(directory), "create isolated liquid test directory"))
-            return;
-        auto cleanup = make_scope_exit([&] {
-            fixture.check(bool(File::remove_all(*directory)), "remove liquid test directory");
-        });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto materials = fixture.root().content().get<MaterialDatabase>();
         if (!fixture.check(bool(materials),
                            materials ? "load materials" : materials.error().what()))

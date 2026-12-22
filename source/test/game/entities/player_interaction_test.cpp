@@ -114,12 +114,8 @@ struct UseTarget final : InteractiveEntity, PhysicsEntity {
 
 const GameTestRegistration
     USE_EDGES("PlayerUse", "EdgeRetriesAndDispatchesOnce", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        if (!fixture.check(bool(directory), "create private use fixture directory"))
-            return;
-        auto cleanup = make_scope_exit([&] {
-            fixture.check(bool(File::remove_all(*directory)), "remove private use fixture");
-        });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         if (!fixture.check(bool(File::create_directory(File::relative_to(*directory, "assets"))),
                            "create use asset overlay"))
             return;
@@ -201,12 +197,8 @@ const GameTestRegistration
 
 const GameTestRegistration QUEST_FOCUS(
     "PlayerQuestFocus", "RetainsPublishesAndSnapshotsHighlights", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        if (!fixture.check(bool(directory), "create private quest fixture directory"))
-            return;
-        auto cleanup = make_scope_exit([&] {
-            fixture.check(bool(File::remove_all(*directory)), "remove private quest fixture");
-        });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto overlay = File::relative_to(*directory, "assets");
         if (!fixture.check(bool(File::create_directory(overlay)), "create quest asset overlay"))
             return;
@@ -423,12 +415,8 @@ const GameTestRegistration QUEST_FOCUS(
 
 const GameTestRegistration
     SCAN_BATCH("PlayerScanDelivery", "QuestFailureRetainsBatchAfterUnequip", [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        if (!fixture.check(bool(directory), "create private scan fixture directory"))
-            return;
-        auto cleanup = make_scope_exit([&] {
-            fixture.check(bool(File::remove_all(*directory)), "remove private scan fixture");
-        });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto overlay = File::relative_to(*directory, "assets");
         if (!fixture.check(bool(File::create_directory(overlay)), "create scan asset overlay"))
             return;
@@ -852,11 +840,8 @@ const GameTestRegistration SELF_DAMAGE_HISTORY(
 const GameTestRegistration STATUS_PARENT_DIRECTIVES(
     "StatusControllerTest", "ParentDirectivesPublishAtTickEndAcrossReentrantReplacement",
     [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
-        if (!fixture.check(bool(directory), "create private effect directory"))
-            return;
-        auto cleanup = make_scope_exit(
-            [&] { fixture.check(bool(File::remove_all(*directory)), "remove effect directory"); });
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
         auto overlay = File::relative_to(*directory, "assets");
         if (!fixture.check(bool(File::create_directory(overlay)), "create effect overlay"))
             return;

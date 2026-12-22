@@ -143,9 +143,8 @@ const GameTestRegistration
 const GameTestRegistration SLICE_READER_CONTRACTS(
     "AssetsTest", "AssetSliceReadersKeepPositionAndBackendSpecificCloneMode",
     [](GameTest& fixture) {
-        auto directory = File::temporary_directory(fixture.root().random());
+        TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         String entry("/slice");
         ASSERT_TRUE(File::write_file(String("abcdef"), File::relative_to(*directory, "slice")));
         auto loose = DirectoryAssetSource::create(fixture.root().logger(), *directory);
