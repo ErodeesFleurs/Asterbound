@@ -29,7 +29,8 @@ std::string format_checked(std::basic_format_string<Char, T...> fmt, T const&...
 
 class StarException;
 struct ExceptionSummary;
-inline void append_diagnostic_details(TextBuffer& buffer, ExceptionSummary const& summary);
+inline void append_diagnostic_details(TextBuffer& buffer, ExceptionSummary const& summary,
+                                      bool concise = false);
 
 // Evaluate only at category-query/base instantiation sites, not on the
 // incomplete StarError specialization while its constructors are declared.
@@ -107,6 +108,14 @@ enum class ExceptionSummaryKind {
 };
 
 struct ExceptionSummary {
+    // A byte budget may end inside a UTF-8 character. Never retain a partial one.
+    static std::string_view prefix(std::string_view text, std::size_t bytes) {
+        if (text.size() <= bytes)
+            return text;
+        while (bytes && (static_cast<unsigned char>(text[bytes]) & 0xc0) == 0x80)
+            --bytes;
+        return text.substr(0, bytes);
+    }
     struct Location {
         std::string source;
         int line = -1;
@@ -158,7 +167,7 @@ struct ExceptionSummary {
         std::vector<std::pair<std::string, std::string>> fields;
 
         bool same_origin(EntityDetail const& other) const;
-        void append_to(TextBuffer& buffer) const;
+        void append_to(TextBuffer& buffer, bool concise) const;
     };
     std::shared_ptr<EntityDetail const> entity;
 
@@ -182,9 +191,10 @@ struct ExceptionSummary {
 };
 
 // Render the completed context only once, not at every intermediate cause.
-inline void append_diagnostic_details(TextBuffer& buffer, ExceptionSummary const& summary) {
+inline void append_diagnostic_details(TextBuffer& buffer, ExceptionSummary const& summary,
+                                      bool concise) {
     if (summary.entity)
-        summary.entity->append_to(buffer);
+        summary.entity->append_to(buffer, concise);
     if (summary.triggers)
         summary.triggers->append_to(buffer);
     if (!summary.json)
@@ -415,10 +425,14 @@ inline void append_exception_summary(TextBuffer& buffer,
     buffer.append(category);
     auto reason = std::string_view(summary->reason);
     reason = reason.substr(0, reason.find_first_of("\r\n"));
+    bool const entityReport = summary->entity || summary->triggers;
     auto appendField = [&](std::string_view prefix, std::string_view value) {
         if (!value.empty()) {
             buffer.append(prefix);
-            buffer.append(value);
+            auto displayed = entityReport ? ExceptionSummary::prefix(value, 512) : value;
+            buffer.append(displayed);
+            if (displayed.size() < value.size())
+                buffer.append("...");
         }
     };
     appendField(": ", reason);
@@ -428,11 +442,14 @@ inline void append_exception_summary(TextBuffer& buffer,
         appendField("\n  Asset provider: ", summary->assetProvider);
     appendField("\n  Patch: ", summary->patch);
     appendField("\n  Patch provider: ", summary->patchProvider);
-    append_diagnostic_details(buffer, *summary);
+    append_diagnostic_details(buffer, *summary, true);
     for (std::size_t i = 0; i < summary->locations.size(); ++i) {
+        if (entityReport && i == 12) {
+            buffer.append("\n  ... additional callers omitted");
+            break;
+        }
         auto const& location = summary->locations[i];
-        buffer.append(i == 0 ? "\n  Script: " : "\n  Called from: ");
-        buffer.append(location.source);
+        appendField(i == 0 ? "\n  Script: " : "\n  Called from: ", location.source);
         if (location.line > 0) {
             buffer.push_back(':');
             append_text(buffer, location.line);
@@ -443,8 +460,7 @@ inline void append_exception_summary(TextBuffer& buffer,
                          [&](auto const& previous) {
                              return previous.provider == location.provider;
                          })) {
-            buffer.append("\n    Provider: ");
-            buffer.append(location.provider);
+            appendField("\n    Provider: ", location.provider);
         }
     }
 }

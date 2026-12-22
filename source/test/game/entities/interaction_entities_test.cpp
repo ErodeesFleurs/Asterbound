@@ -89,11 +89,14 @@ const GameTestRegistration
         ASSERT_TRUE((*object)->set_tile_position({126, 53}));
         ASSERT_TRUE((*object)->init(**world, 1, EntityMode::Master));
         auto releaseObject = make_scope_exit([&] { EXPECT_TRUE((*object)->uninit()); });
-        auto objectOrigin =
-            with_entity_context(EntityException("object probe", false), **object, "update")
-                .diagnostic_summary()
-                ->entity;
+        // A second insert must report the live binding, not the requested new ID.
+        auto rejected = (*world)->add_entity(*object, 99);
+        ASSERT_FALSE(rejected);
+        auto const objectOrigin = rejected.error().diagnostic_summary()->entity;
         ASSERT_TRUE(objectOrigin);
+        EXPECT_EQ(objectOrigin->stage, "create");
+        EXPECT_EQ(objectOrigin->id, 1);
+        EXPECT_EQ(objectOrigin->type, "object");
         EXPECT_EQ(objectOrigin->name, "stoneteleporter");
         EXPECT_TRUE(objectOrigin->configPath.ends_with(".object"));
         EXPECT_FALSE(objectOrigin->configProvider.empty());
@@ -118,11 +121,14 @@ const GameTestRegistration
         ASSERT_TRUE(npc) << npc.error().what();
         ASSERT_TRUE((*npc)->init(**world, 2, EntityMode::Master));
         auto releaseNpc = make_scope_exit([&] { EXPECT_TRUE((*npc)->uninit()); });
-        expect_actor_script(**npc, **npc, 2);
-        auto npcOrigin = with_entity_context(EntityException("npc probe", false), **npc, "update")
-                             .diagnostic_summary()
-                             ->entity;
+        rejected = (*world)->add_entity(*npc, 99);
+        ASSERT_FALSE(rejected);
+        auto const npcOrigin = rejected.error().diagnostic_summary()->entity;
         ASSERT_TRUE(npcOrigin);
+        EXPECT_EQ(npcOrigin->stage, "create");
+        EXPECT_EQ(npcOrigin->id, 2);
+        EXPECT_EQ(npcOrigin->type, "npc");
+        expect_actor_script(**npc, **npc, 2);
         EXPECT_EQ(npcOrigin->name, "villager");
         EXPECT_EQ(npcOrigin->species, "human");
         EXPECT_TRUE(npcOrigin->configPath.ends_with(".npctype"));
@@ -137,12 +143,15 @@ const GameTestRegistration
         ASSERT_TRUE(monster) << monster.error().what();
         ASSERT_TRUE((*monster)->init(**world, 3, EntityMode::Master));
         auto releaseMonster = make_scope_exit([&] { EXPECT_TRUE((*monster)->uninit()); });
-        expect_actor_script(**monster, **monster, 3);
-        auto monsterOrigin =
-            with_entity_context(EntityException("monster probe", false), **monster, "update")
-                .diagnostic_summary()
-                ->entity;
+        rejected = (*world)->add_entity(*monster, 99);
+        ASSERT_FALSE(rejected);
+        auto const monsterOrigin = rejected.error().diagnostic_summary()->entity;
         ASSERT_TRUE(monsterOrigin);
+        EXPECT_EQ(monsterOrigin->stage, "create");
+        EXPECT_EQ(monsterOrigin->id, 3);
+        EXPECT_EQ(monsterOrigin->type, "monster");
+        EXPECT_FALSE((*world)->entity(99));
+        expect_actor_script(**monster, **monster, 3);
         EXPECT_EQ(monsterOrigin->name, "poptop");
         EXPECT_TRUE(monsterOrigin->configPath.ends_with(".monstertype"));
         EXPECT_FALSE(monsterOrigin->configProvider.empty());
@@ -289,8 +298,16 @@ const GameTestRegistration VEHICLE_CONTROL(
         ASSERT_TRUE((*vehicle)->update(timeStep, 0));
         ASSERT_TRUE((*vehicle)->update(timeStep, 1));
         expectLua("return vehicle.controlHeld('a', 'Up')", false);
-        EXPECT_FALSE((*vehicle)->receive_message(FIRST, "control_all",
-                                                 {0, JsonArray{"Left", "NotAControl"}}));
+        auto invalid = (*vehicle)->dispatch_message(FIRST, "control_all",
+                                                    {0, JsonArray{"Left", "NotAControl"}});
+        ASSERT_FALSE(invalid);
+        auto const& origin = invalid.error().diagnostic_summary()->entity;
+        ASSERT_TRUE(origin);
+        EXPECT_EQ(origin->type, "vehicle");
+        EXPECT_EQ(origin->name, "vehicle-control-test");
+        EXPECT_EQ(origin->stage, "receiveMessage");
+        EXPECT_EQ(origin->id, 1);
+        EXPECT_EQ(origin->mode, "Master");
         EXPECT_FALSE(
             (*vehicle)->receive_message(FIRST, "control_all",
                                         {0, JsonArray{"Left", Json(std::string("Jump\xff"))}}));
@@ -309,7 +326,7 @@ const GameTestRegistration VEHICLE_CONTROL(
         expectLua("return not vehicle.controlHeld('a', 'Right') "
                   "and not vehicle.controlHeld('b', 'Jump') and vehicle.controlHeld('a', 'Down')",
                   true);
-        ASSERT_TRUE((*vehicle)->receive_message(FIRST, "control_all", {0, JsonArray{"Left"}}));
+        ASSERT_TRUE((*vehicle)->dispatch_message(FIRST, "control_all", {0, JsonArray{"Left"}}));
         expectLua("return vehicle.controlHeld('a', 'Left') "
                   "and not vehicle.controlHeld('a', 'Right')",
                   true);

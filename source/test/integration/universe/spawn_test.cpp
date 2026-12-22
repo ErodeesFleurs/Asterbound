@@ -1266,6 +1266,17 @@ const GameTestRegistration DETACHED_PLANT_IMPACT(
         auto lateState = (*source)->snapshot_net_state();
         ASSERT_TRUE(final && lateStore && lateState);
         ASSERT_TRUE((*source)->uninit());
+
+        // A full-state header without its payload must not retire the replica
+        // or consume the one-shot impact in the subsequent valid death packet.
+        ASSERT_GT(lateState->first.size(), 1u);
+        auto malformed = world->handle_incoming_packets(
+            {std::make_shared<EntityDestroyPacket>(LIVE_ID,
+                                                   ByteArray(lateState->first.span().first(1)),
+                                                   true)});
+        ASSERT_FALSE(malformed);
+        EXPECT_EQ(world->entity(LIVE_ID), live);
+        EXPECT_TRUE(live->in_world());
         root.random().seed(0x51a7710);
         ASSERT_TRUE(world->handle_incoming_packets(
             {std::make_shared<EntityDestroyPacket>(LIVE_ID, std::move(final->first), true)}));
@@ -1273,6 +1284,15 @@ const GameTestRegistration DETACHED_PLANT_IMPACT(
             ASSERT_TRUE(world->update(DT));
         ASSERT_FALSE(world->entity(LIVE_ID));
         ASSERT_FALSE(live->in_world());
+        auto const& detail = malformed.error().diagnostic_summary()->entity;
+        ASSERT_TRUE(detail);
+        EXPECT_EQ(detail->type, "plantDrop");
+        EXPECT_EQ(detail->id, LIVE_ID);
+        EXPECT_EQ(detail->stage, "finalNetState");
+        EXPECT_EQ(detail->mode, "Slave");
+        EXPECT_TRUE(detail->position);
+        EXPECT_EQ(detail->imagePath, IMAGE_PATH);
+        EXPECT_FALSE(detail->imageProvider.empty());
 
         WorldRenderData display;
         auto particleCount = [&] {

@@ -54,7 +54,7 @@ bool ExceptionSummary::EntityDetail::same_origin(EntityDetail const& other) cons
            imageProvider == other.imageProvider;
 }
 
-void ExceptionSummary::EntityDetail::append_to(TextBuffer& buffer) const {
+void ExceptionSummary::EntityDetail::append_to(TextBuffer& buffer, bool concise) const {
     buffer.append("\n  Entity: ");
     buffer.append(type);
     if (id)
@@ -63,27 +63,35 @@ void ExceptionSummary::EntityDetail::append_to(TextBuffer& buffer) const {
         std::format_to(std::back_inserter(buffer), " ({})", mode);
     if (!stage.empty())
         std::format_to(std::back_inserter(buffer), "\n    Stage: {}", stage);
-    if (!name.empty())
-        std::format_to(std::back_inserter(buffer), "\n    Name: {:?}", name);
-    if (!species.empty())
-        std::format_to(std::back_inserter(buffer), "\n    Species: {:?}", species);
-    for (auto const& [label, value] : fields)
-        std::format_to(std::back_inserter(buffer), "\n    {}: {:?}", label, value);
-    if (!configPath.empty())
-        std::format_to(std::back_inserter(buffer), "\n    Config: {:?}", configPath);
-    if (!configProvider.empty())
-        std::format_to(std::back_inserter(buffer), "\n    Config provider: {:?}", configProvider);
-    if (!imagePath.empty())
-        std::format_to(std::back_inserter(buffer), "\n    Image: {:?}", imagePath);
-    if (!imageProvider.empty())
-        std::format_to(std::back_inserter(buffer), "\n    Image provider: {:?}", imageProvider);
-    if (!uniqueId.empty())
-        std::format_to(std::back_inserter(buffer), "\n    Unique ID: {:?}", uniqueId);
+    auto field = [&](std::string_view label, std::string_view value) {
+        if (value.empty())
+            return;
+        auto shown = concise ? ExceptionSummary::prefix(value, 256) : value;
+        std::format_to(std::back_inserter(buffer), "\n    {}: {:?}", label, shown);
+        if (shown.size() != value.size())
+            buffer.append("...");
+    };
+    field("Name", name);
+    field("Species", species);
+    field("Config", configPath);
+    field("Config provider", configProvider);
+    field("Image", imagePath);
+    field("Image provider", imageProvider);
+    field("Unique ID", uniqueId);
     if (position)
         std::format_to(std::back_inserter(buffer), "\n    Position: ({}, {})", (*position)[0],
                        (*position)[1]);
-    if (!world.empty())
-        std::format_to(std::back_inserter(buffer), "\n    World: {:?}", world);
+    field("World", world);
+    // Script lists and vehicle occupants are data-driven. Leave room for the
+    // trigger chain and failing Lua source even with very large definitions.
+    auto start = buffer.view().size();
+    for (auto const& [label, value] : fields) {
+        if (concise && buffer.view().size() - start >= 1024) {
+            buffer.append("\n    ... additional fields omitted");
+            break;
+        }
+        field(label, value);
+    }
 }
 
 void ExceptionSummary::TriggerChain::append_to(TextBuffer& buffer) const {

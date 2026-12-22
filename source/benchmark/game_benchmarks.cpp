@@ -4,6 +4,7 @@
 import std;
 import star.byte_array;
 import star.entity;
+import star.performance;
 import star.entity_map;
 import star.entity_registry;
 import star.simulation_batches;
@@ -313,6 +314,64 @@ struct MotionFixture {
         return WorldServerTestAccess::world_storage(*world).entity_map()->registry().motion();
     }
 };
+
+enum class DiagnosticWork { Receive, Dispatch, Snapshot };
+
+template <DiagnosticWork work>
+void benchmark_entity_diagnostic(benchmark::State& state, BenchmarkSession& session,
+                                 MotionFixture& fixture) {
+    if (auto ready = fixture.prepare(session.root, 1); !ready)
+        return session.fail(state, ready.error());
+    auto entity = fixture.world->entity(fixture.storage().handles().front().id);
+    if (!entity || entity->entity_type() != EntityType::Projectile)
+        return session.fail(state, "Expected a registered projectile");
+    String const message = "probe";
+    JsonArray const args;
+    auto measure = [&](auto&& operation) {
+        // Do not count setup, Benchmark's timer, counter storage or reporting.
+        if (Performance::enabled) {
+            constexpr unsigned SAMPLES = 1024;
+            auto before = Performance::allocations;
+            for (unsigned i = 0; i < SAMPLES; ++i) {
+                auto result = operation();
+                benchmark::DoNotOptimize(result);
+            }
+            auto calls = Performance::allocations - before;
+            state.counters["allocs_per_op"] = double(calls) / SAMPLES;
+        }
+        for (auto _ : state) {
+            auto result = operation();
+            benchmark::DoNotOptimize(result);
+        }
+    };
+    if constexpr (work == DiagnosticWork::Snapshot) {
+        auto snapshot = [&] {
+            EntityTraceScope owner(*entity, "update");
+            EntityTraceScope call(*entity, "message", message.utf8());
+            return capture_entity_trace();
+        };
+        auto check = snapshot();
+        if (!check || check->frames.size() != 2 || check->frames.back().id != entity->entity_id())
+            return session.fail(state, "Lost projectile trigger identity");
+        // Live object storage only, excluding the allocator and shared control block.
+        state.counters["snapshot_bytes"] =
+            sizeof(*check) + check->frames.capacity() * sizeof(ExceptionSummary::Trigger);
+        measure(snapshot);
+    } else {
+        auto invoke = [&] {
+            if constexpr (work == DiagnosticWork::Dispatch)
+                return entity->dispatch_message(SERVER_CONNECTION_ID, message, args);
+            else
+                return entity->receive_message(SERVER_CONNECTION_ID, message, args);
+        };
+        auto check = invoke();
+        if (!check || *check)
+            return session.fail(state, "Expected an unhandled projectile message");
+        measure(invoke);
+    }
+    state.counters["scope_bytes"] = sizeof(EntityTraceScope);
+    state.counters["handle_bytes"] = sizeof(EntityTrace);
+}
 
 void benchmark_lua_positions(benchmark::State& state, BenchmarkSession& session,
                              MotionFixture& fixture, bool batch) {
@@ -2152,6 +2211,15 @@ int main(int argc, char** argv) {
     MotionFixture presentationFixture;
     MotionFixture largePresentationFixture;
     MotionFixture luaFixture;
+    benchmark::RegisterBenchmark("Game/EntityDiagnostic/Receive", [&](benchmark::State& state) {
+        benchmark_entity_diagnostic<DiagnosticWork::Receive>(state, session, motionFixture);
+    });
+    benchmark::RegisterBenchmark("Game/EntityDiagnostic/Dispatch", [&](benchmark::State& state) {
+        benchmark_entity_diagnostic<DiagnosticWork::Dispatch>(state, session, motionFixture);
+    });
+    benchmark::RegisterBenchmark("Game/EntityDiagnostic/Snapshot", [&](benchmark::State& state) {
+        benchmark_entity_diagnostic<DiagnosticWork::Snapshot>(state, session, motionFixture);
+    });
     for (bool batch : {false, true})
         benchmark::RegisterBenchmark(batch ? "Game/Lua/BatchPositions" : "Game/Lua/ScalarPositions",
                                      [&, batch](benchmark::State& state) {

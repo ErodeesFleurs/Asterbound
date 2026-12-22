@@ -248,13 +248,17 @@ std::expected<void, StarException> Logger::log_exception(LogLevel level, std::st
         deliveryId = ++deliverySequence_;
         entry->deliveryId = deliveryId;
     }
-    auto result =
-        dispatch_locked_(*sinks, level,
-                         repeats == 0
-                             ? Star::format("{}: {}", operation,
-                                            Star::exception_summary(diagnostic))
-                             : Star::format("{}: repeated {} additional times: {}", operation,
-                                            repeats, Star::exception_summary(diagnostic)));
+    auto message = repeats == 0
+                       ? Star::format("{}: {}", operation, Star::exception_summary(diagnostic))
+                       : Star::format("{}: repeated {} additional times: {}", operation, repeats,
+                                      Star::exception_summary(diagnostic));
+    constexpr std::size_t MAX_ENTITY_REPORT = 8192;
+    if ((summary->entity || summary->triggers) && message.size() > MAX_ENTITY_REPORT) {
+        constexpr std::string_view suffix = "\n  ... truncated; see Debug details";
+        message.resize(ExceptionSummary::prefix(message, MAX_ENTITY_REPORT - suffix.size()).size());
+        message.append(suffix);
+    }
+    auto result = dispatch_locked_(*sinks, level, message);
     // A summary callback can enable or disable details on the retained snapshot.
     if (result && repeats == 0 && accepts_(*sinks, LogLevel::Debug))
         result = dispatch_locked_(*sinks, LogLevel::Debug,

@@ -190,15 +190,7 @@ EntityTrace EntityTraceScope::capture(EntityTrace const& prefix) {
             chain->truncated = true;
     }
     auto label = [](std::string_view text) {
-        text = diagnostic_label(text);
-        constexpr std::size_t LIMIT = 128;
-        if (text.size() > LIMIT) {
-            auto end = LIMIT;
-            while (end && (static_cast<unsigned char>(text[end]) & 0xc0) == 0x80)
-                --end;
-            text = text.substr(0, end);
-        }
-        return std::string(text);
+        return ExceptionSummary::prefix(diagnostic_label(text), 128);
     };
     // Only the initiating actor contributes its history. An unrelated target's
     // old spawn chain must not displace the actual caller of a message.

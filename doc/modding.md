@@ -315,6 +315,32 @@ does not identify the current occupant of that ID. Repeated steps are folded;
 the log marks cycles and omissions beyond the last 12 steps. The chain does
 not include message arguments, travel in network packets or persist in saves.
 
+### Troubleshooting an entity failure
+
+1. Start at the first error after reproducing the problem. Note the reason,
+   `Entity`, `Stage`, world and position. Match the runtime ID **in that world
+   at that time**; IDs can be reused after removal or travel.
+2. Check `Script` and the line number first. Compare its provider with `Config
+   provider`. A mod can supply the definition, a different mod the failing
+   script, and a third the caller. For JSON failures, check the JSON path and
+   actual value before investigating candidate patches.
+3. Read `Trigger chain` from the bottom up to find the last caller you control.
+   For example, `message "arm"` followed by `onCompletion` and `lua "callback"`
+   means the callback failed later. Check the reply and whether its target
+   still exists, not just the update loop that delivered it. For projectile
+   damage, distinguish the shooter, the projectile and the affected entity.
+4. Reproduce with a separate storage directory and the smallest set of mods
+   that still fails. Do not remove content mods from a live save. Compare
+   the first failure with and without the suspected override.
+
+Ordinary entity log messages are capped at 8 KiB before the log prefix. Long
+fields, script lists and caller lists can be abbreviated. Enable `-loglevel debug`
+**before** reproducing to capture the full diagnostic. That does not restore
+discarded trigger history. Identical script errors can be counted together;
+a different trigger chain gets its own first report. When reporting a bug,
+include the game and mod versions, reproduction steps and the first diagnostic.
+Review paths and script-provided text for personal information before sharing.
+
 ### What provider information means
 
 Lua runtime errors retain their original traceback and append a deduplicated `Lua source providers` summary for scripts on the failed stack, including coroutine failures. Engine-loaded scripts use their actual loaded provider: the mod's `friendlyName`, internal `name`, and directory or `.pak` path. Syntax and indexed-script read failures also include provider context. Missing or invalid optional metadata falls back to the source path. Chunk names remain unchanged; provider snapshots are recorded during loading, not by scanning mods every frame.

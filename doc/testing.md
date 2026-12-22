@@ -1472,6 +1472,28 @@ GUI cases require a real display.
 Executable targets remain separate; `star.benchmark_runner` shares CLI/reporting
 and benchmark lifetime management, not Root/GUI ownership or workload timing.
 
+### Entity diagnostics
+
+Use `GTEST_FILTER` with `ctest -R '^(core_tests|game_tests|game_logic_tests|tcp_loopback_tests)$'`.
+`ExceptionTest.*` covers truncation, repeat identity and full diagnostics.
+`EntityDiagnostic.*:LuaHostRecovery.*:LuaComponentLifecycle.*:DamageManagerTest.*:StatusControllerTest.*:ProjectileLifecycle.*:WorldTimers.*`
+covers failures and lifetime boundaries. For persistence and protocol checks
+include `EntitySnapshot.*:WorldStorageLifecycle.*:MessageResponsePackets.*:UniverseConnections.*:EntityReplyRoutes.*`.
+The asset-backed runner uses separate storage; use the compatibility smoke
+above for additional mod overlays.
+
+With private assets, run `game_benchmarks -bootconfig /absolute/path/to/sbinit.config
+--benchmark_filter='^Game/EntityDiagnostic/' --benchmark_repetitions=7
+--benchmark_enable_random_interleaving=true --benchmark_min_time=0.02s`.
+Compare median **CPU** time for `Receive` and `Dispatch` on the same registered
+projectile and unhandled message. `Snapshot` measures acquiring and releasing
+a two-frame trigger chain, not a cost paid on each update. Repeat separately
+with `ASTERBOUND_TRACE=/absolute/private/path/trace.json` for per-thread
+`allocs_per_op` over 1,024 warmed operations. `scope_bytes` is stack object
+size, `handle_bytes` is one retained handle, and `snapshot_bytes` covers the
+chain and reserved frame slots, not allocation metadata, control blocks or RSS.
+Do not extrapolate these measurements to frame rate or whole-world tick cost.
+
 ### Simulation traces and offline replay
 
 Run `simulation_boundary_tests` and `game_logic_tests --gtest_filter='SimulationDifferential.*'`

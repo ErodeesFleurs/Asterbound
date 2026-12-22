@@ -12,6 +12,7 @@ import star.vector;
 import star.line;
 import star.poly;
 import star.string;
+import star.unicode;
 
 #include "gtest/gtest.h"
 
@@ -380,6 +381,73 @@ TEST(ExceptionTest, RepeatedScriptDiagnosticsKeepDistinctIdentitiesAndReset) {
     ASSERT_TRUE(report());
     ASSERT_EQ(sink->records.size(), 8u);
     EXPECT_TRUE(sink->records[6].second.contains("override-provider"));
+
+    sink->records.clear();
+    auto trigger = [](int source) {
+        auto chain = std::make_shared<ExceptionSummary::TriggerChain>();
+        chain->frames.push_back({source, "player", {}, "message", "damage"});
+        return chain;
+    };
+    summary.triggers = trigger(23);
+    ASSERT_TRUE(report());
+    summary.triggers = trigger(23);
+    ASSERT_TRUE(report());
+    summary.triggers = trigger(24);
+    ASSERT_TRUE(report());
+    ASSERT_EQ(sink->records.size(), 4u);
+    EXPECT_TRUE(sink->records[0].second.contains("player #23"));
+    EXPECT_TRUE(sink->records[2].second.contains("player #24"));
+}
+
+TEST(ExceptionTest, OversizedEntityLogPreservesOriginAndUnabridgedDebugDetails) {
+    class Sink : public LogSink {
+    public:
+        std::expected<void, StarException> log(std::string_view text, LogLevel level) override {
+            (level == LogLevel::Debug ? debug : normal) = text;
+            return {};
+        }
+        std::string normal;
+        std::string debug;
+    };
+    Logger logger;
+    logger.remove_stdout_sink();
+    auto sink = std::make_shared<Sink>();
+    sink->set_level(LogLevel::Debug);
+    logger.add_sink(sink);
+    ExceptionSummary summary;
+    summary.kind = ExceptionSummaryKind::ScriptRuntime;
+    summary.reason = std::string(511, 'x') + "原因";
+    auto entity = std::make_shared<ExceptionSummary::EntityDetail>();
+    entity->type = "stagehand";
+    entity->id = 92;
+    entity->configPath = "/owned.stagehand";
+    entity->name = std::string(255, 'a') + "示例";
+    for (int i = 0; i < 100; ++i)
+        entity->fields.emplace_back("Script", std::format("/scripts/step{}.lua", i));
+    summary.entity = entity;
+    auto chain = std::make_shared<ExceptionSummary::TriggerChain>();
+    chain->frames.push_back({73, "npc", "villager", "message", "request"});
+    summary.triggers = chain;
+    summary.locations.push_back({"/scripts/fault.lua", 31, "actual-provider"});
+    std::string longPath;
+    for (int i = 0; i < 200; ++i)
+        longPath += "模组";
+    for (int i = 0; i < 20; ++i)
+        summary.locations.push_back({longPath, i, std::to_string(i) + longPath});
+    auto error = StarException("original fault", false).with_summary(std::move(summary));
+    ASSERT_TRUE(logger.error_exception("Lua session failure", error));
+    EXPECT_LE(sink->normal.size(), 8192u);
+    EXPECT_TRUE(utf8_length(sink->normal));
+    EXPECT_TRUE(sink->normal.ends_with("truncated; see Debug details"));
+    EXPECT_TRUE(sink->normal.contains("stagehand #92"));
+    EXPECT_TRUE(sink->normal.contains("/owned.stagehand"));
+    EXPECT_TRUE(sink->normal.contains("additional fields omitted"));
+    EXPECT_TRUE(sink->normal.contains("npc #73"));
+    EXPECT_TRUE(sink->normal.contains("/scripts/fault.lua:31"));
+    EXPECT_FALSE(sink->normal.contains("step99.lua"));
+    EXPECT_TRUE(sink->debug.contains("step99.lua"));
+    EXPECT_TRUE(sink->debug.contains("示例"));
+    EXPECT_TRUE(error.what().contains("step99.lua"));
 }
 
 TEST(ExceptionTest, ScriptRepeatFilteringDoesNotHideNativeErrorsOrNewDebugDetails) {

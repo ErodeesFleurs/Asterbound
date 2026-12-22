@@ -142,16 +142,28 @@ DamageSource damage_source(EntityId origin) {
 
 const GameTestRegistration SERVER_ENTITY_FAILURES(
     "EntityDiagnostic", "ServerPreservesAssignedIdAcrossRollbackAndUninit", [](GameTest& fixture) {
+        enum class Fault { Init, Update, ShouldDestroy, None };
         struct FailingEntity final : TickEntity {
-            using TickEntity::TickEntity;
+            FailingEntity(Root& root, Trace& trace, EntityType type)
+                : TickEntity(root, trace, TeamType::Friendly), type_(type) {}
+            EntityType entity_type() const override {
+                return type_;
+            }
             std::expected<void, StarException> init(World& world, EntityId id,
                                                     EntityMode mode) override {
-                if (failInit)
+                if (fault == Fault::Init)
                     return std::unexpected(EntityException("rejected before binding", false));
                 return Entity::init(world, id, mode);
             }
             std::expected<void, StarException> update(float, std::uint64_t) override {
-                return std::unexpected(EntityException("tick failed", false));
+                if (fault == Fault::Update)
+                    return std::unexpected(EntityException("tick failed", false));
+                return {};
+            }
+            std::expected<bool, StarException> should_destroy() const override {
+                if (fault == Fault::ShouldDestroy)
+                    return std::unexpected(EntityException("death check failed", false));
+                return TickEntity::should_destroy();
             }
             MessageResponseResult receive_message(ConnectionId, String const&,
                                                   JsonArray const&) override {
@@ -163,42 +175,92 @@ const GameTestRegistration SERVER_ENTITY_FAILURES(
                     return result;
                 return std::unexpected(EntityException("failed after detach", false));
             }
-            bool failInit = true;
+            Fault fault = Fault::Init;
+        private:
+            EntityType const type_;
         };
         Trace trace;
         auto world = damage_world(fixture.root());
         ASSERT_TRUE(world) << world.error().what();
         auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
         (*world)->set_world_id("CelestialWorld:10:20:30:1");
-        auto entity = std::make_shared<FailingEntity>(fixture.root(), trace, TeamType::Friendly);
-        auto check = [](auto const& result, std::string_view stage) {
-            ASSERT_FALSE(result);
-            EXPECT_TRUE(result.error().template is<EntityException>());
-            auto const& detail = result.error().diagnostic_summary()->entity;
-            ASSERT_TRUE(detail);
-            EXPECT_EQ(detail->type, "stagehand");
-            EXPECT_EQ(detail->id, 101);
-            EXPECT_EQ(detail->mode, "Master");
-            EXPECT_EQ(detail->world, "CelestialWorld:10:20:30:1");
-            EXPECT_EQ(detail->stage, stage);
-        };
-        auto rejected = (*world)->add_entity(entity, 101);
-        check(rejected, "init");
-        ASSERT_FALSE(rejected);
-        EXPECT_EQ(rejected.error().diagnostic_summary()->reason, "rejected before binding");
-        EXPECT_TRUE(rejected.error().what().contains("failed after detach"));
-        EXPECT_FALSE((*world)->entity(101));
-        entity->failInit = false;
-        ASSERT_TRUE((*world)->add_entity(entity, 101));
-        check((*world)->send_entity_message(EntityId{101}, "probe", {}), "receiveMessage");
-        auto tick = (*world)->update(1.0f / 60);
-        check(tick, "update");
-        ASSERT_FALSE(tick);
-        ASSERT_TRUE(tick.error().diagnostic_summary()->entity);
-        EXPECT_TRUE(tick.error().diagnostic_summary()->entity->position);
-        check((*world)->remove_entity(101, false), "uninit");
-        EXPECT_FALSE((*world)->entity(101));
-        EXPECT_FALSE(entity->in_world());
+        for (auto const& [type, name] : ENTITY_TYPE_NAMES) {
+            SCOPED_TRACE(name);
+            auto entity = std::make_shared<FailingEntity>(fixture.root(), trace, type);
+            entity->set_unique_id(String("diagnostic-target"));
+            auto check = [&](StarException const& error, std::string_view stage,
+                             std::string_view reason) {
+                auto const& summary = *error.diagnostic_summary();
+                if (stage == "register") {
+                    EXPECT_TRUE(error.is<EntityMapException>());
+                    EXPECT_TRUE(summary.reason.contains(reason));
+                } else {
+                    EXPECT_TRUE(error.is<EntityException>());
+                    EXPECT_EQ(summary.reason, reason);
+                }
+                ASSERT_TRUE(summary.entity);
+                auto const& detail = *summary.entity;
+                EXPECT_EQ(detail.type, name);
+                EXPECT_EQ(detail.id, 101);
+                EXPECT_EQ(detail.mode, "Master");
+                EXPECT_EQ(detail.world, "CelestialWorld:10:20:30:1");
+                EXPECT_EQ(detail.stage, stage);
+                EXPECT_EQ(detail.uniqueId, type == EntityType::Player ? "" : "diagnostic-target");
+                EXPECT_EQ(detail.position.has_value(), stage != "init" && stage != "uninit");
+            };
+            auto rejected = (*world)->add_entity(entity, 101);
+            ASSERT_FALSE(rejected);
+            check(rejected.error(), "init", "rejected before binding");
+            EXPECT_TRUE(rejected.error().what().contains("failed after detach"));
+            EXPECT_FALSE((*world)->entity(101));
+            EXPECT_FALSE(entity->in_world());
+
+            // Fail after binding but before publication. Cleanup must not replace
+            // the map error or make its snapshot follow the retried entity.
+            entity->fault = Fault::Update;
+            auto validBounds = std::exchange(
+                entity->bounds, RectF(0, 0, EntityMap::MAXIMUM_ENTITY_BOUND_BOX + 1.0f, 1));
+            auto invalid = (*world)->add_entity(entity, 101);
+            ASSERT_FALSE(invalid);
+            EXPECT_FALSE((*world)->entity(101));
+            EXPECT_FALSE(entity->in_world());
+            entity->bounds = validBounds;
+            entity->center = {1010, 1010};
+            ASSERT_TRUE((*world)->add_entity(entity, 101));
+            check(invalid.error(), "register", "bound box");
+            EXPECT_TRUE(invalid.error().what().contains("failed after detach"));
+            auto const& original = invalid.error().diagnostic_summary()->entity;
+            ASSERT_TRUE(original && original->position);
+            EXPECT_EQ((*original->position)[0], 1024);
+
+            auto message = (*world)->send_entity_message(EntityId{101}, "probe", {});
+            ASSERT_FALSE(message);
+            check(message.error(), "receiveMessage", "message failed");
+            auto const& triggers = message.error().diagnostic_summary()->triggers;
+            ASSERT_TRUE(triggers && !triggers->frames.empty());
+            auto const& receiver = triggers->frames.back();
+            EXPECT_EQ(receiver.type, name);
+            EXPECT_EQ(receiver.id, 101);
+            EXPECT_EQ(receiver.operation, "message");
+            EXPECT_EQ(receiver.detail, "probe");
+
+            auto tick = (*world)->update(1.0f / 60);
+            ASSERT_FALSE(tick);
+            check(tick.error(), "update", "tick failed");
+            entity->fault = Fault::ShouldDestroy;
+            auto death = (*world)->update(1.0f / 60);
+            ASSERT_FALSE(death);
+            check(death.error(), "shouldDestroy", "death check failed");
+            entity->fault = Fault::None;
+            ASSERT_TRUE((*world)->update(1.0f / 60));
+            EXPECT_EQ((*world)->entity(101), entity);
+
+            auto removed = (*world)->remove_entity(101, false);
+            ASSERT_FALSE(removed);
+            check(removed.error(), "uninit", "failed after detach");
+            EXPECT_FALSE((*world)->entity(101));
+            EXPECT_FALSE(entity->in_world());
+        }
     });
 
 const GameTestRegistration ENTITY_ERROR_SNAPSHOT(

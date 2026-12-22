@@ -879,6 +879,86 @@ const GameTestRegistration
         EXPECT_EQ(steps, (std::vector<std::uint64_t>{1, 2, 2}));
     });
 
+const GameTestRegistration CLIENT_TIMER_TRACE_LIFETIME(
+    "EntityDiagnostic", "WorldStopDiscardsPendingTimersButPreservesPriorFailure",
+    [](GameTest& fixture) {
+        auto& root = fixture.root();
+        TestDirectory directory(root.random());
+        ASSERT_TRUE(directory);
+        auto universe = UniverseClient::create(root, {}, {}, *directory);
+        ASSERT_TRUE(universe) << universe.error().what();
+        auto client = WorldClient::create(root, MIN_CLIENT_SUB_WORLD_ID, **universe);
+        ASSERT_TRUE(client) << client.error().what();
+        auto& world = **client;
+        auto close = make_scope_exit([&] { EXPECT_TRUE(world.close()); });
+        auto worldTemplate = WorldTemplate::create(root, Vec2U{32, 32});
+        ASSERT_TRUE(worldTemplate);
+        auto data = (*worldTemplate)->store();
+        ASSERT_TRUE(data);
+        auto start = std::make_shared<WorldStartPacket>();
+        start->clientId = MIN_CLIENT_CONNECTION_ID;
+        start->localInterpolationMode = false;
+        start->respawnInWorld = false;
+        start->templateData = std::move(*data);
+        ASSERT_TRUE(world.handle_incoming_packets({start}));
+
+        auto catalog = root.content().get<ProjectileDatabase>();
+        ASSERT_TRUE(catalog);
+        auto source = (*catalog)->create_projectile("grenade", JsonObject{{"scripts", JsonArray{}}});
+        ASSERT_TRUE(source) << source.error().what();
+        (*source)->set_initial_position({16, 16});
+        ASSERT_TRUE(world.add_entity(*source));
+        auto id = (*source)->entity_id();
+        std::weak_ptr<Projectile> retired = *source;
+        auto invalid = DataStreamBuffer::serialize(Json(JsonObject{{"clientEntityMode", "invalid"}}));
+        ASSERT_TRUE(invalid);
+        auto packet = std::make_shared<EntityCreatePacket>(EntityType::Stagehand, *invalid,
+                                                           ByteArray{}, 73);
+        auto reject = [&](World&) { return world.handle_incoming_packets({packet}); };
+        constexpr float DT = 1.0f / 60.0f;
+        unsigned staleCalls = 0;
+        {
+            EntityTraceScope trigger(**source, "message", "oldWorld");
+            world.timer(0, reject);
+            world.timer(2 * DT, [&](World&) -> std::expected<void, StarException> {
+                ++staleCalls;
+                return {};
+            });
+        }
+        auto old = world.update(DT);
+        ASSERT_FALSE(old);
+        ASSERT_TRUE(world.handle_incoming_packets({std::make_shared<WorldStopPacket>("warp")}));
+        EXPECT_FALSE(world.in_world());
+        EXPECT_FALSE((*source)->in_world());
+        source->reset();
+        EXPECT_TRUE(retired.expired());
+
+        ASSERT_TRUE(world.handle_incoming_packets({start}));
+        ASSERT_TRUE(world.update(2 * DT));
+        EXPECT_EQ(staleCalls, 0u);
+        world.timer(0, reject);
+        auto current = world.update(DT);
+        ASSERT_FALSE(current);
+        auto const& fresh = *current.error().diagnostic_summary();
+        ASSERT_TRUE(fresh.entity);
+        EXPECT_EQ(fresh.entity->id, 73);
+        EXPECT_FALSE(fresh.triggers);
+        EXPECT_FALSE(capture_entity_trace());
+
+        auto const& prior = *old.error().diagnostic_summary();
+        ASSERT_TRUE(prior.entity && prior.triggers);
+        EXPECT_EQ(prior.entity->type, "stagehand");
+        EXPECT_EQ(prior.entity->id, 73);
+        EXPECT_EQ(prior.entity->stage, "netLoad");
+        ASSERT_EQ(prior.triggers->frames.size(), 2u);
+        auto const& origin = prior.triggers->frames.front();
+        EXPECT_EQ(origin.id, id);
+        EXPECT_EQ(origin.type, "projectile");
+        EXPECT_EQ(origin.name, "grenade");
+        EXPECT_EQ(origin.detail, "oldWorld");
+        EXPECT_EQ(prior.triggers->frames.back().operation, "timer");
+    });
+
 const GameTestRegistration CELESTIAL_CHUNK_RESPONSE(
     "CelestialDatabase", "ChunkResponsePreservesWireBytesAndCachedSystems", [](GameTest& fixture) {
         auto& root = fixture.root();

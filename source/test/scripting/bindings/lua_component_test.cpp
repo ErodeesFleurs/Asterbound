@@ -1245,6 +1245,92 @@ const GameTestRegistration LUA_SESSION_OWNER_LIFETIME(
         EXPECT_FALSE(component.initialized());
     });
 
+const GameTestRegistration ENTITY_COMPLETION_RELOAD(
+    "EntityDiagnostic", "HotReloadRetiresOldCompletionsButKeepsOwnerAndPriorFault",
+    [](GameTest& fixture) {
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto overlay = File::relative_to(*directory, "assets");
+        ASSERT_TRUE(File::create_directory(overlay));
+        auto script = File::relative_to(overlay, "entity-reload.lua");
+        ASSERT_TRUE(File::write_file(String(R"LUA(
+            function init()
+              message.setHandler("beforeReload", function()
+                script.onCompletion(request, function() host.retired() end)
+                return request
+              end)
+            end
+            function probe() error("old generation fault", 0) end
+        )LUA"), script));
+        auto root = create_private_overlay_root(fixture.root_settings(), *directory, overlay);
+        ASSERT_TRUE(root) << root.error().what();
+        auto setup = npc_recovery_world(**root);
+        ASSERT_TRUE(setup) << setup.error().what();
+        auto closed = make_scope_exit([&] { EXPECT_TRUE(setup->world->close()); });
+        auto source = RpcPromise<Json>::make_pair();
+        unsigned retiredCalls = 0;
+        LuaEntityScript component(**root);
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(component.uninit()); });
+        LuaCallbacks host;
+        ASSERT_TRUE(host.register_callback("retired", [&] { ++retiredCalls; }));
+        ASSERT_TRUE(component.add_callbacks("host", std::move(host)));
+        ASSERT_TRUE(component.set_script("/entity-reload.lua"));
+        ASSERT_TRUE(component.init(*setup->world, *setup->npc));
+        ASSERT_TRUE(component.context()->set("request", source.first));
+        auto oldReply = promise_response(component.handle_message("beforeReload", true));
+        ASSERT_TRUE(oldReply) << oldReply.error();
+        expect_pending(*oldReply);
+        // An eval error is recoverable: the old observer is still live at publication.
+        auto old = component.eval<LuaValue>("probe()");
+        ASSERT_FALSE(old);
+        ASSERT_TRUE(component.initialized());
+        expect_pending(*oldReply);
+
+        ASSERT_TRUE(File::write_file(String(R"LUA(
+            function init()
+              message.setHandler("afterReload", function()
+                script.onCompletion(request, function(p)
+                  assert(p:result() == 37)
+                  error("new generation fault", 0)
+                end)
+              end)
+            end
+        )LUA"), script));
+        auto published = (*root)->hot_reload();
+        ASSERT_TRUE(published) << published.error().what();
+        ASSERT_TRUE(component.update());
+        expect_promise_status(*oldReply, RpcPromiseStatus::Cancelled);
+        expect_pending(source.first);
+
+        // Observe the same producer again. Only the current registration may run.
+        setup->npc->set_position({1010, 1011});
+        ASSERT_TRUE(component.context()->set("request", source.first));
+        ASSERT_TRUE(component.handle_message("afterReload", true));
+        ASSERT_TRUE(source.second.fulfill(Json(37)));
+        auto current = component.update();
+        EXPECT_EQ(retiredCalls, 0u);
+        ASSERT_FALSE(current);
+        EXPECT_TRUE(current.error().what().contains("new generation fault"));
+        auto const& fresh = *current.error().diagnostic_summary();
+        ASSERT_TRUE(fresh.entity && fresh.entity->position && fresh.triggers);
+        EXPECT_EQ(fresh.entity->id, setup->npc->entity_id());
+        EXPECT_EQ(fresh.entity->stage, "lua.callback");
+        EXPECT_EQ((*fresh.entity->position)[0], 1010);
+        ASSERT_FALSE(fresh.triggers->frames.empty());
+        EXPECT_EQ(fresh.triggers->frames.front().detail, "afterReload");
+        EXPECT_FALSE(current.error().what().contains("beforeReload"));
+        EXPECT_FALSE(capture_entity_trace());
+
+        EXPECT_TRUE(old.error().what().contains("old generation fault"));
+        auto const& prior = *old.error().diagnostic_summary();
+        ASSERT_TRUE(prior.entity && prior.entity->position && prior.triggers);
+        EXPECT_EQ(prior.entity->id, fresh.entity->id);
+        EXPECT_EQ(prior.entity->stage, "lua.eval");
+        EXPECT_EQ((*prior.entity->position)[0], 1024);
+        ASSERT_FALSE(prior.triggers->frames.empty());
+        EXPECT_EQ(prior.triggers->frames.back().detail, "eval");
+    });
+
 const GameTestRegistration NPC_UPDATE_RECOVERY(
     "LuaHostRecovery", "NpcUpdateFailureRemovesNpcWithoutFailingWorld", [](GameTest& fixture) {
         auto setup = npc_recovery_world(fixture.root());
