@@ -1,6 +1,6 @@
 -- Only patch known vanilla sources. Normalize line endings for the fingerprint
 -- but edit the original bytes.
-local function patchVanilla(path, size, expected, pattern, replacement)
+local function patchVanilla(path, size, expected, pattern, replacement, expectedCount)
   local source = assets.origin(path)
   if not source then return end
   local metadata = assets.sourceMetadata(source)
@@ -16,7 +16,7 @@ local function patchVanilla(path, size, expected, pattern, replacement)
   if hash ~= expected then return end
 
   local repaired, count = bytes:gsub(pattern, replacement)
-  if count == 1 then assets.add(path, repaired) end
+  if count == (expectedCount or 1) then assets.add(path, repaired) end
 end
 
 -- Spread a spawn wave over its first AI period without changing update(dt).
@@ -26,6 +26,17 @@ patchVanilla(
   0xc8777bb8221d7550,
   "script%.setUpdateDelta%(10%)",
   "%0; script.setUpdatePhase(entity.id() %% 10)"
+)
+
+-- Select just the requested section, still returning fresh tables from the
+-- effective (possibly mod-patched) document on every call.
+patchVanilla(
+  "/scripts/actions/reaction.lua",
+  8714,
+  0x7cccf9c95d03f2c4,
+  'root%.assetJson%("/npcs/default_reactions%.config"%)%.(%a+Reactions)',
+  'root.assetJson("/npcs/default_reactions.config:%1")',
+  2
 )
 
 -- Lua 5.5 makes loop controls read-only. Keep the fractional scan bounds

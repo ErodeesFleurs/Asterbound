@@ -997,7 +997,6 @@ private:
 
     [[nodiscard]] std::expected<void, StarException> push_lua_value_(lua_State& state,
                                                                      LuaValue const& luaValue);
-    [[nodiscard]] std::expected<LuaValue, StarException> pop_lua_value_(lua_State& state);
     using JsonTable = std::variant<std::monostate, JsonArray, JsonObject>;
     [[nodiscard]] std::expected<JsonTable, StarException> read_json_table_(lua_State& state,
                                                                            int index);
@@ -1325,7 +1324,7 @@ struct LuaConverter<std::optional<T>> {
     }
     [[nodiscard]] static std::expected<void, StarException> from(LuaStack stack,
                                                                  std::optional<T>&& v)
-    requires(std::is_convertible_v<T &&, T> && lua_detail::lua_pushable<T>)
+    requires(std::is_convertible_v<T&&, T> && lua_detail::lua_pushable<T>)
     {
         if (!v)
             return stack.push(LUA_NIL);
@@ -1335,7 +1334,7 @@ struct LuaConverter<std::optional<T>> {
     }
     [[nodiscard]] static std::expected<std::optional<std::optional<T>>, StarException>
     to(LuaStackValue v)
-    requires(std::is_constructible_v<T, T &&> &&
+    requires(std::is_constructible_v<T, T&&> &&
              requires(LuaStackValue value) { LuaConverter<T>::to(value); })
     {
         if (v.is<LuaNilType>())
@@ -1664,7 +1663,10 @@ struct ArgGet {
         int slot = static_cast<int>(index) + 1;
         // Exact scalar matches need neither a userdata probe nor the optional
         // conversion pipeline. Keep coercion and mismatches on the checked path.
-        if constexpr (std::derived_from<LuaConverter<T>, LuaIntConverter<T>>) {
+        if constexpr (std::same_as<T, String>) {
+            if (lua_type(&stack.state(), slot) == LUA_TSTRING)
+                return stack.value(slot).to_string();
+        } else if constexpr (std::derived_from<LuaConverter<T>, LuaIntConverter<T>>) {
             if (lua_isinteger(&stack.state(), slot))
                 return static_cast<T>(lua_tointeger(&stack.state(), slot));
         } else if constexpr (std::derived_from<LuaConverter<T>, LuaFloatConverter<T>>) {
@@ -2722,7 +2724,7 @@ template <typename T>
         auto pushed = LuaStack(*this, *state_).push(std::forward<T>(t));
         if (!pushed)
             return std::unexpected(std::move(pushed.error()));
-        return pop_lua_value_(*state_);
+        return LuaStack(*this, *state_).value(-1).own();
     }
 }
 
@@ -2735,7 +2737,7 @@ template <typename T>
         auto pushed = LuaStack(*this, *state_).push(t);
         if (!pushed)
             return std::unexpected(std::move(pushed.error()));
-        return pop_lua_value_(*state_);
+        return LuaStack(*this, *state_).value(-1).own();
     }
 }
 

@@ -518,6 +518,24 @@ const GameTestRegistration WORLD_QUERY_CALL_SCRIPT(
     local types = {"stagehand"}
     local allIds = world.entities({includedTypes = types})
     assert(#allIds == 3)
+    -- Only target 12's collision fallback overlaps x = 30, not its position.
+    checkIds(world.entityQuery({30, 32}, 0.5), {12})
+    checkIds(world.entityQuery({29.5, 31}, {30.5, 33}), {12})
+    checkIds(world.entityLineQuery({30, 31}, {30, 33}), {12})
+    checkIds(world.entities({includedTypes = {}}), {})
+    local fields = {includedTypes = {"stagehand", "stagehand"}, boundMode = "Position"}
+    local proxy = setmetatable({}, {
+      __index = fields,
+      __newindex = function(_, key, value)
+        if key == "radius" then
+          assert(fields.center[1] == 32 and value == 9)
+          checkIds(world.entities({includedTypes = {"creature", "mobile"}}), {})
+          value = 3
+        end
+        fields[key] = value
+      end
+    })
+    checkIds(world.entityQuery({32, 32}, 9, proxy), {12})
     local samples = world.entityPositions({12, 2147483647, 11, 12})
     assert(#samples == 4 and samples[2] == false)
     for i, id in pairs({[1]=12, [3]=11, [4]=12}) do

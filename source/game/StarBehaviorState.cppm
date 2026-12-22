@@ -44,14 +44,15 @@ private:
     using BoardKey = std::pair<NodeParameterType, String>;
 
     template <typename Key>
-    requires(std::same_as<Key, String> || std::same_as<Key, int>)
+    requires(std::same_as<Key, LuaValue> || std::same_as<Key, int>)
     struct Input {
         std::uint64_t nodeId;
         LuaTable table;
         Key key;
     };
     struct Subscribers {
-        std::vector<Input<String>> fields;
+        // Keep the Lua string as a value so notifications push its registry handle directly.
+        std::vector<Input<LuaValue>> fields;
         std::vector<Input<int>> components;
     };
     struct Bucket {
@@ -119,7 +120,6 @@ private:
     resolve_parameters_(Blackboard& board, StringMap<NodeParameter> const& inputs,
                         std::uint64_t nodeId);
     [[nodiscard]] std::expected<LuaThread, StarException> node_thread_(String const& name);
-    void recycle_thread_(LuaThread& thread);
 
     [[nodiscard]] NodeResult run_node_(BehaviorNode const& node, NodeState& state);
     [[nodiscard]] NodeResult run_child_(BehaviorNode const& node,
@@ -142,7 +142,6 @@ private:
     std::weak_ptr<Blackboard> board_;
     HashSet<std::uint64_t> parameterIds_;
 
-    List<LuaThread> threads_;
     StringMap<LuaFunction> functions_;
 
     float lastDt_ = 0;

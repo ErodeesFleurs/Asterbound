@@ -584,7 +584,7 @@ inline constexpr auto ENTITY_BOUND_MODE_NAMES =
     }));
 
 template <typename EntityT>
-using Selector = std::function<std::expected<bool, StarException>(std::shared_ptr<EntityT> const&)>;
+using Selector = std::function<std::expected<bool, StarException>(EntityT&)>;
 
 constexpr std::size_t ENTITY_QUERY_BATCH_GRAIN = 64;
 constexpr std::size_t DISTANCE_BATCH_GRAIN = 1024;
@@ -596,43 +596,67 @@ struct EntityQueryGeometrySnapshot {
     float distance = 0;
 };
 
-template <typename EntityT>
-[[nodiscard]] std::expected<LuaTable, StarException>
-entity_query_impl(World& world, LuaEngine& engine, LuaTable const& options,
-                  Selector<EntityT> selector) {
+struct EntityQuery {
+    static constexpr auto TYPE_COUNT = std::to_underlying(ENTITY_TYPE_NAMES.back().first) + 1;
+    std::optional<EntityId> withoutEntityId;
+    std::optional<std::bitset<TYPE_COUNT>> includedTypes;
+    std::optional<String> callScript;
+    LuaVariadic<LuaValue> callScriptArgs;
+    LuaValue callScriptResult = LuaBoolean(true);
+    std::optional<Line2F> lineQuery;
+    std::optional<PolyF> polyQuery;
+    std::optional<RectF> rectQuery;
+    std::optional<std::pair<Vec2F, float>> radiusQuery;
+    EntityBoundMode boundMode = EntityBoundMode::CollisionArea;
+    std::optional<LuaString> order;
+
+    [[nodiscard]] std::expected<void, StarException> read(LuaTable const& options);
+
+    template <typename EntityT>
+    [[nodiscard]] std::expected<LuaTable, StarException>
+    run(World& world, LuaEngine& engine, std::optional<LuaTable> const& options,
+        Selector<EntityT> const& selector);
+};
+
+std::expected<void, StarException> EntityQuery::read(LuaTable const& options) {
     auto withoutEntityIdResult = options.get<std::optional<EntityId>>("withoutEntityId");
     if (!withoutEntityIdResult)
         return std::unexpected(std::move(withoutEntityIdResult.error()));
-    auto withoutEntityId = std::move(*withoutEntityIdResult);
-    std::optional<Set<EntityType>> includedTypes;
-    auto typesResult = options.get<std::optional<LuaTable>>("includedTypes");
-    if (!typesResult)
-        return std::unexpected(std::move(typesResult.error()));
-    auto types = std::move(*typesResult);
-    if (types) {
-        includedTypes = Set<EntityType>();
-        auto iteration = types->iterate(
-            [&includedTypes](LuaValue const&,
-                             LuaString const& type) -> std::expected<void, StarException> {
-                if (type == "mobile") {
-                    includedTypes->add(EntityType::Player);
-                    includedTypes->add(EntityType::Monster);
-                    includedTypes->add(EntityType::Npc);
-                    includedTypes->add(EntityType::Projectile);
-                    includedTypes->add(EntityType::ItemDrop);
-                    includedTypes->add(EntityType::PlantDrop);
-                    includedTypes->add(EntityType::Vehicle);
-                } else if (type == "creature") {
-                    includedTypes->add(EntityType::Player);
-                    includedTypes->add(EntityType::Monster);
-                    includedTypes->add(EntityType::Npc);
-                } else {
-                    auto entityType = enum_value<ENTITY_TYPE_NAMES>(type.view());
-                    if (!entityType)
-                        return std::unexpected(std::move(entityType.error()));
-                    includedTypes->add(*entityType);
+    withoutEntityId = *withoutEntityIdResult;
+    auto types = options.get<std::optional<LuaTable>>("includedTypes");
+    if (!types)
+        return std::unexpected(std::move(types.error()));
+    if (*types) {
+        auto& mask = includedTypes.emplace();
+        auto add = [&](EntityType type) { mask[std::to_underlying(type)] = true; };
+        auto include = [&](StringView name) -> std::expected<void, StarException> {
+            if (name == "mobile" || name == "creature") {
+                add(EntityType::Player);
+                add(EntityType::Monster);
+                add(EntityType::Npc);
+                if (name == "mobile") {
+                    add(EntityType::Projectile);
+                    add(EntityType::ItemDrop);
+                    add(EntityType::PlantDrop);
+                    add(EntityType::Vehicle);
                 }
-                return {};
+            } else {
+                auto type = enum_value<ENTITY_TYPE_NAMES>(name);
+                if (!type)
+                    return std::unexpected(std::move(type.error()));
+                add(*type);
+            }
+            return {};
+        };
+        auto iteration = (*types)->iterate(
+            [&](LuaStackValue, LuaStackValue value) -> std::expected<void, StarException> {
+                if (value.is<LuaString>())
+                    return include(value.string_view());
+                // Preserve LuaString's numeric coercion and conversion diagnostics.
+                auto converted = value.to<LuaString>();
+                if (!converted)
+                    return std::unexpected(std::move(converted.error()));
+                return include(converted->view());
             });
         if (!iteration)
             return std::unexpected(std::move(iteration.error()));
@@ -641,31 +665,30 @@ entity_query_impl(World& world, LuaEngine& engine, LuaTable const& options,
     auto callScriptNameResult = options.get<std::optional<String>>("callScript");
     if (!callScriptNameResult)
         return std::unexpected(std::move(callScriptNameResult.error()));
-    auto callScript = std::move(*callScriptNameResult);
+    callScript = std::move(*callScriptNameResult);
     auto callScriptArgsResult = options.get<std::optional<List<LuaValue>>>("callScriptArgs");
     if (!callScriptArgsResult)
         return std::unexpected(std::move(callScriptArgsResult.error()));
-    LuaVariadic<LuaValue> callScriptArgs(
-        std::move(*callScriptArgsResult).value_or(List<LuaValue>{}));
+    if (*callScriptArgsResult)
+        callScriptArgs = LuaVariadic<LuaValue>(std::move(**callScriptArgsResult));
     auto callScriptResultOptionalResult = options.get<std::optional<LuaValue>>("callScriptResult");
     if (!callScriptResultOptionalResult)
         return std::unexpected(std::move(callScriptResultOptionalResult.error()));
-    auto callScriptResultOptional = std::move(*callScriptResultOptionalResult);
-    auto callScriptResult = callScriptResultOptional.value_or(LuaBoolean(true));
+    if (*callScriptResultOptionalResult)
+        callScriptResult = std::move(**callScriptResultOptionalResult);
 
     auto lineQueryResult = options.get<std::optional<Line2F>>("line");
     if (!lineQueryResult)
         return std::unexpected(std::move(lineQueryResult.error()));
-    auto lineQuery = std::move(*lineQueryResult);
+    lineQuery = std::move(*lineQueryResult);
     auto polyQueryResult = options.get<std::optional<PolyF>>("poly");
     if (!polyQueryResult)
         return std::unexpected(std::move(polyQueryResult.error()));
-    auto polyQuery = std::move(*polyQueryResult);
+    polyQuery = std::move(*polyQueryResult);
     auto rectQueryResult = options.get<std::optional<RectF>>("rect");
     if (!rectQueryResult)
         return std::unexpected(std::move(rectQueryResult.error()));
-    auto rectQuery = std::move(*rectQueryResult);
-    std::optional<std::pair<Vec2F, float>> radiusQuery;
+    rectQuery = std::move(*rectQueryResult);
     auto radiusResult = options.get<std::optional<float>>("radius");
     if (!radiusResult)
         return std::unexpected(std::move(radiusResult.error()));
@@ -678,12 +701,9 @@ entity_query_impl(World& world, LuaEngine& engine, LuaTable const& options,
         radiusQuery = std::make_pair(center, *radius);
     }
 
-    bool globalQuery = !lineQuery && !polyQuery && !rectQuery && !radiusQuery;
-
     auto boundModeNameResult = options.get<std::optional<String>>("boundMode");
     if (!boundModeNameResult)
         return std::unexpected(std::move(boundModeNameResult.error()));
-    auto boundMode = EntityBoundMode::CollisionArea;
     if (*boundModeNameResult) {
         auto parsed = enum_value<ENTITY_BOUND_MODE_NAMES>(**boundModeNameResult);
         if (!parsed)
@@ -693,13 +713,25 @@ entity_query_impl(World& world, LuaEngine& engine, LuaTable const& options,
     auto orderResult = options.get<std::optional<LuaString>>("order");
     if (!orderResult)
         return std::unexpected(std::move(orderResult.error()));
-    auto order = std::move(*orderResult);
+    order = std::move(*orderResult);
+    return {};
+}
 
+template <typename EntityT>
+std::expected<LuaTable, StarException>
+EntityQuery::run(World& world, LuaEngine& engine, std::optional<LuaTable> const& options,
+                 Selector<EntityT> const& selector) {
+    // Caller-supplied tables are observable. Read them after all positional writes,
+    // including any changes made by __newindex, in the original field order.
+    if (options) {
+        if (auto result = read(*options); !result)
+            return std::unexpected(std::move(result.error()));
+    }
+    bool const globalQuery = !lineQuery && !polyQuery && !rectQuery && !radiusQuery;
     auto geometry = world.geometry();
     auto batches = world.root().simulation_batches();
 
-    auto ownerAccepts =
-        [&](std::shared_ptr<EntityT> const& entity) -> std::expected<bool, StarException> {
+    auto ownerAccepts = [&](EntityT& entity) -> std::expected<bool, StarException> {
         if (selector) {
             auto selectedResult = selector(entity);
             if (!selectedResult)
@@ -709,18 +741,21 @@ entity_query_impl(World& world, LuaEngine& engine, LuaTable const& options,
                 return false;
         }
 
-        if (includedTypes && !includedTypes->contains(entity->entity_type()))
-            return false;
+        if (includedTypes) {
+            auto type = std::to_underlying(entity.entity_type());
+            if (type >= TYPE_COUNT || !(*includedTypes)[type])
+                return false;
+        }
 
-        if (withoutEntityId && entity->entity_id() == *withoutEntityId)
+        if (withoutEntityId && entity.entity_id() == *withoutEntityId)
             return false;
 
         if (callScript) {
-            auto scriptedEntity = as<ScriptedEntity>(entity);
-            if (!scriptedEntity || !scriptedEntity->is_master())
+            auto scriptedEntity = as_ref<ScriptedEntity>(entity);
+            if (!scriptedEntity || !scriptedEntity->get().is_master())
                 return false;
 
-            auto scriptResult = scriptedEntity->call_script(*callScript, callScriptArgs);
+            auto scriptResult = scriptedEntity->get().call_script(*callScript, callScriptArgs);
             if (!scriptResult)
                 return std::unexpected(std::move(scriptResult.error()));
             auto& res = *scriptResult;
@@ -731,7 +766,7 @@ entity_query_impl(World& world, LuaEngine& engine, LuaTable const& options,
         return true;
     };
 
-    auto snapshotGeometry = [&](EntityT const& entity) -> EntityQueryGeometrySnapshot {
+    auto snapshotGeometry = [&](Entity const& entity) -> EntityQueryGeometrySnapshot {
         auto position = entity.position();
         RectF bounds = RectF::null();
         if (boundMode == EntityBoundMode::MetaBoundBox) {
@@ -782,16 +817,28 @@ entity_query_impl(World& world, LuaEngine& engine, LuaTable const& options,
         return true;
     };
 
-    auto innerSelector =
-        [&](std::shared_ptr<EntityT> const& entity) -> std::expected<bool, StarException> {
-        auto ownerResult = ownerAccepts(entity);
-        if (!ownerResult)
-            return std::unexpected(std::move(ownerResult.error()));
-        if (!*ownerResult)
+    // The traversal pins each candidate through the callback, even on reentry.
+    // Retain only accepted entities. Script selectors must run in encounter order
+    // before geometry and may remove future candidates or fail mid-traversal.
+    bool const defer = !globalQuery && !selector && !callScript &&
+                       (boundMode != EntityBoundMode::MetaBoundBox || radiusQuery);
+    auto accepts = [&](Entity& entity) -> std::expected<bool, StarException> {
+        auto typed = as_ref<EntityT>(entity);
+        if (!typed)
             return false;
-        if (globalQuery)
-            return true;
-        return geometryMatches(snapshotGeometry(*entity));
+        auto accepted = ownerAccepts(typed->get());
+        if (!accepted || !*accepted || globalQuery || defer)
+            return accepted;
+        return geometryMatches(snapshotGeometry(entity));
+    };
+    List<std::shared_ptr<Entity>> entities;
+    auto collect = [&](std::shared_ptr<Entity> const& entity) -> std::expected<void, StarException> {
+        auto accepted = accepts(*entity);
+        if (!accepted)
+            return std::unexpected(std::move(accepted.error()));
+        if (*accepted)
+            entities.push_back(entity);
+        return {};
     };
 
     auto nearestCenter = [&] {
@@ -803,49 +850,25 @@ entity_query_impl(World& world, LuaEngine& engine, LuaTable const& options,
             return rectQuery->center();
         return radiusQuery ? radiusQuery->first : Vec2F{};
     };
-    List<std::shared_ptr<EntityT>> entities;
 
     if (globalQuery) {
-        // Global queries have no geometric stage, so keep the native traversal
-        // callback on the owner to preserve its error context and callback order.
-        auto queried = world.for_all_entities(
-            [&](std::shared_ptr<Entity> const& entity) -> std::expected<void, StarException> {
-                if (auto ofType = as<EntityT>(entity)) {
-                    auto selectedResult = innerSelector(ofType);
-                    if (!selectedResult)
-                        return std::unexpected(std::move(selectedResult.error()));
-                    auto selected = std::move(*selectedResult);
-                    if (selected)
-                        entities.emplace_back(ofType);
-                }
-                return {};
-            });
-        if (!queried)
-            return std::unexpected(std::move(queried.error()));
+        if (auto result = world.for_all_entities(collect); !result)
+            return std::unexpected(std::move(result.error()));
     } else {
-        // A selector can remove future candidates or fail mid-traversal. Only
-        // defer pure geometry; keep type and ID checks inside the broad phase.
-        bool const defer =
-            !selector && !callScript && (boundMode != EntityBoundMode::MetaBoundBox || radiusQuery);
-        auto filter = [&](std::shared_ptr<EntityT> const& entity) {
-            return defer ? ownerAccepts(entity) : innerSelector(entity);
-        };
         auto query = [&] {
             if (lineQuery)
-                return world.line_query<EntityT>(lineQuery->min(), lineQuery->max(), filter);
+                return world.for_each_entity_line(lineQuery->min(), lineQuery->max(), collect);
             if (polyQuery)
-                return world.query<EntityT>(polyQuery->bounding_box(), filter);
+                return world.for_each_entity(polyQuery->bounding_box(), collect);
             if (rectQuery)
-                return world.query<EntityT>(*rectQuery, filter);
+                return world.for_each_entity(*rectQuery, collect);
             auto extent = Vec2F::filled(radiusQuery->second);
-            return world.query<EntityT>(RectF(radiusQuery->first - extent,
-                                              radiusQuery->first + extent),
-                                        filter);
+            return world.for_each_entity(RectF(radiusQuery->first - extent,
+                                               radiusQuery->first + extent),
+                                         collect);
         };
-        auto queried = query();
-        if (!queried)
-            return std::unexpected(std::move(queried.error()));
-        entities = std::move(*queried);
+        if (auto result = query(); !result)
+            return std::unexpected(std::move(result.error()));
         if (defer) {
             auto kept = entities.begin();
             auto keep = [&](auto current) {
@@ -947,62 +970,56 @@ entity_query_impl(World& world, LuaEngine& engine, LuaTable const& options,
 
     if (entities.size() > static_cast<std::size_t>(std::numeric_limits<int>::max()))
         return std::unexpected(LuaException("Too many entries for a Lua entity query table"));
-    auto table = engine.create_table(static_cast<int>(entities.size()), 0);
-    if (!table)
-        return std::unexpected(std::move(table.error()));
-    LuaTable entityIds = std::move(*table);
-    int entityIdsIndex = 1;
-    for (auto const& entity : entities) {
-        if (auto result = entityIds.set(entityIdsIndex++, entity->entity_id()); !result)
-            return std::unexpected(std::move(result.error()));
-    }
-
-    return entityIds;
+    return engine.create_array_table(
+        entities | std::views::transform([](auto const& entity) { return entity->entity_id(); }));
 }
 
 template <typename EntityT>
 [[nodiscard]] std::expected<LuaTable, StarException>
 entity_query(World& world, LuaEngine& engine, Vec2F const& pos1, LuaValue const& pos2,
              std::optional<LuaTable> options, Selector<EntityT> selector = {}) {
-    if (!options) {
-        auto table = engine.create_table();
-        if (!table)
-            return std::unexpected(std::move(table.error()));
-        options = std::move(*table);
-    }
+    EntityQuery query;
     auto radiusResult = engine.lua_maybe_to<float>(pos2);
     if (!radiusResult)
         return std::unexpected(std::move(radiusResult.error()));
-    auto radius = std::move(*radiusResult);
-    if (radius) {
-        if (auto result = options->set("center", pos1); !result)
-            return std::unexpected(std::move(result.error()));
-        if (auto result = options->set("radius", *radius); !result)
-            return std::unexpected(std::move(result.error()));
+    if (auto radius = *radiusResult) {
+        if (options) {
+            if (auto result = options->set("center", pos1); !result)
+                return std::unexpected(std::move(result.error()));
+            if (auto result = options->set("radius", *radius); !result)
+                return std::unexpected(std::move(result.error()));
+        } else {
+            query.radiusQuery.emplace(pos1, *radius);
+        }
     } else {
-        auto positionResult = engine.lua_to<Vec2F>(pos2);
-        if (!positionResult)
-            return std::unexpected(std::move(positionResult.error()));
-        auto position = std::move(*positionResult);
-        if (auto result = options->set("rect", RectF(pos1, position)); !result)
-            return std::unexpected(std::move(result.error()));
+        auto position = engine.lua_to<Vec2F>(pos2);
+        if (!position)
+            return std::unexpected(std::move(position.error()));
+        RectF rect(pos1, *position);
+        if (options) {
+            if (auto result = options->set("rect", rect); !result)
+                return std::unexpected(std::move(result.error()));
+        } else if (!rect.is_null()) {
+            // A null rectangle is encoded as Lua nil, i.e. no rectangle filter.
+            query.rectQuery = rect;
+        }
     }
-    return entity_query_impl<EntityT>(world, engine, *options, std::move(selector));
+    return query.run<EntityT>(world, engine, options, selector);
 }
 
 template <typename EntityT>
 [[nodiscard]] std::expected<LuaTable, StarException>
 entity_line_query(World& world, LuaEngine& engine, Vec2F const& point1, Vec2F const& point2,
                   std::optional<LuaTable> options, Selector<EntityT> selector = {}) {
-    if (!options) {
-        auto table = engine.create_table();
-        if (!table)
-            return std::unexpected(std::move(table.error()));
-        options = std::move(*table);
+    EntityQuery query;
+    Line2F line(point1, point2);
+    if (options) {
+        if (auto result = options->set("line", line); !result)
+            return std::unexpected(std::move(result.error()));
+    } else {
+        query.lineQuery = line;
     }
-    if (auto result = options->set("line", Line2F(point1, point2)); !result)
-        return std::unexpected(std::move(result.error()));
-    return entity_query_impl<EntityT>(world, engine, *options, std::move(selector));
+    return query.run<EntityT>(world, engine, options, selector);
 }
 
 // Thread-safe callbacks that can be used from any thread under the world
@@ -2325,15 +2342,8 @@ std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& call
             callbacks.register_callback("entities",
                                         [&world](LuaEngine& engine, std::optional<LuaTable> options)
                                             -> std::expected<LuaTable, StarException> {
-                                            if (!options) {
-                                                auto table = engine.create_table();
-                                                if (!table)
-                                                    return std::unexpected(
-                                                        std::move(table.error()));
-                                                options = std::move(*table);
-                                            }
-                                            return entity_query_impl<Entity>(world, engine,
-                                                                             *options, {});
+                                            return EntityQuery{}.run<Entity>(world, engine,
+                                                                             options, {});
                                         });
         !result)
         return std::unexpected(std::move(result.error()));
@@ -4373,15 +4383,15 @@ world_entity_callbacks::object_query(World& world, LuaEngine& engine, Vec2F cons
         if (!nameResult)
             return std::unexpected(std::move(nameResult.error()));
         auto name = std::move(*nameResult);
-        objectName = name.value_or(String{});
+        objectName = std::move(name).value_or(String{});
     }
 
     return lua_bindings::entity_query<Object>(world, engine, pos1, pos2, std::move(options),
-                                              [&objectName](std::shared_ptr<Object> const& entity)
+                                              [&objectName](Object& entity)
                                                   -> std::expected<bool, StarException> {
                                                   if (objectName.empty())
                                                       return true;
-                                                  auto nameResult = entity->name();
+                                                  auto nameResult = entity.name();
                                                   if (!nameResult)
                                                       return std::unexpected(
                                                           std::move(nameResult.error()));
@@ -4411,7 +4421,7 @@ world_entity_callbacks::loungeable_query(World& world, LuaEngine& engine, Vec2F 
         if (!nameResult)
             return std::unexpected(std::move(nameResult.error()));
         auto name = std::move(*nameResult);
-        orientationName = name.value_or(String{});
+        orientationName = std::move(name).value_or(String{});
     }
 
     LoungeOrientation orientation = LoungeOrientation::None;
@@ -4427,16 +4437,14 @@ world_entity_callbacks::loungeable_query(World& world, LuaEngine& engine, Vec2F 
         return std::unexpected(StarException(
             Star::format("Unsupported loungeableQuery orientation {}", orientationName)));
 
-    auto filter =
-        [orientation](
-            std::shared_ptr<LoungeableObject> const& entity) -> std::expected<bool, StarException> {
-        auto loungeable = as<LoungeableEntity>(entity);
-        if (!loungeable || loungeable->anchor_count() == 0)
+    auto filter = [orientation](LoungeableObject& entity) -> std::expected<bool, StarException> {
+        auto loungeable = as_ref<LoungeableEntity>(entity);
+        if (!loungeable || loungeable->get().anchor_count() == 0)
             return false;
 
         if (orientation == LoungeOrientation::None)
             return true;
-        auto posResult = loungeable->lounge_anchor(0);
+        auto posResult = loungeable->get().lounge_anchor(0);
         if (!posResult)
             return std::unexpected(std::move(posResult.error()));
         auto pos = std::move(*posResult);

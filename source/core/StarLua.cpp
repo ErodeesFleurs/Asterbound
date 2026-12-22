@@ -93,81 +93,109 @@ int json_new_index(lua_State* state) {
     return 0;
 }
 
-std::expected<LuaStackValue, StarException> push_json_metadata(LuaStackValue table,
-                                                               Json::Type type) {
-    auto stack = table.stack();
-    if (auto pushed = stack.push(table); !pushed)
-        return std::unexpected(std::move(pushed.error()));
-    if (auto pushed = stack.push(type == Json::Type::Array ? 1 : 2); !pushed)
-        return std::unexpected(std::move(pushed.error()));
-    auto installed = stack.call(
-        +[](lua_State* state) {
-            lua_createtable(state, 0, 3);
-            lua_newtable(state);
-            lua_pushvalue(state, -1);
-            lua_setfield(state, -3, "__nils");
-            lua_pushcfunction(state, json_new_index);
-            lua_setfield(state, -3, "__newindex");
-            lua_pushvalue(state, 2);
-            lua_setfield(state, -3, "__typehint");
-            lua_pushvalue(state, -2);
-            lua_setmetatable(state, 1);
-            return 1;
-        },
-        2, 1);
-    if (!installed)
-        return std::unexpected(std::move(installed.error()));
-    return stack.value(-1);
+// Leave the null tracker above the table. Every exported container owns both
+// its metatable and tracker: Lua code may mutate either one independently.
+void install_json_metadata(lua_State& state, int table, LuaInt hint) {
+    lua_createtable(&state, 0, 3);
+    lua_newtable(&state);
+    lua_pushvalue(&state, -1);
+    lua_setfield(&state, -3, "__nils");
+    lua_pushcfunction(&state, json_new_index);
+    lua_setfield(&state, -3, "__newindex");
+    lua_pushinteger(&state, hint);
+    lua_setfield(&state, -3, "__typehint");
+    lua_pushvalue(&state, -2);
+    lua_setmetatable(&state, table);
+    lua_remove(&state, -2);
 }
 
-struct BorrowedJson {
-    Json const& value;
-};
-}  // namespace
+// One protected call for the whole tree. Only trivial locals may span a Lua
+// allocation here: an allocation error can longjmp back to the outer call.
+void push_json_value(lua_State& state, Json const& value);
 
-template <>
-struct LuaConverter<BorrowedJson> {
-    [[nodiscard]] static std::expected<void, StarException> from(LuaStack stack,
-                                                                 BorrowedJson borrowed);
-};
-
-namespace {
-
-template <bool borrowChildren, json_container Container>
-std::expected<void, StarException> push_json_container(LuaStack stack, Container const& values) {
+template <json_container Container>
+void push_json_table(lua_State& state, Container const& values) {
+    static_assert(std::is_trivially_destructible_v<decltype(values.begin())>);
     if (values.size() > static_cast<std::size_t>(std::numeric_limits<int>::max()))
-        return std::unexpected(LuaException("Too many entries for a Lua JSON container"));
-    constexpr bool ARRAY = std::is_same_v<Container, JsonArray>;
+        luaL_error(&state, "Too many entries for a Lua JSON container");
+    luaL_checkstack(&state, 6, "building a JSON table");
+    constexpr bool ARRAY = std::same_as<Container, JsonArray>;
     auto size = static_cast<int>(values.size());
-    auto table = stack.create_table(ARRAY ? size : 0, ARRAY ? 0 : size);
-    if (!table)
-        return std::unexpected(std::move(table.error()));
-    auto nils = push_json_metadata(*table, ARRAY ? Json::Type::Array : Json::Type::Object);
-    if (!nils)
-        return std::unexpected(std::move(nils.error()));
-    auto setEntry = [&](auto const& key, Json const& value) {
-        if (!value)
-            return nils->raw_set(key, 0);
-        if constexpr (borrowChildren)
-            return table->raw_set(key, BorrowedJson{value});
-        else
-            return table->raw_set(key, value);
-    };
+    lua_createtable(&state, ARRAY ? size : 0, ARRAY ? 0 : size);
+    int table = lua_gettop(&state);
+    install_json_metadata(state, table, ARRAY ? 1 : 2);
+    int nils = table + 1;
     if constexpr (ARRAY) {
-        for (std::size_t i = 0; i < values.size(); ++i) {
-            auto set = setEntry(i + 1, values[i]);
-            if (!set)
-                return std::unexpected(std::move(set.error()));
+        LuaInt index = 0;
+        for (auto const& child : values) {
+            if (child.is_null()) {
+                lua_pushinteger(&state, 0);
+                lua_rawseti(&state, nils, ++index);
+            } else {
+                push_json_value(state, child);
+                lua_rawseti(&state, table, ++index);
+            }
         }
     } else {
-        for (auto const& [key, value] : values) {
-            auto set = setEntry(key, value);
-            if (!set)
-                return std::unexpected(std::move(set.error()));
+        for (auto const& [key, child] : values) {
+            lua_pushlstring(&state, key.utf8().data(), key.utf8().size());
+            if (child.is_null()) {
+                lua_pushinteger(&state, 0);
+                lua_rawset(&state, nils);
+            } else {
+                push_json_value(state, child);
+                lua_rawset(&state, table);
+            }
         }
     }
-    stack.pop();
-    return {};
+    lua_pop(&state, 1);
+}
+
+void push_json_value(lua_State& state, Json const& value) {
+    switch (value.type()) {
+        case Json::Type::Null:
+            lua_pushnil(&state);
+            return;
+        case Json::Type::Bool:
+            lua_pushboolean(&state, *value.to_bool());
+            return;
+        case Json::Type::Int:
+            lua_pushinteger(&state, *value.to_int());
+            return;
+        case Json::Type::Float:
+            lua_pushnumber(&state, *value.to_double());
+            return;
+        case Json::Type::String:
+            {
+                auto const& bytes = value.string_ref()->get().utf8();
+                lua_pushlstring(&state, bytes.data(), bytes.size());
+                return;
+            }
+        case Json::Type::Array:
+            {
+                auto const& array = value.array_ref()->get();
+                return push_json_table(state, array);
+            }
+        case Json::Type::Object:
+            {
+                auto const& object = value.object_ref()->get();
+                return push_json_table(state, object);
+            }
+    }
+    std::unreachable();
+}
+
+template <json_container Container>
+std::expected<void, StarException> push_json_container(LuaStack stack, Container const& values) {
+    auto input = std::cref(values);
+    lua_pushlightuserdata(&stack.state(), &input);
+    return stack.call(
+        +[](lua_State* state) {
+            auto const& container = *static_cast<decltype(input) const*>(lua_touserdata(state, 1));
+            push_json_table(*state, container.get());
+            return 1;
+        },
+        1, 1);
 }
 }  // namespace
 
@@ -175,9 +203,16 @@ std::expected<void, StarException> LuaStackValue::set_json_metatable(Json::Type 
     if (!is<LuaTable>() || (type != Json::Type::Array && type != Json::Type::Object))
         return std::unexpected(LuaException("JSON metadata requires a table and a container type"));
     LuaStackRestore restore(stack_.state());
-    if (auto nils = push_json_metadata(*this, type); !nils)
-        return std::unexpected(std::move(nils.error()));
-    return {};
+    if (auto pushed = stack_.push(*this); !pushed)
+        return pushed;
+    if (auto pushed = stack_.push(type == Json::Type::Array ? 1 : 2); !pushed)
+        return pushed;
+    return stack_.call(
+        +[](lua_State* state) {
+            install_json_metadata(*state, 1, lua_tointeger(state, 2));
+            return 0;
+        },
+        2, 0);
 }
 
 std::expected<void, StarException> LuaStack::push_callback_table(LuaCallbacks const& callbacks,
@@ -298,12 +333,52 @@ std::expected<void, StarException> LuaStackValue::validate() const {
 }
 
 std::expected<LuaValue, StarException> LuaStackValue::own() const {
-    if (auto valid = validate(); !valid)
-        return std::unexpected(std::move(valid.error()));
-    if (!lua_checkstack(&stack_.state(), 1))
+    auto& state = stack_.state();
+    auto type = lua_type(&state, index_);
+    switch (type) {
+        case LUA_TNONE:
+        case LUA_TNIL:
+            return LuaNilType{};
+        case LUA_TBOOLEAN:
+            return as<LuaBoolean>();
+        case LUA_TNUMBER:
+            if (lua_isinteger(&state, index_))
+                return as<LuaInt>();
+            return as<LuaFloat>();
+        case LUA_TUSERDATA:
+            if (auto valid = validate(); !valid)
+                return std::unexpected(std::move(valid.error()));
+            break;
+        case LUA_TSTRING:
+        case LUA_TTABLE:
+        case LUA_TFUNCTION:
+        case LUA_TTHREAD:
+            break;
+        default:
+            return std::unexpected(LuaException("Unsupported type in popLuaValue"));
+    }
+
+    if (!lua_checkstack(&state, 1))
         return std::unexpected(LuaException("Exhausted the Lua stack while reading a value"));
-    lua_pushvalue(&stack_.state(), index_);
-    return stack_.engine().pop_lua_value_(stack_.state());
+    lua_pushvalue(&state, index_);
+    auto handle = stack_.engine().pop_handle_(state);
+    if (!handle)
+        return std::unexpected(std::move(handle.error()));
+    lua_detail::LuaHandle reference(LuaEnginePtr(stack_.engine()), *handle);
+    switch (type) {
+        case LUA_TSTRING:
+            return LuaString(std::move(reference));
+        case LUA_TTABLE:
+            return LuaTable(std::move(reference));
+        case LUA_TFUNCTION:
+            return LuaFunction(std::move(reference));
+        case LUA_TTHREAD:
+            return LuaThread(std::move(reference));
+        case LUA_TUSERDATA:
+            return LuaUserData(std::move(reference));
+        default:
+            std::unreachable();
+    }
 }
 
 std::expected<LuaInt, StarException> LuaStackValue::raw_length() const {
@@ -558,63 +633,20 @@ std::expected<LuaTable, StarException> LuaContext::create_table() {
     return engine().create_table();
 }
 
-std::expected<void, StarException> LuaConverter<BorrowedJson>::from(LuaStack stack,
-                                                                    BorrowedJson borrowed) {
-    auto const& v = borrowed.value;
-    switch (v.type()) {
-        case Json::Type::Null:
-            return stack.push(LUA_NIL);
-        case Json::Type::Float:
-            {
-                auto value = v.to_double();
-                if (!value)
-                    return std::unexpected(std::move(value.error()));
-                return stack.push(*value);
-            }
-        case Json::Type::Bool:
-            {
-                auto value = v.to_bool();
-                if (!value)
-                    return std::unexpected(std::move(value.error()));
-                return stack.push(*value);
-            }
-        case Json::Type::Int:
-            {
-                auto value = v.to_int();
-                if (!value)
-                    return std::unexpected(std::move(value.error()));
-                return stack.push(*value);
-            }
-        case Json::Type::String:
-            {
-                auto value = v.string_ref();
-                if (!value)
-                    return std::unexpected(std::move(value.error()));
-                return stack.push(value->get());
-            }
-        case Json::Type::Array:
-            {
-                auto values = v.array_ref();
-                if (!values)
-                    return std::unexpected(std::move(values.error()));
-                return push_json_container<true>(stack, values->get());
-            }
-        case Json::Type::Object:
-            {
-                auto values = v.object_ref();
-                if (!values)
-                    return std::unexpected(std::move(values.error()));
-                return push_json_container<true>(stack, values->get());
-            }
-    }
-    std::unreachable();
-}
-
 std::expected<void, StarException> LuaConverter<Json>::from(LuaStack stack, Json const& v) {
-    // Lua allocations can re-enter native code. Retain the immutable tree even
-    // if the caller replaces its Json while the stack is being built.
-    Json const root = v;
-    return LuaConverter<BorrowedJson>::from(stack, {root});
+    // Keep the immutable owner outside the protected call, even if a hook
+    // replaces the source during export. Scalars need no allocating Lua API.
+    auto type = v.type();
+    if (type == Json::Type::Array || type == Json::Type::Object || type == Json::Type::String) {
+        Json const root = v;
+        if (type == Json::Type::Array)
+            return push_json_container(stack, root.array_ref()->get());
+        if (type == Json::Type::Object)
+            return push_json_container(stack, root.object_ref()->get());
+        return stack.push_string(root.string_ref()->get().utf8());
+    }
+    push_json_value(stack.state(), v);
+    return {};
 }
 
 template <typename T>
@@ -672,7 +704,7 @@ std::expected<std::optional<Json>, StarException> LuaConverter<Json>::to(LuaStac
 
 std::expected<void, StarException> LuaConverter<JsonObject>::from(LuaStack stack,
                                                                   JsonObject const& v) {
-    return push_json_container<false>(stack, v);
+    return push_json_container(stack, v);
 }
 
 std::expected<std::optional<JsonObject>, StarException>
@@ -682,7 +714,7 @@ LuaConverter<JsonObject>::to(LuaStackValue v) {
 
 std::expected<void, StarException> LuaConverter<JsonArray>::from(LuaStack stack,
                                                                  JsonArray const& v) {
-    return push_json_container<false>(stack, v);
+    return push_json_container(stack, v);
 }
 
 std::expected<std::optional<JsonArray>, StarException>
@@ -1120,19 +1152,24 @@ std::expected<LuaTable, StarException> LuaEngine::create_table(int narr, int nre
 
 std::expected<LuaThread, StarException> LuaEngine::create_thread() {
     LuaStackRestore stack(*state_);
-    if (!lua_checkstack(state_.get(), 2))
+    if (!lua_checkstack(state_.get(), 3))
         return std::unexpected(LuaException("Exhausted the Lua stack while creating a thread"));
+    // Allocate and root the new coroutine in the same protected call.
+    int handle = LUA_NOREF;
     lua_pushcfunction(state_.get(), [](lua_State* state) {
+        auto& reference = *static_cast<int*>(lua_touserdata(state, 1));
         lua_newthread(state);
-        return 1;
+        reference = luaL_ref(state, LUA_REGISTRYINDEX);
+        return 0;
     });
-    auto called = handle_error_(*state_, pcall_with_traceback_(*state_, 0, 1));
-    if (!called)
+    lua_pushlightuserdata(state_.get(), &handle);
+    auto called = handle_error_(*state_, pcall_with_traceback_(*state_, 1, 0));
+    if (!called) {
+        // A return hook can fail after luaL_ref has succeeded.
+        luaL_unref(state_.get(), LUA_REGISTRYINDEX, handle);
         return std::unexpected(std::move(called.error()));
-    auto handle = pop_handle_(*state_);
-    if (!handle)
-        return std::unexpected(std::move(handle.error()));
-    return LuaThread(lua_detail::LuaHandle(LuaEnginePtr(*this), *handle));
+    }
+    return LuaThread(lua_detail::LuaHandle(LuaEnginePtr(*this), handle));
 }
 
 std::expected<std::span<std::byte>, StarException> LuaEngine::allocate_userdata_(lua_State& state,
@@ -2168,95 +2205,6 @@ std::expected<void, StarException> LuaEngine::push_lua_value_(lua_State& state,
         luaValue);
 }
 
-std::expected<LuaValue, StarException> LuaEngine::pop_lua_value_(lua_State& state) {
-    if (!lua_checkstack(&state, 1)) {
-        lua_pop(&state, 1);
-        return std::unexpected(LuaException("Exhausted the Lua stack while reading a value"));
-    }
-
-    LuaValue result;
-    if constexpr (Star::DEBUG_ENABLED) {
-        Star::star_assert_failed((!lua_isnone(&state, -1)));
-    }
-    switch (lua_type(&state, -1)) {
-        case LUA_TNIL:
-            {
-                lua_pop(&state, 1);
-                break;
-            }
-        case LUA_TBOOLEAN:
-            {
-                result = lua_toboolean(&state, -1) != 0;
-                lua_pop(&state, 1);
-                break;
-            }
-        case LUA_TNUMBER:
-            {
-                if (lua_isinteger(&state, -1)) {
-                    result = lua_tointeger(&state, -1);
-                    lua_pop(&state, 1);
-                } else {
-                    result = lua_tonumber(&state, -1);
-                    lua_pop(&state, 1);
-                }
-                break;
-            }
-        case LUA_TSTRING:
-            {
-                auto handle = pop_handle_(state);
-                if (!handle)
-                    return std::unexpected(std::move(handle.error()));
-                result = LuaString(lua_detail::LuaHandle(LuaEnginePtr(*this), *handle));
-                break;
-            }
-        case LUA_TTABLE:
-            {
-                auto handle = pop_handle_(state);
-                if (!handle)
-                    return std::unexpected(std::move(handle.error()));
-                result = LuaTable(lua_detail::LuaHandle(LuaEnginePtr(*this), *handle));
-                break;
-            }
-        case LUA_TFUNCTION:
-            {
-                auto handle = pop_handle_(state);
-                if (!handle)
-                    return std::unexpected(std::move(handle.error()));
-                result = LuaFunction(lua_detail::LuaHandle(LuaEnginePtr(*this), *handle));
-                break;
-            }
-        case LUA_TTHREAD:
-            {
-                auto handle = pop_handle_(state);
-                if (!handle)
-                    return std::unexpected(std::move(handle.error()));
-                result = LuaThread(lua_detail::LuaHandle(LuaEnginePtr(*this), *handle));
-                break;
-            }
-        case LUA_TUSERDATA:
-            {
-                if (lua_getmetatable(&state, -1) == 0) {
-                    lua_pop(&state, 1);
-                    return std::unexpected(
-                        LuaException("Userdata in popLuaValue missing metatable"));
-                }
-                lua_pop(&state, 1);
-                auto handle = pop_handle_(state);
-                if (!handle)
-                    return std::unexpected(std::move(handle.error()));
-                result = LuaUserData(lua_detail::LuaHandle(LuaEnginePtr(*this), *handle));
-                break;
-            }
-        default:
-            {
-                lua_pop(&state, 1);
-                return std::unexpected(LuaException("Unsupported type in popLuaValue"));
-            }
-    }
-
-    return result;
-}
-
 std::expected<void, StarException> LuaEngine::increment_recursion_level_() {
     // We reset the instruction count and profiling timing only on the *top
     // level* function entrance, not on recursive entrances.
@@ -2372,7 +2320,7 @@ std::expected<LuaEngine::JsonTable, StarException> LuaEngine::read_json_table_(l
         std::size_t order;
         Json value;
     };
-    std::vector<Entry> intEntries;
+    SmallList<Entry, 4> intEntries;
     intEntries.reserve(lua_rawlen(&state, index));
     bool ordered = true;
     auto visit = [&](int tableIndex, bool nulls) -> std::expected<bool, StarException> {

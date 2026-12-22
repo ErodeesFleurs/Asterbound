@@ -834,6 +834,27 @@ TEST(LuaJsonTest, EmbeddedNullObjectKeysRemainDistinctDuringRoundTrip) {
                                         String(std::string_view("你\0好", 7))}));
 }
 
+TEST(LuaJsonTest, NestedExportsKeepIndependentNullTrackingAcrossStackGrowth) {
+    auto engine = LuaEngine::create();
+    ASSERT_TRUE(engine);
+    auto context = (*engine)->create_context();
+    ASSERT_TRUE(context);
+    Json branch = JsonObject{{"values", JsonArray{Json(), false, 0, ""}}};
+    for (int i = 0; i < 32; ++i)
+        branch = JsonArray{JsonObject{{"next", branch}}};
+    ASSERT_TRUE(context->set_path("tree", Json(JsonArray{branch, branch})));
+    auto result = context->eval<Json>(R"LUA(
+        local a, b = tree[1], tree[2]
+        for i = 1, 32 do a, b = a[1].next, b[1].next end
+        a.values[1] = 42
+        b.values[5] = nil
+        return {a.values, b.values}
+    )LUA");
+    ASSERT_TRUE(result) << result.error().what();
+    EXPECT_EQ(*result, (Json(JsonArray{JsonArray{42, false, 0, ""},
+                                       JsonArray{Json(), false, 0, "", Json()}})));
+}
+
 TEST(LuaJsonTest, ExportRetainsImmutableRootAndRestoresStackOnLuaError) {
     auto engine = LuaEngine::create(false);
     ASSERT_TRUE(engine);

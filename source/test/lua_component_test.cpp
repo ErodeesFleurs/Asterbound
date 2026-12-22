@@ -3142,6 +3142,82 @@ const GameTestRegistration BEHAVIOR_NOTIFICATIONS(
         EXPECT_EQ(context->get<int>("deliveries"), 1);
     });
 
+const GameTestRegistration BEHAVIOR_ESCAPED_THREAD(
+    "Behavior", "EscapedCoroutineCannotControlTheNextAction", [](GameTest& fixture) {
+        auto lua = LuaRoot::create(fixture.root());
+        ASSERT_TRUE(lua);
+        auto context = (*lua)->create_context();
+        ASSERT_TRUE(context);
+        ASSERT_TRUE(context->load(R"(
+    function probe()
+      local current = coroutine.running()
+      if previous then
+        assert(previous ~= current and coroutine.status(previous) == "dead")
+        previous = current
+        return true, "not an output table"
+      end
+      previous = current
+      coroutine.yield(nil)
+      assert(previous == coroutine.running())
+      return true
+    end
+  )"));
+        auto env = context->eval<LuaTable>("_ENV");
+        ASSERT_TRUE(env);
+        auto tree = std::make_shared<BehaviorTree>();
+        tree->functions.add("probe");
+        tree->root = std::make_shared<BehaviorNode>(ActionNode("probe", {}, {}));
+        auto state = BehaviorState::create(tree, *env);
+        ASSERT_TRUE(state);
+        ASSERT_EQ((*state)->run(0), NodeStatus::Running);
+        ASSERT_EQ((*state)->run(0), NodeStatus::Success);
+        ASSERT_EQ((*state)->run(0), NodeStatus::Success);
+        EXPECT_EQ((*state)->run(0), NodeStatus::Success);
+    });
+
+const GameTestRegistration BEHAVIOR_REPEATED_NOTIFICATION(
+    "Behavior", "RepeatedValueStillNotifiesMutableParametersAfterError", [](GameTest& fixture) {
+        auto lua = LuaRoot::create(fixture.root());
+        ASSERT_TRUE(lua);
+        auto context = (*lua)->create_context();
+        ASSERT_TRUE(context);
+        ASSERT_TRUE(context->load(R"(
+    function probe(p)
+      assert(p.input == 42)
+      p.input = nil
+      local reject = true
+      setmetatable(p, {__newindex = function(t, k, v)
+        if reject then
+          reject = false
+          error("reject first notification")
+        end
+        rawset(t, k, v)
+      end})
+      return true
+    end
+  )"));
+        auto env = context->eval<LuaTable>("_ENV");
+        ASSERT_TRUE(env);
+        auto tree = std::make_shared<BehaviorTree>();
+        tree->functions.add("probe");
+        StringMap<NodeParameter> parameters;
+        parameters.set("input", {NodeParameterType::Number, String("source")});
+        tree->root = std::make_shared<BehaviorNode>(ActionNode("probe", std::move(parameters), {}));
+        auto state = BehaviorState::create(tree, *env);
+        ASSERT_TRUE(state);
+        auto board = (*state)->blackboard().lock();
+        ASSERT_TRUE(board);
+        auto publish = [&] { return board->set(NodeParameterType::Number, "source", LuaInt{42}); };
+        ASSERT_TRUE(publish());
+        ASSERT_EQ((*state)->run(0), NodeStatus::Success);
+        auto rejected = publish();
+        ASSERT_FALSE(rejected);
+        EXPECT_NE(std::string_view(rejected.error().what()).find("reject first notification"),
+                  std::string_view::npos);
+        ASSERT_TRUE(publish());
+        EXPECT_EQ((*state)->run(0), NodeStatus::Success);
+    });
+
 const GameTestRegistration BEHAVIOR_PRIORITY(
     "Behavior", "DynamicPreemptionDropsLowerPriorityCoroutine", [](GameTest& fixture) {
         auto lua = LuaRoot::create(fixture.root());
