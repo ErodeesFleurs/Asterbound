@@ -89,6 +89,8 @@ inline constexpr auto ENTITY_TYPE_NAMES =
         {EntityType::Player, "player"},
     }));
 
+using EntityTrace = std::shared_ptr<ExceptionSummary::TriggerChain const>;
+
 class Entity {
 public:
     virtual void query_type(TypeQuery& query) const noexcept {
@@ -105,6 +107,16 @@ public:
     virtual EntityType entity_type() const = 0;
     // Error path only. Read live identity, never serialize state or run scripts.
     virtual void describe_entity(ExceptionSummary::EntityDetail&) const {}
+    // Only definition identifiers, never player display names or serialized state.
+    virtual std::string_view trace_name() const noexcept {
+        return {};
+    }
+    EntityTrace const& spawn_trace() const {
+        return spawnTrace_;
+    }
+    void set_spawn_trace(EntityTrace trace) {
+        spawnTrace_ = std::move(trace);
+    }
 
     // Called when an entity is first inserted into a World.  Calling base class
     // init binds the world, entityId, and entityMode.
@@ -289,6 +301,7 @@ protected:
     void set_team(EntityDamageTeam newTeam);
 private:
     Root& root_;
+    EntityTrace spawnTrace_;
     EntityId entityId_;
     std::optional<EntityMode> entityMode_;
     bool persistent_;
@@ -298,6 +311,36 @@ private:
     EntityDamageTeam team_;
     std::uint64_t presentationEpoch_ = 0;
 };
+
+// Synchronous frames borrow the owner and labels. Only capture at a failure or
+// handoff; a restored trace is a boundary, not a child of the draining thread.
+class EntityTraceScope {
+public:
+    EntityTraceScope(Entity const& entity, std::string_view operation,
+                     std::string_view detail = {});
+    EntityTraceScope(EntityId id, std::string_view operation, std::string_view detail = {});
+    explicit EntityTraceScope(std::string_view operation, std::string_view detail = {});
+    explicit EntityTraceScope(EntityTrace saved);
+    ~EntityTraceScope();
+    EntityTraceScope(EntityTraceScope const&) = delete;
+    EntityTraceScope& operator=(EntityTraceScope const&) = delete;
+
+    [[nodiscard]] static EntityTrace capture(EntityTrace const& prefix = {});
+private:
+    using Link = std::optional<std::reference_wrapper<EntityTraceScope const>>;
+    static thread_local Link gCurrent;
+    Link previous_;
+    std::optional<std::reference_wrapper<Entity const>> entity_;
+    EntityId id_ = NULL_ENTITY_ID;
+    std::string_view operation_;
+    std::string_view detail_;
+    EntityTrace saved_;
+};
+
+[[nodiscard]] inline EntityTrace capture_entity_trace() {
+    return EntityTraceScope::capture();
+}
+[[nodiscard]] StarException with_entity_trace(StarException error);
 
 // Borrowed only during the call. A packet or a failed init may have an assigned
 // ID before an Entity exists or after it has already rolled its binding back.
@@ -359,6 +402,10 @@ using ::Star::with_entity_context;
 using ::Star::add_entity_asset;
 using ::Star::add_entity_image;
 using ::Star::EntityDiagnosticBinding;
+using ::Star::EntityTrace;
+using ::Star::EntityTraceScope;
+using ::Star::capture_entity_trace;
+using ::Star::with_entity_trace;
 using ::Star::init_entity_with_context;
 using ::Star::uninit_entity_with_context;
 using ::Star::EntityExceptionTag;

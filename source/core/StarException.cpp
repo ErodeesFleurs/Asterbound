@@ -86,6 +86,28 @@ void ExceptionSummary::EntityDetail::append_to(TextBuffer& buffer) const {
         std::format_to(std::back_inserter(buffer), "\n    World: {:?}", world);
 }
 
+void ExceptionSummary::TriggerChain::append_to(TextBuffer& buffer) const {
+    buffer.append("\n  Trigger chain:");
+    if (truncated)
+        buffer.append(" (earlier steps omitted)");
+    if (cycle)
+        buffer.append(" (cycle collapsed)");
+    for (auto const& frame : frames) {
+        buffer.append("\n    ");
+        if (!frame.type.empty())
+            buffer.append(frame.type);
+        if (frame.id)
+            std::format_to(std::back_inserter(buffer), " #{}", *frame.id);
+        if (!frame.name.empty())
+            std::format_to(std::back_inserter(buffer), " {:?}", frame.name);
+        if (!frame.type.empty() || frame.id)
+            buffer.append(": ");
+        buffer.append(frame.operation);
+        if (!frame.detail.empty())
+            std::format_to(std::back_inserter(buffer), " {:?}", frame.detail);
+    }
+}
+
 std::string ExceptionSummary::JsonDetail::path() const {
     if (!first)
         return "$";

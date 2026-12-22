@@ -641,7 +641,8 @@ const GameTestRegistration THREAD_BATCH_FAILURE(
         auto second = component.thread_pass_message("worker", "later", {});
         auto third = component.thread_pass_message("worker", "missing", {});
         auto result = expect_logged_failure([&] { return component.update<LuaValue>(); },
-                                            "local batch failure");
+                                            "local batch failure",
+                                            {"thread \"worker\"", "sendParentMessage \"fail\""});
         ASSERT_FALSE(result);
         EXPECT_TRUE(result.error().is<LuaException>());
         EXPECT_FALSE(component.initialized());
@@ -1063,6 +1064,46 @@ const GameTestRegistration NPC_APPEARANCE_TRANSACTION(
         EXPECT_TRUE((*replica)->portrait(PortraitMode::Full));
     });
 
+const GameTestRegistration BOUNDED_ENTITY_TRIGGERS(
+    "EntityDiagnostic", "RepeatedCallsAreBoundedAndDoNotLeakAcrossDispatch", [](GameTest&) {
+        using Chain = ExceptionSummary::TriggerChain;
+        EntityTrace saved;
+        {
+            EntityTraceScope caller(17, "message", "open");
+            EntityTraceScope target(19, "callScriptedEntity", "check");
+            EntityTraceScope reentry(17, "message", "open");
+            EntityTraceScope duplicate(17, "message", "open");
+            saved = capture_entity_trace();
+        }
+        ASSERT_TRUE(saved);
+        EXPECT_TRUE(saved->cycle);
+        ASSERT_EQ(saved->frames.size(), 2u);
+        EXPECT_EQ(saved->frames.front().id, 17);
+        EXPECT_EQ(saved->frames.back().id, 19);
+        EXPECT_FALSE(capture_entity_trace());
+        EntityTraceScope unrelated(42, "update");
+        {
+            EntityTraceScope resumed(saved);
+            EntityTraceScope hidden(21, "thread", "00112233445566778899aabbccddeeff");
+            auto diagnostic = with_entity_trace(EntityException("failed", false));
+            EXPECT_FALSE(diagnostic.what().contains("00112233"));
+            EXPECT_FALSE(diagnostic.what().contains("#42"));
+            EXPECT_TRUE(diagnostic.what().contains("cycle collapsed"));
+            auto nest = [](auto&& self, int depth) -> EntityTrace {
+                EntityTraceScope frame(100 + depth, "invoke");
+                return depth ? self(self, depth - 1) : capture_entity_trace();
+            };
+            auto deep = nest(nest, int(Chain::MAX_DEPTH) + 1);
+            ASSERT_TRUE(deep && deep->truncated);
+            ASSERT_EQ(deep->frames.size(), Chain::MAX_DEPTH);
+            EXPECT_EQ(deep->frames.back().id, 100);
+        }
+        auto restored = capture_entity_trace();
+        ASSERT_TRUE(restored);
+        ASSERT_EQ(restored->frames.size(), 1u);
+        EXPECT_EQ(restored->frames.front().id, 42);
+    });
+
 const GameTestRegistration NESTED_ENTITY_SCRIPT_DIAGNOSTICS(
     "EntityDiagnostic", "ScriptFailureIdentifiesCalleeAndLeavesCallerUsable",
     [](GameTest& fixture) {
@@ -1083,7 +1124,9 @@ const GameTestRegistration NESTED_ENTITY_SCRIPT_DIAGNOSTICS(
                     Star::format("world.callScriptedEntity({}, 'explode'); return true", id));
             },
             "callee fault",
-            {std::format("Entity: stagehand #{} (Master)", id), "Stage: lua.invoke", "explode"});
+            {std::format("Entity: stagehand #{} (Master)", id), "Stage: lua.invoke",
+             "Trigger chain:", std::format("npc #{}", setup->npc->entity_id()),
+             "callScriptedEntity \"explode\""});
         ASSERT_TRUE(called && *called);
         EXPECT_EQ(std::get<LuaBoolean>(**called), true);
         auto caller = expect_logged_failure(
@@ -1094,6 +1137,55 @@ const GameTestRegistration NESTED_ENTITY_SCRIPT_DIAGNOSTICS(
         EXPECT_FALSE(*caller);
         auto healthy = setup->npc->eval_script("return true");
         ASSERT_TRUE(healthy && *healthy);
+    });
+
+const GameTestRegistration ENTITY_MESSAGE_CONTINUATION(
+    "EntityDiagnostic", "CompletionRetainsTheOriginalEntityMessageAcrossLuaEntries",
+    [](GameTest& fixture) {
+        auto setup = npc_recovery_world(fixture.root());
+        ASSERT_TRUE(setup);
+        auto closed = make_scope_exit([&] { EXPECT_TRUE(setup->world->close()); });
+        auto target =
+            Stagehand::create(fixture.root(), JsonObject{{"type", "responder"},
+                                                         {"position", JsonArray{1024, 1024}},
+                                                         {"scripts", JsonArray{}}});
+        ASSERT_TRUE(target);
+        ASSERT_TRUE(setup->world->add_entity(*target));
+        ASSERT_TRUE((*target)->eval_script(R"LUA(
+            message.setHandler("ask", function() return 23 end)
+            message.setHandler("bad", function() error("responder fault", 0) end)
+        )LUA"));
+        auto id = (*target)->entity_id();
+        LuaEntityScript sender(fixture.root());
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(sender.uninit()); });
+        ASSERT_TRUE(sender.init(*setup->world, *setup->npc));
+        ASSERT_TRUE(sender.eval<LuaValue>(
+            Star::format("request = world.sendEntityMessage({}, 'ask', 'private-argument')", id)));
+        ASSERT_TRUE(sender.eval<LuaValue>(R"LUA(
+            script.onCompletion(request, function(p)
+              assert(p:result() == 23)
+              error("reply fault", 0)
+            end)
+        )LUA"));
+        auto bad = expect_logged_failure(
+            [&] {
+                return sender.eval<LuaValue>(
+                    Star::format("world.sendEntityMessage({}, 'bad'); return true", id));
+            },
+            "responder fault",
+            {"Stage: lua.message", "sendEntityMessage \"bad\"",
+             std::format("npc #{}", setup->npc->entity_id())});
+        ASSERT_TRUE(bad);
+        auto completed = expect_logged_failure([&] { return sender.update(); }, "reply fault",
+                                               {"Stage: lua.callback",
+                                                std::format("#{}: sendEntityMessage \"ask\"", id),
+                                                "onCompletion"});
+        ASSERT_FALSE(completed);
+        auto const& diagnostic = completed.error();
+        EXPECT_FALSE(diagnostic.what().contains("private-argument"));
+        EXPECT_FALSE(diagnostic.what().contains("sendEntityMessage \"bad\""));
+        ASSERT_TRUE(diagnostic.diagnostic_summary()->entity);
+        EXPECT_EQ(diagnostic.diagnostic_summary()->entity->id, setup->npc->entity_id());
     });
 
 const GameTestRegistration LUA_SESSION_OWNER_LIFETIME(
@@ -1133,12 +1225,16 @@ const GameTestRegistration LUA_SESSION_OWNER_LIFETIME(
         auto request = RpcPromise<Json>::make_pair();
         ASSERT_TRUE(component.context()->set("request", request.first));
         ASSERT_TRUE(component.eval<LuaValue>(R"LUA(
-            script.onCompletion(request, function() error("completion fault", 0) end)
+            message.setHandler("arm", function()
+              script.onCompletion(request, function() error("completion fault", 0) end)
+            end)
         )LUA"));
+        ASSERT_TRUE(component.handle_message("arm", true));
         ASSERT_TRUE(request.second.fulfill(Json(true)));
         setup->npc->set_position({1010, 1011});
-        auto completed = expect_logged_failure([&] { return component.update(); },
-                                               "completion fault", {"Stage: lua.callback"});
+        auto completed =
+            expect_logged_failure([&] { return component.update(); }, "completion fault",
+                                  {"Stage: lua.callback", "message \"arm\"", "onCompletion"});
         ASSERT_FALSE(completed);
         EXPECT_TRUE(completed.error().is<LuaScriptError>());
         auto origin = completed.error().diagnostic_summary()->entity;
@@ -1475,9 +1571,12 @@ const GameTestRegistration WORKER_STARTUP_FAILURE(
     "LuaComponentLifecycle", "ActualFailedWorkerSettlesMessagesAndPublishesRecyclableOnExit",
     [](GameTest& fixture) {
         LuaMessageScript parent(fixture.root());
-        auto created =
-            ScriptableThread::create(JsonObject{{"name", "startup-failure"}, {"scripts", false}},
-                                     parent);
+        auto created = [&] {
+            EntityTraceScope creator(127, "message", "launch");
+            return ScriptableThread::create(JsonObject{{"name", "startup-failure"},
+                                                       {"scripts", false}},
+                                            parent);
+        }();
         ASSERT_TRUE(created) << created.error().what();
         auto worker = std::move(*created);
         auto cleanup = make_scope_exit([&] { EXPECT_TRUE(worker->stop()); });
@@ -1496,7 +1595,10 @@ const GameTestRegistration WORKER_STARTUP_FAILURE(
             ASSERT_TRUE(joined);
             EXPECT_TRUE(*joined);
         }
-        EXPECT_EQ(errors.size(), 1);
+        ASSERT_EQ(errors.size(), 1);
+        std::string_view logged = errors.GetTestPartResult(0).message();
+        EXPECT_TRUE(logged.contains("#127: message \"launch\"")) << logged;
+        EXPECT_TRUE(logged.contains("thread \"startup-failure\"")) << logged;
         EXPECT_TRUE(worker->error_occurred());
         EXPECT_TRUE(worker->should_expire());
         EXPECT_TRUE(worker->is_joined());

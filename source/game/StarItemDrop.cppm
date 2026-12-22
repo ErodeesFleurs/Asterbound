@@ -84,6 +84,7 @@ public:
 
     EntityType entity_type() const override;
     void describe_entity(ExceptionSummary::EntityDetail& detail) const override;
+    std::string_view trace_name() const noexcept override;
 
     [[nodiscard]]
     std::expected<void, StarException> init(World& world, EntityId entityId,

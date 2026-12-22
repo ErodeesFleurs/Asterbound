@@ -287,6 +287,7 @@ public:
     set_property(String const& propertyName, Json const& property) = 0;
 
     virtual void timer(float delay, WorldAction worldAction) = 0;
+    [[nodiscard]] static WorldAction trace_timer(WorldAction action);
     virtual double epoch_time() const = 0;
     virtual std::uint32_t day() const = 0;
     virtual float day_length() const = 0;
@@ -310,6 +311,9 @@ public:
                         JsonArray const& args = {}) = 0;
 
     // Helper non-virtual methods.
+    [[nodiscard]] std::expected<RpcPromise<Json>, StarException>
+    send_script_message(std::variant<EntityId, String> const& target, String const& message,
+                        JsonArray const& args);
 
     bool is_server() const;
     bool is_client() const;

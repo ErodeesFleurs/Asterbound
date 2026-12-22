@@ -614,6 +614,7 @@ EntityMap::update_entries_(LiveCallback const& callback, SortOrder const& sortOr
             if (!slot.handle.generation)
                 continue;
             if (callback) {
+                EntityTraceScope trace(*slot.owner, "update");
                 auto result = callback(slot.handle, slot.owner);
                 mark(callbacks);
                 if (!result)

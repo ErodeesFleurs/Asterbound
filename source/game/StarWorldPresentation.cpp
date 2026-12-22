@@ -330,6 +330,7 @@ std::expected<void, StarException> WorldClient::retire_entity_(EntityId entityId
     std::optional<DetachedProjectileEffects> detachedProjectile;
     std::optional<StarException> projectileFailure;
     if (andDie) {
+        EntityTraceScope trace(*entity, "destroy");
         ClientRenderCallback renderCallback(std::nullopt);
         NullRenderCallback hiddenEvents;
         bool hidden = presentation_.hidden.contains(entityId);
@@ -438,6 +439,7 @@ std::expected<void, StarException> WorldClient::collect_detached_projectile_effe
         RenderCallback& sink = pending.hidden
                                    ? static_cast<RenderCallback&>(hidden)
                                    : static_cast<RenderCallback&>(presentation_.eventSink);
+        EntityTraceScope trace(*pending.source, "destroy");
         std::expected<void, StarException> drained;
         if (pending.collectLive) {
             drained = pending.source->collect_render_events(sink);

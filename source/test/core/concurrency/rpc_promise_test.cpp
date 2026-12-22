@@ -157,6 +157,32 @@ TEST(RpcPromiseTest, LazyWrapperCachesAcrossAllObservers) {
     EXPECT_EQ(calls, 1);
 }
 
+TEST(RpcPromiseTest, LazyFailureKeepsItsDelegatedObserverWithoutTaggingOtherConsumers) {
+    auto source = RpcPromise<int>::make_fulfilled(3);
+    auto sender = source;
+    auto trace = std::make_shared<ExceptionSummary::TriggerChain>();
+    trace->frames.push_back({42, "object", {}, "sendEntityMessage", {}});
+    sender.set_trigger_trace(trace);
+    auto fail = [](int) -> std::expected<int, StarException> {
+        return std::unexpected(StarException("failed projection", false));
+    };
+    auto projected = sender.wrap(fail);
+    ASSERT_TRUE(projected);
+    auto [reply, keeper] = RpcPromise<int>::make_pair();
+    ASSERT_TRUE(keeper.chain(*projected));
+    std::stop_source lifetime;
+    auto view = reply.with_cancellation(lifetime.get_token(), "closed");
+    ASSERT_TRUE(view);
+    auto result = view->result();
+    ASSERT_FALSE(result);
+    EXPECT_TRUE(result.error().what().contains("object #42: sendEntityMessage"));
+    auto unrelated = source.wrap(fail);
+    ASSERT_TRUE(unrelated);
+    auto other = unrelated->status();
+    ASSERT_FALSE(other);
+    EXPECT_FALSE(other.error().diagnostic_summary()->triggers);
+}
+
 TEST(RpcPromiseTest, FailingWrapperRemainsQueryable) {
     auto source = RpcPromise<int>::make_fulfilled(8);
     int calls = 0;

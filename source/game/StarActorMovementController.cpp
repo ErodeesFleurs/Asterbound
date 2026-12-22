@@ -185,17 +185,20 @@ ActorMovementParameters::create(Json const& config) {
         return value;
 
     Json collision, standing, crouching;
-    auto physics = read_fields(
-        config, optional("mass", value.mass), optional("gravityMultiplier", value.gravityMultiplier),
-        optional("liquidBuoyancy", value.liquidBuoyancy), optional("airBuoyancy", value.airBuoyancy),
-        optional("bounceFactor", value.bounceFactor),
-        optional("stopOnFirstBounce", value.stopOnFirstBounce),
-        optional("enableSurfaceSlopeCorrection", value.enableSurfaceSlopeCorrection),
-        optional("slopeSlidingFactor", value.slopeSlidingFactor),
-        optional("maxMovementPerStep", value.maxMovementPerStep),
-        optional("maximumCorrection", value.maximumCorrection), optional("speedLimit", value.speedLimit),
-        if_present("collisionPoly", collision), if_present("standingPoly", standing),
-        if_present("crouchingPoly", crouching));
+    auto physics =
+        read_fields(config, optional("mass", value.mass),
+                    optional("gravityMultiplier", value.gravityMultiplier),
+                    optional("liquidBuoyancy", value.liquidBuoyancy),
+                    optional("airBuoyancy", value.airBuoyancy),
+                    optional("bounceFactor", value.bounceFactor),
+                    optional("stopOnFirstBounce", value.stopOnFirstBounce),
+                    optional("enableSurfaceSlopeCorrection", value.enableSurfaceSlopeCorrection),
+                    optional("slopeSlidingFactor", value.slopeSlidingFactor),
+                    optional("maxMovementPerStep", value.maxMovementPerStep),
+                    optional("maximumCorrection", value.maximumCorrection),
+                    optional("speedLimit", value.speedLimit),
+                    if_present("collisionPoly", collision), if_present("standingPoly", standing),
+                    if_present("crouchingPoly", crouching));
     if (!physics)
         return std::unexpected(std::move(physics.error()));
 
@@ -213,31 +216,36 @@ ActorMovementParameters::create(Json const& config) {
         value.crouchingPoly = std::move(*crouchingPoly);
     }
 
-    auto movement = read_fields(
-        config, optional("stickyCollision", value.stickyCollision),
-        optional("stickyForce", value.stickyForce), optional("walkSpeed", value.walkSpeed),
-        optional("runSpeed", value.runSpeed), optional("flySpeed", value.flySpeed),
-        optional("airFriction", value.airFriction), optional("liquidFriction", value.liquidFriction),
-        optional("minimumLiquidPercentage", value.minimumLiquidPercentage),
-        optional("liquidImpedance", value.liquidImpedance),
-        optional("normalGroundFriction", value.normalGroundFriction),
-        optional("ambulatingGroundFriction", value.ambulatingGroundFriction),
-        optional("groundForce", value.groundForce), optional("airForce", value.airForce),
-        optional("liquidForce", value.liquidForce),
-        defaulted("airJumpProfile", value.airJumpProfile, {}, ActorJumpProfile::create),
-        defaulted("liquidJumpProfile", value.liquidJumpProfile, {}, ActorJumpProfile::create),
-        optional("fallStatusSpeedMin", value.fallStatusSpeedMin),
-        optional("fallThroughSustainFrames", value.fallThroughSustainFrames),
-        optional("maximumPlatformCorrection", value.maximumPlatformCorrection),
-        optional("maximumPlatformCorrectionVelocityFactor",
-                 value.maximumPlatformCorrectionVelocityFactor),
-        optional("physicsEffectCategories", value.physicsEffectCategories),
-        optional("groundMovementMinimumSustain", value.groundMovementMinimumSustain),
-        optional("groundMovementMaximumSustain", value.groundMovementMaximumSustain),
-        optional("groundMovementCheckDistance", value.groundMovementCheckDistance),
-        optional("collisionEnabled", value.collisionEnabled),
-        optional("frictionEnabled", value.frictionEnabled),
-        optional("gravityEnabled", value.gravityEnabled), optional("pathExploreRate", value.pathExploreRate));
+    auto movement =
+        read_fields(config, optional("stickyCollision", value.stickyCollision),
+                    optional("stickyForce", value.stickyForce),
+                    optional("walkSpeed", value.walkSpeed), optional("runSpeed", value.runSpeed),
+                    optional("flySpeed", value.flySpeed),
+                    optional("airFriction", value.airFriction),
+                    optional("liquidFriction", value.liquidFriction),
+                    optional("minimumLiquidPercentage", value.minimumLiquidPercentage),
+                    optional("liquidImpedance", value.liquidImpedance),
+                    optional("normalGroundFriction", value.normalGroundFriction),
+                    optional("ambulatingGroundFriction", value.ambulatingGroundFriction),
+                    optional("groundForce", value.groundForce),
+                    optional("airForce", value.airForce),
+                    optional("liquidForce", value.liquidForce),
+                    defaulted("airJumpProfile", value.airJumpProfile, {}, ActorJumpProfile::create),
+                    defaulted("liquidJumpProfile", value.liquidJumpProfile, {},
+                              ActorJumpProfile::create),
+                    optional("fallStatusSpeedMin", value.fallStatusSpeedMin),
+                    optional("fallThroughSustainFrames", value.fallThroughSustainFrames),
+                    optional("maximumPlatformCorrection", value.maximumPlatformCorrection),
+                    optional("maximumPlatformCorrectionVelocityFactor",
+                             value.maximumPlatformCorrectionVelocityFactor),
+                    optional("physicsEffectCategories", value.physicsEffectCategories),
+                    optional("groundMovementMinimumSustain", value.groundMovementMinimumSustain),
+                    optional("groundMovementMaximumSustain", value.groundMovementMaximumSustain),
+                    optional("groundMovementCheckDistance", value.groundMovementCheckDistance),
+                    optional("collisionEnabled", value.collisionEnabled),
+                    optional("frictionEnabled", value.frictionEnabled),
+                    optional("gravityEnabled", value.gravityEnabled),
+                    optional("pathExploreRate", value.pathExploreRate));
     if (!movement)
         return std::unexpected(std::move(movement.error()));
     return value;
@@ -456,16 +464,16 @@ ActorMovementModifiers::create(Json const& config) {
     if (config.is_null())
         return value;
 
-    auto fields = read_fields(
-        config, defaulted("groundMovementModifier", value.groundMovementModifier, 1.0f),
-        defaulted("liquidMovementModifier", value.liquidMovementModifier, 1.0f),
-        defaulted("speedModifier", value.speedModifier, 1.0f),
-        defaulted("airJumpModifier", value.airJumpModifier, 1.0f),
-        defaulted("liquidJumpModifier", value.liquidJumpModifier, 1.0f),
-        defaulted("runningSuppressed", value.runningSuppressed, false),
-        defaulted("jumpingSuppressed", value.jumpingSuppressed, false),
-        defaulted("facingSuppressed", value.facingSuppressed, false),
-        defaulted("movementSuppressed", value.movementSuppressed, false));
+    auto fields =
+        read_fields(config, defaulted("groundMovementModifier", value.groundMovementModifier, 1.0f),
+                    defaulted("liquidMovementModifier", value.liquidMovementModifier, 1.0f),
+                    defaulted("speedModifier", value.speedModifier, 1.0f),
+                    defaulted("airJumpModifier", value.airJumpModifier, 1.0f),
+                    defaulted("liquidJumpModifier", value.liquidJumpModifier, 1.0f),
+                    defaulted("runningSuppressed", value.runningSuppressed, false),
+                    defaulted("jumpingSuppressed", value.jumpingSuppressed, false),
+                    defaulted("facingSuppressed", value.facingSuppressed, false),
+                    defaulted("movementSuppressed", value.movementSuppressed, false));
     if (!fields)
         return std::unexpected(std::move(fields.error()));
     return value;
@@ -1795,7 +1803,8 @@ PathController::validate_edge_(ActorMovementController& movementController,
                 auto arg = world.lua_root()->lua_engine().create_string("closedDoor");
                 if (!arg)
                     return std::unexpected(std::move(arg.error()));
-                auto response = object->call_script("hasCapability", LuaVariadic<LuaValue>{*arg});
+                auto response =
+                    object->dispatch_script("hasCapability", LuaVariadic<LuaValue>{*arg});
                 if (!response)
                     return std::unexpected(std::move(response.error()));
                 if (*response && std::holds_alternative<LuaBoolean>(**response) &&

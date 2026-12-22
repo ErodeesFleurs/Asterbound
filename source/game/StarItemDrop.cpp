@@ -271,6 +271,10 @@ EntityType ItemDrop::entity_type() const {
     return EntityType::ItemDrop;
 }
 
+std::string_view ItemDrop::trace_name() const noexcept {
+    return item_->name_ref().utf8();
+}
+
 void ItemDrop::describe_entity(ExceptionSummary::EntityDetail& detail) const {
     detail.name = item_->name_ref().utf8();
     detail.fields.emplace_back("Count", std::format("{}", item_->count()));

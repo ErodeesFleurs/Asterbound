@@ -459,6 +459,10 @@ EntityType Object::entity_type() const {
     return EntityType::Object;
 }
 
+std::string_view Object::trace_name() const noexcept {
+    return config_->name.utf8();
+}
+
 void Object::describe_entity(ExceptionSummary::EntityDetail& detail) const {
     detail.name = config_->name.utf8();
     add_entity_asset(detail, config_->origin);

@@ -214,6 +214,9 @@ std::expected<void, StarException> Logger::log_exception(LogLevel level, std::st
                    (other.entity == summary->entity ||
                     (other.entity && summary->entity &&
                      other.entity->same_origin(*summary->entity))) &&
+                   (other.triggers == summary->triggers ||
+                    (other.triggers && summary->triggers &&
+                     *other.triggers == *summary->triggers)) &&
                    (other.json == summary->json ||
                     (other.json && summary->json && *other.json == *summary->json)) &&
                    std::ranges::equal(other.locations, summary->locations,

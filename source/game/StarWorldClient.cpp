@@ -469,7 +469,7 @@ void WorldClient::timer(float delay, WorldAction worldAction) {
     if (!in_world())
         return;
 
-    simulation_.schedule(delay, std::move(worldAction));
+    simulation_.schedule(delay, trace_timer(std::move(worldAction)));
 }
 
 std::expected<std::shared_ptr<Entity>, StarException>

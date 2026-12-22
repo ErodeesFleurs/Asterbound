@@ -399,6 +399,8 @@ StarException LuaBaseComponent::execution_error_(StarException error, StringView
         }
         if (entityOwner_ && !error.diagnostic_summary()->entity)
             error = with_entity_context(std::move(error), entityOwner_->get(), stage);
+        else if (!entityOwner_)
+            error = with_entity_trace(std::move(error));
         return std::move(error).with_context(std::move(context));
     };
     switch (operation) {
@@ -618,11 +620,15 @@ std::expected<LuaCallbacks, StarException> LuaBaseComponent::make_threads_callba
                                             if (thread->get()->should_expire())
                                                 return RpcPromise<Json>::make_failed(
                                                     "Thread is stopped");
+                                            EntityTraceScope worker("thread", name.utf8());
+                                            EntityTraceScope request("sendMessage", message.utf8());
                                             auto pair = RpcPromise<Json>::make_pair();
+                                            pair.first.set_trigger_trace(capture_entity_trace());
                                             if (auto passed = thread->get()->pass_message(
                                                     {.message = message,
                                                      .args = JsonArray::from(std::move(args)),
-                                                     .promise = pair.second});
+                                                     .promise = pair.second,
+                                                     .trace = pair.first.trigger_trace()});
                                                 !passed)
                                                 return std::unexpected(std::move(passed.error()));
                                             return pair.first;
@@ -721,6 +727,9 @@ void LuaScriptUpdate::destroy() {
                 callbacks.register_callback("onCompletion",
                                             [&self = *this](RpcPromise<Json> promise,
                                                             LuaFunction callback) {
+                                                EntityTraceScope registration("onCompletion");
+                                                promise.set_trigger_trace(EntityTraceScope::capture(
+                                                    promise.trigger_trace()));
                                                 self.completions_.push_back(
                                                     {std::move(promise), std::move(callback)});
                                             });
@@ -754,11 +763,17 @@ bool LuaScriptUpdate::update_ready() const {
 
 RpcPromise<Json> LuaScriptUpdate::thread_pass_message(String const& thread, String const& message,
                                                       JsonArray const& args) {
+    EntityTraceScope origin("thread", thread.utf8());
+    EntityTraceScope send("sendParentMessage", message.utf8());
     auto pair = RpcPromise<Json>::make_pair();
+    pair.first.set_trigger_trace(capture_entity_trace());
     std::unique_lock locker(threadMessageMutex_, std::defer_lock);
     lock_with_diagnostics(locker);
-    threadMessages_.push_back(
-        {.originThread = thread, .message = message, .args = args, .promise = pair.second});
+    threadMessages_.push_back({.originThread = thread,
+                               .message = message,
+                               .args = args,
+                               .promise = pair.second,
+                               .trace = pair.first.trigger_trace()});
     return pair.first;
 }
 
@@ -770,9 +785,10 @@ std::expected<void, StarException> LuaScriptUpdate::drain_completions_() {
     };
     auto entry = completions_.begin();
     for (auto remaining = completions_.size(); remaining && !retiring(); --remaining) {
+        EntityTraceScope parent(entry->promise.trigger_trace());
         auto finished = entry->promise.finished();
         if (!finished)
-            return std::unexpected(std::move(finished.error()));
+            return std::unexpected(with_entity_trace(std::move(finished.error())));
         if (!*finished || retiring()) {
             ++entry;
             continue;
@@ -794,6 +810,7 @@ std::expected<void, StarException> LuaScriptUpdate::drain_thread_messages_() {
     }
     std::optional<StarException> error;
     for (auto& message : messages) {
+        EntityTraceScope parent(message.trace);
         auto settled = settle_message_response(message.promise, handle_thread_message_(message),
                                                "Message not handled", error);
         if (!settled) {

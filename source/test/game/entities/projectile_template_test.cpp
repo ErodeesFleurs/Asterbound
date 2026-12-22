@@ -38,6 +38,79 @@ import star.world_server;
 
 using namespace Star;
 
+const GameTestRegistration PROJECTILE_SOURCE_TRACE(
+    "ProjectileLifecycle", "DelayedChildKeepsOriginalShooterAndGenerator", [](GameTest& fixture) {
+        auto& root = fixture.root();
+        auto storage = File::ephemeral_file(root.random());
+        ASSERT_TRUE(storage);
+        auto world = WorldServer::create(root, Vec2U(2048, 2048), std::move(*storage));
+        ASSERT_TRUE(world);
+        auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
+        auto database = root.content().get<ProjectileDatabase>();
+        ASSERT_TRUE(database);
+        auto shooter = (*database)->create_projectile("grenade");
+        auto alternate = (*database)->create_projectile("grenade");
+        ASSERT_TRUE(shooter && alternate);
+        ASSERT_TRUE((*world)->add_entity(*shooter, 101));
+        ASSERT_TRUE((*world)->add_entity(*alternate, 102));
+        auto parameters = Json::parse(R"({
+          "actionOnReap":[{"action":"projectile","type":"grenade","delaySteps":1,
+                           "config":{"periodicActions":[{"time":"invalid"}]}}],
+          "actionOnHit":[], "actionOnTimeout":[]
+        })");
+        ASSERT_TRUE(parameters);
+        auto parent = (*database)->create_projectile("grenade", *parameters);
+        ASSERT_TRUE(parent);
+        (*parent)->set_source_entity(101, false);
+        {
+            EntityTraceScope launcher("launcher");
+            ASSERT_TRUE((*world)->add_entity(*parent, 103));
+        }
+        auto has = [](EntityTrace const& trace, std::string_view operation,
+                      std::optional<EntityId> id = {}) {
+            return trace && std::ranges::any_of(trace->frames, [&](auto const& frame) {
+                return frame.operation == operation && (!id || frame.id == id);
+            });
+        };
+        EXPECT_TRUE(has((*parent)->spawn_trace(), "shooter", 101));
+        (*parent)->set_source_entity(102, true);
+        EXPECT_TRUE(has((*parent)->spawn_trace(), "shooter", 102));
+        EXPECT_FALSE(has((*parent)->spawn_trace(), "shooter", 101));
+        (*parent)->set_source_entity(NULL_ENTITY_ID, false);
+        EXPECT_FALSE(has((*parent)->spawn_trace(), "shooter"));
+        EXPECT_TRUE(has((*parent)->spawn_trace(), "launcher"));
+        (*parent)->set_source_entity(101, false);
+
+        std::weak_ptr<Projectile> retiredParent = *parent;
+        std::weak_ptr<Projectile> retiredShooter = *shooter;
+        ASSERT_TRUE((*world)->remove_entity(103, true));
+        ASSERT_TRUE((*world)->remove_entity(101, false));
+        parent->reset();
+        shooter->reset();
+        EXPECT_TRUE(retiredParent.expired());
+        EXPECT_TRUE(retiredShooter.expired());
+        {
+            EntityTraceScope unrelated("replacement");
+            auto replacement = (*database)->create_projectile("grenade");
+            ASSERT_TRUE(replacement);
+            ASSERT_TRUE((*world)->add_entity(*replacement, 101));
+        }
+        // The delayed child fails during init, after resolving the gameplay source.
+        // Retrying its timer must report the same history, not the current ID owner.
+        for (int attempt = 0; attempt < 2; ++attempt) {
+            auto result = (*world)->update(0.05f);
+            ASSERT_FALSE(result);
+            auto const& summary = *result.error().diagnostic_summary();
+            ASSERT_TRUE(summary.entity);
+            EXPECT_EQ(summary.entity->stage, "init");
+            EXPECT_EQ(summary.entity->name, "grenade");
+            EXPECT_TRUE(has(summary.triggers, "launcher"));
+            EXPECT_TRUE(has(summary.triggers, "shooter", 101));
+            EXPECT_TRUE(has(summary.triggers, "spawnProjectile", 103));
+            EXPECT_FALSE(has(summary.triggers, "replacement"));
+        }
+    });
+
 const GameTestRegistration PROJECTILE_TEMPLATE_CONTRACTS(
     "ProjectileLifecycle", "NormalizedTemplatesPreserveCatalogAndWire", [](GameTest& fixture) {
         TestDirectory directory(fixture.root().random());

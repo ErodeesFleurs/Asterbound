@@ -3939,6 +3939,7 @@ std::expected<void, StarException> WorldServer::remove_entity(EntityId entityId,
     }
 
     if (andDie) {
+        EntityTraceScope trace(*entity, "destroy");
         auto result441 = entity->destroy(std::nullopt);
         if (!result441)
             return std::unexpected(
@@ -4128,7 +4129,7 @@ std::expected<void, StarException> WorldServer::set_property(String const& prope
 }
 
 void WorldServer::timer(float delay, WorldAction worldAction) {
-    simulation_.schedule(delay, std::move(worldAction));
+    simulation_.schedule(delay, trace_timer(std::move(worldAction)));
 }
 
 std::expected<void, StarException> WorldServer::start_flying_sky(bool enterHyperspace,

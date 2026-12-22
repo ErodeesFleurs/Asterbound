@@ -18,6 +18,7 @@ import star.rpc_promise;
 import star.lua_root;
 import star.lua_converters;
 import star.lua_game_converters;
+import star.entity;
 import star.world;
 import star.algorithm;
 
@@ -253,6 +254,7 @@ private:
         String message;
         LuaVariadic<Json> args;
         RpcPromiseKeeper<Json> promise;
+        EntityTrace trace;
     };
     struct Completion {
         RpcPromise<Json> promise;
@@ -308,6 +310,12 @@ template <typename Ret, typename Function>
 [[nodiscard]] std::expected<std::optional<Ret>, StarException>
 LuaBaseComponent::execute(StringView name, Operation operation, ErrorPolicy policy,
                           Function&& function, Entry entry) {
+    // The periodic dispatcher itself does not call Lua; the selected invocation,
+    // callback or message inside it records the actual executing owner.
+    std::optional<EntityTraceScope> owner;
+    if (entityOwner_ && operation != Operation::Update && operation != Operation::Lookup)
+        owner.emplace(entityOwner_->get(), operation == Operation::Message ? "message" : "lua",
+                      operation == Operation::Eval ? "eval" : name.utf8());
     // Pin before checking the session: replacement, dispatch and deferred
     // teardown must agree even when a nested native callback publishes content.
     auto& runtime = content();

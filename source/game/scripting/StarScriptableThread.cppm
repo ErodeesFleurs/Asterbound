@@ -8,6 +8,7 @@ import star.lua;
 import star.thread;
 import star.lua_root;
 import star.content_runtime;
+import star.entity;
 import star.lua_components;
 import star.game_types;
 import star.message_types;
@@ -23,6 +24,7 @@ public:
         String message;
         JsonArray args;
         RpcPromiseKeeper<Json> promise;
+        EntityTrace trace = {};
     };
 
     using ScriptComponent = LuaMessageScript;
@@ -60,6 +62,7 @@ private:
 
     std::shared_ptr<LuaRoot> luaRoot_;
     std::optional<ContentSnapshot> startupContent_;
+    EntityTrace creator_;
     StringMap<std::shared_ptr<ScriptableThread::ScriptComponent>> scriptContexts_;
 
     Json parameters_;

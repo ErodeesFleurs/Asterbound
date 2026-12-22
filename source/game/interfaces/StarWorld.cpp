@@ -1,5 +1,6 @@
 import std;
 import star.format;
+import star.string;
 import star.json;
 import star.id_map;
 import star.poly;
@@ -31,6 +32,7 @@ import star.lua_root;
 import star.force_regions;
 import star.root;
 import star.world_services;
+import star.simulation_boundary;
 import star.world;
 import star.scripted_entity;
 
@@ -40,6 +42,31 @@ import star.math_common;
 namespace Star {
 
 World::World(Root& root) : root_(root), services_(root) {}
+
+WorldAction World::trace_timer(WorldAction action) {
+    auto origin = capture_entity_trace();
+    if (!origin || !action)
+        return action;
+    return [origin = std::move(origin), action = std::move(action)](World& world) {
+        EntityTraceScope parent(origin);
+        EntityTraceScope timer("timer");
+        return action(world).transform_error(with_entity_trace);
+    };
+}
+
+std::expected<RpcPromise<Json>, StarException>
+World::send_script_message(std::variant<EntityId, String> const& target, String const& message,
+                           JsonArray const& args) {
+    // Unique target strings can be private player UUIDs.
+    EntityTraceScope send(std::holds_alternative<EntityId>(target) ? std::get<EntityId>(target)
+                                                                   : NULL_ENTITY_ID,
+                          "sendEntityMessage", message.utf8());
+    auto result = send_entity_message(target, message, args);
+    if (!result)
+        return std::unexpected(with_entity_trace(std::move(result.error())));
+    result->set_trigger_trace(EntityTraceScope::capture(result->trigger_trace()));
+    return result;
+}
 
 bool World::is_server() const {
     return connection() == SERVER_CONNECTION_ID;

@@ -161,12 +161,32 @@ struct ExceptionSummary {
         void append_to(TextBuffer& buffer) const;
     };
     std::shared_ptr<EntityDetail const> entity;
+
+    struct Trigger {
+        std::optional<std::int32_t> id;
+        std::string type;
+        std::string name;
+        std::string operation;
+        std::string detail;
+        bool operator==(Trigger const&) const = default;
+    };
+    struct TriggerChain {
+        static constexpr std::size_t MAX_DEPTH = 12;
+        std::vector<Trigger> frames;
+        bool truncated = false;
+        bool cycle = false;
+        bool operator==(TriggerChain const&) const = default;
+        void append_to(TextBuffer& buffer) const;
+    };
+    std::shared_ptr<TriggerChain const> triggers;
 };
 
 // Render the completed context only once, not at every intermediate cause.
 inline void append_diagnostic_details(TextBuffer& buffer, ExceptionSummary const& summary) {
     if (summary.entity)
         summary.entity->append_to(buffer);
+    if (summary.triggers)
+        summary.triggers->append_to(buffer);
     if (!summary.json)
         return;
     auto const& detail = *summary.json;

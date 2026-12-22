@@ -1037,6 +1037,119 @@ const GameTestRegistration REPLACEMENT_SURVIVES_TICK(
         EXPECT_TRUE(replacement->maybe_world());
     });
 
+const GameTestRegistration DAMAGE_DIAGNOSTICS(
+    "DamageManagerTest", "PreservesShooterAndAttributesLocalAndRemoteFailures",
+    [](GameTest& fixture) {
+        struct Target final : TickEntity {
+            using TickEntity::TickEntity;
+            std::expected<List<DamageNotification>, StarException>
+            apply_damage(DamageRequest const& request) override {
+                if (reject)
+                    return std::unexpected(EntityException("damage rejected", false));
+                return TickEntity::apply_damage(request);
+            }
+            bool reject = true;
+        };
+        struct Receiver final : TickEntity {
+            using TickEntity::TickEntity;
+            std::string_view trace_name() const noexcept override {
+                return "replacement";
+            }
+            std::expected<void, StarException> damaged_other(DamageNotification const&) override {
+                return std::unexpected(EntityException("notification rejected", false));
+            }
+        };
+
+        auto world = damage_world(fixture.root());
+        ASSERT_TRUE(world) << world.error().what();
+        Trace trace;
+        auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
+        DamageManager manager(**world, WorldReplayAccess::entities(**world), SERVER_CONNECTION_ID);
+        auto causing = std::make_shared<TickEntity>(fixture.root(), trace, TeamType::Friendly);
+        auto target = std::make_shared<Target>(fixture.root(), trace, TeamType::Enemy);
+        {
+            auto shooter = std::make_shared<TickEntity>(fixture.root(), trace, TeamType::Friendly);
+            ASSERT_TRUE((*world)->add_entity(shooter, 100));
+            EntityTraceScope launch(*shooter, "shooter", "original");
+            ASSERT_TRUE((*world)->add_entity(causing, 101));
+        }
+        ASSERT_TRUE((*world)->remove_entity(100, false));
+        auto receiver = std::make_shared<Receiver>(fixture.root(), trace, TeamType::Friendly);
+        ASSERT_TRUE((*world)->add_entity(receiver, 100));
+        ASSERT_TRUE((*world)->add_entity(target, 102));
+        auto source = damage_source(100);
+        source.damageType = DamageType::IgnoresDef;
+        causing->sources.push_back(source);
+        DamageRequest request{HitType::StrongHit, source.damageType, source.damage, {}, 100,
+                              source.damageSourceKind, {}};
+
+        auto check = [](auto const& result, EntityId id, std::string_view stage,
+                        std::string_view origin) {
+            ASSERT_FALSE(result);
+            auto const& summary = *result.error().diagnostic_summary();
+            ASSERT_TRUE(summary.entity);
+            EXPECT_EQ(summary.entity->id, id);
+            EXPECT_EQ(summary.entity->stage, stage);
+            ASSERT_TRUE(summary.triggers);
+            auto has = [&](EntityId actor, std::string_view operation, std::string_view detail) {
+                return std::ranges::any_of(summary.triggers->frames, [&](auto const& frame) {
+                    return frame.id == actor && frame.operation == operation &&
+                           frame.detail == detail;
+                });
+            };
+            if (origin == "damageSource")
+                EXPECT_TRUE(has(100, "shooter", "original"));
+            if (!origin.empty()) {
+                EXPECT_TRUE(has(101, origin, "IgnoresDef"));
+                EXPECT_TRUE(has(100, "attacker", ""));
+                EXPECT_FALSE(std::ranges::any_of(summary.triggers->frames, [](auto const& frame) {
+                    return frame.operation == "attacker" && frame.name == "replacement";
+                }));
+                if (stage != "queryHit")
+                    EXPECT_TRUE(has(102, "target", "StrongHit"));
+            }
+            if (stage == "damagedOther")
+                EXPECT_TRUE(has(102, "damageNotification", "test-hit"));
+            else if (stage != "queryHit")
+                EXPECT_TRUE(has(id, stage, "test-hit"));
+        };
+
+        target->onQuery = [](EntityId) -> std::expected<void, StarException> {
+            return std::unexpected(EntityException("query rejected", false));
+        };
+        check(manager.update(0), 102, "queryHit", "damageSource");
+
+        // A nested request must capture the outer query while it is active,
+        // without attributing the inner failure to queryHit on the way back.
+        target->onQuery = [&](EntityId id) {
+            return manager.push_remote_damage_request({101, id, request});
+        };
+        auto nested = manager.update(0);
+        check(nested, 102, "applyDamage", "damageSource");
+        ASSERT_FALSE(nested);
+        auto const& chain = nested.error().diagnostic_summary()->triggers;
+        ASSERT_TRUE(chain);
+        EXPECT_TRUE(std::ranges::any_of(chain->frames, [](auto const& frame) {
+            return frame.operation == "queryHit" && frame.id == 102;
+        }));
+        target->onQuery = {};
+        causing->onHit = [](EntityId) -> std::expected<void, StarException> {
+            return std::unexpected(EntityException("hit rejected", false));
+        };
+        check(manager.update(0), 101, "hitOther", "damageSource");
+        check(manager.push_remote_hit_request({101, 102, request}), 101, "hitOther", "remoteHit");
+        causing->onHit = {};
+        check(manager.update(1), 102, "applyDamage", "damageSource");
+        check(manager.push_remote_damage_request({101, 102, request}), 102, "applyDamage",
+              "remoteDamage");
+        target->reject = false;
+        check(manager.update(1), 100, "damagedOther", "damageSource");
+        DamageNotification notification{100, 102, {}, 3.5f, 3.5f, HitType::StrongHit,
+                                        source.damageSourceKind, "flesh"};
+        check(manager.push_remote_damage_notification({100, notification}), 100, "damagedOther", "");
+        EXPECT_FALSE(manager.has_pending_notifications());
+    });
+
 const GameTestRegistration CALLBACK_REMOVAL(
     "DamageManagerTest", "DispatchSkipsRemovedTargetEvenWhenIdIsReused", [](GameTest& fixture) {
         auto world = damage_world(fixture.root());
@@ -1246,6 +1359,10 @@ const GameTestRegistration LINE_CANDIDATES(
         auto bad = manager.update(1);
         ASSERT_FALSE(bad);
         EXPECT_TRUE(std::string_view(bad.error().what()).contains("Invalid spatial bounds"));
+        auto const& detail = bad.error().diagnostic_summary()->entity;
+        ASSERT_TRUE(detail);
+        EXPECT_EQ(detail->id, 200);
+        EXPECT_EQ(detail->stage, "queryHitBounds");
         EXPECT_TRUE(trace.empty());
         moving->bounds = RectF(-0.25f, -0.25f, 0.25f, 0.25f);
         expected.clear();

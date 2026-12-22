@@ -199,10 +199,15 @@ EntityType Stagehand::entity_type() const {
     return EntityType::Stagehand;
 }
 
-void Stagehand::describe_entity(ExceptionSummary::EntityDetail& detail) const {
+std::string_view Stagehand::trace_name() const noexcept {
     if (auto type = config_.find("type");
         type && *type && (**type).get().is_type(Json::Type::String))
-        detail.name = (**type).get().string_ref()->get().utf8();
+        return (**type).get().string_ref()->get().utf8();
+    return {};
+}
+
+void Stagehand::describe_entity(ExceptionSummary::EntityDetail& detail) const {
+    detail.name = trace_name();
     add_entity_asset(detail, origin_);
     auto const& scripts = script_ ? script_->scripts() : scripts_;
     for (auto const& script : scripts)

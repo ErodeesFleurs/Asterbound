@@ -36,6 +36,7 @@ import star.world_template;
 import star.net_compatibility;
 import star.net_element;
 import star.actor_movement_controller;
+import star.damage;
 import star.status_controller;
 import star.status_controller_lua_bindings;
 import star.status_effect_database;
@@ -83,13 +84,13 @@ void with_status_catalog_root(GameTest& fixture,
     settings->assetSources = {overlay};
     if (!check_status_catalog_result(File::create_directory(File::relative_to(overlay, "effects")),
                                      "create effect directory") ||
-        !check_status_catalog_result(
-            write_test_assets(overlay,
-                                    {
-                                        {"preload.config", "[]"},
-                                        {"_metadata", R"({"name":"StatusCatalogFixture"})"},
-                                    }),
-            "write minimal asset source") ||
+        !check_status_catalog_result(write_test_assets(overlay,
+                                                       {
+                                                           {"preload.config", "[]"},
+                                                           {"_metadata",
+                                                            R"({"name":"StatusCatalogFixture"})"},
+                                                       }),
+                                     "write minimal asset source") ||
         !check_status_catalog_result(write_test_assets(overlay, definitions),
                                      "write status effect definitions"))
         return;
@@ -134,9 +135,9 @@ const GameTestRegistration STATUS_CATALOG_INVALID(
                       "Cannot convert from bool to string"},
                  }) {
                 if (!check_status_catalog_result(write_test_assets(overlay,
-                                                                         {{"effects/"
-                                                                           "invalid.statuseffect",
-                                                                           content}}),
+                                                                   {{"effects/"
+                                                                     "invalid.statuseffect",
+                                                                     content}}),
                                                  "write malformed effect") ||
                     !check_status_catalog_result(root.reload(),
                                                  "reload isolated status effect assets"))
@@ -208,9 +209,9 @@ const GameTestRegistration STATUS_CATALOG_DELTA(
                     auto content = String(
                         Star::format(R"({{"name":"invalid-delta","scriptDelta":{}}})", delta));
                     if (!check_status_catalog_result(write_test_assets(overlay,
-                                                                             {{"effects/"
-                                                                               "range.statuseffect",
-                                                                               content}}),
+                                                                       {{"effects/"
+                                                                         "range.statuseffect",
+                                                                         content}}),
                                                      "write invalid script delta"))
                         return;
                     auto invalid = root.reload();
@@ -368,11 +369,19 @@ const GameTestRegistration STATUS_CATALOG_MISSING(
                               !(*status)->unique_status_effect_active(missing),
                           "missing persistent effect warns once and is not installed");
 
-            auto ephemeral = (*status)->add_ephemeral_effect({missing, {}});
-            if (fixture.check(!ephemeral, "missing ephemeral effect returns an error"))
-                fixture.check(ephemeral.error().is<StatusEffectDatabaseException>() &&
-                                  ephemeral.error().what() == strict.error().what(),
-                              ephemeral.error().what());
+            auto ephemeral = (*status)->add_ephemeral_effect({missing, {}}, 751);
+            ASSERT_FALSE(ephemeral);
+            EXPECT_TRUE(ephemeral.error().is<StatusEffectDatabaseException>());
+            EXPECT_EQ(ephemeral.error().diagnostic_summary()->reason,
+                      strict.error().diagnostic_summary()->reason);
+            EXPECT_TRUE(
+                ephemeral.error().what().contains("#751: statusEffect \"missing-catalog-probe\""));
+            auto trace = ephemeral.error().diagnostic_summary()->triggers;
+            ASSERT_TRUE(trace);
+            ASSERT_FALSE(trace->frames.empty());
+            EXPECT_EQ(trace->frames.back().operation, "statusEffect");
+            EXPECT_EQ(trace->frames.back().detail, missing.utf8());
+            EXPECT_EQ(trace->frames.back().id, 751);
             fixture.check(sink->warnings == 1 && sink->wrongLevel == 0 &&
                               !(*status)->unique_status_effect_active(missing),
                           "missing ephemeral effect adds neither a warning nor an active effect");
@@ -816,6 +825,128 @@ const GameTestRegistration STATUS_LIFECYCLE(
                       "unchanged requested category retries failed application");
     });
 
+const GameTestRegistration STATUS_TRIGGER_HISTORY(
+    "StatusControllerTest", "RecoveredEffectFailuresKeepTheApplyingDamageSource",
+    [](GameTest& fixture) {
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto settings = isolation_settings(fixture.root_settings(), *directory, "status-trace");
+        ASSERT_TRUE(settings) << settings.error().what();
+        ASSERT_TRUE(write_test_assets(File::relative_to(*directory, "assets"),
+                                      {{"history.statuseffect",
+                                        R"({"name":"trace-burn","scripts":["history.lua"]})"},
+                                       {"history.lua", R"LUA(
+                local function probe(phase)
+                  if status.statusProperty("faultAt") == phase then
+                    error("effect-history-fault:" .. phase, 0)
+                  end
+                end
+                function init()
+                  probe("init")
+                  message.setHandler("observeHistory", function() probe("message") end)
+                end
+                function update() probe("update") end
+                function onExpire() probe("expiry") end
+                function uninit() probe("shutdown") end
+              )LUA"},
+                                       {"apply.lua", R"LUA(
+                function applyDamageRequest(request)
+                  status.addEphemeralEffect("trace-burn", request.damage, request.sourceEntityId)
+                  return {}
+                end
+              )LUA"}}));
+        auto root = Root::create(std::move(*settings));
+        ASSERT_TRUE(root) << root.error().what();
+        class EffectLog final : public LogSink {
+        public:
+            std::expected<void, StarException> log(std::string_view message, LogLevel) override {
+                if (message.contains("effect-history-fault:"))
+                    failure.assign(message);
+                return {};
+            }
+            std::string failure;
+        };
+        auto sink = std::make_shared<EffectLog>();
+        sink->set_level(LogLevel::Error);
+        (*root)->logger().add_sink(sink);
+        auto storage = File::ephemeral_file((*root)->random());
+        ASSERT_TRUE(storage) << storage.error().what();
+        auto world = WorldServer::create(**root, Vec2U(2048, 2048), std::move(*storage));
+        ASSERT_TRUE(world) << world.error().what();
+        auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
+        auto npcs = (*root)->content().get<NpcDatabase>();
+        ASSERT_TRUE(npcs) << npcs.error().what();
+        auto variant = (*npcs)->generate_npc_variant("human", "villager", 1, 1234, JsonObject{});
+        ASSERT_TRUE(variant) << variant.error().what();
+        auto npc = (*npcs)->create_npc(std::move(*variant));
+        ASSERT_TRUE(npc) << npc.error().what();
+        (*npc)->set_position(Vec2F(100, 100));
+        ASSERT_TRUE((*world)->add_entity(*npc, 750));
+        Json config = JsonObject{{"minimumLiquidStatusEffectPercentage", 1},
+                                 {"appliesEnvironmentStatusEffects", false},
+                                 {"appliesWeatherStatusEffects", false},
+                                 {"primaryScriptSources", JsonArray{"/apply.lua"}}};
+        auto created = StatusController::create(**root, config);
+        ASSERT_TRUE(created) << created.error().what();
+        auto& status = **created;
+        auto stop = make_scope_exit([&] { EXPECT_TRUE(status.uninit()); });
+        auto expectFault = [&](std::string_view phase, std::string_view source) {
+            auto message = std::exchange(sink->failure, {});
+            EXPECT_TRUE(message.contains(std::format("effect-history-fault:{}", phase))) << message;
+            EXPECT_TRUE(message.contains("Entity: npc #750 (Master)")) << message;
+            EXPECT_TRUE(message.contains(R"(statusEffect "trace-burn")")) << message;
+            EXPECT_TRUE(message.contains(source)) << message;
+        };
+
+        // Installed before the script host exists: retain the ID, not the init caller.
+        ASSERT_TRUE(status.add_ephemeral_effect({"trace-burn", 1}, 751));
+        status.set_status_property("faultAt", "init");
+        ASSERT_TRUE(status.init(**npc, (*npc)->movement_controller()));
+        expectFault("init", "#751: statusEffect");
+        ASSERT_TRUE(status.clear_ephemeral_effects());
+
+        DamageRequest hit;
+        hit.damage = 2;
+        hit.sourceEntityId = 752;
+        hit.damageSourceKind = "initial-hit";
+        status.set_status_property("faultAt", "message");
+        ASSERT_TRUE(status.apply_damage_request(hit));
+        hit.damage = 3;
+        hit.sourceEntityId = 753;
+        hit.damageSourceKind = "accepted-extension";
+        ASSERT_TRUE(status.apply_self_damage_request(hit));
+        hit.sourceEntityId = 754;
+        hit.damageSourceKind = "equal-duration";
+        ASSERT_TRUE(status.apply_damage_request(hit));
+        ASSERT_TRUE(status.receive_message("observeHistory", true));
+        EXPECT_TRUE(sink->failure.contains("selfDamage")) << sink->failure;
+        EXPECT_TRUE(sink->failure.contains("accepted-extension")) << sink->failure;
+        EXPECT_FALSE(sink->failure.contains("initial-hit") ||
+                     sink->failure.contains("equal-duration"));
+        expectFault("message", "#753: statusEffect");
+        ASSERT_TRUE(status.clear_ephemeral_effects());
+
+        status.set_status_property("faultAt", "update");
+        ASSERT_TRUE(status.apply_damage_request(hit));
+        ASSERT_TRUE(status.tick_master(0.25f));
+        EXPECT_TRUE(sink->failure.contains("equal-duration")) << sink->failure;
+        EXPECT_FALSE(sink->failure.contains("selfDamage"));
+        expectFault("update", "#754: statusEffect");
+        ASSERT_TRUE(status.clear_ephemeral_effects());
+
+        status.set_status_property("faultAt", "expiry");
+        ASSERT_TRUE(status.add_ephemeral_effect({"trace-burn", 0}, 755));
+        ASSERT_TRUE(status.tick_master(0.25f));
+        expectFault("expiry", "#755: statusEffect");
+        EXPECT_FALSE(status.unique_status_effect_active("trace-burn"));
+
+        status.set_status_property("faultAt", "shutdown");
+        ASSERT_TRUE(status.add_ephemeral_effect({"trace-burn", 1}));
+        ASSERT_TRUE(status.uninit());
+        stop.release();
+        expectFault("shutdown", R"(npc #750 "villager": statusEffect)");
+    });
+
 const GameTestRegistration STATUS_GENERATION(
     "StatusControllerTest", "ExistingDefaultDurationSurvivesAssetReload", [](GameTest& fixture) {
         TestDirectory directory(fixture.root().random());
@@ -825,10 +956,9 @@ const GameTestRegistration STATUS_GENERATION(
         ASSERT_TRUE(settings) << settings.error().what();
         auto overlay = File::relative_to(*directory, "assets");
         settings->assetSources = {overlay};
-        ASSERT_TRUE(
-            write_test_assets(overlay, {{"preload.config", "[]"},
-                                              {"probe.statuseffect",
-                                               R"({"name":"probe","defaultDuration":5})"}}));
+        ASSERT_TRUE(write_test_assets(overlay, {{"preload.config", "[]"},
+                                                {"probe.statuseffect",
+                                                 R"({"name":"probe","defaultDuration":5})"}}));
         auto root = Root::create(std::move(*settings));
         ASSERT_TRUE(root) << root.error().what();
         auto status =
@@ -837,9 +967,8 @@ const GameTestRegistration STATUS_GENERATION(
                                                         {"appliesWeatherStatusEffects", false}});
         ASSERT_TRUE(status) << status.error().what();
         ASSERT_TRUE((*status)->add_ephemeral_effect({"probe", 1}));
-        ASSERT_TRUE(
-            write_test_assets(overlay, {{"probe.statuseffect",
-                                               R"({"name":"probe","defaultDuration":9})"}}));
+        ASSERT_TRUE(write_test_assets(overlay, {{"probe.statuseffect",
+                                                 R"({"name":"probe","defaultDuration":9})"}}));
         ASSERT_TRUE((*root)->reload());
         ASSERT_TRUE((*status)->add_ephemeral_effect({"probe", {}}));
         auto old = (*status)->disk_store();
@@ -864,13 +993,14 @@ const GameTestRegistration STATUS_METADATA_WIRE(
             return;
         auto overlay = File::relative_to(*directory, "assets");
         settings->assetSources = {overlay};
-        if (!fixture.check(bool(write_test_assets(
-                               overlay, {{"preload.config", "[]"},
-                                         {"first.statuseffect",
-                                          R"({"name":"wire-first","defaultDuration":4})"},
-                                         {"second.statuseffect",
-                                          R"({"name":"wire-added","defaultDuration":6})"}})),
-                           "install two independently named status effects"))
+        if (!fixture
+                 .check(bool(write_test_assets(overlay,
+                                               {{"preload.config", "[]"},
+                                                {"first.statuseffect",
+                                                 R"({"name":"wire-first","defaultDuration":4})"},
+                                                {"second.statuseffect",
+                                                 R"({"name":"wire-added","defaultDuration":6})"}})),
+                        "install two independently named status effects"))
             return;
         auto root = Root::create(std::move(*settings));
         if (!fixture.check(bool(root), "load status wire root"))

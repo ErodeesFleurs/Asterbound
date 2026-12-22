@@ -28,6 +28,7 @@ import star.audio;
 import star.map;
 import star.set;
 
+import star.entity;
 import star.status_types;
 import star.damage_types;
 import star.world_geometry;
@@ -56,7 +57,6 @@ import star.net_element_sync_group;
 namespace Star {
 
 class Root;
-class Entity;
 class ActorMovementController;
 
 template <typename CallType>
@@ -326,6 +326,8 @@ private:
         std::shared_ptr<StatusEffectDatabase const> database;
         UniqueStatusEffectConfig const& definition;
         std::shared_ptr<UniqueEffectMetadata> metadata;
+        // Runtime-only attribution; the source may be gone before the next script call.
+        EntityTrace trace;
         std::shared_ptr<EffectAnimator> animator;
         Directives parentDirectives;
         HashSet<StatModifierGroupId> modifierGroups;

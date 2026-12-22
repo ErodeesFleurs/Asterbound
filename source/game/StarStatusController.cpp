@@ -612,15 +612,32 @@ std::expected<void, StarException> StatusController::clear_all_persistent_effect
     return {};
 }
 
+namespace {
+
+// Only an omitted source guarantees the owner. Explicit IDs may be stale by
+// the time damage arrives; retain any live shooter identity from the caller.
+EntityTraceScope effect_source(std::optional<std::reference_wrapper<Entity>> const& owner,
+                                std::optional<EntityId> sourceId, UniqueStatusEffect const& name) {
+    if (owner && !sourceId)
+        return EntityTraceScope(owner->get(), "statusEffect", name.utf8());
+    return EntityTraceScope(sourceId.value_or(NULL_ENTITY_ID), "statusEffect", name.utf8());
+}
+
+}  // namespace
+
 std::expected<void, StarException>
 StatusController::add_ephemeral_effect(EphemeralStatusEffect const& effect,
                                        std::optional<EntityId> sourceEntityId) {
     if (auto existing = uniqueEffects_.find_ref(effect.uniqueEffect)) {
-        auto const& instance = *existing->get();
+        auto& instance = *existing->get();
         auto& metadata = *instance.metadata;
         if (metadata.duration) {
             float duration = effect.duration.value_or(instance.definition.defaultDuration);
             if (duration > *metadata.duration) {
+                if (metadata.sourceEntityId.get() != sourceEntityId) {
+                    auto source = effect_source(parentEntity_, sourceEntityId, instance.definition.name);
+                    instance.trace = capture_entity_trace();
+                }
                 metadata.sourceEntityId.set(sourceEntityId);
                 metadata.duration = duration;
             }
@@ -714,12 +731,14 @@ void StatusController::set_primary_directives(Directives const& directives) {
 
 std::expected<List<DamageNotification>, StarException>
 StatusController::apply_damage_request(DamageRequest const& request) {
+    EntityTraceScope source(request.sourceEntityId, "applyDamageRequest",
+                            request.damageSourceKind.utf8());
     auto notifications =
         primaryScript_.invoke<List<DamageNotification>>("applyDamageRequest", request);
     if (!notifications) {
         if (notifications.error().is<LuaScriptError>())
             return List<DamageNotification>{};
-        return std::unexpected(std::move(notifications.error()));
+        return std::unexpected(with_entity_trace(std::move(notifications.error())));
     }
     if (*notifications) {
         for (auto const& notification : **notifications)
@@ -746,6 +765,7 @@ List<DamageNotification> StatusController::pull_self_damage_notifications() {
 
 std::expected<void, StarException>
 StatusController::apply_self_damage_request(DamageRequest const& request) {
+    EntityTraceScope selfDamage("selfDamage");
     auto notifications = apply_damage_request(request);
     if (!notifications)
         return std::unexpected(std::move(notifications.error()));
@@ -1337,9 +1357,12 @@ std::shared_ptr<StatusController::EffectSnapshot const> StatusController::effect
 template <status_effect_call CallType>
 std::invoke_result_t<CallType&> StatusController::dispatch_effect_(UniqueEffectInstance& instance,
                                                                    CallType&& call) {
+    EntityTraceScope trace(instance.trace);
     bool nested = std::exchange(instance.executing, true);
     auto result = call();
     instance.executing = nested;
+    if (!result)
+        result.error() = with_entity_trace(std::move(result.error()));
     // A self-removing script finishes its current native/Lua frame with its
     // original callbacks intact. Only the outermost caller performs teardown.
     if (!nested && !instance.active) {
@@ -1357,14 +1380,18 @@ std::expected<bool, StarException>
 StatusController::add_unique_effect_(UniqueStatusEffect const& effect, bool ephemeral,
                                      std::optional<float> duration,
                                      std::optional<EntityId> sourceId) {
+    auto failed = [&](StarException error) {
+        auto source = effect_source(parentEntity_, sourceId, effect);
+        return std::unexpected(with_entity_trace(std::move(error)));
+    };
     auto database = root_.content().get<StatusEffectDatabase>();
     if (!database)
-        return std::unexpected(std::move(database.error()));
+        return failed(std::move(database.error()));
     std::optional<std::reference_wrapper<UniqueStatusEffectConfig const>> config;
     if (ephemeral) {
         auto required = (*database)->unique_effect_config(effect);
         if (!required)
-            return std::unexpected(std::move(required.error()));
+            return failed(std::move(required.error()));
         config = *required;
     } else {
         config = (*database)->find_unique_effect(effect);
@@ -1374,7 +1401,7 @@ StatusController::add_unique_effect_(UniqueStatusEffect const& effect, bool ephe
                         .warn("Unique status effect '{}' not found in status effect database",
                               effect);
                 !logged)
-                return std::unexpected(std::move(logged.error()));
+                return failed(std::move(logged.error()));
             return false;
         }
     }
@@ -1386,29 +1413,33 @@ StatusController::add_unique_effect_(UniqueStatusEffect const& effect, bool ephe
         duration = definition.defaultDuration;
     auto metadata = UniqueEffectMetadata::create(effect, duration, sourceId);
     if (!metadata)
-        return std::unexpected(std::move(metadata.error()));
+        return failed(std::move(metadata.error()));
     auto instance = std::make_shared<UniqueEffectInstance>(root_, std::move(*database), definition,
                                                            std::move(*metadata));
     if (auto result = instance->script.set_scripts(definition.scripts); !result)
-        return std::unexpected(std::move(result.error()));
+        return failed(std::move(result.error()));
     instance->script.set_update_delta(definition.scriptDelta);
     if (definition.animationConfig) {
         auto animator = EffectAnimator::create(root_, definition.animationConfig);
         if (!animator)
-            return std::unexpected(std::move(animator.error()));
+            return failed(std::move(animator.error()));
         instance->animator = std::move(*animator);
     }
     auto metadataId = uniqueEffectMetadata_.add_net_element(instance->metadata);
     if (!metadataId)
-        return std::unexpected(std::move(metadataId.error()));
+        return failed(std::move(metadataId.error()));
     instance->metadataId = *metadataId;
     if (instance->animator) {
         auto animatorId = effectAnimators_.add_net_element(instance->animator);
         if (!animatorId) {
             uniqueEffectMetadata_.remove_net_element(*metadataId);
-            return std::unexpected(std::move(animatorId.error()));
+            return failed(std::move(animatorId.error()));
         }
         instance->animatorId = *animatorId;
+    }
+    {
+        auto source = effect_source(parentEntity_, sourceId, definition.name);
+        instance->trace = capture_entity_trace();
     }
     uniqueEffects_.try_emplace(effect, instance);
     effectSnapshot_.reset();
@@ -1447,9 +1478,10 @@ StatusController::remove_unique_effect_(std::shared_ptr<UniqueEffectInstance> in
         update_tool_suppression_();
     std::optional<StarException> error;
     if (expire) {
+        EntityTraceScope trace(instance->trace);
         auto expired = instance->script.invoke("onExpire");
         if (!expired && !expired.error().is<LuaScriptError>())
-            error = std::move(expired.error());
+            error = with_entity_trace(std::move(expired.error()));
     }
     if (!instance->executing) {
         auto stopped = uninit_unique_effect_script_(*instance);
@@ -1572,6 +1604,7 @@ StatusController::init_unique_effect_script_(UniqueEffectInstance& uniqueEffect)
 
 std::expected<void, StarException>
 StatusController::uninit_unique_effect_script_(UniqueEffectInstance& uniqueEffect) {
+    EntityTraceScope trace(uniqueEffect.trace);
     bool nested = std::exchange(uniqueEffect.executing, true);
     auto reset = make_scope_exit([&] { uniqueEffect.executing = nested; });
     auto uninitialized = uniqueEffect.script.uninit();
@@ -1594,7 +1627,7 @@ StatusController::uninit_unique_effect_script_(UniqueEffectInstance& uniqueEffec
         statCollection_->remove_stat_modifier_group(group);
     uniqueEffect.modifierGroups.clear();
     if (error)
-        return std::unexpected(std::move(*error));
+        return std::unexpected(with_entity_trace(std::move(*error)));
     return {};
 }
 

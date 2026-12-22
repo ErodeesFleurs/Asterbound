@@ -193,6 +193,10 @@ EntityType Projectile::entity_type() const {
     return EntityType::Projectile;
 }
 
+std::string_view Projectile::trace_name() const noexcept {
+    return config_->typeName.utf8();
+}
+
 void Projectile::describe_entity(ExceptionSummary::EntityDetail& detail) const {
     detail.name = config_->typeName.utf8();
     add_entity_asset(detail, config_->origin);
@@ -213,6 +217,7 @@ std::expected<void, StarException> Projectile::init(World& world, EntityId entit
     auto result948 = Entity::init(world, entityId, mode);
     if (!result948)
         return std::unexpected(std::move(result948.error()));
+    spawnerTrace_ = spawn_trace();
     pendingCollisions_ = 0;
     collisionProgress_.reset();
     destroyProgress_.reset();
@@ -226,7 +231,7 @@ std::expected<void, StarException> Projectile::init(World& world, EntityId entit
     if (!result949)
         return std::unexpected(std::move(result949.error()));
     flight_.get().lifetime = std::move(*result949);
-    set_source_entity(sourceEntity_, trackSourceEntity_);
+    resolve_source_();
 
     periodicActions_.clear();
     auto result950 = parameters_.contains("periodicActions");
@@ -866,10 +871,21 @@ void Projectile::set_initial_velocity(Vec2F const& velocity) {
 void Projectile::set_source_entity(EntityId source, bool trackSource) {
     sourceEntity_ = source;
     trackSourceEntity_ = trackSource;
+    inheritedSource_ = false;
+    set_spawn_trace(spawnerTrace_);
+    resolve_source_();
+}
+
+void Projectile::resolve_source_() {
     trackedSource_.reset();
     if (auto world = maybe_world()) {
-        if (auto sourceEntity = world->get().entity(source)) {
-            if (trackSource)
+        if (auto sourceEntity = world->get().entity(sourceEntity_)) {
+            if (!inheritedSource_) {
+                EntityTraceScope spawner(spawnerTrace_);
+                EntityTraceScope shooter(*sourceEntity, "shooter");
+                set_spawn_trace(capture_entity_trace());
+            }
+            if (trackSourceEntity_)
                 trackedSource_ = sourceEntity;
             lastEntityPosition_ = sourceEntity->position();
             if (!damageTeam_)
@@ -1171,9 +1187,18 @@ Projectile::process_action_(Json const& action, ActionProgress& progress, Action
             return {};
         }
         auto result = operation(currentWorld->get());
-        if (!result)
-            progress.worldAction = std::move(operation);
-        return result;
+        if (!result) {
+            progress.worldAction = [operation = std::move(operation), trace = capture_entity_trace()](
+                                       World& world) mutable -> std::expected<void, StarException> {
+                EntityTraceScope resume(trace);
+                auto retried = operation(world);
+                if (!retried)
+                    return std::unexpected(with_entity_trace(std::move(retried.error())));
+                return {};
+            };
+            return std::unexpected(with_entity_trace(std::move(result.error())));
+        }
+        return {};
     };
 
     if (command == "tile") {
@@ -1232,6 +1257,7 @@ Projectile::process_action_(Json const& action, ActionProgress& progress, Action
         bool allowEntityOverlap = std::move(*result742);
 
         root().random().shuffle(tileDrops);
+        EntityTraceScope generator(*this, "projectileAction", command.utf8());
         return runWorldAction(0,
                               [spaces = std::move(openSpaces), drops = std::move(tileDrops),
                                materialDatabase = std::move(materialDatabase), allowEntityOverlap,
@@ -1327,6 +1353,7 @@ Projectile::process_action_(Json const& action, ActionProgress& progress, Action
         if (std::move(*result761))
             layers.add(TileLayer::Background);
 
+        EntityTraceScope generator(*this, "projectileAction", command.utf8());
         return runWorldAction(0,
                               [layers = std::move(layers), center = collisionTile_, radius, chance,
                                previousMod, newMod, nextLayer = std::size_t(0),
@@ -1419,6 +1446,7 @@ Projectile::process_action_(Json const& action, ActionProgress& progress, Action
                 return std::unexpected(std::move(result776.error()));
             auto liquidLevel = result776->get().liquid_level(pos);
             if (liquidLevel.liquid == EMPTY_LIQUID_ID || liquidLevel.liquid == *liquidId) {
+                EntityTraceScope generator(*this, "projectileAction", command.utf8());
                 return runWorldAction(0,
                                       [pos, id = *liquidId, amount = *quantity,
                                        committed = false](World& world) mutable
@@ -1503,13 +1531,14 @@ Projectile::process_action_(Json const& action, ActionProgress& progress, Action
         if (parameterUpdates)
             projectileParameters = Json(std::move(*parameterUpdates));
 
+        EntityTraceScope generator(*this, "spawnProjectile", projectileType.utf8());
         auto result791 = this->root().content().get<ProjectileDatabase>();
         if (!result791)
-            return std::unexpected(std::move(result791.error()));
+            return std::unexpected(with_entity_trace(std::move(result791.error())));
         auto result792 =
             std::move(*result791)->create_projectile(projectileType, projectileParameters);
         if (!result792)
-            return std::unexpected(std::move(result792.error()));
+            return std::unexpected(with_entity_trace(std::move(result792.error())));
         auto projectile = std::move(*result792);
         Vec2F offset;
         auto result793 = parameters.contains("offset");
@@ -1617,6 +1646,9 @@ Projectile::process_action_(Json const& action, ActionProgress& progress, Action
             projectile->set_initial_direction(Vec2F::with_angle(angle, 1.0f));
         }
         projectile->set_source_entity(sourceEntity_, false);
+        // The generator already carries the original shooter. The gameplay ID can
+        // resolve to a different entity by the time a delayed child enters the world.
+        projectile->inheritedSource_ = true;
         projectile->set_power_multiplier(flight_.get().multiplier);
 
         // if the entity no longer exists and no explicit damage team is set, inherit damage team
@@ -1733,6 +1765,7 @@ Projectile::process_action_(Json const& action, ActionProgress& progress, Action
         auto result836 = parameters.get<std::uint64_t>("delaySteps", 0);
         if (!result836)
             return std::unexpected(std::move(result836.error()));
+        EntityTraceScope generator(*this, "projectileAction", command.utf8());
         return runWorldAction(*result836,
                               [foregroundRadius, backgroundRadius, explosionPosition, damageType,
                                explosiveDamageAmount, harvestLevel,
@@ -1765,6 +1798,7 @@ Projectile::process_action_(Json const& action, ActionProgress& progress, Action
 
     } else if (command == "spawnmonster") {
         if (is_master() && progress.index == 0) {
+            EntityTraceScope generator(*this, "spawnMonster");
             if (!progress.pendingSpawn) {
                 auto type = parameters.get<String>("type");
                 if (!type)
@@ -1849,6 +1883,7 @@ Projectile::process_action_(Json const& action, ActionProgress& progress, Action
             return std::unexpected(std::move(result857.error()));
         JsonObject data = std::move(*result857);
 
+        EntityTraceScope generator(*this, "spawnItem", name.utf8());
         auto result858 = ItemDescriptor::create(name, count, data);
         if (!result858)
             return std::unexpected(std::move(result858.error()));

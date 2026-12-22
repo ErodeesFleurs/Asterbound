@@ -745,8 +745,12 @@ function uninit() visit("uninit") end
                                          EXPECT_EQ(std::ranges::
                                                        count_if(sink->records,
                                                                 [&](std::string const& record) {
-                                                                    return record.find(marker) !=
-                                                                           std::string::npos;
+                                                                    return record.contains(
+                                                                               marker) &&
+                                                                           record.contains(
+                                                                               "activeItem "
+                                                                               "\"activeitemrecover"
+                                                                               "y\"");
                                                                 }),
                                                    1);
                                          sink->records.clear();

@@ -16,6 +16,7 @@ import star.scriptable_thread;
 import star.lua_root;
 import star.content_runtime;
 import star.lua_converters;
+import star.entity;
 import star.lua_components;
 import star.root;
 import star.tick_rate_monitor;
@@ -26,6 +27,7 @@ namespace Star {
 ScriptableThread::ScriptableThread(Json parameters, String name, LuaBaseComponent& parent,
                                    StringMap<LuaCallbacks> callbacks)
     : Thread("ScriptableThread: " + name),
+      creator_(capture_entity_trace()),
       parameters_(std::move(parameters)),
       name_(std::move(name)),
       logMapped_(true),
@@ -169,11 +171,15 @@ std::expected<void, StarException> ScriptableThread::pass_message(Message&& mess
         return message.promise.fail("Thread failed");
     if (stopSource_.stop_requested() || shouldExpire_)
         return message.promise.cancel("Thread is stopped").transform([](bool) {});
+    if (!message.trace)
+        message.trace = capture_entity_trace();
     messages_.push_back(std::move(message));
     return {};
 }
 
 std::expected<void, StarException> ScriptableThread::run() {
+    EntityTraceScope parent(creator_);
+    EntityTraceScope worker("thread", name_.utf8());
     auto stopToken = stopSource_.get_token();
     auto initialize = [&]() -> std::expected<void, StarException> {
         auto binding = startupContent_->bind();
@@ -276,6 +282,7 @@ std::expected<void, StarException> ScriptableThread::run() {
     }
     if (!result) {
         errorOccurred_ = true;
+        result.error() = with_entity_trace(std::move(result.error()));
         if (auto logged =
                 luaRoot_->root().logger().error_exception("ScriptableThread exception caught",
                                                           ExceptionDiagnostic(result.error()));
@@ -330,6 +337,9 @@ std::expected<void, StarException> ScriptableThread::update_() {
         messages = std::move(messages_);
     }
     for (auto& message : messages) {
+        EntityTraceScope parent(message.trace ? message.trace : creator_);
+        EntityTraceScope worker("thread", name_.utf8());
+        EntityTraceScope dispatch("threadMessage", message.message.utf8());
         auto settled = settle_message_response(message.promise,
                                                receive_message_(message.message, message.args),
                                                "Message not handled by thread", error);

@@ -191,6 +191,7 @@ std::expected<std::shared_ptr<Item>, StarException> ActiveItem::clone() const {
 }
 
 std::expected<void, StarException> ActiveItem::init(ToolUserEntity& owner, ToolHand hand) {
+    EntityTraceScope trace("activeItem", name_ref().utf8());
     auto initialized = ToolUserItem::init(owner, hand);
     if (!initialized)
         return std::unexpected(std::move(initialized.error()));
@@ -343,6 +344,7 @@ std::expected<void, StarException> ActiveItem::init(ToolUserEntity& owner, ToolH
 }
 
 std::expected<void, StarException> ActiveItem::uninit() {
+    EntityTraceScope trace("activeItem", name_ref().utf8());
     std::optional<StarException> error;
     auto remember = [&](auto result) {
         if (!result) {
@@ -390,6 +392,7 @@ std::expected<void, StarException> ActiveItem::uninit() {
 
 std::expected<void, StarException> ActiveItem::update(float dt, FireMode fireMode, bool shifting,
                                                       HashSet<MoveControlType> const& moves) {
+    EntityTraceScope trace("activeItem", name_ref().utf8());
     StringMap<bool> moveMap;
     for (auto move : moves) {
         auto name = enum_name<MOVE_CONTROL_TYPE_NAMES>(move);
@@ -729,6 +732,7 @@ std::optional<String> ActiveItem::cursor() const {
 
 MessageResponseResult ActiveItem::receive_message(String const& message, bool localMessage,
                                                   JsonArray const& args) {
+    EntityTraceScope trace("activeItem", name_ref().utf8());
     return recover_lua_script_error(script_.handle_message(message, localMessage, args));
 }
 

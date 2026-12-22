@@ -755,7 +755,7 @@ std::expected<LuaTable, StarException> EntityQuery::run(World& world, LuaEngine&
             if (!scriptedEntity || !scriptedEntity->get().is_master())
                 return false;
 
-            auto scriptResult = scriptedEntity->get().call_script(*callScript, callScriptArgs);
+            auto scriptResult = scriptedEntity->get().dispatch_script(*callScript, callScriptArgs);
             if (!scriptResult)
                 return std::unexpected(std::move(scriptResult.error()));
             auto& res = *scriptResult;
@@ -5267,7 +5267,7 @@ std::expected<std::optional<LuaValue>, StarException> world_entity_callbacks::ca
             StarException::
                 format("Entity {} does not exist or is not a local master scripted entity",
                        entityId));
-    return entity->call_script(function, args);
+    return entity->dispatch_script(function, args);
 }
 
 std::expected<RpcPromise<Vec2F>, StarException>
@@ -5284,13 +5284,13 @@ world_entity_callbacks::send_entity_message(World& world, LuaEngine& engine, Lua
         if (!idResult)
             return std::unexpected(std::move(idResult.error()));
         auto id = std::move(*idResult);
-        return world.send_entity_message(id, message, std::move(arguments));
+        return world.send_script_message(id, message, arguments);
     }
     auto idResult = engine.lua_to<EntityId>(targetId);
     if (!idResult)
         return std::unexpected(std::move(idResult.error()));
     auto id = std::move(*idResult);
-    return world.send_entity_message(id, message, std::move(arguments));
+    return world.send_script_message(id, message, arguments);
 }
 
 std::expected<std::optional<List<EntityId>>, StarException>

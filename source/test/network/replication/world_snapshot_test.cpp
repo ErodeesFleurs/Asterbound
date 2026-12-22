@@ -852,11 +852,14 @@ const GameTestRegistration
             return {};
         };
         world.timer(0.25f, record);
-        world.timer(0, [&](World& owner) -> std::expected<void, StarException> {
-            steps.push_back(owner.current_step());
-            owner.timer(0, record);
-            return std::unexpected(StarException("timer failed"));
-        });
+        {
+            EntityTraceScope schedule(73, "message", "scheduleProbe");
+            world.timer(0, [&](World& owner) -> std::expected<void, StarException> {
+                steps.push_back(owner.current_step());
+                owner.timer(0, record);
+                return std::unexpected(StarException("timer failed"));
+            });
+        }
         world.timer(0, record);
         auto failed = world.update(0.125f);
         ASSERT_FALSE(failed);
@@ -864,6 +867,13 @@ const GameTestRegistration
                   std::string_view::npos);
         EXPECT_EQ(steps, (std::vector<std::uint64_t>{1}));
         EXPECT_EQ(world.last_tick().failed, TickPhase::Timers);
+        auto const& trace = failed.error().diagnostic_summary()->triggers;
+        ASSERT_TRUE(trace);
+        ASSERT_EQ(trace->frames.size(), 2u);
+        EXPECT_EQ(trace->frames.front().id, 73);
+        EXPECT_EQ(trace->frames.front().detail, "scheduleProbe");
+        EXPECT_EQ(trace->frames.back().operation, "timer");
+        EXPECT_FALSE(capture_entity_trace());
         ASSERT_TRUE(world.update(0.125f));
         ASSERT_TRUE(world.update(0.125f));
         EXPECT_EQ(steps, (std::vector<std::uint64_t>{1, 2, 2}));

@@ -324,7 +324,7 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
                                             if (!world)
                                                 return std::unexpected(std::move(world.error()));
                                             return world->get()
-                                                .send_entity_message(entity->entity_id(), message,
+                                                .send_script_message(entity->entity_id(), message,
                                                                      JsonArray::from(
                                                                          std::move(args)));
                                         }
@@ -347,7 +347,7 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
                                                     format("Entity {} does not exist or is not a "
                                                            "local master scripted entity",
                                                            entity->entity_id()));
-                                        return scrEntity->get().call_script(function, args);
+                                        return scrEntity->get().dispatch_script(function, args);
                                     });
         !registration)
         return std::unexpected(std::move(registration.error()));

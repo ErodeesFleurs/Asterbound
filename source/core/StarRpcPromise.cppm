@@ -99,6 +99,14 @@ public:
     static RpcPromise make_fulfilled(Result result);
     static RpcPromise make_failed(Error error);
 
+    // Per observer, never part of the shared outcome or the RPC payload.
+    auto const& trigger_trace() const {
+        return trace_;
+    }
+    void set_trigger_trace(std::shared_ptr<ExceptionSummary::TriggerChain const> trace) {
+        trace_ = std::move(trace);
+    }
+
     // Query diagnostics are distinct from the remote call's Error outcome.
     [[nodiscard]] std::expected<RpcPromiseStatus, StarException> status() const;
     [[nodiscard]] std::expected<bool, StarException> finished() const;
@@ -371,24 +379,37 @@ private:
         auto current = state_;
         if (!current)
             return std::unexpected(RpcPromiseException("Cannot query an empty RpcPromise"));
+        // A lazy transform may retire the observer that started this poll.
+        auto trace = trace_;
         for (;;) {
             std::shared_ptr<State> next;
             {
                 std::unique_lock lock(current->mutex);
                 if (current->pending()) {
-                    if (auto polled = current->poll(lock); !polled)
-                        return std::unexpected(std::move(polled.error()));
+                    if (auto polled = current->poll(lock); !polled) {
+                        auto error = std::move(polled.error());
+                        if (trace && !error.diagnostic_summary()->triggers) {
+                            auto summary = *error.diagnostic_summary();
+                            summary.triggers = std::move(trace);
+                            error = std::move(error).with_summary(std::move(summary));
+                        }
+                        return std::unexpected(std::move(error));
+                    }
                 }
                 auto const& outcome = current->outcome;
                 if (!std::holds_alternative<Chained>(outcome))
                     return project(outcome);
-                next = std::get<Chained>(outcome).promise.state_;
+                auto const& delegated = std::get<Chained>(outcome).promise;
+                next = delegated.state_;
+                if (!trace)
+                    trace = delegated.trace_;
             }
             current = std::move(next);
         }
     }
 
     std::shared_ptr<State> state_;
+    std::shared_ptr<ExceptionSummary::TriggerChain const> trace_;
 };
 
 template <typename Result, typename Error>
@@ -617,6 +638,7 @@ RpcPromise<Result, Error>::with_cancellation(std::stop_token lifetime, Error rea
     scoped->observe_stop(scoped);
     RpcPromise view;
     view.state_ = std::move(scoped);
+    view.trace_ = trace_;
     return view;
 }
 
@@ -681,6 +703,7 @@ requires std::constructible_from<Result, Result const&> &&
     if (!state_)
         return std::unexpected(RpcPromiseException("Cannot wrap an empty RpcPromise"));
     WrappedPromise wrapped;
+    wrapped.trace_ = trace_;
     wrapped.state_ = std::make_shared<
         typename WrappedPromise::template WrappedState<Result, Function>>(std::move(function),
                                                                           *this);

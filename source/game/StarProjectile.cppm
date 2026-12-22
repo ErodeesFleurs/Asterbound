@@ -79,6 +79,7 @@ public:
 
     EntityType entity_type() const override;
     void describe_entity(ExceptionSummary::EntityDetail& detail) const override;
+    std::string_view trace_name() const noexcept override;
 
     [[nodiscard]] std::expected<void, StarException> init(World& world, EntityId entityId,
                                                           EntityMode mode) override;
@@ -195,6 +196,7 @@ private:
     [[nodiscard]] std::expected<void, StarException> tick_shared_(float dt);
 
     [[nodiscard]] std::expected<void, StarException> setup_();
+    void resolve_source_();
 
     [[nodiscard]] std::expected<LuaCallbacks, StarException> make_projectile_callbacks_();
 
@@ -239,7 +241,9 @@ private:
     Line2F travelLine_;
     EntityId sourceEntity_;
     bool trackSourceEntity_;
+    bool inheritedSource_ = false;
     std::weak_ptr<Entity> trackedSource_;
+    EntityTrace spawnerTrace_;
     Vec2F lastEntityPosition_;
 
     int bounces_;

@@ -99,9 +99,151 @@ StarException attach_entity(StarException error, EntityType type, std::string_vi
     }
     auto summary = *error.diagnostic_summary();
     summary.entity = std::move(detail);
+    if (!summary.triggers) {
+        summary.triggers = capture_entity_trace();
+        if (!summary.triggers && source)
+            summary.triggers = source->get().spawn_trace();
+    }
     return std::move(error).with_summary(std::move(summary));
 }
 }  // namespace
+
+thread_local EntityTraceScope::Link EntityTraceScope::gCurrent;
+
+EntityTraceScope::EntityTraceScope(Entity const& entity, std::string_view operation,
+                                   std::string_view detail)
+    : EntityTraceScope(entity.entity_id(), operation, detail) {
+    entity_ = std::cref(entity);
+}
+
+EntityTraceScope::EntityTraceScope(EntityId id, std::string_view operation, std::string_view detail)
+    : previous_(std::exchange(gCurrent, std::cref(*this))),
+      id_(id),
+      operation_(operation),
+      detail_(detail) {}
+
+EntityTraceScope::EntityTraceScope(std::string_view operation, std::string_view detail)
+    : EntityTraceScope(NULL_ENTITY_ID, operation, detail) {}
+
+EntityTraceScope::EntityTraceScope(EntityTrace saved)
+    : previous_(std::exchange(gCurrent, std::cref(*this))),
+      saved_(std::move(saved)) {}
+
+EntityTraceScope::~EntityTraceScope() {
+    gCurrent = previous_;
+}
+
+EntityTrace EntityTraceScope::capture(EntityTrace const& prefix) {
+    using Chain = ExceptionSummary::TriggerChain;
+    using Trigger = ExceptionSummary::Trigger;
+    if (!gCurrent)
+        return prefix;
+
+    // Walk from the fault outwards without recursion. A delayed callback must
+    // never inherit the unrelated entity that happened to drain its queue.
+    std::array<Link, Chain::MAX_DEPTH> pending;
+    std::size_t count = 0;
+    auto cursor = gCurrent;
+    while (cursor && count < pending.size() && !cursor->get().operation_.empty()) {
+        pending[count++] = cursor;
+        cursor = cursor->get().previous_;
+    }
+    if (!count && !prefix)
+        return gCurrent->get().saved_;
+
+    auto chain = std::make_shared<Chain>();
+    auto& frames = chain->frames;
+    std::size_t inheritedCount = 0;
+    auto append = [&](Trigger frame, bool inherited) {
+        auto match = std::ranges::find(frames, frame);
+        if (match != frames.end()) {
+            // Shared history (e.g. registering a completion in the sending
+            // function) is not a recursive call.
+            if (!inherited && match != frames.end() - 1 &&
+                std::size_t(match - frames.begin()) >= inheritedCount)
+                chain->cycle = true;
+            return;
+        }
+        if (frames.size() == Chain::MAX_DEPTH) {
+            frames.erase(frames.begin());
+            if (inheritedCount)
+                --inheritedCount;
+            chain->truncated = true;
+        }
+        frames.push_back(std::move(frame));
+    };
+    auto inherit = [&](EntityTrace const& trace) {
+        if (!trace)
+            return;
+        chain->cycle |= trace->cycle;
+        chain->truncated |= trace->truncated;
+        frames.reserve(std::min(Chain::MAX_DEPTH, count + frames.size() + trace->frames.size()));
+        for (auto const& step : trace->frames)
+            append(step, true);
+        inheritedCount = frames.size();
+    };
+    inherit(prefix);
+    if (cursor) {
+        if (cursor->get().operation_.empty())
+            inherit(cursor->get().saved_);
+        else
+            chain->truncated = true;
+    }
+    auto label = [](std::string_view text) {
+        text = diagnostic_label(text);
+        constexpr std::size_t LIMIT = 128;
+        if (text.size() > LIMIT) {
+            auto end = LIMIT;
+            while (end && (static_cast<unsigned char>(text[end]) & 0xc0) == 0x80)
+                --end;
+            text = text.substr(0, end);
+        }
+        return std::string(text);
+    };
+    // Only the initiating actor contributes its history. An unrelated target's
+    // old spawn chain must not displace the actual caller of a message.
+    for (auto index = count; index; --index) {
+        if (auto owner = pending[index - 1]->get().entity_) {
+            inherit(owner->get().spawn_trace());
+            break;
+        }
+    }
+    frames.reserve(std::max(frames.size(), count));
+    while (count) {
+        auto const& scope = pending[--count]->get();
+        Trigger frame;
+        if (scope.entity_) {
+            auto const& owner = scope.entity_->get();
+            frame.type = PerfectEnumMap<ENTITY_TYPE_NAMES>::find_name(owner.entity_type())
+                             .value_or("unknown");
+            frame.name = label(owner.trace_name());
+        }
+        if (scope.id_ != NULL_ENTITY_ID)
+            frame.id = scope.id_;
+        frame.operation = scope.operation_;
+        frame.detail = label(scope.detail_);
+        if (frame.operation == "lua" && !frames.empty()) {
+            auto const& last = frames.back();
+            if (frame.id == last.id && frame.type == last.type &&
+                ((last.operation == "callScriptedEntity" && last.detail == frame.detail) ||
+                 (last.operation == "update" && frame.detail == "update")))
+                continue;
+        }
+        append(std::move(frame), false);
+    }
+    return chain;
+}
+
+StarException with_entity_trace(StarException error) {
+    if (!error.diagnostic_summary()->triggers) {
+        if (auto trace = capture_entity_trace()) {
+            auto summary = *error.diagnostic_summary();
+            summary.triggers = std::move(trace);
+            return std::move(error).with_summary(std::move(summary));
+        }
+    }
+    return error;
+}
 
 void add_entity_asset(ExceptionSummary::EntityDetail& detail,
                       std::shared_ptr<AssetOrigin const> const& origin) {
@@ -157,6 +299,7 @@ std::expected<void, StarException> Entity::init(World& world, EntityId entityId,
     if (world_)
         return std::unexpected(EntityException("Entity::init called when already initialized"));
 
+    spawnTrace_ = capture_entity_trace();
     reset_presentation();
     world_ = std::ref(world);
     entityMode_ = mode;
@@ -257,6 +400,7 @@ Entity::destroy(std::optional<std::reference_wrapper<RenderCallback>>) {
 
 MessageResponseResult Entity::dispatch_message(ConnectionId sendingConnection,
                                                String const& message, JsonArray const& args) {
+    EntityTraceScope trace(*this, "message", message.utf8());
     auto result = receive_message(sendingConnection, message, args);
     if (!result)
         return std::unexpected(

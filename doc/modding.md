@@ -306,6 +306,15 @@ occupied vehicle seats or stagehand scripts. Seat names are defined by the
 vehicle; a passenger is not necessarily the driver. The snapshot excludes
 player names, item parameters and script storage.
 
+`Trigger chain` lists the events leading to the failure, oldest first. Read it
+separately from `Entity`: a projectile can be spawned by another projectile,
+have a different shooter and damage a third entity. Damage, status effects,
+script calls, messages, timers, promise callbacks and worker threads retain
+their local origins even if a caller has since disappeared. A numeric ID alone
+does not identify the current occupant of that ID. Repeated steps are folded;
+the log marks cycles and omissions beyond the last 12 steps. The chain does
+not include message arguments, travel in network packets or persist in saves.
+
 ### What provider information means
 
 Lua runtime errors retain their original traceback and append a deduplicated `Lua source providers` summary for scripts on the failed stack, including coroutine failures. Engine-loaded scripts use their actual loaded provider: the mod's `friendlyName`, internal `name`, and directory or `.pak` path. Syntax and indexed-script read failures also include provider context. Missing or invalid optional metadata falls back to the source path. Chunk names remain unchanged; provider snapshots are recorded during loading, not by scanning mods every frame.

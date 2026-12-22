@@ -55,6 +55,7 @@ public:
 
     EntityType entity_type() const override;
     void describe_entity(ExceptionSummary::EntityDetail& detail) const override;
+    std::string_view trace_name() const noexcept override;
 
     void set_position(Vec2F const& position);
 

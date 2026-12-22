@@ -33,6 +33,16 @@ public:
         return Star::type_name<ScriptedEntity>();
     }
 
+    [[nodiscard]] std::expected<std::optional<LuaValue>, StarException>
+    dispatch_script(String const& function, LuaVariadic<LuaValue> const& args) {
+        EntityTraceScope trace(*this, "callScriptedEntity", function.utf8());
+        auto result = call_script(function, args);
+        if (!result)
+            return std::unexpected(
+                with_entity_context(std::move(result.error()), *this, "callScript"));
+        return result;
+    }
+
     // Missing/unloaded script contexts return an empty optional; execution errors
     // are returned separately without losing the diagnostic.
     [[nodiscard]] virtual std::expected<std::optional<LuaValue>, StarException>
