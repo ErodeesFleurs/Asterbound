@@ -11,6 +11,7 @@ import star.directives;
 import star.map;
 import star.poly;
 import star.rect;
+import star.set;
 import star.weighted_pool;
 import star.json_extra;
 import star.list;
@@ -249,6 +250,102 @@ TEST(JsonFieldsTest, OptionalConversionFailureKeepsThePreviousPayload) {
                         return v.is_type(Json::Type::Bool) ? *offset : 0;
                     })));
     EXPECT_EQ(value, 7);
+}
+
+TEST(JsonDiagnosticTest, NestedKeysIndicesAndConvertedComponentsRetainTheLeaf) {
+    using namespace json_fields;
+    auto decode = [] {
+        StringMap<List<Vec2F>> tracks;
+        Json source = JsonObject{
+            {"tracks", JsonObject{{"a.b[2]", JsonArray{JsonArray{1, 2}, JsonArray{3, "normal"}}}}}};
+        return read_fields(source, required("tracks", tracks));
+    };
+    auto result = decode();
+    ASSERT_FALSE(result);
+    auto const& error = result.error();
+    EXPECT_TRUE(error.is<JsonException>());
+    auto detail = error.diagnostic_summary()->json;
+    ASSERT_TRUE(detail);
+    EXPECT_EQ(detail->path(), R"(tracks["a.b[2]"][1][1])");
+    EXPECT_EQ(detail->expected, "float");
+    EXPECT_EQ(detail->actual, "string");
+    EXPECT_EQ(detail->value, R"("normal")");
+    EXPECT_TRUE(exception_summary(error).contains(detail->path()));
+    EXPECT_TRUE(error.what().contains(detail->path()));
+    EXPECT_EQ(error.what().find("JSON path:"), error.what().rfind("JSON path:"));
+}
+
+TEST(JsonDiagnosticTest, MissingNullWrongContainerAndInvalidWeightAreDistinct) {
+    using namespace json_fields;
+    int number = 7;
+    auto missing = read_fields(JsonObject{}, required("x", number));
+    auto null = read_fields(JsonObject{{"x", Json()}}, required("x", number));
+    auto scalar = read_fields(Json(false), required("x", number));
+    ASSERT_FALSE(missing);
+    ASSERT_FALSE(null);
+    ASSERT_FALSE(scalar);
+    for (auto const& error : {missing.error(), null.error(), scalar.error()})
+        ASSERT_TRUE(error.diagnostic_summary()->json);
+    EXPECT_EQ(missing.error().diagnostic_summary()->json->path(), "x");
+    EXPECT_EQ(missing.error().diagnostic_summary()->json->actual, "missing");
+    EXPECT_EQ(null.error().diagnostic_summary()->json->actual, "null");
+    EXPECT_EQ(scalar.error().diagnostic_summary()->json->path(), "$");
+    EXPECT_EQ(scalar.error().diagnostic_summary()->json->expected, "object");
+    EXPECT_EQ(number, 7);
+
+    auto weight = json_decode<WeightedPool<int>>(JsonArray{JsonArray{0, 2}, JsonArray{"bad"}});
+    ASSERT_FALSE(weight);
+    ASSERT_TRUE(weight.error().diagnostic_summary()->json);
+    EXPECT_EQ(weight.error().diagnostic_summary()->json->path(), "[1][0]");
+    auto item =
+        json_decode<WeightedPool<Color>>(JsonArray{JsonObject{{"weight", 0}, {"item", "#ggg"}}});
+    ASSERT_FALSE(item);
+    EXPECT_TRUE(item.error().is<ColorException>());
+    ASSERT_TRUE(item.error().diagnostic_summary()->json);
+    EXPECT_EQ(item.error().diagnostic_summary()->json->path(), "[0].item");
+    EXPECT_EQ(item.error().diagnostic_summary()->json->value, R"("#ggg")");
+}
+
+TEST(JsonDiagnosticTest, ConverterContextDoesNotMutateSharedCausesOrRenderWholeInputs) {
+    using namespace json_fields;
+    auto cause = ColorException("bad channel", false).with_context("reading palette");
+    auto reject = [&](Json const&) -> std::expected<int, StarException> {
+        return std::unexpected(cause);
+    };
+    int value = 0;
+    std::string text = "a\n\"b";
+    text.append(91, 'x');
+    text += "雪not-visible";
+    auto bad =
+        read_fields(JsonObject{{"line\nbreak", text}}, required("line\nbreak", value, reject));
+    ASSERT_FALSE(bad);
+    EXPECT_TRUE(bad.error().is<ColorException>());
+    EXPECT_TRUE(bad.error().what().contains("reading palette"));
+    EXPECT_TRUE(bad.error().what().contains("bad channel"));
+    EXPECT_FALSE(cause.diagnostic_summary()->json);
+    auto detail = bad.error().diagnostic_summary()->json;
+    ASSERT_TRUE(detail);
+    EXPECT_EQ(detail->path(), R"(["line\nbreak"])");
+    EXPECT_TRUE(detail->value.starts_with(R"("a\n\"b)"));
+    EXPECT_FALSE(detail->value.contains("not-visible"));
+    EXPECT_TRUE(detail->value.ends_with("..."));
+    auto object = json_decode<float>(JsonObject{{"private", "not-visible"}});
+    ASSERT_FALSE(object);
+    ASSERT_TRUE(object.error().diagnostic_summary()->json);
+    EXPECT_EQ(object.error().diagnostic_summary()->json->value, "object (1 member)");
+    EXPECT_FALSE(object.error().what().contains("not-visible"));
+}
+
+TEST(JsonDiagnosticTest, EncodeAndSetFailuresUseInputPositionsRatherThanUniqueCount) {
+    auto ids =
+        json_encode(List<List<PositiveId>>{{PositiveId{2}}, {PositiveId{5}, PositiveId{-1}}});
+    ASSERT_FALSE(ids);
+    ASSERT_TRUE(ids.error().diagnostic_summary()->json);
+    EXPECT_EQ(ids.error().diagnostic_summary()->json->path(), "[1][1]");
+    auto names = json_decode<StringSet>(JsonArray{"ok", "ok", false});
+    ASSERT_FALSE(names);
+    ASSERT_TRUE(names.error().diagnostic_summary()->json);
+    EXPECT_EQ(names.error().diagnostic_summary()->json->path(), "[2]");
 }
 
 TEST(JsonContractTest, VectorConversionChecksShapeBeforeFirstInvalidComponent) {

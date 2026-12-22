@@ -45,6 +45,46 @@ void append_native_error(TextBuffer& buffer, std::string_view type, std::string_
 }
 }  // namespace
 
+std::string ExceptionSummary::JsonDetail::path() const {
+    if (!first)
+        return "$";
+    std::string result;
+    auto letter = [](char c) {
+        return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_';
+    };
+    for (auto part = first; part; part = part->next) {
+        if (std::holds_alternative<std::size_t>(part->part)) {
+            std::format_to(std::back_inserter(result), "[{}]", std::get<std::size_t>(part->part));
+            continue;
+        }
+        auto const& key = std::get<std::string>(part->part);
+        if (!key.empty() && letter(key.front()) &&
+            std::ranges::all_of(key, [&](char c) { return letter(c) || (c >= '0' && c <= '9'); })) {
+            if (!result.empty())
+                result.push_back('.');
+            result += key;
+        } else {
+            std::format_to(std::back_inserter(result), "[{:?}]", key);
+        }
+    }
+    return result;
+}
+
+bool ExceptionSummary::JsonDetail::operator==(JsonDetail const& other) const {
+    if (expected != other.expected || actual != other.actual || value != other.value ||
+        patchSources != other.patchSources)
+        return false;
+    auto a = first;
+    auto b = other.first;
+    while (a != b) {
+        if (!a || !b || a->part != b->part)
+            return false;
+        a = a->next;
+        b = b->next;
+    }
+    return true;
+}
+
 StarException::StarException(std::string_view type, std::string&& message, bool genStackTrace,
                              decltype(matches_error_type)& matcher, PayloadHandle cause) noexcept {
     auto stack = genStackTrace ? std::make_unique<CapturedOriginStack const>(NativeStack::capture())

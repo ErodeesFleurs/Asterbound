@@ -355,6 +355,27 @@ public:
     // "/path/to/json:key1.key2.key3[4]".
     [[nodiscard]] std::expected<Json, StarException> json(String const& path) const;
 
+    // Decode while the document and its provider generation are still together.
+    // A nested asset failure keeps its own source rather than the caller's path.
+    template <typename Decoder>
+    requires std::invocable<Decoder, Json const&> &&
+             std::same_as<
+                 std::invoke_result_t<Decoder, Json const&>,
+                 std::expected<typename std::invoke_result_t<Decoder, Json const&>::value_type,
+                               StarException>>
+    [[nodiscard]] auto read_json(String const& path, Decoder&& decode) const
+        -> std::invoke_result_t<Decoder, Json const&> {
+        auto document = json(path);
+        if (!document)
+            return std::unexpected(
+                with_asset_context(std::move(document.error()), path, "Loading JSON asset"));
+        auto result = std::invoke(std::forward<Decoder>(decode), std::as_const(*document));
+        if (!result)
+            return std::unexpected(
+                with_asset_context(std::move(result.error()), path, "Decoding JSON asset"));
+        return result;
+    }
+
     // Either returns the json v, or, if v is a string type, returns the json
     // pointed to by interpreting v as a string path.
     [[nodiscard]] std::expected<Json, StarException> fetch_json(Json const& v,

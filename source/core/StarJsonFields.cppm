@@ -4,6 +4,7 @@ export import star.json_codec;
 import std;
 import star.format;
 import star.json;
+import star.json_diagnostic;
 import star.json_extra;
 import star.string;
 
@@ -41,6 +42,14 @@ struct Field {
     }
 
     std::expected<void, StarException> read(Json const& source) {
+        auto result = read_value(source);
+        if (!result)
+            return std::unexpected(
+                json_diagnostic::child<T>(std::move(result.error()), source, key));
+        return {};
+    }
+
+    std::expected<void, StarException> read_value(Json const& source) {
         if constexpr (mode == Mode::Required) {
             auto field = json_detail::require_field(source, key);
             if (!field)

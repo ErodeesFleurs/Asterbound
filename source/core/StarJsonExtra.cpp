@@ -1,12 +1,12 @@
 import star.json_extra;
 import star.json_codec;
+import star.json_diagnostic;
 import std;
 import star.memory;
 import star.string;
 import star.list;
 import star.json;
 import star.format;
-import star.output_proxy;
 import star.random;
 import star.color;
 import star.set;
@@ -50,7 +50,8 @@ json_vector(Json const& source, std::string_view diagnostic) {
                 return component.to_int();  // Unsigned vectors also narrow from signed integers.
         }();
         if (!number)
-            return std::unexpected(std::move(number.error()));
+            return std::unexpected(
+                json_diagnostic::element<Component>(std::move(number.error()), i, component));
         result[i] = static_cast<Component>(*number);
     }
     return result;
@@ -129,7 +130,10 @@ std::expected<Rect, StarException> json_rect(Json const& v, Getter getter, Conve
         for (std::size_t i = 0; i < 4; ++i) {
             auto value = getter(components[i], i);
             if (!value)
-                return std::unexpected(std::move(value.error()));
+                return std::unexpected(
+                    json_diagnostic::element<
+                        typename decltype(value)::value_type>(std::move(value.error()), i,
+                                                              components[i]));
             (i < 2 ? lowerLeft : upperRight)[i % 2] = *value;
         }
         return Rect(lowerLeft, upperRight);
@@ -137,16 +141,22 @@ std::expected<Rect, StarException> json_rect(Json const& v, Getter getter, Conve
     auto inner = [&]() -> std::expected<Rect, StarException> {
         auto lowerLeft = converter(components[0]);
         if (!lowerLeft)
-            return std::unexpected(std::move(lowerLeft.error()));
+            return std::unexpected(
+                json_diagnostic::element<Vec>(std::move(lowerLeft.error()), 0, components[0]));
         auto upperRight = converter(components[1]);
         if (!upperRight)
-            return std::unexpected(std::move(upperRight.error()));
+            return std::unexpected(
+                json_diagnostic::element<Vec>(std::move(upperRight.error()), 1, components[1]));
         return Rect(*lowerLeft, *upperRight);
     }();
-    if (!inner && inner.error().template is<JsonException>())
-        return std::unexpected(JsonException(
-            Star::format("Inner position not well formed in {}: {}", name,
-                         Star::output_exception(ExceptionDiagnostic(inner.error()), true))));
+    if (!inner && inner.error().template is<JsonException>()) {
+        auto summary = *inner.error().diagnostic_summary();
+        auto context = Star::format("Inner position not well formed in {}", name);
+        summary.reason = Star::format("{}: {}", context, summary.reason);
+        return std::unexpected(std::move(inner.error())
+                                   .with_context(std::move(context))
+                                   .with_summary(std::move(summary)));
+    }
     return inner;
 }
 }  // namespace
@@ -204,7 +214,7 @@ std::expected<Color, StarException> json_to_color(Json const& v) {
         for (std::size_t i = 0; i < *size; ++i) {
             auto channel = v.get_int(i);
             if (!channel)
-                return std::unexpected(std::move(channel.error()));
+                return std::unexpected(json_diagnostic::at(std::move(channel.error()), i));
             channels[i] = *channel;
         }
         return Color::rgba(channels[0], channels[1], channels[2], channels[3]);
@@ -243,7 +253,10 @@ std::expected<Polygon<Coordinate>, StarException> json_polygon(Json const& sourc
     for (auto const& vertex : vertices->get()) {
         auto converted = convert(vertex);
         if (!converted)
-            return std::unexpected(std::move(converted.error()));
+            return std::unexpected(
+                json_diagnostic::element<
+                    typename Polygon<Coordinate>::Vertex>(std::move(converted.error()),
+                                                          polygon.vertices().size(), vertex));
         polygon.add(*converted);
     }
     return fix_inside_out_poly(std::move(polygon));
@@ -283,17 +296,17 @@ json_array_item(Json const& source, std::size_t index) {
 std::expected<Line2F, StarException> json_to_line2f(Json const& v) {
     auto lower = json_array_item(v, 0);
     if (!lower)
-        return std::unexpected(std::move(lower.error()));
+        return std::unexpected(json_diagnostic::child<Vec2F>(std::move(lower.error()), v, 0u));
     // Both lookups precede either endpoint conversion.
     auto upper = json_array_item(v, 1);
     if (!upper)
-        return std::unexpected(std::move(upper.error()));
-    auto min = json_to_vec2f(lower->get());
+        return std::unexpected(json_diagnostic::child<Vec2F>(std::move(upper.error()), v, 1u));
+    auto min = json_decode<Vec2F>(lower->get());
     if (!min)
-        return std::unexpected(std::move(min.error()));
-    auto max = json_to_vec2f(upper->get());
+        return std::unexpected(json_diagnostic::at(std::move(min.error()), 0u));
+    auto max = json_decode<Vec2F>(upper->get());
     if (!max)
-        return std::unexpected(std::move(max.error()));
+        return std::unexpected(json_diagnostic::at(std::move(max.error()), 1u));
     return Line2F(*min, *max);
 }
 Json json_from_line2f(Line2F const& line) {
@@ -304,10 +317,10 @@ std::expected<Mat3F, StarException> json_to_mat3f(Json const& v) {
     for (std::size_t i = 0; i < 3; ++i) {
         auto item = json_array_item(v, i);
         if (!item)
-            return std::unexpected(std::move(item.error()));
-        auto row = json_to_vec3f(item->get());
+            return std::unexpected(json_diagnostic::child<Vec3F>(std::move(item.error()), v, i));
+        auto row = json_decode<Vec3F>(item->get());
         if (!row)
-            return std::unexpected(std::move(row.error()));
+            return std::unexpected(json_diagnostic::at(std::move(row.error()), i));
         rows[i] = *row;
     }
     return Mat3F(rows[0], rows[1], rows[2]);

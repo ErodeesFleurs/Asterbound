@@ -29,6 +29,7 @@ std::string format_checked(std::basic_format_string<Char, T...> fmt, T const&...
 
 class StarException;
 struct ExceptionSummary;
+inline void append_json_diagnostic(TextBuffer& buffer, ExceptionSummary const& summary);
 
 // Evaluate only at category-query/base instantiation sites, not on the
 // incomplete StarError specialization while its constructors are declared.
@@ -58,6 +59,7 @@ public:
         std::call_once(renderOnce_[index], [this, index, fullStacktrace] {
             TextBuffer buffer;
             emit(buffer, fullStacktrace);
+            append_json_diagnostic(buffer, *summary);
             rendered_[index] = std::move(buffer).str();
         });
         return rendered_[index];
@@ -119,7 +121,51 @@ struct ExceptionSummary {
     std::string assetProvider;
     std::string patch;
     std::string patchProvider;
+    struct JsonDetail {
+        // Prefixes share their immutable suffix. Keep keys distinct from numeric indices
+        // for provenance lookup, even when a key contains dots or brackets.
+        struct Segment {
+            std::variant<std::string, std::size_t> part;
+            std::shared_ptr<Segment const> next;
+        };
+        std::shared_ptr<Segment const> first;
+        std::string expected;
+        std::string actual;
+        std::string value;
+        // Registered patches are candidates, not proof that any one wrote the bad field.
+        std::vector<std::pair<std::string, std::string>> patchSources;
+        std::string path() const;
+        bool operator==(JsonDetail const& other) const;
+    };
+    std::shared_ptr<JsonDetail const> json;
 };
+
+// Only the outermost render sees the completed path, not each intermediate suffix.
+inline void append_json_diagnostic(TextBuffer& buffer, ExceptionSummary const& summary) {
+    if (!summary.json)
+        return;
+    auto const& detail = *summary.json;
+    buffer.append("\n  JSON path: ");
+    buffer.append(detail.path());
+    if (!detail.expected.empty()) {
+        buffer.append("\n  Expected: ");
+        buffer.append(detail.expected);
+    }
+    if (!detail.actual.empty()) {
+        buffer.append("\n  Actual: ");
+        buffer.append(detail.actual);
+    }
+    if (!detail.value.empty()) {
+        buffer.append("\n  Value: ");
+        buffer.append(detail.value);
+    }
+    for (auto const& [patch, provider] : detail.patchSources) {
+        buffer.append("\n  Candidate patch: ");
+        buffer.append(patch);
+        buffer.append(" from ");
+        buffer.append(provider);
+    }
+}
 
 // Owning diagnostics remain valid after the originating error value is gone.
 class ExceptionDiagnostic {
@@ -337,6 +383,7 @@ inline void append_exception_summary(TextBuffer& buffer,
         appendField("\n  Asset provider: ", summary->assetProvider);
     appendField("\n  Patch: ", summary->patch);
     appendField("\n  Patch provider: ", summary->patchProvider);
+    append_json_diagnostic(buffer, *summary);
     for (std::size_t i = 0; i < summary->locations.size(); ++i) {
         auto const& location = summary->locations[i];
         buffer.append(i == 0 ? "\n  Script: " : "\n  Called from: ");

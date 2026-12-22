@@ -3,6 +3,7 @@ export module star.json_value_codec;
 import std;
 import star.format;
 import star.json;
+import star.json_diagnostic;
 import star.string;
 import star.list;
 import star.map;
@@ -24,7 +25,11 @@ concept json_encodable = requires(T const& value) {
 
 template <json_decodable T>
 [[nodiscard]] std::expected<T, StarException> json_decode(Json const& value) {
-    return JsonCodec<T>::decode(value);
+    auto result = JsonCodec<T>::decode(value);
+    if (!result)
+        return std::unexpected(json_diagnostic::leaf(std::move(result.error()), value,
+                                                     json_diagnostic::expected_type<T>()));
+    return result;
 }
 
 template <json_encodable T>

@@ -12,6 +12,7 @@ import star.game_test;
 import star.image;
 import star.io_device;
 import star.json;
+import star.json_fields;
 import star.list;
 import star.logging;
 import star.packed_asset_source;
@@ -639,19 +640,19 @@ const GameTestRegistration ASSETS_PATCH_BURST(
         ASSERT_TRUE(directory);
         auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto base = File::relative_to(*directory, "base");
-        ASSERT_TRUE(write_patch_provider(
-            base,
-            {{"preload.config", "[]"},
-             {"target.json", R"({"items":[],"meta":{"keep":1,"drop":2}})"},
-             {"reference.json", R"({"ok":true})"},
-             {"rejected.ops", R"([
+        ASSERT_TRUE(
+            write_patch_provider(base,
+                                 {{"preload.config", "[]"},
+                                  {"target.json", R"({"items":[],"meta":{"keep":1,"drop":2}})"},
+                                  {"reference.json", R"({"ok":true})"},
+                                  {"rejected.ops", R"([
                 {"op":"replace","path":"/items/0","value":1234},
                 [{"op":"remove","path":"/items/1"},
                  {"op":"add","path":"/items/2","value":999},
                  {"op":"add","path":"/ghost","value":true}],
                 {"op":"move","from":"/items/0","path":"/missing/~2"}
              ])"},
-             {"nested.ops", R"([
+                                  {"nested.ops", R"([
                 {"op":"add","path":"/items/-","value":48},
                 [{"op":"add","path":"/items/-","value":888},"/absent.json"],
                 [{"op":"add","path":"/items/-","value":49},"/reference.json:ok",
@@ -660,7 +661,7 @@ const GameTestRegistration ASSETS_PATCH_BURST(
                  {"op":"test","path":"/gone","value":false}],
                 {"op":"test","path":"/items/48","value":48}
              ])"},
-             {"read.lua", R"(
+                                  {"read.lua", R"(
                 function patch(data)
                   assert(not data.ghost and #data.items == 50)
                   for i = 1, 50 do assert(data.items[i] == i - 1) end
@@ -668,8 +669,8 @@ const GameTestRegistration ASSETS_PATCH_BURST(
                   return data
                 end
              )"},
-             {"clear.ops", R"({"meta":{"drop":null,"added":true}})"},
-             {"last.ops", R"([
+                                  {"clear.ops", R"({"meta":{"drop":null,"added":true}})"},
+                                  {"last.ops", R"([
                 {"op":"test","path":"/items/50","value":50},
                 {"op":"add","path":"/items/-","value":51}
              ])"}}));
@@ -683,8 +684,8 @@ const GameTestRegistration ASSETS_PATCH_BURST(
         }
         for (auto name : {"/rejected.ops", "/nested.ops", "/read.lua", "/clear.ops", "/last.ops"})
             patches.push_back(Json(std::string_view(name)));
-        Json list = JsonArray{JsonObject{{"paths", JsonArray{"/target.json"}},
-                                         {"patches", std::move(patches)}}};
+        Json list = JsonArray{
+            JsonObject{{"paths", JsonArray{"/target.json"}}, {"patches", std::move(patches)}}};
         auto contents = list.repr();
         ASSERT_TRUE(contents);
         ASSERT_TRUE(File::write_file(*contents, File::relative_to(base, "zz.patchlist")));
@@ -1252,6 +1253,50 @@ const GameTestRegistration FROZEN_SHADOWED_PATCH_DELTA(
         EXPECT_TRUE(delta->sources);
         ASSERT_EQ(delta->paths.size(), 1u);
         EXPECT_EQ(delta->paths.front().string(), "/target.json");
+    });
+
+const GameTestRegistration JSON_FIELD_PROVENANCE(
+    "AssetsPatchReadTest", "JsonFieldFailureKeepsSelectedProviderAndCandidatePatches",
+    [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto original = File::relative_to(*directory, "original");
+        auto overlay = File::relative_to(*directory, "overlay");
+        ASSERT_TRUE(
+            write_patch_provider(original, {{"_metadata", R"({"name":"settings_owner"})"},
+                                            {"preload.config", "[]"},
+                                            {"outer.json", "{}"},
+                                            {"profile.json", R"({"active":{"speed":5}})"}}));
+        ASSERT_TRUE(
+            write_patch_provider(overlay,
+                                 {{"_metadata",
+                                   R"({"name":"settings_patch","friendlyName":"Settings Patch"})"},
+                                  {"profile.json.patch", R"({"active":{"speed":"normal"}})"}}));
+        Logger logger;
+        auto assets = Assets::create(logger, fixture.root().random(), fixture.root().log_map(), {},
+                                     {original, overlay});
+        ASSERT_TRUE(assets) << assets.error().what();
+        float speed = 7;
+        auto read = (*assets)->read_json("/outer.json", [&](Json const&) {
+            return (*assets)->read_json("/profile.json:active", [&](Json const& config) {
+                using namespace json_fields;
+                return read_fields(config, required("speed", speed));
+            });
+        });
+        ASSERT_FALSE(read);
+        EXPECT_TRUE(read.error().is<JsonException>());
+        auto summary = read.error().diagnostic_summary();
+        ASSERT_TRUE(summary->json);
+        EXPECT_EQ(summary->asset, "/profile.json:active");
+        EXPECT_TRUE(summary->assetProvider.contains("settings_owner"));
+        EXPECT_FALSE(summary->assetProvider.contains("settings_patch"));
+        EXPECT_EQ(summary->json->path(), "speed");
+        ASSERT_EQ(summary->json->patchSources.size(), 1u);
+        EXPECT_TRUE(summary->json->patchSources.front().second.contains("Settings Patch"));
+        EXPECT_TRUE(exception_summary(read.error()).contains("/profile.json.patch"));
+        EXPECT_TRUE(read.error().what().contains("settings_owner"));
+        EXPECT_EQ(speed, 7);
     });
 
 const GameTestRegistration ASSETS_SOURCE_BYTES_READ_FAILURE(

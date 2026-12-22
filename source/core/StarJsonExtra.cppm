@@ -3,6 +3,7 @@ import std;
 import star.string;
 import star.format;
 import star.json;
+import star.json_diagnostic;
 
 import star.poly;
 import star.color;
@@ -168,7 +169,7 @@ std::expected<Array<T, extent>, StarException> array(Json const& v, Getter gette
     for (std::size_t i = 0; i < extent; ++i) {
         auto item = std::invoke(getter, v, i);
         if (!item)
-            return std::unexpected(std::move(item.error()));
+            return std::unexpected(json_diagnostic::child<T>(std::move(item.error()), v, i));
         result[i] = std::move(*item);
     }
     return result;
@@ -219,13 +220,14 @@ requires(json_converter<Value, Converter&, Json> &&
 std::expected<List<Value>, StarException> json_to_list(Json const& v, Converter&& converter) {
     auto entries = v.iterate_array();
     if (!entries)
-        return std::unexpected(std::move(entries.error()));
+        return std::unexpected(json_diagnostic::leaf(std::move(entries.error()), v, "array"));
     List<Value> result;
     result.reserve(entries->container->size());
     for (auto const& entry : *entries) {
         auto converted = json_extra_detail::convert<Value>(converter, entry);
         if (!converted)
-            return std::unexpected(std::move(converted.error()));
+            return std::unexpected(json_diagnostic::element<Value>(std::move(converted.error()),
+                                                                   result.size(), entry));
         result.push_back(std::move(*converted));
     }
     return result;
@@ -252,7 +254,8 @@ std::expected<Json, StarException> encode_array(Range const& source, Converter& 
     for (auto const& entry : source) {
         auto converted = json_extra_detail::convert<Json>(converter, entry);
         if (!converted)
-            return std::unexpected(std::move(converted.error()));
+            return std::unexpected(
+                json_diagnostic::at(std::move(converted.error()), result.size()));
         result.push_back(std::move(*converted));
     }
     return Json(std::move(result));
@@ -277,12 +280,15 @@ requires(std::default_initializable<SetType> && std::move_constructible<SetType>
 std::expected<SetType, StarException> json_to_set(Json const& v, Converter&& converter) {
     auto entries = v.iterate_array();
     if (!entries)
-        return std::unexpected(std::move(entries.error()));
+        return std::unexpected(json_diagnostic::leaf(std::move(entries.error()), v, "array"));
     SetType result;
-    for (auto const& entry : *entries) {
+    for (std::size_t i = 0; i < entries->container->size(); ++i) {
+        auto const& entry = (*entries->container)[i];
         auto converted = json_extra_detail::convert<typename SetType::value_type>(converter, entry);
         if (!converted)
-            return std::unexpected(std::move(converted.error()));
+            return std::unexpected(
+                json_diagnostic::element<typename SetType::value_type>(std::move(converted.error()),
+                                                                       i, entry));
         result.add(std::move(*converted));
     }
     return result;
@@ -310,19 +316,23 @@ std::expected<MapType, StarException> json_to_map_kv(Json const& v, KeyConverter
                                                      ValueConverter&& valueConvert) {
     auto entries = v.iterate_object();
     if (!entries)
-        return std::unexpected(std::move(entries.error()));
+        return std::unexpected(json_diagnostic::leaf(std::move(entries.error()), v, "object"));
     MapType result;
     for (auto const& pair : *entries) {
         auto key = json_extra_detail::convert<typename MapType::key_type>(keyConvert, pair.first);
         if (!key)
-            return std::unexpected(std::move(key.error()));
+            return std::unexpected(json_diagnostic::at(std::move(key.error()), pair.first.utf8()));
         auto value =
             json_extra_detail::convert<typename MapType::mapped_type>(valueConvert, pair.second);
         if (!value)
-            return std::unexpected(std::move(value.error()));
+            return std::unexpected(
+                json_diagnostic::element<typename MapType::mapped_type>(std::move(value.error()),
+                                                                        pair.first.utf8(),
+                                                                        pair.second));
         auto added = result.add(std::move(*key), std::move(*value));
         if (!added)
-            return std::unexpected(std::move(added.error()));
+            return std::unexpected(
+                json_diagnostic::at(std::move(added.error()), pair.first.utf8()));
     }
     return result;
 }
@@ -351,7 +361,7 @@ std::expected<Json, StarException> json_from_map_kv(MapType const& map, KeyConve
             return std::unexpected(std::move(key.error()));
         auto value = json_extra_detail::convert<Json>(valueConvert, pair.second);
         if (!value)
-            return std::unexpected(std::move(value.error()));
+            return std::unexpected(json_diagnostic::at(std::move(value.error()), key->utf8()));
         result[std::move(*key)] = std::move(*value);
     }
     return Json(std::move(result));
@@ -412,22 +422,29 @@ std::expected<WeightedPool<T>, StarException> json_to_weighted_pool(Json const& 
         return result;
     auto entries = source.iterate_array();
     if (!entries)
-        return std::unexpected(std::move(entries.error()));
-    for (auto const& entry : *entries) {
+        return std::unexpected(json_diagnostic::leaf(std::move(entries.error()), source, "array"));
+    for (std::size_t i = 0; i < entries->container->size(); ++i) {
+        auto const& entry = (*entries->container)[i];
         auto isArray = entry.is_type(Json::Type::Array);
+        auto fail = [&]<typename Value>(StarException error, std::type_identity<Value>,
+                                        std::size_t index, String const& key) {
+            auto cause = isArray ? json_diagnostic::child<Value>(std::move(error), entry, index)
+                                 : json_diagnostic::child<Value>(std::move(error), entry, key);
+            return std::unexpected(json_diagnostic::at(std::move(cause), i));
+        };
         auto weight = isArray ? entry.get_double(0) : entry.get_double("weight");
         if (!weight)
-            return std::unexpected(std::move(weight.error()));
+            return fail(std::move(weight.error()), std::type_identity<double>{}, 0, "weight");
         auto item = isArray ? json_detail::require_index(entry, 1)
                             : json_detail::require_field(entry, "item");
         if (!item)
-            return std::unexpected(std::move(item.error()));
+            return fail(std::move(item.error()), std::type_identity<T>{}, 1, "item");
         auto converted = json_extra_detail::convert<T>(converter, item->get());
         if (!converted)
-            return std::unexpected(std::move(converted.error()));
+            return fail(std::move(converted.error()), std::type_identity<T>{}, 1, "item");
         auto inserted = result.insert(*weight, std::move(*converted));
         if (!inserted)
-            return std::unexpected(std::move(inserted.error()));
+            return fail(std::move(inserted.error()), std::type_identity<double>{}, 0, "weight");
     }
     return result;
 }
@@ -455,7 +472,9 @@ std::expected<Json, StarException> json_from_weighted_pool(WeightedPool<T> const
     for (auto const& pair : pool.items()) {
         auto converted = json_extra_detail::convert<Json>(converter, pair.second);
         if (!converted)
-            return std::unexpected(std::move(converted.error()));
+            return std::unexpected(
+                json_diagnostic::at(json_diagnostic::at(std::move(converted.error()), "item"),
+                                    result.size()));
         JsonObject entry;
         entry.reserve(2);
         entry.try_emplace("weight", pair.first);

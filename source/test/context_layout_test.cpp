@@ -563,8 +563,16 @@ const GameTestRegistration PROJECTILE_TEMPLATE_CONTRACTS(
             return;
 
         constexpr std::pair<std::string_view, std::string_view> FILES[] = {
+            {"_metadata", R"({"name":"projectile_template_fixture"})"},
             {"projectiles/physics.config.patch",
-             R"({"templateFixture":{"gravityMultiplier":0.25,"mass":2}})"},
+             R"({"templateFixture":{"gravityMultiplier":0.25,"mass":2},
+                  "badGravity":{"gravityMultiplier":"inherited"}})"},
+            {"invalid-gravity.projectile",
+             R"({"projectileName":"templateBadGravity","image":"unused.png",
+                 "movementSettings":{"gravityMultiplier":"normal"}})"},
+            {"inherited-gravity.projectile",
+             R"({"projectileName":"templateInheritedGravity","image":"unused.png",
+                 "physics":"badGravity","movementSettings":{"gravityMultiplier":null}})"},
             {"projectiles/templates.projectile", R"({
       "projectileName":"templateFixture", "image":"unused.png", "damageKindImage":"fixture-damage.png",
       "physics":"templateFixture", "damagePoly":[[0,0],[8,0],[0,8]],
@@ -643,6 +651,28 @@ const GameTestRegistration PROJECTILE_TEMPLATE_CONTRACTS(
         GameTest::check(catalog.gravity_multiplier("templateFixture") == 0.25f &&
                             catalog.gravity_multiplier("templateBadMovement") == 0.25f,
                         "gravity can be queried independently of an invalid movement field");
+        auto badGravity = catalog.gravity_multiplier("templateBadGravity");
+        ASSERT_FALSE(badGravity);
+        auto badSummary = badGravity.error().diagnostic_summary();
+        ASSERT_TRUE(badSummary->json);
+        EXPECT_EQ(badSummary->json->path(), "movementSettings.gravityMultiplier");
+        EXPECT_EQ(badSummary->json->expected, "float");
+        EXPECT_EQ(badSummary->json->actual, "string");
+        EXPECT_EQ(badSummary->json->value, R"("normal")");
+        EXPECT_EQ(badSummary->asset, "/invalid-gravity.projectile");
+        EXPECT_TRUE(badSummary->assetProvider.contains("projectile_template_fixture"));
+        auto inherited = catalog.gravity_multiplier("templateInheritedGravity");
+        ASSERT_FALSE(inherited);
+        auto inheritedSummary = inherited.error().diagnostic_summary();
+        ASSERT_TRUE(inheritedSummary->json);
+        EXPECT_EQ(inheritedSummary->asset, "/projectiles/physics.config:badGravity");
+        EXPECT_EQ(inheritedSummary->json->path(), "gravityMultiplier");
+        EXPECT_EQ(inheritedSummary->json->value, R"("inherited")");
+        EXPECT_TRUE(exception_summary(inherited.error()).contains("projectile_template_fixture"));
+        auto movement = catalog.create_projectile("templateBadMovement");
+        ASSERT_FALSE(movement);
+        ASSERT_TRUE(movement.error().diagnostic_summary()->json);
+        EXPECT_EQ(movement.error().diagnostic_summary()->json->path(), "movementSettings.mass");
         auto badPhysics = catalog.create_projectile("templateBadPhysics");
         GameTest::
             check(catalog.is_projectile("templateBadPhysics") && !badPhysics &&

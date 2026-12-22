@@ -217,20 +217,32 @@ StarException Assets::with_asset_context(StarException error, String const& path
     if (!addAsset && !addOperation && !addProvider)
         return error;
     std::string provider;
+    auto summary = current;
     if (addProvider) {
-        auto descriptor = asset_descriptor(path);
+        // A JSON selector identifies the input, but only its base file has a provider.
+        auto descriptor = path.utf8().contains(':')
+                              ? asset_descriptor(AssetPath::split(path).basePath)
+                              : asset_descriptor(path);
         if (descriptor && *descriptor) {
-            auto sourcePath = asset_source_path((*descriptor)->source);
-            provider =
-                source_diagnostic(*(*descriptor)->source,
-                                  sourcePath ? std::optional<std::reference_wrapper<String const>>(
+            auto describe = [&](auto const& source) {
+                auto sourcePath = asset_source_path(source);
+                return source_diagnostic(*source,
+                                         sourcePath
+                                             ? std::optional<std::reference_wrapper<String const>>(
                                                    std::cref(*sourcePath))
                                              : std::nullopt);
+            };
+            provider = describe((*descriptor)->source);
+            if (summary.json && !(*descriptor)->patchSources.empty()) {
+                auto detail = std::make_shared<ExceptionSummary::JsonDetail>(*summary.json);
+                for (auto const& [patch, source] : (*descriptor)->patchSources)
+                    detail->patchSources.emplace_back(patch.utf8(), describe(source));
+                summary.json = std::move(detail);
+            }
         }
     }
     if (!addAsset && !addOperation && provider.empty())
         return error;
-    auto summary = current;
     if (addAsset)
         summary.asset = path.utf8();
     if (addOperation)
@@ -2209,9 +2221,10 @@ std::expected<Json, StarException> Assets::json_(AssetPath path, bool persist) c
     auto value = document.query(*selector);
     if (!value) {
         id.path.subPath = std::move(selector);
-        return std::unexpected(resource_failure(
-            AssetException(Star::format("Could not read JSON value {}", id.path), value.error()),
-            id.path.basePath));
+        return std::unexpected(
+            resource_failure(AssetException(Star::format("Could not read JSON value {}", id.path),
+                                            value.error()),
+                             id.path.basePath));
     }
     return value;
 }
@@ -2576,8 +2589,8 @@ void Assets::trim_(AssetType type, std::unique_lock<std::mutex>& lock, Retired& 
     for (std::size_t i = 0; i < count && resident > low; ++i) {
         if (set.probation.bytes + set.hot.bytes <= reserve)
             break;
-        auto entry = set.probation.order.empty() ? set.hot.order.front()
-                                                 : set.probation.order.front();
+        auto entry =
+            set.probation.order.empty() ? set.hot.order.front() : set.probation.order.front();
         if (eligible_(entry))
             retire_(entry, retired);
         else
@@ -2598,8 +2611,8 @@ void Assets::cleanup() {
     for (auto entry : references_ | std::views::reverse) {
         auto& image = cached_data_ref<ImageData>(*entry->second)->get();
         auto size = std::uint64_t(image.image->width()) * image.image->height();
-        image.extendedTtl = settings_.referenceImageTimeToLive > settings_.assetTimeToLive &&
-                            size <= pixels;
+        image.extendedTtl =
+            settings_.referenceImageTimeToLive > settings_.assetTimeToLive && size <= pixels;
         if (image.extendedTtl)
             pixels -= size;
     }
@@ -2629,8 +2642,8 @@ void Assets::cleanup() {
             it = assetsCache_.begin();
         }
     }
-    for (auto type : {AssetType::Json, AssetType::Image, AssetType::Audio, AssetType::Font,
-                      AssetType::Bytes})
+    for (auto type :
+         {AssetType::Json, AssetType::Image, AssetType::Audio, AssetType::Font, AssetType::Bytes})
         trim_(type, lock, retired);
 }
 

@@ -14,6 +14,7 @@ import star.format;
 import star.game_types;
 import star.json;
 import star.json_extra;
+import star.json_diagnostic;
 import star.light_source;
 import star.list;
 import star.logging;
@@ -300,7 +301,9 @@ ProjectileDatabase::read_config_(Assets const& assets, String const& path,
             return std::unexpected(std::move(movementSettings.error()));
         if (*movementSettings) {
             if (auto object = (*movementSettings)->object_ptr(); !object)
-                return std::unexpected(std::move(object.error()));
+                return std::unexpected(
+                    json_diagnostic::child<JsonObject>(std::move(object.error()), json,
+                                                       String("movementSettings")));
         }
         auto physicsPath = Star::format("/projectiles/physics.config:{}", *physicsType);
         auto physics = assets.json(physicsPath);
@@ -312,11 +315,24 @@ ProjectileDatabase::read_config_(Assets const& assets, String const& path,
         config->movementSettings = *movementSettings ? json_merge(*physics, **movementSettings)
                                    : physics->is_type(Json::Type::Object) ? std::move(*physics)
                                                                           : Json(JsonObject{});
+        // A null patch inherits the physics template. Attribute a bad field to
+        // the asset that actually supplied it, not always the projectile.
+        auto movementError = [&](StarException error, std::string_view operation) {
+            auto const& detail = error.diagnostic_summary()->json;
+            if (*movementSettings && detail && detail->first &&
+                std::holds_alternative<std::string>(detail->first->part)) {
+                auto field = (*movementSettings)->find(std::get<std::string>(detail->first->part));
+                if (field && *field && !(*field)->get().is_null())
+                    return assets.with_asset_context(json_diagnostic::at(std::move(error),
+                                                                         "movementSettings"),
+                                                     path, operation);
+            }
+            return assets.with_asset_context(std::move(error), physicsPath, operation);
+        };
         config->defaultMovement =
             parse_movement_parameters(config->movementSettings)
                 .transform_error([&](StarException error) {
-                    return assets.with_asset_context(std::move(error), path,
-                                                     "Loading projectile movement");
+                    return movementError(std::move(error), "Loading projectile movement");
                 });
         // Resolve once per immutable catalog entry, in the catalog's asset
         // generation. A malformed template still permits an instance override.
@@ -329,8 +345,8 @@ ProjectileDatabase::read_config_(Assets const& assets, String const& path,
         config->gravityMultiplier =
             config->movementSettings.get_float("gravityMultiplier", 1.0f)
                 .transform_error([&](StarException error) {
-                    return assets.with_asset_context(std::move(error), path,
-                                                     "Reading projectile gravity");
+                    return movementError(json_diagnostic::at(std::move(error), "gravityMultiplier"),
+                                         "Reading projectile gravity");
                 });
 
         if (auto read =
@@ -553,7 +569,7 @@ ProjectileDatabase::read_config_(Assets const& assets, String const& path,
         if (!scripts)
             return std::unexpected(std::move(scripts.error()));
         if (auto read = assign_field(config->scripts, json_to_string_list(*scripts)); !read)
-            return std::unexpected(std::move(read.error()));
+            return std::unexpected(json_diagnostic::at(std::move(read.error()), "scripts"));
         for (auto& script : config->scripts)
             script = AssetPath::relative_to(path, script);
 

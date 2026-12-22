@@ -1,6 +1,8 @@
 import star.format;
 import star.json;
 import star.json_extra;
+import star.json_fields;
+import star.json_diagnostic;
 import star.interpolation;
 import star.id_map;
 import star.line;
@@ -73,12 +75,14 @@ std::expected<MovementParameters, StarException> MovementParameters::sensible_de
 
 std::expected<MovementParameters, StarException>
 MovementParameters::sensible_defaults(Assets const& assets) {
-    auto config = assets.json("/default_movement.config");
-    if (!config)
-        return std::unexpected(std::move(config.error()));
-    if (config->type() != Json::Type::Object)
-        return std::unexpected(config->object_ptr().error());
-    return create(*config);
+    return assets
+        .read_json("/default_movement.config",
+                   [](Json const& config) -> std::expected<MovementParameters, StarException> {
+                       if (config.type() != Json::Type::Object)
+                           return std::unexpected(json_diagnostic::leaf(config.object_ptr().error(),
+                                                                        config, "object"));
+                       return create(config);
+                   });
 }
 
 MovementParameters::MovementParameters() = default;
@@ -88,120 +92,37 @@ std::expected<MovementParameters, StarException> MovementParameters::create(Json
     if (config.is_null())
         return value;
 
-    if (auto result = config.opt_float("mass"); result)
-        value.mass = *result;
-    else
-        return std::unexpected(std::move(result.error()));
-    if (auto result = config.opt_float("gravityMultiplier"); result)
-        value.gravityMultiplier = *result;
-    else
-        return std::unexpected(std::move(result.error()));
-    if (auto result = config.opt_float("liquidBuoyancy"); result)
-        value.liquidBuoyancy = *result;
-    else
-        return std::unexpected(std::move(result.error()));
-    if (auto result = config.opt_float("airBuoyancy"); result)
-        value.airBuoyancy = *result;
-    else
-        return std::unexpected(std::move(result.error()));
-    if (auto result = config.opt_float("bounceFactor"); result)
-        value.bounceFactor = *result;
-    else
-        return std::unexpected(std::move(result.error()));
-    if (auto result = config.opt_bool("stopOnFirstBounce"); result)
-        value.stopOnFirstBounce = *result;
-    else
-        return std::unexpected(std::move(result.error()));
-    if (auto result = config.opt_bool("enableSurfaceSlopeCorrection"); result)
-        value.enableSurfaceSlopeCorrection = *result;
-    else
-        return std::unexpected(std::move(result.error()));
-    if (auto result = config.opt_float("slopeSlidingFactor"); result)
-        value.slopeSlidingFactor = *result;
-    else
-        return std::unexpected(std::move(result.error()));
-    if (auto result = config.opt_float("maxMovementPerStep"); result)
-        value.maxMovementPerStep = *result;
-    else
-        return std::unexpected(std::move(result.error()));
-    if (auto result = config.opt_float("maximumCorrection"); result)
-        value.maximumCorrection = *result;
-    else
-        return std::unexpected(std::move(result.error()));
-    if (auto result = config.opt_float("speedLimit"); result)
-        value.speedLimit = *result;
-    else
-        return std::unexpected(std::move(result.error()));
-    if (auto result = config.opt_float("discontinuityThreshold"); result)
-        value.discontinuityThreshold = *result;
-    else
-        return std::unexpected(std::move(result.error()));
-    auto collisionPolyConfig = config.opt("collisionPoly");
-    if (!collisionPolyConfig)
-        return std::unexpected(std::move(collisionPolyConfig.error()));
-    if (*collisionPolyConfig) {
-        auto collisionPolyValue = json_to_polyf(**collisionPolyConfig);
-        if (!collisionPolyValue)
-            return std::unexpected(std::move(collisionPolyValue.error()));
-        value.collisionPoly = std::move(*collisionPolyValue);
-    }
-    if (auto result = config.opt_bool("stickyCollision"); result)
-        value.stickyCollision = *result;
-    else
-        return std::unexpected(std::move(result.error()));
-    if (auto result = config.opt_float("stickyForce"); result)
-        value.stickyForce = *result;
-    else
-        return std::unexpected(std::move(result.error()));
-    if (auto result = config.opt_float("airFriction"); result)
-        value.airFriction = *result;
-    else
-        return std::unexpected(std::move(result.error()));
-    if (auto result = config.opt_float("liquidFriction"); result)
-        value.liquidFriction = *result;
-    else
-        return std::unexpected(std::move(result.error()));
-    if (auto result = config.opt_float("groundFriction"); result)
-        value.groundFriction = *result;
-    else
-        return std::unexpected(std::move(result.error()));
-    if (auto result = config.opt_bool("collisionEnabled"); result)
-        value.collisionEnabled = *result;
-    else
-        return std::unexpected(std::move(result.error()));
-    if (auto result = config.opt_bool("frictionEnabled"); result)
-        value.frictionEnabled = *result;
-    else
-        return std::unexpected(std::move(result.error()));
-    if (auto result = config.opt_bool("gravityEnabled"); result)
-        value.gravityEnabled = *result;
-    else
-        return std::unexpected(std::move(result.error()));
-    if (auto result = config.opt_bool("ignorePlatformCollision"); result)
-        value.ignorePlatformCollision = *result;
-    else
-        return std::unexpected(std::move(result.error()));
-    if (auto result = config.opt_float("maximumPlatformCorrection"); result)
-        value.maximumPlatformCorrection = *result;
-    else
-        return std::unexpected(std::move(result.error()));
-    if (auto result = config.opt_float("maximumPlatformCorrectionVelocityFactor"); result)
-        value.maximumPlatformCorrectionVelocityFactor = *result;
-    else
-        return std::unexpected(std::move(result.error()));
-    auto categoriesConfig = config.opt("physicsEffectCategories");
-    if (!categoriesConfig)
-        return std::unexpected(std::move(categoriesConfig.error()));
-    if (*categoriesConfig) {
-        auto categories = json_to_string_set(**categoriesConfig);
-        if (!categories)
-            return std::unexpected(std::move(categories.error()));
-        value.physicsEffectCategories = std::move(*categories);
-    }
-    if (auto result = config.opt_int("restDuration"); result)
-        value.restDuration = *result;
-    else
-        return std::unexpected(std::move(result.error()));
+    using namespace json_fields;
+    auto read =
+        read_fields(config, optional("mass", value.mass),
+                    optional("gravityMultiplier", value.gravityMultiplier),
+                    optional("liquidBuoyancy", value.liquidBuoyancy),
+                    optional("airBuoyancy", value.airBuoyancy),
+                    optional("bounceFactor", value.bounceFactor),
+                    optional("stopOnFirstBounce", value.stopOnFirstBounce),
+                    optional("enableSurfaceSlopeCorrection", value.enableSurfaceSlopeCorrection),
+                    optional("slopeSlidingFactor", value.slopeSlidingFactor),
+                    optional("maxMovementPerStep", value.maxMovementPerStep),
+                    optional("maximumCorrection", value.maximumCorrection),
+                    optional("speedLimit", value.speedLimit),
+                    optional("discontinuityThreshold", value.discontinuityThreshold),
+                    optional("collisionPoly", value.collisionPoly),
+                    optional("stickyCollision", value.stickyCollision),
+                    optional("stickyForce", value.stickyForce),
+                    optional("airFriction", value.airFriction),
+                    optional("liquidFriction", value.liquidFriction),
+                    optional("groundFriction", value.groundFriction),
+                    optional("collisionEnabled", value.collisionEnabled),
+                    optional("frictionEnabled", value.frictionEnabled),
+                    optional("gravityEnabled", value.gravityEnabled),
+                    optional("ignorePlatformCollision", value.ignorePlatformCollision),
+                    optional("maximumPlatformCorrection", value.maximumPlatformCorrection),
+                    optional("maximumPlatformCorrectionVelocityFactor",
+                             value.maximumPlatformCorrectionVelocityFactor),
+                    optional("physicsEffectCategories", value.physicsEffectCategories),
+                    optional("restDuration", value.restDuration));
+    if (!read)
+        return std::unexpected(std::move(read.error()));
     return value;
 }
 
