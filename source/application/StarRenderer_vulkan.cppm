@@ -25,6 +25,7 @@ public:
     ~VulkanRenderer() override;
     std::expected<void, StarException> initialize_gui();
     void new_gui_frame();
+    bool surface_rebuild_pending() const;
     std::expected<bool, StarException> present(ImDrawData&);
     // Opt in before start_frame(). Polling never waits for GPU work; an empty
     // sample means disabled, unavailable or no timed submission completed yet.

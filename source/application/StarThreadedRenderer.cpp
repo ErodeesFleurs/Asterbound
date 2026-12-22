@@ -112,6 +112,7 @@ struct EffectImage {
 struct CommandSlot {
     std::vector<Command> commands;
     std::size_t commandCount = 0;
+    bool resizePending = false;
     std::vector<DetachedRenderPrimitive> primitives;
     std::vector<RenderVertex> vertices;
     std::vector<EmberPose> embers;
@@ -149,6 +150,7 @@ struct CommandSlot {
     }
     void reset() {
         commandCount = 0;
+        resizePending = false;
         primitives.clear();
         vertices.clear();
         embers.clear();
@@ -193,7 +195,7 @@ struct ThreadedRendererState : std::enable_shared_from_this<ThreadedRendererStat
     std::atomic<bool> active{true};
     Vec2U screen;
     std::optional<RectI> scissor;
-    bool beginPending = false;
+    bool surfaceBarrierPending = false;
     std::atomic<std::uint64_t> surfaceRevision;
     StringMap<bool> knownEffects;
     List<RenderPrimitive> immediate;
@@ -281,7 +283,7 @@ struct ThreadedRendererState : std::enable_shared_from_this<ThreadedRendererStat
     std::expected<void, StarException> flush_synchronous_commands() {
         auto result = execute(writing());
         writing().reset();
-        beginPending = false;
+        surfaceBarrierPending = false;
         return result;
     }
     std::expected<void, StarException> synchronize() {
@@ -639,9 +641,10 @@ std::uint64_t ThreadedRenderer::surface_effect_revision() const {
     if (state_->failed.load(std::memory_order_acquire) ||
         !state_->active.load(std::memory_order_acquire))
         return 0;
-    // Even with unchanged settings, Begin may recreate a suboptimal swapchain.
-    // Order it before deciding whether to reuse pixels from a previous frame.
-    if (state_->beginPending && (can_cache_terrain_pass(false) || can_cache_terrain_pass(true))) {
+    // Only a possible target replacement needs to wait for Begin before
+    // reusing pixels. On stable frames the GPU slot wait stays on the consumer.
+    if (state_->surfaceBarrierPending &&
+        (can_cache_terrain_pass(false) || can_cache_terrain_pass(true))) {
         if (auto ordered = state_->barrier(); !ordered) {
             state_->fail(std::move(ordered.error()));
             return 0;
@@ -659,14 +662,14 @@ void ThreadedRenderer::render(RenderPrimitive primitive) {
     state_->immediate.push_back(std::move(primitive));
 }
 
-std::expected<void, StarException> ThreadedRenderer::start_frame() {
+std::expected<void, StarException> ThreadedRenderer::start_frame(bool surfaceStable) {
     if (state_->preparing || state_->outstanding)
         return std::unexpected(RendererException("A renderer frame is already in flight"));
     auto command = state_->append(Operation::Begin);
     if (!command)
         return std::unexpected(std::move(command.error()));
     state_->preparing = true;
-    state_->beginPending = true;
+    state_->surfaceBarrierPending = !surfaceStable || state_->writing().resizePending;
     return {};
 }
 std::expected<void, StarException> ThreadedRenderer::finish_frame() {
@@ -681,7 +684,7 @@ std::expected<void, StarException> ThreadedRenderer::finish_frame() {
     slot.status.store(SlotStatus::Sealed, std::memory_order_release);
     state_->producer ^= 1;
     state_->preparing = false;
-    state_->beginPending = false;
+    state_->surfaceBarrierPending = false;
     return {};
 }
 ThreadedRenderer::FrameTicket ThreadedRenderer::frame_ticket() const {
@@ -754,6 +757,7 @@ std::expected<void, StarException> ThreadedRenderer::set_screen_size(Vec2U size)
     if (!command)
         return std::unexpected(std::move(command.error()));
     command->get().size = size;
+    state_->writing().resizePending = true;
     state_->screen = size;
     return {};
 }

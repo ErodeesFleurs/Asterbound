@@ -3843,6 +3843,11 @@ void VulkanRenderer::new_gui_frame() {
     if (state_->gui)
         ImGui_ImplVulkan_NewFrame();
 }
+bool VulkanRenderer::surface_rebuild_pending() const {
+    // Acquire can flag the *next* Begin for recreation. A skipped frame
+    // invalidates history at finish_frame, before its ticket is retired.
+    return state_->dirtySwapchain;
+}
 void VulkanRenderer::shutdown_gui() {
     if (!state_->gui)
         return;

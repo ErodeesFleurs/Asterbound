@@ -6163,6 +6163,54 @@ TEST_F(VulkanRendererRegression, WorldWaterSurfacePreservesForegroundAndNonOpted
     EXPECT_FALSE(renderer->can_cache_terrain_pass(false));
 }
 
+TEST_F(VulkanRendererRegression, ThreadedSurfaceHistoryWaitsOnlyForPossibleRebuilds) {
+    load_water_surface_config();
+    load_water_surface_effects();
+    MainThreadDispatcher dispatcher;
+    ThreadedRenderer frontend(renderer, dispatcher);
+    auto& native = static_cast<VulkanRenderer&>(*renderer);
+    effect(frontend, "probe", json("{}"), "outColor = color;");
+    ASSERT_TRUE(frontend.can_cache_terrain_pass(false));
+    auto present = [&] {
+        checked(frontend.finish_frame());
+        auto ticket = frontend.frame_ticket();
+        checked(frontend.consume_frame(ticket));
+        auto image = present_pixels();
+        checked(frontend.retire(ticket));
+        return image;
+    };
+
+    checked(frontend.start_frame());
+    present();
+    ASSERT_FALSE(native.surface_rebuild_pending());
+    auto before = frontend.surface_effect_revision();
+    checked(frontend.start_frame(!native.surface_rebuild_pending()));
+    EXPECT_TRUE(checked(frontend.switch_effect_config("probe")));
+    checked(frontend.set_scissor_rect(RectI(0, 0, WIDTH / 2, HEIGHT)));
+    EXPECT_EQ(frontend.surface_effect_revision(), before);
+    EXPECT_FALSE(native.scissor_rect());
+    frontend.render(RenderQuad(RectF(0, 0, WIDTH, HEIGHT), Vec4B(255, 0, 0, 255)));
+    checked(frontend.set_scissor_rect({}));
+    auto image = present();
+    expect_pixel(image, WIDTH, 8, 10, {255, 0, 0, 255});
+    expect_pixel(image, WIDTH, WIDTH - 8, 10, {0, 0, 0, 255});
+
+    // Returning to the old extent does not cancel an intervening resize.
+    checked(frontend.set_screen_size({0, 0}));
+    checked(frontend.set_screen_size({WIDTH, HEIGHT}));
+    checked(frontend.start_frame(!native.surface_rebuild_pending()));
+    EXPECT_NE(frontend.surface_effect_revision(), before);
+    EXPECT_EQ(frontend.surface_effect_revision(), native.surface_effect_revision());
+    present();
+
+    before = frontend.surface_effect_revision();
+    checked(native.set_v_sync_enabled(true));
+    ASSERT_TRUE(native.surface_rebuild_pending());
+    checked(frontend.start_frame(!native.surface_rebuild_pending()));
+    EXPECT_NE(frontend.surface_effect_revision(), before);
+    present();
+}
+
 TEST_F(VulkanRendererRegression, SkippedThreadedFrameInvalidatesSurfaceHistory) {
     load_water_surface_config();
     load_water_surface_effects();

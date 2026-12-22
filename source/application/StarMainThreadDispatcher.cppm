@@ -91,10 +91,9 @@ public:
             task.execute();
             lock.lock();
             task.completed = true;
-            ++generation_;
-            // Notify under the lock: the producer owns this condition variable on its stack.
+            // Completion is private to the producer, not new work for the native
+            // pump. Notify while locked: the condition variable lives on its stack.
             task.finished.notify_one();
-            changed_.notify_all();
         }
     }
 

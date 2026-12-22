@@ -1234,7 +1234,7 @@ private:
             completedAfter_ = ownerEvents_.size();
             framePresented_ = presented;
         }
-        dispatcher_.wake();
+        ownerReady_.notify_one();
         if (traceFrames_ && presented) {
             auto const& t = frame.timings;
             auto previous = std::exchange(lastPresent_, presentEnd);
@@ -1257,14 +1257,8 @@ private:
             std::optional<StarException> error;
             {
                 std::unique_lock lock(eventMutex_);
-                if (!completedAfter_) {
-                    // Only shutdown can arrive early. Take the token before
-                    // unlocking so main cannot publish completion in between.
-                    auto observed = dispatcher_.generation();
-                    lock.unlock();
-                    dispatcher_.wait(observed, std::chrono::milliseconds(10));
-                    continue;
-                }
+                // Only shutdown can arrive before main publishes the event cut.
+                ownerReady_.wait(lock, [&] { return completedAfter_.has_value(); });
                 completedAfter_.reset();
                 renderRate_ = completedRenderRate_;
                 presented = framePresented_;
@@ -1300,7 +1294,6 @@ private:
             scheduler_.reset(frameStart);
             Application::FrameTimings timings;
             while (!quitRequested_) {
-                auto observed = dispatcher_.generation();
                 auto eventStart = frame_time_();
                 if (auto error = take_audio_error_())
                     return std::unexpected(std::move(*error));
@@ -1328,14 +1321,15 @@ private:
                     scheduler_.begin_render(renderStart)) {
                     // Only backend setup touches SDL/GPU. Main owns IO until this call
                     // returns; afterward it does not touch ImGui until consuming us.
-                    dispatcher_.invoke([&] {
+                    bool surfaceStable = dispatcher_.invoke([&] {
                         process_imgui_events_();
                         vulkanRenderer_->new_gui_frame();
                         ImGui_ImplSDL3_NewFrame();
+                        return !vulkanRenderer_->surface_rebuild_pending();
                     });
                     ImGui::NewFrame();
                     imguiFrameActive = true;
-                    if (auto started = renderer_->start_frame(); !started)
+                    if (auto started = renderer_->start_frame(surfaceStable); !started)
                         return std::unexpected(std::move(started.error()));
                     // Backend setup can wait on main. Sample presentation only once that
                     // handshake and renderer setup have completed, without moving either
@@ -1387,7 +1381,15 @@ private:
                                      ? scheduler_.update_sleep_time(throttleStart)
                                      : scheduler_.sleep_time(throttleStart);
                     if (sleep > std::chrono::duration<double>::zero()) {
-                        dispatcher_.wait(observed, sleep);
+                        // Publishing a frame or a native RPC must not wake this
+                        // producer. Check durable owner work under its own lock.
+                        std::unique_lock lock(eventMutex_);
+                        ownerReady_.wait_until(lock, throttleStart + sleep, [&] {
+                            return completedAfter_ || !ownerEvents_.empty() || nativeError_ ||
+                                   renderSuspended_.load(std::memory_order_relaxed) !=
+                                       renderSuspended;
+                        });
+                        lock.unlock();
                         timings.throttle += (frame_time_() - throttleStart).count();
                     }
                 }
@@ -2134,8 +2136,13 @@ private:
         auto flags = SDL_GetWindowFlags(sdlWindow_.get());
         bool suspended = (flags & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN)) ||
                          windowSize_[0] == 0 || windowSize_[1] == 0;
-        if (renderSuspended_.exchange(suspended, std::memory_order_relaxed) != suspended)
-            dispatcher_.wake();
+        if (renderSuspended_.load(std::memory_order_relaxed) != suspended) {
+            {
+                std::lock_guard lock(eventMutex_);
+                renderSuspended_.store(suspended, std::memory_order_relaxed);
+            }
+            ownerReady_.notify_one();
+        }
 
         if (cursorVisible_ || (platformServices_ && platformServices_->overlay_active()))
             SDL_ShowCursor();
@@ -2267,10 +2274,8 @@ private:
         if (traceFrames_ && event.input && !queuedInput_)
             queuedInput_ = frame_time_();
         ownerEvents_.emplace_back(std::move(event));
-        // Repeatedly waking on an undrained queue also wakes the native pump
-        // itself and busy-spins while ClientLogic is preparing a slow frame.
         if (ownerEvents_.size() == 1)
-            dispatcher_.wake();
+            ownerReady_.notify_one();
     }
 
     void queue_window_changed_() {
@@ -2281,7 +2286,7 @@ private:
         std::lock_guard lock(eventMutex_);
         if (!nativeError_)
             nativeError_.emplace(std::move(error));
-        dispatcher_.wake();
+        ownerReady_.notify_one();
     }
 
     [[nodiscard]] std::expected<void, StarException> process_owner_events_() {
@@ -2685,6 +2690,7 @@ private:
     std::optional<PresentedFrame> pendingFrame_;
     std::optional<ThreadedRenderer::FrameTicket> ownerFrame_;
     std::mutex eventMutex_;
+    std::condition_variable ownerReady_;
     Application::FrameTimings completedTimings_;
     float completedRenderRate_ = 0.0f;
     std::optional<std::size_t> completedAfter_;

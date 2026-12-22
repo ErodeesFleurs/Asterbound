@@ -41,7 +41,9 @@ public:
     ThreadedRenderer(ThreadedRenderer const&) = delete;
     ThreadedRenderer& operator=(ThreadedRenderer const&) = delete;
 
-    [[nodiscard]] std::expected<void, StarException> start_frame();
+    // Main may certify that Begin will not rebuild targets after the last
+    // presentation and display settings changes. Queued resizes take precedence.
+    [[nodiscard]] std::expected<void, StarException> start_frame(bool surfaceStable = false);
     [[nodiscard]] std::expected<void, StarException> finish_frame();
     FrameTicket frame_ticket() const;
     [[nodiscard]] std::expected<void, StarException> consume_frame(FrameTicket ticket);
@@ -84,8 +86,8 @@ public:
     void set_multi_texturing_enabled(bool enabled) override;
     [[nodiscard]] std::expected<void, StarException> set_multi_sampling(unsigned samples) override;
     [[nodiscard]] std::expected<void, StarException> set_main_hdr(bool enabled) override;
-    [[nodiscard]] std::expected<void, StarException>
-    set_frame_settings(unsigned samples, bool hdr) override;
+    [[nodiscard]] std::expected<void, StarException> set_frame_settings(unsigned samples,
+                                                                        bool hdr) override;
     [[nodiscard]] std::expected<void, StarException>
     set_output_settings(RenderOutputSettings const& settings) override;
     [[nodiscard]] std::expected<std::shared_ptr<TextureGroup>, StarException>
