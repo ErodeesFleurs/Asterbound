@@ -43,7 +43,8 @@ boundaries and may look softer on fine details.
 
 With `/debug` and the debug HUD visible, `gpu_surface_ms` shows time spent on
 indirect light, terrain shadows and sprite coverage. `gpu_frame_ms` shows the
-frame total and remaining groups (world, reflection, water and other). Times
+frame total and remaining groups (world, reflection, water, post-processing
+and other). Times
 come from a completed frame and can lag the display. Unsupported devices or
 pending frames have no GPU reading. Compare the same camera and zoom with
 one option changed at a time; do not add these times to CPU submission times.
@@ -119,6 +120,31 @@ Guard the sampler reference with `#ifdef STAR_WORLD_EMISSION_INPUT` and check
 `starColorState.y != 0.0` before sampling. Otherwise use the scene texture for
 ordinary brightness-based bloom, including on older clients. The glow target
 is distinct from the water reflection buffer.
+
+## Optional Vulkan post-processing contracts
+
+Set `postProcess: true` on an effect to count its draws in the post-processing
+GPU time. `fullOverwrite: true` is for opaque, full-target passes only: draw
+one full-screen quad, write every pixel without discarding and do not rely on
+blending or previous destination contents. For feedback, read the previous
+image via `frameBufferTextures` instead.
+
+Framebuffers can request `singleChannel: true` for floating-point scalar data
+(read `.r`, including on devices that fall back to RGBA16F). Use
+`transient: true` only for intermediates produced and consumed in the same
+frame. Do not sample a skipped producer. `clear: false` avoids redundant
+clears of fully overwritten intermediates. For persistent history use a
+non-transient double buffer with `clear: false`, and invalidate on scene
+changes. When `STAR_FRAME_TIME` is defined, `starColorState.z` supplies elapsed
+seconds between rendered frames; allow for zero on startup and long pauses.
+
+With `worldSurfaceInput: true`, declare an effect texture named `terrain` and
+two non-scriptable `vec2` parameters `terrainOffset` and `terrainScale`. Check
+`starColorState.w != 0.0` before using them: the foreground grid is optional
+and requires active world material data. Transform bottom-left **main scene**
+pixels with `floor((pixel - terrainOffset) / terrainScale)`, bounds-check
+against `textureSize(terrain, 0)` and use `texelFetch`. Alpha in `[-1, 2)`
+denotes open terrain. This is tile occupancy, not sprite coverage or depth.
 
 ## Limits
 

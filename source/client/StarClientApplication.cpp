@@ -1340,6 +1340,9 @@ ClientApplication::surface_effects_(Json const& settings) {
 
 std::expected<void, StarException> ClientApplication::render_reload_() {
     auto binding = root_->content().pin();
+    // A graphics preference can change the surface targets without restarting
+    // Lua contexts. Keep their live overrides only within the same publication.
+    bool const reconfigure = renderPublication_ == root_->assets_generation();
     renderPublication_.reset();
     presentedWorld_.reset();
     auto assetsResult = root_->assets();
@@ -1407,7 +1410,10 @@ std::expected<void, StarException> ClientApplication::render_reload_() {
     }
     if (worldPainter_)
         worldPainter_->invalidate_lighting_texture();
-    auto loaded = renderer->load_config(*renderConfig);
+    auto rendererConfig = renderConfig->set("retainScriptableValues", reconfigure);
+    if (!rendererConfig)
+        return std::unexpected(std::move(rendererConfig.error()));
+    auto loaded = renderer->load_config(*rendererConfig);
     if (!loaded)
         return std::unexpected(std::move(loaded.error()));
     auto targets = renderConfig->get("frameBuffers");
@@ -1447,13 +1453,21 @@ std::expected<void, StarException> ClientApplication::render_reload_() {
             return std::unexpected(std::move(saved.error()));
         *groupsConfig = JsonObject();
     }
-    postProcessGroups_.clear();
+    std::map<String, unsigned> livePasses;
+    if (reconfigure) {
+        for (auto const& [name, index] : labelledPostProcessLayers_)
+            livePasses.emplace(name, postProcessLayers_[index].passes);
+    } else {
+        postProcessGroups_.clear();
+    }
     auto groups = assets->json("/client.config:postProcessGroups").and_then([](Json j) {
         return j.to_object();
     });
     if (!groups)
         return std::unexpected(std::move(groups.error()));
     for (auto&& [name, definition] : *groups) {
+        if (reconfigure && postProcessGroups_.contains(name))
+            continue;
         auto groupConfig = groupsConfig->opt(name);
         if (!groupConfig)
             return std::unexpected(std::move(groupConfig.error()));
@@ -1512,6 +1526,10 @@ std::expected<void, StarException> ClientApplication::render_reload_() {
         auto passes = layer.get_uint("passes", 1);
         if (!passes)
             return std::unexpected(std::move(passes.error()));
+        if (*label) {
+            if (auto old = livePasses.find(**label); old != livePasses.end())
+                *passes = old->second;
+        }
         auto worldEmission = layer.get_bool("worldEmission", false);
         if (!worldEmission)
             return std::unexpected(std::move(worldEmission.error()));
@@ -2841,9 +2859,9 @@ std::expected<void, StarException> ClientApplication::update_running_(float dt) 
                                           gpu.waterSpriteMask));
             logMap.set_value("gpu_frame_ms",
                              Star::format("{:.3f} world={:.3f} reflection={:.3f} water={:.3f} "
-                                          "other={:.3f}",
+                                          "postProcess={:.3f} other={:.3f}",
                                           gpu.total, gpu.world, gpu.worldReflection, gpu.water,
-                                          gpu.other));
+                                          gpu.postProcess, gpu.other));
         } else {
             logMap.set_value("gpu_frame_ms", "pending or unsupported");
         }

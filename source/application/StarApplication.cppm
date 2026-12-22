@@ -31,6 +31,7 @@ struct GpuTimings {
     double worldReflection = 0;
     double waterSpriteMask = 0;
     double water = 0;
+    double postProcess = 0;
     double other = 0;
 };
 

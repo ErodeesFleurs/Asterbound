@@ -862,6 +862,23 @@ struct Geometry {
     std::shared_ptr<Buffer> buffer;
     bool dirty = true;
 
+    // The effect promises its shaders cover every sample. Only accept a single
+    // postprocess quad (centered on the window) or a target-space full rect.
+    bool fullscreen_quad(Vec2U window, Vec2U target) const {
+        auto covers = [&](Vec2F a, Vec2F c) {
+            return (a == Vec2F(0, 0) && c == Vec2F(target)) ||
+                   (a == Vec2F(window) / -2 && c == -a);
+        };
+        if (!sprites.empty())
+            return sprites.size() == 1 && covers(sprites.front().a, sprites.front().c);
+        if (vertices.size() != 6)
+            return false;
+        auto a = vertices[0].position, c = vertices[2].position;
+        return covers(a, c) && vertices[1].position == Vec2F(c[0], a[1]) &&
+               vertices[3].position == a && vertices[4].position == c &&
+               vertices[5].position == Vec2F(a[0], c[1]);
+    }
+
     void expand() {
         if (sprites.empty())
             return;
@@ -1173,6 +1190,11 @@ struct Effect {
     std::vector<std::pair<String, String>> inputs;
     std::uint32_t uniformSize = 128;
     bool includeTextures = true, pingPong = false;
+    bool fullOverwrite = false;
+    struct SurfaceInput {
+        std::uint32_t textureIndex, offsetUniform, scaleUniform;
+    };
+    std::optional<SurfaceInput> surfaceInput;
     bool cacheableOutput = false;
     bool readsScrollingShadows = false;
     std::uint32_t outputOffset = 0;
@@ -1208,6 +1230,8 @@ struct Effect {
 struct Target {
     std::shared_ptr<GpuImage> color;
     std::shared_ptr<GpuImage> resolve;
+    // A transient allocation can be reused next frame, but its pixels cannot.
+    bool stale = false;
 };
 // Only detached render targets enter this cache. Frame pins survive until
 // GPU completion and descriptor pool reset, including across resizes.
@@ -1245,7 +1269,8 @@ struct TargetPool {
                                TextureAddressing addressing, TextureFiltering filtering, bool alpha,
                                bool storage) {
         for (auto it = entries.begin(); it != entries.end(); ++it) {
-            auto& [color, resolve] = it->target;
+            auto const& color = it->target.color;
+            auto const& resolve = it->target.resolve;
             if (color->size != size || color->format != format || color->samples != samples ||
                 color->addressing != addressing || color->filtering != filtering ||
                 resolve->opaque == alpha || color->storage != storage)
@@ -1266,9 +1291,12 @@ struct TargetPool {
 };
 
 struct Framebuffer {
-    Json config;
-    std::optional<Vec2U> fixedSize;
-    unsigned divisor = 1;
+    Vec2U dimensions;
+    VkFormat format;
+    VkSampleCountFlagBits samples;
+    TextureAddressing addressing;
+    TextureFiltering filtering;
+    bool windowSized = false, storage = false, transient = false;
     bool clear = true, alpha = false, doubleBuffered = false;
     std::array<Target, 2> targets;
     unsigned current = 0;
@@ -1711,6 +1739,8 @@ struct VulkanRenderer::State {
     Result<void> prepare_embers();
     bool gpuTimingEnabled = false;
     std::optional<GpuTimings> gpuTimings;
+    std::optional<Frame::Clock::time_point> previousFrame;
+    float frameSeconds = 0;
     std::size_t frameIndex = 0;
     std::uint32_t imageIndex = 0;
     std::optional<std::reference_wrapper<Frame>> active;
@@ -1727,6 +1757,7 @@ struct VulkanRenderer::State {
     Vec2U size{0, 0};
     Json config = JsonObject();
     std::map<String, std::shared_ptr<Effect>> effects;
+    std::map<String, std::map<String, RenderEffectParameter>> retainedValues;
     std::map<String, Framebuffer> framebuffers;
     TargetPool targetPool;
     std::uint64_t surfaceRevision = 0;
@@ -1735,7 +1766,11 @@ struct VulkanRenderer::State {
     Target screen;
     Target worldEmission;
     bool worldEmissionReady = false;
-    std::optional<Target> copyTarget;
+    struct WorldSurface {
+        std::shared_ptr<GpuImage> foreground;
+        std::optional<Vec2F> offset, scale;
+    } worldSurface;
+    std::optional<std::reference_wrapper<Target>> copyTarget;
     bool copying = false;
     TexturePtr white;
     VkRenderBuffer immediate;
@@ -1750,7 +1785,10 @@ struct VulkanRenderer::State {
     Result<void> recreate_swapchain();
     void update_hdr_metadata();
     Result<std::map<String, Framebuffer>> create_targets(Json const&);
+    Result<void> allocate_target(Framebuffer&, unsigned index);
     void install_targets(Json const&, std::map<String, Framebuffer>);
+    void reset_framebuffer_inputs();
+    void retire_transients();
     Result<void> rebuild_targets(Json const&);
     Result<Target> make_target(Vec2U, VkFormat, VkSampleCountFlagBits, TextureAddressing,
                                TextureFiltering, bool alpha = true, bool storage = false);
@@ -1760,12 +1798,13 @@ struct VulkanRenderer::State {
     Result<void> replace_pixels(std::shared_ptr<GpuImage> const&, ImageView const&, bool lightMap);
     void barrier(GpuImage&, ImageUse);
     void end_rendering();
-    Result<void> begin_rendering(Target const&, bool alpha,
-                                 std::optional<std::reference_wrapper<Target const>> emission = {});
+    Result<void> begin_rendering(Target&, bool alpha,
+                                 std::optional<std::reference_wrapper<Target const>> emission = {},
+                                 bool overwrite = false);
     Result<void> clear(Target const&, bool alpha);
     Result<void> clear_targets();
-    Result<void> blit(Target const&, Target const&, bool flip = false);
-    Result<void> transform(Target const&, Target const&, Vec4F const&, bool flip = false);
+    Result<void> blit(Target const&, Target&, bool flip = false);
+    Result<void> transform(Target const&, Target&, Vec4F const&, bool flip = false);
     Result<void> draw(std::shared_ptr<Geometry> const&, Mat3F const&, bool retained,
                       std::optional<RingSlice> generated = {});
     Result<VkPipeline> pipeline(Effect&, PipelineKey);
@@ -2607,7 +2646,13 @@ Result<void> VulkanRenderer::State::load_effect(String const& name, Json const& 
                                        name));
     auto effect = std::make_shared<Effect>();
     effect->device = device;
-    if (name == "terrainShadow")
+    JSON_REQUIRE(postProcess, definition.get_bool("postProcess", false));
+    JSON_REQUIRE(fullOverwrite, definition.get_bool("fullOverwrite", false));
+    JSON_REQUIRE(surfaceInput, definition.get_bool("worldSurfaceInput", false));
+    effect->fullOverwrite = *fullOverwrite;
+    if (*postProcess)
+        effect->timingGroup = &GpuTimings::postProcess;
+    else if (name == "terrainShadow")
         effect->timingGroup = &GpuTimings::terrainShadow;
     else if (name == "terrainBounce")
         effect->timingGroup = &GpuTimings::terrainBounce;
@@ -2646,6 +2691,7 @@ Result<void> VulkanRenderer::State::load_effect(String const& name, Json const& 
             effect->pingPong = true;
     }
     std::string declarations =
+        "#define STAR_FRAME_TIME 1\n"
         "layout(std140,set=0,binding=0) uniform StarUniforms {\n"
         "layout(offset=0) vec2 screenSize;\nlayout(offset=16) mat3 vertexTransform;\n"
         "layout(offset=64) vec2 textureSize0;\nlayout(offset=80) vec2 textureSize1;\n"
@@ -2730,6 +2776,19 @@ Result<void> VulkanRenderer::State::load_effect(String const& name, Json const& 
                                         texture.sizeUniform.utf8());
             effect->uniformSize += 16;
         }
+    }
+    if (*postProcess && *surfaceInput) {
+        auto terrain = effect->textures.find("terrain");
+        auto offset = effect->parameters.find("terrainOffset");
+        auto scale = effect->parameters.find("terrainScale");
+        if (terrain == effect->textures.end() || offset == effect->parameters.end() ||
+            scale == effect->parameters.end() || offset->second.type != 4 ||
+            scale->second.type != 4)
+            return std::unexpected(ShaderIncompatible::format(
+                "Vulkan effect '{}' worldSurfaceInput requires a terrain texture and vec2 "
+                "terrainOffset and terrainScale parameters", name));
+        effect->surfaceInput = Effect::SurfaceInput{terrain->second.binding - 1,
+                                                    offset->second.offset, scale->second.offset};
     }
     effect->outputOffset = effect->uniformSize;
     declarations += std::
@@ -2841,10 +2900,28 @@ vec4 starVertexColor(vec4 c) { return vec4(starColorState.x!=0.0?starSrgbToLinea
     if (name == "world") {
         worldEmission = {};
         worldEmissionReady = false;
+        worldSurface = {};
+    }
+    if (auto saved = retainedValues.extract(name)) {
+        for (auto& [key, value] : saved.mapped()) {
+            auto param = effect->parameters.find(key);
+            if (param != effect->parameters.end() && param->second.scriptable &&
+                param->second.type == value.index())
+                param->second.value = std::move(value);
+        }
     }
     effects[name] = std::move(effect);
     currentEffect = name;
     output = effects[name]->output;
+    return {};
+}
+
+Result<void> VulkanRenderer::State::allocate_target(Framebuffer& buffer, unsigned index) {
+    auto target = make_target(buffer.dimensions, buffer.format, buffer.samples, buffer.addressing,
+                              buffer.filtering, buffer.alpha, buffer.storage);
+    if (!target)
+        return std::unexpected(std::move(target.error()));
+    buffer.targets[index] = std::move(*target);
     return {};
 }
 
@@ -2854,7 +2931,9 @@ VulkanRenderer::State::create_targets(Json const& definition) {
     std::map<String, Framebuffer> replacements;
     for (auto const& [name, value] : *definitions) {
         Framebuffer framebuffer;
-        framebuffer.config = value;
+        JSON_REQUIRE(transient, value.get_bool("transient", false));
+        framebuffer.transient = *transient;
+        JSON_REQUIRE(singleChannel, value.get_bool("singleChannel", false));
         JSON_REQUIRE(clear, value.get_bool("clear", true));
         framebuffer.clear = *clear;
         JSON_REQUIRE(alpha, value.get_bool("alpha", false));
@@ -2865,18 +2944,19 @@ VulkanRenderer::State::create_targets(Json const& definition) {
         if (!*divisor || *divisor > std::numeric_limits<unsigned>::max())
             return std::unexpected(RendererException(
                 "Vulkan framebuffer sizeDiv must be a positive unsigned integer"));
-        framebuffer.divisor = *divisor;
         JSON_REQUIRE(fixedSize, value.opt_array("size"));
+        framebuffer.windowSized = !*fixedSize && *divisor == 1;
         if (*fixedSize) {
             JSON_REQUIRE(parsedSize, json_to_vec2u(**fixedSize));
             if (!(*parsedSize)[0] || !(*parsedSize)[1])
                 return std::unexpected(
                     RendererException("Vulkan fixed framebuffer dimensions must be positive"));
-            framebuffer.fixedSize = *parsedSize;
+            framebuffer.dimensions = *parsedSize;
+        } else {
+            auto div = static_cast<unsigned>(*divisor);
+            framebuffer.dimensions =
+                Vec2U(std::max(1u, size[0] / div), std::max(1u, size[1] / div));
         }
-        auto dimensions =
-            framebuffer.fixedSize.value_or(Vec2U(std::max(1u, size[0] / framebuffer.divisor),
-                                                 std::max(1u, size[1] / framebuffer.divisor)));
         JSON_REQUIRE(hdrName, value.get_string("hdr", "Disabled"));
         JSON_REQUIRE(hdrMode, hdrName->to_lower());
         bool floating = false;
@@ -2903,18 +2983,37 @@ VulkanRenderer::State::create_targets(Json const& definition) {
         JSON_REQUIRE(filteringName, value.get_string("textureFiltering", "nearest"));
         JSON_REQUIRE(addressing, enum_value<TEXTURE_ADDRESSING_NAMES>(*addressingName));
         JSON_REQUIRE(filtering, enum_value<TEXTURE_FILTERING_NAMES>(*filteringName));
-        for (unsigned i = 0; i < (framebuffer.doubleBuffered ? 2u : 1u); ++i) {
-            auto target =
-                make_target(dimensions,
-                            floating ? VK_FORMAT_R16G16B16A16_SFLOAT : VK_FORMAT_R8G8B8A8_UNORM,
-                            sampleBits, *addressing, *filtering, framebuffer.alpha,
-                            device->bounceStorage && name == "terrainBounce" && floating &&
-                                sampleBits == VK_SAMPLE_COUNT_1_BIT &&
-                                !framebuffer.doubleBuffered && dimensions == Vec2U(96, 384));
-            if (!target)
-                return std::unexpected(std::move(target.error()));
-            framebuffer.targets[i] = std::move(*target);
+        framebuffer.samples = sampleBits;
+        framebuffer.addressing = *addressing;
+        framebuffer.filtering = *filtering;
+        framebuffer.format = floating || *singleChannel ? VK_FORMAT_R16G16B16A16_SFLOAT
+                                                        : VK_FORMAT_R8G8B8A8_UNORM;
+        if (*singleChannel) {
+            // Probe the complete usage (including resolve and sampler) before
+            // allocating. Never treat an allocation failure as a format fallback.
+            VkFormatProperties features;
+            vkGetPhysicalDeviceFormatProperties(device->physical, VK_FORMAT_R16_SFLOAT, &features);
+            VkFormatFeatureFlags required = VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT;
+            if (*filtering == TextureFiltering::Linear)
+                required |= VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
+            VkImageFormatProperties support{};
+            VkSampleCountFlags counts = sampleBits | VK_SAMPLE_COUNT_1_BIT;
+            if ((features.optimalTilingFeatures & required) == required &&
+                vkGetPhysicalDeviceImageFormatProperties(
+                    device->physical, VK_FORMAT_R16_SFLOAT, VK_IMAGE_TYPE_2D,
+                    VK_IMAGE_TILING_OPTIMAL, IMAGE_USAGE, 0, &support) == VK_SUCCESS &&
+                (support.sampleCounts & counts) == counts &&
+                framebuffer.dimensions[0] <= support.maxExtent.width &&
+                framebuffer.dimensions[1] <= support.maxExtent.height)
+                framebuffer.format = VK_FORMAT_R16_SFLOAT;
         }
+        framebuffer.storage = device->bounceStorage && name == "terrainBounce" && floating &&
+                              !*singleChannel && !framebuffer.transient &&
+                              sampleBits == VK_SAMPLE_COUNT_1_BIT && !framebuffer.doubleBuffered &&
+                              framebuffer.dimensions == Vec2U(96, 384);
+        if (!framebuffer.transient)
+            for (unsigned i = 0; i < (framebuffer.doubleBuffered ? 2u : 1u); ++i)
+                RENDER_REQUIRE(allocate_target(framebuffer, i));
         replacements.emplace(name, std::move(framebuffer));
     }
     return replacements;
@@ -2924,21 +3023,47 @@ void VulkanRenderer::State::install_targets(Json const& definition,
                                             std::map<String, Framebuffer> replacements) {
     end_rendering();
     for (auto& [name, framebuffer] : framebuffers)
-        for (auto& target : framebuffer.targets)
-            targetPool.recycle(target);
+        if (!framebuffer.transient)
+            for (auto& target : framebuffer.targets)
+                targetPool.recycle(target);
     targetPool.recycle(worldEmission);
     framebuffers = std::move(replacements);
     ++surfaceRevision;
     worldEmission = {};
     worldEmissionReady = false;
-    // Inputs hold concrete image generations; refresh them on the next effect
-    // selection instead of retaining resized framebuffer generations forever.
-    for (auto& [name, effect] : effects)
-        for (auto const& [texture, framebuffer] : effect->inputs)
-            effect->textures.at(texture).image.reset();
+    worldSurface = {};
+    reset_framebuffer_inputs();
     config = definition;
     currentEffect = "internal";
     output.reset();
+}
+
+void VulkanRenderer::State::reset_framebuffer_inputs() {
+    // Effect selections retain concrete image generations, independently of
+    // the pins protecting already submitted descriptor sets.
+    for (auto& [name, effect] : effects)
+        for (auto const& [texture, framebuffer] : effect->inputs)
+            effect->textures.at(texture).image.reset();
+}
+
+void VulkanRenderer::State::retire_transients() {
+    bool released = false;
+    for (auto& [name, framebuffer] : framebuffers) {
+        if (!framebuffer.transient)
+            continue;
+        for (auto& target : framebuffer.targets) {
+            if (!target.color)
+                continue;
+            if (target.stale) {
+                target = {};
+                released = true;
+            } else {
+                target.stale = true;
+            }
+        }
+    }
+    if (released)
+        reset_framebuffer_inputs();
 }
 
 Result<void> VulkanRenderer::State::rebuild_targets(Json const& definition) {
@@ -3080,14 +3205,18 @@ Result<void> VulkanRenderer::State::replace_pixels(std::shared_ptr<GpuImage> con
 
 Result<std::reference_wrapper<Target>> VulkanRenderer::State::target() {
     if (copyTarget)
-        return std::ref(*copyTarget);
+        return *copyTarget;
     if (!output)
         return std::ref(screen);
     auto found = framebuffers.find(*output);
     if (found == framebuffers.end())
         return std::unexpected(
             RendererException::format("Vulkan framebuffer '{}' does not exist", *output));
-    return std::ref(found->second.targets[found->second.current]);
+    auto& framebuffer = found->second;
+    auto& target = framebuffer.targets[framebuffer.current];
+    if (!target.color)
+        RENDER_REQUIRE(allocate_target(framebuffer, framebuffer.current));
+    return std::ref(target);
 }
 
 Result<void> VulkanRenderer::State::clear(Target const& target, bool alpha) {
@@ -3130,6 +3259,8 @@ Result<void> VulkanRenderer::State::clear(Target const& target, bool alpha) {
 
 Result<void> VulkanRenderer::State::clear_targets() {
     for (auto& [name, framebuffer] : framebuffers) {
+        if (framebuffer.transient)
+            continue;
         for (unsigned i = 0; i < (framebuffer.doubleBuffered ? 2u : 1u); ++i) {
             auto const& target = framebuffer.targets[i];
             if (framebuffer.clear || target.color->use.layout == VK_IMAGE_LAYOUT_UNDEFINED)
@@ -3140,15 +3271,15 @@ Result<void> VulkanRenderer::State::clear_targets() {
 }
 
 Result<void> VulkanRenderer::State::begin_rendering(
-    Target const& target, bool alpha,
-    std::optional<std::reference_wrapper<Target const>> emission) {
+    Target& target, bool alpha,
+    std::optional<std::reference_wrapper<Target const>> emission, bool overwrite) {
     auto attachment = [&](Target const& image) {
-        barrier(*image.color, COLOR_LOAD_STORE);
+        barrier(*image.color, overwrite ? COLOR_WRITE : COLOR_LOAD_STORE);
         VkRenderingAttachmentInfo color{};
         color.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
         color.imageView = image.color->view;
         color.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-        color.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+        color.loadOp = overwrite ? VK_ATTACHMENT_LOAD_OP_DONT_CARE : VK_ATTACHMENT_LOAD_OP_LOAD;
         color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
         if (image.color != image.resolve) {
             barrier(*image.resolve, COLOR_WRITE);
@@ -3160,8 +3291,9 @@ Result<void> VulkanRenderer::State::begin_rendering(
         active->get().imagePins.push_back(image.resolve);
         return color;
     };
-    if (target.color->use.layout == VK_IMAGE_LAYOUT_UNDEFINED)
+    if (!overwrite && (target.stale || target.color->use.layout == VK_IMAGE_LAYOUT_UNDEFINED))
         RENDER_REQUIRE(clear(target, alpha));
+    target.stale = false;
     std::array<VkRenderingAttachmentInfo, 2> colors{attachment(target)};
     if (emission)
         colors[1] = attachment(emission->get());
@@ -3318,8 +3450,12 @@ Result<void> VulkanRenderer::State::draw(std::shared_ptr<Geometry> const& geomet
         geometry->expand();
     else if (transform == Mat3F::identity())
         geometry->group_sprites();
-    auto selectedPipeline = pipeline(*effect, {target.color->format, target.color->samples, alpha,
-                                               !copying, writeEmission, instanced});
+    bool overwrite = effect->fullOverwrite && !scissor && !writeEmission && !generated &&
+                     transform == Mat3F::identity() &&
+                     geometry->fullscreen_quad(size, target.color->size);
+    auto selectedPipeline =
+        pipeline(*effect, {target.color->format, target.color->samples, alpha,
+                           !copying && !overwrite, writeEmission, instanced});
     if (!selectedPipeline)
         return std::unexpected(std::move(selectedPipeline.error()));
     RingSlice vertices;
@@ -3353,6 +3489,9 @@ Result<void> VulkanRenderer::State::draw(std::shared_ptr<Geometry> const& geomet
     frame.effectPins.push_back(effect);
     auto whiteImage = as_ref<VkTexture>(*white)->get().image;
     bool readEmission = effect->emissionReader && worldEmissionReady;
+    bool readSurface = effect->surfaceInput && worldSurface.foreground && worldSurface.offset &&
+                       worldSurface.scale && worldSurface.scale->x() > 0 &&
+                       worldSurface.scale->y() > 0;
     for (auto const& batch : geometry->batches) {
         auto& images = sampledImages;
         images.assign(4, whiteImage);
@@ -3361,6 +3500,9 @@ Result<void> VulkanRenderer::State::draw(std::shared_ptr<Geometry> const& geomet
                 images[i] = batch.images[i];
         for (auto const& [name, texture] : effect->textures)
             images.push_back(texture.image ? texture.image : whiteImage);
+        if (effect->surfaceInput)
+            images[effect->surfaceInput->textureIndex] =
+                readSurface ? worldSurface.foreground : whiteImage;
         if (effect->emissionReader)
             images.push_back(readEmission ? worldEmission.resolve : whiteImage);
         bool whitePrepared = false;
@@ -3385,8 +3527,8 @@ Result<void> VulkanRenderer::State::draw(std::shared_ptr<Geometry> const& geomet
             put(64 + i * 16, Vec2F(images[i]->size));
         bool linearInputs = !copying && outputSettings.mode != RenderOutputMode::Legacy &&
                             (output.has_value() || outputSettings.mode == RenderOutputMode::Hdr10);
-        put(effect->outputOffset,
-            Vec4F(linearInputs ? 1.0f : 0.0f, readEmission ? 1.0f : 0.0f, 0, 0));
+        put(effect->outputOffset, Vec4F(linearInputs ? 1.0f : 0.0f, readEmission ? 1.0f : 0.0f,
+                                       frameSeconds, readSurface ? 1.0f : 0.0f));
         put(effect->outputOffset + 16, outputTransform);
         for (auto const& [name, parameter] : effect->parameters) {
             if (!parameter.value)
@@ -3400,6 +3542,10 @@ Result<void> VulkanRenderer::State::draw(std::shared_ptr<Geometry> const& geomet
                         put(parameter.offset, value);
                 },
                 *parameter.value);
+        }
+        if (readSurface) {
+            put(effect->surfaceInput->offsetUniform, *worldSurface.offset);
+            put(effect->surfaceInput->scaleUniform, *worldSurface.scale);
         }
         std::size_t textureIndex = 4;
         for (auto const& [name, texture] : effect->textures) {
@@ -3450,7 +3596,7 @@ Result<void> VulkanRenderer::State::draw(std::shared_ptr<Geometry> const& geomet
         std::optional<std::reference_wrapper<Target const>> emission;
         if (writeEmission)
             emission = std::cref(worldEmission);
-        RENDER_REQUIRE(begin_rendering(target, alpha, emission));
+        RENDER_REQUIRE(begin_rendering(target, alpha, emission, overwrite));
         auto& bound = frame.bindings;
         VkExtent2D extent{target.color->size[0], target.color->size[1]};
         if (!bound.pipeline || bound.viewport.width != extent.width ||
@@ -3513,15 +3659,15 @@ Result<void> VulkanRenderer::State::flush(Mat3F const& transform) {
     return result;
 }
 
-Result<void> VulkanRenderer::State::blit(Target const& source, Target const& destination,
-                                         bool flip) {
+Result<void> VulkanRenderer::State::blit(Target const& source, Target& destination, bool flip) {
     if (!active || source.resolve == destination.resolve)
         return {};
     // Render a copy, rather than transfer into an MSAA image (which Vulkan
     // forbids). This also handles HDR conversion, scaling and MSAA resolves.
     auto const& geometry = copyGeometry;
-    geometry->batches.clear();
-    Vec2F size(destination.color->size), uv(source.resolve->size);
+    auto const& input = source.resolve && !source.stale ? source.resolve
+                                                        : as_ref<VkTexture>(*white)->get().image;
+    Vec2F size(destination.color->size), uv(input->size);
     Vec4B color(255, 255, 255, 255);
     Vertex a{{0, 0}, {0, 0}, color, 0}, b{{size[0], 0}, {uv[0], 0}, color, 0};
     Vertex c{size, uv, color, 0}, d{{0, size[1]}, {0, uv[1]}, color, 0};
@@ -3531,7 +3677,7 @@ Result<void> VulkanRenderer::State::blit(Target const& source, Target const& des
     }
     geometry->vertices = {a, b, c, a, c, d};
     Batch batch;
-    batch.images[0] = source.resolve;
+    batch.images[0] = input;
     batch.textureCount = 1;
     batch.count = 6;
     geometry->batches.push_back(std::move(batch));
@@ -3540,15 +3686,16 @@ Result<void> VulkanRenderer::State::blit(Target const& source, Target const& des
         ~Restore() {
             state.end_rendering();
             state.copyTarget.reset();
+            state.copyGeometry->batches.clear();
             state.copying = false;
         }
     } restore{*this};
-    copyTarget = destination;
+    copyTarget = std::ref(destination);
     copying = true;
     return draw(geometry, Mat3F::identity(), false);
 }
 
-Result<void> VulkanRenderer::State::transform(Target const& source, Target const& destination,
+Result<void> VulkanRenderer::State::transform(Target const& source, Target& destination,
                                               Vec4F const& parameters, bool flip) {
     struct Restore {
         State& state;
@@ -3592,14 +3739,8 @@ Result<void> VulkanRenderer::State::choose_effect(String const& name) {
         active->get().time_group(&GpuTimings::other);
     if (destination && effect->pingPong) {
         auto& framebuffer = destination->get();
-        if (!framebuffer.doubleBuffered) {
-            auto const& existing = framebuffer.targets[framebuffer.current];
-            auto alternate = make_target(existing.color->size, existing.color->format,
-                                         existing.color->samples, existing.color->addressing,
-                                         existing.color->filtering, framebuffer.alpha);
-            if (!alternate)
-                return std::unexpected(std::move(alternate.error()));
-            framebuffer.targets[1 - framebuffer.current] = std::move(*alternate);
+        if (!framebuffer.doubleBuffered && !framebuffer.transient) {
+            RENDER_REQUIRE(allocate_target(framebuffer, 1 - framebuffer.current));
             framebuffer.doubleBuffered = true;
             if (active)
                 RENDER_REQUIRE(
@@ -3612,7 +3753,8 @@ Result<void> VulkanRenderer::State::choose_effect(String const& name) {
         auto inputIndex = effect->pingPong && effect->output && framebufferName == *effect->output
                               ? 1 - framebuffer.current
                               : framebuffer.current;
-        effect->textures.at(texture).image = framebuffer.targets[inputIndex].resolve;
+        auto const& input = framebuffer.targets[inputIndex];
+        effect->textures.at(texture).image = input.stale ? nullptr : input.resolve;
     }
     currentEffect = name;
     output = effect->output;
@@ -3748,8 +3890,21 @@ Result<void> VulkanRenderer::set_resource_budget(ResourceBudget const& budget,
     return {};
 }
 Result<void> VulkanRenderer::load_config(Json const& config) {
+    auto retain = config.get_bool("retainScriptableValues", false);
+    if (!retain)
+        return std::unexpected(std::move(retain.error()));
     RENDER_REQUIRE(state_->flush());
     RENDER_REQUIRE(state_->rebuild_targets(config));
+    state_->retainedValues.clear();
+    if (*retain) {
+        // Keep values, never descriptor bindings or references to old targets.
+        for (auto const& [name, effect] : state_->effects) {
+            for (auto const& [key, param] : effect->parameters) {
+                if (param.scriptable && param.value)
+                    state_->retainedValues[name].emplace(key, *param.value);
+            }
+        }
+    }
     // Unlike a resize, an asset reload replaces the entire set of effects.
     surfaceCulling = {};
     std::erase_if(state_->effects, [](auto const& entry) {
@@ -3817,10 +3972,9 @@ Result<void> VulkanRenderer::load_effect_config(String const& name, Json const& 
         if (found == state_->framebuffers.end())
             return false;
         auto const& buffer = found->second;
-        if (buffer.clear != sprite || buffer.doubleBuffered)
+        if (buffer.transient || buffer.clear != sprite || buffer.doubleBuffered)
             return false;
-        if (sprite && (buffer.fixedSize || buffer.divisor != 1 ||
-                       buffer.targets[0].resolve->filtering != TextureFiltering::Nearest))
+        if (sprite && (!buffer.windowSized || buffer.filtering != TextureFiltering::Nearest))
             return false;
         bool opted = false;
         for (auto const& [key, candidate] : state_->effects) {
@@ -3900,6 +4054,17 @@ Result<void> VulkanRenderer::set_effect_parameter(String const& name,
         return std::unexpected(
             RendererException::
                 format("VulkanRenderer::setEffectParameter '{}' parameter type mismatch", name));
+    // The world painter submits geometry every frame, even when its values
+    // compare equal. Never infer freshness from the persistent uniform cache.
+    if (state_->currentEffect == "world") {
+        if (name == "surfaceMapOffset" && std::holds_alternative<Vec2F>(value))
+            state_->worldSurface.offset = std::get<Vec2F>(value);
+        else if (name == "surfaceMapScale" && std::holds_alternative<Vec2F>(value))
+            state_->worldSurface.scale = std::get<Vec2F>(value);
+        else if (name == "enhancedLightingEnabled" && std::holds_alternative<bool>(value) &&
+                 !std::get<bool>(value))
+            state_->worldSurface = {};
+    }
     if (found->second.value && *found->second.value == value)
         return {};
     RENDER_REQUIRE(state_->flush());
@@ -3998,6 +4163,14 @@ Result<void> VulkanRenderer::set_effect_texture(String const& name, ImageView co
     if (state_->device->budget.textureBytes && texture.image != selected && matches(texture.image))
         texture.reusable.push_back(std::move(texture.image));
     texture.image = std::move(selected);
+    if (name == "materialForeground" && state_->currentEffect == "world") {
+        // TilePainter binds a 1x1 empty map in the absence of material data.
+        auto enabled = effect->parameters.find("enhancedLightingEnabled");
+        bool valid = pixels.format == PixelFormat::RGBA_F && dimensions != Vec2U(1, 1) &&
+                     (enabled == effect->parameters.end() ||
+                      enabled->second.value == RenderEffectParameter(true));
+        state_->worldSurface.foreground = valid ? texture.image : nullptr;
+    }
     return {};
 }
 Result<bool> VulkanRenderer::switch_effect_config(String const& name) {
@@ -4385,6 +4558,7 @@ Result<void> VulkanRenderer::start_frame() {
     state.currentEffect = "internal";
     state.output.reset();
     state.worldEmissionReady = false;
+    state.worldSurface = {};
     auto& frame = *state.frames[state.frameIndex];
     RENDER_REQUIRE(frame.reset(state.gpuTimings));
     auto& device = *state.device;
@@ -4435,6 +4609,11 @@ Result<void> VulkanRenderer::start_frame() {
     begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     VK_REQUIRE(vkBeginCommandBuffer(frame.command, &begin));
     state.active = std::ref(frame);
+    auto now = Frame::Clock::now();
+    state.frameSeconds = state.previousFrame
+                             ? std::chrono::duration<float>(now - *state.previousFrame).count()
+                             : 0.0f;
+    state.previousFrame = now;
     if (frame.statsPool) {
         vkCmdResetQueryPool(frame.command, frame.statsPool, 0, 3);
         vkCmdWriteTimestamp(frame.command, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, frame.statsPool, 0);
@@ -4509,6 +4688,7 @@ VulkanRenderer::present_(ImDrawData& drawData,
     if (!state.frameOpen)
         return std::unexpected(RendererException("Vulkan present without a started frame"));
     state.frameOpen = false;
+    state.retire_transients();
     if (!state.active)
         return false;
     auto& frame = state.active->get();

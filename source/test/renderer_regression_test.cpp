@@ -1128,6 +1128,30 @@ TEST_F(VulkanRendererRegression, ShaderFallbackUsesUnshadowedStagesAndLibraries)
     EXPECT_FALSE(broken.load_core("world"));
 }
 
+TEST_F(VulkanRendererRegression, SurfaceReconfigurationPreservesLiveGradingUntilAssetReload) {
+    auto grading = json(R"({"effectParameters":{"gain":{
+        "type":"float","uniform":"gain","default":0.25,"scriptable":true}}})");
+    auto install = [&](bool retain) {
+        checked(renderer->load_config(retain ? json(R"({"frameBuffers":{"mask":{}},
+                                                       "retainScriptableValues":true})")
+                                             : json(R"({"frameBuffers":{}})")));
+        effect("grade", grading, "outColor = vec4(gain, 0.0, 0.0, 1.0);");
+    };
+    auto draw = [&](unsigned red) {
+        checked(renderer->start_frame());
+        select("grade");
+        quad(WIDTH, HEIGHT);
+        expect_pixel(pixels(), WIDTH, WIDTH / 2, HEIGHT / 2,
+                     {static_cast<std::uint8_t>(red), 0, 0, 255});
+    };
+    install(false);
+    checked(renderer->set_effect_scriptable_parameter("grade", "gain", 0.75f));
+    install(true);
+    draw(191);
+    install(false);
+    draw(64);
+}
+
 TEST_F(VulkanRendererRegression, ShaderFallbackIsolatesDependentLayersAndRetriesOnReload) {
     TileTestAssets mod;
     mod.write_effect("pass.vert", gVkVertex);
@@ -4131,6 +4155,144 @@ TEST_F(VulkanRendererRegression, RepeatedPingPongPassesSamplePreviousResult) {
     repeated_passes();
 }
 
+TEST_F(VulkanRendererRegression, TransientPassesReleaseSkippedInputsAndRetainSignedValues) {
+    auto ledger = std::make_shared<ResourceLedger>();
+    checked(renderer->set_resource_budget(ResourceBudget{}, ledger));
+    auto samplers = vk.createdSamplers;
+    checked(renderer->load_config(json(R"({"frameBuffers":{"scratch":{
+        "sizeDiv":2, "transient":true, "singleChannel":true, "clear":false,
+        "textureFiltering":"linear", "textureAddressing":"wrap"
+    }}})")));
+    effect("produce", json(R"({"frameBuffer":"scratch","fullOverwrite":true,
+                                "includeVBTextures":false,"postProcess":true})"),
+           "outColor = vec4(-2, 0, 0, 0);");
+    auto read = json(R"({"includeVBTextures":false,"postProcess":true,
+        "frameBufferTextures":[{"framebuffer":"scratch","texture":"input"}],
+        "effectTextures":{"input":{"textureUniform":"source","textureSizeUniform":"extent"}}})");
+    effect("consumer", read, "outColor = vec4(extent / 128.0, -texture(source, uv).r / 4.0, 1);");
+    effect("onlyWhenActive", read, "outColor = vec4(texture(source, uv).rrr, 1);");
+    auto draw = [&](bool enabled) {
+        checked(renderer->start_frame());
+        select("produce");
+        if (enabled) {
+            quad(WIDTH / 2, HEIGHT / 2);
+            select("onlyWhenActive");
+            quad(WIDTH, HEIGHT);
+        }
+        select("consumer");
+        quad(WIDTH, HEIGHT);
+        return pixels();
+    };
+    constexpr Pixel EMPTY{2, 2, 0, 255}, PRODUCED{96, 64, 128, 255};
+    expect_pixel(draw(false), WIDTH, 30, 35, EMPTY);
+    EXPECT_EQ(vk.createdSamplers, samplers);
+    expect_pixel(draw(true), WIDTH, 30, 35, PRODUCED);
+    auto retired = ledger->usage().retired;
+    expect_pixel(draw(false), WIDTH, 30, 35, EMPTY);
+    // Recycle the producing frame slot. Even the omitted consumer must
+    // release its image reference, without pooling this transient allocation.
+    expect_pixel(draw(false), WIDTH, 30, 35, EMPTY);
+    EXPECT_GT(ledger->usage().retired, retired);
+    expect_pixel(draw(true), WIDTH, 30, 35, PRODUCED);
+}
+
+TEST_F(VulkanRendererRegression, OverwriteRequiresFullCoverageAndKeepsPersistentHistory) {
+    checked(renderer->load_config(json(R"({"frameBuffers":{"history":{
+        "size":[1,1], "singleChannel":true, "clear":false, "double":true
+    }}})")));
+    effect("advance", json(R"({"frameBuffer":"history","fullOverwrite":true,"postProcess":true,
+        "frameBufferTextures":[{"framebuffer":"history","texture":"previous"}],
+        "effectTextures":{"previous":{"textureUniform":"previous"}}})"),
+           "outColor = vec4(texelFetch(previous, ivec2(0), 0).r + 0.25, 0, 0, 0);");
+    effect("display", json(R"({"fullOverwrite":true,"postProcess":true,
+        "frameBufferTextures":[{"framebuffer":"history","texture":"input"}],
+        "effectTextures":{"input":{"textureUniform":"source"}}})"),
+           "outColor = vec4(texture(source, uv).r, float(STAR_FRAME_TIME), "
+           "float(starColorState.z > 0), 0);");
+    solid("overlay", R"({"fullOverwrite":true,"postProcess":true})");
+    auto& native = static_cast<VulkanRenderer&>(*renderer);
+    native.set_gpu_timing_enabled(true);
+    for (unsigned frame = 0; frame < 2; ++frame) {
+        checked(renderer->start_frame());
+        select("advance");
+        quad(1, 1);
+        select("display");
+        quad(WIDTH, HEIGHT);
+        select("overlay");
+        quad(WIDTH / 2, HEIGHT, {0, 0, 0, 128});
+        checked(renderer->set_scissor_rect(RectI(0, 0, WIDTH, HEIGHT / 2)));
+        quad(WIDTH, HEIGHT, {0, 0, 0, 128});
+        checked(renderer->set_scissor_rect({}));
+        auto image = pixels();
+        Pixel base{static_cast<unsigned char>(64 * (frame + 1)), 255,
+                   static_cast<unsigned char>(frame * 255), 255};
+        expect_pixel(image, WIDTH, WIDTH - 4, HEIGHT - 4, base);
+        expect_pixel(image, WIDTH, 4, HEIGHT - 4, {static_cast<unsigned char>(base[0] / 2), 127,
+                                                   static_cast<unsigned char>(base[2] / 2), 255});
+        expect_pixel(image, WIDTH, WIDTH - 4, 4, {static_cast<unsigned char>(base[0] / 2), 127,
+                                                  static_cast<unsigned char>(base[2] / 2), 255});
+        if (native.gpu_timing_supported()) {
+            auto timing = native.gpu_timings();
+            ASSERT_TRUE(timing);
+            EXPECT_GT(timing->postProcess, 0.0);
+            EXPECT_NEAR(timing->total, timing->postProcess + timing->other, 1.0e-5);
+        }
+    }
+}
+
+TEST_F(VulkanRendererRegression, PostProcessSurfaceRequiresCurrentWorldTextureAndGeometry) {
+    checked(renderer->load_config(json(R"({"frameBuffers":{"main":{}}})")));
+    auto world = json(R"({"frameBuffer":"main",
+        "effectTextures":{"materialForeground":{"textureUniform":"foreground"}},
+        "effectParameters":{
+            "surfaceMapOffset":{"type":"vec2","uniform":"surfaceMapOffset"},
+            "surfaceMapScale":{"type":"vec2","uniform":"surfaceMapScale"},
+            "enhancedLightingEnabled":{"type":"bool","uniform":"enhancedLightingEnabled"}
+        }})");
+    effect("world", world, "outColor = color;");
+    effect("worldReflection", world, "outColor = color;");
+    effect("probe", json(R"({"postProcess":true,"worldSurfaceInput":true,
+        "effectTextures":{"terrain":{"textureUniform":"mapInput"}},
+        "effectParameters":{
+            "terrainOffset":{"type":"vec2","uniform":"tileOrigin"},
+            "terrainScale":{"type":"vec2","uniform":"tileSize"}
+        }})"), R"(
+        if (starColorState.w != 0) {
+            ivec2 p = ivec2(floor((gl_FragCoord.xy - tileOrigin) / tileSize));
+            outColor = vec4(texelFetch(mapInput, p, 0).r, 1, 0, 1);
+        } else {
+            outColor = vec4(0, 0, 1, 1);
+        })");
+    std::array<RgbaF, 4> cells{{{0.25f, 0, 0, -1}, {0.5f, 0, 0, -2},
+                                {0.75f, 0, 0, -1}, {1, 0, 0, -2}}};
+    auto map = float_image({2, 2}, cells);
+    auto empty = float_image({1, 1}, std::span(cells).first(1));
+    auto draw = [&](char const* source, Image const& terrain, bool geometry, bool enabled) {
+        checked(renderer->start_frame());
+        select(source);
+        checked(renderer->set_effect_parameter("enhancedLightingEnabled", enabled));
+        if (enabled)
+            checked(renderer->set_effect_texture("materialForeground", terrain));
+        if (geometry) {
+            checked(renderer->set_effect_parameter("surfaceMapOffset", Vec2F(-4, -6)));
+            checked(renderer->set_effect_parameter("surfaceMapScale", Vec2F(50, 35)));
+        }
+        quad(WIDTH, HEIGHT);
+        select("probe");
+        quad(WIDTH, HEIGHT);
+        return pixels();
+    };
+    constexpr Pixel ABSENT{0, 0, 255, 255};
+    auto valid = draw("world", map, true, true);
+    expect_pixel(valid, WIDTH, 45, 28, {64, 255, 0, 255});
+    expect_pixel(valid, WIDTH, 46, 29, {255, 255, 0, 255});
+    expect_pixel(draw("world", map, true, false), WIDTH, 45, 28, ABSENT);
+    expect_pixel(draw("worldReflection", map, true, true), WIDTH, 45, 28, ABSENT);
+    expect_pixel(draw("world", map, false, true), WIDTH, 45, 28, ABSENT);
+    expect_pixel(draw("world", empty, true, true), WIDTH, 45, 28, ABSENT);
+    EXPECT_EQ(draw("world", map, true, true), valid);
+}
+
 TEST_F(VulkanRendererRegression, BundledWorldLightMatchesCubicReference) {
     bundled_world_light();
 }
@@ -5680,9 +5842,10 @@ TEST_F(VulkanRendererRegression, WorldWaterSurfacePreservesForegroundAndNonOpted
         EXPECT_GE(timing->total, 0.0);
         EXPECT_EQ(timing->water, 0.0);
         EXPECT_EQ(timing->worldReflection, 0.0);
+        EXPECT_EQ(timing->postProcess, 0.0);
         EXPECT_NEAR(timing->total,
                     timing->terrainShadow + timing->terrainBounce + timing->waterSpriteMask +
-                        timing->world + timing->other,
+                        timing->world + timing->postProcess + timing->other,
                     1.0e-5);
         RecordProperty("gpu_surface_ms",
                        std::format("bounce={} shadow={} mask={} total={}", timing->terrainBounce,
