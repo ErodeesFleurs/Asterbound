@@ -639,9 +639,8 @@ std::uint64_t ThreadedRenderer::surface_effect_revision() const {
     if (state_->failed.load(std::memory_order_acquire) ||
         !state_->active.load(std::memory_order_acquire))
         return 0;
-    // Begin can recreate targets even without a resize (e.g. a suboptimal
-    // swapchain). The desktop's ordered MSAA/HDR setters already consume it.
-    // Other producers must reach the same boundary before reusing any pixels.
+    // Even with unchanged settings, Begin may recreate a suboptimal swapchain.
+    // Order it before deciding whether to reuse pixels from a previous frame.
     if (state_->beginPending && (can_cache_terrain_pass(false) || can_cache_terrain_pass(true))) {
         if (auto ordered = state_->barrier(); !ordered) {
             state_->fail(std::move(ordered.error()));
@@ -928,7 +927,8 @@ std::expected<void, StarException> ThreadedRenderer::set_main_hdr(bool enabled) 
     command->get().synchronous = true;
     return state_->barrier();
 }
-std::expected<void, StarException> ThreadedRenderer::set_frame_settings(unsigned samples, bool hdr) {
+std::expected<void, StarException> ThreadedRenderer::set_frame_settings(unsigned samples,
+                                                                        bool hdr) {
     auto command = state_->append(Operation::FrameSettings);
     if (!command)
         return std::unexpected(std::move(command.error()));

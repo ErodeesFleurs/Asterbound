@@ -254,6 +254,20 @@ RenderPreferences::apply_output(Renderer& renderer, RenderOutputSettings const& 
     return {};
 }
 
+std::expected<void, StarException> RenderPreferences::apply_frame_settings(Renderer& renderer) {
+    // Leave Begin queued until the first real dependency, rather than waiting
+    // for a GPU slot before the client can prepare the scene.
+    std::pair requested{antiAliasing ? 4u : 0u, hdr};
+    if (appliedFrameSettings_ == requested)
+        return {};
+    // Sampling can succeed before HDR fails. Neither pair is then authoritative.
+    appliedFrameSettings_.reset();
+    if (auto result = renderer.set_frame_settings(requested.first, requested.second); !result)
+        return result;
+    appliedFrameSettings_ = requested;
+    return {};
+}
+
 RenderQuad::RenderQuad(Vec2F posA, Vec2F posB, Vec2F posC, Vec2F posD, Vec4B color, float param1)
     : texture() {
     a = {posA, {0, 0}, color, param1};

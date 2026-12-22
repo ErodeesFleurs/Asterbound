@@ -1083,12 +1083,10 @@ std::expected<void, StarException> ClientApplication::render() {
             return reloaded;
     }
     framesSkipped_ = 0;
-    auto const& preferences = guiContext_->render_preferences();
+    auto& preferences = guiContext_->render_preferences();
     auto& renderer = Application::renderer();
 
-    if (auto settings = renderer->set_frame_settings(preferences.antiAliasing ? 4 : 0,
-                                                     preferences.hdr);
-        !settings)
+    if (auto settings = preferences.apply_frame_settings(*renderer); !settings)
         return settings;
     auto effect = renderer->switch_effect_config("interface");
     if (!effect)

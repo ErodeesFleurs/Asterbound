@@ -913,6 +913,37 @@ TEST_F(VulkanRendererRegression, ThreadedFrameSettingsStopAtFirstErrorAndAllowRe
     checked(frontend.retire(ticket));
 }
 
+TEST_F(VulkanRendererRegression, ThreadedFramePreferencesFollowChangesAndBackendReset) {
+    MainThreadDispatcher dispatcher;
+    ThreadedRenderer frontend(renderer, dispatcher);
+    checked(frontend.load_config(json(R"({"frameBuffers":{"main":{"hdr":"FromSetting"}}})")));
+    RenderPreferences prefs;
+    prefs.hdr = false;
+    checked(frontend.start_frame());
+    checked(prefs.apply_frame_settings(frontend));
+    auto before = renderer->surface_effect_revision();
+    auto clip = RectI(2, 3, 14, 17);
+    checked(frontend.set_scissor_rect(clip));
+    checked(prefs.apply_frame_settings(frontend));
+    EXPECT_FALSE(renderer->scissor_rect());  // Unchanged preferences leave queued work alone.
+    prefs.hdr = true;
+    checked(prefs.apply_frame_settings(frontend));
+    EXPECT_EQ(renderer->scissor_rect(), clip);
+    EXPECT_NE(renderer->surface_effect_revision(), before);
+
+    checked(frontend.set_main_hdr(false));
+    before = renderer->surface_effect_revision();
+    prefs.reset_backend();
+    checked(prefs.apply_frame_settings(frontend));
+    EXPECT_NE(renderer->surface_effect_revision(), before);
+    checked(frontend.finish_frame());
+    auto ticket = frontend.frame_ticket();
+    checked(frontend.consume_frame(ticket));
+    ImDrawData empty;
+    EXPECT_TRUE(checked(static_cast<VulkanRenderer&>(*renderer).present(empty)));
+    checked(frontend.retire(ticket));
+}
+
 TEST_F(VulkanRendererRegression, ThreadedGetterRetainsAsynchronousFailure) {
     effect("probe", json(R"({
         "effectParameters":{
@@ -6369,6 +6400,27 @@ TEST_F(VulkanRendererRegression, TerrainBounceUsesDirectEmittersAndRespectsCaveW
     auto panned = draw(true, 1, 1, SOLID, {3.0f, -2.0f});
     for (unsigned y : {20u, 23u, 24u, 28u})
         expect_pixel(panned, WIDTH, 23, y - 2, pixel(closed, 20, y), 0);
+}
+
+TEST_F(VulkanRendererRegression, WorldEmissionCanChangeBetweenBatchesOnTheSameTarget) {
+    checked(renderer->load_config(json(R"({"frameBuffers":{"main":{"hdr":"Disabled"}}})")));
+    bundled_effect("world", bundled_effect_config("world"));
+    solid("display", R"({"blitFrameBuffer":"main"})");
+    checked(renderer->start_frame());
+    select("world");
+    checked(renderer->set_effect_parameter("lightMapEnabled", false));
+    checked(renderer->set_effect_parameter("worldEmissionEnabled", true));
+    quad(WIDTH, HEIGHT, {255, 0, 0, 255});
+    checked(renderer->set_effect_parameter("worldEmissionEnabled", false));
+    quad(WIDTH / 2, HEIGHT, {0, 255, 0, 255});
+    checked(renderer->set_scissor_rect(RectI(0, 0, WIDTH, HEIGHT / 2)));
+    quad(WIDTH, HEIGHT, {0, 0, 255, 255});
+    checked(renderer->set_scissor_rect({}));
+    select("display");
+    auto image = pixels();
+    expect_pixel(image, WIDTH, 10, 10, {0, 0, 255, 255});
+    expect_pixel(image, WIDTH, 10, 50, {0, 255, 0, 255});
+    expect_pixel(image, WIDTH, 70, 50, {255, 0, 0, 255});
 }
 
 TEST_F(VulkanRendererRegression, WorldParticleEmissionMatchesExpandedQuads) {

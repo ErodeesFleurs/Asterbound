@@ -264,7 +264,9 @@ struct RenderPreferences {
     [[nodiscard]] std::expected<List<std::string_view>, StarException> observe(Json const& config);
     [[nodiscard]] std::expected<void, StarException>
     apply_output(Renderer& renderer, RenderOutputSettings const& requested);
+    [[nodiscard]] std::expected<void, StarException> apply_frame_settings(Renderer& renderer);
     void reset_backend() {
+        appliedFrameSettings_.reset();
         if (appliedOutput_) {
             appliedOutput_.reset();
             observed_.reset();  // Reconsider a persisted request on a new backend.
@@ -273,6 +275,7 @@ struct RenderPreferences {
 private:
     std::shared_ptr<JsonObject const> observed_;
     std::optional<RenderOutputSettings> appliedOutput_;
+    std::optional<std::pair<unsigned, bool>> appliedFrameSettings_;
 };
 
 // Camera-relative, already wrapped. No simulation payload crosses the renderer boundary.
@@ -351,8 +354,8 @@ public:
     [[nodiscard]] virtual std::expected<void, StarException> set_main_hdr(bool enabled) = 0;
     // One ordered barrier for the per-frame pair. Keep an accepted sampling
     // change if HDR fails, and never attempt HDR if sampling failed.
-    [[nodiscard]] virtual std::expected<void, StarException>
-    set_frame_settings(unsigned samples, bool hdr) {
+    [[nodiscard]] virtual std::expected<void, StarException> set_frame_settings(unsigned samples,
+                                                                                bool hdr) {
         if (auto sampling = set_multi_sampling(samples); !sampling)
             return sampling;
         return set_main_hdr(hdr);

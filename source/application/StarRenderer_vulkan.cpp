@@ -866,8 +866,7 @@ struct Geometry {
     // postprocess quad (centered on the window) or a target-space full rect.
     bool fullscreen_quad(Vec2U window, Vec2U target) const {
         auto covers = [&](Vec2F a, Vec2F c) {
-            return (a == Vec2F(0, 0) && c == Vec2F(target)) ||
-                   (a == Vec2F(window) / -2 && c == -a);
+            return (a == Vec2F(0, 0) && c == Vec2F(target)) || (a == Vec2F(window) / -2 && c == -a);
         };
         if (!sprites.empty())
             return sprites.size() == 1 && covers(sprites.front().a, sprites.front().c);
@@ -1744,7 +1743,8 @@ struct VulkanRenderer::State {
     std::size_t frameIndex = 0;
     std::uint32_t imageIndex = 0;
     std::optional<std::reference_wrapper<Frame>> active;
-    bool rendering = false, vsync = true, dirtySwapchain = true, gui = false, frameOpen = false;
+    VkImageView renderingColor = VK_NULL_HANDLE, renderingEmission = VK_NULL_HANDLE;
+    bool vsync = true, dirtySwapchain = true, gui = false, frameOpen = false;
     bool sizeLimit = false, multi = true, hdr = true;
     unsigned samples = 0;
     RenderOutputSettings outputSettings;
@@ -2784,9 +2784,11 @@ Result<void> VulkanRenderer::State::load_effect(String const& name, Json const& 
         if (terrain == effect->textures.end() || offset == effect->parameters.end() ||
             scale == effect->parameters.end() || offset->second.type != 4 ||
             scale->second.type != 4)
-            return std::unexpected(ShaderIncompatible::format(
-                "Vulkan effect '{}' worldSurfaceInput requires a terrain texture and vec2 "
-                "terrainOffset and terrainScale parameters", name));
+            return std::unexpected(
+                ShaderIncompatible::format("Vulkan effect '{}' worldSurfaceInput requires a "
+                                           "terrain texture and vec2 "
+                                           "terrainOffset and terrainScale parameters",
+                                           name));
         effect->surfaceInput = Effect::SurfaceInput{terrain->second.binding - 1,
                                                     offset->second.offset, scale->second.offset};
     }
@@ -2986,8 +2988,8 @@ VulkanRenderer::State::create_targets(Json const& definition) {
         framebuffer.samples = sampleBits;
         framebuffer.addressing = *addressing;
         framebuffer.filtering = *filtering;
-        framebuffer.format = floating || *singleChannel ? VK_FORMAT_R16G16B16A16_SFLOAT
-                                                        : VK_FORMAT_R8G8B8A8_UNORM;
+        framebuffer.format =
+            floating || *singleChannel ? VK_FORMAT_R16G16B16A16_SFLOAT : VK_FORMAT_R8G8B8A8_UNORM;
         if (*singleChannel) {
             // Probe the complete usage (including resolve and sampler) before
             // allocating. Never treat an allocation failure as a format fallback.
@@ -2999,9 +3001,9 @@ VulkanRenderer::State::create_targets(Json const& definition) {
             VkImageFormatProperties support{};
             VkSampleCountFlags counts = sampleBits | VK_SAMPLE_COUNT_1_BIT;
             if ((features.optimalTilingFeatures & required) == required &&
-                vkGetPhysicalDeviceImageFormatProperties(
-                    device->physical, VK_FORMAT_R16_SFLOAT, VK_IMAGE_TYPE_2D,
-                    VK_IMAGE_TILING_OPTIMAL, IMAGE_USAGE, 0, &support) == VK_SUCCESS &&
+                vkGetPhysicalDeviceImageFormatProperties(device->physical, VK_FORMAT_R16_SFLOAT,
+                                                         VK_IMAGE_TYPE_2D, VK_IMAGE_TILING_OPTIMAL,
+                                                         IMAGE_USAGE, 0, &support) == VK_SUCCESS &&
                 (support.sampleCounts & counts) == counts &&
                 framebuffer.dimensions[0] <= support.maxExtent.width &&
                 framebuffer.dimensions[1] <= support.maxExtent.height)
@@ -3079,9 +3081,9 @@ Result<void> VulkanRenderer::State::rebuild_targets(Json const& definition) {
 }
 
 void VulkanRenderer::State::end_rendering() {
-    if (rendering) {
+    if (renderingColor) {
         vkCmdEndRendering(active->get().command);
-        rendering = false;
+        renderingColor = renderingEmission = VK_NULL_HANDLE;
     }
 }
 
@@ -3270,9 +3272,16 @@ Result<void> VulkanRenderer::State::clear_targets() {
     return {};
 }
 
-Result<void> VulkanRenderer::State::begin_rendering(
-    Target& target, bool alpha,
-    std::optional<std::reference_wrapper<Target const>> emission, bool overwrite) {
+Result<void>
+VulkanRenderer::State::begin_rendering(Target& target, bool alpha,
+                                       std::optional<std::reference_wrapper<Target const>> emission,
+                                       bool overwrite) {
+    // Uploads, layout transitions and effect changes already end rendering.
+    // Keep consecutive draws on the same attachments in rasterization order
+    // without another store, MSAA resolve, barrier and reload per batch.
+    auto emissionView = emission ? emission->get().color->view : VK_NULL_HANDLE;
+    if (renderingColor == target.color->view && renderingEmission == emissionView)
+        return {};
     auto attachment = [&](Target const& image) {
         barrier(*image.color, overwrite ? COLOR_WRITE : COLOR_LOAD_STORE);
         VkRenderingAttachmentInfo color{};
@@ -3304,7 +3313,8 @@ Result<void> VulkanRenderer::State::begin_rendering(
     info.colorAttachmentCount = emission ? 2 : 1;
     info.pColorAttachments = colors.data();
     vkCmdBeginRendering(active->get().command, &info);
-    rendering = true;
+    renderingColor = target.color->view;
+    renderingEmission = emissionView;
     return {};
 }
 
@@ -3453,9 +3463,8 @@ Result<void> VulkanRenderer::State::draw(std::shared_ptr<Geometry> const& geomet
     bool overwrite = effect->fullOverwrite && !scissor && !writeEmission && !generated &&
                      transform == Mat3F::identity() &&
                      geometry->fullscreen_quad(size, target.color->size);
-    auto selectedPipeline =
-        pipeline(*effect, {target.color->format, target.color->samples, alpha,
-                           !copying && !overwrite, writeEmission, instanced});
+    auto selectedPipeline = pipeline(*effect, {target.color->format, target.color->samples, alpha,
+                                               !copying && !overwrite, writeEmission, instanced});
     if (!selectedPipeline)
         return std::unexpected(std::move(selectedPipeline.error()));
     RingSlice vertices;
@@ -3528,7 +3537,7 @@ Result<void> VulkanRenderer::State::draw(std::shared_ptr<Geometry> const& geomet
         bool linearInputs = !copying && outputSettings.mode != RenderOutputMode::Legacy &&
                             (output.has_value() || outputSettings.mode == RenderOutputMode::Hdr10);
         put(effect->outputOffset, Vec4F(linearInputs ? 1.0f : 0.0f, readEmission ? 1.0f : 0.0f,
-                                       frameSeconds, readSurface ? 1.0f : 0.0f));
+                                        frameSeconds, readSurface ? 1.0f : 0.0f));
         put(effect->outputOffset + 16, outputTransform);
         for (auto const& [name, parameter] : effect->parameters) {
             if (!parameter.value)
@@ -3665,8 +3674,8 @@ Result<void> VulkanRenderer::State::blit(Target const& source, Target& destinati
     // Render a copy, rather than transfer into an MSAA image (which Vulkan
     // forbids). This also handles HDR conversion, scaling and MSAA resolves.
     auto const& geometry = copyGeometry;
-    auto const& input = source.resolve && !source.stale ? source.resolve
-                                                        : as_ref<VkTexture>(*white)->get().image;
+    auto const& input =
+        source.resolve && !source.stale ? source.resolve : as_ref<VkTexture>(*white)->get().image;
     Vec2F size(destination.color->size), uv(input->size);
     Vec4B color(255, 255, 255, 255);
     Vertex a{{0, 0}, {0, 0}, color, 0}, b{{size[0], 0}, {uv[0], 0}, color, 0};
