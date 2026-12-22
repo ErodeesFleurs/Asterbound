@@ -35,7 +35,7 @@ runs:
         PYTHON: ${{ runner.os == 'Windows' && 'python' || 'python3' }}
       run: $PYTHON scripts/ci/cache-state.py sdk --compiler-root "$XCLANG_ROOT"
 
-    - name: Scope dependency and link caches
+    - name: Scope dependency, compiler and link caches
       id: keys
       shell: bash
       env:
@@ -47,7 +47,10 @@ runs:
       run: |
         echo "vcpkg=vcpkg-v2-$CACHE_SCOPE-$DEPENDENCIES" >> "$GITHUB_OUTPUT"
         echo "lto=thinlto-v1-$CACHE_SCOPE" >> "$GITHUB_OUTPUT"
+        # Clang PCMs retain source paths even when the module contents are unchanged.
+        module_paths=$(git ls-files -z -- 'source/*.cppm' | git hash-object --stdin)
         echo "compiler=sccache0.17-$COMPILER_CACHE_REVISION-$CACHE_SCOPE" >> "$GITHUB_OUTPUT"
+        echo "module-paths=$module_paths" >> "$GITHUB_OUTPUT"
         echo "compiler-size=$COMPILER_CACHE_SIZE" >> "$GITHUB_OUTPUT"
         echo "link-size=$LINK_CACHE_SIZE" >> "$GITHUB_OUTPUT"
 
@@ -132,7 +135,7 @@ runs:
         SCCACHE_DIR: ${{ github.workspace }}/.cache/sccache
         SCCACHE_CACHE_SIZE: ${{ steps.keys.outputs.compiler-size }}
         SCCACHE_DIRECT: 'false'
-        SCCACHE_C_CUSTOM_CACHE_BUSTER: ${{ steps.sdk.outputs.sdk }}
+        SCCACHE_C_CUSTOM_CACHE_BUSTER: ${{ steps.sdk.outputs.sdk }}-${{ steps.keys.outputs.module-paths }}
         LINK_CACHE_SIZE: ${{ steps.keys.outputs.link-size }}
       run: |
         SECONDS=0
@@ -194,7 +197,7 @@ runs:
         SCCACHE_DIR: ${{ github.workspace }}/.cache/sccache
         SCCACHE_CACHE_SIZE: ${{ steps.keys.outputs.compiler-size }}
         SCCACHE_DIRECT: 'false'
-        SCCACHE_C_CUSTOM_CACHE_BUSTER: ${{ steps.sdk.outputs.sdk }}
+        SCCACHE_C_CUSTOM_CACHE_BUSTER: ${{ steps.sdk.outputs.sdk }}-${{ steps.keys.outputs.module-paths }}
       run: $PYTHON scripts/ci/build-profile.py --preset "$PRESET" --build-dir "$GITHUB_WORKSPACE/build/$PRESET" --output-dir "$GITHUB_WORKSPACE/build/ci" --sccache
 
     - name: Inspect completed compiler cache
