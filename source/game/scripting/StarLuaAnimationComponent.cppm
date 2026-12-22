@@ -6,6 +6,7 @@ import star.vector;
 import star.string;
 import star.color;
 import star.list;
+import star.map;
 import star.lua;
 import star.format;
 import star.lua_converters;
@@ -39,6 +40,95 @@ struct LuaAnimationComponentExceptionTag {
 using LuaAnimationComponentException =
     StarError<LuaAnimationComponentExceptionTag, LuaComponentException>;
 
+// Keep the input table borrowed only for the duration of addDrawable. Its identity
+// distinguishes even identical sprites submitted in a different order next tick.
+struct LocalDrawableArgument {
+    LuaStackValue source;
+    Drawable drawable;
+};
+
+template <>
+struct LuaConverter<LocalDrawableArgument> {
+    static std::expected<LocalDrawableArgument, StarException> to(LuaStackValue source) {
+        auto drawable = source.to<Drawable>();
+        if (!drawable)
+            return std::unexpected(std::move(drawable.error()));
+        return LocalDrawableArgument{source, std::move(*drawable)};
+    }
+};
+
+class DeploymentDrawableMotion {
+public:
+    std::expected<void, StarException> submit(LuaStackValue source, std::size_t index) {
+        // Weak keys neither pin a mod's tables nor confuse recycled Lua addresses.
+        if (!identities_) {
+            auto& engine = source.stack().engine();
+            auto keys = engine.create_table();
+            if (!keys)
+                return std::unexpected(std::move(keys.error()));
+            auto meta = engine.create_table();
+            if (!meta)
+                return std::unexpected(std::move(meta.error()));
+            if (auto result = meta->raw_set("__mode", "k"); !result)
+                return result;
+            if (auto result = keys->set_metatable(*meta); !result)
+                return result;
+            identities_ = std::move(*keys);
+        }
+        auto id = identities_->raw_get<std::optional<LuaInt>>(source);
+        if (!id)
+            return std::unexpected(std::move(id.error()));
+        if (!*id) {
+            *id = ++lastId_;
+            if (auto result = identities_->raw_set(source, **id); !result)
+                return result;
+        }
+        submissions_.push_back({**id, index});
+        return {};
+    }
+
+    void clear() {
+        submissions_.clear();
+        offsets_.clear();
+    }
+
+    // Capture the final list once per simulation tick, not at clearDrawables
+    // (which may run several times) or render (which may not run at all).
+    void capture(List<std::pair<Drawable, std::optional<EntityRenderLayer>>> const& drawables) {
+        current_.clear();
+        for (auto [id, index] : submissions_) {
+            auto [it, inserted] = current_.try_emplace(id, drawables[index].first.position);
+            if (!inserted)
+                it->second.reset(); // A scratch table submitted twice has no unique trajectory.
+        }
+        offsets_.clear();
+        for (auto [id, index] : submissions_) {
+            auto old = previous_.find(id);
+            if (old == previous_.end() || !old->second || !current_.find(id)->second)
+                continue;
+            auto offset = *old->second - drawables[index].first.position;
+            // Snap discontinuous local moves, including a relative world wrap.
+            if (offset != Vec2F{} && offset.magnitude_squared() <= 8.f * 8.f) {
+                offsets_.resize(index + 1);
+                offsets_[index] = offset;
+            }
+        }
+        std::swap(previous_, current_);
+    }
+
+    Vec2F offset(std::size_t index) const {
+        return index < offsets_.size() ? offsets_[index] : Vec2F{};
+    }
+
+private:
+    std::optional<LuaTable> identities_;
+    LuaInt lastId_ = 0;
+    List<std::pair<LuaInt, std::size_t>> submissions_;
+    HashMap<LuaInt, std::optional<Vec2F>> previous_;
+    HashMap<LuaInt, std::optional<Vec2F>> current_;
+    List<Vec2F> offsets_;
+};
+
 // Local animation output is a value owned by its script host, not a context base.
 class LuaScriptAnimation {
 public:
@@ -56,6 +146,7 @@ private:
     void prune_finished_audio_();
 
     LuaBaseComponent& host_;
+    std::optional<std::reference_wrapper<DeploymentDrawableMotion>> motion_;
     List<Particle> pendingParticles_;
     List<std::shared_ptr<AudioInstance>> pendingAudios_;
     List<std::shared_ptr<AudioInstance>> activeAudio_;
@@ -109,13 +200,16 @@ private:
                                         });
         !result)
         return std::unexpected(std::move(result.error()));
-    if (auto result = callbacks.register_callback("clearDrawables",
-                                                  [&self = *this]() { self.drawables_.clear(); });
+    if (auto result = callbacks.register_callback("clearDrawables", [&self = *this]() {
+            self.drawables_.clear();
+            if (self.motion_)
+                self.motion_->get().clear();
+        });
         !result)
         return std::unexpected(std::move(result.error()));
     if (auto result =
             callbacks.register_callback("addDrawable",
-                                        [&self = *this](Drawable drawable,
+                                        [&self = *this](LocalDrawableArgument input,
                                                         std::optional<String> layerName)
                                             -> std::expected<void, StarException> {
                                             std::optional<EntityRenderLayer> layer;
@@ -126,6 +220,13 @@ private:
                                                         std::move(parsed.error()));
                                                 layer = *parsed;
                                             }
+                                            if (self.motion_) {
+                                                auto tracked = self.motion_->get().submit(
+                                                    input.source, self.drawables_.size());
+                                                if (!tracked)
+                                                    return tracked;
+                                            }
+                                            auto& drawable = input.drawable;
                                             if (std::holds_alternative<Drawable::ImagePart>(
                                                     drawable.part))
                                                 std::get<Drawable::ImagePart>(drawable.part)
@@ -334,7 +435,9 @@ public:
           update_(*this),
           storage_(*this),
           messages_(*this),
-          animation_(*this) {}
+          animation_(*this) {
+        animation_.motion_ = motion_;
+    }
     ~LuaDeploymentScript() override {
         update_.destroy();
     }
@@ -363,6 +466,9 @@ public:
     [[nodiscard]] MessageResponseResult handle_message(String const& message, bool localMessage,
                                                        JsonArray const& args = {}) {
         return messages_.handle_message(message, localMessage, args);
+    }
+    Vec2F drawable_offset(std::size_t index) const {
+        return motion_.offset(index);
     }
     List<std::pair<Drawable, std::optional<EntityRenderLayer>>> const& drawables() {
         return animation_.drawables();
@@ -393,6 +499,7 @@ protected:
         else
             dispatch_ = Dispatch::Retired;
         animation_.context_shutdown();
+        motion_ = {};
         messages_.context_shutdown();
         auto storage = storage_.read_storage();
         auto stopped = update_.context_shutdown();
@@ -424,6 +531,7 @@ private:
     LuaScriptUpdate update_;
     LuaScriptStorage storage_;
     LuaScriptMessages messages_;
+    DeploymentDrawableMotion motion_;
     LuaScriptAnimation animation_;
     RenderEvents renderEvents_;
     enum class Dispatch { Idle, Collecting, Retired };
@@ -435,6 +543,7 @@ LuaDeploymentScript::collect_render_events(RenderCallback& renderCallback, Vec2F
     if (dispatch_ != Dispatch::Idle)
         return {};
 
+    motion_.capture(animation_.drawables());
     auto particleCount = animation_.pendingParticles_.size();
     auto audioCount = animation_.pendingAudios_.size();
     if (!animation_.activeAudio_.empty())

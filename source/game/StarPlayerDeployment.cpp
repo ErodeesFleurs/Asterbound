@@ -156,8 +156,15 @@ PlayerDeployment::collect_render_events(RenderCallback& renderCallback, Vec2F co
 
 std::expected<void, StarException> PlayerDeployment::render(RenderCallback& renderCallback,
                                                             Vec2F const& position) {
+    auto const alpha = renderCallback.presentation().interpolation();
+    std::size_t index = 0;
     for (auto const& [drawable, layer] : scriptComponent_.drawables()) {
         auto translated = drawable;
+        // The world callback already samples the player. Sample only the local
+        // displacement here, using the same clock and discontinuity handling.
+        if (alpha < 1.f)
+            translated.translate(scriptComponent_.drawable_offset(index) * (1.f - alpha));
+        ++index;
         translated.translate(position);
         auto added =
             renderCallback.add_drawable(std::move(translated), layer.value_or(RENDER_LAYER_PLAYER));

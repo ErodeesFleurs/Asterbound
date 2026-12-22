@@ -476,6 +476,93 @@ const GameTestRegistration DEPLOYMENT_LIFECYCLE(
                       "successor's reentrantly queued output survives retirement of the old batch");
     });
 
+const GameTestRegistration DEPLOYMENT_DRAWABLE_MOTION(
+    "PlayerDeployment", "SamplesRelativePositionsByTableAcrossTicks", [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random());
+        if (!fixture.check(bool(directory), "create deployment directory"))
+            return;
+        auto cleanup = make_scope_exit([&] {
+            fixture.check(bool(File::remove_all(*directory)), "remove deployment directory");
+        });
+        auto overlay = File::relative_to(*directory, "assets");
+        auto script = File::relative_to(overlay, "motion-test.lua");
+        if (!fixture.check(bool(File::create_directory(overlay)) &&
+                               File::write_file(String(R"LUA(
+    local function part()
+      return {line={{0,0},{1,1}}, width=1}
+    end
+    local fixed, moving, scratch, jumping = part(), part(), part(), part()
+    local function draw(d, x)
+      d.position = {x, 0}
+      localAnimator.addDrawable(d)
+    end
+    local step = 0
+    function update()
+      step = step + 1
+      localAnimator.clearDrawables()
+      if step == 1 then
+        draw(fixed, 1)
+        draw(moving, 5)
+        draw(scratch, 3)
+        draw(jumping, 4)
+      elseif step == 2 then
+        draw(moving, 99)
+        localAnimator.clearDrawables()
+        coroutine.wrap(function() draw(moving, 3) end)()
+        draw(part(), 6)
+        draw(fixed, 1)
+        draw(scratch, 2)
+        draw(scratch, 4)
+        draw(jumping, 13)
+      elseif step == 3 then
+        draw(scratch, 1)
+      else
+        draw(moving, 2)
+      end
+    end
+  )LUA"), script),
+                           "write deployment movement script"))
+            return;
+        auto root = headless_player_root(fixture, *directory, {});
+        auto config = DeploymentConfig::parse(
+            JsonObject{{"scripts", JsonArray{"/motion-test.lua"}}, {"scriptDelta", 1}});
+        PlayerWorldContext setup;
+        if (!fixture.check(root && config && setup.init(**root), "initialize deployment world"))
+            return;
+        PlayerDeployment deployment(**root, *config);
+        if (!fixture.check(bool(deployment.init(*setup.player, *setup.world)), "start deployment"))
+            return;
+        auto shutdown = make_scope_exit(
+            [&] { fixture.check(bool(deployment.uninit()), "retire deployment"); });
+        struct Sink final : NullRenderCallback {
+            float alpha = 1.f;
+            List<float> positions;
+            PresentationContext presentation() const override {
+                return PresentationContext(alpha);
+            }
+            std::expected<void, StarException> add_drawable(Drawable d, EntityRenderLayer) override {
+                positions.push_back(d.position[0]);
+                return {};
+            }
+        } sink;
+        auto tick = [&] {
+            return deployment.update(1.f / 60) && deployment.collect_render_events(sink, {});
+        };
+        auto sample = [&](float alpha, List<float> expected) {
+            sink.alpha = alpha;
+            sink.positions.clear();
+            // Equivalent to the world's sampled parent translation, from x=10 to 12.
+            return deployment.render(sink, Vec2F{10.f + alpha * 2.f, 0}) &&
+                   sink.positions == expected;
+        };
+        fixture.check(tick() && tick() && sample(.5f, {15, 17, 12, 13, 15, 24}) &&
+                          sample(0, {15, 16, 11, 12, 14, 23}) &&
+                          sample(1, {15, 18, 13, 14, 16, 25}),
+                      "world-locked part stays still, attachment follows, ambiguous and new parts snap");
+        fixture.check(tick() && sample(.5f, {12}) && tick() && sample(.5f, {13}),
+                      "neither a reused scratch table nor an absent tick supplies a stale pose");
+    });
+
 const GameTestRegistration COMPANION_LOAD(
     "PlayerCompanions", "LiveScriptAndCategoriesCommitTogether", [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());

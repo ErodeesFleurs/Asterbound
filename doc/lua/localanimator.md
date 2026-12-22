@@ -22,6 +22,8 @@ Immediately spawns a particle with the specified name or configuration at the sp
 
 Adds the specified drawable to the animator's list of drawables to be rendered. If a render layer is specified, this drawable will be drawn on that layer instead of the parent entity's render layer. Drawables set in this way are retained between script ticks and must be cleared manually using localAnimator.clearDrawables().
 
+In player deployment scripts, reuse the same drawable table once per tick for a moving part. After clearing and resubmitting it, its relative `position` is interpolated with the player, even if draw order changes. A new table, a table submitted more than once in the same list, or a position change greater than eight tiles snaps to the current position. The engine does not modify the table.
+
 The drawable object must specify exactly one of the following keys to define its type:
 
 * [`pair<Vec2F, Vec2F>` __line__] - Defines this drawable as a line between the specified two points.
