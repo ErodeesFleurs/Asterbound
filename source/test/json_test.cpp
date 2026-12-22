@@ -90,7 +90,73 @@ void expect_json_error(std::expected<Value, StarException> const& result, std::s
     EXPECT_TRUE(result.error().template is<JsonException>());
     EXPECT_EQ(result.error().diagnostic_summary()->reason, reason);
 }
+template <typename T>
+void expect_optional_read(std::expected<std::optional<T>, StarException> const& result,
+                          std::type_identity_t<std::optional<T>> expected) {
+    ASSERT_TRUE(result) << result.error().what();
+    EXPECT_EQ(*result, expected);
+}
 }  // namespace
+
+TEST(JsonTest, NativeAccessDoesNotNeedDomainCodecsOrDeduceFromDefaults) {
+    Json object = JsonObject{{"x", 3.9}, {"null", Json()}, {"bad", "text"}};
+    Json array = JsonArray{Json(), 4};
+    static_assert(std::same_as<decltype(object.get("x", 1)), std::expected<Json, StarException>>);
+    static_assert(std::same_as<decltype(array.get(0, 1)), std::expected<Json, StarException>>);
+    static_assert(std::same_as<decltype(object.query("x", 1)), std::expected<Json, StarException>>);
+    EXPECT_EQ(object.get<int>("x"), 3);
+    EXPECT_EQ(object.get<double>("x"), 3.9);
+    EXPECT_EQ(object.get<int>("null", 5), 5);
+    EXPECT_EQ(object.get<Json>("null", 5), Json());
+    EXPECT_EQ(object.get<String>("absent", "fallback"), String("fallback"));
+    EXPECT_EQ(object.get<JsonArray>("absent", {}), JsonArray{});
+    EXPECT_FALSE(object.get<int>("bad", 5));
+    EXPECT_FALSE(array.get<int>(0, 5));
+    EXPECT_EQ(array.get<int>(2, 5), 5);
+    EXPECT_EQ(array.get<int>(1), 4);
+    expect_optional_read(array.opt<int>(0), std::nullopt);
+    expect_optional_read(array.opt<int>(1), 4);
+    expect_optional_read(array.opt<int>(3), std::nullopt);
+    EXPECT_FALSE(array.opt<int>("x"));
+    EXPECT_FALSE(object.opt<int>(0));
+    expect_optional_read(Json().opt<int>(), std::nullopt);
+    expect_optional_read(Json(false).opt<bool>(), false);
+    EXPECT_EQ(Json(3.5).as<std::int64_t>(), 3);
+    EXPECT_FALSE(Json("true").as<bool>());
+}
+
+TEST(JsonTest, TemplateQueriesOnlyParseVisitedComponentsAndKeepErrorCategories) {
+    Json source = JsonObject{{"a", JsonArray{Json(), 2, "bad"}}, {"0", false}};
+    EXPECT_EQ(source.query<Json>(""), source);
+    EXPECT_EQ(source.query<int>("a[1]"), 2);
+    EXPECT_EQ(source.query<int>("a[0]", 9), 9);
+    EXPECT_EQ(source.query<Json>("a[0]", 9), Json());
+    EXPECT_EQ(source.query<int>("a[1].other", 9), 9);
+    EXPECT_EQ(source.query<int>("missing.[x", 9), 9);
+    expect_optional_read(source.opt_query<int>("a[0]"), std::nullopt);
+    expect_optional_read(source.opt_query<int>("missing.[x"), std::nullopt);
+    expect_optional_read(source.opt_query<int>("a[1]"), 2);
+    EXPECT_FALSE(source.opt_query<int>("a[2]"));
+    auto malformed = source.query<int>("a[x", 9);
+    ASSERT_FALSE(malformed);
+    EXPECT_TRUE(malformed.error().is<json_path::ParsingException>());
+    EXPECT_FALSE(source.opt_query<int>("a[x"));
+    auto missing = source.query<int>("a[4].unvisited[x");
+    ASSERT_FALSE(missing);
+    EXPECT_TRUE(missing.error().is<json_path::TraversalException>());
+    ASSERT_TRUE(missing.error().diagnostic_summary()->json);
+    EXPECT_EQ(missing.error().diagnostic_summary()->json->path(), "a[4]");
+    EXPECT_EQ(missing.error().diagnostic_summary()->json->actual, "missing");
+    auto numericKey = source.query<int>("[0]");
+    ASSERT_FALSE(numericKey);
+    ASSERT_TRUE(numericKey.error().diagnostic_summary()->json);
+    EXPECT_EQ(numericKey.error().diagnostic_summary()->json->path(), R"(["0"])");
+    auto mismatch = source.query_int("a.2", 9);
+    ASSERT_FALSE(mismatch);
+    ASSERT_TRUE(mismatch.error().diagnostic_summary()->json);
+    EXPECT_EQ(mismatch.error().diagnostic_summary()->json->path(), "a[2]");
+    EXPECT_EQ(mismatch.error().diagnostic_summary()->json->value, R"("bad")");
+}
 
 TEST(JsonTest, ArrayRefBorrowsWithoutSharingOwnership) {
     Json const source = JsonArray{1, Json()};

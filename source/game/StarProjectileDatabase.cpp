@@ -343,10 +343,9 @@ ProjectileDatabase::read_config_(Assets const& assets, String const& path,
                 config->defaultMovement = std::unexpected(defaults.error());
         }
         config->gravityMultiplier =
-            config->movementSettings.get_float("gravityMultiplier", 1.0f)
+            config->movementSettings.get<float>("gravityMultiplier", 1.0f)
                 .transform_error([&](StarException error) {
-                    return movementError(json_diagnostic::at(std::move(error), "gravityMultiplier"),
-                                         "Reading projectile gravity");
+                    return movementError(std::move(error), "Reading projectile gravity");
                 });
 
         if (auto read =

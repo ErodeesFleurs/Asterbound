@@ -212,9 +212,9 @@ std::expected<Color, StarException> json_to_color(Json const& v) {
                 JsonException("Json not an array of size 3 or 4 in jsonToColor"));
         Vec4B channels(0, 0, 0, 255);
         for (std::size_t i = 0; i < *size; ++i) {
-            auto channel = v.get_int(i);
+            auto channel = v.get<std::int64_t>(i);
             if (!channel)
-                return std::unexpected(json_diagnostic::at(std::move(channel.error()), i));
+                return std::unexpected(std::move(channel.error()));
             channels[i] = *channel;
         }
         return Color::rgba(channels[0], channels[1], channels[2], channels[3]);

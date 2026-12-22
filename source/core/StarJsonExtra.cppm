@@ -432,9 +432,9 @@ std::expected<WeightedPool<T>, StarException> json_to_weighted_pool(Json const& 
                                  : json_diagnostic::child<Value>(std::move(error), entry, key);
             return std::unexpected(json_diagnostic::at(std::move(cause), i));
         };
-        auto weight = isArray ? entry.get_double(0) : entry.get_double("weight");
+        auto weight = isArray ? entry.get<double>(0) : entry.get<double>("weight");
         if (!weight)
-            return fail(std::move(weight.error()), std::type_identity<double>{}, 0, "weight");
+            return std::unexpected(json_diagnostic::at(std::move(weight.error()), i));
         auto item = isArray ? json_detail::require_index(entry, 1)
                             : json_detail::require_field(entry, "item");
         if (!item)

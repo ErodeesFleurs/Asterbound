@@ -4,7 +4,6 @@ import std;
 import star.format;
 import star.json;
 import star.string;
-import star.type_identity;
 
 namespace Star::json_diagnostic {
 namespace detail {
@@ -61,22 +60,8 @@ StarException prepend(StarException error, std::variant<std::string, std::size_t
 }
 }  // namespace detail
 
-export template <typename T>
-consteval std::string_view expected_type() {
-    if constexpr (std::same_as<T, String>)
-        return "string";
-    else if constexpr (std::same_as<T, JsonArray>)
-        return "array";
-    else if constexpr (std::same_as<T, JsonObject>)
-        return "object";
-    else if constexpr (std::same_as<T, Json>)
-        return "JSON value";
-    else if constexpr (std::same_as<T, std::int64_t>)
-        return "int";
-    else if constexpr (std::same_as<T, std::uint64_t>)
-        return "unsigned int";
-    else
-        return Star::type_name<T>();
+export StarException missing(StarException error, std::string_view expected) {
+    return detail::attach(std::move(error), {{}, std::string(expected), "missing", {}, {}});
 }
 
 // The innermost decoder owns the expected type and value. Outer layers only
@@ -106,8 +91,9 @@ StarException element(StarException error, Key const& key, Json const& value) {
 
 // Lookup failures distinguish a missing member from a present null and from a
 // non-container. Only revisit a key when the failing decoder supplied no leaf.
-export template <typename T, typename Key>
-StarException child(StarException error, Json const& source, Key const& key) {
+export template <typename Key>
+StarException child(StarException error, Json const& source, Key const& key,
+                    std::string_view expected) {
     constexpr bool object = std::same_as<Key, String>;
     if (!error.diagnostic_summary()->asset.empty())
         return error;
@@ -116,14 +102,18 @@ StarException child(StarException error, Json const& source, Key const& key) {
             return leaf(std::move(error), source, object ? "object" : "array");
         auto entry = *source.find(key);
         if (entry)
-            error = leaf(std::move(error), entry->get(), expected_type<T>());
+            error = leaf(std::move(error), entry->get(), expected);
         else
-            error = detail::attach(std::move(error),
-                                   {{}, std::string(expected_type<T>()), "missing", {}, {}});
+            error = missing(std::move(error), expected);
     }
     if constexpr (object)
         return at(std::move(error), key.utf8());
     else
         return at(std::move(error), key);
+}
+
+export template <typename T, typename Key>
+StarException child(StarException error, Json const& source, Key const& key) {
+    return child(std::move(error), source, key, expected_type<T>());
 }
 }  // namespace Star::json_diagnostic

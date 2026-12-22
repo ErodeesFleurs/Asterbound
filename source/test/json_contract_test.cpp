@@ -66,6 +66,13 @@ struct PositiveId {
     int value;
 };
 struct Unchecked {};
+struct ReadTicket {
+    std::unique_ptr<int> number;
+    static Json& document() {
+        static thread_local Json root;
+        return root;
+    }
+};
 }  // namespace
 
 template <>
@@ -85,6 +92,15 @@ struct Star::JsonCodec<PositiveId> {
 };
 
 template <>
+struct Star::JsonCodec<ReadTicket> {
+    static std::expected<ReadTicket, StarException> decode(Json const& value) {
+        ReadTicket::document() = Json();
+        return value.as<int>().transform(
+            [](int id) { return ReadTicket{std::make_unique<int>(id)}; });
+    }
+};
+
+template <>
 struct Star::JsonCodec<Unchecked> {
     static Unchecked decode(Json const&) {
         return {};
@@ -99,6 +115,72 @@ static_assert(!json_decodable<std::optional<PositiveId>> &&
               json_encodable<std::optional<PositiveId>>);
 static_assert(!json_decodable<Unchecked> && !json_encodable<Unchecked>);
 static_assert(!json_decodable<List<Unchecked>> && !json_encodable<List<Unchecked>>);
+
+template <typename T>
+concept typed_json_access = requires(Json const& source) {
+    source.as<T>();
+    source.get<T>("field");
+    source.get<T>(0);
+    source.opt<T>();
+    source.opt<T>("field");
+    source.opt<T>(0);
+    source.query<T>("field");
+    source.opt_query<T>("field");
+};
+
+static_assert(typed_json_access<PixelOffset> && typed_json_access<List<PixelOffset>>);
+static_assert(!typed_json_access<PositiveId> && !typed_json_access<Unchecked>);
+
+TEST(JsonCodecTest, MemberAccessComposesWithDomainTypesAndNestedDiagnostics) {
+    Json source = JsonObject{{"sprites", JsonArray{JsonArray{3, 4}, JsonArray{0, "bad"}}}};
+    auto first = source.query<PixelOffset>("sprites[0]");
+    ASSERT_TRUE(first);
+    EXPECT_EQ(first->position, Vec2I(3, 4));
+    auto failure = source.get<List<PixelOffset>>("sprites");
+    ASSERT_FALSE(failure);
+    auto nested = source.opt_query<PixelOffset>("sprites[1]");
+    ASSERT_FALSE(nested);
+    source = Json();
+    for (auto const& error : {failure.error(), nested.error()}) {
+        ASSERT_TRUE(error.diagnostic_summary()->json);
+        EXPECT_EQ(error.diagnostic_summary()->json->path(), "sprites[1][1]");
+        EXPECT_EQ(error.diagnostic_summary()->json->value, R"("bad")");
+    }
+    auto inherited = Json(JsonObject{}).get<PixelOffset>("offset", PixelOffset{Vec2I(1, 2)});
+    ASSERT_TRUE(inherited);
+    EXPECT_EQ(inherited->position, Vec2I(1, 2));
+    auto channel = Json(JsonObject{{"color", JsonArray{0, "bad", 255}}}).get<Color>("color");
+    ASSERT_FALSE(channel);
+    ASSERT_TRUE(channel.error().diagnostic_summary()->json);
+    EXPECT_EQ(channel.error().diagnostic_summary()->json->path(), "color[1]");
+}
+
+TEST(JsonCodecTest, ReentrantCodecRetainsDocumentAndMovesOnlySelectedDefaults) {
+    auto& root = ReadTicket::document();
+    root = JsonObject{{"id", 8}};
+    ReadTicket fallback{std::make_unique<int>(42)};
+    auto id = root.get<ReadTicket>("id", std::move(fallback));
+    ASSERT_TRUE(id);
+    EXPECT_TRUE(root.is_null());
+    EXPECT_EQ(*id->number, 8);
+    ASSERT_TRUE(fallback.number);
+    root = JsonObject{{"id", JsonArray{"bad"}}};
+    auto failed = root.query<ReadTicket>("id[0]");
+    ASSERT_FALSE(failed);
+    EXPECT_TRUE(root.is_null());
+    ASSERT_TRUE(failed.error().diagnostic_summary()->json);
+    EXPECT_EQ(failed.error().diagnostic_summary()->json->path(), "id[0]");
+    EXPECT_EQ(failed.error().diagnostic_summary()->json->value, R"("bad")");
+    auto selected = root.query<ReadTicket>("absent", std::move(fallback));
+    ASSERT_TRUE(selected);
+    EXPECT_EQ(*selected->number, 42);
+    EXPECT_FALSE(fallback.number);
+    root = 12;
+    auto direct = root.opt<ReadTicket>();
+    ASSERT_TRUE(direct && *direct);
+    EXPECT_EQ(*(*direct)->number, 12);
+    EXPECT_TRUE(root.is_null());
+}
 
 TEST(JsonCodecTest, OneWayExtensionsComposeAndStopAtTheFirstFailure) {
     auto offsets = json_decode<List<PixelOffset>>(JsonArray{JsonArray{-2, 4.5}});

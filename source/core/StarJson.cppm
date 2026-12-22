@@ -6,6 +6,8 @@ import star.xx_hash;
 import star.data_stream;
 import star.string;
 import star.list;
+import star.map;
+import star.type_identity;
 import star.format;
 import star.text_formatter;
 
@@ -30,6 +32,36 @@ class Json;
 using JsonArray = List<Json>;
 
 using JsonObject = StringMap<Json>;
+
+// Specialize for an owning value type. Domain and collection codecs live in
+// star.json_codec; the DOM itself only depends on the decode protocol.
+template <typename T>
+struct JsonCodec;
+
+template <typename T>
+concept json_decodable = requires(Json const& value) {
+    { JsonCodec<T>::decode(value) } -> std::same_as<std::expected<T, StarException>>;
+};
+
+namespace json_diagnostic {
+template <typename T>
+consteval std::string_view expected_type() {
+    if constexpr (std::same_as<T, String>)
+        return "string";
+    else if constexpr (std::same_as<T, JsonArray>)
+        return "array";
+    else if constexpr (std::same_as<T, JsonObject>)
+        return "object";
+    else if constexpr (std::same_as<T, Json>)
+        return "JSON value";
+    else if constexpr (std::same_as<T, std::int64_t>)
+        return "int";
+    else if constexpr (std::same_as<T, std::uint64_t>)
+        return "unsigned int";
+    else
+        return Star::type_name<T>();
+}
+}  // namespace json_diagnostic
 
 // Keep constraints independent of container internals while Json is recursive.
 template <typename Container>
@@ -152,6 +184,38 @@ public:
     // JsonArray or JsonObject contents by holding the container pointer.
     std::expected<IteratorWrapper<JsonArray>, StarException> iterate_array() const;
     std::expected<IteratorWrapper<JsonObject>, StarException> iterate_object() const;
+
+    // T is always explicit: get("key", 0) and query("path", 0) still return Json.
+    // The result owns its value, even when reading from a temporary document.
+    template <json_decodable T>
+    [[nodiscard]] std::expected<T, StarException> as() const;
+
+    template <json_decodable T>
+    [[nodiscard]] std::expected<T, StarException> get(String const& key) const;
+    template <json_decodable T>
+    [[nodiscard]] std::expected<T, StarException> get(std::size_t index) const;
+    template <json_decodable T, typename Default = T>
+    requires std::convertible_to<Default&&, T>
+    [[nodiscard]] std::expected<T, StarException> get(String const& key, Default&& def) const;
+    template <json_decodable T, typename Default = T>
+    requires std::convertible_to<Default&&, T>
+    [[nodiscard]] std::expected<T, StarException> get(std::size_t index, Default&& def) const;
+
+    template <json_decodable T>
+    [[nodiscard]] std::expected<std::optional<T>, StarException> opt() const;
+    template <json_decodable T>
+    [[nodiscard]] std::expected<std::optional<T>, StarException> opt(String const& key) const;
+    template <json_decodable T>
+    [[nodiscard]] std::expected<std::optional<T>, StarException> opt(std::size_t index) const;
+
+    template <json_decodable T>
+    [[nodiscard]] std::expected<T, StarException> query(String const& path) const;
+    template <json_decodable T, typename Default = T>
+    requires std::convertible_to<Default&&, T>
+    [[nodiscard]] std::expected<T, StarException> query(String const& path, Default&& def) const;
+    template <json_decodable T>
+    [[nodiscard]] std::expected<std::optional<T>, StarException>
+    opt_query(String const& path) const;
 
     // opt* methods work like this, if the json is null, it returns none.  If the
     // json is convertible, it returns the converted type, otherwise an error.
@@ -358,7 +422,182 @@ std::expected<std::reference_wrapper<String const>, StarException> string_field(
                                                                                 String const& key);
 std::expected<std::reference_wrapper<String const>, StarException>
 string_field(Json const&&, String const&) = delete;
+// Immutable borrows never escape the read. A query uses the same parser and
+// short-circuiting miss rules as the untyped accessors.
+struct Query {
+    String const& path;
+};
+using Lookup = std::expected<std::optional<std::reference_wrapper<Json const>>, StarException>;
+Lookup lookup(std::reference_wrapper<Json const> source, String const& key, bool required);
+Lookup lookup(std::reference_wrapper<Json const> source, std::size_t index, bool required);
+Lookup lookup(std::reference_wrapper<Json const> source, Query query, bool required);
+StarException decode_error(StarException error, Json const& value, std::string_view expected);
+StarException lookup_error(StarException error, Json const& source, String const& key,
+                           std::string_view expected);
+StarException lookup_error(StarException error, Json const& source, std::size_t index,
+                           std::string_view expected);
+StarException lookup_error(StarException error, Json const& source, Query query,
+                           std::string_view expected);
+
+struct NativeCodec {};
+
+template <typename T, auto Read>
+struct Native : NativeCodec {
+    static std::expected<T, StarException> decode(Json const& value) {
+        return (value.*Read)();
+    }
+
+    static std::expected<Json, StarException> encode(T const& value) {
+        return Json(value);
+    }
+};
 }  // namespace json_detail
+
+template <>
+struct JsonCodec<Json> : json_detail::NativeCodec {
+    static std::expected<Json, StarException> decode(Json const& value) {
+        return value;
+    }
+    static std::expected<Json, StarException> encode(Json const& value) {
+        return value;
+    }
+};
+
+template <>
+struct JsonCodec<bool> : json_detail::Native<bool, &Json::to_bool> {};
+template <>
+struct JsonCodec<float> : json_detail::Native<float, &Json::to_float> {};
+template <>
+struct JsonCodec<double> : json_detail::Native<double, &Json::to_double> {};
+// Keep the native integer coercions. null <-> npos belongs to json_to_size.
+template <>
+struct JsonCodec<std::int64_t> : json_detail::Native<std::int64_t, &Json::to_int> {};
+template <>
+struct JsonCodec<std::uint64_t> : json_detail::Native<std::uint64_t, &Json::to_uint> {};
+template <>
+struct JsonCodec<int> : json_detail::Native<int, &Json::to_int> {};
+template <>
+struct JsonCodec<unsigned> : json_detail::Native<unsigned, &Json::to_uint> {};
+template <>
+struct JsonCodec<String> : json_detail::Native<String, &Json::to_string> {};
+template <>
+struct JsonCodec<JsonArray> : json_detail::Native<JsonArray, &Json::to_array> {};
+template <>
+struct JsonCodec<JsonObject> : json_detail::Native<JsonObject, &Json::to_object> {};
+
+namespace json_detail {
+// Only extension codecs can re-enter user code and replace the source during
+// decoding. Pin a shallow immutable snapshot in that case, never a container copy.
+template <typename T>
+using ReadSource =
+    std::conditional_t<std::derived_from<JsonCodec<T>, NativeCodec>, Json const&, Json>;
+
+template <json_decodable T>
+std::expected<T, StarException> decode(Json const& value) {
+    auto result = JsonCodec<T>::decode(value);
+    if (!result)
+        return std::unexpected(
+            decode_error(std::move(result.error()), value, json_diagnostic::expected_type<T>()));
+    return result;
+}
+
+enum class ReadMode { Required, Defaulted, Optional };
+
+template <ReadMode mode, json_decodable T, typename Key, typename... Default>
+auto read(ReadSource<T> source, Key const& key, Default&&... def)
+    -> std::expected<std::conditional_t<mode == ReadMode::Optional, std::optional<T>, T>,
+                     StarException> {
+    auto fail = [&](StarException error) {
+        return std::unexpected(
+            lookup_error(std::move(error), source, key, json_diagnostic::expected_type<T>()));
+    };
+    auto value = lookup(std::cref(source), key, mode == ReadMode::Required);
+    if (!value)
+        return fail(std::move(value.error()));
+    if constexpr (mode == ReadMode::Optional) {
+        if (!*value || (*value)->get().is_null())
+            return std::nullopt;
+    } else if constexpr (mode == ReadMode::Defaulted) {
+        constexpr bool DEFAULT_NULL = !std::same_as<Key, std::size_t> && !std::same_as<T, Json>;
+        if (!*value || (DEFAULT_NULL && (*value)->get().is_null()))
+            return std::expected<T, StarException>(std::in_place, std::forward<Default>(def)...);
+    }
+    auto converted = decode<T>((*value)->get());
+    if (!converted)
+        return fail(std::move(converted.error()));
+    if constexpr (mode == ReadMode::Optional)
+        return std::optional<T>(std::in_place, std::move(*converted));
+    else
+        return converted;
+}
+}  // namespace json_detail
+
+template <json_decodable T>
+std::expected<T, StarException> Json::as() const {
+    json_detail::ReadSource<T> source = *this;
+    return json_detail::decode<T>(source);
+}
+
+template <json_decodable T>
+std::expected<T, StarException> Json::get(String const& key) const {
+    return json_detail::read<json_detail::ReadMode::Required, T>(*this, key);
+}
+
+template <json_decodable T>
+std::expected<T, StarException> Json::get(std::size_t index) const {
+    return json_detail::read<json_detail::ReadMode::Required, T>(*this, index);
+}
+
+template <json_decodable T, typename Default>
+requires std::convertible_to<Default&&, T>
+std::expected<T, StarException> Json::get(String const& key, Default&& def) const {
+    return json_detail::read<json_detail::ReadMode::Defaulted, T>(*this, key,
+                                                                  std::forward<Default>(def));
+}
+
+template <json_decodable T, typename Default>
+requires std::convertible_to<Default&&, T>
+std::expected<T, StarException> Json::get(std::size_t index, Default&& def) const {
+    return json_detail::read<json_detail::ReadMode::Defaulted, T>(*this, index,
+                                                                  std::forward<Default>(def));
+}
+
+template <json_decodable T>
+std::expected<std::optional<T>, StarException> Json::opt() const {
+    if (is_null())
+        return std::nullopt;
+    auto result = as<T>();
+    if (!result)
+        return std::unexpected(std::move(result.error()));
+    return std::optional<T>(std::in_place, std::move(*result));
+}
+
+template <json_decodable T>
+std::expected<std::optional<T>, StarException> Json::opt(String const& key) const {
+    return json_detail::read<json_detail::ReadMode::Optional, T>(*this, key);
+}
+
+template <json_decodable T>
+std::expected<std::optional<T>, StarException> Json::opt(std::size_t index) const {
+    return json_detail::read<json_detail::ReadMode::Optional, T>(*this, index);
+}
+
+template <json_decodable T>
+std::expected<T, StarException> Json::query(String const& path) const {
+    return json_detail::read<json_detail::ReadMode::Required, T>(*this, json_detail::Query{path});
+}
+
+template <json_decodable T, typename Default>
+requires std::convertible_to<Default&&, T>
+std::expected<T, StarException> Json::query(String const& path, Default&& def) const {
+    return json_detail::read<json_detail::ReadMode::Defaulted, T>(*this, json_detail::Query{path},
+                                                                  std::forward<Default>(def));
+}
+
+template <json_decodable T>
+std::expected<std::optional<T>, StarException> Json::opt_query(String const& path) const {
+    return json_detail::read<json_detail::ReadMode::Optional, T>(*this, json_detail::Query{path});
+}
 
 template <typename Value>
 concept json_source = std::convertible_to<Value const&, Json>;
@@ -497,6 +736,8 @@ struct ValueHash<Json>;
 export namespace Star {
 using ::Star::ValueHash;
 using ::Star::Json;
+using ::Star::JsonCodec;
+using ::Star::json_decodable;
 using ::Star::json_boolean;
 using ::Star::json_container;
 using ::Star::json_source;
@@ -517,7 +758,16 @@ using ::Star::operator<<;
 using ::Star::operator>>;
 }  // namespace Star
 
+export namespace Star::json_diagnostic {
+using ::Star::json_diagnostic::expected_type;
+}
+
 export namespace Star::json_detail {
+using ::Star::json_detail::Lookup;
+using ::Star::json_detail::Query;
+using ::Star::json_detail::lookup;
+using ::Star::json_detail::decode_error;
+using ::Star::json_detail::lookup_error;
 using ::Star::json_detail::require_index;
 using ::Star::json_detail::require_field;
 using ::Star::json_detail::string_field;
