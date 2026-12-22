@@ -4,6 +4,8 @@ import star.list;
 import star.format;
 import star.json;
 import star.id_map;
+import star.bi_map;
+import star.vector;
 import star.casting;
 import star.data_stream;
 import star.game_types;
@@ -23,6 +25,55 @@ import star.rect;
 namespace Star {
 
 class Root;
+
+namespace {
+// Player unique IDs and several world ID components contain private UUIDs.
+// Drop the identifying suffix rather than retaining it in the diagnostic.
+std::string_view diagnostic_label(std::string_view label) {
+    std::size_t digits = 0;
+    std::size_t prefix = 0;
+    for (std::size_t i = 0; i < label.size(); ++i) {
+        char c = label[i];
+        if (c == ':')
+            prefix = i;
+        if ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+            if (++digits == 32)
+                return label.substr(0, prefix);
+        } else if (c != '-') {
+            digits = 0;
+        }
+    }
+    return label;
+}
+}  // namespace
+
+StarException with_entity_context(StarException error, Entity const& entity, std::string_view stage,
+                                  std::string_view worldId) {
+    if (error.diagnostic_summary()->entity)
+        return error;
+
+    auto detail = std::make_shared<ExceptionSummary::EntityDetail>();
+    auto type = entity.entity_type();
+    detail->type = PerfectEnumMap<ENTITY_TYPE_NAMES>::find_name(type).value_or("unknown");
+    detail->stage = stage;
+    detail->world = diagnostic_label(worldId);
+    if (type != EntityType::Player) {
+        if (auto uniqueId = entity.unique_id()) {
+            detail->uniqueId = std::move(*uniqueId).utf8();
+            detail->uniqueId.resize(diagnostic_label(detail->uniqueId).size());
+        }
+    }
+    // Detached entities may not have a usable movement controller yet.
+    if (auto mode = entity.entity_mode()) {
+        detail->id = entity.entity_id();
+        detail->mode = *mode == EntityMode::Master ? "Master" : "Slave";
+        auto pos = entity.position();
+        detail->position = std::array{pos[0], pos[1]};
+    }
+    auto summary = *error.diagnostic_summary();
+    summary.entity = std::move(detail);
+    return std::move(error).with_summary(std::move(summary));
+}
 
 Entity::~Entity() = default;
 

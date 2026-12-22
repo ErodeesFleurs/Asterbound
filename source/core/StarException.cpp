@@ -45,6 +45,30 @@ void append_native_error(TextBuffer& buffer, std::string_view type, std::string_
 }
 }  // namespace
 
+bool ExceptionSummary::EntityDetail::same_origin(EntityDetail const& other) const {
+    // Movement must not defeat script error rate limiting.
+    return id == other.id && type == other.type && mode == other.mode && stage == other.stage &&
+           world == other.world && uniqueId == other.uniqueId;
+}
+
+void ExceptionSummary::EntityDetail::append_to(TextBuffer& buffer) const {
+    buffer.append("\n  Entity: ");
+    buffer.append(type);
+    if (id)
+        std::format_to(std::back_inserter(buffer), " #{}", *id);
+    if (!mode.empty())
+        std::format_to(std::back_inserter(buffer), " ({})", mode);
+    if (!stage.empty())
+        std::format_to(std::back_inserter(buffer), "\n    Stage: {}", stage);
+    if (!uniqueId.empty())
+        std::format_to(std::back_inserter(buffer), "\n    Unique ID: {:?}", uniqueId);
+    if (position)
+        std::format_to(std::back_inserter(buffer), "\n    Position: ({}, {})", (*position)[0],
+                       (*position)[1]);
+    if (!world.empty())
+        std::format_to(std::back_inserter(buffer), "\n    World: {:?}", world);
+}
+
 std::string ExceptionSummary::JsonDetail::path() const {
     if (!first)
         return "$";

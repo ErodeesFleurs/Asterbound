@@ -139,6 +139,73 @@ DamageSource damage_source(EntityId origin) {
     return source;
 }
 
+const GameTestRegistration ENTITY_ERROR_SNAPSHOT(
+    "EntityDiagnostic", "RetainsOriginAfterDetachAndNestedPropagation", [](GameTest& fixture) {
+        auto world = damage_world(fixture.root());
+        ASSERT_TRUE(world) << world.error().what();
+        auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
+        Trace trace;
+        auto original = EntityException("invalid target", false);
+        auto summary = *original.diagnostic_summary();
+        summary.operation = "damage";
+        summary.locations.push_back({"/scripts/hit.lua", 23, "test-provider"});
+        summary.json = std::make_shared<ExceptionSummary::JsonDetail const>();
+        auto failure = original.with_summary(summary);
+        {
+            TickEntity origin(fixture.root(), trace, TeamType::Friendly);
+            origin.set_unique_id(String("boss\nmarker"));
+            ASSERT_TRUE(origin.init(**world, 7, EntityMode::Master));
+            origin.center = {12.5f, -42};
+            failure =
+                with_entity_context(std::move(failure), origin, "update", "CelestialWorld:1:2:3:4");
+            origin.center = {0, 0};
+            ASSERT_TRUE(origin.uninit());
+        }
+        TickEntity caller(fixture.root(), trace, TeamType::Friendly);
+        ASSERT_TRUE(caller.init(**world, -9, EntityMode::Slave));
+        auto nested = with_entity_context(failure.with_context("outer"), caller, "render");
+        EXPECT_TRUE(nested.is<EntityException>());
+        EXPECT_FALSE(original.diagnostic_summary()->entity);
+        ASSERT_TRUE(nested.diagnostic_summary()->entity);
+        EXPECT_EQ(nested.diagnostic_summary()->entity, failure.diagnostic_summary()->entity);
+        EXPECT_EQ(nested.diagnostic_summary()->json, summary.json);
+        auto brief = exception_summary(nested);
+        EXPECT_NE(brief.find("Operation: damage"), std::string::npos);
+        EXPECT_NE(brief.find("/scripts/hit.lua:23"), std::string::npos);
+        EXPECT_NE(brief.find("test-provider"), std::string::npos);
+        for (auto const& text : {brief, nested.what(), print_exception(nested, true)}) {
+            EXPECT_NE(text.find("invalid target"), std::string::npos);
+            auto pos = text.find("Entity: stagehand #7 (Master)");
+            ASSERT_NE(pos, std::string::npos);
+            EXPECT_EQ(text.find("Entity:", pos + 1), std::string::npos);
+            EXPECT_NE(text.find("Stage: update"), std::string::npos);
+            EXPECT_NE(text.find("boss\\nmarker"), std::string::npos);
+            EXPECT_NE(text.find("Position: (12.5, -42)"), std::string::npos);
+            EXPECT_NE(text.find("CelestialWorld:1:2:3:4"), std::string::npos);
+            EXPECT_NE(text.find("JSON path: $"), std::string::npos);
+        }
+        auto slave = with_entity_context(original, caller, "render");
+        EXPECT_NE(exception_summary(slave).find("stagehand #-9 (Slave)"), std::string::npos);
+        ASSERT_TRUE(caller.uninit());
+    });
+
+const GameTestRegistration ENTITY_ERROR_PRIVACY(
+    "EntityDiagnostic", "DetachedEntityOmitsBindingAndPrivateIdentifiers", [](GameTest& fixture) {
+        Trace trace;
+        TickEntity entity(fixture.root(), trace, TeamType::Friendly);
+        entity.set_unique_id(String("0123456789abcdef0123456789abcdef"));
+        auto error = with_entity_context(EntityException("init failed", false), entity, "init",
+                                         "ClientShipWorld:0123456789abcdef0123456789abcdef");
+        auto const& snapshot = error.diagnostic_summary()->entity;
+        ASSERT_TRUE(snapshot);
+        EXPECT_FALSE(snapshot->id);
+        EXPECT_FALSE(snapshot->position);
+        EXPECT_TRUE(snapshot->mode.empty());
+        EXPECT_TRUE(snapshot->uniqueId.empty());
+        EXPECT_EQ(snapshot->world, "ClientShipWorld");
+        EXPECT_EQ(exception_report(error).find("0123456789abcdef"), std::string::npos);
+    });
+
 const GameTestRegistration ENTITY_REGISTRATION_LIFETIME(
     "EntityMap", "RegistrationDoesNotSurviveReuseOrCrossWorld", [](GameTest& fixture) {
         auto world = damage_world(fixture.root());

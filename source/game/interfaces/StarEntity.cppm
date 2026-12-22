@@ -294,6 +294,12 @@ private:
     std::uint64_t presentationEpoch_ = 0;
 };
 
+// Call on the owning thread on failure, before uninit clears the world binding.
+// World IDs are supplied by the caller when known; World has no common ID accessor.
+[[nodiscard]] StarException with_entity_context(StarException error, Entity const& entity,
+                                                std::string_view stage,
+                                                std::string_view worldId = {});
+
 template <typename EntityT>
 using EntityCallbackOf =
     std::function<std::expected<void, StarException>(std::shared_ptr<EntityT> const&)>;
@@ -328,6 +334,7 @@ using ::Star::RenderCallback;
 using ::Star::World;
 using ::Star::DamageNotification;
 using ::Star::Entity;
+using ::Star::with_entity_context;
 using ::Star::EntityExceptionTag;
 using ::Star::EntityException;
 using ::Star::ClientEntityMode;

@@ -341,6 +341,30 @@ TEST(ExceptionTest, RepeatedScriptDiagnosticsKeepDistinctIdentitiesAndReset) {
     sink->fail = false;
     ASSERT_TRUE(logger.error_exception("Lua session failure", ExceptionDiagnostic(error)));
     EXPECT_EQ(sink->records.size(), 18u);
+
+    sink->records.clear();
+    ExceptionSummary::EntityDetail entity;
+    entity.type = "monster";
+    entity.id = 17;
+    entity.stage = "update";
+    entity.world = "CelestialWorld:1:2:3:4";
+    auto report = [&] {
+        summary.entity = std::make_shared<ExceptionSummary::EntityDetail const>(entity);
+        return logger.error_exception("Lua session failure", error.with_summary(summary));
+    };
+    ASSERT_TRUE(report());
+    entity.position = std::array{123.5f, 42.0f};
+    ASSERT_TRUE(report());
+    ASSERT_EQ(sink->records.size(), 2u);
+    EXPECT_NE(sink->records[0].second.find("monster #17"), std::string::npos);
+    EXPECT_NE(sink->records[1].second.find("monster #17"), std::string::npos);
+    entity.id = 18;
+    ASSERT_TRUE(report());
+    entity.world = "CelestialWorld:1:2:3:5";
+    ASSERT_TRUE(report());
+    ASSERT_EQ(sink->records.size(), 6u);
+    EXPECT_NE(sink->records[2].second.find("monster #18"), std::string::npos);
+    EXPECT_NE(sink->records[4].second.find("CelestialWorld:1:2:3:5"), std::string::npos);
 }
 
 TEST(ExceptionTest, ScriptRepeatFilteringDoesNotHideNativeErrorsOrNewDebugDetails) {

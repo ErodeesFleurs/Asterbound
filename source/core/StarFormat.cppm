@@ -29,7 +29,7 @@ std::string format_checked(std::basic_format_string<Char, T...> fmt, T const&...
 
 class StarException;
 struct ExceptionSummary;
-inline void append_json_diagnostic(TextBuffer& buffer, ExceptionSummary const& summary);
+inline void append_diagnostic_details(TextBuffer& buffer, ExceptionSummary const& summary);
 
 // Evaluate only at category-query/base instantiation sites, not on the
 // incomplete StarError specialization while its constructors are declared.
@@ -59,7 +59,7 @@ public:
         std::call_once(renderOnce_[index], [this, index, fullStacktrace] {
             TextBuffer buffer;
             emit(buffer, fullStacktrace);
-            append_json_diagnostic(buffer, *summary);
+            append_diagnostic_details(buffer, *summary);
             rendered_[index] = std::move(buffer).str();
         });
         return rendered_[index];
@@ -138,10 +138,27 @@ struct ExceptionSummary {
         bool operator==(JsonDetail const& other) const;
     };
     std::shared_ptr<JsonDetail const> json;
+
+    // Owned values only: diagnostics can outlive both the entity and its world.
+    struct EntityDetail {
+        std::string type;
+        std::optional<std::int32_t> id;
+        std::string uniqueId;
+        std::string mode;
+        std::optional<std::array<float, 2>> position;
+        std::string world;
+        std::string stage;
+
+        bool same_origin(EntityDetail const& other) const;
+        void append_to(TextBuffer& buffer) const;
+    };
+    std::shared_ptr<EntityDetail const> entity;
 };
 
-// Only the outermost render sees the completed path, not each intermediate suffix.
-inline void append_json_diagnostic(TextBuffer& buffer, ExceptionSummary const& summary) {
+// Render the completed context only once, not at every intermediate cause.
+inline void append_diagnostic_details(TextBuffer& buffer, ExceptionSummary const& summary) {
+    if (summary.entity)
+        summary.entity->append_to(buffer);
     if (!summary.json)
         return;
     auto const& detail = *summary.json;
@@ -383,7 +400,7 @@ inline void append_exception_summary(TextBuffer& buffer,
         appendField("\n  Asset provider: ", summary->assetProvider);
     appendField("\n  Patch: ", summary->patch);
     appendField("\n  Patch provider: ", summary->patchProvider);
-    append_json_diagnostic(buffer, *summary);
+    append_diagnostic_details(buffer, *summary);
     for (std::size_t i = 0; i < summary->locations.size(); ++i) {
         auto const& location = summary->locations[i];
         buffer.append(i == 0 ? "\n  Script: " : "\n  Called from: ");
