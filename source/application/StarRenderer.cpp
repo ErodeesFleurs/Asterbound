@@ -138,7 +138,10 @@ std::expected<double, StarException> validated_render_fps_limit(Json const& valu
         return std::unexpected(std::move(rate.error()));
     // Exact signed zero is unlimited. Positive values must survive the
     // controller's double-to-float-to-double path, including denormal flushing.
-    auto bits = std::bit_cast<std::uint64_t>(*rate);
+    // Materialize the integer representation so Clang cannot fold the zero
+    // test into a floating comparison that treats subnormals as zero under DAZ.
+    auto const volatile rateBits = std::bit_cast<std::uint64_t>(*rate);
+    auto const bits = rateBits;
     constexpr auto MAX_RATE =
         std::bit_cast<std::uint64_t>(static_cast<double>(std::numeric_limits<float>::max()));
     if ((bits << 1) == 0)
