@@ -425,15 +425,20 @@ const GameTestRegistration WORLD_CLIENT_STATE_UPDATE_PERIOD(
         auto patch = File::relative_to(overlay, "client.config.patch");
         auto settings = private_root_settings(fixture.root_settings(), *directory, overlay);
         settings.logDirectory = fixture.root_settings().logDirectory;
-        for (int period : {3, 0, -1}) {
+        auto root = Root::create(std::move(settings));
+        ASSERT_TRUE(root) << root.error().what();
+        // Reuse the private Root and storage, not the client state or its
+        // heartbeat counter. A valid interval separates the two rejected ones.
+        constexpr int PERIODS[] = {0, 3, -1};
+        for (int period : PERIODS) {
             SCOPED_TRACE(period);
             ASSERT_TRUE(File::write_file(
                 String(Star::format(
                     R"([{{"op":"add","path":"/worldClientStateUpdateDelta","value":{}}}])",
                     period)),
                 patch));
-            auto root = Root::create(settings);
-            ASSERT_TRUE(root) << root.error().what();
+            if (period != PERIODS[0])
+                ASSERT_TRUE((*root)->hot_reload());
             auto universe =
                 UniverseClient::create(**root, {}, {}, File::relative_to(*directory, "client"));
             ASSERT_TRUE(universe) << universe.error().what();

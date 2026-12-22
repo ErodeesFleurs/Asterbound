@@ -1020,7 +1020,8 @@ std::expected<void, StarException> WorldClient::update(float dt) {
     auto assets = content.get<Assets>();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
-    expire_predictions_();
+    expire_predictions_(std::chrono::time_point_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() + std::chrono::microseconds(500)));
     if (!headless_) {
         if (auto published = replication_.publish_broadcast_key(mainPlayer_); !published)
             return published;
@@ -1139,11 +1140,9 @@ std::expected<void, StarException> WorldClient::update(float dt) {
     });
 }
 
-void WorldClient::expire_predictions_() {
+void WorldClient::expire_predictions_(PredictedTile::Time now) {
     auto const expireTime = std::min(replication_.latency + std::chrono::milliseconds(800),
                                      std::chrono::milliseconds(2000));
-    auto now = std::chrono::time_point_cast<std::chrono::milliseconds>(
-        std::chrono::steady_clock::now() + std::chrono::microseconds(500));
     auto& spatialLog = root().spatial_logger();
     Star::erase_if(predictedTiles_, [&](auto&& pair) {
         auto& [position, p] = pair;

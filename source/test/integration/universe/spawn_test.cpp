@@ -49,6 +49,7 @@ import star.image_metadata_database;
 import star.lua;
 import star.lua_root;
 
+import star.test_client_world;
 import star.test_universe;
 import star.universe_client;
 import star.player;
@@ -79,6 +80,25 @@ import star.world_tiles;
 
 import star.celestial_database;
 import star.game_test;
+
+namespace Star {
+struct WorldClientTestAccess {
+    static PredictedTile::Time age_foreground(WorldClient& world, Vec2I position,
+                                             std::chrono::milliseconds age) {
+        auto& paint = world.predictedTiles_.find_ref(position).value().get().foregroundPaint.value();
+        auto const now = paint.time;
+        paint.time -= age;
+        return now;
+    }
+
+    static void expire_at(WorldClient& world, PredictedTile::Time now,
+                          std::chrono::milliseconds latency) {
+        auto const previous = std::exchange(world.replication_.latency, latency);
+        world.expire_predictions_(now);
+        world.replication_.latency = previous;
+    }
+};
+}  // namespace Star
 
 using namespace Star;
 
@@ -213,13 +233,10 @@ const GameTestRegistration CLIENT_PAINT_PREDICTION(
         ASSERT_TRUE(colorable);
         ASSERT_EQ((*materials)->is_multi_color(STRUCTURE_MATERIAL_ID), false);
 
-        auto universe = TestUniverse::create(root, {100, 100});
-        ASSERT_TRUE(universe) << universe.error().what();
-        auto close = make_scope_exit([&] { EXPECT_TRUE((*universe)->close()); });
-        (*universe)->client()->main_player()->log().set_intro_complete(true);
-        ASSERT_TRUE((*universe)->warp_player(InstanceWorldId("outpost")));
-        auto world = (*universe)->world_client();
-        ASSERT_TRUE(world && world->in_world());
+        TestClientWorld scene(root);
+        auto started = scene.start();
+        ASSERT_TRUE(started) << started.error().what();
+        auto const& world = scene.world();
 
         Vec2I const mixed{10, 11}, placed{11, 11}, replaced{12, 11}, expired{13, 11};
         auto const wrap = Vec2I(static_cast<int>(world->geometry().width()), 0);
@@ -365,14 +382,33 @@ const GameTestRegistration CLIENT_PAINT_PREDICTION(
 
         apply({{expired, foregroundZero}});
         verify(expired, paintedFront, originalBack);
-        // The production expiry uses the steady clock and caps at two seconds.
-        std::this_thread::sleep_for(std::chrono::milliseconds(2050));
         apply({{expired, backgroundOne}});
-        auto updated = world->update(1.0f / 60.0f);
-        ASSERT_TRUE(updated) << updated.error().what();
+        using namespace std::chrono_literals;
+        // 1500 ms latency plus the grace period exceeds the two-second cap.
+        auto const now = WorldClientTestAccess::age_foreground(*world, expired, 1999ms);
+        WorldClientTestAccess::expire_at(*world, now, 1500ms);
+        verify(expired, paintedFront, {*colorable, 0, 1});
+        WorldClientTestAccess::expire_at(*world, now + 1ms, 1500ms);
         verify(expired, {*colorable, 13, 1}, {*colorable, 0, 1});
         ASSERT_TRUE(reject(expired, foregroundZero));
+        WorldClientTestAccess::expire_at(*world, now + 2ms, 1500ms);
         verify(expired, {*colorable, 13, 1}, {*colorable, 0, 1});
+
+        // A late rejection releases the edit slot. Confirming the other layer
+        // must not disturb the replacement paint before the real update expires it.
+        apply({{expired, foregroundZero}});
+        auto confirmed = tinted;
+        confirmed.backgroundHueShift = 0;
+        confirmed.backgroundColorVariant = 1;
+        ASSERT_TRUE(update(expired, confirmed));
+        ASSERT_TRUE(update(expired, tinted));
+        verify(expired, paintedFront, originalBack);
+        WorldClientTestAccess::age_foreground(*world, expired, 2001ms);
+        auto updated = world->update(1.0f / 60.0f);
+        ASSERT_TRUE(updated) << updated.error().what();
+        verify(expired, {*colorable, 13, 1}, originalBack);
+        ASSERT_TRUE(reject(expired, foregroundZero));
+        verify(expired, {*colorable, 13, 1}, originalBack);
     });
 
 const GameTestRegistration CLIENT_LIQUID_PREDICTION(
@@ -401,17 +437,10 @@ const GameTestRegistration CLIENT_LIQUID_PREDICTION(
         auto root = create_private_overlay_root(fixture.root_settings(), *directory, overlay);
         if (!checkResult(root, "create private liquid prediction root"))
             return;
-        auto universe = TestUniverse::create(**root, {100, 100});
-        if (!checkResult(universe, "start isolated test universe"))
-            return;
-        auto close = make_scope_exit(
-            [&] { checkResult((*universe)->close(), "close isolated test universe"); });
-        (*universe)->client()->main_player()->log().set_intro_complete(true);
-        if (!checkResult((*universe)->warp_player(InstanceWorldId("outpost")), "warp to outpost"))
-            return;
-        auto world = (*universe)->world_client();
-        if (!fixture.check(bool(world), "get loaded client world"))
-            return;
+        TestClientWorld scene(**root);
+        auto started = scene.start();
+        ASSERT_TRUE(started) << started.error().what();
+        auto const& world = scene.world();
 
         // Inject authoritative levels into loaded, unprotected air. Do not tick
         // the server: every acknowledgement below is applied explicitly.
@@ -1119,13 +1148,10 @@ const GameTestRegistration DETACHED_PLANT_IMPACT(
         auto createdRoot = Root::create(std::move(settings));
         ASSERT_TRUE(createdRoot) << createdRoot.error().what();
         Root& root = **createdRoot;
-        auto universe = TestUniverse::create(root, Vec2U(100, 100));
-        ASSERT_TRUE(universe) << universe.error().what();
-        (*universe)->client()->main_player()->log().set_intro_complete(true);
-        ASSERT_TRUE((*universe)->warp_player(InstanceWorldId("outpost")));
-        ASSERT_TRUE((*universe)->wait_for_world_ready());
-        auto world = (*universe)->world_client();
-        ASSERT_TRUE(world);
+        TestClientWorld scene(root);
+        auto started = scene.start();
+        ASSERT_TRUE(started) << started.error().what();
+        auto const& world = scene.world();
         world->set_async_lighting(false);
         world->set_full_bright(true);
         constexpr float DT = 1.0f / 60;
@@ -1202,5 +1228,4 @@ const GameTestRegistration DETACHED_PLANT_IMPACT(
         ASSERT_FALSE(world->entity(LATE_ID));
         ASSERT_TRUE(world->render(display, 0, std::nullopt, PresentationContext()));
         EXPECT_EQ(particleCount(), 4);
-        ASSERT_TRUE((*universe)->close());
     });

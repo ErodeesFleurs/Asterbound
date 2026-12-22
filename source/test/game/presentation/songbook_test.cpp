@@ -20,12 +20,36 @@ import star.root;
 import star.sky;
 import star.songbook;
 import star.string;
-import star.time;
 import star.universe_client;
 import star.vector;
 import star.world;
 import star.world_client;
 import star.world_template;
+
+namespace Star {
+
+// Keep score compilation, retry and the mixer callback on the same timeline, even
+// when the real file reload or decoder takes longer than the note's entire life.
+struct SongbookTestAccess {
+    std::int64_t now;
+
+    void play(Songbook& book, Json const& song, String const& band) const {
+        book.play_(song, band, now);
+    }
+
+    auto update(Songbook& book, EntityMode mode, World& world, std::int64_t elapsed = 0) const {
+        return book.update_(mode, world, now + elapsed);
+    }
+};
+
+struct MixerTestAccess {
+    static auto read(Mixer& mixer, std::span<std::int16_t> samples, std::size_t frames,
+                     std::int64_t now) {
+        return mixer.read_(samples, frames, {}, now);
+    }
+};
+
+}  // namespace Star
 
 using namespace Star;
 
@@ -41,6 +65,8 @@ bool checked(std::expected<void, StarException> const& result, std::string_view 
     return result || check(false, std::format("{}: {}", operation, result.error().what()), at);
 }
 
+constexpr SongbookTestAccess PUBLISHER{1'000'000};
+constexpr SongbookTestAccess REPLICA{2'000'000};
 constexpr unsigned SAMPLE_RATE = 1000;  // One mono frame per wall-clock millisecond.
 constexpr unsigned BASE_FRAMES = 4000;
 constexpr unsigned CLEAR_FRAMES = 4200;
@@ -152,6 +178,7 @@ struct SongbookFixture {
                            File::relative_to(overlay, "sfx/instruments/songother"))) &&
                        bool(File::create_directories(File::relative_to(overlay, "songprobe"))),
                    "create instrument overlay") ||
+            !write_text("preload.config", "[]") ||
             !write_text("sfx/instruments/songprobe/tuning.config", PROBE_TUNING) ||
             !write_text("sfx/instruments/songother/tuning.config", OTHER_TUNING) ||
             !write_text("songbook.config", KEYS) ||
@@ -162,14 +189,12 @@ struct SongbookFixture {
             !write_text("songprobe/never.wav", "invalid WAV"))
             return false;
 
-        settings = fixture.root_settings();
-        settings.assetSources.push_back(overlay);
+        // Only the client world needs the game catalogs. Keep them out of the
+        // private Songbook roots and their real asset-repair reloads.
+        settings = private_root_settings(fixture.root_settings(), directory);
+        settings.assetDirectories.clear();
+        settings.assetSources = {overlay};
         settings.assetsSettings.missingAudio.reset();
-        settings.storageDirectory = File::relative_to(directory, "storage");
-        settings.runtimeConfigFile = {};
-        settings.logDirectory = {};
-        settings.logFile = {};
-        settings.includeUGC = false;
         settings.mixRandomEntropy = false;
         auto opened = Root::create(settings);
         if (!check(bool(opened), opened ? "open private Songbook Root" : opened.error().what()))
@@ -181,21 +206,22 @@ struct SongbookFixture {
         assets = std::move(*loaded);
         if (!warm_music_assets(*assets))
             return false;
+        auto& worldRoot = fixture.root();
         auto created =
-            UniverseClient::create(*root, {}, {}, File::relative_to(directory, "client"));
+            UniverseClient::create(worldRoot, {}, {}, File::relative_to(directory, "client"));
         if (!check(bool(created), created ? "create real client universe" : created.error().what()))
             return false;
         universe = std::move(*created);
-        auto client = WorldClient::create(*root, MIN_CLIENT_SUB_WORLD_ID, *universe);
+        auto client = WorldClient::create(worldRoot, MIN_CLIENT_SUB_WORLD_ID, *universe);
         if (!check(bool(client),
                    client ? "create headless native client world" : client.error().what()))
             return false;
         world = std::move(*client);
-        auto emptyWorld = WorldTemplate::create(*root, Vec2U(128, 128));
+        auto emptyWorld = WorldTemplate::create(worldRoot, Vec2U(128, 128));
         if (!check(bool(emptyWorld), "create native world template"))
             return false;
         auto worldBytes = (*emptyWorld)->store();
-        auto sky = Sky::create(*root, (*emptyWorld)->sky_parameters(), false);
+        auto sky = Sky::create(worldRoot, (*emptyWorld)->sky_parameters(), false);
         if (!check(worldBytes && sky, "prepare WorldStart assets"))
             return false;
         (*sky)->set_epoch_time(WORLD_SECONDS);
@@ -252,38 +278,32 @@ bool is_sample(std::shared_ptr<AudioInstance> const& voice, unsigned frames) {
            voice->mixer_group() == MixerGroup::Instruments;
 }
 
-bool mix_cancelled(Root& root, std::shared_ptr<AudioInstance> const& voice) {
+bool mix_cancelled(Root& root, std::shared_ptr<AudioInstance> const& voice,
+                   std::int64_t now = PUBLISHER.now) {
     Mixer mixer(root.logger(), SAMPLE_RATE, 1);
     std::array<std::int16_t, 1200> output;
     return checked(mixer.play(voice), "enqueue cancelled voice in the real mixer") &&
-           checked(mixer.read(output, output.size()),
+           checked(MixerTestAccess::read(mixer, output, output.size(), now),
                    "render past cancelled voice's scheduled onset") &&
            check(voice->finished() &&
                      std::ranges::all_of(output, [](auto frame) { return frame == 0; }),
                  "cancelled voice retires without emitting PCM");
 }
 
-struct EpochBounds {
-    std::int64_t first;
-    std::int64_t last;
-};
-
-bool check_wire_onset(Root& root, std::shared_ptr<AudioInstance> const& voice, EpochBounds epoch) {
+bool check_wire_onset(Root& root, std::shared_ptr<AudioInstance> const& voice,
+                      std::int64_t wireEpoch) {
     Mixer mixer(root.logger(), SAMPLE_RATE, 1);
     std::array<std::int16_t, 500> output;
     if (!checked(mixer.play(voice), "enqueue a scheduled voice in the real mixer"))
         return false;
-    auto before = time::milliseconds_since_epoch();
-    auto mixed = mixer.read(output, output.size());
-    auto after = time::milliseconds_since_epoch();
+    auto mixed = MixerTestAccess::read(mixer, output, output.size(), REPLICA.now);
     if (!checked(mixed, "read a window of scheduled PCM"))
         return false;
     auto nonSilent = [](auto frame) { return frame != 0; };
     auto first = std::ranges::find_if(output, nonSilent) - output.begin();
     return check(first < std::ssize(output) && output[first] == SAMPLE_VALUE,
                  "selected sample really mixes nonempty PCM") &&
-           check(first >= std::max<std::int64_t>(0, epoch.first - after - 1) &&
-                     first <= std::max<std::int64_t>(0, epoch.last - before + 1),
+           check(first == wireEpoch - WORLD_MILLISECONDS,
                  std::format("PCM onset {} matches the replica clock", first));
 }
 
@@ -316,7 +336,8 @@ bool check_note_window(SongbookFixture const& fixture, std::shared_ptr<AudioInst
     if (!checked(mixer.play(voice), "submit Songbook voice") ||
         !checked(mixer.play(*expected), "submit reference voice") ||
         !checked(mixer.update(0, pan), "isolate mixer channels") ||
-        !checked(mixer.read(output, FRAMES), "read both PCM windows together"))
+        !checked(MixerTestAccess::read(mixer, output, FRAMES, PUBLISHER.now),
+                 "read both PCM windows together"))
         return false;
     for (std::size_t i = 0; i < FRAMES; ++i) {
         if (output[2 * i] != output[2 * i + 1])
@@ -334,8 +355,9 @@ bool check_note_window(SongbookFixture const& fixture, std::shared_ptr<AudioInst
 }
 
 std::int64_t prime_band(Root& root, String const& band, std::int64_t offset) {
-    auto now = time::milliseconds_since_epoch();
-    return root.songbook_synchronization().acquire(band, now + offset, now)->epoch;
+    return root.songbook_synchronization()
+        .acquire(band, PUBLISHER.now + offset, PUBLISHER.now)
+        ->epoch;
 }
 
 const GameTestRegistration STOP_AND_BAD_SCORE(
@@ -347,21 +369,23 @@ const GameTestRegistration STOP_AND_BAD_SCORE(
         if (!book)
             return;
         AudioSink sink;
-        auto tick = [&] { return book->update(EntityMode::Master, *fixture.world); };
+        auto tick = [&] { return PUBLISHER.update(*book, EntityMode::Master, *fixture.world); };
         auto collect = [&] {
             return checked(book->collect_render_events(sink), "publish client audio events");
         };
         auto valid = score("Q:300\nC E");
         book->play(valid, "cancel-before-update");
         book->stop();
-        if (!checked(tick(), "tick after explicit cancellation") || !collect() ||
+        if (!checked(book->update(EntityMode::Master, *fixture.world),
+                     "tick after explicit cancellation") ||
+            !collect() ||
             !check(sink.attempts == 0 && !book->active(),
                    "an unparsed cancelled score does not schedule audio"))
             return;
 
         for (auto const& abc : StringList{"Q:nan\nC", "Q:0\nC", "C/0", "C9999999999999999999999",
                                           "K:cyclea\nC", "[Q:300]C"}) {
-            book->play(score(abc), "bad-score");
+            PUBLISHER.play(*book, score(abc), "bad-score");
             if (!checked(tick(), "bad ABC is contained to its playback") || !collect() ||
                 !check(sink.attempts == 0 && !book->active(),
                        "invalid ABC leaves no active or queued output") ||
@@ -374,7 +398,7 @@ const GameTestRegistration STOP_AND_BAD_SCORE(
             return;
         if (!warm_music_assets(*fixture.assets))
             return;
-        book->play(score("K:cyclea\nQ:150\nC E"), "cancel-emitted");
+        PUBLISHER.play(*book, score("K:cyclea\nQ:150\nC E"), "cancel-emitted");
         if (!checked(tick(),
                      "same key alias recovers on the next score after an asset correction") ||
             !collect() ||
@@ -386,11 +410,14 @@ const GameTestRegistration STOP_AND_BAD_SCORE(
         Mixer playing(fixture.root->logger(), SAMPLE_RATE, 1);
         std::array<std::int16_t, 20> live;
         if (!checked(playing.play(sink.accepted[0]), "submit the first note to the real mixer") ||
-            !checked(playing.read(live, live.size()), "mix the already started voice") ||
+            !checked(MixerTestAccess::read(playing, live, live.size(), PUBLISHER.now),
+                     "mix the already started voice") ||
             !check(live.front() == SAMPLE_VALUE, "the started note is audible before cancellation"))
             return;
         book->stop();
-        if (!checked(playing.read(live, live.size()), "mix the explicitly stopped active voice") ||
+        auto const nextBlock = PUBLISHER.now + std::ssize(live);
+        if (!checked(MixerTestAccess::read(playing, live, live.size(), nextBlock),
+                     "mix the explicitly stopped active voice") ||
             !check(sink.accepted[0]->finished() &&
                        std::ranges::all_of(live, [](auto frame) { return frame == 0; }),
                    "stop silences a voice already playing in the mixer"))
@@ -410,9 +437,9 @@ const GameTestRegistration OUTPUT_RETRY(
         auto book = fixture.songbook();
         if (!book)
             return;
-        auto tick = [&] { return book->update(EntityMode::Master, *fixture.world); };
+        auto tick = [&] { return PUBLISHER.update(*book, EntityMode::Master, *fixture.world); };
         auto chord = score("Q:300\n[CEG]");
-        book->play(chord, "refused-output");
+        PUBLISHER.play(*book, chord, "refused-output");
         AudioSink sink;
         sink.rejectAttempt = 2;
         if (!checked(tick(), "schedule the three decoded notes") ||
@@ -430,7 +457,7 @@ const GameTestRegistration OUTPUT_RETRY(
             !check(sink.attempts == 4, "fully delivered notes are not reentrant work"))
             return;
 
-        book->play(chord, "reentrant-stop");
+        PUBLISHER.play(*book, chord, "reentrant-stop");
         AudioSink stopSink;
         stopSink.onFirst = [&] { book->stop(); };
         if (!checked(tick(), "schedule chord before a reentrant stop") ||
@@ -441,10 +468,10 @@ const GameTestRegistration OUTPUT_RETRY(
             !mix_cancelled(*fixture.root, stopSink.accepted[0]))
             return;
 
-        book->play(chord, "reentrant-play-original");
+        PUBLISHER.play(*book, chord, "reentrant-play-original");
         AudioSink replacementSink;
         replacementSink.onFirst = [&] {
-            book->play(score("Q:300\nE"), "reentrant-play-new");
+            PUBLISHER.play(*book, score("Q:300\nE"), "reentrant-play-new");
             checked(tick(), "schedule replacement from inside the callback");
         };
         if (!checked(tick(), "schedule the old generation") ||
@@ -470,44 +497,40 @@ const GameTestRegistration AUDIO_ASSET_RETRY(
         if (!book)
             return;
         AudioSink sink;
-        auto tick = [&] {
-            book->keep_alive("songprobe", {7, 11});
-            return book->update(EntityMode::Master, *fixture.world);
+        auto tick = [&](Songbook& target, std::int64_t elapsed) {
+            target.keep_alive("songprobe", {7, 11});
+            return PUBLISHER.update(target, EntityMode::Master, *fixture.world, elapsed);
         };
         auto collect = [&] {
             return checked(book->collect_render_events(sink),
                            "collect sounds around a real sample load error");
         };
-        book->play(score("Q:300\nC D E"), "sample-retry");
-        if (!check(!tick() && collect() && sink.accepted.size() == 1 &&
+        PUBLISHER.play(*book, score("Q:300\nC D E"), "sample-retry");
+        if (!check(!tick(*book, 0) && collect() && sink.accepted.size() == 1 &&
                        is_sample(sink.accepted[0], BASE_FRAMES),
                    "one bad WAV holds its cursor without losing the delivered prefix") ||
-            !check(!tick() && collect() && sink.attempts == 1,
-                   "an unchanged error retries the same note, not the prefix") ||
-            !fixture.write_wave("songprobe/late.wav", LATE_FRAMES))
-            return;
-        if (!fixture.reload())
-            return;
-        if (!checked(tick(), "reload the pre-indexed sample and retry it in place") || !collect() ||
-            !check(sink.accepted.size() == 3 && is_sample(sink.accepted[1], LATE_FRAMES) &&
-                       is_sample(sink.accepted[2], CLEAR_FRAMES),
-                   "repair emits the original failed note exactly once, ahead of the good suffix"))
+            !check(!tick(*book, 1) && collect() && sink.attempts == 1,
+                   "an unchanged error retries the same note, not the prefix"))
             return;
 
-        auto oldEpoch = prime_band(*fixture.root, "sample-expiry", -850);
-        book->play(score("Q:100\n^D E"), "sample-expiry");
+        // Both books see the same repair. The first book's D starts at 200 ms;
+        // this one's first ^D starts at zero and its next ^D at 2000 ms.
+        auto expiring = fixture.songbook();
+        if (!expiring)
+            return;
+        PUBLISHER.play(*expiring, score("Q:120\n^D E3 ^D E"), "sample-expiry");
         AudioSink expirySink;
         auto pullExpiry = [&] {
-            return checked(book->collect_render_events(expirySink),
+            return checked(expiring->collect_render_events(expirySink),
                            "collect surviving nonexpired output");
         };
-        if (!check(!tick() && pullExpiry() && expirySink.attempts == 0,
-                   "permanent sample failure initially holds its suffix"))
+        if (!check(!tick(*expiring, 999) && pullExpiry() && expirySink.attempts == 0,
+                   "permanent sample failure initially holds its suffix") ||
+            !check(!tick(*expiring, 1000) && pullExpiry() && expirySink.attempts == 0,
+                   "a note exactly one second late is still retried"))
             return;
-        auto remaining = oldEpoch + 1020 - time::milliseconds_since_epoch();
-        if (remaining > 0)
-            std::this_thread::sleep_for(std::chrono::milliseconds(remaining));
-        if (!checked(tick(), "cross the one-second horizon without retrying the expired sample") ||
+        if (!checked(tick(*expiring, 1001),
+                     "cross the one-second horizon without retrying the expired sample") ||
             !pullExpiry() ||
             !check(expirySink.accepted.size() == 1 &&
                        is_sample(expirySink.accepted[0], CLEAR_FRAMES),
@@ -517,15 +540,32 @@ const GameTestRegistration AUDIO_ASSET_RETRY(
         std::array<std::int16_t, 20> output;
         if (!checked(suffix.play(expirySink.accepted[0]),
                      "enqueue the surviving note in the real mixer") ||
-            !checked(suffix.read(output, output.size()), "read the still-audible late note") ||
+            !checked(MixerTestAccess::read(suffix, output, output.size(), PUBLISHER.now + 1001),
+                     "read the still-audible late note") ||
             !check(output.front() == SAMPLE_VALUE, "the surviving suffix actually plays") ||
-            !fixture.write_wave("songprobe/never.wav", REPAIRED_FRAMES))
+            !fixture.write_wave("songprobe/late.wav", LATE_FRAMES) ||
+            !fixture.write_wave("songprobe/never.wav", REPAIRED_FRAMES) || !fixture.reload())
             return;
-        if (!fixture.reload())
+        if (!checked(tick(*book, 1001), "reload the pre-indexed sample and retry it in place") ||
+            !collect() ||
+            !check(sink.accepted.size() == 3 && is_sample(sink.accepted[1], LATE_FRAMES) &&
+                       is_sample(sink.accepted[2], CLEAR_FRAMES),
+                   "repair emits the original failed note exactly once, ahead of the good suffix") ||
+            !checked(tick(*expiring, 1499), "tick after the expired sample becomes readable") ||
+            !pullExpiry() ||
+            !check(expirySink.attempts == 1,
+                   "expired notes never reappear after an asset is repaired"))
             return;
-        check(checked(tick(), "tick after the expired sample becomes readable") && pullExpiry() &&
-                  expirySink.attempts == 1,
-              "expired notes never reappear after an asset is repaired");
+        if (!checked(tick(*expiring, 1500), "reach the next note's half-second lookahead") ||
+            !pullExpiry() ||
+            !check(expirySink.accepted.size() == 2 &&
+                       is_sample(expirySink.accepted[1], REPAIRED_FRAMES),
+                   "the later note using the same repaired file is not skipped"))
+            return;
+        check(checked(tick(*expiring, 2000), "advance to the repaired note's onset") &&
+                  pullExpiry() && expirySink.accepted.size() == 3 &&
+                  is_sample(expirySink.accepted[2], CLEAR_FRAMES),
+              "the repaired note is published just once, before its own suffix");
     });
 
 const GameTestRegistration ABC_SCHEDULE(
@@ -575,13 +615,14 @@ const GameTestRegistration ABC_SCHEDULE(
         auto epoch = prime_band(*fixture.root, "abc-timing", 225);
         // The overfull measure rolls back from 270 ms to its nominal 30 ms boundary.
         // U+FEFF is intentionally present around the key and within the score.
-        book->play(score("M:1/4\nL:1/4\nQ:2000\nK:\uFEFF songalias\uFEFF\n%\t Transpose: 1\n% "
-                         "Transpose: 9\n"
-                         "C-C\uFEFF z [EC] G4 A | F\nQ:1250\n(3:2:2 C E E F\n%  Transpose: "
-                         "invalid\nz"),
-                   "abc-timing");
+        PUBLISHER.play(*book,
+                       score("M:1/4\nL:1/4\nQ:2000\nK:\uFEFF songalias\uFEFF\n%\t Transpose: 1\n% "
+                             "Transpose: 9\n"
+                             "C-C\uFEFF z [EC] G4 A | F\nQ:1250\n(3:2:2 C E E F\n%  Transpose: "
+                             "invalid\nz"),
+                       "abc-timing");
         AudioSink sink;
-        if (!checked(book->update(EntityMode::Master, *fixture.world),
+        if (!checked(PUBLISHER.update(*book, EntityMode::Master, *fixture.world),
                      "compile and schedule real ABC") ||
             !checked(book->collect_render_events(sink), "publish all due ABC notes") ||
             !check(sink.accepted.size() == notes.size(),
@@ -590,7 +631,7 @@ const GameTestRegistration ABC_SCHEDULE(
         check(random.next_u64() == control.next_u64(),
               "key alias, reorder and sample variants preserve the next RNG draw");
         book->keep_alive("songprobe", {7, 11});
-        if (!checked(book->update(EntityMode::Master, *fixture.world),
+        if (!checked(PUBLISHER.update(*book, EntityMode::Master, *fixture.world),
                      "tick a drained track while its musical tails are held") ||
             !checked(book->collect_render_events(sink), "collect after entering natural tails") ||
             !check(sink.attempts == notes.size(),
@@ -605,7 +646,7 @@ const GameTestRegistration ABC_SCHEDULE(
         }
         auto tickAndPrune = [&] {
             book->keep_alive("songprobe", {7, 11});
-            return checked(book->update(EntityMode::Master, *fixture.world),
+            return checked(PUBLISHER.update(*book, EntityMode::Master, *fixture.world, 900),
                            "retire naturally finished notes");
         };
         check(tickAndPrune() && tickAndPrune() &&
@@ -637,12 +678,12 @@ const GameTestRegistration LEGACY_AND_DELTA(
         constexpr NetCompatibilityRules LEGACY(LEGACY_VERSION);
         auto const song = score("Q:150\nC");
         auto tickMaster = [&] {
-            return checked(master->update(EntityMode::Master, *fixture.world),
+            return checked(PUBLISHER.update(*master, EntityMode::Master, *fixture.world),
                            "update publishing Songbook in a client world");
         };
         AudioSink sink;
         auto tickSlave = [&] {
-            return checked(slave.update(EntityMode::Slave, *fixture.world),
+            return checked(REPLICA.update(slave, EntityMode::Slave, *fixture.world),
                            "apply received playback in real WorldClient time") &&
                    checked(slave.collect_render_events(sink), "collect received network voices");
         };
@@ -660,20 +701,14 @@ const GameTestRegistration LEGACY_AND_DELTA(
                            "consume the binary sparse update") &&
                    check(reader.at_end() == true, "the real replica consumes the entire delta");
         };
-        auto replicaBounds = [](std::int64_t before, std::int64_t epoch) {
-            auto offset = epoch - WORLD_MILLISECONDS;
-            return EpochBounds{before + offset, time::milliseconds_since_epoch() + offset};
-        };
 
         auto firstEpoch = prime_band(*fixture.root, "wire-alpha", 225);
-        master->play(song, "wire-alpha");
-        auto masterBefore = time::milliseconds_since_epoch();
+        PUBLISHER.play(*master, song, "wire-alpha");
         DataStreamBuffer full;
         full.set_stream_compatibility_version(LEGACY);
         if (!tickMaster() ||
             !checked(master->net_store(full, LEGACY), "write complete legacy Songbook wire state"))
             return;
-        auto masterAfter = time::milliseconds_since_epoch();
         DataStreamReader fields(full.span());
         fields.set_stream_compatibility_version(LEGACY);
         Json body;
@@ -685,24 +720,21 @@ const GameTestRegistration LEGACY_AND_DELTA(
                        (fields >> band >> active >> instrument) && fields.at_end() == true &&
                        body == song && band == "wire-alpha" && active &&
                        instrument == "songprobe" &&
-                       epoch >= WORLD_MILLISECONDS + firstEpoch - masterAfter &&
-                       epoch <= WORLD_MILLISECONDS + firstEpoch - masterBefore,
+                       epoch == WORLD_MILLISECONDS + firstEpoch - PUBLISHER.now,
                    "legacy full bytes are Json, signed world epoch, band, active, instrument, and "
                    "nothing else"))
             return;
         DataStreamReader replica(full.span());
         replica.set_stream_compatibility_version(LEGACY);
-        auto slaveBefore = time::milliseconds_since_epoch();
         if (!checked(slave.net_load(replica, LEGACY), "read full legacy Songbook wire state") ||
             !tickSlave() ||
             !check(sink.accepted.size() == 1 && is_sample(sink.accepted.back(), BASE_FRAMES),
                    "full sync starts the expected voice") ||
-            !check_wire_onset(**remoteRoot, sink.accepted.back(),
-                              replicaBounds(slaveBefore, epoch)))
+            !check_wire_onset(**remoteRoot, sink.accepted.back(), epoch))
             return;
 
         prime_band(*fixture.root, "wire-beta", 350);
-        master->play(song, "wire-beta");
+        PUBLISHER.play(*master, song, "wire-beta");
         DataStreamBuffer bandDelta;
         if (!tickMaster() || !writeDelta(bandDelta))
             return;
@@ -711,7 +743,8 @@ const GameTestRegistration LEGACY_AND_DELTA(
         auto bandEpochIndex = bandFields.read_vlq_u();
         auto bandEpoch = bandFields.read_vlq_i();
         auto bandIndex = bandFields.read_vlq_u();
-        if (!check(bandEpochIndex == 2 && bandEpoch && *bandEpoch != epoch && bandIndex == 3 &&
+        if (!check(bandEpochIndex == 2 && bandEpoch && *bandEpoch != epoch &&
+                       *bandEpoch == WORLD_MILLISECONDS + 350 && bandIndex == 3 &&
                        bandFields.read(band) && band == "wire-beta" &&
                        bandFields.read_vlq_u() == 0 && bandFields.at_end() == true,
                    "equal JSON changing band publishes only epoch (2) and band (3)"))
@@ -719,16 +752,14 @@ const GameTestRegistration LEGACY_AND_DELTA(
         constexpr std::uint64_t RETIME_SEED = 0x524554494d45;
         (*remoteRoot)->random().seed(RETIME_SEED);
         RandomService retimeControl(RETIME_SEED);
-        slaveBefore = time::milliseconds_since_epoch();
         if (!readDelta(bandDelta) || !tickSlave() ||
             !check(sink.accepted.size() == 2 && sink.accepted[1] != sink.accepted[0],
                    "band-only score identity change replaces the voice") ||
             !check((*remoteRoot)->random().next_u64() == retimeControl.next_u64(),
                    "re-timing preserves the chosen samples and RNG"))
             return;
-        auto betaBounds = replicaBounds(slaveBefore, *bandEpoch);
-        if (!check_wire_onset(**remoteRoot, sink.accepted[1], betaBounds) ||
-            !mix_cancelled(**remoteRoot, sink.accepted[0]))
+        if (!check_wire_onset(**remoteRoot, sink.accepted[1], *bandEpoch) ||
+            !mix_cancelled(**remoteRoot, sink.accepted[0], REPLICA.now))
             return;
 
         master->keep_alive("songother", {});
@@ -744,19 +775,19 @@ const GameTestRegistration LEGACY_AND_DELTA(
             !readDelta(tuningDelta) || !tickSlave() ||
             !check(sink.accepted.size() == 3 && is_sample(sink.accepted[2], AMBER_FRAMES),
                    "replica switches tuning without new JSON") ||
-            !check_wire_onset(**remoteRoot, sink.accepted[2], betaBounds) ||
-            !mix_cancelled(**remoteRoot, sink.accepted[1]))
+            !check_wire_onset(**remoteRoot, sink.accepted[2], *bandEpoch) ||
+            !mix_cancelled(**remoteRoot, sink.accepted[1], REPLICA.now))
             return;
 
         // Advance only the registry's idle-check argument, not the test wall clock.
         // A new epoch for the same name must travel without re-sending the JSON.
-        auto now = time::milliseconds_since_epoch();
+        auto now = PUBLISHER.now;
         auto renewed =
             fixture.root->songbook_synchronization().acquire("wire-beta", now + 435, now + 6000);
         if (!check(renewed->epoch == now + 435,
                    "simulate expiry of the publishing clock and register a fresh epoch"))
             return;
-        master->play(song, "wire-beta");
+        PUBLISHER.play(*master, song, "wire-beta");
         DataStreamBuffer epochDelta;
         if (!tickMaster() || !writeDelta(epochDelta))
             return;
@@ -765,18 +796,17 @@ const GameTestRegistration LEGACY_AND_DELTA(
         auto epochIndex = epochFields.read_vlq_u();
         auto nextEpoch = epochFields.read_vlq_i();
         if (!check(epochIndex == 2 && nextEpoch && *nextEpoch != *bandEpoch &&
+                       *nextEpoch == WORLD_MILLISECONDS + 435 &&
                        epochFields.read_vlq_u() == 0 && epochFields.at_end() == true,
                    "same JSON, band and tuning send only changed epoch (2)"))
             return;
-        slaveBefore = time::milliseconds_since_epoch();
         if (!readDelta(epochDelta) || !tickSlave() ||
             !check(sink.accepted.size() == 4 && sink.accepted[3] != sink.accepted[2] &&
                        is_sample(sink.accepted[3], AMBER_FRAMES),
                    "new epoch restarts playback from the new clock without a song field"))
             return;
-        auto nextBounds = replicaBounds(slaveBefore, *nextEpoch);
-        if (!check_wire_onset(**remoteRoot, sink.accepted[3], nextBounds) ||
-            !mix_cancelled(**remoteRoot, sink.accepted[2]))
+        if (!check_wire_onset(**remoteRoot, sink.accepted[3], *nextEpoch) ||
+            !mix_cancelled(**remoteRoot, sink.accepted[2], REPLICA.now))
             return;
 
         master->stop();
@@ -784,9 +814,9 @@ const GameTestRegistration LEGACY_AND_DELTA(
         if (!writeDelta(stopDelta) || !readDelta(stopDelta) || !tickSlave() ||
             !check(sink.attempts == 4 && !slave.active(),
                    "stop delta emits nothing and retires the active playback") ||
-            !mix_cancelled(**remoteRoot, sink.accepted[3]))
+            !mix_cancelled(**remoteRoot, sink.accepted[3], REPLICA.now))
             return;
-        master->play(song, "wire-beta");
+        PUBLISHER.play(*master, song, "wire-beta");
         DataStreamBuffer restartDelta;
         if (!tickMaster() || !writeDelta(restartDelta) || !readDelta(restartDelta) ||
             !tickSlave() ||
@@ -794,7 +824,7 @@ const GameTestRegistration LEGACY_AND_DELTA(
                        sink.accepted.back() != sink.accepted[3],
                    "restart delta delivers a new audible instance"))
             return;
-        if (!check_wire_onset(**remoteRoot, sink.accepted.back(), nextBounds))
+        if (!check_wire_onset(**remoteRoot, sink.accepted.back(), *nextEpoch))
             return;
         AudioSink extra;
         check(checked(slave.collect_render_events(extra), "drain the replica after restart") &&

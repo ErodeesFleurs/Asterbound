@@ -140,7 +140,7 @@ import star.terrain_cache;
 import star.entity_factory;
 import star.player;
 import star.player_factory;
-import star.test_universe;
+import star.test_client_world;
 import star.universe_client;
 import star.universe_settings;
 import star.world_client;
@@ -1201,8 +1201,21 @@ const GameTestRegistration BLOCK_SAMPLING_CONFIG_BRANCHES(
         auto overlay = File::relative_to(*directory, "assets");
         ASSERT_TRUE(File::create_directory(overlay));
         auto patchPath = File::relative_to(overlay, "world_template.config.patch");
-        auto settings = private_root_settings(fixture.root_settings(), *directory, overlay);
-        settings.logDirectory = fixture.root_settings().logDirectory;
+        // All selectors are stored inline. Load only the effective template
+        // defaults, not the full terrain and biome catalogs for every branch.
+        auto assets = fixture.root().assets();
+        ASSERT_TRUE(assets) << assets.error().what();
+        auto config = (*assets)->json("/world_template.config");
+        ASSERT_TRUE(config) << config.error().what();
+        auto defaults = config->repr();
+        ASSERT_TRUE(defaults) << defaults.error().what();
+        ASSERT_TRUE(write_test_assets(overlay, {{"preload.config", "[]"},
+                                                {"world_template.config", *defaults}}));
+        auto settings = private_root_settings(fixture.root_settings(), *directory);
+        settings.assetDirectories.clear();
+        settings.assetSources = {overlay};
+        auto root = Root::create(std::move(settings));
+        ASSERT_TRUE(root) << root.error().what();
 
         Vec2U const size{20, 16};
         WorldRegion region;
@@ -1249,8 +1262,8 @@ const GameTestRegistration BLOCK_SAMPLING_CONFIG_BRANCHES(
             auto encoded = Json(std::move(operations)).repr();
             ASSERT_TRUE(encoded) << encoded.error().what();
             ASSERT_TRUE(File::write_file(*encoded, patchPath));
-            auto root = Root::create(settings);
-            ASSERT_TRUE(root) << root.error().what();
+            if (invalid != 0)
+                ASSERT_TRUE((*root)->hot_reload());
             auto world = WorldTemplate::create(**root, size);
             ASSERT_TRUE(world) << world.error().what();
 
@@ -2470,12 +2483,10 @@ const GameTestRegistration PROJECTILE_SPAWN_AUDIO(
                                             File::relative_to(overlay, "client.config.patch")));
         auto root = Root::create(projectile_dispatch_settings(fixture, *directory, overlay));
         ASSERT_TRUE(root) << root.error().what();
-        auto universe = TestUniverse::create(**root, Vec2U(100, 100));
-        ASSERT_TRUE(universe) << universe.error().what();
-        (*universe)->client()->main_player()->log().set_intro_complete(true);
-        ASSERT_TRUE((*universe)->warp_player(InstanceWorldId("outpost")));
-        ASSERT_TRUE((*universe)->wait_for_world_ready());
-        auto world = (*universe)->world_client();
+        TestClientWorld scene(**root);
+        auto started = scene.start();
+        ASSERT_TRUE(started) << started.error().what();
+        auto const& world = scene.world();
         auto catalog = (*root)->content().get<ProjectileDatabase>();
         ASSERT_TRUE(world && catalog);
         constexpr float DT = 1.0f / 32;
@@ -2537,20 +2548,10 @@ const GameTestRegistration PROJECTILE_RENDER_COMMIT(
                            createdRoot ? "create client Root" : createdRoot.error().what()))
             return;
         auto& root = **createdRoot;
-        auto universe = TestUniverse::create(root, Vec2U(100, 100));
-        if (!fixture.check(universe.has_value(),
-                           universe ? "create client and server" : universe.error().what()))
-            return;
-        auto close = make_scope_exit([&] {
-            fixture.check((*universe)->close().has_value(), "close client projectile fixture");
-        });
-        (*universe)->client()->main_player()->log().set_intro_complete(true);
-        if (!fixture.check((*universe)->warp_player(InstanceWorldId("outpost")).has_value(),
-                           "enter client test world") ||
-            !fixture.check((*universe)->wait_for_world_ready().has_value(),
-                           "wait for client world"))
-            return;
-        auto world = (*universe)->world_client();
+        TestClientWorld scene(root);
+        auto started = scene.start();
+        ASSERT_TRUE(started) << started.error().what();
+        auto const& world = scene.world();
         auto catalog = root.content().get<ProjectileDatabase>();
         if (!fixture.check(world && catalog, "load active client and projectile catalog"))
             return;
@@ -3236,21 +3237,17 @@ const GameTestRegistration ENTITY_UPDATE_SET_BORROWS_PACKET(
     "WorldSnapshot", "EntityUpdateSetBorrowsSharedPacketAndForwardsEmptyUpdate",
     [](GameTest& fixture) {
         auto& root = fixture.root();
-        auto universe = TestUniverse::create(root, {100, 100});
-        if (!fixture.check(universe.has_value(),
-                           universe ? "create test universe" : universe.error().what()))
-            return;
-        auto closeUniverse = make_scope_exit(
-            [&] { fixture.check((*universe)->close().has_value(), "close test universe"); });
-        auto uuid = (*universe)->client()->main_player()->uuid();
-        if (!fixture.check(uuid.has_value(), "get observer player UUID") ||
-            !fixture.check((*universe)->warp_player(ClientShipWorldId(*uuid)).has_value(),
-                           "enter the observer world"))
-            return;
-        auto client = (*universe)->world_client();
-        if (!fixture.check(client && client->in_world(), "observer client is in a world"))
-            return;
-        ConnectionId const observer = client->connection();
+        // The observer only consumes replica packets. Use the test server's own
+        // WorldStart instead of logging a separate player into a ship world.
+        TestDirectory directory(root.random());
+        ASSERT_TRUE(directory);
+        auto universe = UniverseClient::create(root, {}, {}, *directory);
+        ASSERT_TRUE(universe) << universe.error().what();
+        auto created = WorldClient::create(root, MIN_CLIENT_SUB_WORLD_ID, **universe);
+        ASSERT_TRUE(created) << created.error().what();
+        auto const& client = *created;
+        auto closeClient = make_scope_exit([&] { EXPECT_TRUE(client->close()); });
+        constexpr ConnectionId observer = MIN_CLIENT_CONNECTION_ID;
         ConnectionId const owner = observer + 1;
         NetCompatibilityRules const rules;
 
@@ -3267,14 +3264,23 @@ const GameTestRegistration ENTITY_UPDATE_SET_BORROWS_PACKET(
         for (auto connection : {owner, observer}) {
             auto added = (*server)->add_client(connection, SpawnTargetPosition(Vec2F(1024, 1024)),
                                                true, false, rules);
-            if (!fixture.check(added && *added, "add peer to the server world") ||
-                !fixture.check((*server)
-                                   ->handle_incoming_packets(connection,
-                                                             {std::make_shared<
-                                                                 WorldStartAcknowledgePacket>()})
-                                   .has_value(),
-                               "acknowledge world start"))
-                return;
+            ASSERT_TRUE(added && *added);
+            if (connection == observer) {
+                auto packets = (*server)->get_outgoing_packets(observer);
+                ASSERT_TRUE(packets && !packets->empty());
+                ASSERT_TRUE(as<WorldStartPacket>(packets->front()));
+                ASSERT_TRUE(client->handle_incoming_packets(*packets));
+                ASSERT_TRUE(client->in_world());
+                ASSERT_EQ(client->connection(), observer);
+                auto replies = client->get_outgoing_packets();
+                ASSERT_TRUE(std::ranges::any_of(replies, [](auto const& packet) {
+                    return is<WorldStartAcknowledgePacket>(packet);
+                }));
+                ASSERT_TRUE((*server)->handle_incoming_packets(observer, replies));
+            } else {
+                ASSERT_TRUE((*server)->handle_incoming_packets(
+                    owner, {std::make_shared<WorldStartAcknowledgePacket>()}));
+            }
         }
 
         auto database = root.content().get<ProjectileDatabase>();

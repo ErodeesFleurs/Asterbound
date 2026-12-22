@@ -8,11 +8,15 @@ if(NOT gtest_library_type STREQUAL "STATIC_LIBRARY")
   )
 endif()
 
-# Exercise the installed archive's C++20 UTF-8 printers without linking the engine.
-add_executable(gtest_compatibility_test core/toolchain/gtest_compatibility_test.cpp)
-target_link_libraries(gtest_compatibility_test PRIVATE GTest::gtest_main star_build_config)
+# Exercise the installed archive's
+# C++20 UTF-8 printers without linking the engine.
+add_executable(gtest_compatibility_test
+               core/toolchain/gtest_compatibility_test.cpp)
+target_link_libraries(gtest_compatibility_test PRIVATE GTest::gtest_main
+                      star_build_config)
 add_test(NAME gtest_compatibility_test COMMAND gtest_compatibility_test)
-set_tests_properties(gtest_compatibility_test PROPERTIES LABELS "NoAssets;Toolchain")
+set_tests_properties(gtest_compatibility_test PROPERTIES LABELS
+                     "NoAssets;Toolchain")
 
 set(
   star_core_tests_SOURCES
@@ -209,7 +213,8 @@ add_test(
   COMMAND core_tests
 )
 
-# Exercise scheduling and main-thread dispatch without SDL, a renderer, or assets.
+# Exercise scheduling and main-thread dispatch without SDL,
+# a renderer, or assets.
 # The standalone module provider keeps the tests available in headless builds.
 add_executable(
   fixed_scheduler_tests
@@ -295,7 +300,8 @@ set_tests_properties(
   simulation_boundary_tests PROPERTIES LABELS "NoAssets;Unit;Contract"
 )
 
-set_tests_properties(fixed_scheduler_tests PROPERTIES LABELS "NoAssets;Unit;Logic")
+set_tests_properties(fixed_scheduler_tests PROPERTIES LABELS
+                     "NoAssets;Unit;Logic")
 
 if(
   STAR_BUILD_GUI
@@ -647,7 +653,8 @@ target_sources(
   game_logic_tests PRIVATE FILE_SET CXX_MODULES FILES ${star_game_test_modules}
 )
 add_test(NAME game_logic_tests COMMAND game_logic_tests)
-set_tests_properties(game_logic_tests PROPERTIES LABELS "NoAssets;Contract;Logic")
+set_tests_properties(game_logic_tests PROPERTIES LABELS
+                     "NoAssets;Contract;Logic")
 
 star_add_content_test(
   game_tests
@@ -758,6 +765,7 @@ target_sources(
     FILE_SET CXX_MODULES
       FILES
         ${star_game_test_modules}
+        support/StarTestClientWorld.cppm
         support/StarTestUniverse.cppm
         support/StarGameTest.cppm
         assets/StarTestAssets.cppm
@@ -784,7 +792,8 @@ target_sources(
         network/transport/StarTestTransport.cppm
 )
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-  target_compile_definitions(tcp_loopback_tests PRIVATE STAR_TEST_WRAP_PTHREAD_CREATE=1)
+  target_compile_definitions(tcp_loopback_tests PRIVATE
+                             STAR_TEST_WRAP_PTHREAD_CREATE=1)
   target_link_options(tcp_loopback_tests PRIVATE "LINKER:--wrap=pthread_create")
 endif()
 add_test(NAME tcp_loopback_tests COMMAND tcp_loopback_tests)

@@ -269,6 +269,13 @@ std::expected<void, StarException> Mixer::play(std::shared_ptr<AudioInstance> sa
 std::expected<void, StarException> Mixer::read(std::span<std::int16_t> outBuffer,
                                                std::size_t frameCount,
                                                ExtraMixFunction extraMixFunction) {
+    return read_(outBuffer, frameCount, extraMixFunction, std::nullopt);
+}
+
+std::expected<void, StarException> Mixer::read_(std::span<std::int16_t> outBuffer,
+                                                std::size_t frameCount,
+                                                ExtraMixFunction const& extraMixFunction,
+                                                std::optional<std::int64_t> clockMs) {
     if (sampleRate_ == 0 || !valid_buffer_shape(outBuffer, frameCount, channels_))
         return std::unexpected(AudioException("Invalid mixer output buffer shape or sample rate"));
     auto clearSnapshots = make_scope_exit([&] {
@@ -299,7 +306,7 @@ std::expected<void, StarException> Mixer::read(std::span<std::int16_t> outBuffer
         }
     }
 
-    auto const sampleStartTime = time::milliseconds_since_epoch();
+    auto const sampleStartTime = clockMs ? *clockMs : time::milliseconds_since_epoch();
     // Wall-clock scheduling and all ramps continue while global speed is zero.
     long double const sampleEndTime =
         sampleStartTime + std::floor(static_cast<long double>(frameCount) * 1000 / sampleRate_);

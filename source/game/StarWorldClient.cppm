@@ -463,6 +463,7 @@ public:
     bool pull_requested_destroy();
     void request_destroy();
 private:
+    friend struct WorldClientTestAccess;
     explicit WorldClient(Root& root, UniverseClient& universe);
     [[nodiscard]] std::expected<void, StarException> initialize_config_();
     [[nodiscard]] std::expected<void, StarException> initialize_(ContentSnapshot const& content,
@@ -870,7 +871,7 @@ private:
     };
 
     [[nodiscard]] std::expected<void, StarException> retire_entity_(EntityId id, bool andDie);
-    void expire_predictions_();
+    void expire_predictions_(PredictedTile::Time now);
     [[nodiscard]] std::expected<void, StarException>
     update_entities_(float dt, std::pmr::vector<EntityHandle>& toRemove, RectI& particleRegion);
     [[nodiscard]] std::expected<void, StarException>

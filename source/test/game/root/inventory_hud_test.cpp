@@ -50,8 +50,7 @@ import star.status_controller;
 import star.world_lua_bindings;
 import star.lua_game_converters;
 import star.entity;
-import star.test_universe;
-import star.universe_client;
+import star.test_client_world;
 import star.rpc_promise;
 import star.message_types;
 import star.uuid;
@@ -825,15 +824,11 @@ const GameTestRegistration HUD_RADIO_DEQUEUE(
 
 const GameTestRegistration HUD_RADIO_DELAYED(
     "HudDomainTest", "RadioDelayedDispatchPreservesEventOrder", [](GameTest& fixture) {
-        auto universe = TestUniverse::create(fixture.root(), {100, 100});
-        ASSERT_TRUE(universe) << universe.error().what();
-        auto close = make_scope_exit([&] { EXPECT_TRUE((*universe)->close()); });
-        auto player = (*universe)->client()->main_player();
-        auto uuid = player->uuid();
-        ASSERT_TRUE(uuid) << uuid.error().what();
-        ASSERT_TRUE((*universe)->warp_player(ClientShipWorldId(*uuid)));
-        auto world = (*universe)->world_client();
-        ASSERT_TRUE(world);
+        TestClientWorld scene(fixture.root());
+        auto started = scene.start();
+        ASSERT_TRUE(started) << started.error().what();
+        auto const& world = scene.world();
+        auto& player = scene.player();
 
         auto message = [](String const& id, bool important = false,
                           String const& type = "generic") {
@@ -846,45 +841,45 @@ const GameTestRegistration HUD_RADIO_DELAYED(
         };
         auto expectMessages = [&](std::initializer_list<String> ids) {
             for (auto const& id : ids) {
-                auto next = player->pull_pending_radio_message();
+                auto next = player.pull_pending_radio_message();
                 ASSERT_TRUE(next) << next.error().what();
                 ASSERT_TRUE(*next) << id.utf8();
                 EXPECT_EQ((**next).messageId, id);
                 EXPECT_EQ((**next).text, id);  // Re-requests must not replace the original payload.
             }
-            auto empty = player->pull_pending_radio_message();
+            auto empty = player.pull_pending_radio_message();
             ASSERT_TRUE(empty) << empty.error().what();
             EXPECT_FALSE(*empty);
         };
 
         constexpr float DT = 1.0f / 64.0f;
-        ASSERT_TRUE(player->queue_radio_message(message("radio-survivor-a"), 4 * DT));
-        ASSERT_TRUE(player->queue_radio_message(message("radio-normal-a"), DT));
-        ASSERT_TRUE(player->queue_radio_message(message("radio-important-a", true), DT));
-        ASSERT_TRUE(player->queue_radio_message(message("radio-survivor-b"), 4 * DT));
-        ASSERT_TRUE(player->queue_radio_message(message("radio-rushed"), 32 * DT));
-        ASSERT_TRUE(player->queue_radio_message(message("radio-normal-b"), DT));
-        ASSERT_TRUE(player->queue_radio_message(message("radio-important-b", true), DT));
+        ASSERT_TRUE(player.queue_radio_message(message("radio-survivor-a"), 4 * DT));
+        ASSERT_TRUE(player.queue_radio_message(message("radio-normal-a"), DT));
+        ASSERT_TRUE(player.queue_radio_message(message("radio-important-a", true), DT));
+        ASSERT_TRUE(player.queue_radio_message(message("radio-survivor-b"), 4 * DT));
+        ASSERT_TRUE(player.queue_radio_message(message("radio-rushed"), 32 * DT));
+        ASSERT_TRUE(player.queue_radio_message(message("radio-normal-b"), DT));
+        ASSERT_TRUE(player.queue_radio_message(message("radio-important-b", true), DT));
         auto mission = message("radio-mission", false, "mission");
-        ASSERT_TRUE(player->queue_radio_message(mission, 3 * DT));
-        ASSERT_TRUE(player->queue_radio_message(
+        ASSERT_TRUE(player.queue_radio_message(mission, 3 * DT));
+        ASSERT_TRUE(player.queue_radio_message(
             mission));  // Mission repeats never accelerate an accepted request.
         ASSERT_TRUE(
-            player->queue_radio_message(message("radio-survivor-a"),
+            player.queue_radio_message(message("radio-survivor-a"),
                                         DT));  // A positive duplicate leaves the deadline alone.
-        ASSERT_TRUE(player->receive_message(SERVER_CONNECTION_ID, "queueRadioMessage",
+        ASSERT_TRUE(player.receive_message(SERVER_CONNECTION_ID, "queueRadioMessage",
                                             {JsonObject{{"messageId", "radio-rushed"},
                                                         {"type", "generic"},
                                                         {"important", true},
                                                         {"text", "replacement"},
                                                         {"portraitImage", ""}}}));
-        EXPECT_FALSE(player->interrupt_radio_message());
+        EXPECT_FALSE(player.interrupt_radio_message());
         expectMessages({});
 
-        ASSERT_TRUE(player->queue_radio_message(message("radio-pending")));
+        ASSERT_TRUE(player.queue_radio_message(message("radio-pending")));
         ASSERT_TRUE(world->update(DT));
-        EXPECT_TRUE(player->interrupt_radio_message());
-        EXPECT_FALSE(player->interrupt_radio_message());
+        EXPECT_TRUE(player.interrupt_radio_message());
+        EXPECT_FALSE(player.interrupt_radio_message());
         expectMessages({"radio-important-b", "radio-important-a", "radio-pending", "radio-normal-a",
                         "radio-rushed", "radio-normal-b"});
 
@@ -892,8 +887,8 @@ const GameTestRegistration HUD_RADIO_DELAYED(
         expectMessages({});
         ASSERT_TRUE(world->update(DT));
         expectMessages({"radio-mission"});
-        EXPECT_FALSE(player->log().has_radio_message("radio-mission"));
-        ASSERT_TRUE(player->queue_radio_message(mission));
+        EXPECT_FALSE(player.log().has_radio_message("radio-mission"));
+        ASSERT_TRUE(player.queue_radio_message(mission));
         expectMessages({});
         ASSERT_TRUE(world->update(DT));
         expectMessages({"radio-survivor-a", "radio-survivor-b"});

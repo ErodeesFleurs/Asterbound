@@ -704,6 +704,13 @@ integer `intersection` requires a signed type wide enough for the displacement.
 
 ### Tile edits, prediction and refunds
 
+For client-only tests that supply their own packets, use `TestClientWorld`:
+it starts a real player and rendering client from a `WorldStartPacket` in
+private storage. Use `TestUniverse` for login, generated worlds, warps and
+server replies. Do not reuse a live player, client or mutable Root across cases.
+For expiry checks, advance the input timestamp across the deadline rather than
+sleeping. Keep real deadlines on network waits and thread shutdown.
+
 Check both the returned **ordered** list of unplaced edits and the resulting
 world. `WorldServerTileEdits.*` covers authoritative application and failure
 replies; `WorldServerTileSwap.*` distinguishes replacement from damage alone.

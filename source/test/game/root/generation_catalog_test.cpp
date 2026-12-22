@@ -50,20 +50,34 @@ using namespace Star::root_test_support;
 
 namespace {
 
+// These catalogs are self-contained. Keep real discovery and loading, but don't
+// index installed sources or let their definitions participate in the scan.
+std::expected<Root::Settings, StarException>
+standalone_catalog_settings(GameTest& fixture, String const& directory, String const& overlay) {
+    auto created = File::create_directory(overlay);
+    if (!created)
+        return std::unexpected(std::move(created.error()));
+    auto preload = write_test_assets(overlay, {{"preload.config", "[]"}});
+    if (!preload)
+        return std::unexpected(std::move(preload.error()));
+    auto settings = private_root_settings(fixture.root_settings(), directory);
+    settings.assetDirectories.clear();
+    settings.assetSources = {overlay};
+    settings.assetsSettings.assetTimeToLive = std::numeric_limits<float>::max();
+    return settings;
+}
+
 const GameTestRegistration QUEST_TEMPLATE_CATALOG_BOUNDARIES(
     "RootTest", "QuestTemplateCatalogBoundaries", [](GameTest& fixture) {
         TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto settings =
-            isolation_settings(fixture.root_settings(), *directory, "quest-template-catalog");
+        auto overlay = File::relative_to(*directory, "assets");
+        auto settings = standalone_catalog_settings(fixture, *directory, overlay);
         if (!fixture.check(settings.has_value(), "prepare isolated template settings"))
             return;
-        auto overlay = File::relative_to(*directory, "assets");
-        settings->assetSources = {overlay};
         if (!fixture.check(bool(write_test_assets(
                                overlay,
-                               {{"preload.config", "[]"},
-                                {"catalog-probe.questtemplate",
+                               {{"catalog-probe.questtemplate",
                                  R"({"id":"catalog-probe","scriptConfig":{"value":1}})"}})),
                            "write first template generation"))
             return;
@@ -630,10 +644,9 @@ const GameTestRegistration
     MONSTER_PART_MERGE("RootTest", "MonsterPartShallowMerge", [](GameTest& fixture) {
         TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto settings =
-            isolation_settings(fixture.root_settings(), *directory, "monster-part-merge");
-        ASSERT_TRUE(settings) << settings.error().what();
         auto overlay = File::relative_to(*directory, "assets");
+        auto settings = standalone_catalog_settings(fixture, *directory, overlay);
+        ASSERT_TRUE(settings) << settings.error().what();
         ASSERT_TRUE(write_test_assets(overlay, {{"merge-probe.animation", "{}"},
                                                       {"merge-probe.monstertype", R"JSON({
       "type":"merge-probe","categories":["merge-probe"],"parts":["body","tail","eyes","legs"],
@@ -889,10 +902,9 @@ const GameTestRegistration
     MONSTER_PART_POOL_DUPLICATE("RootTest", "MonsterPartPoolDuplicate", [](GameTest& fixture) {
         TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
-        auto settings =
-            isolation_settings(fixture.root_settings(), *directory, "monster-part-pool-duplicate");
-        ASSERT_TRUE(settings) << settings.error().what();
         auto overlay = File::relative_to(*directory, "assets");
+        auto settings = standalone_catalog_settings(fixture, *directory, overlay);
+        ASSERT_TRUE(settings) << settings.error().what();
         String part =
             R"({"name":"repeated","category":"part-pool-probe","type":"body","frames":{}})";
         ASSERT_TRUE(write_test_assets(overlay, {{"part-pool-first.monsterpart", part},

@@ -14,9 +14,6 @@ import star.configuration;
 import star.root;
 import star.content_runtime;
 import star.algorithm;
-import star.input;
-import star.input_event;
-import star.input_lua_bindings;
 import star.file;
 import star.game_test;
 import star.lua;
@@ -55,13 +52,13 @@ import star.player_factory;
 import star.player_log;
 import star.radio_message_database;
 import star.world_parameters;
-import star.world_template;
 import star.net_compatibility;
 import star.net_element;
 import star.item_descriptor;
 import star.casting;
 import star.entity;
 import star.net_packets;
+import star.test_client_world;
 import star.test_universe;
 import star.universe_client;
 import star.universe_server;
@@ -633,48 +630,10 @@ const GameTestRegistration HIGHLIGHT_SETTINGS_ASSET_INVALIDATION(
         ASSERT_TRUE(isolated) << isolated.error().what();
         auto& root = **isolated;
 
-        auto input = Input::create(root);
-        ASSERT_TRUE(input) << input.error().what();
-        auto universe =
-            UniverseClient::create(root, {}, {}, File::relative_to(*directory, "client"));
-        ASSERT_TRUE(universe) << universe.error().what();
-        auto inputCallbacks = lua_bindings::make_input_callbacks(**input);
-        ASSERT_TRUE(inputCallbacks) << inputCallbacks.error().what();
-        ASSERT_TRUE((*universe)->set_lua_callbacks("input", *inputCallbacks));
-        auto players = root.content().get<PlayerFactory>();
-        ASSERT_TRUE(players) << players.error().what();
-        auto player = (*players)->create();
-        ASSERT_TRUE(player) << player.error().what();
-        ASSERT_TRUE((*player)->finalize_creation());
-        (*player)->set_admin(true);
-        auto uuid = (*player)->uuid();
-        ASSERT_TRUE(uuid) << uuid.error().what();
-        auto context =
-            ClientContext::create(root.logger(), Uuid::nil(), *uuid, MIN_CLIENT_CONNECTION_ID, {});
-        ASSERT_TRUE(context) << context.error().what();
-        (*player)->set_client_context(*context);
-        auto client = WorldClient::create(root, *player, (*universe)->lua_root(), **universe);
-        ASSERT_TRUE(client) << client.error().what();
-        auto& world = **client;
-        auto close = make_scope_exit([&] { EXPECT_TRUE(world.close()); });
-
-        auto worldTemplate = WorldTemplate::create(root, Vec2U{128, 128});
-        ASSERT_TRUE(worldTemplate) << worldTemplate.error().what();
-        auto templateData = (*worldTemplate)->store();
-        ASSERT_TRUE(templateData) << templateData.error().what();
-        auto sky = Sky::create(root, (*worldTemplate)->sky_parameters(), false);
-        ASSERT_TRUE(sky) << sky.error().what();
-        auto skyUpdate = (*sky)->write_update();
-        ASSERT_TRUE(skyUpdate) << skyUpdate.error().what();
-        auto start = std::make_shared<WorldStartPacket>();
-        start->clientId = MIN_CLIENT_CONNECTION_ID;
-        start->templateData = std::move(*templateData);
-        start->skyData = std::move(skyUpdate->first);
-        start->playerStart = start->playerRespawn = {64, 64};
-        start->respawnInWorld = true;
-        start->worldProperties = JsonObject{};
-        auto started = world.handle_incoming_packets({start});
+        TestClientWorld scene(root);
+        auto started = scene.start();
         ASSERT_TRUE(started) << started.error().what();
+        auto& world = *scene.world();
         world.set_client_window({60, 60, 70, 70});
         world.set_full_bright(true);
 
@@ -694,8 +653,8 @@ const GameTestRegistration HIGHLIGHT_SETTINGS_ASSET_INVALIDATION(
         ASSERT_TRUE(world.add_entity(*object));
         ASSERT_TRUE((*object)->is_interactive());
         ASSERT_FALSE((*object)->interactive_spaces().empty());
-        (*player)->aim(Vec2F(target) + Vec2F::filled(0.5f));
-        auto aimed = (*player)->best_interaction_entity(false);
+        scene.player().aim(Vec2F(target) + Vec2F::filled(0.5f));
+        auto aimed = scene.player().best_interaction_entity(false);
         ASSERT_TRUE(aimed && *aimed);
         ASSERT_EQ((*aimed)->entity_id(), (*object)->entity_id());
 
@@ -759,13 +718,10 @@ const GameTestRegistration TILE_ARRAY_PATCH_AND_RESEND(
     "WorldClientTest", "TileArrayPatchesPreserveOtherCellsAndFullResendResetsDamage",
     [](GameTest& fixture) {
         auto& root = fixture.root();
-        auto universe = TestUniverse::create(root, {100, 100});
-        ASSERT_TRUE(universe) << universe.error().what();
-        auto close = make_scope_exit([&] { EXPECT_TRUE((*universe)->close()); });
-        (*universe)->client()->main_player()->log().set_intro_complete(true);
-        ASSERT_TRUE((*universe)->warp_player(InstanceWorldId("outpost")));
-        auto world = (*universe)->world_client();
-        ASSERT_TRUE(world && world->in_world());
+        TestClientWorld scene(root);
+        auto started = scene.start();
+        ASSERT_TRUE(started) << started.error().what();
+        auto const& world = scene.world();
 
         auto materials = root.content().get<MaterialDatabase>();
         ASSERT_TRUE(materials) << materials.error().what();
@@ -881,19 +837,15 @@ const GameTestRegistration TILE_ARRAY_PATCH_AND_RESEND(
 const GameTestRegistration PREDICTION_LIQUID_UPDATE(
     "WorldClientTest", "LiquidPacketPreservesPredictedTerrain", [](GameTest& fixture) {
         auto& root = fixture.root();
-        auto universe = TestUniverse::create(root, {100, 100});
-        ASSERT_TRUE(universe) << universe.error().what();
-        auto close = make_scope_exit([&] { EXPECT_TRUE((*universe)->close()); });
-        (*universe)->client()->main_player()->log().set_intro_complete(true);
-        ASSERT_TRUE((*universe)->warp_player(InstanceWorldId("outpost")));
-        auto world = (*universe)->world_client();
-        ASSERT_TRUE(world);
+        TestClientWorld scene(root);
+        auto started = scene.start();
+        ASSERT_TRUE(started) << started.error().what();
+        auto const& world = scene.world();
         auto materials = root.content().get<MaterialDatabase>();
         ASSERT_TRUE(materials) << materials.error().what();
         auto dirt = (*materials)->material_id("dirt");
         ASSERT_TRUE(dirt) << dirt.error().what();
-        // A local packet batch gives us a known loaded neighborhood, independently
-        // of the outpost layout. No network tick can acknowledge our pending edit.
+        // Only explicit packet replies can acknowledge this pending edit.
         NetTile air;
         air.background = *dirt;
         air.foreground = EMPTY_MATERIAL_ID;
@@ -972,13 +924,10 @@ const GameTestRegistration PREDICTION_LIQUID_UPDATE(
 const GameTestRegistration FAILED_TILE_EDIT_PREDICTION(
     "WorldClientTest", "FailedTileEditBatchRestoresPredictions", [](GameTest& fixture) {
         auto& root = fixture.root();
-        auto universe = TestUniverse::create(root, {100, 100});
-        ASSERT_TRUE(universe) << universe.error().what();
-        auto close = make_scope_exit([&] { EXPECT_TRUE((*universe)->close()); });
-        (*universe)->client()->main_player()->log().set_intro_complete(true);
-        ASSERT_TRUE((*universe)->warp_player(InstanceWorldId("outpost")));
-        auto world = (*universe)->world_client();
-        ASSERT_TRUE(world);
+        TestClientWorld scene(root);
+        auto started = scene.start();
+        ASSERT_TRUE(started) << started.error().what();
+        auto const& world = scene.world();
         ASSERT_FALSE(world->is_headless());
         auto materials = root.content().get<MaterialDatabase>();
         ASSERT_TRUE(materials) << materials.error().what();

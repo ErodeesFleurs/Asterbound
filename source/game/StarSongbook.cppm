@@ -95,6 +95,11 @@ public:
     std::optional<String> instrument() const;
     Json song() const;
 private:
+    friend struct SongbookTestAccess;
+    void play_(Json const& song, String const& timeSource, std::optional<std::int64_t> clockMs);
+    [[nodiscard]] std::expected<void, StarException>
+    update_(EntityMode mode, World& world, std::optional<std::int64_t> clockMs);
+
     enum class PlaybackState { Idle, Pending, Playing };
     void rewind_track_();
     void clear_track_();
