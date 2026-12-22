@@ -1,0 +1,918 @@
+import star.json;
+import star.json_codec;
+import star.id_map;
+import star.string;
+import star.thread;
+import star.game_types;
+import star.data_stream;
+import star.rpc_promise;
+import star.io_device;
+import star.byte_array;
+import star.data_stream_devices;
+import star.data_stream_extra;
+import std;
+import star.net_compatibility;
+import star.set;
+import star.ordered_map;
+import star.casting;
+import star.list;
+import star.random;
+import star.color;
+import star.hash;
+import star.image;
+import star.buffer;
+import star.map;
+import star.ref_ptr;
+import star.logging;
+import star.lua;
+import star.lua_root;
+import star.universe;
+import star.celestial_coordinate;
+import star.uuid;
+import star.damage_types;
+import star.world_geometry;
+import star.entity;
+import star.entity_map;
+import star.collision_block;
+import star.liquid_types;
+import star.tile_damage;
+import star.world_parameters;
+import star.world_tiles;
+import star.interaction_types;
+import star.item_descriptor;
+import star.tile_entity;
+import star.world_storage;
+import star.world_services;
+import star.world_scripts;
+import star.tile_modification;
+import star.world;
+import star.warping;
+import star.player_types;
+import star.player;
+import star.player_inventory;
+import star.player_factory;
+import star.net_packets;
+import star.world_structure;
+import star.lua_components;
+import star.world_client_state;
+import star.world_client;
+import star.world_server;
+import star.world_server_thread;
+import star.world_template;
+import star.universe_server;
+import star.universe_client;
+import star.message_types;
+import star.configuration;
+import star.root;
+import star.game_test;
+import star.test_universe;
+import star.file;
+import star.algorithm;
+import star.vector;
+import star.json_extra;
+import star.material_types;
+import star.material_database;
+import star.item;
+import star.item_database;
+import star.rect;
+import star.object;
+import star.object_database;
+import star.format;
+import star.game_timers;
+import star.time;
+
+#include "gtest/gtest.h"
+#include "gtest/gtest-spi.h"
+
+import star.test_world_server;
+
+using namespace Star;
+
+namespace {
+// Exercise Player's actual net_store failure (no identity) on the same live
+// instance. There is intentionally no public API to clear a player's UUID.
+struct EntityIdentityFixture : Entity {
+    static void assign(Entity& entity, std::optional<String> id) {
+        std::invoke(&EntityIdentityFixture::set_unique_id, entity, std::move(id));
+    }
+};
+
+class PacketQueueProbe : public Entity {
+public:
+    explicit PacketQueueProbe(Root& root) : Entity(root) {}
+
+    EntityType entity_type() const override {
+        return EntityType::Stagehand;
+    }
+    Vec2F position() const override {
+        return {1024, 1024};
+    }
+    RectF meta_bound_box() const override {
+        return RectF::with_size({}, {1, 1});
+    }
+    MessageResponseResult receive_message(ConnectionId, String const& message,
+                                          JsonArray const&) override {
+        if (message == "gate") {
+            entered.release();
+            if (!resume.try_acquire_for(std::chrono::seconds(5)))
+                return std::unexpected(StarException("packet queue gate was not released"));
+            return std::optional<ChainableJsonMessageResponse>(Json("resumed"));
+        }
+        if (message == "fail")
+            return std::unexpected(StarException("packet queue probe failed"));
+        return {};
+    }
+
+    std::binary_semaphore entered{0};
+    std::counting_semaphore<2> resume{0};
+};
+
+}  // namespace
+
+TEST(TileEditWire, ReplacementKeepsPlacementTagAndVersionedDamageFlag) {
+    constexpr std::array<char, 25> BYTES{
+        1, 0,    0,      0,    2, 0, 0, 0, 3,  // One edit at (2, 3).
+        1, 4,    0x12,   0x34, 1, 0,  // Material, foreground block override, explicit zero hue.
+        3, 0x3f, '\x80', 0,    0, 0, 0, 0, 5, 1  // Beamish, amount, harvest, v7 applyDamage.
+    };
+    PlaceMaterial material{TileLayer::Foreground, 0x1234, MaterialHue{0},
+                           TileCollisionOverride::Block};
+    ReplaceTileListPacket packet({{{2, 3}, material}}, {TileDamageType::Beamish, 1.0f, 5}, true);
+    ReplaceTileListPacket decoded;
+    for (unsigned version : {7, 6, 4}) {
+        SCOPED_TRACE(version);
+        auto bytes = std::span(BYTES).first(version >= 7 ? BYTES.size() : BYTES.size() - 1);
+        DataStreamBuffer out;
+        out.set_stream_compatibility_version(version);
+        ASSERT_TRUE(packet.write(out));
+        EXPECT_TRUE(std::ranges::equal(out.span(), bytes));
+        DataStreamExternalBuffer in(bytes);
+        in.set_stream_compatibility_version(version);
+        ASSERT_TRUE(decoded.read(in));
+        ASSERT_EQ(in.remaining(), 0u);
+        ASSERT_EQ(decoded.modifications.size(), 1u);
+        auto placed = std::get_if<PlaceMaterial>(&decoded.modifications.front().second);
+        ASSERT_TRUE(placed);
+        EXPECT_EQ(placed->layer, TileLayer::Foreground);
+        EXPECT_EQ(placed->collisionOverride, TileCollisionOverride::Block);
+        EXPECT_EQ(placed->materialHueShift, MaterialHue{0});
+        EXPECT_EQ(decoded.applyDamage, version >= 7);
+    }
+}
+
+const GameTestRegistration WORLD_CLIENT_STATE_ATOMIC_FULL(
+    "WorldClientState", "FailedFullReadLeavesStateIntactAndCanRetry", [](GameTest& fixture) {
+        auto previous = WorldClientState::create(fixture.root());
+        auto replacement = WorldClientState::create(fixture.root());
+        auto receiver = WorldClientState::create(fixture.root());
+        ASSERT_TRUE(previous);
+        ASSERT_TRUE(replacement);
+        ASSERT_TRUE(receiver);
+        for (auto const& state : {*previous, *replacement, *receiver})
+            state->set_net_compatibility_rules({LEGACY_VERSION});
+
+        (*previous)->set_window(RectI::with_size({5, 7}, {11, 13}));
+        (*previous)->set_player(31);
+        (*previous)->set_client_presence_entities({37, 41});
+        auto baseline = (*previous)->write_delta();
+        ASSERT_TRUE(baseline);
+        ASSERT_TRUE((*receiver)->read_delta(*baseline));
+
+        auto setReplacement = [](WorldClientState& state) {
+            state.set_window(RectI::with_size({17, 19}, {23, 29}));
+            state.set_player(43);
+            state.set_client_presence_entities({47, 53});
+        };
+        setReplacement(**replacement);
+        auto full = (*replacement)->write_delta();
+        ASSERT_TRUE(full && !full->empty());
+        // Drop the last byte of the last presence ID, after decoding all scalar fields.
+        auto truncated = ByteArray(full->span().first(full->size() - 1));
+        ASSERT_FALSE((*receiver)->read_delta(truncated));
+        auto preserved = (*receiver)->write_delta();
+        ASSERT_TRUE(preserved);
+        EXPECT_EQ(*preserved, *baseline);
+
+        ASSERT_TRUE((*receiver)->read_delta(*full));
+        setReplacement(**previous);
+        auto expectedDelta = (*previous)->write_delta();
+        auto forwarded = (*receiver)->write_delta();
+        ASSERT_TRUE(expectedDelta && !expectedDelta->empty());
+        ASSERT_TRUE(forwarded);
+        EXPECT_EQ(*forwarded, *expectedDelta);
+    });
+
+const GameTestRegistration WORLD_CLIENT_STATE_ATOMIC_DELTA(
+    "WorldClientState", "FailedDeltaReadLeavesStateIntactAndCanRetry", [](GameTest& fixture) {
+        auto sender = WorldClientState::create(fixture.root());
+        auto receiver = WorldClientState::create(fixture.root());
+        ASSERT_TRUE(sender);
+        ASSERT_TRUE(receiver);
+
+        auto const initialWindow = RectI::with_size({5, 7}, {11, 13});
+        (*sender)->set_window(initialWindow);
+        (*sender)->set_player(31);
+        (*sender)->set_client_presence_entities({37, 41});
+        auto baseline = (*sender)->write_delta();
+        ASSERT_TRUE(baseline);
+        ASSERT_TRUE((*receiver)->read_delta(*baseline));
+        auto initialPublication = (*receiver)->write_delta();
+        ASSERT_TRUE(initialPublication);
+        EXPECT_EQ(*initialPublication, *baseline);
+
+        auto const nextWindow = RectI::with_size({5, 7}, {23, 29});
+        (*sender)->set_window(nextWindow);
+        (*sender)->set_player(43);
+        (*sender)->set_client_presence_entities({47, 53});
+        auto delta = (*sender)->write_delta();
+        ASSERT_TRUE(delta && !delta->empty());
+        // Drop only the group terminator: every changed field's payload is valid.
+        auto truncated = ByteArray(delta->span().first(delta->size() - 1));
+        ASSERT_FALSE((*receiver)->read_delta(truncated));
+        EXPECT_EQ((*receiver)->window(), initialWindow);
+        EXPECT_EQ((*receiver)->player_id(), 31);
+        auto preserved = (*receiver)->write_delta();
+        ASSERT_TRUE(preserved);
+        EXPECT_TRUE(preserved->empty());
+
+        ASSERT_TRUE((*receiver)->read_delta(*delta));
+        EXPECT_EQ((*receiver)->window(), nextWindow);
+        EXPECT_EQ((*receiver)->player_id(), 43);
+        auto forwarded = (*receiver)->write_delta();
+        ASSERT_TRUE(forwarded);
+        EXPECT_EQ(*forwarded, *delta);
+    });
+
+const GameTestRegistration WORLD_CENTRAL_STRUCTURE(
+    "WorldServerStructure", "InstallsBitmapLayersAndPreservesActiveShipWithoutSpawn",
+    [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory) << directory.error().what();
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto overlay = File::relative_to(*directory, "assets");
+        ASSERT_TRUE(File::create_directory(overlay));
+        auto image = Image::filled({5, 3}, {0, 0, 0, 255});
+        ASSERT_TRUE(image.fill_rect({0, 0}, {5, 1}, Vec4B{13, 17, 19, 255}));
+        ASSERT_TRUE(image.set_rgb({4, 2}, Vec4B{23, 29, 31, 255}));
+        ASSERT_TRUE(image.set_rgb({0, 1}, Vec4B{37, 41, 43, 255}));
+        ASSERT_TRUE(image.set_rgb({4, 1}, Vec4B{37, 41, 43, 255}));
+        ASSERT_TRUE(image.set_rgb({2, 1}, Vec4B{47, 53, 59, 255}));
+        Buffer png;
+        ASSERT_TRUE(image.write_png(fixture.root().logger(), png));
+        ASSERT_TRUE(File::write_file(png.take_data(),
+                                     File::relative_to(overlay, "central-structure-probe.png")));
+        constexpr std::string_view CONFIG = R"JSON({
+            "blockImage": "central-structure-probe.png",
+            "blocksPosition": [10, 20],
+            "config": {"shipUpgrades": {"maxFuel": 73}},
+            "blockKey": [
+                {"value": [13, 17, 19], "foregroundBlock": true, "backgroundBlock": true,
+                 "foregroundMat": "dirt", "foregroundMod": "grass",
+                 "foregroundMatHue": 17, "foregroundMatColor": 2,
+                 "backgroundMat": "cobblestone", "backgroundMod": "copper",
+                 "backgroundMatHue": 91, "backgroundMatColor": 3},
+                {"value": [23, 29, 31], "anchor": true},
+                {"value": [37, 41, 43], "flags": ["playerSpawn"]},
+                {"value": [47, 53, 59], "object": "woodenchair"}
+            ]
+        })JSON";
+        ASSERT_TRUE(
+            File::write_file(std::span(CONFIG.data(), CONFIG.size()),
+                             File::relative_to(overlay, "central-structure-probe.structure")));
+
+        auto root = plant_test_root(fixture, *directory, overlay);
+        ASSERT_TRUE(root) << root.error().what();
+        auto structure = WorldStructure::create(**root, "/central-structure-probe.structure");
+        ASSERT_TRUE(structure) << structure.error().what();
+        auto materials = (*root)->content().get<MaterialDatabase>();
+        ASSERT_TRUE(materials) << materials.error().what();
+        auto dirt = (*materials)->material_id("dirt");
+        auto cobblestone = (*materials)->material_id("cobblestone");
+        auto grass = (*materials)->mod_id("grass");
+        auto copper = (*materials)->mod_id("copper");
+        ASSERT_TRUE(dirt && cobblestone && grass && copper);
+
+        auto created = create_scheduling_world(**root);
+        ASSERT_TRUE(created) << created.error().what();
+        auto& world = **created;
+        auto close = make_scope_exit([&] {
+            for (auto client : world.client_ids())
+                EXPECT_TRUE(world.remove_client(client));
+            EXPECT_TRUE(world.close());
+        });
+        constexpr ConnectionId FIRST = MIN_CLIENT_CONNECTION_ID;
+        constexpr ConnectionId SECOND = FIRST + 1;
+        constexpr ConnectionId NEW_CLIENT = SECOND + 1;
+        for (auto observer : {FIRST, SECOND}) {
+            auto joined = world.add_client(observer, SpawnTargetPosition(Vec2F(1024, 1024)), true);
+            ASSERT_TRUE(joined && *joined);
+            ASSERT_TRUE(world.get_outgoing_packets(observer));
+        }
+
+        auto installed = world.set_central_structure(std::move(*structure));
+        ASSERT_TRUE(installed) << installed.error().what();
+        auto expected = world.central_structure().store();
+        ASSERT_TRUE(expected) << expected.error().what();
+        auto first = world.get_outgoing_packets(FIRST);
+        auto second = world.get_outgoing_packets(SECOND);
+        ASSERT_TRUE(first && second);
+        ASSERT_EQ(first->size(), 1u);
+        ASSERT_EQ(second->size(), 1u);
+        auto firstUpdate = as<CentralStructureUpdatePacket>(first->front());
+        auto secondUpdate = as<CentralStructureUpdatePacket>(second->front());
+        ASSERT_TRUE(firstUpdate && secondUpdate);
+        EXPECT_NE(firstUpdate, secondUpdate);
+        EXPECT_EQ(firstUpdate->structureData, *expected);
+        EXPECT_EQ(secondUpdate->structureData, *expected);
+
+        Vec2I const blockPosition{1021, 1022};
+        Vec2I const chairPosition{1022, 1023};
+        auto expectTile = [&]() {
+            auto tile = world.get_server_tile(blockPosition);
+            ASSERT_TRUE(tile) << tile.error().what();
+            EXPECT_EQ(tile->get().foreground, *dirt);
+            EXPECT_EQ(tile->get().foregroundHueShift, MaterialHue{17});
+            EXPECT_EQ(tile->get().foregroundColorVariant, MaterialColorVariant{2});
+            EXPECT_EQ(tile->get().foregroundMod, *grass);
+            EXPECT_EQ(tile->get().background, *cobblestone);
+            EXPECT_EQ(tile->get().backgroundHueShift, MaterialHue{91});
+            EXPECT_EQ(tile->get().backgroundColorVariant, MaterialColorVariant{3});
+            EXPECT_EQ(tile->get().backgroundMod, *copper);
+        };
+        expectTile();
+        auto objects = world.at_tile<Object>(chairPosition);
+        ASSERT_TRUE(objects) << objects.error().what();
+        ASSERT_EQ(objects->size(), 1u);
+        auto const& chair = objects->front();
+        EXPECT_EQ(chair->name(), String("woodenchair"));
+        auto const chairId = chair->entity_id();
+
+        auto empty = WorldStructure().store();
+        ASSERT_TRUE(empty) << empty.error().what();
+        for (auto const& flags : {JsonObject{}, JsonObject{{"playerSpawn", JsonArray{}}}}) {
+            SCOPED_TRACE(flags.size());
+            auto encoded = empty->set("flaggedBlocks", flags);
+            ASSERT_TRUE(encoded) << encoded.error().what();
+            auto candidate = WorldStructure::create(*encoded);
+            ASSERT_TRUE(candidate) << candidate.error().what();
+            auto rejected = world.set_central_structure(std::move(*candidate));
+            ASSERT_FALSE(rejected);
+            EXPECT_TRUE(rejected.error().is<OutOfRangeException>()) << rejected.error().what();
+            EXPECT_EQ(world.central_structure().store(), *expected);
+            expectTile();
+            EXPECT_EQ(world.entity(chairId), chair);
+            for (auto observer : {FIRST, SECOND}) {
+                auto packets = world.get_outgoing_packets(observer);
+                ASSERT_TRUE(packets) << packets.error().what();
+                EXPECT_TRUE(packets->empty());
+            }
+        }
+
+        auto joined = world.add_client(NEW_CLIENT, SpawnTarget{}, true);
+        ASSERT_TRUE(joined && *joined);
+        auto packets = world.get_outgoing_packets(NEW_CLIENT);
+        ASSERT_TRUE(packets) << packets.error().what();
+        ASSERT_EQ(packets->size(), 2u);
+        auto start = as<WorldStartPacket>(packets->front());
+        ASSERT_TRUE(start);
+        EXPECT_EQ(start->playerStart, Vec2F(1020, 1024));
+        EXPECT_EQ(start->playerRespawn, start->playerStart);
+        auto update = as<CentralStructureUpdatePacket>(packets->back());
+        ASSERT_TRUE(update);
+        EXPECT_EQ(update->structureData, *expected);
+    });
+
+const GameTestRegistration WORLD_JOIN_PACKET_RETRY(
+    "WorldServerJoin", "FailedStartupPacketAllowsSameIdRetryInOrder", [](GameTest& fixture) {
+        auto created = create_scheduling_world(fixture.root());
+        ASSERT_TRUE(created) << created.error().what();
+        auto& world = **created;
+        auto close = make_scope_exit([&] { EXPECT_TRUE(world.close()); });
+        constexpr ConnectionId CLIENT = MIN_CLIENT_CONNECTION_ID;
+        Vec2F const position{1024, 1024};
+        SpawnTarget const spawn = SpawnTargetPosition(position);
+
+        auto empty = WorldStructure().store();
+        ASSERT_TRUE(empty) << empty.error().what();
+        auto encoded = empty->set("objects", JsonArray{JsonObject{{"position", JsonArray{1, 2}},
+                                                                  {"name", "woodenchair"},
+                                                                  {"direction", "left"}}});
+        ASSERT_TRUE(encoded) << encoded.error().what();
+        auto decoded = WorldStructure::create(*encoded);
+        ASSERT_TRUE(decoded) << decoded.error().what();
+        auto expectedStructure = decoded->store();
+        ASSERT_TRUE(expectedStructure) << expectedStructure.error().what();
+        auto& structure = WorldServerTestAccess::central_structure(world);
+        structure = std::move(*decoded);
+
+        auto failed = [&] {
+            // The active structure is mutable; only the serialization-facing view is const.
+            // An unencodable direction fails the real second packet's store.
+            auto& object = const_cast<WorldStructure::Object&>(structure.objects().front());
+            auto direction = std::exchange(object.direction, static_cast<Direction>(255));
+            auto restore = make_scope_exit([&] { object.direction = direction; });
+            return world.add_client(CLIENT, spawn, true);
+        }();
+        ASSERT_FALSE(failed);
+        EXPECT_TRUE(failed.error().is<MapException>()) << failed.error().what();
+        EXPECT_FALSE(world.has_client(CLIENT));
+        EXPECT_FALSE(world.get_outgoing_packets(CLIENT));
+
+        auto retried = world.add_client(CLIENT, spawn, true);
+        ASSERT_TRUE(retried) << retried.error().what();
+        ASSERT_TRUE(*retried);
+        auto packets = world.get_outgoing_packets(CLIENT);
+        ASSERT_TRUE(packets) << packets.error().what();
+        ASSERT_EQ(packets->size(), 2u);
+        auto start = as<WorldStartPacket>((*packets)[0]);
+        ASSERT_TRUE(start);
+        EXPECT_EQ(start->clientId, CLIENT);
+        EXPECT_EQ(start->playerStart, position);
+        EXPECT_TRUE(start->localInterpolationMode);
+        auto central = as<CentralStructureUpdatePacket>((*packets)[1]);
+        ASSERT_TRUE(central);
+        EXPECT_EQ(central->structureData, *expectedStructure);
+    });
+
+const GameTestRegistration WORLD_JOIN_HOOK_FAILURE(
+    "WorldServerJoin", "HostFailureWithdrawsOnlyTheOriginalAdmission", [](GameTest& fixture) {
+        for (bool replace : {false, true}) {
+            SCOPED_TRACE(replace);
+            auto created = create_scheduling_world(fixture.root());
+            ASSERT_TRUE(created) << created.error().what();
+            auto& world = **created;
+            auto close = make_scope_exit([&] { EXPECT_TRUE(world.close()); });
+            constexpr ConnectionId CLIENT = MIN_CLIENT_CONNECTION_ID;
+            SpawnTarget const spawn = SpawnTargetPosition(Vec2F{1024, 1024});
+            constexpr std::string_view FAILURE = "join hook host failure";
+            auto script = std::make_shared<WorldServer::ScriptComponent>(fixture.root());
+            WorldServerTestAccess::install_join_script(world, script);
+
+            LuaCallbacks probe;
+            ASSERT_TRUE(probe.register_callback("isJoined", [&](ConnectionId id) {
+                return world.has_client(id);
+            }));
+            ASSERT_TRUE(
+                probe.register_callback("fail",
+                                        [&world, replace, spawn, failure = FAILURE](
+                                            ConnectionId id) -> std::expected<void, StarException> {
+                                            if (replace) {
+                                                auto removed = world.remove_client(id);
+                                                if (!removed)
+                                                    return std::unexpected(
+                                                        std::move(removed.error()));
+                                                auto added = world.add_client(id, spawn, false);
+                                                if (!added)
+                                                    return std::unexpected(
+                                                        std::move(added.error()));
+                                                if (!*added)
+                                                    return std::unexpected(StarException(
+                                                        "replacement join was rejected"));
+                                            }
+                                            return std::unexpected(
+                                                LuaHostError(std::string(failure)));
+                                        }));
+            ASSERT_TRUE(script->add_callbacks("probe", std::move(probe)));
+            ASSERT_TRUE(script->init(world));
+            ASSERT_TRUE(script->eval(R"LUA(
+                function addClient(id, isLocal)
+                    if isLocal then
+                        world.setProperty("joinHookSawClient", probe.isJoined(id))
+                        probe.fail(id)
+                    end
+                end
+                function removeClient()
+                    world.setProperty("removeHookRan", true)
+                end
+            )LUA"));
+
+            testing::TestPartResultArray logged;
+            auto joined = [&] {
+                testing::ScopedFakeTestPartResultReporter
+                    capture(testing::ScopedFakeTestPartResultReporter::
+                                INTERCEPT_ONLY_CURRENT_THREAD,
+                            &logged);
+                return world.add_client(CLIENT, spawn, true);
+            }();
+            ASSERT_FALSE(joined);
+            EXPECT_TRUE(joined.error().is<LuaHostError>()) << joined.error().what();
+            EXPECT_NE(std::string_view(joined.error().what()).find(FAILURE),
+                      std::string_view::npos);
+            for (int i = 0; i < logged.size(); ++i)
+                EXPECT_NE(std::string_view(logged.GetTestPartResult(i).message()).find(FAILURE),
+                          std::string_view::npos);
+            EXPECT_EQ(world.get_property("joinHookSawClient"), Json(true));
+            EXPECT_EQ(world.get_property("removeHookRan", Json(false)), Json(replace));
+            EXPECT_EQ(world.has_client(CLIENT), replace);
+            auto packets = world.get_outgoing_packets(CLIENT);
+            if (replace) {
+                ASSERT_TRUE(packets) << packets.error().what();
+                ASSERT_EQ(packets->size(), 2u);
+                auto start = as<WorldStartPacket>((*packets)[0]);
+                ASSERT_TRUE(start);
+                EXPECT_FALSE(start->localInterpolationMode);
+                EXPECT_TRUE(as<CentralStructureUpdatePacket>((*packets)[1]));
+            } else {
+                EXPECT_FALSE(packets);
+            }
+        }
+    });
+
+const GameTestRegistration WORKER_MULTIWORLD_DRAIN(
+    "WorldServerThread", "IdleOwnersProgressAndRetireIndependently", [](GameTest& fixture) {
+        using namespace std::chrono_literals;
+        using Progress = std::counting_semaphore<>;
+        std::array progress{Progress(0), Progress(0), Progress(0)};
+        std::vector<std::shared_ptr<WorldServerThread>> workers;
+        auto close = make_scope_exit([&] {
+            for (auto& worker : workers)
+                EXPECT_TRUE(worker->close());
+        });
+        for (unsigned i = 0; i < progress.size(); ++i) {
+            auto world = create_scheduling_world(fixture.root());
+            ASSERT_TRUE(world) << world.error().what();
+            (*world)->set_expiry_time(0);
+            auto thread =
+                WorldServerThread::create(*world, ClientShipWorldId(Uuid(fixture.root().random())));
+            ASSERT_TRUE(thread) << thread.error().what();
+            workers.push_back(*thread);
+            (*thread)->set_update_action(
+                [&, i](WorldServerThread&, WorldServer&) -> std::expected<void, StarException> {
+                    progress[i].release();
+                    return {};
+                });
+            ASSERT_TRUE((*thread)->start());
+        }
+        for (auto& ticks : progress)
+            ASSERT_TRUE(ticks.try_acquire_for(5s));
+        ASSERT_TRUE(workers.front()->stop());
+        auto stopped = workers.front()->snapshot().publication;
+        auto active = workers.back()->snapshot().publication;
+        do {
+            ASSERT_TRUE(progress.back().try_acquire_for(5s));
+        } while (workers.back()->snapshot().publication == active);
+        EXPECT_EQ(workers.front()->snapshot().publication, stopped);
+    });
+
+const GameTestRegistration WORKER_PACKET_QUEUE_ORDER(
+    "WorldServerThread", "PreservesPacketOrderAndFinalBatchesAcrossWorkerTicks",
+    [](GameTest& fixture) {
+        using namespace std::chrono_literals;
+        auto world = create_scheduling_world(fixture.root());
+        ASSERT_TRUE(world) << world.error().what();
+        auto thread = WorldServerThread::create(*world, ClientShipWorldId(Uuid::nil()));
+        ASSERT_TRUE(thread) << thread.error().what();
+        auto& worker = **thread;
+        auto probe = std::make_shared<PacketQueueProbe>(fixture.root());
+        std::counting_semaphore<3> publishedTick{0};
+        std::counting_semaphore<4> resumeTick{0};
+        auto close = make_scope_exit([&] {
+            probe->resume.release();
+            resumeTick.release(3);
+            auto stopped = worker.stop();
+            EXPECT_TRUE(stopped) << stopped.error().what();
+            if (stopped && probe->in_world())
+                EXPECT_TRUE((*world)->remove_entity(probe->entity_id(), false));
+            EXPECT_TRUE(worker.close());
+        });
+
+        constexpr ConnectionId A = MIN_CLIENT_CONNECTION_ID + 2;
+        constexpr ConnectionId B = main_to_sub_world_connection_id(MIN_CLIENT_CONNECTION_ID);
+        constexpr ConnectionId C = main_to_sub_world_connection_id(MIN_CLIENT_CONNECTION_ID + 1);
+        constexpr ClientSubWorldId B_WORLD = MIN_CLIENT_SUB_WORLD_ID;
+        constexpr ClientSubWorldId C_WORLD = B_WORLD + 1;
+        SpawnTarget const spawn = SpawnTargetPosition(probe->position());
+        auto addedA = worker.add_client(A, spawn, true);
+        ASSERT_TRUE(addedA && *addedA);
+        auto addedB = worker.add_client(B, spawn, true, false, {}, B_WORLD);
+        ASSERT_TRUE(addedB && *addedB);
+        // The world owns the dispatch snapshot; the thread's client registry is
+        // also used for migration and need not match the world.
+        auto addedC = (*world)->add_client(C, spawn, true, false, {}, C_WORLD);
+        ASSERT_TRUE(addedC && *addedC);
+        ASSERT_TRUE((*world)->add_entity(probe));
+        worker.set_pause(std::make_shared<std::atomic<bool>>(true));
+        worker.set_update_action(
+            [&, ticks = 0u](WorldServerThread&,
+                            WorldServer&) mutable -> std::expected<void, StarException> {
+                if (++ticks <= 3) {
+                    publishedTick.release();
+                    if (!resumeTick.try_acquire_for(5s))
+                        return std::unexpected(StarException("packet queue tick was not released"));
+                }
+                return {};
+            });
+
+        auto ping = [](std::int64_t time) { return std::make_shared<PingPacket>(time); };
+        auto const ack = std::make_shared<WorldStartAcknowledgePacket>();
+        auto const requestId = Uuid(fixture.root().random());
+        worker.push_incoming_packet(A, ack);
+        worker.push_incoming_packets(B, {ack, ping(20)});
+        worker.push_incoming_packets(A, {ping(10),
+                                         std::make_shared<EntityMessagePacket>(probe->entity_id(),
+                                                                               "gate", JsonArray{},
+                                                                               requestId)});
+        worker.push_incoming_packet(C, ack);
+        worker.push_incoming_packet(A, ping(11));
+        worker.push_incoming_packets(C, {ping(30)});
+        ASSERT_TRUE(worker.start());
+
+        ASSERT_TRUE(probe->entered.try_acquire_for(5s));
+        auto initial = worker.snapshot();
+        EXPECT_EQ(initial.roster->registered.size(), 2u);
+        EXPECT_EQ(initial.roster->subWorlds.value(B), B_WORLD);
+        worker.push_incoming_packet(A, ping(12));               // A's batch has already been taken.
+        worker.push_incoming_packets(B, {ping(21), ping(22)});  // B's has not.
+        probe->resume.release();
+        ASSERT_TRUE(publishedTick.try_acquire_for(5s));
+        auto pongs = [](List<std::shared_ptr<Packet>> const& packets) {
+            List<std::int64_t> times;
+            for (auto const& packet : packets)
+                if (auto pong = as<PongPacket>(packet))
+                    times.push_back(pong->time);
+            return times;
+        };
+        auto firstA = worker.pull_outgoing_packets(A);
+        ASSERT_EQ(firstA.size(), 5u);
+        EXPECT_TRUE(as<WorldStartPacket>(firstA[0]));
+        EXPECT_TRUE(as<CentralStructureUpdatePacket>(firstA[1]));
+        EXPECT_EQ(pongs(firstA), (List<std::int64_t>{10, 11}));
+        auto reply = as<EntityMessageResponsePacket>(firstA[3]);
+        ASSERT_TRUE(reply && reply->response);
+        EXPECT_EQ(reply->uuid, requestId);
+        EXPECT_EQ(*reply->response, Json("resumed"));
+        auto firstC = worker.pull_outgoing_packets(C);
+        ASSERT_EQ(firstC.size(), 1u);
+        auto firstGroupC = as<ClientSubWorldPackets>(firstC.front());
+        ASSERT_TRUE(firstGroupC);
+        EXPECT_EQ(firstGroupC->subWorldId, C_WORLD);
+        EXPECT_EQ(pongs(firstGroupC->packets), (List<std::int64_t>{30}));
+
+        // Leave B's earlier publication undrained so its final group must
+        // follow that backlog even though B will no longer be in the world.
+        worker.push_incoming_packets(B, {ping(23),
+                                         std::make_shared<EntityMessagePacket>(probe->entity_id(),
+                                                                               "fail", JsonArray{},
+                                                                               requestId),
+                                         ping(99)});
+        testing::TestPartResultArray errors;
+        bool secondPublished;
+        {
+            testing::ScopedFakeTestPartResultReporter
+                capture(testing::ScopedFakeTestPartResultReporter::INTERCEPT_ALL_THREADS, &errors);
+            resumeTick.release();
+            secondPublished = publishedTick.try_acquire_for(5s);
+        }
+        ASSERT_TRUE(secondPublished);
+        auto detached = worker.snapshot();
+        EXPECT_EQ(detached.roster->detached, List<ConnectionId>{B});
+        EXPECT_TRUE(initial.roster->detached.empty());
+        ASSERT_EQ(errors.size(), 1);
+        EXPECT_NE(std::string_view(errors.GetTestPartResult(0).message())
+                      .find("packet queue probe failed"),
+                  std::string_view::npos);
+        EXPECT_EQ(pongs(worker.pull_outgoing_packets(A)), (List<std::int64_t>{12}));
+        auto secondC = worker.pull_outgoing_packets(C);
+        ASSERT_EQ(secondC.size(), 1u);
+        auto emptyGroup = as<ClientSubWorldPackets>(secondC.front());
+        ASSERT_TRUE(emptyGroup);
+        EXPECT_EQ(emptyGroup->subWorldId, C_WORLD);
+        EXPECT_TRUE(emptyGroup->packets.empty());
+
+        worker.push_incoming_packet(B, ping(100));  // No longer a world client.
+        worker.push_incoming_packets(C, {ping(31), ping(32)});
+        resumeTick.release();
+        ASSERT_TRUE(publishedTick.try_acquire_for(5s));
+        EXPECT_TRUE(worker.pull_outgoing_packets(A).empty());
+        auto thirdC = worker.pull_outgoing_packets(C);
+        ASSERT_EQ(thirdC.size(), 1u);
+        auto thirdGroupC = as<ClientSubWorldPackets>(thirdC.front());
+        ASSERT_TRUE(thirdGroupC);
+        EXPECT_EQ(pongs(thirdGroupC->packets), (List<std::int64_t>{31, 32}));
+        resumeTick.release();
+        ASSERT_TRUE(worker.stop());
+        EXPECT_FALSE(worker.server_error_occurred());
+        EXPECT_EQ(worker.snapshot().roster, detached.roster);
+
+        auto finalB = worker.remove_client(B);
+        ASSERT_TRUE(finalB) << finalB.error().what();
+        ASSERT_EQ(finalB->size(), 2u);
+        auto priorGroup = as<ClientSubWorldPackets>((*finalB)[0]);
+        auto finalGroup = as<ClientSubWorldPackets>((*finalB)[1]);
+        ASSERT_TRUE(priorGroup && finalGroup);
+        EXPECT_EQ(priorGroup->subWorldId, B_WORLD);
+        EXPECT_EQ(finalGroup->subWorldId, B_WORLD);
+        EXPECT_EQ(pongs(priorGroup->packets), (List<std::int64_t>{20, 21, 22}));
+        ASSERT_EQ(finalGroup->packets.size(), 2u);
+        EXPECT_EQ(pongs(finalGroup->packets), (List<std::int64_t>{23}));
+        EXPECT_TRUE(as<WorldStopPacket>(finalGroup->packets.back()));
+        EXPECT_TRUE(worker.pull_outgoing_packets(B).empty());
+        EXPECT_FALSE(worker.has_client(B));
+        EXPECT_TRUE(worker.snapshot().roster->detached.empty());
+        EXPECT_EQ(detached.roster->detached, List<ConnectionId>{B});
+
+        worker.push_incoming_packets(A, {ping(13), ping(14)});
+        auto finalA = worker.remove_client(A);
+        ASSERT_TRUE(finalA) << finalA.error().what();
+        ASSERT_EQ(finalA->size(), 3u);
+        EXPECT_EQ(pongs(*finalA), (List<std::int64_t>{13, 14}));
+        EXPECT_TRUE(as<WorldStopPacket>(finalA->back()));
+    });
+
+const GameTestRegistration TILE_PACKET_FAILURE_ORDER(
+    "WorldServerTileEdits", "ReturnsApplicationFailuresBeforeInvalidIds", [](GameTest& fixture) {
+        auto created = create_scheduling_world(fixture.root());
+        ASSERT_TRUE(created) << created.error().what();
+        auto& world = **created;
+        auto close = make_scope_exit([&] { EXPECT_TRUE(world.close()); });
+        constexpr ConnectionId CLIENT = MIN_CLIENT_CONNECTION_ID;
+        auto joined = world.add_client(CLIENT, SpawnTargetPosition(Vec2F(1024, 1024)), true);
+        ASSERT_TRUE(joined && *joined);
+        ASSERT_TRUE(
+            world.handle_incoming_packets(CLIENT,
+                                          {std::make_shared<WorldStartAcknowledgePacket>()}));
+        ASSERT_TRUE(world.generate_region(RectI::with_size({1023, 1023}, {6, 4})));
+
+        auto materials = fixture.root().content().get<MaterialDatabase>();
+        ASSERT_TRUE(materials);
+        auto dirt = (*materials)->material_id("dirt");
+        ASSERT_TRUE(dirt);
+        MaterialId missing = 0;
+        while (is_real_material(missing) && (*materials)->is_valid_material_id(missing))
+            ++missing;
+        ASSERT_TRUE(is_real_material(missing));
+        Vec2I const prefix{1024, 1024}, invalid{1025, 1024}, suffix{1026, 1024},
+            occupied{1027, 1024};
+        for (auto pos : {prefix, invalid, suffix, occupied}) {
+            auto tile = world.modify_server_tile(pos);
+            ASSERT_TRUE(tile && *tile);
+            (*tile)->get().foreground = *dirt;
+            (*tile)->get().background = pos == occupied ? *dirt : EMPTY_MATERIAL_ID;
+            (*tile)->get().dungeonId = NO_DUNGEON_ID;
+        }
+        PlaceMaterial const valid{TileLayer::Background, *dirt, 17};
+        PlaceMaterial const unknown{TileLayer::Background, missing, 23};
+        auto request =
+            std::make_shared<ModifyTileListPacket>(TileModificationList{{prefix, valid},
+                                                                        {invalid, unknown},
+                                                                        {suffix, valid},
+                                                                        {occupied, valid}},
+                                                   true);
+        ASSERT_TRUE(world.handle_incoming_packets(CLIENT, {request}));
+        EXPECT_EQ(world.material(prefix, TileLayer::Background), *dirt);
+        EXPECT_EQ(world.material(suffix, TileLayer::Background), *dirt);
+        EXPECT_EQ(world.material(invalid, TileLayer::Background), EMPTY_MATERIAL_ID);
+        auto packets = world.get_outgoing_packets(CLIENT);
+        ASSERT_TRUE(packets);
+        List<Vec2I> refused;
+        for (auto const& packet : *packets)
+            if (auto failure = as<TileModificationFailurePacket>(packet))
+                for (auto const& [pos, edit] : failure->modifications) {
+                    auto material = std::get_if<PlaceMaterial>(&edit);
+                    ASSERT_TRUE(material);
+                    EXPECT_EQ(material->material, pos == invalid ? missing : *dirt);
+                    EXPECT_EQ(material->materialHueShift, pos == invalid ? 23 : 17);
+                    refused.push_back(pos);
+                }
+        EXPECT_EQ(refused, (List<Vec2I>{occupied, invalid}));
+    });
+
+const GameTestRegistration FIRST_REPLICA_RETRY(
+    "WorldSnapshot", "FirstVisibilityRetriesUnpublishedPlayer", [](GameTest& fixture) {
+        auto& root = fixture.root();
+        auto world = create_scheduling_world(root);
+        if (!fixture.check(world.has_value(), "open the server world"))
+            return;
+        auto close = make_scope_exit(
+            [&] { fixture.check((*world)->close().has_value(), "close the server world"); });
+        constexpr ConnectionId OWNER = MIN_CLIENT_CONNECTION_ID, OBSERVER = OWNER + 1;
+        for (auto connection : {OWNER, OBSERVER}) {
+            auto joined =
+                (*world)->add_client(connection, SpawnTargetPosition(Vec2F(1024, 1024)), true);
+            if (!fixture.check(joined && *joined, "join the local world") ||
+                !fixture.check((*world)
+                                   ->handle_incoming_packets(connection,
+                                                             {std::make_shared<
+                                                                 WorldStartAcknowledgePacket>()})
+                                   .has_value(),
+                               "acknowledge world start"))
+                return;
+        }
+        auto players = root.content().get<PlayerFactory>();
+        if (!fixture.check(players.has_value(), "acquire the player factory"))
+            return;
+        auto donor = (*players)->create();
+        if (!fixture.check(donor && (*donor)->finalize_creation(),
+                           "create a player with a real identity"))
+            return;
+        auto idRange = connection_entity_space(OWNER);
+        auto store = (*donor)->net_store({});
+        auto initial = (*donor)->write_net_state(0, {});
+        if (!fixture.check(idRange && store && initial, "encode the player's creation data"))
+            return;
+        auto id = idRange->first;
+        if (!fixture.check((*world)
+                               ->handle_incoming_packets(OWNER,
+                                                         {std::make_shared<
+                                                             EntityCreatePacket>(EntityType::Player,
+                                                                                 *store,
+                                                                                 initial->first,
+                                                                                 id)})
+                               .has_value(),
+                           "accept the owner's player"))
+            return;
+        auto replica = as<Player>((*world)->entity(id));
+        if (!fixture.check(replica && replica->unique_id(), "publish the server-side player"))
+            return;
+        auto identity = replica->unique_id();
+        auto send = [&] {
+            return WorldServerTestAccess::snapshot_region(**world, OBSERVER, replica->position());
+        };
+        unsigned creates = 0;
+        auto collect = [&] {
+            auto packets = (*world)->get_outgoing_packets(OBSERVER);
+            if (!fixture.check(packets.has_value(), "collect visibility packets"))
+                return;
+            for (auto const& packet : *packets) {
+                if (auto create = as<EntityCreatePacket>(packet);
+                    create && create->entityId == id) {
+                    ++creates;
+                    fixture.check(create->storeData == *store && !create->firstNetState.empty(),
+                                  "retry publishes the original player identity and a full initial "
+                                  "state");
+                } else if (auto update = as<EntityUpdateSetPacket>(packet);
+                           update && update->deltas.contains(id)) {
+                    fixture.check(creates == 1, "no delta precedes the player's creation");
+                }
+            }
+        };
+        EntityIdentityFixture::assign(*replica, std::nullopt);
+        auto failed = send();
+        EntityIdentityFixture::assign(*replica, std::move(identity));
+        if (!fixture.check(!failed && failed.error().is<PlayerException>(),
+                           "player store rejects the missing identity"))
+            return;
+        collect();
+        fixture.check(creates == 0, "a failed store publishes no player");
+        if (!fixture.check(send().has_value(),
+                           "retry the repaired player without resetting visibility"))
+            return;
+        collect();
+        if (!fixture.check(send().has_value(), "send the stable snapshot"))
+            return;
+        collect();
+        fixture.check(creates == 1, "observer receives exactly one creation after repair");
+        // No entity moved: a changed observer window alone must invalidate
+        // membership. A second empty snapshot must not repeat the retirement.
+        auto away = replica->position() + Vec2F(128, 0);
+        for (unsigned pass = 0; pass < 2; ++pass) {
+            ASSERT_TRUE(WorldServerTestAccess::snapshot_region(**world, OBSERVER, away));
+            auto packets = (*world)->get_outgoing_packets(OBSERVER);
+            ASSERT_TRUE(packets);
+            unsigned exits = 0;
+            for (auto const& packet : *packets)
+                if (auto destroy = as<EntityDestroyPacket>(packet);
+                    destroy && destroy->entityId == id) {
+                    EXPECT_FALSE(destroy->death);
+                    ++exits;
+                }
+            EXPECT_EQ(exits, pass == 0 ? 1u : 0u);
+        }
+        ASSERT_TRUE(send());
+        collect();
+        EXPECT_EQ(creates, 2u);
+    });
+
+const GameTestRegistration SERVER_BREAK_CLOCK(
+    "GameTimers", "GlobalBreakRequestsFollowElapsedSteps", [](GameTest& fixture) {
+        auto& root = fixture.root();
+        auto world = create_scheduling_world(root).value();
+        auto close = make_scope_exit([&] { EXPECT_TRUE(world->close()); });
+        Vec2I const pos(1024, 1024);
+        world->generate_region(RectI::with_size(pos - Vec2I(40, 40), {80, 80})).value();
+        for (int x = -3; x <= 3; ++x) {
+            auto& floor = world->modify_server_tile(pos + Vec2I(x, -1)).value().value().get();
+            floor.foreground = STRUCTURE_MATERIAL_ID;
+            floor.update_collision(CollisionKind::Block);
+        }
+        auto chair = std::make_shared<BreakCountingChair>(root);
+        chair
+            ->initialize(root.content()
+                             .get<ObjectDatabase>()
+                             .value()
+                             ->get_config("woodenchair")
+                             .value(),
+                         JsonObject())
+            .value();
+        chair->set_tile_position(pos).value();
+        world->add_entity(chair).value();
+        WorldServerTestAccess::start_break_clock(*world);
+        auto const before = chair->checks;
+        for (unsigned step = 1; step <= 12; ++step) {
+            // Idle for two steps: the periodic clock must still advance.
+            if (step > 2)
+                world->request_global_break_check();
+            world->update(0.03125f).value();
+            EXPECT_EQ(chair->checks - before, step / 4) << step;
+        }
+    });

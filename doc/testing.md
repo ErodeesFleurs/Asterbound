@@ -13,6 +13,19 @@ configuration and dependencies; this page covers selection, isolation and eviden
 
 ## Native CTest suites
 
+[Test sources](../source/test/) are grouped by subject, not by executable:
+`core/`, `assets/`, `game/`, `scripting/`, `network/`, `frontend/` and `rendering/`.
+Cross-system scenarios live in `integration/`; test mains, fixtures and shared
+modules live in `support/`. Register each source explicitly in the
+[test manifest](../source/test/CMakeLists.txt). A source move does not change
+its GoogleTest `Suite.Case` filter or its need for assets or a display.
+
+CTest labels select whole registrations. `Unit` selects the standalone scheduler
+and simulation boundary suites. `Contract` covers the core and simulation
+boundary suites. `Integration` selects the asset suites, loopback, platform,
+I/O fault and renderer checks available in the build. These groups overlap;
+use `-R` and `GTEST_FILTER` for individual cases in a mixed executable.
+
 Substitute your configured build directory for `build/linux-release`.
 The [native presets](../source/CMakePresets.json) select asset-free tests:
 

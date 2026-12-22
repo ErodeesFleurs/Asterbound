@@ -395,7 +395,7 @@ include(StarStd)
 option(STAR_TOOLCHAIN_CHECK_ONLY "Build only the native C++ module check" OFF)
 if(STAR_TOOLCHAIN_CHECK_ONLY)
   enable_testing()
-  add_executable(toolchain_check test/toolchain_check.cpp)
+  add_executable(toolchain_check test/core/toolchain/toolchain_check.cpp)
   target_sources(toolchain_check PRIVATE FILE_SET CXX_MODULES FILES
                  core/StarResourceBudget.cppm core/StarSimd.cppm)
   target_link_libraries(toolchain_check PRIVATE star_build_config star_std)
@@ -740,7 +740,7 @@ add_subdirectory(game)
 
 option(STAR_BUILD_BENCHMARKS "Build standalone performance benchmarks" OFF)
 if(BUILD_TESTING OR STAR_BUILD_BENCHMARKS)
-  add_library(star_dynamic_lib_fixture SHARED test/dynamic_lib_fixture.c)
+  add_library(star_dynamic_lib_fixture SHARED test/support/dynamic_lib_fixture.c)
   target_link_libraries(star_dynamic_lib_fixture PRIVATE star_build_config)
   if(DEFINED STAR_DYNAMIC_LIB_FIXTURE_DIR)
     set_target_properties(

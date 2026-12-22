@@ -106,13 +106,13 @@ block()
   if(BUILD_TESTING)
     target_sources(
       core_tests
-      PRIVATE "${PROJECT_SOURCE_DIR}/test/stdexec_test.cpp"
+      PRIVATE "${PROJECT_SOURCE_DIR}/test/core/concurrency/stdexec_test.cpp"
     )
     target_link_libraries(core_tests PRIVATE star_stdexec)
     target_link_libraries(game_tests PRIVATE star_stdexec)
     set_property(
       SOURCE
-        "${PROJECT_SOURCE_DIR}/test/simulation_differential_test.cpp"
+        "${PROJECT_SOURCE_DIR}/test/integration/simulation/simulation_differential_test.cpp"
         TARGET_DIRECTORY
         game_tests
       APPEND
