@@ -740,7 +740,8 @@ add_subdirectory(game)
 
 option(STAR_BUILD_BENCHMARKS "Build standalone performance benchmarks" OFF)
 if(BUILD_TESTING OR STAR_BUILD_BENCHMARKS)
-  add_library(star_dynamic_lib_fixture SHARED test/support/dynamic_lib_fixture.c)
+  add_library(star_dynamic_lib_fixture SHARED
+              test/support/dynamic_lib_fixture.c)
   target_link_libraries(star_dynamic_lib_fixture PRIVATE star_build_config)
   if(DEFINED STAR_DYNAMIC_LIB_FIXTURE_DIR)
     set_target_properties(

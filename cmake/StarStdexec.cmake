@@ -110,13 +110,9 @@ block()
     )
     target_link_libraries(core_tests PRIVATE star_stdexec)
     target_link_libraries(game_tests PRIVATE star_stdexec)
-    set_property(
-      SOURCE
-        "${PROJECT_SOURCE_DIR}/test/integration/simulation/simulation_differential_test.cpp"
-        TARGET_DIRECTORY
-        game_tests
-      APPEND
-      PROPERTY COMPILE_DEFINITIONS STAR_ENABLE_STDEXEC=1
-    )
+    set_property(SOURCE
+                 "${PROJECT_SOURCE_DIR}/test/integration/simulation/simulation_differential_test.cpp"
+                 TARGET_DIRECTORY game_tests APPEND PROPERTY
+                 COMPILE_DEFINITIONS STAR_ENABLE_STDEXEC=1)
   endif()
 endblock()

@@ -110,7 +110,8 @@ target_sources(
 if(UNIX)
   target_sources(core_tests PRIVATE core/runtime/signal_handler_test.cpp)
 elseif(WIN32)
-  target_sources(core_tests PRIVATE core/runtime/signal_handler_windows_test.cpp)
+  target_sources(core_tests PRIVATE
+                 core/runtime/signal_handler_windows_test.cpp)
 endif()
 add_dependencies(core_tests star_dynamic_lib_fixture)
 target_compile_definitions(
@@ -149,7 +150,8 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   )
   set_target_properties(core_io_fault_tests PROPERTIES CXX_SCAN_FOR_MODULES ON)
   add_test(NAME core_io_fault_tests COMMAND core_io_fault_tests)
-  set_tests_properties(core_io_fault_tests PROPERTIES LABELS "NoAssets;Integration")
+  set_tests_properties(core_io_fault_tests PROPERTIES LABELS
+                       "NoAssets;Integration")
 endif()
 if(STAR_ENABLE_STEAM_INTEGRATION)
   target_sources(core_tests PRIVATE frontend/platform/steam_dispatch_test.cpp)
