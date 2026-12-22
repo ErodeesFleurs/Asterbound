@@ -6,6 +6,7 @@ import star.configuration;
 import star.data_stream;
 import star.data_stream_devices;
 import star.format;
+import star.json;
 import star.game_types;
 import star.message_types;
 import star.host_address;
@@ -30,7 +31,7 @@ ServerRconClient::create(UniverseServer& universe, std::unique_ptr<TcpSocket> so
     auto password = (*configuration)->get("rconServerPassword");
     if (!password)
         return std::unexpected(std::move(password.error()));
-    auto text = password->to_string();
+    auto text = password->as<String>();
     if (!text)
         return std::unexpected(std::move(text.error()));
     if (auto configured = socket->set_non_blocking(true); !configured)
@@ -335,7 +336,7 @@ ServerRconThread::create(UniverseServer& universe, HostAddressWithPort const& ad
     auto password = (*configuration)->get("rconServerPassword");
     if (!password)
         return std::unexpected(std::move(password.error()));
-    auto text = password->to_string();
+    auto text = password->as<String>();
     if (!text)
         return std::unexpected(std::move(text.error()));
     if (text->empty()) {

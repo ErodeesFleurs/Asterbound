@@ -276,7 +276,7 @@ std::expected<bool, StarException> ClientCommandProcessor::admin_command_allowed
     auto allow = (*config)->get("allowAdminCommandsFromAnyone");
     if (!allow)
         return std::unexpected(std::move(allow.error()));
-    auto enabled = allow->to_bool();
+    auto enabled = allow->as<bool>();
     if (!enabled)
         return std::unexpected(std::move(enabled.error()));
     return *enabled || universeClient_->main_player()->is_admin();
@@ -303,7 +303,7 @@ namespace {
 std::expected<void, StarException> append_command_result(StringList& output, Json const& value) {
     if (value.is_null())
         return {};
-    auto text = value.is_type(Json::Type::String) ? value.to_string() : value.repr(1, true);
+    auto text = value.is_type(Json::Type::String) ? value.as<String>() : value.repr(1, true);
     if (!text)
         return std::unexpected(std::move(text.error()));
     output.push_back(std::move(*text));
@@ -603,7 +603,7 @@ std::expected<String, StarException> ClientCommandProcessor::monochrome_lighting
     auto value = (*config)->get("monochromeLighting");
     if (!value)
         return std::unexpected(std::move(value.error()));
-    auto enabled = value->to_bool();
+    auto enabled = value->as<bool>();
     if (!enabled)
         return std::unexpected(std::move(enabled.error()));
     bool monochrome = !*enabled;
@@ -988,7 +988,7 @@ ClientCommandProcessor::respawn_in_world_(String const& argumentsString) {
     auto parsed = Json::parse((*arguments)[0]);
     if (!parsed)
         return std::unexpected(std::move(parsed.error()));
-    auto enabled = parsed->to_bool();
+    auto enabled = parsed->as<bool>();
     if (!enabled)
         return std::unexpected(std::move(enabled.error()));
     worldClient->set_respawn_in_world(*enabled);

@@ -231,7 +231,7 @@ item_tooltip_builder::build_item_description(GuiContext& context,
     if (!jsonResult778)
         return std::unexpected(std::move(jsonResult778.error()));
     Json categories = std::move(*jsonResult778);
-    auto getStringResult779 = categories.get_string(category, category);
+    auto getStringResult779 = categories.get<String>(category, category);
     if (!getStringResult779)
         return std::unexpected(std::move(getStringResult779.error()));
     return std::move(*getStringResult779);
@@ -406,7 +406,7 @@ std::expected<void, StarException> item_tooltip_builder::build_item_description_
     auto instanceValueResult794 = item->instance_value("fuelAmount", 0);
     if (!instanceValueResult794)
         return std::unexpected(std::move(instanceValueResult794.error()));
-    auto toUIntResult795 = std::move(*instanceValueResult794).to_uint();
+    auto toUIntResult795 = std::move(*instanceValueResult794).as<std::uint64_t>();
     if (!toUIntResult795)
         return std::unexpected(std::move(toUIntResult795.error()));
     auto setLabelResult796 =
@@ -509,7 +509,7 @@ std::expected<void, StarException> item_tooltip_builder::build_item_description_
                                 assets->json("/interface.config:tooltip.previewArmorWith");
                             if (!jsonResult812)
                                 return std::unexpected(std::move(jsonResult812.error()));
-                            auto toStringResult813 = std::move(*jsonResult812).to_string();
+                            auto toStringResult813 = std::move(*jsonResult812).as<String>();
                             if (!toStringResult813)
                                 return std::unexpected(std::move(toStringResult813.error()));
                             if (std::move(*toStringResult813) == "player")
@@ -556,7 +556,7 @@ std::expected<void, StarException> item_tooltip_builder::build_item_description_
                 if (!equalsIgnoreCaseResult822)
                     return std::unexpected(std::move(equalsIgnoreCaseResult822.error()));
                 if (std::move(*equalsIgnoreCaseResult822)) {
-                    auto toStringResult823 = pair.second.to_string();
+                    auto toStringResult823 = pair.second.as<String>();
                     if (!toStringResult823)
                         return std::unexpected(std::move(toStringResult823.error()));
                     subTitle = std::move(*toStringResult823);
@@ -569,7 +569,7 @@ std::expected<void, StarException> item_tooltip_builder::build_item_description_
                 if (std::move(*endsWithResult824)) {
                     std::optional<String> conditional827;
                     if (pair.second.type() == Json::Type::String) {
-                        auto toStringResult825 = pair.second.to_string();
+                        auto toStringResult825 = pair.second.as<String>();
                         if (!toStringResult825)
                             return std::unexpected(std::move(toStringResult825.error()));
                         conditional827.emplace(std::move(*toStringResult825));
@@ -697,7 +697,7 @@ std::expected<void, StarException> item_tooltip_builder::build_item_description_
                             return std::unexpected(std::move(instanceValueResult853.error()));
                         if (auto currentAugment = std::move(*instanceValueResult853)) {
                             auto getStringResult854 =
-                                currentAugment.get_string("displayName", "???");
+                                currentAugment.get<String>("displayName", "???");
                             if (!getStringResult854)
                                 return std::unexpected(std::move(getStringResult854.error()));
                             auto setLabelResult855 =

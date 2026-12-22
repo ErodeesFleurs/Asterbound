@@ -1,6 +1,7 @@
 import star.format;
 import std;
 import star.json;
+import star.json_codec;
 import star.json_extra;
 import star.color;
 import star.sky_types;
@@ -18,16 +19,16 @@ std::expected<SkyRenderDefinition::BackOrbiterSettings, StarException> const&
 SkyRenderDefinition::back_orbiter_settings_() const {
     std::call_once(backOrbiterInit_, [this] {
         cachedBackOrbiterSettings_ = [this]() -> std::expected<BackOrbiterSettings, StarException> {
-            auto planetScale = settings.query_float("satellite.planetScale");
+            auto planetScale = settings.query<float>("satellite.planetScale");
             if (!planetScale)
                 return std::unexpected(std::move(planetScale.error()));
-            auto moonScale = settings.query_float("satellite.moonScale");
+            auto moonScale = settings.query<float>("satellite.moonScale");
             if (!moonScale)
                 return std::unexpected(std::move(moonScale.error()));
             auto areaJson = settings.query("satellite.area");
             if (!areaJson)
                 return std::unexpected(std::move(areaJson.error()));
-            auto area = json_to_vec2f(*areaJson);
+            auto area = areaJson->as<Vec2F>();
             if (!area)
                 return std::unexpected(std::move(area.error()));
 
@@ -45,23 +46,23 @@ std::expected<SkyRenderDefinition::SunOrbiterSettings, StarException> const&
 SkyRenderDefinition::sun_orbiter_settings_() const {
     std::call_once(sunOrbiterInit_, [this] {
         cachedSunOrbiterSettings_ = [this]() -> std::expected<SunOrbiterSettings, StarException> {
-            auto dynamicImage = settings.query_bool("sun.dynamicImage.enabled", false);
+            auto dynamicImage = settings.query<bool>("sun.dynamicImage.enabled", false);
             if (!dynamicImage)
                 return std::unexpected(std::move(dynamicImage.error()));
-            auto image = settings.query_string("sun.image");
+            auto image = settings.query<String>("sun.image");
             if (!image)
                 return std::unexpected(std::move(image.error()));
             if (*dynamicImage && !parameters.sunType.empty()) {
                 auto dynamic =
-                    settings.query_string("sun.dynamicImage.images." + parameters.sunType, *image);
+                    settings.query<String>("sun.dynamicImage.images." + parameters.sunType, *image);
                 if (!dynamic)
                     return std::unexpected(std::move(dynamic.error()));
                 image = std::move(dynamic);
             }
-            auto scale = settings.query_float("sun.scale", 1.0f);
+            auto scale = settings.query<float>("sun.scale", 1.0f);
             if (!scale)
                 return std::unexpected(std::move(scale.error()));
-            auto radius = settings.query_float("sun.radius");
+            auto radius = settings.query<float>("sun.radius");
             if (!radius)
                 return std::unexpected(std::move(radius.error()));
             return SunOrbiterSettings{std::move(*image), *scale, *radius};
@@ -72,7 +73,7 @@ SkyRenderDefinition::sun_orbiter_settings_() const {
 
 std::expected<float, StarException> const& SkyRenderDefinition::horizon_scale_() const {
     std::call_once(horizonScaleInit_,
-                   [this] { cachedHorizonScale_ = settings.query_float("planetHorizon.scale"); });
+                   [this] { cachedHorizonScale_ = settings.query<float>("planetHorizon.scale"); });
     return cachedHorizonScale_;
 }
 
@@ -86,25 +87,25 @@ SkyRenderDefinition::orbital_cloud_settings_() const {
                 auto countJson = settings.query("planetHorizon.cloudCount");
                 if (!countJson)
                     return std::unexpected(std::move(countJson.error()));
-                auto countRange = json_to_vec2i(*countJson);
+                auto countRange = countJson->as<Vec2I>();
                 if (!countRange)
                     return std::unexpected(std::move(countRange.error()));
                 auto radiusJson = settings.query("planetHorizon.cloudRadius");
                 if (!radiusJson)
                     return std::unexpected(std::move(radiusJson.error()));
-                auto radiusRange = json_to_vec2f(*radiusJson);
+                auto radiusRange = radiusJson->as<Vec2F>();
                 if (!radiusRange)
                     return std::unexpected(std::move(radiusRange.error()));
                 auto speedJson = settings.query("planetHorizon.cloudSpeed");
                 if (!speedJson)
                     return std::unexpected(std::move(speedJson.error()));
-                auto speedRange = json_to_vec2f(*speedJson);
+                auto speedRange = speedJson->as<Vec2F>();
                 if (!speedRange)
                     return std::unexpected(std::move(speedRange.error()));
                 auto cloudsJson = settings.query("planetHorizon.clouds");
                 if (!cloudsJson)
                     return std::unexpected(std::move(cloudsJson.error()));
-                auto images = json_to_string_list(*cloudsJson);
+                auto images = cloudsJson->as<StringList>();
                 if (!images)
                     return std::unexpected(std::move(images.error()));
 
@@ -136,7 +137,7 @@ SkyRenderDefinition::orbital_cloud_settings_() const {
                 }
             }
 
-            auto yCenter = settings.query_float("planetHorizon.yCenter");
+            auto yCenter = settings.query<float>("planetHorizon.yCenter");
             if (!yCenter)
                 return std::unexpected(std::move(yCenter.error()));
             auto const& scale = horizon_scale_();

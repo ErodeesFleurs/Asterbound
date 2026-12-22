@@ -3,6 +3,7 @@ import std;
 import star.string;
 import star.data_stream;
 import star.json;
+import star.json_codec;
 import star.json_extra;
 import star.poly;
 import star.math_common;
@@ -21,10 +22,8 @@ std::expected<PolyF, StarException> parse_region_polygon(Json const& json) {
     if (!hasPoly)
         return std::unexpected(std::move(hasPoly.error()));
     if (*hasPoly)
-        return json.get("polyRegion").and_then(json_to_polyf);
-    return json.get("rectRegion").and_then(json_to_rectf).transform([](RectF const& rect) {
-        return PolyF(rect);
-    });
+        return json.get<PolyF>("polyRegion");
+    return json.get<RectF>("rectRegion").transform([](RectF const& rect) { return PolyF(rect); });
 }
 
 bool finite_point(Vec2F const& point) {
@@ -137,13 +136,13 @@ json_to_physics_category_filter(Json const& json) {
         return std::unexpected(JsonException::format(
             "Cannot specify both a physics category whitelist and blacklist"));
     if (*whitelist) {
-        auto categories = json_to_string_set(**whitelist);
+        auto categories = json_decode<StringSet>(**whitelist);
         if (!categories)
             return std::unexpected(std::move(categories.error()));
         return PhysicsCategoryFilter::whitelist(std::move(*categories));
     }
     if (*blacklist) {
-        auto categories = json_to_string_set(**blacklist);
+        auto categories = json_decode<StringSet>(**blacklist);
         if (!categories)
             return std::unexpected(std::move(categories.error()));
         return PhysicsCategoryFilter::blacklist(std::move(*categories));
@@ -156,13 +155,13 @@ DirectionalForceRegion::from_json(Json const& json) {
     auto polygon = parse_region_polygon(json);
     if (!polygon)
         return std::unexpected(std::move(polygon.error()));
-    auto xTargetVelocity = json.opt_float("xTargetVelocity");
+    auto xTargetVelocity = json.opt<float>("xTargetVelocity");
     if (!xTargetVelocity)
         return std::unexpected(std::move(xTargetVelocity.error()));
-    auto yTargetVelocity = json.opt_float("yTargetVelocity");
+    auto yTargetVelocity = json.opt<float>("yTargetVelocity");
     if (!yTargetVelocity)
         return std::unexpected(std::move(yTargetVelocity.error()));
-    auto controlForce = json.get_float("controlForce");
+    auto controlForce = json.get<float>("controlForce");
     if (!controlForce)
         return std::unexpected(std::move(controlForce.error()));
     auto filter = json_to_physics_category_filter(json);
@@ -201,21 +200,21 @@ std::expected<RadialForceRegion, StarException> RadialForceRegion::from_json(Jso
     if (!centerConfig)
         return std::unexpected(std::move(centerConfig.error()));
     if (*centerConfig) {
-        auto parsed = json_to_vec2f(**centerConfig);
+        auto parsed = json_decode<Vec2F>(**centerConfig);
         if (!parsed)
             return std::unexpected(std::move(parsed.error()));
         center = *parsed;
     }
-    auto outerRadius = json.get_float("outerRadius");
+    auto outerRadius = json.get<float>("outerRadius");
     if (!outerRadius)
         return std::unexpected(std::move(outerRadius.error()));
-    auto innerRadius = json.get_float("innerRadius");
+    auto innerRadius = json.get<float>("innerRadius");
     if (!innerRadius)
         return std::unexpected(std::move(innerRadius.error()));
-    auto targetRadialVelocity = json.get_float("targetRadialVelocity");
+    auto targetRadialVelocity = json.get<float>("targetRadialVelocity");
     if (!targetRadialVelocity)
         return std::unexpected(std::move(targetRadialVelocity.error()));
-    auto controlForce = json.get_float("controlForce");
+    auto controlForce = json.get<float>("controlForce");
     if (!controlForce)
         return std::unexpected(std::move(controlForce.error()));
     auto filter = json_to_physics_category_filter(json);
@@ -253,13 +252,13 @@ std::expected<GradientForceRegion, StarException> GradientForceRegion::from_json
     auto polygon = parse_region_polygon(json);
     if (!polygon)
         return std::unexpected(std::move(polygon.error()));
-    auto gradient = json.get("gradient").and_then(json_to_line2f);
+    auto gradient = json.get<Line2F>("gradient");
     if (!gradient)
         return std::unexpected(std::move(gradient.error()));
-    auto baseTargetVelocity = json.get_float("baseTargetVelocity");
+    auto baseTargetVelocity = json.get<float>("baseTargetVelocity");
     if (!baseTargetVelocity)
         return std::unexpected(std::move(baseTargetVelocity.error()));
-    auto baseControlForce = json.get_float("baseControlForce");
+    auto baseControlForce = json.get<float>("baseControlForce");
     if (!baseControlForce)
         return std::unexpected(std::move(baseControlForce.error()));
     auto filter = json_to_physics_category_filter(json);
@@ -294,7 +293,7 @@ operator<<(DataStream& ds, GradientForceRegion const& gfr) {
 }
 
 std::expected<PhysicsForceRegion, StarException> json_to_physics_force_region(Json const& json) {
-    auto type = json.get_string("type");
+    auto type = json.get<String>("type");
     if (!type)
         return std::unexpected(std::move(type.error()));
     auto directional = type->equals_ignore_case("DirectionalForceRegion");

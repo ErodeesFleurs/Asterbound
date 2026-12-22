@@ -613,9 +613,9 @@ struct EntityQuery {
     [[nodiscard]] std::expected<void, StarException> read(LuaTable const& options);
 
     template <typename EntityT>
-    [[nodiscard]] std::expected<LuaTable, StarException>
-    run(World& world, LuaEngine& engine, std::optional<LuaTable> const& options,
-        Selector<EntityT> const& selector);
+    [[nodiscard]] std::expected<LuaTable, StarException> run(World& world, LuaEngine& engine,
+                                                             std::optional<LuaTable> const& options,
+                                                             Selector<EntityT> const& selector);
 };
 
 std::expected<void, StarException> EntityQuery::read(LuaTable const& options) {
@@ -718,9 +718,9 @@ std::expected<void, StarException> EntityQuery::read(LuaTable const& options) {
 }
 
 template <typename EntityT>
-std::expected<LuaTable, StarException>
-EntityQuery::run(World& world, LuaEngine& engine, std::optional<LuaTable> const& options,
-                 Selector<EntityT> const& selector) {
+std::expected<LuaTable, StarException> EntityQuery::run(World& world, LuaEngine& engine,
+                                                        std::optional<LuaTable> const& options,
+                                                        Selector<EntityT> const& selector) {
     // Caller-supplied tables are observable. Read them after all positional writes,
     // including any changes made by __newindex, in the original field order.
     if (options) {
@@ -832,7 +832,8 @@ EntityQuery::run(World& world, LuaEngine& engine, std::optional<LuaTable> const&
         return geometryMatches(snapshotGeometry(entity));
     };
     List<std::shared_ptr<Entity>> entities;
-    auto collect = [&](std::shared_ptr<Entity> const& entity) -> std::expected<void, StarException> {
+    auto collect =
+        [&](std::shared_ptr<Entity> const& entity) -> std::expected<void, StarException> {
         auto accepted = accepts(*entity);
         if (!accepted)
             return std::unexpected(std::move(accepted.error()));
@@ -2342,8 +2343,8 @@ std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& call
             callbacks.register_callback("entities",
                                         [&world](LuaEngine& engine, std::optional<LuaTable> options)
                                             -> std::expected<LuaTable, StarException> {
-                                            return EntityQuery{}.run<Entity>(world, engine,
-                                                                             options, {});
+                                            return EntityQuery{}.run<Entity>(world, engine, options,
+                                                                             {});
                                         });
         !result)
         return std::unexpected(std::move(result.error()));
@@ -3797,7 +3798,7 @@ std::expected<std::optional<EntityId>, StarException> world_callbacks::spawn_ite
     bool emptyItem = false;
     auto spawn = [&]() -> std::expected<std::optional<EntityId>, StarException> {
         auto descriptorResult =
-            itemType.is_type(Json::Type::String) ? itemType.to_string().and_then([&](String name) {
+            itemType.is_type(Json::Type::String) ? itemType.as<String>().and_then([&](String name) {
                 return ItemDescriptor::create(std::move(name), inputCount.value_or(1),
                                               inputParameters ? inputParameters : JsonObject());
             })
@@ -3902,7 +3903,7 @@ world_callbacks::spawn_monster(World& world, String const& typeName, Vec2F const
             auto levelConfig = parameters.get("level");
             if (!levelConfig)
                 return std::unexpected(std::move(levelConfig.error()));
-            auto parsedLevel = levelConfig->get().to_float();
+            auto parsedLevel = levelConfig->get().as<float>();
             if (!parsedLevel)
                 return std::unexpected(std::move(parsedLevel.error()));
             level = *parsedLevel;

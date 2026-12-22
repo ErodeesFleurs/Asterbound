@@ -120,7 +120,7 @@ std::expected<void, StarException> Tileset::export_tileset() const {
     if (!loaded)
         return std::unexpected(std::move(loaded.error()));
     Json root = std::move(*loaded);
-    auto properties = root.get_object("tileproperties", JsonObject{});
+    auto properties = root.get<JsonObject>("tileproperties", JsonObject{});
     if (!properties)
         return std::unexpected(std::move(properties.error()));
     JsonObject tileProperties = std::move(*properties), tileImages;
@@ -271,7 +271,7 @@ std::expected<std::pair<StringMap<std::size_t>, std::size_t>, StarException>
 Tileset::index_existing_tiles_(Json tileset) const {
     StringMap<std::size_t> existingTiles;
     std::size_t nextId = 0;
-    auto properties = tileset.get_object("tileproperties");
+    auto properties = tileset.get<JsonObject>("tileproperties");
     if (!properties)
         return std::unexpected(std::move(properties.error()));
     for (auto const& entry : *properties) {
@@ -282,7 +282,7 @@ Tileset::index_existing_tiles_(Json tileset) const {
         if (!containsName)
             return std::unexpected(std::move(containsName.error()));
         if (*containsName) {
-            auto name = entry.second.get_string("//name");
+            auto name = entry.second.get<String>("//name");
             if (!name)
                 return std::unexpected(std::move(name.error()));
             existingTiles[*name] = *id;

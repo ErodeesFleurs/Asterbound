@@ -50,7 +50,7 @@ CacheSelector::create(Json const& config, TerrainSelectorParameters const& param
     auto sourceType = json_detail::string_field(sourceConfig->get(), "type");
     if (!sourceType)
         return std::unexpected(std::move(sourceType.error()));
-    auto seedBias = sourceConfig->get().get_uint("seedBias", 0);
+    auto seedBias = sourceConfig->get().get<std::uint64_t>("seedBias", 0);
     if (!seedBias)
         return std::unexpected(std::move(seedBias.error()));
     TerrainSelectorParameters sourceParameters = parameters;
@@ -60,7 +60,7 @@ CacheSelector::create(Json const& config, TerrainSelectorParameters const& param
     if (!source)
         return std::unexpected(std::move(source.error()));
     result->source = std::move(*source);
-    auto cacheSize = config.get_uint("lruCacheSize", 20000);
+    auto cacheSize = config.get<std::uint64_t>("lruCacheSize", 20000);
     if (!cacheSize)
         return std::unexpected(std::move(cacheSize.error()));
     result->cache.set_capacity(*cacheSize);

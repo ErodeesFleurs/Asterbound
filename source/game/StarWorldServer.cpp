@@ -9,6 +9,7 @@ import star.format;
 import star.hash;
 import star.io_device;
 import star.json;
+import star.json_codec;
 import star.json_extra;
 import star.line;
 import star.list;
@@ -391,22 +392,18 @@ std::expected<void, StarException> WorldServer::init_lua(UniverseServer& univers
     auto result8 = assets->json("/worldserver.config:scriptContexts");
     if (!result8)
         return std::unexpected(std::move(result8.error()));
-    auto result9 = std::move(*result8).to_object();
-    if (!result9)
-        return std::unexpected(std::move(result9.error()));
-    for (auto&& p : std::move(*result9)) {
+    auto contexts = result8->iterate_object();
+    if (!contexts)
+        return std::unexpected(std::move(contexts.error()));
+    for (auto const& [name, scripts] : *contexts) {
         auto scriptComponent = std::make_shared<ScriptComponent>(this->root());
-        auto result10 = p.second.to_array();
-        if (!result10)
-            return std::unexpected(std::move(result10.error()));
-        auto result11 = json_to_string_list(std::move(*result10));
-        if (!result11)
-            return std::unexpected(std::move(result11.error()));
-        auto result12 = scriptComponent->set_scripts(std::move(*result11));
-        if (!result12)
-            return std::unexpected(std::move(result12.error()));
+        auto paths = scripts.as<StringList>();
+        if (!paths)
+            return std::unexpected(std::move(paths.error()));
+        if (auto set = scriptComponent->set_scripts(std::move(*paths)); !set)
+            return std::unexpected(std::move(set.error()));
 
-        scripts_.contexts.set(p.first, scriptComponent);
+        scripts_.contexts.set(name, scriptComponent);
         auto result13 = recover_lua_script_error(scriptComponent->init(*this));
         if (!result13)
             return std::unexpected(std::move(result13.error()));
@@ -630,7 +627,7 @@ WorldServer::add_client(ConnectionId clientId, SpawnTarget const& spawnTarget, b
             playerStart = metadata_.playerStart;
         }
     }
-    auto result43 = serverConfig_.get_int("playerStartInitialGenRadius");
+    auto result43 = serverConfig_.get<std::int64_t>("playerStartInitialGenRadius");
     if (!result43)
         return std::unexpected(std::move(result43.error()));
     RectF spawnRegion = RectF(playerStart, playerStart).padded(std::move(*result43));
@@ -1157,7 +1154,7 @@ WorldServer::handle_incoming_packets(ConnectionId clientId,
                 Json const& warpArg = entityMessagePacket->args[0];
                 bool valid = false;
                 if (warpArg.is_type(Json::Type::String)) {
-                    auto warpString = warpArg.to_string();
+                    auto warpString = warpArg.as<String>();
                     if (!warpString)
                         return std::unexpected(std::move(warpString.error()));
                     auto warpAction = parse_warp_action(*warpString);
@@ -2865,7 +2862,7 @@ std::expected<void, StarException> WorldServer::init_(ContentSnapshot const& con
     if (!result304)
         return std::unexpected(std::move(result304.error()));
     serverConfig_ = std::move(*result304);
-    auto navigationBudget = serverConfig_.get_int("navigationNodesPerTick", 0);
+    auto navigationBudget = serverConfig_.get<std::int64_t>("navigationNodesPerTick", 0);
     if (!navigationBudget)
         return std::unexpected(std::move(navigationBudget.error()));
     if (!std::in_range<unsigned>(*navigationBudget))
@@ -2896,10 +2893,10 @@ std::expected<void, StarException> WorldServer::init_(ContentSnapshot const& con
     if (!result306)
         return std::unexpected(std::move(result306.error()));
     scripts_.lua = std::move(*result306);
-    auto result307 = serverConfig_.get_float("luaGcPause");
+    auto result307 = serverConfig_.get<float>("luaGcPause");
     if (!result307)
         return std::unexpected(std::move(result307.error()));
-    auto result308 = serverConfig_.get_float("luaGcStepMultiplier");
+    auto result308 = serverConfig_.get<float>("luaGcStepMultiplier");
     if (!result308)
         return std::unexpected(std::move(result308.error()));
     scripts_.lua->tune_auto_garbage_collection(std::move(*result307), std::move(*result308));
@@ -2932,7 +2929,7 @@ std::expected<void, StarException> WorldServer::init_(ContentSnapshot const& con
     if (!normalTracker)
         return std::unexpected(std::move(normalTracker.error()));
     replication_.entityUpdateTimer = GameTimer(normalTracker->entity_update_delta());
-    auto checkInterval = serverConfig_.get_float("tileEntityBreakCheckInterval");
+    auto checkInterval = serverConfig_.get<float>("tileEntityBreakCheckInterval");
     if (!checkInterval)
         return std::unexpected(std::move(checkInterval.error()));
     tileEntityBreakCheckTimer_ = GameTimer(*checkInterval);
@@ -2987,7 +2984,7 @@ std::expected<void, StarException> WorldServer::init_(ContentSnapshot const& con
                     world.services().logger.info("Placing dungeon {}", dungeon.dungeon);
                 if (!result321)
                     return std::unexpected(std::move(result321.error()));
-                auto result322 = world.serverConfig_.get_int("spawnDungeonRetries");
+                auto result322 = world.serverConfig_.get<std::int64_t>("spawnDungeonRetries");
                 if (!result322)
                     return std::unexpected(std::move(result322.error()));
                 int retryCounter = std::move(*result322);
@@ -3057,7 +3054,7 @@ std::expected<void, StarException> WorldServer::init_(ContentSnapshot const& con
             world.metadata_.playerStart = std::move(*result328);
         }
 
-        auto result329 = world.serverConfig_.get_int("playerStartInitialGenRadius");
+        auto result329 = world.serverConfig_.get<std::int64_t>("playerStartInitialGenRadius");
         if (!result329)
             return std::unexpected(std::move(result329.error()));
         auto result330 = world.generate_region(
@@ -3087,10 +3084,7 @@ WorldServer::should_run_this_step_(UpdateTiming timingConfiguration) {
             NAMES{"wiringUpdate",      "liquidUpdate",     "fallingBlocksUpdate",
                   "blockDamageUpdate", "worldStorageTick", "worldStorageGenerate",
                   "environmentUpdate"};
-        auto configured = fidelityConfig_.get(NAMES[index]);
-        if (!configured)
-            return std::unexpected(std::move(configured.error()));
-        auto timing = json_to_vec2u(*configured);
+        auto timing = fidelityConfig_.get<Vec2U>(NAMES[index]);
         if (!timing)
             return std::unexpected(std::move(timing.error()));
         cached = std::move(*timing);
@@ -3112,7 +3106,7 @@ WorldServer::processing_limit_(ProcessingLimit limitConfiguration) {
         static constexpr std::array<std::string_view,
                                     static_cast<std::size_t>(ProcessingLimit::Count)>
             NAMES{"liquidEngineBackgroundProcessingLimit", "worldStorageGenerationLevelLimit"};
-        auto configured = fidelityConfig_.opt_uint(NAMES[index]);
+        auto configured = fidelityConfig_.opt<std::uint64_t>(NAMES[index]);
         if (!configured)
             return std::unexpected(std::move(configured.error()));
         cached.emplace(std::move(*configured));
@@ -4017,14 +4011,14 @@ std::expected<bool, StarException> WorldServer::exposed_to_weather(Vec2F const& 
         auto result452 = assets->json("/weather.config:weatherRayCheckDistance");
         if (!result452)
             return std::unexpected(std::move(result452.error()));
-        auto result453 = std::move(*result452).to_float();
+        auto result453 = std::move(*result452).as<float>();
         if (!result453)
             return std::unexpected(std::move(result453.error()));
         float weatherRayCheckDistance = std::move(*result453);
         auto result454 = assets->json("/weather.config:weatherRayCheckWindInfluence");
         if (!result454)
             return std::unexpected(std::move(result454.error()));
-        auto result455 = std::move(*result454).to_float();
+        auto result455 = std::move(*result454).as<float>();
         if (!result455)
             return std::unexpected(std::move(result455.error()));
         float weatherRayCheckWindInfluence = std::move(*result455);
@@ -4214,18 +4208,15 @@ void WorldServer::set_player_start(Vec2F const& startPosition, bool respawnInWor
 }
 
 std::expected<Vec2F, StarException> WorldServer::find_player_start_(std::optional<Vec2F> firstTry) {
-    auto result465 = serverConfig_.get("playerStartRegionSize");
-    if (!result465)
-        return std::unexpected(std::move(result465.error()));
-    auto result466 = json_to_vec2f(std::move(*result465));
+    auto result466 = serverConfig_.get<Vec2F>("playerStartRegionSize");
     if (!result466)
         return std::unexpected(std::move(result466.error()));
     Vec2F spawnRectSize = std::move(*result466);
-    auto result467 = serverConfig_.get_int("playerStartRegionMaximumVerticalSearch");
+    auto result467 = serverConfig_.get<std::int64_t>("playerStartRegionMaximumVerticalSearch");
     if (!result467)
         return std::unexpected(std::move(result467.error()));
     auto maximumVerticalSearch = std::move(*result467);
-    auto result468 = serverConfig_.get_int("playerStartRegionMaximumTries");
+    auto result468 = serverConfig_.get<std::int64_t>("playerStartRegionMaximumTries");
     if (!result468)
         return std::unexpected(std::move(result468.error()));
     auto maximumTries = std::move(*result468);
@@ -4312,18 +4303,15 @@ std::expected<Vec2F, StarException> WorldServer::find_player_start_(std::optiona
 }
 
 std::expected<Vec2F, StarException> WorldServer::find_player_space_start_(float targetX) {
-    auto result477 = serverConfig_.get("playerSpaceStartRegionSize");
-    if (!result477)
-        return std::unexpected(std::move(result477.error()));
-    auto result478 = json_to_vec2f(std::move(*result477));
+    auto result478 = serverConfig_.get<Vec2F>("playerSpaceStartRegionSize");
     if (!result478)
         return std::unexpected(std::move(result478.error()));
     Vec2F testRectSize = std::move(*result478);
-    auto result479 = serverConfig_.get_float("playerSpaceStartDistanceIncrement");
+    auto result479 = serverConfig_.get<float>("playerSpaceStartDistanceIncrement");
     if (!result479)
         return std::unexpected(std::move(result479.error()));
     auto distanceIncrement = std::move(*result479);
-    auto result480 = serverConfig_.get_int("playerSpaceStartMaximumTries");
+    auto result480 = serverConfig_.get<std::int64_t>("playerSpaceStartMaximumTries");
     if (!result480)
         return std::unexpected(std::move(result480.error()));
     auto maximumTries = std::move(*result480);

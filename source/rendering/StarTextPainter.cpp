@@ -5,6 +5,7 @@ import star.unicode;
 import star.optional;
 import star.memory;
 import star.json;
+import star.json_codec;
 import star.json_extra;
 import star.color;
 import star.font;
@@ -75,7 +76,7 @@ std::expected<TextPositioning, StarException> TextPositioning::create(Json const
     if (!pos)
         return std::unexpected(std::move(pos.error()));
     if (*pos) {
-        auto parsed = json_to_vec2f(**pos);
+        auto parsed = json_decode<Vec2F>(**pos);
         if (!parsed)
             return std::unexpected(std::move(parsed.error()));
         result.pos = *parsed;
@@ -85,11 +86,11 @@ std::expected<TextPositioning, StarException> TextPositioning::create(Json const
     if (!anchors)
         return std::unexpected(std::move(anchors.error()));
     std::tie(result.hAnchor, result.vAnchor) = *anchors;
-    auto wrap = v.opt_uint("wrapWidth");
+    auto wrap = v.opt<std::uint64_t>("wrapWidth");
     if (!wrap)
         return std::unexpected(std::move(wrap.error()));
     result.wrapWidth = *wrap;
-    auto limit = v.opt_uint("charLimit");
+    auto limit = v.opt<std::uint64_t>("charLimit");
     if (!limit)
         return std::unexpected(std::move(limit.error()));
     result.charLimit = *limit;
@@ -573,13 +574,13 @@ std::expected<void, StarException> TextPainter::reload_fonts() {
     auto config = assets.json("/interface.config:font");
     if (!config)
         return std::unexpected(std::move(config.error()));
-    auto defaultName = config->get_string("defaultFont");
+    auto defaultName = config->get<String>("defaultFont");
     if (!defaultName)
         return std::unexpected(std::move(defaultName.error()));
-    auto fallbackName = config->get_string("fallbackFont");
+    auto fallbackName = config->get<String>("fallbackFont");
     if (!fallbackName)
         return std::unexpected(std::move(fallbackName.error()));
-    auto emojiName = config->get_string("emojiFont");
+    auto emojiName = config->get<String>("emojiFont");
     if (!emojiName)
         return std::unexpected(std::move(emojiName.error()));
     for (auto extension : std::array<std::string_view, 2>{"ttf", "woff2"}) {
@@ -602,7 +603,7 @@ std::expected<void, StarException> TextPainter::reload_fonts() {
             if (!options)
                 return std::unexpected(std::move(options.error()));
             if (*options) {
-                auto threshold = (**options).get_uint("alphaThreshold", 0);
+                auto threshold = (**options).get<std::uint64_t>("alphaThreshold", 0);
                 if (!threshold)
                     return std::unexpected(std::move(threshold.error()));
                 if (!std::in_range<std::uint8_t>(*threshold))
@@ -666,31 +667,33 @@ TextPainter::compile_command_(std::string_view command) {
 std::expected<void, StarException> TextPainter::apply_command_(Command const& command) {
     using Kind = Command::Kind;
     switch (command.kind) {
-    case Kind::Ignore:
-        break;
-    case Kind::Reset:
-        return set_text_style(savedRenderSettings_)
-            .transform([](std::reference_wrapper<TextStyle>) {});
-    case Kind::Set:
-        savedRenderSettings_ = renderSettings_;
-        break;
-    case Kind::Shadow:
-        renderSettings_.shadow = std::get<Color>(command.value).to_rgba();
-        break;
-    case Kind::Font:
-        return set_font(std::get<String>(command.value));
-    case Kind::Front:
-        renderSettings_.directives = std::get<Directives>(command.value);
-        break;
-    case Kind::Back:
-        renderSettings_.backDirectives = std::get<Directives>(command.value);
-        break;
-    case Kind::Tint: {
-        auto color = std::get<Color>(command.value);
-        color.set_alpha_f(color.alpha_f() * static_cast<float>(savedRenderSettings_.color[3]) / 255);
-        renderSettings_.color = color.to_rgba();
-        break;
-    }
+        case Kind::Ignore:
+            break;
+        case Kind::Reset:
+            return set_text_style(savedRenderSettings_)
+                .transform([](std::reference_wrapper<TextStyle>) {});
+        case Kind::Set:
+            savedRenderSettings_ = renderSettings_;
+            break;
+        case Kind::Shadow:
+            renderSettings_.shadow = std::get<Color>(command.value).to_rgba();
+            break;
+        case Kind::Font:
+            return set_font(std::get<String>(command.value));
+        case Kind::Front:
+            renderSettings_.directives = std::get<Directives>(command.value);
+            break;
+        case Kind::Back:
+            renderSettings_.backDirectives = std::get<Directives>(command.value);
+            break;
+        case Kind::Tint:
+            {
+                auto color = std::get<Color>(command.value);
+                color.set_alpha_f(color.alpha_f() *
+                                  static_cast<float>(savedRenderSettings_.color[3]) / 255);
+                renderSettings_.color = color.to_rgba();
+                break;
+            }
     }
     return {};
 }

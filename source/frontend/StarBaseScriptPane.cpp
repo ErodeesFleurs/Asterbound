@@ -1,6 +1,7 @@
 import std;
 import star.format;
 import star.json;
+import star.json_codec;
 import star.json_extra;
 import star.strong_typedef;
 import star.data_stream;
@@ -114,7 +115,7 @@ std::expected<void, StarException> BaseScriptPane::init(Json config, bool constr
         hasBase = *contains;
     }
     if (hasBase) {
-        auto path = config.get_string("baseConfig");
+        auto path = config.get<String>("baseConfig");
         if (!path)
             return std::unexpected(std::move(path.error()));
         auto baseConfig = (*assets)->fetch_json(*path);
@@ -127,7 +128,7 @@ std::expected<void, StarException> BaseScriptPane::init(Json config, bool constr
             return std::unexpected(std::move(fetched.error()));
         resolvedConfig = std::move(*fetched);
     }
-    auto interactive = resolvedConfig.get_bool("interactive", true);
+    auto interactive = resolvedConfig.get<bool>("interactive", true);
     if (!interactive)
         return std::unexpected(std::move(interactive.error()));
     paneInteractive = *interactive;
@@ -139,7 +140,7 @@ std::expected<void, StarException> BaseScriptPane::init(Json config, bool constr
     auto callbacksJson = resolvedConfig.get("scriptWidgetCallbacks", JsonArray{});
     if (!callbacksJson)
         return std::unexpected(std::move(callbacksJson.error()));
-    auto callbacks = json_to_string_list(*callbacksJson);
+    auto callbacks = callbacksJson->as<StringList>();
     if (!callbacks)
         return std::unexpected(std::move(callbacks.error()));
     for (auto const& callbackName : *callbacks) {
@@ -278,7 +279,7 @@ std::expected<bool, StarException> BaseScriptPane::send_event(InputEvent const& 
     }
     // GuiClose must dismiss even when the canvas does not implement it.
     if (context().has_action(event, InterfaceAction::GuiClose)) {
-        auto dismissable = resolvedConfig.get_bool("dismissable", true);
+        auto dismissable = resolvedConfig.get<bool>("dismissable", true);
         if (!dismissable)
             return std::unexpected(std::move(dismissable.error()));
         if (*dismissable) {
@@ -314,7 +315,7 @@ bool BaseScriptPane::interactive() const {
 std::expected<std::shared_ptr<Pane>, StarException>
 BaseScriptPane::build_script_tooltip(Json const& value) {
     if (value.is_type(Json::Type::String)) {
-        auto text = value.to_string();
+        auto text = value.as<String>();
         if (!text)
             return std::unexpected(std::move(text.error()));
         return simple_tooltip_builder::build_tooltip(context(), *text);
@@ -417,7 +418,7 @@ BaseScriptPane::shift_item_from_inventory(std::shared_ptr<Item> const& input) {
         return std::unexpected(std::move(database.error()));
     ItemDescriptor descriptor;
     if ((**result).type() == Json::Type::Bool) {
-        auto accepted = (**result).to_bool();
+        auto accepted = (**result).as<bool>();
         if (!accepted)
             return std::unexpected(std::move(accepted.error()));
         if (!*accepted)
@@ -446,7 +447,7 @@ std::expected<void, StarException> BaseScriptPane::construct(Json config) {
     if (!dimensions)
         return std::unexpected(std::move(dimensions.error()));
     if (*dimensions) {
-        auto configuredSize = json_to_vec2i(**dimensions);
+        auto configuredSize = json_decode<Vec2I>(**dimensions);
         if (!configuredSize)
             return std::unexpected(std::move(configuredSize.error()));
         set_size(*configuredSize);
@@ -455,11 +456,11 @@ std::expected<void, StarException> BaseScriptPane::construct(Json config) {
         // enlarge them. Only widget-only panes need bounds inferred from children.
         determine_size_from_children();
     }
-    auto clicks = resolvedConfig.get_object("canvasClickCallbacks", {});
+    auto clicks = resolvedConfig.get<JsonObject>("canvasClickCallbacks", {});
     if (!clicks)
         return std::unexpected(std::move(clicks.error()));
     for (auto const& pair : *clicks) {
-        auto callback = pair.second.to_string();
+        auto callback = pair.second.as<String>();
         if (!callback)
             return std::unexpected(std::move(callback.error()));
         auto canvas = find_child<CanvasWidget>(pair.first);
@@ -470,11 +471,11 @@ std::expected<void, StarException> BaseScriptPane::construct(Json config) {
                 GUIBuilderException::format("Missing canvas widget '{}'", pair.first));
         canvasClickCallbacks.set(std::move(*canvas), std::move(*callback));
     }
-    auto keys = resolvedConfig.get_object("canvasKeyCallbacks", {});
+    auto keys = resolvedConfig.get<JsonObject>("canvasKeyCallbacks", {});
     if (!keys)
         return std::unexpected(std::move(keys.error()));
     for (auto const& pair : *keys) {
-        auto callback = pair.second.to_string();
+        auto callback = pair.second.as<String>();
         if (!callback)
             return std::unexpected(std::move(callback.error()));
         auto canvas = find_child<CanvasWidget>(pair.first);
@@ -488,13 +489,13 @@ std::expected<void, StarException> BaseScriptPane::construct(Json config) {
     auto scriptsJson = resolvedConfig.get("scripts", JsonArray());
     if (!scriptsJson)
         return std::unexpected(std::move(scriptsJson.error()));
-    auto scripts = json_to_string_list(*scriptsJson);
+    auto scripts = scriptsJson->as<StringList>();
     if (!scripts)
         return std::unexpected(std::move(scripts.error()));
     auto configured = script.set_scripts(std::move(*scripts));
     if (!configured)
         return std::unexpected(std::move(configured.error()));
-    auto delta = resolvedConfig.get_uint("scriptDelta", 1);
+    auto delta = resolvedConfig.get<std::uint64_t>("scriptDelta", 1);
     if (!delta)
         return std::unexpected(std::move(delta.error()));
     script.set_update_delta(*delta);

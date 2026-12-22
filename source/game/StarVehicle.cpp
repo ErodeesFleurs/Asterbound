@@ -1,4 +1,5 @@
 import star.json;
+import star.json_codec;
 import star.json_extra;
 import star.id_map;
 import star.casting;
@@ -144,18 +145,18 @@ std::expected<void, StarException> Vehicle::initialize_(Root& rootContext, Json 
         return std::unexpected(std::move(movementController.error()));
     movementController_ = std::move(*movementController);
 
-    auto typeName = baseConfig_.get_string("name");
+    auto typeName = baseConfig_.get<String>("name");
     if (!typeName)
         return std::unexpected(std::move(typeName.error()));
     typeName_ = std::move(*typeName);
 
-    auto persistent = config_value_("persistent", false).and_then(&Json::to_bool);
+    auto persistent = config_value_("persistent", false).and_then(&Json::as<bool>);
     if (!persistent)
         return std::unexpected(std::move(persistent.error()));
     set_persistent(*persistent);
 
     auto clientModeName =
-        config_value_("clientEntityMode", "ClientSlaveOnly").and_then(&Json::to_string);
+        config_value_("clientEntityMode", "ClientSlaveOnly").and_then(&Json::as<String>);
     if (!clientModeName)
         return std::unexpected(std::move(clientModeName.error()));
     auto clientMode = enum_value<CLIENT_ENTITY_MODE_NAMES>(*clientModeName);
@@ -163,34 +164,34 @@ std::expected<void, StarException> Vehicle::initialize_(Root& rootContext, Json 
         return std::unexpected(std::move(clientMode.error()));
     clientEntityMode_ = *clientMode;
 
-    auto script = config_value_("script").and_then(&Json::to_string);
+    auto script = config_value_("script").and_then(&Json::as<String>);
     if (!script)
         return std::unexpected(std::move(script.error()));
     if (auto loaded = scriptComponent_.set_script(AssetPath::relative_to(path, *script)); !loaded)
         return std::unexpected(std::move(loaded.error()));
 
-    auto scriptDelta = config_value_("scriptDelta", 1).and_then(&Json::to_uint);
+    auto scriptDelta = config_value_("scriptDelta", 1).and_then(&Json::as<std::uint64_t>);
     if (!scriptDelta)
         return std::unexpected(std::move(scriptDelta.error()));
     scriptComponent_.set_update_delta(*scriptDelta);
 
-    auto boundBox = config_value_("boundBox").and_then(json_to_rectf);
+    auto boundBox = config_value_("boundBox").and_then(json_decode<RectF>);
     if (!boundBox)
         return std::unexpected(std::move(boundBox.error()));
     boundBox_ = *boundBox;
 
-    auto slaveTimeout = config_value_("slaveControlTimeout").and_then(&Json::to_float);
+    auto slaveTimeout = config_value_("slaveControlTimeout").and_then(&Json::as<float>);
     if (!slaveTimeout)
         return std::unexpected(std::move(slaveTimeout.error()));
     slaveControlTimeout_ = *slaveTimeout;
 
     auto receiveExtraControls =
-        config_value_("receiveExtraControls", false).and_then(&Json::to_bool);
+        config_value_("receiveExtraControls", false).and_then(&Json::as<bool>);
     if (!receiveExtraControls)
         return std::unexpected(std::move(receiveExtraControls.error()));
     receiveExtraControls_ = *receiveExtraControls;
 
-    auto slaveHeartbeat = config_value_("slaveControlHeartbeat").and_then(&Json::to_float);
+    auto slaveHeartbeat = config_value_("slaveControlHeartbeat").and_then(&Json::as<float>);
     if (!slaveHeartbeat)
         return std::unexpected(std::move(slaveHeartbeat.error()));
     slaveHeartbeatTimer_ = GameTimer(*slaveHeartbeat);
@@ -207,12 +208,12 @@ std::expected<void, StarException> Vehicle::initialize_(Root& rootContext, Json 
         damageTeam_.set(EntityDamageTeam{});
     }
 
-    auto interactive = config_value_("interactive", true).and_then(&Json::to_bool);
+    auto interactive = config_value_("interactive", true).and_then(&Json::as<bool>);
     if (!interactive)
         return std::unexpected(std::move(interactive.error()));
     interactive_.set(*interactive);
 
-    auto baseLayerName = config_value_("baseRenderLayer", "Vehicle").and_then(&Json::to_string);
+    auto baseLayerName = config_value_("baseRenderLayer", "Vehicle").and_then(&Json::as<String>);
     if (!baseLayerName)
         return std::unexpected(std::move(baseLayerName.error()));
     auto baseLayer = parse_render_layer(*baseLayerName);
@@ -224,7 +225,7 @@ std::expected<void, StarException> Vehicle::initialize_(Root& rootContext, Json 
     if (!overrideLayerConfig)
         return std::unexpected(std::move(overrideLayerConfig.error()));
     if (!overrideLayerConfig->is_null()) {
-        auto overrideLayerName = overrideLayerConfig->to_string();
+        auto overrideLayerName = overrideLayerConfig->as<String>();
         if (!overrideLayerName)
             return std::unexpected(std::move(overrideLayerName.error()));
         auto overrideLayer = parse_render_layer(*overrideLayerName);
@@ -234,7 +235,7 @@ std::expected<void, StarException> Vehicle::initialize_(Root& rootContext, Json 
     }
 
     auto animationScript =
-        config_value_("animationScript").and_then([](Json&& value) { return value.opt_string(); });
+        config_value_("animationScript").and_then([](Json&& value) { return value.opt<String>(); });
     if (!animationScript)
         return std::unexpected(std::move(animationScript.error()));
     if (*animationScript) {
@@ -277,7 +278,7 @@ std::expected<void, StarException> Vehicle::initialize_(Root& rootContext, Json 
     if (!globalTags)
         return std::unexpected(std::move(globalTags.error()));
     for (auto const& [tag, value] : *globalTags) {
-        auto text = value.to_string();
+        auto text = value.as<String>();
         if (!text)
             return std::unexpected(std::move(text.error()));
         networkedAnimator_->set_global_tag(tag, std::move(*text));
@@ -292,7 +293,7 @@ std::expected<void, StarException> Vehicle::initialize_(Root& rootContext, Json 
         if (!tags)
             return std::unexpected(std::move(tags.error()));
         for (auto const& [tag, value] : *tags) {
-            auto text = value.to_string();
+            auto text = value.as<String>();
             if (!text)
                 return std::unexpected(std::move(text.error()));
             networkedAnimator_->set_part_tag(part, tag, std::move(*text));
@@ -361,45 +362,46 @@ std::expected<void, StarException> Vehicle::parse_lounge_positions_() {
         return std::unexpected(std::move(positions.error()));
     for (auto const& [name, config] : *positions) {
         auto& position = loungePositions_[name];
-        auto part = config.get_string("part");
+        auto part = config.get<String>("part");
         if (!part)
             return std::unexpected(std::move(part.error()));
         position.part = std::move(*part);
 
-        auto partAnchor = config.get_string("partAnchor");
+        auto partAnchor = config.get<String>("partAnchor");
         if (!partAnchor)
             return std::unexpected(std::move(partAnchor.error()));
         position.partAnchor = std::move(*partAnchor);
 
         auto exitBottomOffset =
             config.get("exitBottomOffset", Json{}).and_then([](Json const& value) {
-                return json_to_optional<Vec2F>(value, json_to_vec2f);
+                return json_to_optional<Vec2F>(value, json_decode<Vec2F>);
             });
         if (!exitBottomOffset)
             return std::unexpected(std::move(exitBottomOffset.error()));
         position.exitBottomOffset = *exitBottomOffset;
 
-        auto armorCosmeticOverrides = config.get_object("armorCosmeticOverrides", JsonObject{});
+        auto armorCosmeticOverrides =
+            config.get<JsonObject>("armorCosmeticOverrides", JsonObject{});
         if (!armorCosmeticOverrides)
             return std::unexpected(std::move(armorCosmeticOverrides.error()));
         position.armorCosmeticOverrides = std::move(*armorCosmeticOverrides);
 
-        auto cursorOverride = config.opt_string("cursorOverride");
+        auto cursorOverride = config.opt<String>("cursorOverride");
         if (!cursorOverride)
             return std::unexpected(std::move(cursorOverride.error()));
         position.cursorOverride = std::move(*cursorOverride);
 
-        auto cameraFocus = config.get_bool("cameraFocus", false);
+        auto cameraFocus = config.get<bool>("cameraFocus", false);
         if (!cameraFocus)
             return std::unexpected(std::move(cameraFocus.error()));
         position.cameraFocus = *cameraFocus;
 
-        auto enabled = config.get_bool("enabled", true);
+        auto enabled = config.get<bool>("enabled", true);
         if (!enabled)
             return std::unexpected(std::move(enabled.error()));
         position.enabled.set(*enabled);
 
-        auto orientationName = config.opt_string("orientation");
+        auto orientationName = config.opt<String>("orientation");
         if (!orientationName)
             return std::unexpected(std::move(orientationName.error()));
         if (*orientationName) {
@@ -409,17 +411,17 @@ std::expected<void, StarException> Vehicle::parse_lounge_positions_() {
             position.orientation.set(*orientation);
         }
 
-        auto emote = config.opt_string("emote");
+        auto emote = config.opt<String>("emote");
         if (!emote)
             return std::unexpected(std::move(emote.error()));
         position.emote.set(std::move(*emote));
 
-        auto dance = config.opt_string("dance");
+        auto dance = config.opt<String>("dance");
         if (!dance)
             return std::unexpected(std::move(dance.error()));
         position.dance.set(std::move(*dance));
 
-        auto directives = config.opt_string("directives");
+        auto directives = config.opt<String>("directives");
         if (!directives)
             return std::unexpected(std::move(directives.error()));
         position.directives.set(std::move(*directives));
@@ -433,7 +435,7 @@ std::expected<void, StarException> Vehicle::parse_lounge_positions_() {
             return std::unexpected(std::move(statusEffects.error()));
         position.statusEffects.set(std::move(*statusEffects));
 
-        auto suppressTools = config.opt_bool("suppressTools");
+        auto suppressTools = config.opt<bool>("suppressTools");
         if (!suppressTools)
             return std::unexpected(std::move(suppressTools.error()));
         position.suppressTools = *suppressTools;
@@ -452,11 +454,11 @@ std::expected<void, StarException> Vehicle::parse_moving_collisions_() {
         if (!parsed)
             return std::unexpected(std::move(parsed.error()));
         collision.movingCollision = std::move(*parsed);
-        auto attachToPart = config.opt_string("attachToPart");
+        auto attachToPart = config.opt<String>("attachToPart");
         if (!attachToPart)
             return std::unexpected(std::move(attachToPart.error()));
         collision.attachToPart = std::move(*attachToPart);
-        auto enabled = config.get_bool("enabled", true);
+        auto enabled = config.get<bool>("enabled", true);
         if (!enabled)
             return std::unexpected(std::move(enabled.error()));
         collision.enabled.set(*enabled);
@@ -474,11 +476,11 @@ std::expected<void, StarException> Vehicle::parse_force_regions_() {
         if (!force)
             return std::unexpected(std::move(force.error()));
         region.forceRegion = std::move(*force);
-        auto attachToPart = config.opt_string("attachToPart");
+        auto attachToPart = config.opt<String>("attachToPart");
         if (!attachToPart)
             return std::unexpected(std::move(attachToPart.error()));
         region.attachToPart = std::move(*attachToPart);
-        auto enabled = config.get_bool("enabled", true);
+        auto enabled = config.get<bool>("enabled", true);
         if (!enabled)
             return std::unexpected(std::move(enabled.error()));
         region.enabled.set(*enabled);
@@ -496,11 +498,11 @@ std::expected<void, StarException> Vehicle::parse_damage_sources_() {
         if (!damage)
             return std::unexpected(std::move(damage.error()));
         source.damageSource = std::move(*damage);
-        auto attachToPart = config.opt_string("attachToPart");
+        auto attachToPart = config.opt<String>("attachToPart");
         if (!attachToPart)
             return std::unexpected(std::move(attachToPart.error()));
         source.attachToPart = std::move(*attachToPart);
-        auto enabled = config.get_bool("enabled", true);
+        auto enabled = config.get<bool>("enabled", true);
         if (!enabled)
             return std::unexpected(std::move(enabled.error()));
         source.enabled.set(*enabled);
@@ -556,11 +558,11 @@ std::expected<void, StarException> Vehicle::disk_load(Json const& diskStore) {
     if (!damageTeam)
         return std::unexpected(std::move(damageTeam.error()));
     damageTeam_.set(std::move(*damageTeam));
-    auto persistent = diskStore.get_bool("persistent");
+    auto persistent = diskStore.get<bool>("persistent");
     if (!persistent)
         return std::unexpected(std::move(persistent.error()));
     set_persistent(*persistent);
-    auto scriptStorage = diskStore.get_object("scriptStorage");
+    auto scriptStorage = diskStore.get<JsonObject>("scriptStorage");
     if (!scriptStorage)
         return std::unexpected(std::move(scriptStorage.error()));
     if (auto stored = scriptComponent_.set_script_storage(std::move(*scriptStorage)); !stored)
@@ -1016,7 +1018,7 @@ MessageResponseResult Vehicle::receive_message(ConnectionId connectionId, String
     auto seatArg = args.at(0);
     if (!seatArg)
         return std::unexpected(std::move(seatArg.error()));
-    auto seatIndex = seatArg->get().to_uint();
+    auto seatIndex = seatArg->get().as<std::uint64_t>();
     if (!seatIndex)
         return std::unexpected(std::move(seatIndex.error()));
     auto seat = loungePositions_.value_at(*seatIndex);
@@ -1072,13 +1074,13 @@ MessageResponseResult Vehicle::receive_message(ConnectionId connectionId, String
             }
         case Command::Aim:
             {
-                auto x = firstArg->get().to_float();
+                auto x = firstArg->get().as<float>();
                 if (!x)
                     return std::unexpected(std::move(x.error()));
                 auto yArg = args.at(2);
                 if (!yArg)
                     return std::unexpected(std::move(yArg.error()));
-                auto y = yArg->get().to_float();
+                auto y = yArg->get().as<float>();
                 if (!y)
                     return std::unexpected(std::move(y.error()));
                 seat->get().masterAimPosition = {*x, *y};
@@ -1176,7 +1178,7 @@ Vehicle::lounge_anchor(std::size_t positionIndex) const {
         networkedAnimator_->part_property(positionConfig.part, positionConfig.partAnchor);
     if (!result1132)
         return std::unexpected(std::move(result1132.error()));
-    auto result1133 = json_to_vec2f(std::move(*result1132));
+    auto result1133 = result1132->as<Vec2F>();
     if (!result1133)
         return std::unexpected(std::move(result1133.error()));
     Vec2F partAnchor = std::move(*result1133);

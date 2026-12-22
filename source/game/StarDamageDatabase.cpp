@@ -59,7 +59,7 @@ std::expected<void, StarException> DamageDatabase::load_elemental_types_(Assets 
 
     elementalTypes_.reserve(entries->get().size());
     for (auto const& [name, element] : entries->get()) {
-        auto resistance = element.get_string("resistanceStat");
+        auto resistance = element.get<String>("resistanceStat");
         if (!resistance)
             return std::unexpected(std::move(resistance.error()));
         auto particleConfig = element.get("damageNumberParticles");
@@ -75,7 +75,7 @@ std::expected<void, StarException> DamageDatabase::load_elemental_types_(Assets 
             auto hitType = enum_value<HIT_TYPE_NAMES>(hitName);
             if (!hitType)
                 return std::unexpected(std::move(hitType.error()));
-            auto particleName = particle.to_string();
+            auto particleName = particle.as<String>();
             if (!particleName)
                 return std::unexpected(std::move(particleName.error()));
             damageNumberParticles.set(*hitType, std::move(*particleName));
@@ -91,7 +91,7 @@ std::expected<void, StarException> DamageDatabase::register_damage_kind_(Assets 
     auto config = assets.json(path);
     if (!config)
         return std::unexpected(std::move(config.error()));
-    auto key = config->get_string("kind").and_then(CaseInsensitiveString::create);
+    auto key = config->get<String>("kind").and_then(CaseInsensitiveString::create);
     if (!key)
         return std::unexpected(std::move(key.error()));
     auto const& name = key->string();

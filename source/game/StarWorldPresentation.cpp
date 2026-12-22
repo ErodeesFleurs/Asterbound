@@ -126,14 +126,14 @@ WorldClient::WorldPresentation::WorldPresentation(Root& root)
 
 std::expected<void, StarException>
 WorldClient::WorldPresentation::configure_timers(Json const& config) {
-    auto result3 = config.get_float("worldDimTime");
+    auto result3 = config.get<float>("worldDimTime");
     if (!result3)
         return std::unexpected(std::move(result3.error()));
     worldDimTimer = GameTimer((std::move(*result3)));
     worldDimTimer.set_done();
     worldDimLevel = 0.0f;
 
-    auto result4 = config.get_float("parallaxFadeTime");
+    auto result4 = config.get<float>("parallaxFadeTime");
     if (!result4)
         return std::unexpected(std::move(result4.error()));
     parallaxFadeTimer = GameTimer((std::move(*result4)));
@@ -144,45 +144,45 @@ WorldClient::WorldPresentation::configure_timers(Json const& config) {
 std::expected<void, StarException>
 WorldClient::WorldPresentation::configure_effects(Root& root, Assets const& assets,
                                                   Json const& config) {
-    auto result8 = config.get_object("blockDamageParticle");
+    auto result8 = config.get<JsonObject>("blockDamageParticle");
     if (!result8)
         return std::unexpected(std::move(result8.error()));
     auto result9 = Particle::create(root, (std::move(*result8)));
     if (!result9)
         return std::unexpected(std::move(result9.error()));
     blockDamageParticle = (std::move(*result9));
-    auto result10 = config.get_object("blockDamageParticleVariance");
+    auto result10 = config.get<JsonObject>("blockDamageParticleVariance");
     if (!result10)
         return std::unexpected(std::move(result10.error()));
     auto result11 = Particle::create(root, (std::move(*result10)));
     if (!result11)
         return std::unexpected(std::move(result11.error()));
     blockDamageParticleVariance = (std::move(*result11));
-    auto result12 = config.get_float("blockDamageParticleProbability");
+    auto result12 = config.get<float>("blockDamageParticleProbability");
     if (!result12)
         return std::unexpected(std::move(result12.error()));
     blockDamageParticleProbability = (std::move(*result12));
 
-    auto result13 = config.get_object("blockDingParticle");
+    auto result13 = config.get<JsonObject>("blockDingParticle");
     if (!result13)
         return std::unexpected(std::move(result13.error()));
     auto result14 = Particle::create(root, (std::move(*result13)));
     if (!result14)
         return std::unexpected(std::move(result14.error()));
     blockDingParticle = (std::move(*result14));
-    auto result15 = config.get_object("blockDingParticleVariance");
+    auto result15 = config.get<JsonObject>("blockDingParticleVariance");
     if (!result15)
         return std::unexpected(std::move(result15.error()));
     auto result16 = Particle::create(root, (std::move(*result15)));
     if (!result16)
         return std::unexpected(std::move(result16.error()));
     blockDingParticleVariance = (std::move(*result16));
-    auto result17 = config.get_float("blockDingParticleProbability");
+    auto result17 = config.get<float>("blockDingParticleProbability");
     if (!result17)
         return std::unexpected(std::move(result17.error()));
     blockDingParticleProbability = (std::move(*result17));
 
-    auto batchDuration = config.get_float("damageNotificationBatchDuration");
+    auto batchDuration = config.get<float>("damageNotificationBatchDuration");
     if (!batchDuration)
         return std::unexpected(std::move(batchDuration.error()));
     damageNotificationBatchDuration = std::chrono::duration<float>(*batchDuration);
@@ -190,14 +190,14 @@ WorldClient::WorldPresentation::configure_effects(Root& root, Assets const& asse
     auto result19 = assets.json("/interface.config:ambientTrackFadeInTime");
     if (!result19)
         return std::unexpected(std::move(result19.error()));
-    auto result20 = (std::move(*result19)).to_float();
+    auto result20 = (std::move(*result19)).as<float>();
     if (!result20)
         return std::unexpected(std::move(result20.error()));
     ambientSounds_.set_track_fade_in_time(*result20);
     auto result21 = assets.json("/interface.config:ambientTrackSwitchGrace");
     if (!result21)
         return std::unexpected(std::move(result21.error()));
-    auto result22 = (std::move(*result21)).to_float();
+    auto result22 = (std::move(*result21)).as<float>();
     if (!result22)
         return std::unexpected(std::move(result22.error()));
     ambientSounds_.set_track_switch_grace(*result22);
@@ -205,14 +205,14 @@ WorldClient::WorldPresentation::configure_effects(Root& root, Assets const& asse
     auto result23 = assets.json("/interface.config:musicTrackSwitchGrace");
     if (!result23)
         return std::unexpected(std::move(result23.error()));
-    auto result24 = (std::move(*result23)).to_float();
+    auto result24 = (std::move(*result23)).as<float>();
     if (!result24)
         return std::unexpected(std::move(result24.error()));
     musicTrack_.set_track_switch_grace(*result24);
     auto result25 = assets.json("/interface.config:musicTrackFadeInTime");
     if (!result25)
         return std::unexpected(std::move(result25.error()));
-    auto result26 = (std::move(*result25)).to_float();
+    auto result26 = (std::move(*result25)).as<float>();
     if (!result26)
         return std::unexpected(std::move(result26.error()));
     musicTrack_.set_track_fade_in_time(*result26);
@@ -1065,7 +1065,7 @@ WorldClient::highlight_settings_(std::shared_ptr<Assets const> const& assets,
             summary.asset = path.utf8();
             return std::unexpected(std::move(error).with_summary(std::move(summary)));
         }
-        auto value = field->to_float();
+        auto value = field->template as<float>();
         if (!value)
             return std::unexpected(std::move(value.error()));
         values[i] = *value;
@@ -1195,7 +1195,7 @@ WorldClient::render(WorldRenderData& renderData, unsigned bufferTiles,
         auto result60 = (std::move(*result59))->get("interactiveHighlight");
         if (!result60)
             return std::unexpected(std::move(result60.error()));
-        auto result61 = (std::move(*result60)).to_bool();
+        auto result61 = (std::move(*result60)).as<bool>();
         if (!result61)
             return std::unexpected(std::move(result61.error()));
         if ((std::move(*result61))) {
@@ -1744,14 +1744,12 @@ std::expected<void, StarException> WorldClient::WorldPresentation::prepare_light
         return std::unexpected(std::move(configuration.error()));
     auto settings = (*configuration)->current_configuration();
     auto mode = settings.get("newLighting", Json{}).and_then([](Json const& value) {
-        return value.opt_bool();
+        return value.opt<bool>();
     });
     if (!mode)
         return std::unexpected(std::move(mode.error()));
     bool newLighting = mode->value_or(true);
-    auto monochrome = settings.get("monochromeLighting", Json{}).and_then([](Json const& value) {
-        return value.to_bool();
-    });
+    auto monochrome = settings.get("monochromeLighting", Json{}).and_then(&Json::as<bool>);
     if (!monochrome)
         return std::unexpected(std::move(monochrome.error()));
     auto assets = content.get<Assets>();
@@ -1765,27 +1763,27 @@ std::expected<void, StarException> WorldClient::WorldPresentation::prepare_light
     if (auto begun = calculator.begin(lightRange, *monochrome, *rawConfig, newLighting); !begun)
         return begun;
     if (!gatherLights_.empty()) {
-        auto water = settings.get_bool("waterEffects", false);
+        auto water = settings.get<bool>("waterEffects", false);
         if (!water)
             return std::unexpected(std::move(water.error()));
-        auto enhanced = settings.get_bool("enhancedLighting", false);
+        auto enhanced = settings.get<bool>("enhancedLighting", false);
         if (!enhanced)
             return std::unexpected(std::move(enhanced.error()));
         bool collect = *water;
         if (*enhanced && !collect) {
-            auto shadows = settings.get_bool("terrainShadows", true);
+            auto shadows = settings.get<bool>("terrainShadows", true);
             if (!shadows)
                 return std::unexpected(std::move(shadows.error()));
-            auto bounce = settings.get_bool("terrainBounce", true);
+            auto bounce = settings.get<bool>("terrainBounce", true);
             if (!bounce)
                 return std::unexpected(std::move(bounce.error()));
             collect = *shadows || *bounce;
         }
         if (collect) {
-            auto spreadReach = rawConfig->get_float("spreadMaxAir");
+            auto spreadReach = rawConfig->get<float>("spreadMaxAir");
             if (!spreadReach)
                 return std::unexpected(std::move(spreadReach.error()));
-            auto pointReach = rawConfig->get_float("pointMaxAir");
+            auto pointReach = rawConfig->get<float>("pointMaxAir");
             if (!pointReach)
                 return std::unexpected(std::move(pointReach.error()));
             collect_surface_lights(renderData, lightRange, gatherLights_, *monochrome, newLighting,

@@ -2,6 +2,7 @@ import star.inventory_types;
 import star.performance;
 import star.json_extra;
 import star.json;
+import star.json_codec;
 import star.random;
 import star.casting;
 import star.bi_map;
@@ -137,14 +138,14 @@ std::expected<void, StarException> Npc::initialize_() {
     auto result4 = assets->json("/npcs/npc.config:emoteCooldown");
     if (!result4)
         return std::unexpected(std::move(result4.error()));
-    auto result5 = std::move(*result4).to_float();
+    auto result5 = std::move(*result4).as<float>();
     if (!result5)
         return std::unexpected(std::move(result5.error()));
     emoteCooldownTimer_ = GameTimer(std::move(*result5));
     auto result6 = assets->json("/npcs/npc.config:blinkInterval");
     if (!result6)
         return std::unexpected(std::move(result6.error()));
-    auto result7 = json_to_vec2f(std::move(*result6));
+    auto result7 = result6->as<Vec2F>();
     if (!result7)
         return std::unexpected(std::move(result7.error()));
     blinkInterval_ = std::move(*result7);
@@ -152,13 +153,13 @@ std::expected<void, StarException> Npc::initialize_() {
     auto result8 = assets->json("/quests/quests.config:defaultIndicatorOffset");
     if (!result8)
         return std::unexpected(std::move(result8.error()));
-    auto result9 = json_to_vec2f(std::move(*result8));
+    auto result9 = result8->as<Vec2F>();
     if (!result9)
         return std::unexpected(std::move(result9.error()));
     questIndicatorOffset_ = std::move(*result9);
 
     if (npcVariant.overrides) {
-        auto result10 = npcVariant.overrides.get_string("clientEntityMode", "ClientSlaveOnly");
+        auto result10 = npcVariant.overrides.get<String>("clientEntityMode", "ClientSlaveOnly");
         if (!result10)
             return std::unexpected(std::move(result10.error()));
         auto mode = enum_value<CLIENT_ENTITY_MODE_NAMES>(*result10);
@@ -241,7 +242,7 @@ std::expected<void, StarException> Npc::initialize_() {
     auto result27 = assets->json("/npcs/npc.config:hitDamageNotificationLimit");
     if (!result27)
         return std::unexpected(std::move(result27.error()));
-    auto result28 = std::move(*result27).to_int();
+    auto result28 = std::move(*result27).as<std::int64_t>();
     if (!result28)
         return std::unexpected(std::move(result28.error()));
     hitDamageNotificationLimit_ = std::move(*result28);
@@ -294,10 +295,7 @@ std::expected<void, StarException> Npc::load_state_(Json const& diskStore) {
     if (!result35)
         return std::unexpected(std::move(result35.error()));
 
-    auto result36 = diskStore.get("aimPosition");
-    if (!result36)
-        return std::unexpected(std::move(result36.error()));
-    auto result37 = json_to_vec2f(std::move(*result36));
+    auto result37 = diskStore.get<Vec2F>("aimPosition");
     if (!result37)
         return std::unexpected(std::move(result37.error()));
     auto aimPosition = std::move(*result37);
@@ -306,7 +304,7 @@ std::expected<void, StarException> Npc::load_state_(Json const& diskStore) {
     auto result38 = humanoid();
     if (!result38)
         return std::unexpected(std::move(result38.error()));
-    auto result39 = diskStore.get_string("humanoidState");
+    auto result39 = diskStore.get<String>("humanoidState");
     if (!result39)
         return std::unexpected(std::move(result39.error()));
     auto result40 = enum_value<Humanoid::STATE_NAMES>(*result39);
@@ -319,7 +317,7 @@ std::expected<void, StarException> Npc::load_state_(Json const& diskStore) {
     auto result42 = humanoid();
     if (!result42)
         return std::unexpected(std::move(result42.error()));
-    auto result43 = diskStore.get_string("humanoidEmoteState");
+    auto result43 = diskStore.get<String>("humanoidEmoteState");
     if (!result43)
         return std::unexpected(std::move(result43.error()));
     auto result44 = enum_value<HUMANOID_EMOTE_NAMES>(*result43);
@@ -329,15 +327,15 @@ std::expected<void, StarException> Npc::load_state_(Json const& diskStore) {
     if (!result45)
         return std::unexpected(std::move(result45.error()));
 
-    auto result46 = diskStore.get_bool("isInteractive");
+    auto result46 = diskStore.get<bool>("isInteractive");
     if (!result46)
         return std::unexpected(std::move(result46.error()));
     isInteractive_.set(std::move(*result46));
-    auto result47 = diskStore.get_bool("shifting");
+    auto result47 = diskStore.get<bool>("shifting");
     if (!result47)
         return std::unexpected(std::move(result47.error()));
     shifting_.set(std::move(*result47));
-    auto result48 = diskStore.get_bool("damageOnTouch", false);
+    auto result48 = diskStore.get<bool>("damageOnTouch", false);
     if (!result48)
         return std::unexpected(std::move(result48.error()));
     damageOnTouch_.set(std::move(*result48));
@@ -362,19 +360,19 @@ std::expected<void, StarException> Npc::load_state_(Json const& diskStore) {
     if (!result54)
         return std::unexpected(std::move(result54.error()));
 
-    auto result55 = diskStore.get_bool("disableWornArmor");
+    auto result55 = diskStore.get<bool>("disableWornArmor");
     if (!result55)
         return std::unexpected(std::move(result55.error()));
     disableWornArmor_.set(std::move(*result55));
 
-    auto result56 = diskStore.get_object("scriptStorage");
+    auto result56 = diskStore.get<JsonObject>("scriptStorage");
     if (!result56)
         return std::unexpected(std::move(result56.error()));
     auto result57 = scriptComponent_.set_script_storage(std::move(*result56));
     if (!result57)
         return std::unexpected(std::move(result57.error()));
 
-    auto result58 = diskStore.opt_string("uniqueId");
+    auto result58 = diskStore.opt<String>("uniqueId");
     if (!result58)
         return std::unexpected(std::move(result58.error()));
     set_unique_id(std::move(*result58));
@@ -393,22 +391,19 @@ std::expected<void, StarException> Npc::load_state_(Json const& diskStore) {
         }
     }
 
-    auto result62 = diskStore.opt_string("deathParticleBurst");
+    auto result62 = diskStore.opt<String>("deathParticleBurst");
     if (!result62)
         return std::unexpected(std::move(result62.error()));
     deathParticleBurst_.set(std::move(*result62));
 
-    auto result63 = diskStore.get_array("dropPools");
-    if (!result63)
-        return std::unexpected(std::move(result63.error()));
-    auto result64 = json_to_string_list(std::move(*result63));
-    if (!result64)
-        return std::unexpected(std::move(result64.error()));
-    dropPools_.set(std::move(*result64));
+    auto dropPools = diskStore.get<StringList>("dropPools");
+    if (!dropPools)
+        return std::unexpected(std::move(dropPools.error()));
+    dropPools_.set(std::move(*dropPools));
 
     blinkCooldownTimer_ = GameTimer();
 
-    auto result65 = diskStore.get_bool("aggressive");
+    auto result65 = diskStore.get<bool>("aggressive");
     if (!result65)
         return std::unexpected(std::move(result65.error()));
     aggressive_.set(std::move(*result65));
@@ -802,7 +797,7 @@ Npc::write_net_state(std::uint64_t fromVersion, NetCompatibilityRules rules) {
     {
         bool condition166 = static_cast<bool>(npcVariant_.overrides);
         if (condition166) {
-            auto result165 = npcVariant_.overrides.get_bool("overrideNetPoly", false);
+            auto result165 = npcVariant_.overrides.get<bool>("overrideNetPoly", false);
             if (!result165)
                 return std::unexpected(std::move(result165.error()));
             condition166 = static_cast<bool>(std::move(*result165));

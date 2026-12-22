@@ -320,9 +320,7 @@ std::expected<float, StarException> adjacent_gap(GuiContext& context) {
     auto assets = context.root().assets();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
-    return (*assets)
-        ->json("/interface.config:bringAdjacentWindowGap")
-        .and_then([](Json const& gap) { return gap.to_float(); });
+    return (*assets)->json("/interface.config:bringAdjacentWindowGap").and_then(&Json::as<float>);
 }
 
 template <typename ScriptHost>
@@ -477,7 +475,7 @@ std::expected<void, StarException> MainInterface::bind_player_panes_() {
     if (!mmUpgrade)
         return std::unexpected(std::move(mmUpgrade.error()));
     auto mmUpgradeConfig =
-        mmUpgrade->get_string("scriptPane", "/interface/scripted/mmupgrade/mmupgradegui.config");
+        mmUpgrade->get<String>("scriptPane", "/interface/scripted/mmupgrade/mmupgradegui.config");
     if (!mmUpgradeConfig)
         return std::unexpected(std::move(mmUpgradeConfig.error()));
     auto upgradePane = ScriptPane::create(context(), client_, *mmUpgradeConfig);
@@ -487,8 +485,8 @@ std::expected<void, StarException> MainInterface::bind_player_panes_() {
     if (!collections)
         return std::unexpected(std::move(collections.error()));
     auto collectionConfig =
-        collections->get_string("scriptPane",
-                                "/interface/scripted/collections/collectionsgui.config");
+        collections->get<String>("scriptPane",
+                                 "/interface/scripted/collections/collectionsgui.config");
     if (!collectionConfig)
         return std::unexpected(std::move(collectionConfig.error()));
     auto collectionsPane = ScriptPane::create(context(), client_, *collectionConfig);
@@ -558,7 +556,7 @@ std::expected<void, StarException> MainInterface::init_character_swap_() {
             auto moveToFrontConfig = (*configuration)->get("characterSwapMovesToFront", false);
             if (!moveToFrontConfig)
                 return std::unexpected(std::move(moveToFrontConfig.error()));
-            auto moveToFront = moveToFrontConfig->to_bool();
+            auto moveToFront = moveToFrontConfig->as<bool>();
             if (!moveToFront)
                 return std::unexpected(std::move(moveToFront.error()));
             if (*moveToFront) {
@@ -568,7 +566,7 @@ std::expected<void, StarException> MainInterface::init_character_swap_() {
             auto dismissAfterSwapConfig = (*configuration)->get("characterSwapDismisses", false);
             if (!dismissAfterSwapConfig)
                 return std::unexpected(std::move(dismissAfterSwapConfig.error()));
-            auto dismissAfterSwap = dismissAfterSwapConfig->to_bool();
+            auto dismissAfterSwap = dismissAfterSwapConfig->as<bool>();
             if (!dismissAfterSwap)
                 return std::unexpected(std::move(dismissAfterSwap.error()));
             if (*dismissAfterSwap)
@@ -604,7 +602,7 @@ std::expected<void, StarException> MainInterface::init_character_swap_() {
     auto dismissAfterSwapConfig = (*configuration)->get("characterSwapDismisses", false);
     if (!dismissAfterSwapConfig)
         return std::unexpected(std::move(dismissAfterSwapConfig.error()));
-    auto dismissAfterSwap = dismissAfterSwapConfig->to_bool();
+    auto dismissAfterSwap = dismissAfterSwapConfig->as<bool>();
     if (!dismissAfterSwap)
         return std::unexpected(std::move(dismissAfterSwap.error()));
     (*toggleDismiss)->set_checked(*dismissAfterSwap);
@@ -1186,11 +1184,11 @@ std::expected<void, StarException> MainInterface::open_merchant_window(Json cons
             return {};
         }
     }
-    auto openWithInventory = config.get_bool("openWithInventory", true);
+    auto openWithInventory = config.get<bool>("openWithInventory", true);
     if (!openWithInventory)
         return std::unexpected(std::move(openWithInventory.error()));
     auto closeWithInventory =
-        config.get_bool("closeWithInventory", !paneManager_.is_displayed(inventoryWindow_));
+        config.get<bool>("closeWithInventory", !paneManager_.is_displayed(inventoryWindow_));
     if (!closeWithInventory)
         return std::unexpected(std::move(closeWithInventory.error()));
     auto window = MerchantPane::create(context(), client_->world_client(), client_->main_player(),
@@ -1534,7 +1532,7 @@ MainInterface::handle_interact_action(InteractAction interactAction) {
             return std::unexpected(std::move(gap.error()));
         return paneManager_.bring_pane_adjacent(inventoryWindow_, containerPane_, *gap);
     } else if (interactAction.type == InteractActionType::SitDown) {
-        auto index = interactAction.data.to_uint();
+        auto index = interactAction.data.as<std::uint64_t>();
         if (!index)
             return std::unexpected(std::move(index.error()));
         auto lounged = client_->main_player()->lounge(interactAction.entityId, *index);
@@ -1669,16 +1667,16 @@ MainInterface::handle_interact_action(InteractAction interactAction) {
         auto reject = [&](StarException const& error) {
             return context().root().logger().warn("Ignoring malformed ShowPopup: {}", error.what());
         };
-        auto message = interactAction.data.get_string("message");
+        auto message = interactAction.data.get<String>("message");
         if (!message)
             return reject(message.error());
-        auto title = interactAction.data.get_string("title", "");
+        auto title = interactAction.data.get<String>("title", "");
         if (!title)
             return reject(title.error());
-        auto subtitle = interactAction.data.get_string("subtitle", "");
+        auto subtitle = interactAction.data.get<String>("subtitle", "");
         if (!subtitle)
             return reject(subtitle.error());
-        auto sound = interactAction.data.opt_string("sound");
+        auto sound = interactAction.data.opt<String>("sound");
         if (!sound)
             return reject(sound.error());
         JsonObject payload{{"message", std::move(*message)},
@@ -1700,10 +1698,10 @@ MainInterface::handle_interact_action(InteractAction interactAction) {
             return std::unexpected(std::move(pane.error()));
         return display_script_pane_(*pane, sourceEntity);
     } else if (interactAction.type == InteractActionType::Message) {
-        auto type = interactAction.data.get_string("messageType");
+        auto type = interactAction.data.get<String>("messageType");
         if (!type)
             return std::unexpected(std::move(type.error()));
-        auto arguments = interactAction.data.get_array("messageArgs");
+        auto arguments = interactAction.data.get<JsonArray>("messageArgs");
         if (!arguments)
             return std::unexpected(std::move(arguments.error()));
         auto owner = connection_for_entity(interactAction.entityId);
@@ -1991,7 +1989,7 @@ std::expected<void, StarException> MainInterface::update(float dt) {
                         auto received = ChatReceivedMessage::create(**message);
                         if (!received)
                             return std::unexpected(std::move(received.error()));
-                        auto showPane = sayAction.config.get_bool("showPane", false);
+                        auto showPane = sayAction.config.get<bool>("showPane", false);
                         if (!showPane)
                             return std::unexpected(std::move(showPane.error()));
                         auto added = add_chat_messages({std::move(*received)}, *showPane);
@@ -2592,7 +2590,7 @@ MainInterface::display_script_pane_(std::shared_ptr<ScriptPane>& scriptPane,
     if (sourceEntity != NULL_ENTITY_ID)
         interactionScriptPanes_[sourceEntity] = scriptPane;
     PaneLayer layer = PaneLayer::Window;
-    auto layerName = scriptPane->config().opt_string("paneLayer");
+    auto layerName = scriptPane->config().opt<String>("paneLayer");
     if (!layerName)
         return std::unexpected(std::move(layerName.error()));
     if (*layerName) {

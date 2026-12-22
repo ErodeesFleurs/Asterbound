@@ -113,8 +113,7 @@ Flashlight::create(Root& root, Json const& config, String const& directory,
     auto initialized = item->initialize(config, directory, parameters);
     if (!initialized)
         return std::unexpected(std::move(initialized.error()));
-    auto image =
-        item->instance_value("image").and_then([](Json const& value) { return value.to_string(); });
+    auto image = item->instance_value("image").and_then(&Json::as<String>);
     if (!image)
         return std::unexpected(std::move(image.error()));
     item->image_ = AssetPath::relative_to(directory, *image);

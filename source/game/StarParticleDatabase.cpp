@@ -48,7 +48,7 @@ parse_particle_definition(Root& root, Json const& definition, String const& rela
 
 std::expected<std::shared_ptr<ParticleConfig>, StarException>
 ParticleConfig::create(Root& root, Json const& config) {
-    auto kind = config.get_string("kind");
+    auto kind = config.get<String>("kind");
     if (!kind)
         return std::unexpected(std::move(kind.error()));
     auto definition = config.query("definition");

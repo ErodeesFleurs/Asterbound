@@ -1,5 +1,6 @@
 import star.lua_root;
 import star.json;
+import star.json_codec;
 import star.json_extra;
 import std;
 import star.string;
@@ -200,7 +201,7 @@ std::expected<void, StarException> Statistics::process_local_batch_() {
 }
 
 std::expected<Statistics::Stat, StarException> Statistics::Stat::from_json(Json const& json) {
-    auto type = json.get_string("type");
+    auto type = json.get<String>("type");
     if (!type)
         return std::unexpected(std::move(type.error()));
     auto value = json.get("value");
@@ -334,7 +335,7 @@ std::expected<void, StarException> Statistics::read_statistics_() {
         auto names = storage->get("achievements", JsonArray{});
         if (!names)
             return std::unexpected(std::move(names.error()));
-        auto achievements = json_to_string_set(*names);
+        auto achievements = names->as<StringSet>();
         if (!achievements)
             return std::unexpected(std::move(achievements.error()));
         stats_ = std::move(parsedStats);

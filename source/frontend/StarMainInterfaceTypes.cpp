@@ -1,6 +1,8 @@
 import std;
 import star.format;
 import star.json;
+import star.json_codec;
+import star.vector;
 import star.json_extra;
 import star.list;
 import star.image_processing;
@@ -85,7 +87,7 @@ MainInterfaceConfig::load_from_assets(GuiContext& context) {
         auto json = (*assets)->json("/interface.config:itemCountRightAnchor");
         if (!json)
             return std::unexpected(std::move(json.error()));
-        auto value = json_to_vec2i(*json);
+        auto value = json->as<Vec2I>();
         if (!value)
             return std::unexpected(std::move(value.error()));
         config->itemCountRightAnchor = std::move(*value);
@@ -94,7 +96,7 @@ MainInterfaceConfig::load_from_assets(GuiContext& context) {
         auto json = (*assets)->json("/interface.config:inventoryItemMouseOffset");
         if (!json)
             return std::unexpected(std::move(json.error()));
-        auto value = json_to_vec2i(*json);
+        auto value = json->as<Vec2I>();
         if (!value)
             return std::unexpected(std::move(value.error()));
         config->inventoryItemMouseOffset = std::move(*value);
@@ -104,7 +106,7 @@ MainInterfaceConfig::load_from_assets(GuiContext& context) {
         auto json = (*assets)->json("/interface.config:renderVirtualCursor");
         if (!json)
             return std::unexpected(std::move(json.error()));
-        auto value = json->to_bool();
+        auto value = json->as<bool>();
         if (!value)
             return std::unexpected(std::move(value.error()));
         config->renderVirtualCursor = std::move(*value);
@@ -120,7 +122,7 @@ MainInterfaceConfig::load_from_assets(GuiContext& context) {
         auto json = (*assets)->json("/interface.config:debugOffset");
         if (!json)
             return std::unexpected(std::move(json.error()));
-        auto value = json_to_vec2i(*json);
+        auto value = json->as<Vec2I>();
         if (!value)
             return std::unexpected(std::move(value.error()));
         config->debugOffset = std::move(*value);
@@ -138,7 +140,7 @@ MainInterfaceConfig::load_from_assets(GuiContext& context) {
         auto json = (*assets)->json("/interface.config:debugSpatialClearTime");
         if (!json)
             return std::unexpected(std::move(json.error()));
-        auto value = json->to_float();
+        auto value = json->as<float>();
         if (!value)
             return std::unexpected(std::move(value.error()));
         config->debugSpatialClearTime = std::move(*value);
@@ -147,7 +149,7 @@ MainInterfaceConfig::load_from_assets(GuiContext& context) {
         auto json = (*assets)->json("/interface.config:debugMapClearTime");
         if (!json)
             return std::unexpected(std::move(json.error()));
-        auto value = json->to_float();
+        auto value = json->as<float>();
         if (!value)
             return std::unexpected(std::move(value.error()));
         config->debugMapClearTime = std::move(*value);
@@ -156,7 +158,7 @@ MainInterfaceConfig::load_from_assets(GuiContext& context) {
         auto json = (*assets)->json("/interface.config:debugBackgroundColor");
         if (!json)
             return std::unexpected(std::move(json.error()));
-        auto value = json_to_color(*json);
+        auto value = json->as<Color>();
         if (!value)
             return std::unexpected(std::move(value.error()));
         config->debugBackgroundColor = std::move(*value);
@@ -165,7 +167,7 @@ MainInterfaceConfig::load_from_assets(GuiContext& context) {
         auto json = (*assets)->json("/interface.config:debugBackgroundPad");
         if (!json)
             return std::unexpected(std::move(json.error()));
-        auto value = json->to_uint();
+        auto value = json->as<std::uint64_t>();
         if (!value)
             return std::unexpected(std::move(value.error()));
         config->debugBackgroundPad = std::move(*value);
@@ -182,7 +184,7 @@ MainInterfaceConfig::load_from_assets(GuiContext& context) {
         if (!entries)
             return std::unexpected(std::move(entries.error()));
         for (auto const& pair : *entries) {
-            auto commands = json_to_string_list(pair.second);
+            auto commands = json_decode<StringList>(pair.second);
             if (!commands)
                 return std::unexpected(std::move(commands.error()));
             auto added = config->macroCommands.add(pair.first, std::move(*commands));

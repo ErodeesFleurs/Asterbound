@@ -195,7 +195,7 @@ std::expected<String, StarException> saved_marker(TestUniverse const& universe, 
     return VersionedJson::read_file(File::relative_to(directory, id.hex() + ".player"))
         .and_then([](VersionedJson const& save) { return save.content.get("genericProperties"); })
         .and_then([](Json const& properties) {
-            return properties.get_string("characterSessionMarker", "");
+            return properties.get<String>("characterSessionMarker", "");
         });
 }
 
@@ -280,7 +280,7 @@ const GameTestRegistration CREATE_TEMPORARY(
         EXPECT_FALSE(temporary->has_item(*item, true));
         EXPECT_FALSE(temporary->log().intro_complete());
         EXPECT_TRUE(temporary->get_generic_property("characterSessionMarker").is_null());
-        EXPECT_EQ(temporary->get_generic_property("characterSessionRole").get_bool("enabled"),
+        EXPECT_EQ(temporary->get_generic_property("characterSessionRole").get<bool>("enabled"),
                   true);
         auto createdIdentity = temporary->identity().to_json();
         ASSERT_TRUE(createdIdentity) << createdIdentity.error().what();
@@ -296,9 +296,9 @@ const GameTestRegistration CREATE_TEMPORARY(
 
         auto removed = run_request(universe, Operation::Remove, *id);
         ASSERT_TRUE(removed) << removed.error().what();
-        EXPECT_EQ(removed->get_bool("temporary"), true);
-        EXPECT_EQ(removed->get_bool("loaded"), false);
-        EXPECT_EQ(removed->get_bool("inWorld"), false);
+        EXPECT_EQ(removed->get<bool>("temporary"), true);
+        EXPECT_EQ(removed->get<bool>("loaded"), false);
+        EXPECT_EQ(removed->get<bool>("inWorld"), false);
         EXPECT_EQ(context->eval<bool>("return state(first:result().uuid) == nil and "
                                       "state(second:result().uuid).temporary"),
                   true);
@@ -335,15 +335,15 @@ const GameTestRegistration CONTROL_TEMPORARY(
         ASSERT_TRUE(settled) << settled.error().what();
         auto created = completed(creating);
         ASSERT_TRUE(created) << created.error().what();
-        auto id = created->get_string("uuid").and_then(
+        auto id = created->get<String>("uuid").and_then(
             [](String const& hex) { return Uuid::from_hex(hex.utf8()); });
         ASSERT_TRUE(id) << id.error().what();
         auto temporary = secondary(*client, *id);
         ASSERT_TRUE(temporary);
         auto controlled = run_request(universe, Operation::Control, *id);
         ASSERT_TRUE(controlled) << controlled.error().what();
-        EXPECT_EQ(controlled->get_bool("controlled"), true);
-        EXPECT_EQ(controlled->get_bool("temporary"), true);
+        EXPECT_EQ(controlled->get<bool>("controlled"), true);
+        EXPECT_EQ(controlled->get<bool>("temporary"), true);
         EXPECT_EQ(client->main_player(), temporary);
         EXPECT_EQ(client->client_context()->player_uuid(), originalUuid);
         EXPECT_EQ(client->switch_player(originalUuid), true);
@@ -412,7 +412,7 @@ const GameTestRegistration ADD_CONTROL_REMOVE(
         auto alternate = secondary(*client, *alternateUuid);
         ASSERT_TRUE(alternate);
         auto alternateEntity = alternate->entity_id();
-        EXPECT_EQ(added->get_int("entityId"), alternateEntity);
+        EXPECT_EQ(added->get<std::int64_t>("entityId"), alternateEntity);
         EXPECT_NE(alternateEntity, originalEntity);
         EXPECT_TRUE(alternate->is_master());
         EXPECT_EQ(universe.world_client()->entity(alternateEntity), alternate);
@@ -427,7 +427,7 @@ const GameTestRegistration ADD_CONTROL_REMOVE(
         alternate->set_generic_property("characterSessionMarker", "alternate edit");
         auto controlled = run_request(universe, Operation::Control, *alternateUuid);
         ASSERT_TRUE(controlled) << controlled.error().what();
-        EXPECT_EQ(controlled->get_bool("controlled"), true);
+        EXPECT_EQ(controlled->get<bool>("controlled"), true);
         EXPECT_EQ(client->main_player(), alternate);
         EXPECT_EQ(secondary(*client, originalUuid), original);
         EXPECT_EQ(universe.world_client()->client_state().player_id(), alternateEntity);
@@ -496,7 +496,7 @@ const GameTestRegistration ORDERED_CHARACTER_ROSTER(
             if (!settled)
                 return std::unexpected(std::move(settled.error()));
             return completed(requested)
-                .and_then([](Json const& state) { return state.get_string("uuid"); })
+                .and_then([](Json const& state) { return state.get<String>("uuid"); })
                 .and_then([](String const& hex) { return Uuid::from_hex(hex.utf8()); });
         };
         auto firstTemporaryId = createTemporary();
@@ -523,15 +523,15 @@ const GameTestRegistration ORDERED_CHARACTER_ROSTER(
         auto expectRow = [&](std::size_t index, Uuid const& id, String const& name,
                              std::optional<EntityId> entityId, bool temporary, bool focused) {
             auto const& row = (*roster)[index];
-            EXPECT_EQ(row.get_string("uuid"), id.hex());
-            EXPECT_EQ(row.get_string("name"), name);
-            EXPECT_EQ(row.get_string("species"), original->species());
-            EXPECT_EQ(row.get_bool("loaded"), entityId.has_value());
-            EXPECT_EQ(row.get_bool("inWorld"), entityId.has_value());
-            EXPECT_EQ(row.get_bool("temporary"), temporary);
-            EXPECT_EQ(row.get_bool("controlled"), focused);
+            EXPECT_EQ(row.get<String>("uuid"), id.hex());
+            EXPECT_EQ(row.get<String>("name"), name);
+            EXPECT_EQ(row.get<String>("species"), original->species());
+            EXPECT_EQ(row.get<bool>("loaded"), entityId.has_value());
+            EXPECT_EQ(row.get<bool>("inWorld"), entityId.has_value());
+            EXPECT_EQ(row.get<bool>("temporary"), temporary);
+            EXPECT_EQ(row.get<bool>("controlled"), focused);
             if (entityId)
-                EXPECT_EQ(row.get_int("entityId"), *entityId);
+                EXPECT_EQ(row.get<std::int64_t>("entityId"), *entityId);
             else
                 EXPECT_FALSE(row.get("entityId"));
         };

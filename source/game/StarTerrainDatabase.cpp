@@ -29,19 +29,19 @@ TerrainSelectorParameters::TerrainSelectorParameters(RandomService& random) {
 std::expected<TerrainSelectorParameters, StarException>
 TerrainSelectorParameters::create(Json const& v) {
     TerrainSelectorParameters result;
-    auto worldWidth = v.get_uint("worldWidth");
+    auto worldWidth = v.get<std::uint64_t>("worldWidth");
     if (!worldWidth)
         return std::unexpected(std::move(worldWidth.error()));
     result.worldWidth = *worldWidth;
-    auto baseHeight = v.get_float("baseHeight");
+    auto baseHeight = v.get<float>("baseHeight");
     if (!baseHeight)
         return std::unexpected(std::move(baseHeight.error()));
     result.baseHeight = *baseHeight;
-    auto seed = v.get_uint("seed");
+    auto seed = v.get<std::uint64_t>("seed");
     if (!seed)
         return std::unexpected(std::move(seed.error()));
     result.seed = *seed;
-    auto commonality = v.get_float("commonality");
+    auto commonality = v.get<float>("commonality");
     if (!commonality)
         return std::unexpected(std::move(commonality.error()));
     result.commonality = *commonality;
@@ -82,7 +82,7 @@ TerrainDatabase::create(Assets const& assets) {
         auto config = assets.json(path);
         if (!config)
             return std::unexpected(std::move(config.error()));
-        auto name = config->get_string("name");
+        auto name = config->get<String>("name");
         if (!name)
             return std::unexpected(std::move(name.error()));
         auto selectorType = std::cref(type);

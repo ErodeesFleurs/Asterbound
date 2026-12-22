@@ -29,11 +29,11 @@ optional_asset_path(Json const& config, String const& key, String const& source)
 std::expected<UniqueStatusEffectConfig, StarException> parse_unique_effect(Json const& config,
                                                                            String const& path) {
     UniqueStatusEffectConfig effect;
-    auto name = config.get_string("name");
+    auto name = config.get<String>("name");
     if (!name)
         return std::unexpected(std::move(name.error()));
     effect.name = std::move(*name);
-    auto blockingStat = config.opt_string("blockingStat");
+    auto blockingStat = config.opt<String>("blockingStat");
     if (!blockingStat)
         return std::unexpected(std::move(blockingStat.error()));
     effect.blockingStat = std::move(*blockingStat);
@@ -46,7 +46,7 @@ std::expected<UniqueStatusEffectConfig, StarException> parse_unique_effect(Json 
         static Json const emptyConfig = JsonObject{};
         effect.effectConfig = emptyConfig;
     }
-    auto duration = config.get_float("defaultDuration", 0.0f);
+    auto duration = config.get<float>("defaultDuration", 0.0f);
     if (!duration)
         return std::unexpected(std::move(duration.error()));
     effect.defaultDuration = *duration;
@@ -65,7 +65,7 @@ std::expected<UniqueStatusEffectConfig, StarException> parse_unique_effect(Json 
             effect.scripts.push_back(AssetPath::relative_to(path, script->get()));
         }
     }
-    auto delta = config.get_uint("scriptDelta", 1);
+    auto delta = config.get<std::uint64_t>("scriptDelta", 1);
     if (!delta)
         return std::unexpected(std::move(delta.error()));
     if (!std::in_range<unsigned>(*delta))
@@ -76,11 +76,11 @@ std::expected<UniqueStatusEffectConfig, StarException> parse_unique_effect(Json 
     if (!animation)
         return std::unexpected(std::move(animation.error()));
     effect.animationConfig = std::move(*animation);
-    auto label = config.get_string("label", "");
+    auto label = config.get<String>("label", "");
     if (!label)
         return std::unexpected(std::move(label.error()));
     effect.label = std::move(*label);
-    auto description = config.get_string("description", "");
+    auto description = config.get<String>("description", "");
     if (!description)
         return std::unexpected(std::move(description.error()));
     effect.description = std::move(*description);

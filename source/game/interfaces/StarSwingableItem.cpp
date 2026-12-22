@@ -70,19 +70,19 @@ std::expected<void, StarException> SwingableItem::initialize_swingable(Json cons
 }
 
 std::expected<void, StarException> SwingableItem::set_params(Json const& params) {
-    auto start = params.get_float("swingStart", 60);
+    auto start = params.get<float>("swingStart", 60);
     if (!start)
         return std::unexpected(std::move(start.error()));
     swingStart = *start * std::numbers::pi / 180;
-    auto finish = params.get_float("swingFinish", -40);
+    auto finish = params.get<float>("swingFinish", -40);
     if (!finish)
         return std::unexpected(std::move(finish.error()));
     swingFinish = *finish * std::numbers::pi / 180;
-    auto factor = params.get_float("swingAimFactor", 1);
+    auto factor = params.get<float>("swingAimFactor", 1);
     if (!factor)
         return std::unexpected(std::move(factor.error()));
     swingAimFactor = *factor;
-    auto coolingDown = params.opt_float("coolingDownAngle");
+    auto coolingDown = params.opt<float>("coolingDownAngle");
     if (!coolingDown)
         return std::unexpected(std::move(coolingDown.error()));
     coolingDownAngle =

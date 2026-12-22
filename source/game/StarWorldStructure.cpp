@@ -1,4 +1,5 @@
 import star.json;
+import star.json_codec;
 import star.json_extra;
 import star.list;
 import star.bi_map;
@@ -41,7 +42,7 @@ std::expected<T, StarException> read_material_field(Json const& object, String c
 
 std::expected<Color, StarException> block_key_color(Json const& value) {
     if (value.type() != Json::Type::Array)
-        return json_to_color(value);
+        return value.as<Color>();
     auto channels = value.array_ref();
     if (!channels)
         return std::unexpected(std::move(channels.error()));
@@ -128,26 +129,26 @@ read_block_key(Json const& config, MaterialDatabase const& materials) {
     if (!backgroundMod)
         return std::unexpected(std::move(backgroundMod.error()));
 
-    auto anchor = config.get_bool("anchor", false);
+    auto anchor = config.get<bool>("anchor", false);
     if (!anchor)
         return std::unexpected(std::move(anchor.error()));
-    auto foregroundBlock = config.get_bool("foregroundBlock", false);
+    auto foregroundBlock = config.get<bool>("foregroundBlock", false);
     if (!foregroundBlock)
         return std::unexpected(std::move(foregroundBlock.error()));
-    auto foregroundResidual = config.get_bool("foregroundResidual", false);
+    auto foregroundResidual = config.get<bool>("foregroundResidual", false);
     if (!foregroundResidual)
         return std::unexpected(std::move(foregroundResidual.error()));
-    auto backgroundBlock = config.get_bool("backgroundBlock", false);
+    auto backgroundBlock = config.get<bool>("backgroundBlock", false);
     if (!backgroundBlock)
         return std::unexpected(std::move(backgroundBlock.error()));
-    auto backgroundResidual = config.get_bool("backgroundResidual", false);
+    auto backgroundResidual = config.get<bool>("backgroundResidual", false);
     if (!backgroundResidual)
         return std::unexpected(std::move(backgroundResidual.error()));
-    auto objectName = config.get_string("object", "");
+    auto objectName = config.get<String>("object", "");
     if (!objectName)
         return std::unexpected(std::move(objectName.error()));
     auto objectDirection =
-        config.get_string("objectDirection", "left").and_then([](String const& name) {
+        config.get<String>("objectDirection", "left").and_then([](String const& name) {
             return enum_value<DIRECTION_NAMES>(name);
         });
     if (!objectDirection)
@@ -155,7 +156,7 @@ read_block_key(Json const& config, MaterialDatabase const& materials) {
     auto objectParameters = read_object_or_empty(config, "objectParameters");
     if (!objectParameters)
         return std::unexpected(std::move(objectParameters.error()));
-    auto objectResidual = config.get_bool("objectResidual", false);
+    auto objectResidual = config.get<bool>("objectResidual", false);
     if (!objectResidual)
         return std::unexpected(std::move(objectResidual.error()));
     auto encodedFlags = config.find("flags");
@@ -163,7 +164,7 @@ read_block_key(Json const& config, MaterialDatabase const& materials) {
         return std::unexpected(std::move(encodedFlags.error()));
     StringList flags;
     if (*encodedFlags) {
-        auto parsed = json_to_string_list((*encodedFlags)->get());
+        auto parsed = json_decode<StringList>((*encodedFlags)->get());
         if (!parsed)
             return std::unexpected(std::move(parsed.error()));
         flags = std::move(*parsed);
@@ -231,14 +232,14 @@ std::expected<WorldStructure, StarException> WorldStructure::create(Root& root,
     result.config_ = std::move(*storedConfig);
 
     auto readOverlay = [&](Json const& overlay) -> std::expected<Overlay, StarException> {
-        auto position = overlay.get("position").and_then(json_to_vec2f);
+        auto position = overlay.get<Vec2F>("position");
         if (!position)
             return std::unexpected(std::move(position.error()));
-        auto imageName = overlay.get_string("image");
+        auto imageName = overlay.get<String>("image");
         if (!imageName)
             return std::unexpected(std::move(imageName.error()));
         auto image = AssetPath::relative_to(configPath, *imageName);
-        auto fullbright = overlay.get_bool("fullbright", false);
+        auto fullbright = overlay.get<bool>("fullbright", false);
         if (!fullbright)
             return std::unexpected(std::move(fullbright.error()));
         auto size = (*imageMetadata)->image_size(image);
@@ -273,7 +274,7 @@ std::expected<WorldStructure, StarException> WorldStructure::create(Root& root,
         auto const& value = (*encodedPosition)->get();
         if (auto array = value.array_ref(); !array)
             return std::unexpected(std::move(array.error()));
-        auto position = json_to_vec2i(value);
+        auto position = value.as<Vec2I>();
         if (!position)
             return std::unexpected(std::move(position.error()));
         blockPosition = *position;
@@ -305,7 +306,7 @@ std::expected<WorldStructure, StarException> WorldStructure::create(Root& root,
     if (!hasBlockImage)
         return std::unexpected(std::move(hasBlockImage.error()));
     if (*hasBlockImage) {
-        auto blockImageName = settings->get_string("blockImage");
+        auto blockImageName = settings->get<String>("blockImage");
         if (!blockImageName)
             return std::unexpected(std::move(blockImageName.error()));
         auto image = (*assets)->image(AssetPath::relative_to(configPath, *blockImageName));
@@ -366,19 +367,19 @@ std::expected<WorldStructure, StarException> WorldStructure::create(Root& root,
 std::expected<WorldStructure, StarException> WorldStructure::create(Json const& store) {
     WorldStructure result;
     auto overlayFromJson = [](Json const& value) -> std::expected<Overlay, StarException> {
-        auto position = value.get("min").and_then(json_to_vec2f);
+        auto position = value.get<Vec2F>("min");
         if (!position)
             return std::unexpected(std::move(position.error()));
-        auto image = value.get_string("image");
+        auto image = value.get<String>("image");
         if (!image)
             return std::unexpected(std::move(image.error()));
-        auto fullbright = value.get_bool("fullbright");
+        auto fullbright = value.get<bool>("fullbright");
         if (!fullbright)
             return std::unexpected(std::move(fullbright.error()));
         return Overlay{.min = *position, .image = std::move(*image), .fullbright = *fullbright};
     };
     auto blockFromJson = [](Json const& value) -> std::expected<Block, StarException> {
-        auto position = value.get("position").and_then(json_to_vec2i);
+        auto position = value.get<Vec2I>("position");
         if (!position)
             return std::unexpected(std::move(position.error()));
         auto materialId = value.get("materialId").and_then([](Json const& id) {
@@ -386,7 +387,7 @@ std::expected<WorldStructure, StarException> WorldStructure::create(Json const& 
         });
         if (!materialId)
             return std::unexpected(std::move(materialId.error()));
-        auto residual = value.get_bool("residual");
+        auto residual = value.get<bool>("residual");
         if (!residual)
             return std::unexpected(std::move(residual.error()));
         auto materialColor =
@@ -407,13 +408,13 @@ std::expected<WorldStructure, StarException> WorldStructure::create(Json const& 
                      .materialMod = *materialMod};
     };
     auto objectFromJson = [](Json const& value) -> std::expected<Object, StarException> {
-        auto position = value.get("position").and_then(json_to_vec2i);
+        auto position = value.get<Vec2I>("position");
         if (!position)
             return std::unexpected(std::move(position.error()));
-        auto name = value.get_string("name");
+        auto name = value.get<String>("name");
         if (!name)
             return std::unexpected(std::move(name.error()));
-        auto direction = value.get_string("direction").and_then([](String const& name) {
+        auto direction = value.get<String>("direction").and_then([](String const& name) {
             return enum_value<DIRECTION_NAMES>(name);
         });
         if (!direction)
@@ -421,7 +422,7 @@ std::expected<WorldStructure, StarException> WorldStructure::create(Json const& 
         auto parameters = value.get("parameters", {});
         if (!parameters)
             return std::unexpected(std::move(parameters.error()));
-        auto residual = value.get_bool("residual", false);
+        auto residual = value.get<bool>("residual", false);
         if (!residual)
             return std::unexpected(std::move(residual.error()));
         return Object{.position = *position,
@@ -441,11 +442,11 @@ std::expected<WorldStructure, StarException> WorldStructure::create(Json const& 
         destination = std::move(*items);
         return {};
     };
-    auto region = store.get("region").and_then(json_to_recti);
+    auto region = store.get<RectI>("region");
     if (!region)
         return std::unexpected(std::move(region.error()));
     result.region_ = *region;
-    auto anchor = store.get("anchorPosition").and_then(json_to_vec2i);
+    auto anchor = store.get<Vec2I>("anchorPosition");
     if (!anchor)
         return std::unexpected(std::move(anchor.error()));
     result.anchorPosition_ = *anchor;
@@ -469,7 +470,7 @@ std::expected<WorldStructure, StarException> WorldStructure::create(Json const& 
     if (!flaggedBlocks)
         return std::unexpected(std::move(flaggedBlocks.error()));
     for (auto const& [flag, value] : *flaggedBlocks) {
-        auto blocks = json_to_vec2i_list(value);
+        auto blocks = value.as<List<Vec2I>>();
         if (!blocks)
             return std::unexpected(std::move(blocks.error()));
         result.flaggedBlocks_.insert_or_assign(flag, std::move(*blocks));

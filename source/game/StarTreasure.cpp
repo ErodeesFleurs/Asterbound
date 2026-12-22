@@ -12,6 +12,7 @@ import star.item_bag;
 import star.item_database;
 import star.item_descriptor;
 import star.json;
+import star.json_codec;
 import star.json_extra;
 import star.list;
 import star.map;
@@ -66,7 +67,7 @@ TreasureDatabase::create(Assets const& assets, ContentRuntime& content, RandomSe
         if (!hasPool)
             return std::unexpected(std::move(hasPool.error()));
         if (*hasPool) {
-            auto pool = entry.get_string("pool");
+            auto pool = entry.get<String>("pool");
             if (!pool)
                 return std::unexpected(std::move(pool.error()));
             return TreasureEntry(std::move(*pool));
@@ -117,14 +118,14 @@ TreasureDatabase::create(Assets const& assets, ContentRuntime& content, RandomSe
                 if (*size != 2)
                     return std::unexpected(
                         TreasureException("Wrong size for TreasurePool entry, list must be 2"));
-                auto startLevel = entry.get_float(0);
+                auto startLevel = entry.get<float>(0);
                 if (!startLevel)
                     return std::unexpected(std::move(startLevel.error()));
                 auto config = entry.get(1);
                 if (!config)
                     return std::unexpected(std::move(config.error()));
                 ItemPool itemPool;
-                auto fill = config->get_array("fill", {});
+                auto fill = config->get<JsonArray>("fill", {});
                 if (!fill)
                     return std::unexpected(std::move(fill.error()));
                 for (auto const& fillEntry : *fill) {
@@ -133,7 +134,7 @@ TreasureDatabase::create(Assets const& assets, ContentRuntime& content, RandomSe
                         return std::unexpected(std::move(parsed.error()));
                     itemPool.fill.push_back(std::move(*parsed));
                 }
-                auto pool = config->get_array("pool", {});
+                auto pool = config->get<JsonArray>("pool", {});
                 if (!pool)
                     return std::unexpected(std::move(pool.error()));
                 for (auto const& poolEntry : *pool) {
@@ -148,7 +149,7 @@ TreasureDatabase::create(Assets const& assets, ContentRuntime& content, RandomSe
                             TreasureException::
                                 format("TreasurePool entry '{}' did not specify a weight", *text));
                     }
-                    auto weight = poolEntry.get_float("weight");
+                    auto weight = poolEntry.get<float>("weight");
                     if (!weight)
                         return std::unexpected(std::move(weight.error()));
                     auto parsed = parseEntry(poolEntry, pair.first, file);
@@ -162,7 +163,7 @@ TreasureDatabase::create(Assets const& assets, ContentRuntime& content, RandomSe
                 if (!poolRounds)
                     return std::unexpected(std::move(poolRounds.error()));
                 if (poolRounds->can_convert(Json::Type::Float)) {
-                    auto rounds = poolRounds->to_double();
+                    auto rounds = poolRounds->as<double>();
                     if (!rounds)
                         return std::unexpected(std::move(rounds.error()));
                     auto count = scalar_pool_rounds(*rounds);
@@ -179,10 +180,10 @@ TreasureDatabase::create(Assets const& assets, ContentRuntime& content, RandomSe
                     if (!rounds)
                         return std::unexpected(std::move(rounds.error()));
                     for (auto const& round : *rounds) {
-                        auto weight = round.get_double(0);
+                        auto weight = round.get<double>(0);
                         if (!weight)
                             return std::unexpected(std::move(weight.error()));
-                        auto count = round.get_int(1);
+                        auto count = round.get<std::int64_t>(1);
                         if (!count)
                             return std::unexpected(std::move(count.error()));
                         if (!std::in_range<int>(*count))
@@ -198,12 +199,12 @@ TreasureDatabase::create(Assets const& assets, ContentRuntime& content, RandomSe
                 }
                 auto variance =
                     config->get("levelVariance", JsonArray{0, 0}).and_then([](Json const& value) {
-                        return json_to_vec2f(value);
+                        return value.as<Vec2F>();
                     });
                 if (!variance)
                     return std::unexpected(std::move(variance.error()));
                 itemPool.levelVariance = *variance;
-                auto allowDuplication = config->get_bool("allowDuplication", true);
+                auto allowDuplication = config->get<bool>("allowDuplication", true);
                 if (!allowDuplication)
                     return std::unexpected(std::move(allowDuplication.error()));
                 itemPool.allowDuplication = *allowDuplication;
@@ -230,16 +231,16 @@ TreasureDatabase::create(Assets const& assets, ContentRuntime& content, RandomSe
             for (auto const& entry : *entries) {
                 TreasureChest chest;
                 auto containers = entry.get("containers").and_then([](Json const& value) {
-                    return json_to_string_list(value);
+                    return value.as<StringList>();
                 });
                 if (!containers)
                     return std::unexpected(std::move(containers.error()));
                 chest.containers = std::move(*containers);
-                auto pool = entry.get_string("treasurePool");
+                auto pool = entry.get<String>("treasurePool");
                 if (!pool)
                     return std::unexpected(std::move(pool.error()));
                 chest.treasurePool = std::move(*pool);
-                auto minimumLevel = entry.get_float("minimumLevel", 0);
+                auto minimumLevel = entry.get<float>("minimumLevel", 0);
                 if (!minimumLevel)
                     return std::unexpected(std::move(minimumLevel.error()));
                 chest.minimumLevel = *minimumLevel;

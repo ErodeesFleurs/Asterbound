@@ -542,7 +542,7 @@ const GameTestRegistration FINITE_GENERATION_ORDER(
         ASSERT_TRUE(assets) << assets.error().what();
         auto config = (*assets)->json("/worldstorage.config");
         ASSERT_TRUE(config) << config.error().what();
-        auto lifetime = config->get_float("generationQueueTimeToLive");
+        auto lifetime = config->get<float>("generationQueueTimeToLive");
         ASSERT_TRUE(lifetime) << lifetime.error().what();
         ASSERT_TRUE((*storage)->tick(*lifetime * 0.75f));
         // Moving the old entry to the head does not renew its queue lifetime.

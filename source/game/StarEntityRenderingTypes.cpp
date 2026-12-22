@@ -1,6 +1,7 @@
 import star.json_extra;
 import std;
 import star.json;
+import star.json_codec;
 import star.color;
 import star.string;
 import star.string_view;
@@ -110,27 +111,24 @@ std::expected<OverheadBar, StarException> OverheadBar::create(Json const& json) 
     if (!position)
         return std::unexpected(std::move(position.error()));
     if (*position) {
-        auto parsed = json_to_vec2f(**position);
+        auto parsed = json_decode<Vec2F>(**position);
         if (!parsed)
             return std::unexpected(std::move(parsed.error()));
         bar.entityPosition = *parsed;
     }
-    auto icon = json.opt_string("icon");
+    auto icon = json.opt<String>("icon");
     if (!icon)
         return std::unexpected(std::move(icon.error()));
     bar.icon = std::move(*icon);
-    auto percentage = json.get_float("percentage");
+    auto percentage = json.get<float>("percentage");
     if (!percentage)
         return std::unexpected(std::move(percentage.error()));
     bar.percentage = *percentage;
-    auto colorConfig = json.get("color");
-    if (!colorConfig)
-        return std::unexpected(std::move(colorConfig.error()));
-    auto color = json_to_color(*colorConfig);
+    auto color = json.get<Color>("color");
     if (!color)
         return std::unexpected(std::move(color.error()));
     bar.color = std::move(*color);
-    auto detailOnly = json.get_bool("detailOnly", false);
+    auto detailOnly = json.get<bool>("detailOnly", false);
     if (!detailOnly)
         return std::unexpected(std::move(detailOnly.error()));
     bar.detailOnly = *detailOnly;

@@ -5,6 +5,7 @@ import star.format;
 import star.text_formatter;
 import star.hash;
 import star.json;
+import star.json_codec;
 import star.json_extra;
 import star.strong_typedef;
 import star.data_stream;
@@ -300,17 +301,17 @@ std::expected<SpawnTarget, StarException> spawn_target_from_json(Json const& v) 
     if (v.is_null()) {
         return SpawnTarget();
     } else if (v.is_type(Json::Type::String)) {
-        auto text = v.to_string();
+        auto text = v.as<String>();
         if (!text)
             return std::unexpected(std::move(text.error()));
         return SpawnTargetUniqueEntity(std::move(*text));
     } else if (v.is_type(Json::Type::Float)) {
-        auto x = v.to_float();
+        auto x = v.as<float>();
         if (!x)
             return std::unexpected(std::move(x.error()));
         return SpawnTargetX(*x);
     } else {
-        auto position = json_to_vec2f(v);
+        auto position = v.as<Vec2F>();
         if (!position)
             return std::unexpected(std::move(position.error()));
         return SpawnTargetPosition(*position);
@@ -345,7 +346,7 @@ WarpToWorld::WarpToWorld(WorldId world, SpawnTarget target)
 std::expected<WarpToWorld, StarException> WarpToWorld::create(Json v) {
     WarpToWorld result;
     if (v) {
-        auto worldText = v.get_string("world");
+        auto worldText = v.get<String>("world");
         if (!worldText)
             return std::unexpected(std::move(worldText.error()));
         auto world = parse_world_id(*worldText);

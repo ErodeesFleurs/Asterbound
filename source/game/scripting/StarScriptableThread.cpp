@@ -1,5 +1,6 @@
 import std;
 import star.json;
+import star.json_fields;
 import star.json_extra;
 import star.list;
 import star.rpc_promise;
@@ -38,7 +39,7 @@ ScriptableThread::ScriptableThread(Json parameters, String name, LuaBaseComponen
 std::expected<std::shared_ptr<ScriptableThread>, StarException>
 ScriptableThread::create(Json parameters, LuaBaseComponent& parent,
                          StringMap<LuaCallbacks> callbacks) {
-    auto name = parameters.get_string("name");
+    auto name = parameters.get<String>("name");
     if (!name)
         return std::unexpected(std::move(name.error()));
     auto thread = std::shared_ptr<ScriptableThread>(new ScriptableThread(std::move(parameters),
@@ -48,24 +49,22 @@ ScriptableThread::create(Json parameters, LuaBaseComponent& parent,
     if (!root)
         return std::unexpected(std::move(root.error()));
     thread->luaRoot_ = std::move(*root);
-    auto pause = thread->parameters_.get_float("luaGcPause", 1.2f);
-    if (!pause)
-        return std::unexpected(std::move(pause.error()));
-    auto step = thread->parameters_.get_float("luaGcStepMultiplier", 1.2f);
-    if (!step)
-        return std::unexpected(std::move(step.error()));
-    thread->luaRoot_->tune_auto_garbage_collection(*pause, *step);
-    auto logMapped = thread->parameters_.get_bool("logMapped", true);
-    if (!logMapped)
-        return std::unexpected(std::move(logMapped.error()));
-    thread->logMapped_ = *logMapped;
-    auto tickRate = thread->parameters_.get_float("tickRate", 60.0f);
-    if (!tickRate)
-        return std::unexpected(std::move(tickRate.error()));
-    if (!valid_tick_interval(*tickRate))
+    using namespace json_fields;
+    float pause, step;
+    auto gc = read_fields(thread->parameters_, defaulted("luaGcPause", pause, 1.2f),
+                          defaulted("luaGcStepMultiplier", step, 1.2f));
+    if (!gc)
+        return std::unexpected(std::move(gc.error()));
+    thread->luaRoot_->tune_auto_garbage_collection(pause, step);
+    float tickRate;
+    auto timing = read_fields(thread->parameters_, defaulted("logMapped", thread->logMapped_, true),
+                              defaulted("tickRate", tickRate, 60.0f));
+    if (!timing)
+        return std::unexpected(std::move(timing.error()));
+    if (!valid_tick_interval(tickRate))
         return std::unexpected(StarException("Invalid script tick rate"));
-    thread->timestep_ = 1.0f / *tickRate;
-    auto limit = thread->parameters_.opt_uint("instructionLimit");
+    thread->timestep_ = 1.0f / tickRate;
+    auto limit = thread->parameters_.opt<std::uint64_t>("instructionLimit");
     if (!limit)
         return std::unexpected(std::move(limit.error()));
     if (*limit)
@@ -179,17 +178,14 @@ std::expected<void, StarException> ScriptableThread::run() {
     auto initialize = [&]() -> std::expected<void, StarException> {
         auto binding = startupContent_->bind();
         startupContent_.reset();
-        auto scripts = parameters_.get_object("scripts");
+        auto scripts = parameters_.get("scripts").and_then(&Json::iterate_object);
         if (!scripts)
             return std::unexpected(std::move(scripts.error()));
         for (auto const& p : *scripts) {
             auto component = std::make_shared<ScriptComponent>(luaRoot_->root());
             if (auto set = component->set_lua_root(luaRoot_); !set)
                 return std::unexpected(std::move(set.error()));
-            auto array = p.second.to_array();
-            if (!array)
-                return std::unexpected(std::move(array.error()));
-            auto paths = json_to_string_list(*array);
+            auto paths = p.second.as<StringList>();
             if (!paths)
                 return std::unexpected(std::move(paths.error()));
             if (auto set = component->set_scripts(std::move(*paths)); !set)
@@ -215,7 +211,7 @@ std::expected<void, StarException> ScriptableThread::run() {
     auto result = [&]() -> std::expected<void, StarException> {
         if (auto initialized = initialize(); !initialized)
             return initialized;
-        auto window = parameters_.get_double("updateMeasureWindow", 0.5);
+        auto window = parameters_.get<double>("updateMeasureWindow", 0.5);
         if (!window)
             return std::unexpected(std::move(window.error()));
         double initialStep = timestep_;

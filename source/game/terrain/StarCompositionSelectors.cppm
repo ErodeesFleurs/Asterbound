@@ -91,7 +91,7 @@ build_sources(List<std::shared_ptr<TerrainSelector const>>& output, Json const& 
         auto sourceType = json_detail::string_field(sourceConfig, "type");
         if (!sourceType)
             return std::unexpected(std::move(sourceType.error()));
-        auto seedBias = sourceConfig.get_uint("seedBias", 0);
+        auto seedBias = sourceConfig.get<std::uint64_t>("seedBias", 0);
         if (!seedBias)
             return std::unexpected(std::move(seedBias.error()));
         auto source =
@@ -165,7 +165,7 @@ MixSelector::create(Json const& config, TerrainSelectorParameters const& paramet
         auto sourceConfig = config.get(name);
         if (!sourceConfig)
             return std::unexpected(std::move(sourceConfig.error()));
-        auto type = sourceConfig->get_string("type");
+        auto type = sourceConfig->get<String>("type");
         if (!type)
             return std::unexpected(std::move(type.error()));
         return database.create_selector_type(*type, *sourceConfig, parameters);

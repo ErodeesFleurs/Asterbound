@@ -1,5 +1,6 @@
 import star.json_extra;
 import star.json;
+import star.json_codec;
 import star.xx_hash;
 import star.id_map;
 import star.ordered_map;
@@ -269,10 +270,10 @@ CommandProcessor::create(Root& root, UniverseServer& universe) {
     if (!luaRoot)
         return std::unexpected(std::move(luaRoot.error()));
     processor->luaRoot_ = std::move(*luaRoot);
-    auto pause = config->get_float("luaGcPause");
+    auto pause = config->get<float>("luaGcPause");
     if (!pause)
         return std::unexpected(std::move(pause.error()));
-    auto step = config->get_float("luaGcStepMultiplier");
+    auto step = config->get<float>("luaGcStepMultiplier");
     if (!step)
         return std::unexpected(std::move(step.error()));
     processor->luaRoot_->tune_auto_garbage_collection(*pause, *step);
@@ -304,10 +305,7 @@ CommandProcessor::create(Root& root, UniverseServer& universe) {
         processor->scriptComponent_.add_callbacks("CommandProcessor", std::move(*commandCallbacks));
     if (!commandsAdded)
         return std::unexpected(std::move(commandsAdded.error()));
-    auto scriptJson = config->get("commandProcessorScripts");
-    if (!scriptJson)
-        return std::unexpected(std::move(scriptJson.error()));
-    auto scripts = json_to_string_list(*scriptJson);
+    auto scripts = config->get<StringList>("commandProcessorScripts");
     if (!scripts)
         return std::unexpected(std::move(scripts.error()));
     auto scriptsSet = processor->scriptComponent_.set_scripts(std::move(*scripts));
@@ -379,7 +377,7 @@ std::expected<String, StarException> CommandProcessor::help_(ConnectionId connec
         for (std::size_t i = 0; i < groups.size(); ++i) {
             if (auto loaded = loadGroup(i); !loaded)
                 return std::unexpected(std::move(loaded.error()));
-            auto text = groups[i].opt_string((*arguments)[0]);
+            auto text = groups[i].opt<String>((*arguments)[0]);
             if (!text)
                 return std::unexpected(std::move(text.error()));
             if (*text)
@@ -417,7 +415,7 @@ std::expected<String, StarException> CommandProcessor::help_(ConnectionId connec
                 description += ", /";
             description += names[j];
         }
-        auto heading = config->get_string(section.heading);
+        auto heading = config->get<String>(section.heading);
         if (!heading)
             return std::unexpected(std::move(heading.error()));
         std::array<std::pair<std::string_view, std::string_view>, 1> bindings{
@@ -428,7 +426,7 @@ std::expected<String, StarException> CommandProcessor::help_(ConnectionId connec
         result += *formatted;
         result += "\n";
     }
-    auto help = groups.front().get_string("help");
+    auto help = groups.front().get<String>("help");
     if (!help)
         return std::unexpected(std::move(help.error()));
     result += *help;
@@ -473,7 +471,7 @@ std::expected<String, StarException> CommandProcessor::admin_(ConnectionId conne
     auto allowJson = (*config)->get("allowAdminCommands");
     if (!allowJson)
         return std::unexpected(std::move(allowJson.error()));
-    auto allow = allowJson->to_bool();
+    auto allow = allowJson->as<bool>();
     if (!allow)
         return std::unexpected(std::move(allow.error()));
     if (!*allow)
@@ -721,7 +719,7 @@ CommandProcessor::set_tile_protection_(ConnectionId connectionId, String const& 
         auto protectedJson = Json::parse(*last);
         if (!protectedJson)
             return std::unexpected(std::move(protectedJson.error()));
-        auto protectedValue = protectedJson->to_bool();
+        auto protectedValue = protectedJson->as<bool>();
         if (!protectedValue)
             return std::unexpected(std::move(protectedValue.error()));
         bool isProtected = *protectedValue;
@@ -1979,15 +1977,12 @@ CommandProcessor::admin_check_(ConnectionId connectionId,
     auto allowJson = config->get("allowAdminCommands");
     if (!allowJson)
         return std::unexpected(std::move(allowJson.error()));
-    auto allow = allowJson->to_bool();
+    auto allow = allowJson->as<bool>();
     if (!allow)
         return std::unexpected(std::move(allow.error()));
     if (!*allow)
         return std::optional<String>("Admin commands disabled on this server.");
-    auto anyoneJson = config->get("allowAdminCommandsFromAnyone");
-    if (!anyoneJson)
-        return std::unexpected(std::move(anyoneJson.error()));
-    auto anyone = anyoneJson->to_bool();
+    auto anyone = config->get("allowAdminCommandsFromAnyone").and_then(&Json::as<bool>);
     if (!anyone)
         return std::unexpected(std::move(anyone.error()));
     if (!*anyone) {

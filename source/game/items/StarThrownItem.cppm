@@ -132,9 +132,7 @@ ThrownItem::create(Root& root, Json const& config, String const& directory,
     auto swingable = item->initialize_swingable(config);
     if (!swingable)
         return std::unexpected(std::move(swingable.error()));
-    auto projectileType = item->instance_value("projectileType").and_then([](Json const& value) {
-        return value.to_string();
-    });
+    auto projectileType = item->instance_value("projectileType").and_then(&Json::as<String>);
     if (!projectileType)
         return std::unexpected(std::move(projectileType.error()));
     item->projectileType_ = std::move(*projectileType);
@@ -142,14 +140,11 @@ ThrownItem::create(Root& root, Json const& config, String const& directory,
     if (!projectileConfig)
         return std::unexpected(std::move(projectileConfig.error()));
     item->projectileConfig_ = std::move(*projectileConfig);
-    auto ammoUsage = item->instance_value("ammoUsage", 1).and_then([](Json const& value) {
-        return value.to_uint();
-    });
+    auto ammoUsage = item->instance_value("ammoUsage", 1).and_then(&Json::as<std::uint64_t>);
     if (!ammoUsage)
         return std::unexpected(std::move(ammoUsage.error()));
     item->ammoUsage_ = *ammoUsage;
-    auto image =
-        item->instance_value("image").and_then([](Json const& value) { return value.to_string(); });
+    auto image = item->instance_value("image").and_then(&Json::as<String>);
     if (!image)
         return std::unexpected(std::move(image.error()));
     auto metadata = root.content().get<ImageMetadataDatabase>();

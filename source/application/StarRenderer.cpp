@@ -111,19 +111,19 @@ validate_render_output_settings(RenderOutputSettings const& settings) {
 
 std::expected<RenderOutputSettings, StarException>
 render_output_settings_from_json(Json const& config) {
-    auto name = config.get_string("renderOutput");
+    auto name = config.get<String>("renderOutput");
     if (!name)
         return std::unexpected(std::move(name.error()));
     auto mode = enum_value<RENDER_OUTPUT_MODE_NAMES>(*name);
     if (!mode)
         return std::unexpected(RendererException("renderOutput must be legacy, sdr or hdr10"));
-    auto exposure = config.get_double("renderExposure");
+    auto exposure = config.get<double>("renderExposure");
     if (!exposure)
         return std::unexpected(std::move(exposure.error()));
-    auto paperWhite = config.get_double("hdrPaperWhite");
+    auto paperWhite = config.get<double>("hdrPaperWhite");
     if (!paperWhite)
         return std::unexpected(std::move(paperWhite.error()));
-    auto peak = config.get_double("hdrPeakLuminance");
+    auto peak = config.get<double>("hdrPeakLuminance");
     if (!peak)
         return std::unexpected(std::move(peak.error()));
     if (auto result = validate_output_levels(*exposure, *paperWhite, *peak); !result)
@@ -133,7 +133,7 @@ render_output_settings_from_json(Json const& config) {
 }
 
 std::expected<double, StarException> validated_render_fps_limit(Json const& value) {
-    auto rate = value.to_double();
+    auto rate = value.as<double>();
     if (!rate)
         return std::unexpected(std::move(rate.error()));
     // Exact signed zero is unlimited. Positive values must survive the
@@ -184,8 +184,8 @@ RenderPreferences::observe(Json const& config) {
         if (value.is_type(Json::Type::Array) || value.is_type(Json::Type::Object))
             return false;
         if (value.is_type(Json::Type::Float))
-            return std::bit_cast<std::uint64_t>(*value.to_double()) !=
-                   std::bit_cast<std::uint64_t>(*old->second.to_double());
+            return std::bit_cast<std::uint64_t>(*value.as<double>()) !=
+                   std::bit_cast<std::uint64_t>(*old->second.as<double>());
         return value != old->second;
     };
     auto accept = [&](std::string_view key, auto parsed, auto& destination) {
@@ -206,12 +206,12 @@ RenderPreferences::observe(Json const& config) {
         accept("renderFpsLimit", config.get("renderFpsLimit").and_then(validated_render_fps_limit),
                fpsLimit);
     if (changed("vsync"))
-        accept("vsync", config.get_bool("vsync"), vsync);
+        accept("vsync", config.get<bool>("vsync"), vsync);
     if (changed("hdr"))
-        accept("hdr", config.get_bool("hdr", true), hdr);
+        accept("hdr", config.get<bool>("hdr", true), hdr);
     auto boolean = [&](std::string_view key, bool fallback, bool& destination) {
         if (changed(key))
-            accept(key, config.get_bool(key, fallback), destination);
+            accept(key, config.get<bool>(key, fallback), destination);
     };
     boolean("antiAliasing", false, antiAliasing);
     boolean("limitTextureAtlasSize", false, limitTextureAtlasSize);
@@ -221,7 +221,7 @@ RenderPreferences::observe(Json const& config) {
                      float& destination, bool autoScale = false) {
         if (!changed(key))
             return;
-        auto value = config.get_double(key, fallback);
+        auto value = config.get<double>(key, fallback);
         if (value && is_finite(*value) &&
             ((autoScale && *value == 0) || (*value >= minimum && *value <= maximum)))
             destination = static_cast<float>(*value);

@@ -36,17 +36,17 @@ namespace Star {
 std::expected<std::uint64_t, StarException> fuel_value(Json const& value) {
     // JSON allows signed integers to wrap and fractional negatives to truncate to zero.
     if (value.is_type(Json::Type::Int)) {
-        auto const amount = *value.to_int();
+        auto const amount = *value.as<std::int64_t>();
         if (amount < 0)
             return std::unexpected(JsonException("Fuel cannot be negative"));
         return static_cast<std::uint64_t>(amount);
     }
     if (value.is_type(Json::Type::Float)) {
-        auto const amount = *value.to_double();
+        auto const amount = *value.as<double>();
         if (!is_finite(amount) || amount < 0)
             return std::unexpected(JsonException("Fuel must be finite and nonnegative"));
     }
-    return value.to_uint();
+    return value.as<std::uint64_t>();
 }
 
 bool FuelStacks::insert(std::shared_ptr<Item> const& slot) {

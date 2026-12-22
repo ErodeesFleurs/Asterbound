@@ -90,19 +90,19 @@ std::expected<std::shared_ptr<TeamManager>, StarException> TeamManager::create(R
     auto sizeJson = (*config)->get("maxTeamSize");
     if (!sizeJson)
         return std::unexpected(std::move(sizeJson.error()));
-    auto size = sizeJson->to_uint();
+    auto size = sizeJson->as<std::uint64_t>();
     if (!size)
         return std::unexpected(std::move(size.error()));
     auto timeoutJson = (*config)->get_path("teamInvitationTimeout", Json(600.0));
     if (!timeoutJson)
         return std::unexpected(std::move(timeoutJson.error()));
-    auto timeout = timeoutJson->to_double();
+    auto timeout = timeoutJson->as<double>();
     if (!timeout)
         return std::unexpected(std::move(timeout.error()));
     auto secureJson = (*config)->get_path("security.secureTeams");
     if (!secureJson)
         return std::unexpected(std::move(secureJson.error()));
-    auto secure = secureJson->opt_bool();
+    auto secure = secureJson->opt<bool>();
     if (!secure)
         return std::unexpected(std::move(secure.error()));
     return std::shared_ptr<TeamManager>(
@@ -310,7 +310,7 @@ std::expected<Json, StarException>
 TeamManager::fetch_team_status_(Json const& arguments, std::optional<Uuid> const& trustedCaller) {
     std::unique_lock lock(mutex_, std::defer_lock);
     lock_with_diagnostics(lock);
-    auto playerUuidText = arguments.get_string("playerUuid");
+    auto playerUuidText = arguments.get<String>("playerUuid");
     if (!playerUuidText)
         return std::unexpected(std::move(playerUuidText.error()));
     auto playerUuidResult = Uuid::from_hex((*playerUuidText).utf8());
@@ -382,7 +382,7 @@ std::expected<Json, StarException>
 TeamManager::update_status_(Json const& arguments, std::optional<Uuid> const& trustedCaller) {
     std::unique_lock lock(mutex_, std::defer_lock);
     lock_with_diagnostics(lock);
-    auto playerUuidText = arguments.get_string("playerUuid");
+    auto playerUuidText = arguments.get<String>("playerUuid");
     if (!playerUuidText)
         return std::unexpected(std::move(playerUuidText.error()));
     auto playerUuidResult = Uuid::from_hex((*playerUuidText).utf8());
@@ -408,7 +408,7 @@ TeamManager::update_status_(Json const& arguments, std::optional<Uuid> const& tr
         if (!nameJson)
             return std::unexpected(std::move(nameJson.error()));
         if (*nameJson) {
-            auto value = (*nameJson)->get().to_string();
+            auto value = (*nameJson)->get().as<String>();
             if (!value)
                 return std::unexpected(std::move(value.error()));
             name.emplace(std::move(*value));
@@ -418,24 +418,24 @@ TeamManager::update_status_(Json const& arguments, std::optional<Uuid> const& tr
         if (!entityJson)
             return std::unexpected(std::move(entityJson.error()));
         if (*entityJson) {
-            auto value = (*entityJson)->get().to_int();
+            auto value = (*entityJson)->get().as<std::int64_t>();
             if (!value)
                 return std::unexpected(std::move(value.error()));
             entity = static_cast<int>(*value);
         }
-        auto health = arguments.get_float("health");
+        auto health = arguments.get<float>("health");
         if (!health)
             return std::unexpected(std::move(health.error()));
-        auto energy = arguments.get_float("energy");
+        auto energy = arguments.get<float>("energy");
         if (!energy)
             return std::unexpected(std::move(energy.error()));
-        auto x = arguments.get_float("x");
+        auto x = arguments.get<float>("x");
         if (!x)
             return std::unexpected(std::move(x.error()));
-        auto y = arguments.get_float("y");
+        auto y = arguments.get<float>("y");
         if (!y)
             return std::unexpected(std::move(y.error()));
-        auto warpText = arguments.get_string("warpMode");
+        auto warpText = arguments.get<String>("warpMode");
         if (!warpText)
             return std::unexpected(std::move(warpText.error()));
         auto warp = enum_value<WARP_MODE_NAMES>(*warpText);
@@ -486,7 +486,7 @@ TeamManager::update_status_(Json const& arguments, std::optional<Uuid> const& tr
         if (!versionJson)
             return std::unexpected(std::move(versionJson.error()));
         if (*versionJson) {
-            auto value = (*versionJson)->get().to_int();
+            auto value = (*versionJson)->get().as<std::int64_t>();
             if (!value)
                 return std::unexpected(std::move(value.error()));
             version = static_cast<int>(*value);
@@ -518,7 +518,7 @@ std::expected<Json, StarException> TeamManager::invite_(Json const& arguments,
                                                         std::optional<Uuid> const& trustedCaller) {
     std::unique_lock lock(mutex_, std::defer_lock);
     lock_with_diagnostics(lock);
-    auto inviteeText = arguments.get_string("inviteeName");
+    auto inviteeText = arguments.get<String>("inviteeName");
     if (!inviteeText)
         return std::unexpected(std::move(inviteeText.error()));
     auto inviteeName = text::strip_escape_codes(*inviteeText);
@@ -526,7 +526,7 @@ std::expected<Json, StarException> TeamManager::invite_(Json const& arguments,
     if (inviteeName.empty())
         return Json("inviteeNotFound");
 
-    auto inviterUuidText = arguments.get_string("inviterUuid");
+    auto inviterUuidText = arguments.get<String>("inviterUuid");
     if (!inviterUuidText)
         return std::unexpected(std::move(inviterUuidText.error()));
     auto inviterUuidResult = Uuid::from_hex((*inviterUuidText).utf8());
@@ -584,7 +584,7 @@ std::expected<Json, StarException>
 TeamManager::poll_invitation_(Json const& arguments, std::optional<Uuid> const& trustedCaller) {
     std::unique_lock lock(mutex_, std::defer_lock);
     lock_with_diagnostics(lock);
-    auto playerUuidText = arguments.get_string("playerUuid");
+    auto playerUuidText = arguments.get<String>("playerUuid");
     if (!playerUuidText)
         return std::unexpected(std::move(playerUuidText.error()));
     auto playerUuidResult = Uuid::from_hex((*playerUuidText).utf8());
@@ -622,14 +622,14 @@ std::expected<Json, StarException>
 TeamManager::accept_invitation_(Json const& arguments, std::optional<Uuid> const& trustedCaller) {
     std::unique_lock lock(mutex_, std::defer_lock);
     lock_with_diagnostics(lock);
-    auto inviterUuidText = arguments.get_string("inviterUuid");
+    auto inviterUuidText = arguments.get<String>("inviterUuid");
     if (!inviterUuidText)
         return std::unexpected(std::move(inviterUuidText.error()));
     auto inviterUuidResult = Uuid::from_hex((*inviterUuidText).utf8());
     if (!inviterUuidResult)
         return std::unexpected(std::move(inviterUuidResult.error()));
     auto inviterUuid = *inviterUuidResult;
-    auto inviteeUuidText = arguments.get_string("inviteeUuid");
+    auto inviteeUuidText = arguments.get<String>("inviteeUuid");
     if (!inviteeUuidText)
         return std::unexpected(std::move(inviteeUuidText.error()));
     auto inviteeUuidResult = Uuid::from_hex((*inviteeUuidText).utf8());
@@ -680,14 +680,14 @@ std::expected<Json, StarException>
 TeamManager::remove_from_team_(Json const& arguments, std::optional<Uuid> const& trustedCaller) {
     std::unique_lock lock(mutex_, std::defer_lock);
     lock_with_diagnostics(lock);
-    auto playerUuidText = arguments.get_string("playerUuid");
+    auto playerUuidText = arguments.get<String>("playerUuid");
     if (!playerUuidText)
         return std::unexpected(std::move(playerUuidText.error()));
     auto playerUuidResult = Uuid::from_hex((*playerUuidText).utf8());
     if (!playerUuidResult)
         return std::unexpected(std::move(playerUuidResult.error()));
     auto playerUuid = *playerUuidResult;
-    auto teamUuidText = arguments.get_string("teamUuid");
+    auto teamUuidText = arguments.get<String>("teamUuid");
     if (!teamUuidText)
         return std::unexpected(std::move(teamUuidText.error()));
     auto teamUuidResult = Uuid::from_hex((*teamUuidText).utf8());
@@ -721,14 +721,14 @@ std::expected<Json, StarException>
 TeamManager::make_leader_(Json const& arguments, std::optional<Uuid> const& trustedCaller) {
     std::unique_lock lock(mutex_, std::defer_lock);
     lock_with_diagnostics(lock);
-    auto playerUuidText = arguments.get_string("playerUuid");
+    auto playerUuidText = arguments.get<String>("playerUuid");
     if (!playerUuidText)
         return std::unexpected(std::move(playerUuidText.error()));
     auto playerUuidResult = Uuid::from_hex((*playerUuidText).utf8());
     if (!playerUuidResult)
         return std::unexpected(std::move(playerUuidResult.error()));
     auto playerUuid = *playerUuidResult;
-    auto teamUuidText = arguments.get_string("teamUuid");
+    auto teamUuidText = arguments.get<String>("teamUuid");
     if (!teamUuidText)
         return std::unexpected(std::move(teamUuidText.error()));
     auto teamUuidResult = Uuid::from_hex((*teamUuidText).utf8());

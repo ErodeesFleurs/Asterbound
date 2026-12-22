@@ -3,6 +3,7 @@ import star.format;
 import star.hash;
 import star.xx_hash;
 import star.json;
+import star.array;
 import star.json_builder;
 import star.json_codec;
 import star.json_fields;
@@ -78,7 +79,7 @@ struct ReadTicket {
 template <>
 struct Star::JsonCodec<PixelOffset> {
     static std::expected<PixelOffset, StarException> decode(Json const& value) {
-        return json_decode<Vec2I>(value).transform([](Vec2I p) { return PixelOffset{p}; });
+        return value.as<Vec2I>().transform([](Vec2I p) { return PixelOffset{p}; });
     }
 };
 
@@ -182,6 +183,24 @@ TEST(JsonCodecTest, ReentrantCodecRetainsDocumentAndMovesOnlySelectedDefaults) {
     EXPECT_TRUE(root.is_null());
 }
 
+TEST(JsonCodecTest, FixedArraysCheckShapeFirstAndPreserveTheFailingComponent) {
+    using Pair = Array<float, 2>;
+    Json source = JsonObject{{"cycle", JsonArray{1.25, 0.5}}};
+    auto values = source.get<Pair>("cycle");
+    ASSERT_TRUE(values);
+    EXPECT_EQ(json_encode(*values), (Json(JsonArray{1.25, 0.5})));
+    auto wrongSize = Json(JsonArray{"bad"}).as<Pair>();
+    ASSERT_FALSE(wrongSize);
+    EXPECT_TRUE(wrongSize.error().diagnostic_summary()->reason.contains("size 2"));
+    auto wrongValue = Json(JsonObject{{"cycle", JsonArray{1, "bad"}}}).get<Pair>("cycle");
+    ASSERT_FALSE(wrongValue);
+    ASSERT_TRUE(wrongValue.error().diagnostic_summary()->json);
+    EXPECT_EQ(wrongValue.error().diagnostic_summary()->json->path(), "cycle[1]");
+    auto nested = Json(JsonArray{JsonArray{1, 2}, JsonArray{3, 4}}).as<Array<PixelOffset, 2>>();
+    ASSERT_TRUE(nested);
+    EXPECT_EQ((*nested)[1].position, Vec2I(3, 4));
+}
+
 TEST(JsonCodecTest, OneWayExtensionsComposeAndStopAtTheFirstFailure) {
     auto offsets = json_decode<List<PixelOffset>>(JsonArray{JsonArray{-2, 4.5}});
     ASSERT_TRUE(offsets);
@@ -201,7 +220,7 @@ TEST(JsonCodecTest, OneWayExtensionsComposeAndStopAtTheFirstFailure) {
 TEST(JsonCodecTest, NestedMapListAndOptionalOwnConvertedValues) {
     using Points = StringMap<List<std::optional<Vec2F>>>;
     Json source = JsonObject{{"points", JsonArray{JsonArray{1.5, -2}, Json()}}};
-    auto points = json_decode<Points>(source);
+    auto points = source.as<Points>();
     ASSERT_TRUE(points);
     source = Json();
     auto encoded = json_encode(*points);
@@ -282,7 +301,7 @@ TEST(JsonFieldsTest, InferredCodecsAndCustomConversionsCommitOnlyTheSuccessfulPr
             ++calls;
             if (value.is_null())
                 return std::unexpected(ColorException("missing channel"));
-            return json_decode<int>(value).transform([&](int n) { return calls * n; });
+            return value.as<int>().transform([&](int n) { return calls * n; });
         }
     } reader;
     Json input = JsonObject{{"position", JsonArray{3, -2}}, {"a", 4}, {"b", 5}, {"c", Json()}};
@@ -310,7 +329,7 @@ TEST(JsonFieldsTest, AssigningTheSourceAndReentrantConversionKeepTheOriginalSnap
     int next = 0, last = 0;
     auto replace = [&](Json const& value) {
         source = JsonObject{{"last", 9}};
-        return value.to_int();
+        return value.as<std::int64_t>();
     };
     ASSERT_TRUE(read_fields(source, required("first", source), required("next", next, replace),
                             required("last", last)));
@@ -431,15 +450,15 @@ TEST(JsonDiagnosticTest, EncodeAndSetFailuresUseInputPositionsRatherThanUniqueCo
 }
 
 TEST(JsonContractTest, VectorConversionChecksShapeBeforeFirstInvalidComponent) {
-    auto wrongShape = json_to_vec2f(JsonArray{JsonObject()});
+    auto wrongShape = json_decode<Vec2F>(JsonArray{JsonObject()});
     ASSERT_FALSE(wrongShape);
     EXPECT_NE(std::string_view(wrongShape.error().what()).find("array of size 2"),
               std::string_view::npos);
-    auto wrongComponent = json_to_vec2f(JsonArray{"first", JsonObject()});
+    auto wrongComponent = json_decode<Vec2F>(JsonArray{"first", JsonObject()});
     ASSERT_FALSE(wrongComponent);
     EXPECT_NE(std::string_view(wrongComponent.error().what()).find("string"),
               std::string_view::npos);
-    auto valid = json_to_vec2f(JsonArray{2, -0.25});
+    auto valid = json_decode<Vec2F>(JsonArray{2, -0.25});
     ASSERT_TRUE(valid);
     EXPECT_EQ((*valid)[0], 2.0f);
     EXPECT_EQ((*valid)[1], -0.25f);
@@ -449,7 +468,7 @@ TEST(JsonContractTest, ListConversionUsesOneMutableLvalueConverter) {
     struct Converter {
         int total = 0;
         std::expected<int, StarException> operator()(Json const& value) & {
-            auto number = value.to_int();
+            auto number = value.as<std::int64_t>();
             if (!number)
                 return std::unexpected(std::move(number.error()));
             return total += static_cast<int>(*number);
@@ -603,10 +622,10 @@ TEST(JsonContractTest, BorrowedLookupDistinguishesMissingNullAndWrongContainer) 
 
     auto changed = object.set("child", 99);
     ASSERT_TRUE(changed);
-    auto originalValue = (*child)->get().get_int("value");
+    auto originalValue = (*child)->get().get<std::int64_t>("value");
     ASSERT_TRUE(originalValue);
     EXPECT_EQ(*originalValue, 7);
-    auto changedValue = changed->get_int("child");
+    auto changedValue = changed->get<std::int64_t>("child");
     ASSERT_TRUE(changedValue);
     EXPECT_EQ(*changedValue, 99);
 
@@ -629,24 +648,24 @@ TEST(JsonContractTest, BorrowedLookupDistinguishesMissingNullAndWrongContainer) 
 TEST(JsonContractTest, DefaultsPreserveKeyIndexAndUntypedNullPolicies) {
     Json object = JsonObject{{"null", Json()}, {"wrong", "text"}};
     Json array = JsonArray{Json(), "text"};
-    auto keyed = object.get_int("null", 5);
+    auto keyed = object.get<std::int64_t>("null", 5);
     ASSERT_TRUE(keyed);
     EXPECT_EQ(*keyed, 5);
-    auto missing = object.get_int("missing", 5);
+    auto missing = object.get<std::int64_t>("missing", 5);
     ASSERT_TRUE(missing);
     EXPECT_EQ(*missing, 5);
-    auto indexed = array.get_int(std::size_t{0}, 5);
+    auto indexed = array.get<std::int64_t>(std::size_t{0}, 5);
     ASSERT_FALSE(indexed);
     EXPECT_TRUE(indexed.error().is<JsonException>());
-    auto outside = array.get_int(std::size_t{2}, 5);
+    auto outside = array.get<std::int64_t>(std::size_t{2}, 5);
     ASSERT_TRUE(outside);
     EXPECT_EQ(*outside, 5);
-    auto outsideWithoutDefault = array.get_int(std::size_t{2});
+    auto outsideWithoutDefault = array.get<std::int64_t>(std::size_t{2});
     ASSERT_FALSE(outsideWithoutDefault);
     EXPECT_TRUE(outsideWithoutDefault.error().is<JsonException>());
-    auto wrongKey = object.get_int("wrong", 5);
+    auto wrongKey = object.get<std::int64_t>("wrong", 5);
     ASSERT_FALSE(wrongKey);
-    auto wrongIndex = array.get_int(std::size_t{1}, 5);
+    auto wrongIndex = array.get<std::int64_t>(std::size_t{1}, 5);
     ASSERT_FALSE(wrongIndex);
 
     auto rawKey = object.get("null", 5);
@@ -655,43 +674,43 @@ TEST(JsonContractTest, DefaultsPreserveKeyIndexAndUntypedNullPolicies) {
     auto rawIndex = array.get(std::size_t{0}, 5);
     ASSERT_TRUE(rawIndex);
     EXPECT_TRUE(rawIndex->is_null());
-    auto optional = object.opt_int("null");
+    auto optional = object.opt<std::int64_t>("null");
     ASSERT_TRUE(optional);
     EXPECT_FALSE(*optional);
-    auto absentOptional = object.opt_int("missing");
+    auto absentOptional = object.opt<std::int64_t>("missing");
     ASSERT_TRUE(absentOptional);
     EXPECT_FALSE(*absentOptional);
-    auto invalidOptional = object.opt_int("wrong");
+    auto invalidOptional = object.opt<std::int64_t>("wrong");
     ASSERT_FALSE(invalidOptional);
-    auto scalar = Json(1).get_int(std::size_t{0}, 5);
+    auto scalar = Json(1).get<std::int64_t>(std::size_t{0}, 5);
     ASSERT_FALSE(scalar);
 }
 
 TEST(JsonContractTest, TypedQueriesPreserveNullDefaultsAndConversionErrors) {
     Json owner = JsonObject{{"array", JsonArray{Json(), 12}}, {"wrong", false}};
-    auto nullDefault = owner.query_int("array[0]", 5);
+    auto nullDefault = owner.query<std::int64_t>("array[0]", 5);
     ASSERT_TRUE(nullDefault);
     EXPECT_EQ(*nullDefault, 5);
-    auto missingDefault = owner.query_int("array[8]", 5);
+    auto missingDefault = owner.query<std::int64_t>("array[8]", 5);
     ASSERT_TRUE(missingDefault);
     EXPECT_EQ(*missingDefault, 5);
-    auto value = owner.query_int("array[1]");
+    auto value = owner.query<std::int64_t>("array[1]");
     ASSERT_TRUE(value);
     EXPECT_EQ(*value, 12);
-    auto nullRequired = owner.query_int("array[0]");
+    auto nullRequired = owner.query<std::int64_t>("array[0]");
     ASSERT_FALSE(nullRequired);
     auto rawNull = owner.query("array[0]", 5);
     ASSERT_TRUE(rawNull);
     EXPECT_TRUE(rawNull->is_null());
-    auto wrong = owner.query_int("wrong", 5);
+    auto wrong = owner.query<std::int64_t>("wrong", 5);
     ASSERT_FALSE(wrong);
-    auto optionalNull = owner.opt_query_int("array[0]");
+    auto optionalNull = owner.opt_query<std::int64_t>("array[0]");
     ASSERT_TRUE(optionalNull);
     EXPECT_FALSE(*optionalNull);
-    auto optionalMissing = owner.opt_query_int("absent");
+    auto optionalMissing = owner.opt_query<std::int64_t>("absent");
     ASSERT_TRUE(optionalMissing);
     EXPECT_FALSE(*optionalMissing);
-    auto optionalWrong = owner.opt_query_int("wrong");
+    auto optionalWrong = owner.opt_query<std::int64_t>("wrong");
     ASSERT_FALSE(optionalWrong);
 }
 
@@ -732,7 +751,7 @@ TEST(JsonContractTest, WritableMergeMatchesImmutableMergeAndConversion) {
         JsonObject{{"shared", JsonObject{{"keep", Json()}, {"replace", 3}}}, {"added", true}};
     for (Json const& left : {Json(), Json(1), base}) {
         for (Json const& right : {Json(), Json(false), Json(JsonArray{}), patch}) {
-            auto expected = json_merge(left, right).to_object();
+            auto expected = json_merge(left, right).as<JsonObject>();
             auto actual = json_merge_object(left, right);
             ASSERT_EQ(actual.has_value(), expected.has_value());
             if (expected) {
@@ -912,7 +931,7 @@ TEST(JsonContractTest, BinaryWriterStopsAtShortHeaderOrNestedPayloadWrite) {
 TEST(JsonContractTest, ArrayMutationBoundsPreserveOriginalValues) {
     for (Json const& original : {Json(JsonArray{}), Json(JsonArray{1, Json(), 3})}) {
         auto snapshot = original;
-        auto values = original.to_array();
+        auto values = original.as<JsonArray>();
         ASSERT_TRUE(values);
         auto count = values->size();
         for (std::size_t index : {count, count + 1, std::numeric_limits<std::size_t>::max()}) {

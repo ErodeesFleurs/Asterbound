@@ -11,7 +11,7 @@ namespace Star {
 namespace {
 
 // Only borrows from the caller's immutable JSON; missing/null objects have the
-// same empty default as get_object(key, {}), without copying present objects.
+// same empty default as get<JsonObject>(key, {}), without copying present objects.
 std::expected<std::reference_wrapper<JsonObject const>, StarException>
 object_field(Json const& json, String const& key) {
     auto field = json.find(key);
@@ -79,7 +79,7 @@ std::uint64_t next_node_id() {
 }  // namespace
 
 std::expected<NodeParameterValue, StarException> node_parameter_value_from_json(Json const& json) {
-    auto key = json.opt_string("key");
+    auto key = json.opt<String>("key");
     if (!key)
         return std::unexpected(std::move(key.error()));
     if (*key)
@@ -103,13 +103,13 @@ std::expected<Json, StarException> json_from_node_parameter(NodeParameter const&
 }
 
 std::expected<NodeParameter, StarException> json_to_node_parameter(Json const& json) {
-    auto name = json.get_string("type");
+    auto name = json.get<String>("type");
     if (!name)
         return std::unexpected(std::move(name.error()));
     auto type = enum_value<NODE_PARAMETER_TYPE_NAMES>(*name);
     if (!type)
         return std::unexpected(std::move(type.error()));
-    auto key = json.opt_string("key");
+    auto key = json.opt<String>("key");
     if (!key)
         return std::unexpected(std::move(key.error()));
     if (*key)
@@ -130,7 +130,7 @@ std::expected<Json, StarException> json_from_node_output(NodeOutput const& outpu
 }
 
 std::expected<NodeOutput, StarException> json_to_node_output(Json const& json) {
-    auto name = json.get_string("type");
+    auto name = json.get<String>("type");
     if (!name)
         return std::unexpected(std::move(name.error()));
     auto type = enum_value<NODE_PARAMETER_TYPE_NAMES>(*name);
@@ -139,10 +139,10 @@ std::expected<NodeOutput, StarException> json_to_node_output(Json const& json) {
     auto keyJson = json.get("key");
     if (!keyJson)
         return std::unexpected(std::move(keyJson.error()));
-    auto key = keyJson->opt_string();
+    auto key = keyJson->opt<String>();
     if (!key)
         return std::unexpected(std::move(key.error()));
-    auto ephemeral = json.opt_bool("ephemeral");
+    auto ephemeral = json.opt<bool>("ephemeral");
     if (!ephemeral)
         return std::unexpected(std::move(ephemeral.error()));
     return NodeOutput{*type, std::move(*key), ephemeral->value_or(false)};
@@ -185,7 +185,7 @@ replace_output_behavior_tag(std::optional<String> output,
         return std::optional<String>(std::get<String>(replacement));
     auto const& value = std::get<Json>(replacement);
     if (value.is_type(Json::Type::String)) {
-        auto string = value.to_string();
+        auto string = value.as<String>();
         if (!string)
             return std::unexpected(std::move(string.error()));
         return std::optional<String>(std::move(*string));
@@ -272,7 +272,7 @@ BehaviorDatabase::create(std::shared_ptr<Assets const> assets) {
             auto config = assets->json(file);
             if (!config)
                 return std::unexpected(std::move(config.error()));
-            auto name = config->get_string("name");
+            auto name = config->get<String>("name");
             if (!name)
                 return std::unexpected(std::move(name.error()));
             if (!database->behaviors_
@@ -316,7 +316,7 @@ std::expected<Json, StarException> BehaviorDatabase::behavior_config(String cons
 std::expected<std::shared_ptr<BehaviorTree const>, StarException>
 BehaviorDatabase::build_tree(Json const& config,
                              StringMap<NodeParameterValue> const& overrides) const {
-    auto name = config.get_string("name");
+    auto name = config.get<String>("name");
     if (!name)
         return std::unexpected(std::move(name.error()));
     // An inline tree may have the same display name as a distinct registered module.
@@ -348,7 +348,7 @@ BehaviorDatabase::expand_tree_(Json const& config, StringMap<NodeParameterValue>
         if (!entries)
             return std::unexpected(std::move(entries.error()));
         for (auto const& entry : *entries) {
-            auto script = entry.to_string();
+            auto script = entry.as<String>();
             if (!script)
                 return std::unexpected(std::move(script.error()));
             expansion.scripts.add(std::move(*script));
@@ -414,10 +414,10 @@ std::expected<CompositeNode, StarException> BehaviorDatabase::composite_node_(
                     !std::holds_alternative<Json>(failureValue))
                     return std::unexpected(
                         StarException("Parallel thresholds must be JSON values"));
-                auto s = std::get<Json>(successValue).opt_int();
+                auto s = std::get<Json>(successValue).opt<std::int64_t>();
                 if (!s)
                     return std::unexpected(std::move(s.error()));
-                auto f = std::get<Json>(failureValue).opt_int();
+                auto f = std::get<Json>(failureValue).opt<std::int64_t>();
                 if (!f)
                     return std::unexpected(std::move(f.error()));
                 int succeed = s->value_or(-1), fail = f->value_or(-1);
@@ -436,13 +436,13 @@ std::expected<std::shared_ptr<BehaviorNode const>, StarException>
 BehaviorDatabase::behavior_node_(Json const& json,
                                  StringMap<NodeParameterValue> const& treeParameters,
                                  Expansion& expansion) const {
-    auto typeName = json.get_string("type");
+    auto typeName = json.get<String>("type");
     if (!typeName)
         return std::unexpected(std::move(typeName.error()));
     auto type = enum_value<BEHAVIOR_NODE_TYPE_NAMES>(*typeName);
     if (!type)
         return std::unexpected(std::move(type.error()));
-    auto name = json.get_string("name");
+    auto name = json.get<String>("name");
     if (!name)
         return std::unexpected(std::move(name.error()));
     auto config = object_field(json, "parameters");
@@ -516,7 +516,7 @@ BehaviorDatabase::behavior_node_(Json const& json,
         auto output = defaults->get().output;
         for (auto&& [key, binding] : output) {
             if (auto configured = outputs->get().find_ref(key)) {
-                auto overrideKey = configured->get().opt_string();
+                auto overrideKey = configured->get().opt<String>();
                 if (!overrideKey)
                     return std::unexpected(std::move(overrideKey.error()));
                 if (*overrideKey)

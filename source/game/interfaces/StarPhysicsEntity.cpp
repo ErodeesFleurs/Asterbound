@@ -1,6 +1,9 @@
 import std;
 import star.format;
 import star.json;
+import star.json_codec;
+import star.poly;
+import star.string;
 import star.json_extra;
 import star.id_map;
 import star.casting;
@@ -31,19 +34,16 @@ PhysicsMovingCollision::from_json(Json const& json) {
     if (!positionJson)
         return std::unexpected(std::move(positionJson.error()));
     if (*positionJson) {
-        auto position = json_to_vec2f(**positionJson);
+        auto position = json_decode<Vec2F>(**positionJson);
         if (!position)
             return std::unexpected(std::move(position.error()));
         pmc.position = *position;
     }
-    auto collisionJson = json.get("collision");
-    if (!collisionJson)
-        return std::unexpected(std::move(collisionJson.error()));
-    auto collision = json_to_polyf(*collisionJson);
+    auto collision = json.get<PolyF>("collision");
     if (!collision)
         return std::unexpected(std::move(collision.error()));
     pmc.collision = std::move(*collision);
-    auto kindName = json.get_string("collisionKind", "block");
+    auto kindName = json.get<String>("collisionKind", "block");
     if (!kindName)
         return std::unexpected(std::move(kindName.error()));
     auto kind = enum_value<COLLISION_KIND_NAMES>(*kindName);

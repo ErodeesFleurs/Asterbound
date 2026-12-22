@@ -787,11 +787,11 @@ TEST(FormattedJsonTest, LargeFlatContainersRetainValuesIndexesAndOldSnapshots) {
             auto value = object ? updated->get(key) : updated->get(i);
             auto createdValue = object ? changedCreated->get(key) : changedCreated->get(i);
             ASSERT_TRUE(createdValue);
-            auto createdInteger = createdValue->to_json().to_int();
+            auto createdInteger = createdValue->to_json().as<std::int64_t>();
             ASSERT_TRUE(createdInteger);
             EXPECT_EQ(*createdInteger, i == COUNT / 2 ? 0 : static_cast<std::int64_t>(i));
             ASSERT_TRUE(value);
-            auto integer = value->to_json().to_int();
+            auto integer = value->to_json().as<std::int64_t>();
             ASSERT_TRUE(integer);
             EXPECT_EQ(*integer, i == COUNT / 2 ? 0 : static_cast<std::int64_t>(i));
         }
@@ -819,7 +819,7 @@ TEST(FormattedJsonTest, DuplicateTokensKeepLastSemanticValueAndRebuildIndex) {
     auto spelling = value->repr();
     ASSERT_TRUE(spelling);
     EXPECT_EQ(*spelling, "-0");
-    auto semantic = parsed->to_json().get_int("dup");
+    auto semantic = parsed->to_json().get<std::int64_t>("dup");
     ASSERT_TRUE(semantic);
     EXPECT_EQ(*semantic, 0);
     auto replacement = FormattedJson::parse("7.50");
@@ -839,7 +839,7 @@ TEST(FormattedJsonTest, DuplicateTokensKeepLastSemanticValueAndRebuildIndex) {
     auto revealedText = revealed->repr();
     ASSERT_TRUE(revealedText);
     EXPECT_EQ(*revealedText, "1.00");
-    auto revealedNumber = erased->to_json().get_double("dup");
+    auto revealedNumber = erased->to_json().get<double>("dup");
     ASSERT_TRUE(revealedNumber);
     EXPECT_EQ(*revealedNumber, 1.0);
     auto snapshotText = oldSnapshot.repr();
@@ -915,7 +915,7 @@ TEST(FormattedJsonTest, CreateRetainsExactNestedValuesAndFloatingTags) {
     auto floating = created->get(std::size_t(1));
     ASSERT_TRUE(object);
     ASSERT_TRUE(floating);
-    auto integer = object->to_json().get_int("value");
+    auto integer = object->to_json().get<std::int64_t>("value");
     ASSERT_TRUE(integer);
     EXPECT_EQ(*integer, std::int64_t(9223372036854775807ll));
     EXPECT_EQ(floating->type(), Json::Type::Float);
@@ -949,7 +949,7 @@ TEST(FormattedJsonTest, Utf8WriterPreservesKeyQuirksAndValueNuls) {
     EXPECT_EQ(*output, R"({"é"key":"a\u0000b\n"})");
     auto retrieved = created->get(key);
     ASSERT_TRUE(retrieved);
-    auto value = retrieved->to_json().to_string();
+    auto value = retrieved->to_json().as<String>();
     ASSERT_TRUE(value);
     EXPECT_EQ(*value, text);
 }

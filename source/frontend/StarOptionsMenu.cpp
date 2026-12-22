@@ -299,7 +299,7 @@ std::expected<void, StarException> OptionsMenu::init_(std::shared_ptr<UniverseCl
     auto sfxDeltaJson = (*assets)->json("/interface/optionsmenu/optionsmenu.config:sfxDelta");
     if (!sfxDeltaJson)
         return std::unexpected(std::move(sfxDeltaJson.error()));
-    auto sfxDelta = sfxDeltaJson->to_int();
+    auto sfxDelta = sfxDeltaJson->as<std::int64_t>();
     if (!sfxDelta)
         return std::unexpected(std::move(sfxDelta.error()));
     if (!std::in_range<int>(*sfxDelta))
@@ -311,15 +311,15 @@ std::expected<void, StarException> OptionsMenu::init_(std::shared_ptr<UniverseCl
     auto musicDeltaJson = (*assets)->json("/interface/optionsmenu/optionsmenu.config:musicDelta");
     if (!musicDeltaJson)
         return std::unexpected(std::move(musicDeltaJson.error()));
-    auto musicDelta = musicDeltaJson->to_int();
+    auto musicDelta = musicDeltaJson->as<std::int64_t>();
     if (!musicDelta)
         return std::unexpected(std::move(musicDelta.error()));
     if (!std::in_range<int>(*musicDelta))
         return std::unexpected(GuiException("Music slider step out of range"));
     if (auto result = musicSlider_->set_range(musicRange_, *musicDelta); !result)
         return std::unexpected(std::move(result.error()));
-    auto voicePath = config->get_string("voiceSettingsPanePath",
-                                        "/interface/asterbound/voicechat/voicechat.config");
+    auto voicePath = config->get<String>("voiceSettingsPanePath",
+                                         "/interface/asterbound/voicechat/voicechat.config");
     if (!voicePath)
         return std::unexpected(std::move(voicePath.error()));
     auto voiceConfig = (*assets)->json(*voicePath);
@@ -330,7 +330,7 @@ std::expected<void, StarException> OptionsMenu::init_(std::shared_ptr<UniverseCl
         return std::unexpected(std::move(voiceMenu.error()));
     voiceSettingsMenu_ = std::move(*voiceMenu);
     auto bindingsPath =
-        config->get_string("bindingsPanePath", "/interface/asterbound/bindings/bindings.config");
+        config->get<String>("bindingsPanePath", "/interface/asterbound/bindings/bindings.config");
     if (!bindingsPath)
         return std::unexpected(std::move(bindingsPath.error()));
     auto bindingsConfig = (*assets)->json(*bindingsPath);
@@ -424,7 +424,7 @@ std::expected<void, StarException> OptionsMenu::sync_gui_to_conf_() {
         auto setting = localChanges_.get(key);
         if (!setting)
             return std::unexpected(std::move(setting.error()));
-        auto value = setting->get().to_int();
+        auto value = setting->get().as<std::int64_t>();
         if (!value)
             return std::unexpected(std::move(value.error()));
         if (auto result = slider.get().set_val(*value, false); !result)
@@ -439,7 +439,7 @@ std::expected<void, StarException> OptionsMenu::sync_gui_to_conf_() {
         auto setting = localChanges_.get(key);
         if (!setting)
             return std::unexpected(std::move(setting.error()));
-        auto value = setting->get().to_bool();
+        auto value = setting->get().as<bool>();
         if (!value)
             return std::unexpected(std::move(value.error()));
         button.get().set_checked(*value);

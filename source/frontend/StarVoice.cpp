@@ -254,31 +254,31 @@ inline bool change(T& value, T newValue, bool& out) {
 }
 
 std::expected<void, StarException> Voice::load_json(Json const& config, bool skipSave) {
-    auto enabled = config.get_bool("enabled", enabled_);
+    auto enabled = config.get<bool>("enabled", enabled_);
     if (!enabled)
         return std::unexpected(std::move(enabled.error()));
-    auto inputEnabled = config.get_bool("inputEnabled", inputEnabled_);
+    auto inputEnabled = config.get<bool>("inputEnabled", inputEnabled_);
     if (!inputEnabled)
         return std::unexpected(std::move(inputEnabled.error()));
-    auto deviceName = config.opt_string("deviceName");
+    auto deviceName = config.opt<String>("deviceName");
     if (!deviceName)
         return std::unexpected(std::move(deviceName.error()));
-    auto threshold = config.get_float("threshold", threshold_);
+    auto threshold = config.get<float>("threshold", threshold_);
     if (!threshold)
         return std::unexpected(std::move(threshold.error()));
-    auto inputVolume = config.get_float("inputVolume", inputVolume_);
+    auto inputVolume = config.get<float>("inputVolume", inputVolume_);
     if (!inputVolume)
         return std::unexpected(std::move(inputVolume.error()));
-    auto outputVolume = config.get_float("outputVolume", outputVolume_);
+    auto outputVolume = config.get<float>("outputVolume", outputVolume_);
     if (!outputVolume)
         return std::unexpected(std::move(outputVolume.error()));
-    auto loopback = config.get_bool("loopback", loopback_);
+    auto loopback = config.get<bool>("loopback", loopback_);
     if (!loopback)
         return std::unexpected(std::move(loopback.error()));
-    auto inputModeName = config.opt_string("inputMode");
+    auto inputModeName = config.opt<String>("inputMode");
     if (!inputModeName)
         return std::unexpected(std::move(inputModeName.error()));
-    auto channelModeName = config.opt_string("channelMode");
+    auto channelModeName = config.opt<String>("channelMode");
     if (!channelModeName)
         return std::unexpected(std::move(channelModeName.error()));
     auto inputMode = inputMode_;
@@ -302,7 +302,7 @@ std::expected<void, StarException> Voice::load_json(Json const& config, bool ski
     if (*bitrate) {
         newBitrate = 0;
         if ((**bitrate).can_convert(Json::Type::Int)) {
-            auto value = (**bitrate).to_uint();
+            auto value = (**bitrate).as<std::uint64_t>();
             if (!value)
                 return std::unexpected(std::move(value.error()));
             newBitrate = std::clamp(static_cast<unsigned>(*value), 6000u, 510000u);

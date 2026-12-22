@@ -6,6 +6,7 @@ import star.list;
 import star.format;
 import star.output_proxy;
 import star.json;
+import star.json_codec;
 import star.file;
 import star.logging;
 import star.json_tool;
@@ -56,17 +57,10 @@ CommaSeparatedStrings::to_json(String const& input) const {
 
 std::expected<String, StarException>
 CommaSeparatedStrings::from_json(FormattedJson const& json) const {
-    auto array = json.to_json().to_array();
-    if (!array)
-        return std::unexpected(std::move(array.error()));
-    StringList strings;
-    for (auto const& entry : *array) {
-        auto text = entry.to_string();
-        if (!text)
-            return std::unexpected(std::move(text.error()));
-        strings.push_back(std::move(*text));
-    }
-    return strings.join(", ");
+    auto strings = json.to_json().as<StringList>();
+    if (!strings)
+        return std::unexpected(std::move(strings.error()));
+    return strings->join(", ");
 }
 
 std::expected<FormattedJson, StarException> CommaSeparatedStrings::get_default() const {
@@ -78,7 +72,7 @@ std::expected<FormattedJson, StarException> StringInputFormat::to_json(String co
 }
 
 std::expected<String, StarException> StringInputFormat::from_json(FormattedJson const& json) const {
-    return json.to_json().to_string();
+    return json.to_json().as<String>();
 }
 
 std::expected<FormattedJson, StarException> StringInputFormat::get_default() const {
@@ -231,10 +225,10 @@ using JsonOutput = std::function<std::expected<void, StarException>(FormattedJso
 std::expected<void, StarException> for_each_child(FormattedJson const& parent,
                                                   JsonOutput const& output) {
     if (parent.is_type(Json::Type::Object)) {
-        auto object = parent.to_json().to_object();
+        auto object = parent.to_json().iterate_object();
         if (!object)
             return std::unexpected(std::move(object.error()));
-        for (auto const& key : object->keys()) {
+        for (auto const& [key, value] : *object) {
             auto child = parent.get(key);
             if (!child)
                 return std::unexpected(std::move(child.error()));

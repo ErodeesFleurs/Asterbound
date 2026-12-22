@@ -134,22 +134,25 @@ TEST(EntityFrameLayers, LateReadersReturnBoundedBuffersOnlyToTheirWorld) {
     auto publish = [&](unsigned step, unsigned& reused) {
         WorldSnapshot world{};
         world.currentStep = step;
-        return frames.publish(world, {}, [&](WorldRenderData& data) -> std::expected<void, StarException> {
-            reused = data.particles.empty() ? 0u : unsigned(data.particles.front().position[0]);
-            data.prepare_frame();
-            data.entityDrawables.resize(1);
-            data.entityDrawables.front().highlightEffect.level = float(step);
-            if (auto resized = data.tiles.set_size({1, 1}); !resized)
-                return std::unexpected(StarException(resized.error().what()));
-            data.tiles(0, 0).liquidLevel = step;
-            data.particles.resize(1);
-            data.particles.front().position = Vec2F(float(step), 0);
-            data.lightMap = Lightmap(1, 1);
-            if (auto set = data.lightMap.set(0, 0, float(step)); !set)
-                return set;
-            data.lightMapRevision = LightmapRevision{1, step};
-            return {};
-        });
+        return frames.publish(world, {},
+                              [&](WorldRenderData& data) -> std::expected<void, StarException> {
+                                  reused = data.particles.empty()
+                                               ? 0u
+                                               : unsigned(data.particles.front().position[0]);
+                                  data.prepare_frame();
+                                  data.entityDrawables.resize(1);
+                                  data.entityDrawables.front().highlightEffect.level = float(step);
+                                  if (auto resized = data.tiles.set_size({1, 1}); !resized)
+                                      return std::unexpected(StarException(resized.error().what()));
+                                  data.tiles(0, 0).liquidLevel = step;
+                                  data.particles.resize(1);
+                                  data.particles.front().position = Vec2F(float(step), 0);
+                                  data.lightMap = Lightmap(1, 1);
+                                  if (auto set = data.lightMap.set(0, 0, float(step)); !set)
+                                      return set;
+                                  data.lightMapRevision = LightmapRevision{1, step};
+                                  return {};
+                              });
     };
 
     unsigned reused = 0;
@@ -196,29 +199,32 @@ TEST(EntityFrameLayers, LateReadersReturnBoundedBuffersOnlyToTheirWorld) {
 
 TEST(EntityFrameLayers, FailedWriterReusesStorageButCannotRelabelPartialLighting) {
     WorldFrames frames;
-    auto initial = frames.publish({}, {}, [](WorldRenderData& data) -> std::expected<void, StarException> {
-        data.lightMap = Lightmap(1, 1);
-        data.lightMinPosition = Vec2I(3, 4);
-        data.lightMapRevision = LightmapRevision{7, 1};
-        return data.lightMap.set(0, 0, 5.f);
-    });
+    auto initial =
+        frames.publish({}, {}, [](WorldRenderData& data) -> std::expected<void, StarException> {
+            data.lightMap = Lightmap(1, 1);
+            data.lightMinPosition = Vec2I(3, 4);
+            data.lightMapRevision = LightmapRevision{7, 1};
+            return data.lightMap.set(0, 0, 5.f);
+        });
     ASSERT_TRUE(initial);
-    auto failed = frames.publish({}, {}, [](WorldRenderData& data) -> std::expected<void, StarException> {
-        data.particles.resize(3);
-        data.lightMap = Lightmap(1, 1);
-        data.lightMinPosition = Vec2I(9, 9);
-        if (auto set = data.lightMap.set(0, 0, 9.f); !set)
-            return set;
-        return std::unexpected(StarException("partial lighting"));
-    });
+    auto failed =
+        frames.publish({}, {}, [](WorldRenderData& data) -> std::expected<void, StarException> {
+            data.particles.resize(3);
+            data.lightMap = Lightmap(1, 1);
+            data.lightMinPosition = Vec2I(9, 9);
+            if (auto set = data.lightMap.set(0, 0, 9.f); !set)
+                return set;
+            return std::unexpected(StarException("partial lighting"));
+        });
     ASSERT_FALSE(failed);
     EXPECT_EQ(frames.snapshot(), *initial);
-    auto retry = frames.publish({}, {}, [&](WorldRenderData& data) -> std::expected<void, StarException> {
-        EXPECT_EQ(data.particles.size(), 3u);
-        EXPECT_EQ(data.lightMapRevision, (*initial)->data().lightMapRevision);
-        data.particles.clear();
-        return {};
-    });
+    auto retry =
+        frames.publish({}, {}, [&](WorldRenderData& data) -> std::expected<void, StarException> {
+            EXPECT_EQ(data.particles.size(), 3u);
+            EXPECT_EQ(data.lightMapRevision, (*initial)->data().lightMapRevision);
+            data.particles.clear();
+            return {};
+        });
     ASSERT_TRUE(retry);
     EXPECT_EQ((*retry)->publication, 2u);
     EXPECT_EQ((*retry)->data().lightMinPosition, Vec2I(3, 4));
@@ -416,7 +422,7 @@ const GameTestRegistration
         ASSERT_TRUE(assets);
         auto config = (*assets)->json("/instance_worlds.config");
         ASSERT_TRUE(config);
-        auto worlds = config->to_object();
+        auto worlds = config->as<JsonObject>();
         ASSERT_TRUE(worlds);
         StringList instanceWorlds = worlds->keys();
         ASSERT_GT(instanceWorlds.size(), 0u);

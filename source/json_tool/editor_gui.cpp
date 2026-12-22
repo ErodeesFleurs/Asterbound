@@ -245,7 +245,7 @@ void JsonEditor::update_image_preview_() {
             errorDialog_->showMessage(QString::fromStdString(value.error().what()));
             return;
         }
-        auto image = value->to_json().to_string();
+        auto image = value->to_json().as<String>();
         if (!image) {
             errorDialog_->showMessage(QString::fromStdString(image.error().what()));
             return;

@@ -43,7 +43,7 @@ std::expected<Json, StarException> Configuration::get_default(String const& key)
 std::expected<bool, StarException> Configuration::humanoid_head_rotation_enabled() const {
     std::lock_guard locker(mutex_);
     if (!humanoidHeadRotation_)
-        humanoidHeadRotation_ = current_.value.get_bool(HUMANOID_HEAD_ROTATION_KEY, true);
+        humanoidHeadRotation_ = current_.value.get<bool>(HUMANOID_HEAD_ROTATION_KEY, true);
     return *humanoidHeadRotation_;
 }
 

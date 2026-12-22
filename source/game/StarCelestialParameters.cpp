@@ -58,7 +58,7 @@ CelestialParameters::create(Root& root, CelestialCoordinate coordinate, std::uin
     auto typeJson = result.get_parameter("worldType");
     if (!typeJson)
         return std::unexpected(std::move(typeJson.error()));
-    auto worldType = typeJson->opt_string();
+    auto worldType = typeJson->opt<String>();
     if (!worldType)
         return std::unexpected(std::move(worldType.error()));
     if (*worldType) {
@@ -78,13 +78,13 @@ CelestialParameters::create(Root& root, CelestialCoordinate coordinate, std::uin
             auto sizeJson = result.get_parameter("worldSize");
             if (!sizeJson)
                 return std::unexpected(std::move(sizeJson.error()));
-            auto worldSize = sizeJson->to_string();
+            auto worldSize = sizeJson->as<String>();
             if (!worldSize)
                 return std::unexpected(std::move(worldSize.error()));
             auto selected = result.randomize_parameter_list("terrestrialType");
             if (!selected)
                 return std::unexpected(std::move(selected.error()));
-            auto type = selected->to_string();
+            auto type = selected->as<String>();
             if (!type)
                 return std::unexpected(std::move(type.error()));
             auto visitable = generate_terrestrial_world_parameters(root, *type, *worldSize, seed);
@@ -100,7 +100,7 @@ CelestialParameters::create(Root& root, CelestialCoordinate coordinate, std::uin
             auto dungeonJson = result.get_parameter("dungeonWorld");
             if (!dungeonJson)
                 return std::unexpected(std::move(dungeonJson.error()));
-            auto dungeonName = dungeonJson->to_string();
+            auto dungeonName = dungeonJson->as<String>();
             if (!dungeonName)
                 return std::unexpected(std::move(dungeonName.error()));
             auto visitable = generate_floating_dungeon_world_parameters(root, *dungeonName);
@@ -136,10 +136,10 @@ std::expected<CelestialParameters, StarException> CelestialParameters::create(Js
     auto coordinate = CelestialCoordinate::create(*coordinateJson);
     if (!coordinate)
         return std::unexpected(std::move(coordinate.error()));
-    auto seed = variant.get_uint("seed");
+    auto seed = variant.get<std::uint64_t>("seed");
     if (!seed)
         return std::unexpected(std::move(seed.error()));
-    auto name = variant.get_string("name");
+    auto name = variant.get<String>("name");
     if (!name)
         return std::unexpected(std::move(name.error()));
     auto parameters = variant.get("parameters");
@@ -241,15 +241,15 @@ CelestialParameters::randomize_parameter_range(JsonArray const& range, std::int3
         return std::unexpected(CelestialException(
             Star::format("Expected two endpoints for celestial parameter range '{}'", name)));
     if (range[0].type() == Json::Type::Int) {
-        auto min = range[0].to_int();
+        auto min = range[0].as<std::int64_t>();
         if (!min)
             return std::unexpected(std::move(min.error()));
-        auto max = range[1].to_int();
+        auto max = range[1].as<std::int64_t>();
         if (!max)
             return std::unexpected(std::move(max.error()));
         // A fractional upper endpoint may truncate up to the integer minimum.
         if (*max < *min || (*max == *min && range[1].is_type(Json::Type::Float) &&
-                            *range[1].to_double() < static_cast<double>(*min)))
+                            *range[1].as<double>() < static_cast<double>(*min)))
             return std::unexpected(
                 CelestialException(Star::format("Reversed celestial parameter range '{}'", name)));
         // Keep the historical modulo mapping, including negative minima. Unsigned
@@ -259,16 +259,16 @@ CelestialParameters::randomize_parameter_range(JsonArray const& range, std::int3
         auto draw = static_random_u64(mix, seed_, name);
         return Json(std::bit_cast<std::int64_t>(low + (width ? draw % width : draw)));
     } else {
-        auto min = range[0].to_double();
+        auto min = range[0].as<double>();
         if (!min)
             return std::unexpected(std::move(min.error()));
-        auto max = range[1].to_double();
+        auto max = range[1].as<double>();
         if (!max)
             return std::unexpected(std::move(max.error()));
         // Near int64 limits, even an integer upper bound below the minimum can
         // round to the very same double. Compare the integral values in that tie.
         if (*min == *max && range[1].is_type(Json::Type::Int) &&
-            (*min >= 0x1p63 || static_cast<std::int64_t>(*min) > *range[1].to_int()))
+            (*min >= 0x1p63 || static_cast<std::int64_t>(*min) > *range[1].as<std::int64_t>()))
             return std::unexpected(
                 CelestialException(Star::format("Reversed celestial parameter range '{}'", name)));
         auto draw = static_random_double_range(*min, *max, mix, seed_, name);

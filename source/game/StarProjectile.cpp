@@ -1,6 +1,7 @@
 import star.algorithm;
 import star.memory;
 import star.json;
+import star.json_codec;
 import star.json_extra;
 import star.id_map;
 import star.poly;
@@ -214,7 +215,7 @@ std::expected<void, StarException> Projectile::init(World& world, EntityId entit
     movementController_->init(world);
     movementController_->set_ignore_physics_entities({entityId});
 
-    auto result949 = parameters_.get_float("timeToLive", config_->timeToLive);
+    auto result949 = parameters_.get<float>("timeToLive", config_->timeToLive);
     if (!result949)
         return std::unexpected(std::move(result949.error()));
     flight_.get().lifetime = std::move(*result949);
@@ -225,14 +226,14 @@ std::expected<void, StarException> Projectile::init(World& world, EntityId entit
     if (!result950)
         return std::unexpected(std::move(result950.error()));
     if (std::move(*result950)) {
-        auto result951 = parameters_.get_array("periodicActions", {});
+        auto result951 = parameters_.get<JsonArray>("periodicActions", {});
         if (!result951)
             return std::unexpected(std::move(result951.error()));
         for (auto const& c : std::move(*result951)) {
-            auto result952 = c.get_float("time");
+            auto result952 = c.get<float>("time");
             if (!result952)
                 return std::unexpected(std::move(result952.error()));
-            auto result953 = c.get_bool("repeat", true);
+            auto result953 = c.get<bool>("repeat", true);
             if (!result953)
                 return std::unexpected(std::move(result953.error()));
             periodicActions_.push_back(
@@ -247,7 +248,7 @@ std::expected<void, StarException> Projectile::init(World& world, EntityId entit
         auto scriptsJson = parameters_.get("scripts", Json());
         if (!scriptsJson)
             return std::unexpected(std::move(scriptsJson.error()));
-        auto overrides = json_to_optional<StringList>(*scriptsJson, json_to_string_list);
+        auto overrides = scriptsJson->opt<StringList>();
         if (!overrides)
             return std::unexpected(std::move(overrides.error()));
         if (*overrides ? !(**overrides).empty() : !config_->scripts.empty()) {
@@ -257,10 +258,10 @@ std::expected<void, StarException> Projectile::init(World& world, EntityId entit
                                                                        : config_->scripts);
                 !result)
                 return result;
-            auto delta =
-                config_->config.get_uint("scriptDelta", 1).and_then([&](std::uint64_t fallback) {
-                    return parameters_.get_uint("scriptDelta", fallback);
-                });
+            auto delta = config_->config.get<std::uint64_t>("scriptDelta", 1)
+                             .and_then([&](std::uint64_t fallback) {
+                                 return parameters_.get<std::uint64_t>("scriptDelta", fallback);
+                             });
             if (!delta)
                 return std::unexpected(std::move(delta.error()));
             scriptComponent_->set_update_delta(*delta);
@@ -296,7 +297,7 @@ std::expected<void, StarException> Projectile::init(World& world, EntityId entit
         return std::unexpected(std::move(result971.error()));
     auto referenceVelocity = std::move(*result971);
     if (!referenceVelocity.is_null()) {
-        auto result972 = json_to_vec2f(referenceVelocity);
+        auto result972 = referenceVelocity.as<Vec2F>();
         if (!result972)
             return std::unexpected(std::move(result972.error()));
         set_reference_velocity(std::move(*result972));
@@ -1144,7 +1145,7 @@ Projectile::process_action_(Json const& action, ActionProgress& progress, Action
     bool isObject = action.is_type(Json::Type::Object);
     Json const empty;
     auto const& parameters = isObject ? action : empty;
-    auto commandResult = (isObject ? action.get_string("action") : action.to_string())
+    auto commandResult = (isObject ? action.get<String>("action") : action.as<String>())
                              .and_then([](String const& name) { return name.to_lower(); });
     if (!commandResult)
         return std::unexpected(std::move(commandResult.error()));
@@ -1177,15 +1178,15 @@ Projectile::process_action_(Json const& action, ActionProgress& progress, Action
         auto materialDatabase = std::move(*result733);
         List<MaterialId> tileDrops;
         unsigned totalDrops = 0;
-        auto result734 = parameters.get_array("materials");
+        auto result734 = parameters.get<JsonArray>("materials");
         if (!result734)
             return std::unexpected(std::move(result734.error()));
         for (auto const& sets : std::move(*result734)) {
-            auto result735 = sets.get_uint("quantity", 1);
+            auto result735 = sets.get<std::uint64_t>("quantity", 1);
             if (!result735)
                 return std::unexpected(std::move(result735.error()));
             unsigned numDrops = std::move(*result735);
-            auto result736 = sets.get_string("kind");
+            auto result736 = sets.get<String>("kind");
             if (!result736)
                 return std::unexpected(std::move(result736.error()));
             auto result737 = materialDatabase->material_id(std::move(*result736));
@@ -1200,7 +1201,7 @@ Projectile::process_action_(Json const& action, ActionProgress& progress, Action
         auto result738 = world();
         if (!result738)
             return std::unexpected(std::move(result738.error()));
-        auto result739 = parameters.get_int("radius", 2);
+        auto result739 = parameters.get<std::int64_t>("radius", 2);
         if (!result739)
             return std::unexpected(std::move(result739.error()));
         auto result740 = result738->get().find_empty_tiles(lastNonCollidingTile_,
@@ -1217,7 +1218,7 @@ Projectile::process_action_(Json const& action, ActionProgress& progress, Action
                 return std::unexpected(std::move(result741.error()));
         }
 
-        auto result742 = parameters.get_bool("allowEntityOverlap", true);
+        auto result742 = parameters.get<bool>("allowEntityOverlap", true);
         if (!result742)
             return std::unexpected(std::move(result742.error()));
         bool allowEntityOverlap = std::move(*result742);
@@ -1281,7 +1282,7 @@ Projectile::process_action_(Json const& action, ActionProgress& progress, Action
             return std::unexpected(std::move(result753.error()));
         auto materialDatabase = std::move(*result753);
         std::optional<ModId> previousMod;
-        auto result754 = parameters.opt_string("previousMod");
+        auto result754 = parameters.opt<String>("previousMod");
         if (!result754)
             return std::unexpected(std::move(result754.error()));
         if (auto previousName = std::move(*result754)) {
@@ -1290,29 +1291,29 @@ Projectile::process_action_(Json const& action, ActionProgress& progress, Action
                 return std::unexpected(std::move(result755.error()));
             previousMod = std::move(*result755);
         }
-        auto result756 = parameters.get_string("newMod");
+        auto result756 = parameters.get<String>("newMod");
         if (!result756)
             return std::unexpected(std::move(result756.error()));
         auto result757 = materialDatabase->mod_id(std::move(*result756));
         if (!result757)
             return std::unexpected(std::move(result757.error()));
         ModId newMod = std::move(*result757);
-        auto result758 = parameters.get_int("radius", 0);
+        auto result758 = parameters.get<std::int64_t>("radius", 0);
         if (!result758)
             return std::unexpected(std::move(result758.error()));
         int radius = std::move(*result758);
-        auto result759 = parameters.get_float("chance", 1.0f);
+        auto result759 = parameters.get<float>("chance", 1.0f);
         if (!result759)
             return std::unexpected(std::move(result759.error()));
         float chance = std::move(*result759);
 
         Set<TileLayer> layers;
-        auto result760 = parameters.get_bool("foreground", true);
+        auto result760 = parameters.get<bool>("foreground", true);
         if (!result760)
             return std::unexpected(std::move(result760.error()));
         if (std::move(*result760))
             layers.add(TileLayer::Foreground);
-        auto result761 = parameters.get_bool("background", false);
+        auto result761 = parameters.get<bool>("background", false);
         if (!result761)
             return std::unexpected(std::move(result761.error()));
         if (std::move(*result761))
@@ -1371,13 +1372,13 @@ Projectile::process_action_(Json const& action, ActionProgress& progress, Action
         if (is_slave())
             return {};
 
-        auto quantity = parameters.get_float("quantity", 1.0f);
+        auto quantity = parameters.get<float>("quantity", 1.0f);
         if (!quantity)
             return std::unexpected(std::move(quantity.error()));
         auto liquidsDatabase = this->root().content().get<LiquidsDatabase>();
         if (!liquidsDatabase)
             return std::unexpected(std::move(liquidsDatabase.error()));
-        auto liquidName = parameters.get_string("liquid");
+        auto liquidName = parameters.get<String>("liquid");
         if (!liquidName)
             return std::unexpected(std::move(liquidName.error()));
         auto liquidId = (*liquidsDatabase)->liquid_id(*liquidName);
@@ -1386,7 +1387,7 @@ Projectile::process_action_(Json const& action, ActionProgress& progress, Action
         auto result771 = world();
         if (!result771)
             return std::unexpected(std::move(result771.error()));
-        auto result772 = parameters.get_int("radius", 5);
+        auto result772 = parameters.get<std::int64_t>("radius", 5);
         if (!result772)
             return std::unexpected(std::move(result772.error()));
         auto result773 =
@@ -1434,7 +1435,7 @@ Projectile::process_action_(Json const& action, ActionProgress& progress, Action
         if (is_slave())
             return {};
 
-        auto typeResult = parameters.get_string("type");
+        auto typeResult = parameters.get<String>("type");
         if (!typeResult)
             return std::unexpected(std::move(typeResult.error()));
         String projectileType = std::move(*typeResult);
@@ -1445,7 +1446,7 @@ Projectile::process_action_(Json const& action, ActionProgress& progress, Action
         std::optional<JsonObject> parameterUpdates;
         auto setParameter = [&](String key, Json value) -> std::expected<void, StarException> {
             if (!parameterUpdates) {
-                auto object = projectileParameters.to_object();
+                auto object = projectileParameters.as<JsonObject>();
                 if (!object)
                     return std::unexpected(std::move(object.error()));
                 parameterUpdates.emplace(std::move(*object));
@@ -1469,7 +1470,7 @@ Projectile::process_action_(Json const& action, ActionProgress& progress, Action
             if (!hasPower)
                 return std::unexpected(std::move(hasPower.error()));
             if (!*hasPower) {
-                auto damageFactor = parameters.get_float("inheritDamageFactor");
+                auto damageFactor = parameters.get<float>("inheritDamageFactor");
                 if (!damageFactor)
                     return std::unexpected(std::move(damageFactor.error()));
                 auto updated = setParameter("power", flight_.get().power * *damageFactor);
@@ -1481,7 +1482,7 @@ Projectile::process_action_(Json const& action, ActionProgress& progress, Action
         if (!inheritsSpeed)
             return std::unexpected(std::move(inheritsSpeed.error()));
         if (*inheritsSpeed) {
-            auto speedFactor = parameters.get_float("inheritSpeedFactor");
+            auto speedFactor = parameters.get<float>("inheritSpeedFactor");
             if (!speedFactor)
                 return std::unexpected(std::move(speedFactor.error()));
             auto updated = setParameter("speed", (movementController_->velocity() -
@@ -1507,22 +1508,16 @@ Projectile::process_action_(Json const& action, ActionProgress& progress, Action
         if (!result793)
             return std::unexpected(std::move(result793.error()));
         if (std::move(*result793)) {
-            auto result794 = parameters.get_array("offset", {0.0f, 0.0f});
-            if (!result794)
-                return std::unexpected(std::move(result794.error()));
-            auto result795 = json_to_vec2f(std::move(*result794));
-            if (!result795)
-                return std::unexpected(std::move(result795.error()));
-            offset = std::move(*result795);
+            auto configured = parameters.get<Vec2F>("offset", Vec2F{});
+            if (!configured)
+                return std::unexpected(std::move(configured.error()));
+            offset = *configured;
         } else {
             auto result796 = parameters.contains("offsetRange");
             if (!result796)
                 return std::unexpected(std::move(result796.error()));
             if (std::move(*result796)) {
-                auto result797 = parameters.get("offsetRange");
-                if (!result797)
-                    return std::unexpected(std::move(result797.error()));
-                auto result798 = json_to_vec4f(std::move(*result797));
+                auto result798 = parameters.get<Vec4F>("offsetRange");
                 if (!result798)
                     return std::unexpected(std::move(result798.error()));
                 auto offsetRange = std::move(*result798);
@@ -1544,10 +1539,7 @@ Projectile::process_action_(Json const& action, ActionProgress& progress, Action
         if (!result801)
             return std::unexpected(std::move(result801.error()));
         if (std::move(*result801)) {
-            auto result802 = parameters.get("direction");
-            if (!result802)
-                return std::unexpected(std::move(result802.error()));
-            auto result803 = json_to_vec2f(std::move(*result802));
+            auto result803 = parameters.get<Vec2F>("direction");
             if (!result803)
                 return std::unexpected(std::move(result803.error()));
             projectile->set_initial_direction(std::move(*result803));
@@ -1558,7 +1550,7 @@ Projectile::process_action_(Json const& action, ActionProgress& progress, Action
             if (!result804)
                 return std::unexpected(std::move(result804.error()));
             if (std::move(*result804)) {
-                auto result805 = parameters.get_float("angle");
+                auto result805 = parameters.get<float>("angle");
                 if (!result805)
                     return std::unexpected(std::move(result805.error()));
                 angle = std::move(*result805) * std::numbers::pi / 180.0f;
@@ -1570,7 +1562,7 @@ Projectile::process_action_(Json const& action, ActionProgress& progress, Action
                 auto result807 = this->root().random().uniform_float(-1, 1);
                 if (!result807)
                     return std::unexpected(std::move(result807.error()));
-                auto result808 = parameters.get_float("fuzzAngle");
+                auto result808 = parameters.get<float>("fuzzAngle");
                 if (!result808)
                     return std::unexpected(std::move(result808.error()));
                 angleAdjust +=
@@ -1580,7 +1572,7 @@ Projectile::process_action_(Json const& action, ActionProgress& progress, Action
             if (!result809)
                 return std::unexpected(std::move(result809.error()));
             if (std::move(*result809)) {
-                auto result810 = parameters.get_float("angleAdjust");
+                auto result810 = parameters.get<float>("angleAdjust");
                 if (!result810)
                     return std::unexpected(std::move(result810.error()));
                 angleAdjust += std::move(*result810) * std::numbers::pi / 180.0f;
@@ -1590,7 +1582,7 @@ Projectile::process_action_(Json const& action, ActionProgress& progress, Action
                 return std::unexpected(std::move(result811.error()));
             bool condition813 = static_cast<bool>(std::move(*result811));
             if (condition813) {
-                auto result812 = parameters.get_bool("autoFlipAdjust");
+                auto result812 = parameters.get<bool>("autoFlipAdjust");
                 if (!result812)
                     return std::unexpected(std::move(result812.error()));
                 condition813 = static_cast<bool>(std::move(*result812));
@@ -1604,7 +1596,7 @@ Projectile::process_action_(Json const& action, ActionProgress& progress, Action
                 return std::unexpected(std::move(result814.error()));
             bool condition816 = static_cast<bool>(std::move(*result814));
             if (condition816) {
-                auto result815 = parameters.get_bool("autoFlipAngle");
+                auto result815 = parameters.get<bool>("autoFlipAngle");
                 if (!result815)
                     return std::unexpected(std::move(result815.error()));
                 condition816 = static_cast<bool>(std::move(*result815));
@@ -1630,7 +1622,7 @@ Projectile::process_action_(Json const& action, ActionProgress& progress, Action
         if (condition818)
             projectile->set_damage_team(get_team());
 
-        auto result819 = parameters.get_uint("delaySteps", 0);
+        auto result819 = parameters.get<std::uint64_t>("delaySteps", 0);
         if (!result819)
             return std::unexpected(std::move(result819.error()));
         return runWorldAction(*result819, [projectile = std::move(projectile)](World& world) {
@@ -1690,7 +1682,7 @@ Projectile::process_action_(Json const& action, ActionProgress& progress, Action
             return std::unexpected(std::move(result828.error()));
         Particle particle = std::move(*result828);
         particle.position = particle.position.rotate(movementController_->rotation());
-        auto result829 = parameters.get_bool("rotate", false);
+        auto result829 = parameters.get<bool>("rotate", false);
         if (!result829)
             return std::unexpected(std::move(result829.error()));
         if (std::move(*result829)) {
@@ -1705,32 +1697,32 @@ Projectile::process_action_(Json const& action, ActionProgress& progress, Action
         if (is_slave())
             return {};
 
-        auto result830 = parameters.get_float("foregroundRadius");
+        auto result830 = parameters.get<float>("foregroundRadius");
         if (!result830)
             return std::unexpected(std::move(result830.error()));
         float foregroundRadius = std::move(*result830);
-        auto result831 = parameters.get_float("backgroundRadius");
+        auto result831 = parameters.get<float>("backgroundRadius");
         if (!result831)
             return std::unexpected(std::move(result831.error()));
         float backgroundRadius = std::move(*result831);
-        auto result832 = parameters.get_float("explosiveDamageAmount");
+        auto result832 = parameters.get<float>("explosiveDamageAmount");
         if (!result832)
             return std::unexpected(std::move(result832.error()));
         float explosiveDamageAmount = std::move(*result832);
-        auto result833 = parameters.get_string("tileDamageType", "explosive");
+        auto result833 = parameters.get<String>("tileDamageType", "explosive");
         if (!result833)
             return std::unexpected(std::move(result833.error()));
         auto result834 = enum_value<TILE_DAMAGE_TYPE_NAMES>(*result833);
         if (!result834)
             return std::unexpected(std::move(result834.error()));
         auto damageType = *result834;
-        auto result835 = parameters.get_uint("harvestLevel", 0);
+        auto result835 = parameters.get<std::uint64_t>("harvestLevel", 0);
         if (!result835)
             return std::unexpected(std::move(result835.error()));
         unsigned harvestLevel = std::move(*result835);
         Vec2F explosionPosition = position();
 
-        auto result836 = parameters.get_uint("delaySteps", 0);
+        auto result836 = parameters.get<std::uint64_t>("delaySteps", 0);
         if (!result836)
             return std::unexpected(std::move(result836.error()));
         return runWorldAction(*result836,
@@ -1766,15 +1758,16 @@ Projectile::process_action_(Json const& action, ActionProgress& progress, Action
     } else if (command == "spawnmonster") {
         if (is_master() && progress.index == 0) {
             if (!progress.pendingSpawn) {
-                auto type = parameters.get_string("type");
+                auto type = parameters.get<String>("type");
                 if (!type)
                     return std::unexpected(std::move(type.error()));
-                auto arguments = parameters.get_object("arguments", JsonObject{});
+                auto arguments = parameters.get<JsonObject>("arguments", JsonObject{});
                 if (!arguments)
                     return std::unexpected(std::move(arguments.error()));
-                auto level = parameters_.get_float("level", 0.0f).and_then([&](float defaultLevel) {
-                    return parameters.get_float("level", defaultLevel);
-                });
+                auto level =
+                    parameters_.get<float>("level", 0.0f).and_then([&](float defaultLevel) {
+                        return parameters.get<float>("level", defaultLevel);
+                    });
                 if (!level)
                     return std::unexpected(std::move(level.error()));
                 auto database = root().content().get<MonsterDatabase>();
@@ -1791,7 +1784,7 @@ Projectile::process_action_(Json const& action, ActionProgress& progress, Action
                 if (!offset)
                     return std::unexpected(std::move(offset.error()));
                 if (*offset) {
-                    auto parsed = json_to_vec2f((*offset)->get());
+                    auto parsed = json_decode<Vec2F>((*offset)->get());
                     if (!parsed)
                         return std::unexpected(std::move(parsed.error()));
                     spawnPosition += *parsed;
@@ -1819,7 +1812,7 @@ Projectile::process_action_(Json const& action, ActionProgress& progress, Action
             condition852 = static_cast<bool>(std::move(*result851));
         }
         if (condition852) {
-            auto result853 = parameters.get_object("particle");
+            auto result853 = parameters.get<JsonObject>("particle");
             if (!result853)
                 return std::unexpected(std::move(result853.error()));
             auto result854 = Particle::create(root(), std::move(*result853));
@@ -1835,15 +1828,15 @@ Projectile::process_action_(Json const& action, ActionProgress& progress, Action
         if (is_slave())
             return {};
 
-        auto result855 = parameters.get_string("name");
+        auto result855 = parameters.get<String>("name");
         if (!result855)
             return std::unexpected(std::move(result855.error()));
         String const name = std::move(*result855);
-        auto result856 = parameters.get_int("count", 1);
+        auto result856 = parameters.get<std::int64_t>("count", 1);
         if (!result856)
             return std::unexpected(std::move(result856.error()));
         std::size_t count = std::move(*result856);
-        auto result857 = parameters.get_object("data", JsonObject{});
+        auto result857 = parameters.get<JsonObject>("data", JsonObject{});
         if (!result857)
             return std::unexpected(std::move(result857.error()));
         JsonObject data = std::move(*result857);
@@ -1880,7 +1873,7 @@ Projectile::process_action_(Json const& action, ActionProgress& progress, Action
                 return std::unexpected(std::move(selected.error()));
             progress.selected.emplace(selected->get());
         }
-        auto soundPath = progress.selected->to_string();
+        auto soundPath = progress.selected->as<String>();
         if (!soundPath)
             return std::unexpected(std::move(soundPath.error()));
         auto result866 = (*result863)->audio(*soundPath);
@@ -1891,11 +1884,11 @@ Projectile::process_action_(Json const& action, ActionProgress& progress, Action
             return std::unexpected(std::move(result1275.error()));
         std::shared_ptr<AudioInstance> sound = std::move(*result1275);
         sound->set_position(position());
-        auto result867 = parameters.get_float("volume", 1.0f);
+        auto result867 = parameters.get<float>("volume", 1.0f);
         if (!result867)
             return std::unexpected(std::move(result867.error()));
         sound->set_volume(std::move(*result867));
-        auto result868 = parameters.get_float("pitch", 1.0f);
+        auto result868 = parameters.get<float>("pitch", 1.0f);
         if (!result868)
             return std::unexpected(std::move(result868.error()));
         sound->set_pitch_multiplier(std::move(*result868));
@@ -1908,11 +1901,11 @@ Projectile::process_action_(Json const& action, ActionProgress& progress, Action
         if (!currentWorld->get().is_client())
             return {};
 
-        auto color = parameters.get("color").and_then(
-            [](Json const& value) { return json_to_color(value); });
+        auto color =
+            parameters.get("color").and_then([](Json const& value) { return value.as<Color>(); });
         if (!color)
             return std::unexpected(std::move(color.error()));
-        auto point = parameters.get_bool("pointLight", true);
+        auto point = parameters.get<bool>("pointLight", true);
         if (!point)
             return std::unexpected(std::move(point.error()));
         presentation_state_().pending.push_back(
@@ -1942,7 +1935,7 @@ Projectile::process_action_(Json const& action, ActionProgress& progress, Action
         return process_action_list_(**actions, progress, active);
 
     } else if (command == "loop") {
-        auto count = parameters.get_int("count");
+        auto count = parameters.get<std::int64_t>("count");
         if (!count)
             return std::unexpected(std::move(count.error()));
         auto body =
@@ -1963,7 +1956,7 @@ Projectile::process_action_(Json const& action, ActionProgress& progress, Action
         auto assets = root().assets();
         if (!assets)
             return std::unexpected(std::move(assets.error()));
-        auto file = parameters.get_string("file");
+        auto file = parameters.get<String>("file");
         if (!file)
             return std::unexpected(std::move(file.error()));
         // Assets validates the absolute path syntax. Only the filesystem base is
@@ -2096,26 +2089,26 @@ std::expected<void, StarException> Projectile::tick_shared_(float dt) {
 }
 
 std::expected<void, StarException> Projectile::setup_() {
-    auto result681 = parameters_.opt_string("uniqueId");
+    auto result681 = parameters_.opt<String>("uniqueId");
     if (!result681)
         return std::unexpected(std::move(result681.error()));
     if (auto uniqueId = std::move(*result681))
         set_unique_id(*uniqueId);
 
-    auto result682 = parameters_.get_float("acceleration", config_->acceleration);
+    auto result682 = parameters_.get<float>("acceleration", config_->acceleration);
     if (!result682)
         return std::unexpected(std::move(result682.error()));
     flight_.get().acceleration = std::move(*result682);
-    auto result683 = parameters_.get_float("power", config_->power);
+    auto result683 = parameters_.get<float>("power", config_->power);
     if (!result683)
         return std::unexpected(std::move(result683.error()));
     flight_.get().power = std::move(*result683);
-    auto result684 = parameters_.get_float("powerMultiplier", 1.0f);
+    auto result684 = parameters_.get<float>("powerMultiplier", 1.0f);
     if (!result684)
         return std::unexpected(std::move(result684.error()));
     flight_.get().multiplier = std::move(*result684);
     // A processing string may start with a suffix for the numeric frame name.
-    auto processing = parameters_.get_string("processing", "");
+    auto processing = parameters_.get<String>("processing", "");
     if (!processing)
         return std::unexpected(std::move(processing.error()));
     auto begin = processing->utf8().find('?');
@@ -2126,16 +2119,16 @@ std::expected<void, StarException> Projectile::setup_() {
         imageSuffix_ = String(bytes.substr(0, begin));
         imageDirectives_ = String(bytes.substr(begin));
     }
-    auto result686 = parameters_.get_string("persistentAudio", config_->persistentAudio);
+    auto result686 = parameters_.get<String>("persistentAudio", config_->persistentAudio);
     if (!result686)
         return std::unexpected(std::move(result686.error()));
     persistentAudioFile_ = std::move(*result686);
 
-    auto damageKind = parameters_.get_string("damageKind", config_->damageKind);
+    auto damageKind = parameters_.get<String>("damageKind", config_->damageKind);
     if (!damageKind)
         return std::unexpected(std::move(damageKind.error()));
     damageKind_ = std::move(*damageKind);
-    auto damageTypeOverride = parameters_.opt_string("damageType");
+    auto damageTypeOverride = parameters_.opt<String>("damageType");
     if (!damageTypeOverride)
         return std::unexpected(std::move(damageTypeOverride.error()));
     if (*damageTypeOverride) {
@@ -2148,7 +2141,7 @@ std::expected<void, StarException> Projectile::setup_() {
             return std::unexpected(config_->damageType.error());
         damageType_ = *config_->damageType;
     }
-    auto rayCheckToSource = parameters_.get_bool("rayCheckToSource", config_->rayCheckToSource);
+    auto rayCheckToSource = parameters_.get<bool>("rayCheckToSource", config_->rayCheckToSource);
     if (!rayCheckToSource)
         return std::unexpected(std::move(rayCheckToSource.error()));
     rayCheckToSource_ = *rayCheckToSource;
@@ -2163,31 +2156,31 @@ std::expected<void, StarException> Projectile::setup_() {
         damageTeam_ = std::move(*damageTeam);
         set_damage_team(*parsedTeam);
     }
-    auto damageRepeatGroup = parameters_.opt_string("damageRepeatGroup");
+    auto damageRepeatGroup = parameters_.opt<String>("damageRepeatGroup");
     if (!damageRepeatGroup)
         return std::unexpected(std::move(damageRepeatGroup.error()));
     damageRepeatGroup_ =
         *damageRepeatGroup ? std::move(*damageRepeatGroup) : config_->damageRepeatGroup;
-    auto damageRepeatTimeout = parameters_.opt_float("damageRepeatTimeout");
+    auto damageRepeatTimeout = parameters_.opt<float>("damageRepeatTimeout");
     if (!damageRepeatTimeout)
         return std::unexpected(std::move(damageRepeatTimeout.error()));
     damageRepeatTimeout_ =
         *damageRepeatTimeout ? *damageRepeatTimeout : config_->damageRepeatTimeout;
 
-    auto falldown = parameters_.get_bool("falldown", config_->falldown);
+    auto falldown = parameters_.get<bool>("falldown", config_->falldown);
     if (!falldown)
         return std::unexpected(std::move(falldown.error()));
     falldown_ = *falldown;
-    auto hydrophobic = parameters_.get_bool("hydrophobic", config_->hydrophobic);
+    auto hydrophobic = parameters_.get<bool>("hydrophobic", config_->hydrophobic);
     if (!hydrophobic)
         return std::unexpected(std::move(hydrophobic.error()));
     hydrophobic_ = *hydrophobic;
-    auto onlyHitTerrain = parameters_.get_bool("onlyHitTerrain", config_->onlyHitTerrain);
+    auto onlyHitTerrain = parameters_.get<bool>("onlyHitTerrain", config_->onlyHitTerrain);
     if (!onlyHitTerrain)
         return std::unexpected(std::move(onlyHitTerrain.error()));
     onlyHitTerrain_ = *onlyHitTerrain;
 
-    piercing_ = parameters_.get_bool("piercing", config_->piercing);
+    piercing_ = parameters_.get<bool>("piercing", config_->piercing);
     if (!onlyHitTerrain_) {
         damageParameters_ = [&]() -> std::expected<DamageParameters, StarException> {
             DamageParameters result;
@@ -2211,11 +2204,11 @@ std::expected<void, StarException> Projectile::setup_() {
                     }
                 }
             }
-            auto knockback = parameters_.get_float("knockback", config_->knockback);
+            auto knockback = parameters_.get<float>("knockback", config_->knockback);
             if (!knockback)
                 return std::unexpected(std::move(knockback.error()));
             auto directional =
-                parameters_.get_bool("knockbackDirectional", config_->knockbackDirectional);
+                parameters_.get<bool>("knockbackDirectional", config_->knockbackDirectional);
             if (!directional)
                 return std::unexpected(std::move(directional.error()));
             result.knockback = *knockback;
@@ -2252,18 +2245,18 @@ std::expected<void, StarException> Projectile::setup_() {
         return std::unexpected(std::move(result704.error()));
     effectEmitter_ = std::move(*result704);
 
-    auto result705 = parameters_.get_float("speed", config_->initialSpeed);
+    auto result705 = parameters_.get<float>("speed", config_->initialSpeed);
     if (!result705)
         return std::unexpected(std::move(result705.error()));
     initialSpeed_ = std::move(*result705);
     sourceEntity_ = NULL_ENTITY_ID;
     trackSourceEntity_ = false;
-    auto result706 = parameters_.get_int("bounces", config_->bounces);
+    auto result706 = parameters_.get<std::int64_t>("bounces", config_->bounces);
     if (!result706)
         return std::unexpected(std::move(result706.error()));
     bounces_ = std::move(*result706);
 
-    auto cycle = parameters_.get_double("animationCycle", config_->animationCycle);
+    auto cycle = parameters_.get<double>("animationCycle", config_->animationCycle);
     if (!cycle)
         return std::unexpected(
             std::move(cycle.error())

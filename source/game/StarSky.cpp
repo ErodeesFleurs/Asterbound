@@ -1,5 +1,6 @@
 import star.format;
 import star.json;
+import star.json_codec;
 import star.json_extra;
 import star.interpolation;
 import star.ordered_map;
@@ -420,9 +421,9 @@ std::shared_ptr<Clock const> Sky::reference_clock() const {
 std::expected<String, StarException> Sky::ambient_noise() const {
     if (flying()) {
         if (flyingType_ == FlyingType::Warp && warpPhase_ == WarpPhase::Maintain) {
-            return definition_->settings.query_string("hyperspaceAudio");
+            return definition_->settings.query<String>("hyperspaceAudio");
         } else {
-            return definition_->settings.query_string("engineAudio");
+            return definition_->settings.query<String>("engineAudio");
         }
     }
 
@@ -465,7 +466,7 @@ std::expected<List<std::shared_ptr<AudioInstance>>, StarException> Sky::pull_sou
     auto assets = root_.assets();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
-    auto instance = definition_->settings.get_string(String(cue))
+    auto instance = definition_->settings.get<String>(String(cue))
                         .and_then([&](String const& path) { return (*assets)->audio(path); })
                         .and_then([](std::shared_ptr<Audio const> const& audio) {
                             return AudioInstance::create(*audio);
@@ -716,9 +717,14 @@ void Sky::begin_update() {
     // The client publishes this tick's window altitude before the environment
     // phase. The previous window is valid only within the same sky history.
     float const previousAltitude = previousMotion_ ? previousMotion_->currentAltitude : altitude_;
-    previousMotion_ = PresentationMotion{time_, flashTimer_, previousAltitude, altitude_,
-                                         get_star_offset_(), get_star_rotation_(),
-                                         get_world_offset_(), get_world_rotation_()};
+    previousMotion_ = PresentationMotion{time_,
+                                         flashTimer_,
+                                         previousAltitude,
+                                         altitude_,
+                                         get_star_offset_(),
+                                         get_star_rotation_(),
+                                         get_world_offset_(),
+                                         get_world_rotation_()};
 }
 
 Sky::WireState Sky::wire_state_() const {
@@ -864,10 +870,10 @@ Sky::prepare_flight_path_(SkyRenderDefinition const& definition, NumericSettings
                              ? (space ? String("spaceDisembarkPath") : String("disembarkPath"))
                              : (space ? String("spaceArrivalPath") : String("arrivalPath"));
     auto parsePose = [](Json const& value) -> std::expected<PathPose, StarException> {
-        auto offset = value.get("offset").and_then(json_to_vec2f);
+        auto offset = value.get<Vec2F>("offset");
         if (!offset)
             return std::unexpected(std::move(offset.error()));
-        auto rotation = value.get_float("rotation");
+        auto rotation = value.get<float>("rotation");
         if (!rotation)
             return std::unexpected(std::move(rotation.error()));
         if (classify_finite((*offset)[0], (*offset)[1], *rotation) != std::array{true, true, true})
@@ -901,7 +907,7 @@ Sky::prepare_flight_path_(SkyRenderDefinition const& definition, NumericSettings
         auto pose = parsePose(entry);
         if (!pose)
             return std::unexpected(std::move(pose.error()));
-        auto duration = entry.get_float("time");
+        auto duration = entry.get<float>("time");
         if (!duration)
             return std::unexpected(std::move(duration.error()));
         float const nextTime = endTime + *duration;
@@ -1021,7 +1027,7 @@ std::expected<Sky::PreparedSky, StarException> Sky::prepare_sky_(SkyParameters p
                       NumericField{"hyperspaceSlowdownTime", numeric.hyperspaceSlowdownTime},
                       NumericField{"slowdownTime", numeric.slowdownTime}};
     for (auto const& field : fields) {
-        auto value = settings.get_float(String(field.name));
+        auto value = settings.get<float>(String(field.name));
         if (!value)
             return std::unexpected(std::move(value.error()));
         if (!is_finite(*value))
@@ -1061,10 +1067,10 @@ std::expected<Sky::PreparedSky, StarException> Sky::prepare_sky_(SkyParameters p
         return std::unexpected(
             SkyException("Sky star frame count must be a nonnegative integer in range"));
     auto const starFrames = static_cast<std::size_t>(*frameCount);
-    auto starList = settings.query("stars.list").and_then(json_to_string_list);
+    auto starList = settings.query<StringList>("stars.list");
     if (!starList)
         return std::unexpected(std::move(starList.error()));
-    auto hyperStarList = settings.query("stars.hyperlist").and_then(json_to_string_list);
+    auto hyperStarList = settings.query<StringList>("stars.hyperlist");
     if (!hyperStarList)
         return std::unexpected(std::move(hyperStarList.error()));
     if (starFrames && std::max(starList->size(), hyperStarList->size()) >
@@ -1072,7 +1078,7 @@ std::expected<Sky::PreparedSky, StarException> Sky::prepare_sky_(SkyParameters p
         return std::unexpected(SkyException("Sky star texture count is out of range"));
 
     auto audioLeadIn = [&](String const& key) -> std::optional<float> {
-        auto lead = settings.get_float(key);
+        auto lead = settings.get<float>(key);
         if (lead && is_finite(*lead))
             return *lead;
         (void)root_.logger().warn("Skipping sky cue with invalid '{}': {}", key,

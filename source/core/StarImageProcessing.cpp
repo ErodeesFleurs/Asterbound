@@ -25,7 +25,7 @@ std::expected<StringList, StarException> color_directives_from_config(JsonArray 
     result.reserve(directives.size());
     for (auto const& entry : directives) {
         auto text = entry.type() == Json::Type::Object ? palette_swap_directives_from_config(entry)
-                                                       : entry.to_string();
+                                                       : entry.as<String>();
         if (!text)
             return std::unexpected(std::move(text.error()));
         result.push_back(std::move(*text));

@@ -4,6 +4,7 @@ import star.codex;
 import star.format;
 import star.string;
 import star.json;
+import star.json_codec;
 import star.json_extra;
 import star.list;
 
@@ -12,19 +13,19 @@ namespace Star {
 std::expected<std::shared_ptr<Codex const>, StarException>
 Codex::create(Json const& config, String const& path, String const& defaultIcon) {
     auto result = std::make_shared<Codex>(ConstructionKey{});
-    auto id = config.get_string("id");
+    auto id = config.get<String>("id");
     if (!id)
         return std::unexpected(std::move(id.error()));
     result->id_ = std::move(*id);
-    auto species = config.get_string("species", "other");
+    auto species = config.get<String>("species", "other");
     if (!species)
         return std::unexpected(std::move(species.error()));
     result->species_ = std::move(*species);
-    auto title = config.get_string("title");
+    auto title = config.get<String>("title");
     if (!title)
         return std::unexpected(std::move(title.error()));
     result->title_ = std::move(*title);
-    auto description = config.get_string("description", "");
+    auto description = config.get<String>("description", "");
     if (!description)
         return std::unexpected(std::move(description.error()));
     result->description_ = std::move(*description);
@@ -41,7 +42,7 @@ Codex::create(Json const& config, String const& path, String const& defaultIcon)
     } else {
         result->icon_ = AssetPath::relative_to(result->directory_, defaultIcon);
     }
-    auto pages = config.get("contentPages").and_then(json_to_string_list);
+    auto pages = config.get<StringList>("contentPages");
     if (!pages)
         return std::unexpected(std::move(pages.error()));
     result->pages_ = std::move(*pages);

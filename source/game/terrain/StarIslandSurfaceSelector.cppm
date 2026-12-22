@@ -67,16 +67,16 @@ IslandSurfaceSelector::create(Json const& config, TerrainSelectorParameters cons
     auto result = std::make_shared<IslandSurfaceSelector>(ConstructionKey{}, config, parameters);
     result->layerBaseHeight = parameters.baseHeight;
     result->worldWidth = parameters.worldWidth;
-    auto elevation = config.get_float("islandElevation");
+    auto elevation = config.get<float>("islandElevation");
     if (!elevation)
         return std::unexpected(std::move(elevation.error()));
     result->islandElevation = *elevation;
-    auto taper = config.get_float("islandTaperPoint");
+    auto taper = config.get<float>("islandTaperPoint");
     if (!taper)
         return std::unexpected(std::move(taper.error()));
     result->islandTaperPoint = *taper;
     auto readFunction = [&](String const& name) -> std::expected<PerlinF, StarException> {
-        auto functionConfig = config.get_object(name);
+        auto functionConfig = config.get<JsonObject>(name);
         if (!functionConfig)
             return std::unexpected(std::move(functionConfig.error()));
         return PerlinF::create(*functionConfig,

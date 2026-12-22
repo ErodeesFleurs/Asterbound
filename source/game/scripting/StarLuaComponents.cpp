@@ -504,8 +504,8 @@ std::expected<LuaCallbacks, StarException> LuaBaseComponent::make_threads_callba
                                        if (auto cleaned = self.clean_threads(); !cleaned)
                                            return std::unexpected(std::move(cleaned.error()));
                                        auto name =
-                                           parameters.get_string("name",
-                                                                 Uuid(self.root_.random()).hex());
+                                           parameters.get<String>("name",
+                                                                  Uuid(self.root_.random()).hex());
                                        if (!name)
                                            return std::unexpected(std::move(name.error()));
                                        if (auto old = self.threads_.find_ref(*name)) {
@@ -929,14 +929,14 @@ LuaScriptUpdate::finish_shutdown(std::expected<void, StarException> stopped,
                                             bool localOnly = false;
                                             String name;
                                             if (auto config = std::get_if<Json>(&message)) {
-                                                auto pass = config->get_bool("passName", false);
+                                                auto pass = config->get<bool>("passName", false);
                                                 if (!pass)
                                                     return std::unexpected(std::move(pass.error()));
-                                                auto local = config->get_bool("localOnly", false);
+                                                auto local = config->get<bool>("localOnly", false);
                                                 if (!local)
                                                     return std::unexpected(
                                                         std::move(local.error()));
-                                                auto configuredName = config->get_string("name");
+                                                auto configuredName = config->get<String>("name");
                                                 if (!configuredName)
                                                     return std::unexpected(
                                                         std::move(configuredName.error()));

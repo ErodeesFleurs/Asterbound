@@ -406,7 +406,7 @@ void label_result(benchmark::State& state, String const& input, String const& ex
 
 void bm_object_write_text_destroy(benchmark::State& state) {
     auto fixture = flat_fixture(true, static_cast<std::size_t>(state.range(0)), false);
-    auto object = fixture.expected.to_object();
+    auto object = fixture.expected.as<JsonObject>();
     if (!checked(state, object))
         return;
     auto snapshot = *object;
@@ -425,7 +425,7 @@ void bm_object_write_text_destroy(benchmark::State& state) {
     for (auto const& [key, value] : *object) {
         if (expected.size() != 1)
             expected += ',';
-        auto integer = value.to_int();
+        auto integer = value.as<std::int64_t>();
         if (!checked(state, integer))
             return;
         expected += '"' + key.utf8() + "\":" + std::to_string(*integer);

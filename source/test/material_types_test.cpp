@@ -107,7 +107,7 @@ const GameTestRegistration MATERIAL_ITEM_WIDTH(
         auto dirt = (*items)->item_config("dirtmaterial", JsonObject{});
         if (!fixture.check(bool(dirt), "load stock material item"))
             return;
-        auto dirtId = dirt->config.get_int("materialId");
+        auto dirtId = dirt->config.get<std::int64_t>("materialId");
         if (!fixture.check(bool(dirtId), "read registered dirt ID"))
             return;
         auto make = [&](Json id) -> std::expected<std::shared_ptr<MaterialItem>, StarException> {
@@ -956,11 +956,11 @@ const GameTestRegistration MATERIAL_CATALOG_LOOKUP(
         auto modAsset = catalog.mod_asset(MOD_ID);
         fixture.check(materialAsset && *materialAsset &&
                           (**materialAsset).get().path == String("/nested/a.material") &&
-                          (**materialAsset).get().config.get_string("materialName") ==
+                          (**materialAsset).get().config.get<String>("materialName") ==
                               String("fixture") &&
                           modAsset && *modAsset &&
                           (**modAsset).get().path == String("/nested/a.matmod") &&
-                          (**modAsset).get().config.get_string("modName") == String("fixture"),
+                          (**modAsset).get().config.get<String>("modName") == String("fixture"),
                       "each real asset supplies its original path and config together");
         auto metaMaterialAsset = catalog.material_asset(FIRST_META_MATERIAL_ID);
         auto metaModAsset = catalog.mod_asset(FIRST_META_MOD);

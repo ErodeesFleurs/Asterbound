@@ -1,4 +1,5 @@
 import star.json;
+import star.json_codec;
 import star.json_extra;
 import star.set;
 import star.string;
@@ -60,7 +61,7 @@ std::expected<StringList, StarException> AugmentItem::augment_scripts() const {
     auto scriptsValue = instance_value("scripts");
     if (!scriptsValue)
         return std::unexpected(std::move(scriptsValue.error()));
-    auto scripts = json_to_string_list(*scriptsValue);
+    auto scripts = scriptsValue->as<StringList>();
     if (!scripts)
         return std::unexpected(std::move(scripts.error()));
     StringList result;

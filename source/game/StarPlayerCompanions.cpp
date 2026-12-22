@@ -5,6 +5,7 @@ import star.drawable;
 import star.entity_lua_bindings;
 import star.format;
 import star.json;
+import star.json_codec;
 import star.json_extra;
 import star.list;
 import star.lua;
@@ -48,8 +49,8 @@ bool exact_json_equal(Json const& left, Json const& right) {
         return false;
     switch (left.type()) {
         case Json::Type::Float:
-            return std::bit_cast<std::uint64_t>(*left.to_double()) ==
-                   std::bit_cast<std::uint64_t>(*right.to_double());
+            return std::bit_cast<std::uint64_t>(*left.as<double>()) ==
+                   std::bit_cast<std::uint64_t>(*right.as<double>());
         case Json::Type::Array:
             {
                 auto lhs = *left.array_ptr();
@@ -83,7 +84,7 @@ bool uses_image_metadata(Json const& entry, Drawable const& drawable) {
         return false;
     auto transformation = *entry.find("transformation");
     return (!transformation || transformation->get().is_null()) &&
-           *entry.get_bool("centered", true);
+           *entry.get<bool>("centered", true);
 }
 
 bool same_image_transformation(Mat3F const& left, Mat3F const& right) {
@@ -175,18 +176,18 @@ Companion::refresh_portrait_(Root& root) const {
 }
 
 std::expected<Uuid, StarException> Companion::pod_uuid() const {
-    auto text = json_.get_string("podUuid");
+    auto text = json_.get<String>("podUuid");
     if (!text)
         return std::unexpected(std::move(text.error()));
     return Uuid::from_hex((*text).utf8());
 }
 
 std::expected<std::optional<String>, StarException> Companion::name() const {
-    return json_.opt_string("name");
+    return json_.opt<String>("name");
 }
 
 std::expected<std::optional<String>, StarException> Companion::description() const {
-    return json_.opt_string("description");
+    return json_.opt<String>("description");
 }
 
 std::expected<std::optional<float>, StarException>
@@ -201,7 +202,7 @@ Companion::status_value_(String const& group, String const& name) const {
         return std::unexpected(std::move(values.error()));
     if (!*values || (*values)->get().is_null())
         return std::optional<float>();
-    return (*values)->get().opt_float(name);
+    return (*values)->get().opt<float>(name);
 }
 
 std::expected<std::optional<float>, StarException> Companion::resource(String const& name) const {
@@ -314,13 +315,13 @@ std::expected<void, StarException> PlayerCompanions::init(Player& player, World&
         auto scriptsJson = config_.get("scripts", JsonArray());
         if (!scriptsJson)
             return std::unexpected(std::move(scriptsJson.error()));
-        auto scripts = json_to_string_list(*scriptsJson);
+        auto scripts = scriptsJson->as<StringList>();
         if (!scripts)
             return std::unexpected(std::move(scripts.error()));
         auto installed = scriptComponent_.set_scripts(std::move(*scripts));
         if (!installed)
             return std::unexpected(std::move(installed.error()));
-        auto delta = config_.get_int("scriptDelta", 10);
+        auto delta = config_.get<std::int64_t>("scriptDelta", 10);
         if (!delta)
             return std::unexpected(std::move(delta.error()));
         scriptComponent_.set_update_delta(*delta);

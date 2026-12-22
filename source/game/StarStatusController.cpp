@@ -2,6 +2,7 @@ import star.format;
 import star.game_timers;
 import star.actor_movement_controller;
 import star.json;
+import star.json_codec;
 import star.json_extra;
 import star.id_map;
 import star.data_stream_extra;
@@ -152,44 +153,44 @@ std::expected<void, StarException> StatusController::configure_(Json const& conf
     if (!stats)
         return std::unexpected(std::move(stats.error()));
     statCollection_ = std::move(*stats);
-    auto properties = config.get_object("statusProperties", {});
+    auto properties = config.get<JsonObject>("statusProperties", {});
     if (!properties)
         return std::unexpected(std::move(properties.error()));
     statusProperties_.reset(std::move(*properties));
     auto minimumLiquidStatusEffectPercentage =
-        config.get_float("minimumLiquidStatusEffectPercentage");
+        config.get<float>("minimumLiquidStatusEffectPercentage");
     if (!minimumLiquidStatusEffectPercentage)
         return std::unexpected(std::move(minimumLiquidStatusEffectPercentage.error()));
     minimumLiquidStatusEffectPercentage_ = *minimumLiquidStatusEffectPercentage;
-    auto appliesEnvironmentStatusEffects = config.get_bool("appliesEnvironmentStatusEffects");
+    auto appliesEnvironmentStatusEffects = config.get<bool>("appliesEnvironmentStatusEffects");
     if (!appliesEnvironmentStatusEffects)
         return std::unexpected(std::move(appliesEnvironmentStatusEffects.error()));
     appliesEnvironmentStatusEffects_ = *appliesEnvironmentStatusEffects;
-    auto appliesWeatherStatusEffects = config.get_bool("appliesWeatherStatusEffects");
+    auto appliesWeatherStatusEffects = config.get<bool>("appliesWeatherStatusEffects");
     if (!appliesWeatherStatusEffects)
         return std::unexpected(std::move(appliesWeatherStatusEffects.error()));
     appliesWeatherStatusEffects_ = *appliesWeatherStatusEffects;
-    auto timer = config.get_float("environmentStatusEffectUpdateTimer", 0.15f);
+    auto timer = config.get<float>("environmentStatusEffectUpdateTimer", 0.15f);
     if (!timer)
         return std::unexpected(std::move(timer.error()));
     environmentStatusEffectUpdateTimer_ = GameTimer(*timer);
-    auto animation = config.opt_string("primaryAnimationConfig");
+    auto animation = config.opt<String>("primaryAnimationConfig");
     if (!animation)
         return std::unexpected(std::move(animation.error()));
     primaryAnimationConfig_ = std::move(*animation);
     auto scriptsJson = config.get("primaryScriptSources", JsonArray());
     if (!scriptsJson)
         return std::unexpected(std::move(scriptsJson.error()));
-    auto scripts = json_to_string_list(*scriptsJson);
+    auto scripts = scriptsJson->as<StringList>();
     if (!scripts)
         return std::unexpected(std::move(scripts.error()));
     if (auto result = primaryScript_.set_scripts(std::move(*scripts)); !result)
         return std::unexpected(std::move(result.error()));
-    auto delta = config.get_uint("primaryScriptDelta", 1);
+    auto delta = config.get<std::uint64_t>("primaryScriptDelta", 1);
     if (!delta)
         return std::unexpected(std::move(delta.error()));
     primaryScript_.set_update_delta(*delta);
-    auto keepSteps = config.get_uint("keepDamageNotificationSteps", 120);
+    auto keepSteps = config.get<std::uint64_t>("keepDamageNotificationSteps", 120);
     if (!keepSteps)
         return std::unexpected(std::move(keepSteps.error()));
     recentHitsGiven_.set_history_limit(*keepSteps);
@@ -253,7 +254,7 @@ std::expected<Json, StarException> StatusController::disk_store() const {
 }
 
 std::expected<void, StarException> StatusController::disk_load(Json const& store) {
-    auto properties = store.get_object("statusProperties");
+    auto properties = store.get<JsonObject>("statusProperties");
     if (!properties)
         return std::unexpected(std::move(properties.error()));
 
@@ -296,7 +297,7 @@ std::expected<void, StarException> StatusController::disk_load(Json const& store
         for (auto const& [name, value] : entries->get()) {
             if (!is_resource(name))
                 continue;
-            auto amount = value.to_float();
+            auto amount = value.as<float>();
             if (!amount)
                 return std::unexpected(std::move(amount.error()));
             resourceValues.emplace_back(std::cref(name), *amount);
@@ -314,7 +315,7 @@ std::expected<void, StarException> StatusController::disk_load(Json const& store
         for (auto const& [name, value] : entries->get()) {
             if (!is_resource(name))
                 continue;
-            auto locked = value.to_bool();
+            auto locked = value.as<bool>();
             if (!locked)
                 return std::unexpected(std::move(locked.error()));
             resourceLocks.emplace_back(std::cref(name), *locked);

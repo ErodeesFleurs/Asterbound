@@ -149,7 +149,8 @@ end
                 break;
             }
             auto patched = !mixed || i % 2 == 0;
-            auto checksum = patched ? json->get_int("checksum") : json->get_int("index");
+            auto checksum =
+                patched ? json->get<std::int64_t>("checksum") : json->get<std::int64_t>("index");
             if (!checksum || *checksum != (patched ? 257 + i : i)) {
                 session.fail(state, "Asset worker produced an incorrect JSON result");
                 valid = false;
@@ -248,12 +249,12 @@ void idle_worker_dispatch(benchmark::State& state, PerformanceBenchmarkSession& 
             auto result = reader.get();
             if (!result)
                 return session.fail(state, result.error());
-            if (result->get_bool("ok") != true)
+            if (result->get<bool>("ok") != true)
                 return session.fail(state, "Synchronous Lua patch did not finish");
         }
         for (auto const& path : plain) {
             auto json = (*assets)->json(path);
-            if (!json || json->get_bool("ok") != true)
+            if (!json || json->get<bool>("ok") != true)
                 return session.fail(state, "Dispatched JSON readback failed");
         }
         assets->reset();

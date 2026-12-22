@@ -528,7 +528,7 @@ const GameTestRegistration VEHICLE_TYPE_REPAIR(
         EXPECT_FALSE((*repaired)->persistent());
         auto stored = (*vehicles)->disk_store(**repaired);
         ASSERT_TRUE(stored) << stored.error().what();
-        EXPECT_EQ(stored->get_string("name"), repairedType);
+        EXPECT_EQ(stored->get<String>("name"), repairedType);
         EXPECT_EQ(stored->get("dynamicConfig"), repairedConfig);
         auto storedState = stored->get("state");
         ASSERT_TRUE(storedState) << storedState.error().what();

@@ -430,8 +430,8 @@ point_pair(Json const& entry) {
 
 std::expected<int, StarException> config_threshold(Json const& key) {
     if (key.is_type(Json::Type::Float))
-        return key.to_double().and_then(config_index);
-    auto index = key.to_int();
+        return key.as<double>().and_then(config_index);
+    auto index = key.as<std::int64_t>();
     if (!index)
         return std::unexpected(std::move(index.error()));
     if (!std::in_range<int>(*index))
@@ -455,10 +455,10 @@ FunctionDatabase::parse_curve_(Json const& descriptor) {
             auto pair = point_pair(entry);
             if (!pair)
                 return std::unexpected(std::move(pair.error()));
-            auto index = pair->get()[0].to_double();
+            auto index = pair->get()[0].as<double>();
             if (!index)
                 return std::unexpected(std::move(index.error()));
-            auto value = pair->get()[1].to_double();
+            auto value = pair->get()[1].as<double>();
             if (!value)
                 return std::unexpected(std::move(value.error()));
             points.emplace_back(*index, *value);
@@ -525,7 +525,7 @@ std::expected<MultiTable2D, StarException> FunctionDatabase::parse_grid_(Json co
         MultiTable2D::RangeArray ranges;
         ranges[0].reserve(width);
         for (std::size_t x = 0; x < width; ++x) {
-            auto value = axisRow->get()[x + 1].to_float();
+            auto value = axisRow->get()[x + 1].as<float>();
             if (!value)
                 return std::unexpected(std::move(value.error()));
             ranges[0].push_back(*value);
@@ -541,7 +541,7 @@ std::expected<MultiTable2D, StarException> FunctionDatabase::parse_grid_(Json co
             if (row->get().size() < 2)
                 return std::unexpected(
                     StoredFunctionException("Function2 row must contain an axis and samples"));
-            auto axis = row->get()[0].to_float();
+            auto axis = row->get()[0].as<float>();
             if (!axis)
                 return std::unexpected(std::move(axis.error()));
             ranges[1].push_back(*axis);
@@ -552,7 +552,7 @@ std::expected<MultiTable2D, StarException> FunctionDatabase::parse_grid_(Json co
                 return std::unexpected(
                     StarException("Number of sample points doesn't match axis size."));
             for (std::size_t x = 0; x < width; ++x) {
-                auto value = cells->get()[x].to_float();
+                auto value = cells->get()[x].as<float>();
                 if (!value)
                     return std::unexpected(std::move(value.error()));
                 points(x, y) = *value;

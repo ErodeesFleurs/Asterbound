@@ -48,7 +48,7 @@ lua_bindings::make_behavior_callbacks(Root& root, List<std::shared_ptr<BehaviorS
                                    std::expected<std::shared_ptr<BehaviorTree const>, StarException>
                                        tree;
                                    if (config.is_type(Json::Type::String)) {
-                                       auto name = config.to_string();
+                                       auto name = config.as<String>();
                                        if (!name)
                                            return std::unexpected(std::move(name.error()));
                                        if (parameters.empty()) {
@@ -59,7 +59,7 @@ lua_bindings::make_behavior_callbacks(Root& root, List<std::shared_ptr<BehaviorS
                                            if (!treeConfig)
                                                return std::unexpected(
                                                    std::move(treeConfig.error()));
-                                           auto object = treeConfig->to_object();
+                                           auto object = treeConfig->as<JsonObject>();
                                            if (!object)
                                                return std::unexpected(std::move(object.error()));
                                            auto parameter = object->get("parameters");
@@ -70,7 +70,7 @@ lua_bindings::make_behavior_callbacks(Root& root, List<std::shared_ptr<BehaviorS
                                            tree = (*behaviorDatabase)->build_tree(*object);
                                        }
                                    } else {
-                                       auto defaults = config.get_object("parameters", {});
+                                       auto defaults = config.get<JsonObject>("parameters", {});
                                        if (!defaults)
                                            return std::unexpected(std::move(defaults.error()));
                                        auto treeConfig =

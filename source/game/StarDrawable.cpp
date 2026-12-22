@@ -1,5 +1,6 @@
 import star.format;
 import star.json;
+import star.json_codec;
 import star.json_extra;
 import star.list;
 import star.rect;
@@ -241,10 +242,10 @@ std::expected<Drawable, StarException> Drawable::create(ImageMetadataDatabase co
     if (!line)
         return std::unexpected(std::move(line.error()));
     if (*line) {
-        auto geometry = json_to_line2f(**line);
+        auto geometry = json_decode<Line2F>(**line);
         if (!geometry)
             return std::unexpected(std::move(geometry.error()));
-        auto width = json.get_float("width");
+        auto width = json.get<float>("width");
         if (!width)
             return std::unexpected(std::move(width.error()));
         LinePart part{*geometry, *width, {}};
@@ -252,7 +253,7 @@ std::expected<Drawable, StarException> Drawable::create(ImageMetadataDatabase co
         if (!endColor)
             return std::unexpected(std::move(endColor.error()));
         if (*endColor) {
-            auto value = json_to_color(**endColor);
+            auto value = json_decode<Color>(**endColor);
             if (!value)
                 return std::unexpected(std::move(value.error()));
             part.endColor = *value;
@@ -263,7 +264,7 @@ std::expected<Drawable, StarException> Drawable::create(ImageMetadataDatabase co
         if (!poly)
             return std::unexpected(std::move(poly.error()));
         if (*poly) {
-            auto geometry = json_to_polyf(**poly);
+            auto geometry = json_decode<PolyF>(**poly);
             if (!geometry)
                 return std::unexpected(std::move(geometry.error()));
             drawable.part = PolyPart{std::move(*geometry)};
@@ -272,7 +273,7 @@ std::expected<Drawable, StarException> Drawable::create(ImageMetadataDatabase co
             if (!image)
                 return std::unexpected(std::move(image.error()));
             if (*image) {
-                auto imageString = (**image).to_string();
+                auto imageString = (**image).as<String>();
                 if (!imageString)
                     return std::unexpected(std::move(imageString.error()));
                 AssetPath imagePath(std::move(*imageString));
@@ -281,12 +282,12 @@ std::expected<Drawable, StarException> Drawable::create(ImageMetadataDatabase co
                 if (!transformationConfig)
                     return std::unexpected(std::move(transformationConfig.error()));
                 if (*transformationConfig) {
-                    auto matrix = json_to_mat3f(**transformationConfig);
+                    auto matrix = json_decode<Mat3F>(**transformationConfig);
                     if (!matrix)
                         return std::unexpected(std::move(matrix.error()));
                     transformation = *matrix;
                 } else {
-                    auto centered = json.get_bool("centered", true);
+                    auto centered = json.get<bool>("centered", true);
                     if (!centered)
                         return std::unexpected(std::move(centered.error()));
                     if (*centered) {
@@ -295,17 +296,17 @@ std::expected<Drawable, StarException> Drawable::create(ImageMetadataDatabase co
                             return std::unexpected(std::move(size.error()));
                         transformation.translate(-Vec2F(*size) / 2);
                     }
-                    auto rotation = json.opt_float("rotation");
+                    auto rotation = json.opt<float>("rotation");
                     if (!rotation)
                         return std::unexpected(std::move(rotation.error()));
                     if (*rotation)
                         transformation.rotate(**rotation);
-                    auto mirrored = json.get_bool("mirrored", false);
+                    auto mirrored = json.get<bool>("mirrored", false);
                     if (!mirrored)
                         return std::unexpected(std::move(mirrored.error()));
                     if (*mirrored)
                         transformation.scale(Vec2F(-1, 1));
-                    auto scale = json.opt_float("scale");
+                    auto scale = json.opt<float>("scale");
                     if (!scale)
                         return std::unexpected(std::move(scale.error()));
                     if (*scale)
@@ -319,7 +320,7 @@ std::expected<Drawable, StarException> Drawable::create(ImageMetadataDatabase co
     if (!position)
         return std::unexpected(std::move(position.error()));
     if (*position) {
-        auto value = json_to_vec2f(**position);
+        auto value = json_decode<Vec2F>(**position);
         if (!value)
             return std::unexpected(std::move(value.error()));
         drawable.position = *value;
@@ -328,12 +329,12 @@ std::expected<Drawable, StarException> Drawable::create(ImageMetadataDatabase co
     if (!color)
         return std::unexpected(std::move(color.error()));
     if (*color) {
-        auto value = json_to_color(**color);
+        auto value = json_decode<Color>(**color);
         if (!value)
             return std::unexpected(std::move(value.error()));
         drawable.color = *value;
     }
-    auto fullbright = json.get_bool("fullbright", false);
+    auto fullbright = json.get<bool>("fullbright", false);
     if (!fullbright)
         return std::unexpected(std::move(fullbright.error()));
     drawable.fullbright = *fullbright;

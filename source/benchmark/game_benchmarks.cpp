@@ -1332,7 +1332,7 @@ std::expected<ObjectFixture, StarException> prepare_objects(Root& root) {
         if (selected[scripted] == 4)
             continue;
         ++selected[scripted];
-        auto jsonName = (*config)->config.get_string("objectName");
+        auto jsonName = (*config)->config.get<String>("objectName");
         if (!jsonName)
             return std::unexpected(std::move(jsonName.error()));
         if (*jsonName != name)
@@ -1448,7 +1448,7 @@ void projectile_cold_catalog_parse(benchmark::State& state, BenchmarkSession& se
             session.fail(state, input.error());
             return;
         }
-        auto name = input->get_string("projectileName");
+        auto name = input->get<String>("projectileName");
         if (!name) {
             session.fail(state, name.error());
             return;
@@ -1487,7 +1487,7 @@ void projectile_cold_catalog_parse(benchmark::State& state, BenchmarkSession& se
 
 std::expected<String, StarException> choose_world_key(Json const& config, String const& group,
                                                       String const& preferred) {
-    auto entries = config.get_object(group);
+    auto entries = config.get<JsonObject>(group);
     if (!entries)
         return std::unexpected(std::move(entries.error()));
     auto keys = entries->keys();
@@ -1635,10 +1635,10 @@ std::expected<void, StarException> inspect_profile(Json const& entries, std::siz
     if (!array)
         return std::unexpected(std::move(array.error()));
     for (auto const& entry : *array) {
-        auto name = entry.get_string("function");
-        auto source = entry.get_string("source");
-        auto self = entry.get_int("self");
-        auto total = entry.get_int("total");
+        auto name = entry.get<String>("function");
+        auto source = entry.get<String>("source");
+        auto self = entry.get<std::int64_t>("self");
+        auto total = entry.get<std::int64_t>("total");
         auto calls = entry.get("calls");
         if (!name)
             return std::unexpected(std::move(name.error()));
@@ -2401,119 +2401,113 @@ int main(int argc, char** argv) {
                               });
     }
     for (std::string_view scenario : {"FirstTree", "Build16", "Sample128", "RandomSample128"}) {
-        benchmark::RegisterBenchmark(std::string("Game/Biome/").append(scenario).c_str(),
-                                     [&, scenario](benchmark::State& state) {
-                                         auto plants = session.root.content().get<PlantDatabase>();
-                                         if (!plants)
-                                             return session.fail(state, plants.error());
-                                         auto stems = (*plants)->tree_stem_names();
-                                         if (!stems)
-                                             return session.fail(state, stems.error());
-                                         auto leaves = (*plants)->tree_foliage_names();
-                                         std::ranges::sort(*stems);
-                                         std::ranges::sort(leaves);
-                                         if (stems->empty())
-                                             return session.fail(state, "No tree stems");
-                                         JsonArray stemNames, leafNames{""};
-                                         for (auto const& stem : *stems | std::views::take(8))
-                                             stemNames.emplace_back(stem);
-                                         for (auto const& leaf : leaves | std::views::take(8))
-                                             leafNames.emplace_back(leaf);
-                                         bool const random = scenario == "RandomSample128";
-                                         Json config =
-                                             JsonObject{{"type", "tree"},
-                                                        {"variants", 16},
-                                                        {"treeStemList", std::move(stemNames)},
-                                                        {"treeFoliageList", std::move(leafNames)},
-                                                        {"treeStemHueShiftMax", 90},
-                                                        {"treeFoliageHueShiftMax", 60},
-                                                        {"distribution",
-                                                         random ? JsonObject{{"type", "random"},
-                                                                             {"blockProbability",
-                                                                              0.375}}
-                                                                : JsonObject{{"type", "periodic"},
-                                                                             {"modulus", 3},
-                                                                             {"modulusVariance",
-                                                                              0.5}}}};
-                                         constexpr std::uint64_t SEED = 0xfedcba9876543210ULL;
-                                         auto built = BiomeItemDistribution::create(session.root,
-                                                                                    config, SEED);
-                                         if (!built)
-                                             return session.fail(state, built.error());
-                                         BiomePlaceables placeables;
-                                         placeables.itemDistributions.push_back(std::move(*built));
-                                         auto const& distribution =
-                                             placeables.itemDistributions.front();
-                                         std::uint64_t hash = 14695981039346656037ull;
-                                         auto mix = [&](std::uint32_t value) {
-                                             hash = (hash ^ value) * 1099511628211ull;
-                                         };
-                                         auto mixTree = [&](TreeVariant const& tree) {
-                                             for (auto const& name :
-                                                  {std::cref(tree.stemName),
-                                                   std::cref(tree.foliageName)}) {
-                                                 for (unsigned char c : name.get().utf8())
-                                                     mix(c);
-                                                 mix(256);
-                                             }
-                                             mix(std::bit_cast<std::uint32_t>(tree.stemHueShift));
-                                             mix(std::bit_cast<std::uint32_t>(
-                                                 tree.foliageHueShift));
-                                         };
-                                         auto store = distribution.to_json();
-                                         if (!store)
-                                             return session.fail(state, store.error());
-                                         auto candidates =
-                                             store->get_array(random ? String("randomItems")
-                                                                     : String("weightedItems"));
-                                         if (!candidates)
-                                             return session.fail(state, candidates.error());
-                                         auto assets = session.root.assets();
-                                         if (!assets)
-                                             return session.fail(state, assets.error());
-                                         for (auto const& entry : *candidates) {
-                                             auto payload =
-                                                 random ? std::expected<Json, StarException>(entry)
-                                                        : entry.get(0);
-                                             if (!payload)
-                                                 return session.fail(state, payload.error());
-                                             auto item = variant_to_biome_item(**assets, *payload);
-                                             if (!item)
-                                                 return session.fail(state, item.error());
-                                             auto const& trees = std::get<TreePair>(*item);
-                                             mixTree(trees.first);
-                                             mixTree(trees.second);
-                                         }
-                                         for (int x = -64; x < 64; ++x) {
-                                             auto item = distribution.item_at(x, 17);
-                                             if (!item)
-                                                 return session.fail(state, item.error());
-                                             mix(item->has_value());
-                                             if (*item)
-                                                 mixTree(std::get<TreePair>((*item)->get()).first);
-                                         }
-                                         state.SetLabel(std::to_string(hash));
-                                         for (auto _ : state) {
-                                             if (scenario == "FirstTree") {
-                                                 auto first = placeables.first_tree();
-                                                 benchmark::DoNotOptimize(first);
-                                             } else if (scenario == "Build16") {
-                                                 auto result =
-                                                     BiomeItemDistribution::create(session.root,
-                                                                                   config, SEED);
-                                                 if (!result)
-                                                     return session.fail(state, result.error());
-                                                 benchmark::DoNotOptimize(*result);
-                                             } else {
-                                                 for (int x = -64; x < 64; ++x) {
-                                                     auto result = distribution.item_at(x, 17);
-                                                     if (!result)
-                                                         return session.fail(state, result.error());
-                                                     benchmark::DoNotOptimize(*result);
-                                                 }
-                                             }
-                                         }
-                                     });
+        benchmark::
+            RegisterBenchmark(std::string("Game/Biome/").append(scenario).c_str(),
+                              [&, scenario](benchmark::State& state) {
+                                  auto plants = session.root.content().get<PlantDatabase>();
+                                  if (!plants)
+                                      return session.fail(state, plants.error());
+                                  auto stems = (*plants)->tree_stem_names();
+                                  if (!stems)
+                                      return session.fail(state, stems.error());
+                                  auto leaves = (*plants)->tree_foliage_names();
+                                  std::ranges::sort(*stems);
+                                  std::ranges::sort(leaves);
+                                  if (stems->empty())
+                                      return session.fail(state, "No tree stems");
+                                  JsonArray stemNames, leafNames{""};
+                                  for (auto const& stem : *stems | std::views::take(8))
+                                      stemNames.emplace_back(stem);
+                                  for (auto const& leaf : leaves | std::views::take(8))
+                                      leafNames.emplace_back(leaf);
+                                  bool const random = scenario == "RandomSample128";
+                                  Json config =
+                                      JsonObject{{"type", "tree"},
+                                                 {"variants", 16},
+                                                 {"treeStemList", std::move(stemNames)},
+                                                 {"treeFoliageList", std::move(leafNames)},
+                                                 {"treeStemHueShiftMax", 90},
+                                                 {"treeFoliageHueShiftMax", 60},
+                                                 {"distribution",
+                                                  random ? JsonObject{{"type", "random"},
+                                                                      {"blockProbability", 0.375}}
+                                                         : JsonObject{{"type", "periodic"},
+                                                                      {"modulus", 3},
+                                                                      {"modulusVariance", 0.5}}}};
+                                  constexpr std::uint64_t SEED = 0xfedcba9876543210ULL;
+                                  auto built =
+                                      BiomeItemDistribution::create(session.root, config, SEED);
+                                  if (!built)
+                                      return session.fail(state, built.error());
+                                  BiomePlaceables placeables;
+                                  placeables.itemDistributions.push_back(std::move(*built));
+                                  auto const& distribution = placeables.itemDistributions.front();
+                                  std::uint64_t hash = 14695981039346656037ull;
+                                  auto mix = [&](std::uint32_t value) {
+                                      hash = (hash ^ value) * 1099511628211ull;
+                                  };
+                                  auto mixTree = [&](TreeVariant const& tree) {
+                                      for (auto const& name : {std::cref(tree.stemName),
+                                                               std::cref(tree.foliageName)}) {
+                                          for (unsigned char c : name.get().utf8())
+                                              mix(c);
+                                          mix(256);
+                                      }
+                                      mix(std::bit_cast<std::uint32_t>(tree.stemHueShift));
+                                      mix(std::bit_cast<std::uint32_t>(tree.foliageHueShift));
+                                  };
+                                  auto store = distribution.to_json();
+                                  if (!store)
+                                      return session.fail(state, store.error());
+                                  auto candidates = store->get<JsonArray>(
+                                      random ? String("randomItems") : String("weightedItems"));
+                                  if (!candidates)
+                                      return session.fail(state, candidates.error());
+                                  auto assets = session.root.assets();
+                                  if (!assets)
+                                      return session.fail(state, assets.error());
+                                  for (auto const& entry : *candidates) {
+                                      auto payload = random
+                                                         ? std::expected<Json, StarException>(entry)
+                                                         : entry.get(0);
+                                      if (!payload)
+                                          return session.fail(state, payload.error());
+                                      auto item = variant_to_biome_item(**assets, *payload);
+                                      if (!item)
+                                          return session.fail(state, item.error());
+                                      auto const& trees = std::get<TreePair>(*item);
+                                      mixTree(trees.first);
+                                      mixTree(trees.second);
+                                  }
+                                  for (int x = -64; x < 64; ++x) {
+                                      auto item = distribution.item_at(x, 17);
+                                      if (!item)
+                                          return session.fail(state, item.error());
+                                      mix(item->has_value());
+                                      if (*item)
+                                          mixTree(std::get<TreePair>((*item)->get()).first);
+                                  }
+                                  state.SetLabel(std::to_string(hash));
+                                  for (auto _ : state) {
+                                      if (scenario == "FirstTree") {
+                                          auto first = placeables.first_tree();
+                                          benchmark::DoNotOptimize(first);
+                                      } else if (scenario == "Build16") {
+                                          auto result = BiomeItemDistribution::create(session.root,
+                                                                                      config, SEED);
+                                          if (!result)
+                                              return session.fail(state, result.error());
+                                          benchmark::DoNotOptimize(*result);
+                                      } else {
+                                          for (int x = -64; x < 64; ++x) {
+                                              auto result = distribution.item_at(x, 17);
+                                              if (!result)
+                                                  return session.fail(state, result.error());
+                                              benchmark::DoNotOptimize(*result);
+                                          }
+                                      }
+                                  }
+                              });
     }
     for (std::string_view scenario : {"WideEarlyExit", "Notify32", "Resume"}) {
         benchmark::RegisterBenchmark(std::string("Game/Behavior/").append(scenario).c_str(),

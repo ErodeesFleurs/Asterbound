@@ -626,7 +626,7 @@ TEST(CellularLightingParameters, InvalidConfigurationAndBoundsPreservePreviousSt
     // Supply a runtime IEEE payload even in builds that assume finite FP operands.
     volatile std::uint64_t nanBits = 0x7ff8000000000001ull;
     Json nan = std::bit_cast<double>(std::uint64_t(nanBits));
-    auto payload = nan.to_double();
+    auto payload = nan.as<double>();
     ASSERT_TRUE(payload);
     ASSERT_EQ(std::bit_cast<std::uint64_t>(*payload), std::uint64_t(nanBits));
     reject("pointObstacleBoost", std::move(nan));

@@ -136,7 +136,7 @@ std::expected<void, StarException> WorldClientThread::run_loop_() {
     });
     if (!measureConfig)
         return std::unexpected(std::move(measureConfig.error()));
-    auto updateMeasureWindow = measureConfig->to_double();
+    auto updateMeasureWindow = measureConfig->as<double>();
     if (!updateMeasureWindow)
         return std::unexpected(std::move(updateMeasureWindow.error()));
 

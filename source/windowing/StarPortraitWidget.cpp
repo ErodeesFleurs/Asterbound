@@ -1,6 +1,7 @@
 import std;
 import star.format;
 import star.json;
+import star.json_codec;
 import star.json_extra;
 import star.string;
 import star.math_common;
@@ -131,18 +132,18 @@ std::expected<void, StarException> PortraitWidget::Images::load(Assets const& as
     auto config = assets.json("/interface.config");
     if (!config)
         return std::unexpected(std::move(config.error()));
-    auto fullImage = config->get_string("portraitNullPlayerImageFull");
+    auto fullImage = config->get<String>("portraitNullPlayerImageFull");
     if (!fullImage)
         return std::unexpected(std::move(fullImage.error()));
-    auto partImage = config->get_string("portraitNullPlayerImagePart");
+    auto partImage = config->get<String>("portraitNullPlayerImagePart");
     if (!partImage)
         return std::unexpected(std::move(partImage.error()));
-    auto iconImage = config->get_string("portraitIconImage");
+    auto iconImage = config->get<String>("portraitIconImage");
     if (!iconImage)
         return std::unexpected(std::move(iconImage.error()));
     auto offset =
         json_detail::require_field(*config, "portraitIconOffset").and_then([](auto field) {
-            return json_to_vec2i(field.get());
+            return json_decode<Vec2I>(field.get());
         });
     if (!offset)
         return std::unexpected(std::move(offset.error()));

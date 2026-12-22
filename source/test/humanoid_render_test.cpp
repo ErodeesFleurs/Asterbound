@@ -433,7 +433,7 @@ const GameTestRegistration DEPLOYMENT_LIFECYCLE(
                 if (!deployment.update(.25f))
                     return false;
             auto save = deployment.disk_store();
-            return save && save->query_float("scriptStorage.dt") == .5f;
+            return save && save->query<float>("scriptStorage.dt") == .5f;
         };
         if (!fixture.check(checkPeriod(),
                            "first update receives configured period before Lua changes it"))
@@ -486,8 +486,7 @@ const GameTestRegistration DEPLOYMENT_DRAWABLE_MOTION(
         });
         auto overlay = File::relative_to(*directory, "assets");
         auto script = File::relative_to(overlay, "motion-test.lua");
-        if (!fixture.check(bool(File::create_directory(overlay)) &&
-                               File::write_file(String(R"LUA(
+        if (!fixture.check(bool(File::create_directory(overlay)) && File::write_file(String(R"LUA(
     local function part()
       return {line={{0,0},{1,1}}, width=1}
     end
@@ -520,7 +519,8 @@ const GameTestRegistration DEPLOYMENT_DRAWABLE_MOTION(
         draw(moving, 2)
       end
     end
-  )LUA"), script),
+  )LUA"),
+                                                                                     script),
                            "write deployment movement script"))
             return;
         auto root = headless_player_root(fixture, *directory, {});
@@ -532,15 +532,16 @@ const GameTestRegistration DEPLOYMENT_DRAWABLE_MOTION(
         PlayerDeployment deployment(**root, *config);
         if (!fixture.check(bool(deployment.init(*setup.player, *setup.world)), "start deployment"))
             return;
-        auto shutdown = make_scope_exit(
-            [&] { fixture.check(bool(deployment.uninit()), "retire deployment"); });
+        auto shutdown =
+            make_scope_exit([&] { fixture.check(bool(deployment.uninit()), "retire deployment"); });
         struct Sink final : NullRenderCallback {
             float alpha = 1.f;
             List<float> positions;
             PresentationContext presentation() const override {
                 return PresentationContext(alpha);
             }
-            std::expected<void, StarException> add_drawable(Drawable d, EntityRenderLayer) override {
+            std::expected<void, StarException> add_drawable(Drawable d,
+                                                            EntityRenderLayer) override {
                 positions.push_back(d.position[0]);
                 return {};
             }
@@ -558,7 +559,8 @@ const GameTestRegistration DEPLOYMENT_DRAWABLE_MOTION(
         fixture.check(tick() && tick() && sample(.5f, {15, 17, 12, 13, 15, 24}) &&
                           sample(0, {15, 16, 11, 12, 14, 23}) &&
                           sample(1, {15, 18, 13, 14, 16, 25}),
-                      "world-locked part stays still, attachment follows, ambiguous and new parts snap");
+                      "world-locked part stays still, attachment follows, ambiguous and new parts "
+                      "snap");
         fixture.check(tick() && sample(.5f, {12}) && tick() && sample(.5f, {13}),
                       "neither a reused scratch table nor an absent tick supplies a stale pose");
     });
@@ -769,7 +771,7 @@ const GameTestRegistration COMPANION_PORTRAIT_RELOAD(
                       "same JSON picks up new image dimensions while the old snapshot retains its "
                       "geometry");
         auto saved = companions.disk_store();
-        fixture.check(saved && saved->query_int("scriptStorage.publications") == 4,
+        fixture.check(saved && saved->query<std::int64_t>("scriptStorage.publications") == 4,
                       "all Lua publications completed");
     });
 
@@ -1534,8 +1536,8 @@ const GameTestRegistration SELF_DAMAGE_HISTORY(
       return events[1]
     )LUA");
         ASSERT_TRUE(observed) << observed.error().what();
-        EXPECT_EQ(observed->get_int("targetEntityId"), player.entity_id());
-        EXPECT_EQ(observed->get_string("damageSourceKind"), "falling");
+        EXPECT_EQ(observed->get<std::int64_t>("targetEntityId"), player.entity_id());
+        EXPECT_EQ(observed->get<String>("damageSourceKind"), "falling");
         auto pending = player.self_damage_notifications();
         ASSERT_TRUE(pending) << pending.error().what();
         ASSERT_EQ(pending->size(), 1u);
@@ -2535,7 +2537,7 @@ const GameTestRegistration TRANSIENT_MOVEMENT_ANIMATION(
         ASSERT_TRUE(assets);
         auto abortTime = (*assets)->json("/player.config:teleportInTime");
         ASSERT_TRUE(abortTime);
-        auto abortSeconds = abortTime->to_float();
+        auto abortSeconds = abortTime->as<float>();
         ASSERT_TRUE(abortSeconds);
         auto abortTicks = static_cast<unsigned>(std::ceil(*abortSeconds / DT)) + 1;
         for (unsigned i = 0; i < abortTicks && player.is_teleporting(); ++i)

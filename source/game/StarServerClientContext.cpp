@@ -145,7 +145,7 @@ std::expected<void, StarException> ServerClientContext::initialize_() {
         rpc_.register_handler("ship.setShipSpecies",
                               [&self = *this](
                                   Json const& species) -> std::expected<Json, StarException> {
-                                  auto newSpecies = species.to_string();
+                                  auto newSpecies = species.as<String>();
                                   if (!newSpecies)
                                       return std::unexpected(std::move(newSpecies.error()));
                                   if (!self.validShipSpecies_.contains(*newSpecies)) {
@@ -191,7 +191,7 @@ std::expected<void, StarException> ServerClientContext::initialize_() {
                                               if (self.player_world() != world ||
                                                   !server.has_client(self.client_id()))
                                                   return {};
-                                              auto entityId = args.get_int("entityId");
+                                              auto entityId = args.get<std::int64_t>("entityId");
                                               if (!entityId)
                                                   return std::unexpected(
                                                       std::move(entityId.error()));
@@ -238,7 +238,7 @@ std::expected<void, StarException> ServerClientContext::initialize_() {
         rpc_.register_handler("universe.setFlag",
                               [&self =
                                    *this](Json const& args) -> std::expected<Json, StarException> {
-                                  auto flagName = args.to_string();
+                                  auto flagName = args.as<String>();
                                   if (!flagName)
                                       return std::unexpected(std::move(flagName.error()));
                                   if (auto world = self.player_world()) {
@@ -832,7 +832,7 @@ std::expected<void, StarException> ServerClientContext::load_server_data(Json co
     auto location = json_to_system_location(*locationData);
     if (!location)
         return std::unexpected(std::move(location.error()));
-    auto admin = store.get_bool("isAdmin");
+    auto admin = store.get<bool>("isAdmin");
     if (!admin)
         return std::unexpected(std::move(admin.error()));
     auto teamData = store.get("team");

@@ -1,5 +1,6 @@
 import star.hash;
 import star.json;
+import star.json_codec;
 import star.json_extra;
 import star.input_event;
 import star.thread;
@@ -70,7 +71,7 @@ Json key_mods_to_json(KeyMod mod) {
     if (!array)
         return std::unexpected(std::move(array.error()));
     for (Json const& jMod : *array) {
-        auto text = jMod.to_string();
+        auto text = jMod.as<String>();
         if (!text)
             return std::unexpected(std::move(text.error()));
         auto named = maybe_enum_value<MOD_BIND_MODIFIER_NAMES>(*text);
@@ -189,7 +190,7 @@ std::expected<Input::Bind, StarException> Input::bind_from_json(Json const& json
     if (json.is_null())
         return bind;
 
-    auto typeResult = json.get_string("type");
+    auto typeResult = json.get<String>("type");
     if (!typeResult)
         return std::unexpected(std::move(typeResult.error()));
     String const& type = *typeResult;
@@ -199,7 +200,7 @@ std::expected<Input::Bind, StarException> Input::bind_from_json(Json const& json
     if (!valueResult)
         return std::unexpected(std::move(valueResult.error()));
     Json const& value = *valueResult;
-    auto text = value.to_string();
+    auto text = value.as<String>();
     if (!text)
         return std::unexpected(std::move(text.error()));
 
@@ -245,7 +246,7 @@ std::expected<Input::Bind, StarException> Input::bind_from_json(Json const& json
         if (!*button)
             return bind;
         controllerBind.button = **button;
-        auto controller = json.get_uint("controller", 0);
+        auto controller = json.get<std::uint64_t>("controller", 0);
         if (!controller)
             return std::unexpected(std::move(controller.error()));
         if (!std::in_range<ControllerId>(*controller))
@@ -353,7 +354,7 @@ std::expected<void, StarException> load_category(Root& root, String const& categ
         if (!tags)
             return std::unexpected(std::move(tags.error()));
         if (*tags) {
-            auto list = json_to_string_list((*tags)->get());
+            auto list = json_decode<StringList>((*tags)->get());
             if (!list)
                 return std::unexpected(std::move(list.error()));
             entry.tags = std::move(*list);

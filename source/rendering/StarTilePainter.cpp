@@ -2,6 +2,7 @@
 import std;
 import star.algorithm;
 import star.json;
+import star.json_codec;
 import star.json_extra;
 import star.xx_hash;
 import star.id_map;
@@ -184,13 +185,13 @@ TilePainter::load_resources_(ContentSnapshot const& content) {
     auto chunkTimeoutJson = assets.json("/rendering.config:chunkCacheTimeout");
     if (!chunkTimeoutJson)
         return std::unexpected(std::move(chunkTimeoutJson.error()));
-    auto chunkTimeout = chunkTimeoutJson->to_int();
+    auto chunkTimeout = chunkTimeoutJson->as<std::int64_t>();
     if (!chunkTimeout)
         return std::unexpected(std::move(chunkTimeout.error()));
     auto textureTimeoutJson = assets.json("/rendering.config:textureTimeout");
     if (!textureTimeoutJson)
         return std::unexpected(std::move(textureTimeoutJson.error()));
-    auto textureTimeout = textureTimeoutJson->to_int();
+    auto textureTimeout = textureTimeoutJson->as<std::int64_t>();
     if (!textureTimeout)
         return std::unexpected(std::move(textureTimeout.error()));
 
@@ -203,7 +204,7 @@ TilePainter::load_resources_(ContentSnapshot const& content) {
                      {}};
     auto const& liquids = snapshot->get<LiquidsDatabase>().get();
     for (auto const& liquid : liquids.all_liquid_settings()) {
-        auto texturePath = liquid.config.get_string("texture");
+        auto texturePath = liquid.config.get<String>("texture");
         if (!texturePath)
             return std::unexpected(std::move(texturePath.error()));
         auto image = assets.image(*texturePath);
@@ -212,20 +213,14 @@ TilePainter::load_resources_(ContentSnapshot const& content) {
         auto texture = renderer_->create_texture(**image, TextureAddressing::Wrap);
         if (!texture)
             return std::unexpected(std::move(texture.error()));
-        auto colorJson = liquid.config.get("color");
-        if (!colorJson)
-            return std::unexpected(std::move(colorJson.error()));
-        auto color = json_to_color(*colorJson);
+        auto color = liquid.config.get<Color>("color");
         if (!color)
             return std::unexpected(std::move(color.error()));
-        auto bottomLightJson = liquid.config.get("bottomLightMix");
-        if (!bottomLightJson)
-            return std::unexpected(std::move(bottomLightJson.error()));
-        auto bottomLight = json_to_color(*bottomLightJson);
+        auto bottomLight = liquid.config.get<Color>("bottomLightMix");
         if (!bottomLight)
             return std::unexpected(std::move(bottomLight.error()));
         // Still validate the legacy field, even though UVs are world-anchored.
-        auto movement = liquid.config.get_float("textureMovementFactor");
+        auto movement = liquid.config.get<float>("textureMovementFactor");
         if (!movement)
             return std::unexpected(std::move(movement.error()));
         auto surfaceOptics = parse_surface_liquid_optics(liquid.config);
@@ -319,12 +314,12 @@ parse_surface_liquid_optics(Json const& config) {
     auto absorptionJson = spec.get("absorption", JsonArray{0, 0, 0});
     if (!absorptionJson)
         return std::unexpected(std::move(absorptionJson.error()));
-    auto absorption = json_to_vec3f(*absorptionJson);
+    auto absorption = absorptionJson->as<Vec3F>();
     if (!absorption)
         return std::unexpected(std::move(absorption.error()));
 
     auto readUnit = [&](String const& name, float fallback) -> std::expected<float, StarException> {
-        auto value = spec.get_double(name, fallback);
+        auto value = spec.get<double>(name, fallback);
         if (!value)
             return std::unexpected(std::move(value.error()));
         if (!(*value >= 0.0 && *value <= 1.0))
@@ -334,7 +329,7 @@ parse_surface_liquid_optics(Json const& config) {
     };
     auto readNonNegative = [&](String const& name,
                                float fallback) -> std::expected<float, StarException> {
-        auto value = spec.get_double(name, fallback);
+        auto value = spec.get<double>(name, fallback);
         if (!value)
             return std::unexpected(std::move(value.error()));
         if (!(*value >= 0.0 && *value <= std::numeric_limits<float>::max()))

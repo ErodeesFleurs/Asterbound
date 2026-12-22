@@ -213,7 +213,7 @@ auto Perlin<Float>::make_parameters(PerlinType type, double const& octaves, doub
 template <finite_classifiable Float>
 auto Perlin<Float>::parse_parameters(Json const& config)
     -> std::expected<Parameters, StarException> {
-    auto typeName = config.get_string("type");
+    auto typeName = config.get<String>("type");
     if (!typeName)
         return std::unexpected(std::move(typeName.error()));
     auto type = enum_value<PERLIN_TYPE_NAMES>(StringView(*typeName));
@@ -222,28 +222,28 @@ auto Perlin<Float>::parse_parameters(Json const& config)
     // Older world templates serialized indeterminate noise parameters for this placeholder.
     if (*type == PerlinType::Uninitialized)
         return Parameters{};
-    auto octaves = config.get_double("octaves", 1);
+    auto octaves = config.get<double>("octaves", 1);
     if (!octaves)
         return std::unexpected(std::move(octaves.error()));
-    auto frequency = config.get_double("frequency", 1);
+    auto frequency = config.get<double>("frequency", 1);
     if (!frequency)
         return std::unexpected(std::move(frequency.error()));
-    auto amplitude = config.get_double("amplitude", 1);
+    auto amplitude = config.get<double>("amplitude", 1);
     if (!amplitude)
         return std::unexpected(std::move(amplitude.error()));
-    auto bias = config.get_double("bias", 0);
+    auto bias = config.get<double>("bias", 0);
     if (!bias)
         return std::unexpected(std::move(bias.error()));
-    auto alpha = config.get_double("alpha", 2);
+    auto alpha = config.get<double>("alpha", 2);
     if (!alpha)
         return std::unexpected(std::move(alpha.error()));
-    auto beta = config.get_double("beta", 2);
+    auto beta = config.get<double>("beta", 2);
     if (!beta)
         return std::unexpected(std::move(beta.error()));
-    auto offset = config.get_double("offset", 1);
+    auto offset = config.get<double>("offset", 1);
     if (!offset)
         return std::unexpected(std::move(offset.error()));
-    auto gain = config.get_double("gain", 2);
+    auto gain = config.get<double>("gain", 2);
     if (!gain)
         return std::unexpected(std::move(gain.error()));
     return make_parameters(*type, *octaves, *frequency, *amplitude, *bias, *alpha, *beta, *offset,
@@ -272,7 +272,7 @@ std::expected<Perlin<Float>, StarException> Perlin<Float>::create(Json const& co
 
 template <finite_classifiable Float>
 std::expected<Perlin<Float>, StarException> Perlin<Float>::create(Json const& config) {
-    auto seed = config.get_uint("seed");
+    auto seed = config.get<std::uint64_t>("seed");
     if (!seed)
         return std::unexpected(std::move(seed.error()));
     return create(config, *seed);

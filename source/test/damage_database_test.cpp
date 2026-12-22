@@ -100,7 +100,7 @@ TEST(DamageValueTest, DefaultValuesAndRepeatIdentity) {
     EXPECT_EQ(notification.hitType, HitType::Hit);
     auto event = notification.to_json();
     ASSERT_TRUE(event);
-    EXPECT_EQ(event->get_string("hitType"), "Hit");
+    EXPECT_EQ(event->get<String>("hitType"), "Hit");
     EXPECT_EQ(DamageNotification::create(*event), notification);
 }
 
@@ -123,7 +123,7 @@ TEST(DamageValueTest, ConfigAndStoredGeometryKeepTheirType) {
         auto stored = source->to_json();
         ASSERT_TRUE(stored);
         EXPECT_EQ(stored->get("damageArea"), points);
-        EXPECT_EQ(stored->get_string("damageAreaType"), type);
+        EXPECT_EQ(stored->get<String>("damageAreaType"), type);
         EXPECT_EQ(DamageSource::create(*stored), *source);
         auto tagged = ambiguous.set("damageAreaType", type);
         ASSERT_TRUE(tagged);
@@ -464,8 +464,8 @@ const GameTestRegistration DAMAGE_ENUM_JSON_BOUNDARIES(
             EXPECT_EQ(request->damageType, DamageType::Damage);
             auto stored = request->to_json();
             ASSERT_TRUE(stored);
-            EXPECT_EQ(stored->get_string("hitType"), "Hit");
-            EXPECT_EQ(stored->get_string("damageType"), "Damage");
+            EXPECT_EQ(stored->get<String>("hitType"), "Hit");
+            EXPECT_EQ(stored->get<String>("damageType"), "Damage");
         }
         auto mixedCase = DamageRequest::create(
             JsonObject{{"damage", 3}, {"hitType", "sTrOnGhIt"}, {"damageType", "iGnOrEsDeF"}});
@@ -474,8 +474,8 @@ const GameTestRegistration DAMAGE_ENUM_JSON_BOUNDARIES(
         EXPECT_EQ(mixedCase->damageType, DamageType::IgnoresDef);
         auto stored = mixedCase->to_json();
         ASSERT_TRUE(stored);
-        EXPECT_EQ(stored->get_string("hitType"), "StrongHit");
-        EXPECT_EQ(stored->get_string("damageType"), "IgnoresDef");
+        EXPECT_EQ(stored->get<String>("hitType"), "StrongHit");
+        EXPECT_EQ(stored->get<String>("damageType"), "IgnoresDef");
 
         // An unknown first enum wins over a later malformed UTF-8 name or missing damage.
         for (String const& name :

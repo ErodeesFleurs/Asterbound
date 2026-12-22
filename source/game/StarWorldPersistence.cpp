@@ -4,6 +4,8 @@ import star.casting;
 import star.format;
 import star.game_types;
 import star.json;
+import star.json_diagnostic;
+import star.json_fields;
 import star.json_extra;
 import star.list;
 import star.map;
@@ -103,88 +105,65 @@ std::expected<void, StarException> WorldServer::WorldPersistence::read_metadata(
         return std::unexpected(std::move(resources.error()));
     auto const& versioningDatabase = resources->get<VersioningDatabase>().get();
 
-    auto result485 = storage->world_metadata();
-    if (!result485)
-        return std::unexpected(std::move(result485.error()));
-    auto result486 = versioningDatabase.load_versioned_json(std::move(*result485), "WorldMetadata");
-    if (!result486)
-        return std::unexpected(std::move(result486.error()));
-    auto metadata = std::move(*result486);
+    auto stored = storage->world_metadata();
+    if (!stored)
+        return std::unexpected(std::move(stored.error()));
+    auto metadata = versioningDatabase.load_versioned_json(std::move(*stored), "WorldMetadata");
+    if (!metadata)
+        return std::unexpected(std::move(metadata.error()));
 
-    auto result487 = metadata.get("playerStart");
-    if (!result487)
-        return std::unexpected(std::move(result487.error()));
-    auto result488 = json_to_vec2f(std::move(*result487));
-    if (!result488)
-        return std::unexpected(std::move(result488.error()));
-    state.playerStart = std::move(*result488);
-    auto result489 = metadata.get_bool("respawnInWorld");
-    if (!result489)
-        return std::unexpected(std::move(result489.error()));
-    state.respawnInWorld = std::move(*result489);
-    auto result490 = metadata.get_bool("adjustPlayerStart");
-    if (!result490)
-        return std::unexpected(std::move(result490.error()));
-    state.adjustPlayerStart = std::move(*result490);
-    auto result491 = metadata.get("worldTemplate");
-    if (!result491)
-        return std::unexpected(std::move(result491.error()));
-    auto worldTemplate = WorldTemplate::create(root, std::move(*result491));
-    if (!worldTemplate)
-        return std::unexpected(std::move(worldTemplate.error()));
-    loadedTemplate = std::move(*worldTemplate);
-    auto result492 = metadata.get("centralStructure");
-    if (!result492)
-        return std::unexpected(std::move(result492.error()));
-    auto result493 = WorldStructure::create(std::move(*result492));
-    if (!result493)
-        return std::unexpected(std::move(result493.error()));
-    state.centralStructure = std::move(*result493);
-    auto result494 = metadata.get("protectedDungeonIds");
-    if (!result494)
-        return std::unexpected(std::move(result494.error()));
-    auto result495 =
-        json_to_set<StableHashSet<DungeonId>>(std::move(*result494), std::mem_fn(&Json::to_uint));
-    if (!result495)
-        return std::unexpected(std::move(result495.error()));
-    state.protectedDungeonIds = std::move(*result495);
-    auto result496 = metadata.get_object("worldProperties");
-    if (!result496)
-        return std::unexpected(std::move(result496.error()));
-    state.worldProperties = std::move(*result496);
-    auto result497 = metadata.get_bool("spawningEnabled");
-    if (!result497)
-        return std::unexpected(std::move(result497.error()));
-    spawner.set_active(*result497);
+    using namespace json_fields;
+    bool spawningEnabled;
+    auto fields =
+        read_fields(*metadata, required("playerStart", state.playerStart),
+                    required("respawnInWorld", state.respawnInWorld),
+                    required("adjustPlayerStart", state.adjustPlayerStart),
+                    required("worldTemplate", loadedTemplate,
+                             [&](Json const& value) { return WorldTemplate::create(root, value); }),
+                    required("centralStructure", state.centralStructure,
+                             [](Json const& value) { return WorldStructure::create(value); }),
+                    required("protectedDungeonIds", state.protectedDungeonIds,
+                             [](Json const& value) {
+                                 return json_to_set<
+                                     StableHashSet<DungeonId>>(value, json_decode<std::uint64_t>);
+                             }),
+                    required("worldProperties", state.worldProperties),
+                    required("spawningEnabled", spawningEnabled));
+    if (!fields)
+        return fields;
+    spawner.set_active(spawningEnabled);
 
-    state.dungeonIdGravity.clear();
-    auto result498 = metadata.get_array("dungeonIdGravity");
-    if (!result498)
-        return std::unexpected(std::move(result498.error()));
-    for (auto const& p : std::move(*result498)) {
-        auto result499 = p.get_int(0);
-        if (!result499)
-            return std::unexpected(std::move(result499.error()));
-        auto result500 = p.get_float(1);
-        if (!result500)
-            return std::unexpected(std::move(result500.error()));
-        state.dungeonIdGravity.set(std::move(*result499), std::move(*result500));
-    }
-
-    state.dungeonIdBreathable.clear();
-    auto result501 = metadata.get_array("dungeonIdBreathable");
-    if (!result501)
-        return std::unexpected(std::move(result501.error()));
-    for (auto const& p : std::move(*result501)) {
-        auto result502 = p.get_int(0);
-        if (!result502)
-            return std::unexpected(std::move(result502.error()));
-        auto result503 = p.get_bool(1);
-        if (!result503)
-            return std::unexpected(std::move(result503.error()));
-        state.dungeonIdBreathable.set(std::move(*result502), std::move(*result503));
-    }
-    return {};
+    // Commit entries in save order, including a valid prefix before a bad pair.
+    auto readDungeons =
+        [&]<typename T>(String const& key,
+                        HashMap<DungeonId, T>& target) -> std::expected<void, StarException> {
+        target.clear();
+        auto entries = json_detail::require_field(*metadata, key);
+        if (!entries)
+            return std::unexpected(
+                json_diagnostic::child<JsonArray>(std::move(entries.error()), *metadata, key));
+        auto array = entries->get().array_ref();
+        if (!array)
+            return std::unexpected(
+                json_diagnostic::child<JsonArray>(std::move(array.error()), *metadata, key));
+        for (std::size_t i = 0; i < array->get().size(); ++i) {
+            auto const& pair = array->get()[i];
+            auto id = pair.get<std::int64_t>(0);
+            if (!id)
+                return std::unexpected(
+                    json_diagnostic::at(json_diagnostic::at(std::move(id.error()), i), key.utf8()));
+            auto value = pair.get<T>(1);
+            if (!value)
+                return std::unexpected(
+                    json_diagnostic::at(json_diagnostic::at(std::move(value.error()), i),
+                                        key.utf8()));
+            target.set(*id, *value);
+        }
+        return {};
+    };
+    if (auto gravity = readDungeons("dungeonIdGravity", state.dungeonIdGravity); !gravity)
+        return gravity;
+    return readDungeons("dungeonIdBreathable", state.dungeonIdBreathable);
 }
 
 std::expected<void, StarException>

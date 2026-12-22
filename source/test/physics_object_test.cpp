@@ -255,8 +255,8 @@ const GameTestRegistration
         ASSERT_TRUE(assets);
         auto farming = (*assets)->json("/farming.config");
         ASSERT_TRUE(farming);
-        auto duration = farming->get_float("immersionWindow");
-        auto count = farming->get_uint("immersionResolution");
+        auto duration = farming->get<float>("immersionWindow");
+        auto count = farming->get<std::uint64_t>("immersionResolution");
         ASSERT_TRUE(duration && count && *count);
         float period = *duration / *count;
 
@@ -563,7 +563,7 @@ const GameTestRegistration LOCAL_FORCE_BOUNDS(
 
         for (bool enabled : {false, true}) {
             SCOPED_TRACE(enabled ? "enabled" : "disabled");
-            auto forces = forceConfig->to_object();
+            auto forces = forceConfig->as<JsonObject>();
             ASSERT_TRUE(forces) << forces.error().what();
             for (auto&& pair : *forces) {
                 auto changed = pair.second.set("enabled", enabled);

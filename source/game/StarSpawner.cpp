@@ -80,7 +80,7 @@ std::expected<std::shared_ptr<Spawner>, StarException> Spawner::create(Root& roo
                     {"spawnCellNearSurfaceDistance", settings.spawnCellNearSurfaceDistance},
                     {"spawnCellNearCeilingDistance", settings.spawnCellNearCeilingDistance},
                     {"windowActivationBorder", settings.windowActivationBorder}}) {
-        auto value = config->get_uint(String(key));
+        auto value = config->get<std::uint64_t>(String(key));
         if (!value)
             return std::unexpected(std::move(value.error()));
         if (!std::in_range<unsigned>(*value))
@@ -98,7 +98,7 @@ std::expected<std::shared_ptr<Spawner>, StarException> Spawner::create(Root& roo
                                           settings.spawnSurfaceCheckDistance},
                                          {"spawnCeilingCheckDistance",
                                           settings.spawnCeilingCheckDistance}}) {
-        auto value = config->get_int(String(key));
+        auto value = config->get<std::int64_t>(String(key));
         if (!value)
             return std::unexpected(std::move(value.error()));
         if (*value < 0 || !std::in_range<int>(*value))
@@ -115,7 +115,7 @@ std::expected<std::shared_ptr<Spawner>, StarException> Spawner::create(Root& roo
                                        {"spawnProhibitedCheckPadding",
                                         settings.spawnProhibitedCheckPadding},
                                        {"spawnCellLifetime", settings.spawnCellLifetime}}) {
-        auto value = config->get_double(String(key));
+        auto value = config->get<double>(String(key));
         if (!value)
             return std::unexpected(std::move(value.error()));
         if (!is_finite(*value) || std::abs(*value) > std::numeric_limits<float>::max())
@@ -132,10 +132,10 @@ std::expected<std::shared_ptr<Spawner>, StarException> Spawner::create(Root& roo
     if (settings.spawnCellLifetime < 0)
         return std::unexpected(
             StarException("/spawning.config: spawnCellLifetime must be nonnegative"));
-    auto active = config->get_bool("defaultActive", true);
+    auto active = config->get<bool>("defaultActive", true);
     if (!active)
         return std::unexpected(std::move(active.error()));
-    auto debug = config->get_bool("debug", false);
+    auto debug = config->get<bool>("debug", false);
     if (!debug)
         return std::unexpected(std::move(debug.error()));
     settings.debug = *debug;

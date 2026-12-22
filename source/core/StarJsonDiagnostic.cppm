@@ -34,11 +34,11 @@ std::string preview(Json const& value) {
         case Json::Type::Null:
             return "null";
         case Json::Type::Bool:
-            return *value.to_bool() ? "true" : "false";
+            return *value.as<bool>() ? "true" : "false";
         case Json::Type::Int:
-            return Star::format("{}", *value.to_int());
+            return Star::format("{}", *value.as<std::int64_t>());
         case Json::Type::Float:
-            return Star::format("{}", *value.to_double());
+            return Star::format("{}", *value.as<double>());
     }
     std::unreachable();
 }

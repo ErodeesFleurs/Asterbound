@@ -1,6 +1,7 @@
 import star.format;
 import std;
 import star.json;
+import star.json_diagnostic;
 import star.set;
 import star.item_descriptor;
 import star.string;
@@ -14,12 +15,17 @@ std::expected<PlayerBlueprints, StarException> PlayerBlueprints::create(Json con
     PlayerBlueprints blueprints;
     // Preserve the stored descriptors verbatim, including non-unit counts and orphan unread entries.
     for (auto const& [key, target] :
-         {std::pair{std::string_view{"knownBlueprints"}, std::ref(blueprints.knownBlueprints_)},
-          std::pair{std::string_view{"newBlueprints"}, std::ref(blueprints.newBlueprints_)}}) {
-        auto entries = json.get(key).and_then(&Json::array_ptr);
+         {std::pair{String{"knownBlueprints"}, std::ref(blueprints.knownBlueprints_)},
+          std::pair{String{"newBlueprints"}, std::ref(blueprints.newBlueprints_)}}) {
+        auto value = json_detail::require_field(json, key);
+        if (!value)
+            return std::unexpected(
+                json_diagnostic::child<JsonArray>(std::move(value.error()), json, key));
+        auto entries = value->get().array_ref();
         if (!entries)
-            return std::unexpected(std::move(entries.error()));
-        for (auto const& entry : **entries) {
+            return std::unexpected(
+                json_diagnostic::child<JsonArray>(std::move(entries.error()), json, key));
+        for (auto const& entry : entries->get()) {
             auto descriptor = ItemDescriptor::create(entry);
             if (!descriptor)
                 return std::unexpected(std::move(descriptor.error()));

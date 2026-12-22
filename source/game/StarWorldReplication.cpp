@@ -5,6 +5,7 @@ import star.casting;
 import star.format;
 import star.hash;
 import star.json;
+import star.json_codec;
 import star.json_extra;
 import star.list;
 import star.map;
@@ -192,7 +193,7 @@ WorldServer::WorldReplication::admit(WorldServer& world, ConnectionId clientId,
         return std::unexpected(std::move(result52.error()));
     auto& templateData = worldStartPacket->templateData = std::move(*result52);
     // this makes it possible to use custom InstanceWorlds without clients having the mod that adds their dungeon:
-    auto result53 = templateData.opt_query_string("worldParameters.primaryDungeon");
+    auto result53 = templateData.opt_query<String>("worldParameters.primaryDungeon");
     if (!result53)
         return std::unexpected(std::move(result53.error()));
     bool condition57 = static_cast<bool>(std::move(*result53));
@@ -203,7 +204,7 @@ WorldServer::WorldReplication::admit(WorldServer& world, ConnectionId clientId,
         auto result55 = std::move(*result54)->get_path("compatibility.customDungeonWorld");
         if (!result55)
             return std::unexpected(std::move(result55.error()));
-        auto result56 = std::move(*result55).opt_bool();
+        auto result56 = std::move(*result55).opt<bool>();
         if (!result56)
             return std::unexpected(std::move(result56.error()));
         condition57 = static_cast<bool>(std::move(*result56).value_or(false));
@@ -441,10 +442,7 @@ WorldServer::WorldReplication::flush(WorldServer& world, ContentSnapshot const& 
         auto regions = client->clientState->monitoring_regions(*world.worldState_.entities);
         for (auto const& region : regions) {
             if (!activeRegionPad) {
-                auto configured = world.serverConfig_.get("playerActiveRegionPad");
-                if (!configured)
-                    return std::unexpected(std::move(configured.error()));
-                auto pad = json_to_vec2i(*configured);
+                auto pad = world.serverConfig_.get<Vec2I>("playerActiveRegionPad");
                 if (!pad)
                     return std::unexpected(std::move(pad.error()));
                 activeRegionPad = *pad;

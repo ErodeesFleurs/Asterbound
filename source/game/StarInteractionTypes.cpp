@@ -5,6 +5,7 @@ import star.string_view;
 import star.data_stream;
 import star.bi_map;
 import star.json;
+import star.json_diagnostic;
 import star.game_types;
 import star.data_stream_extra;
 import star.interaction_types;
@@ -74,22 +75,22 @@ std::expected<InteractAction, StarException> InteractAction::create(StringView t
 std::expected<InteractAction, StarException> interact_action_from_script(Json const& result,
                                                                          EntityId entityId) {
     if (result.is_type(Json::Type::String)) {
-        auto name = result.string_ptr();
+        auto name = result.string_ref();
         if (!name)
             return std::unexpected(std::move(name.error()));
-        return InteractAction::create(**name, entityId, {});
+        return InteractAction::create(name->get(), entityId, {});
     }
-    auto first = result.get(0);
+    auto first = json_detail::require_index(result, 0);
     if (!first)
-        return std::unexpected(std::move(first.error()));
-    auto name = first->string_ptr();
+        return std::unexpected(json_diagnostic::child<String>(std::move(first.error()), result, 0));
+    auto name = first->get().string_ref();
     if (!name)
-        return std::unexpected(std::move(name.error()));
+        return std::unexpected(json_diagnostic::child<String>(std::move(name.error()), result, 0));
     // A missing payload must be diagnosed before looking up even an unknown name.
     auto data = result.get(1);
     if (!data)
         return std::unexpected(std::move(data.error()));
-    return InteractAction::create(**name, entityId, std::move(*data));
+    return InteractAction::create(name->get(), entityId, std::move(*data));
 }
 
 std::expected<std::reference_wrapper<DataStream>, StarException>

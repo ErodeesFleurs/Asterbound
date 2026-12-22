@@ -1,5 +1,6 @@
 import std;
 import star.json;
+import star.json_codec;
 import star.json_extra;
 import star.format;
 import star.string;
@@ -51,10 +52,10 @@ std::expected<WidgetConstructResult, StarException> GuiReader::title_handler(Str
     auto pane = ownerPane_.lock();
     if (!pane)
         return std::unexpected(StarException("Only Pane controls support the 'title' command"));
-    auto title = config.get_string("title", "");
+    auto title = config.get<String>("title", "");
     if (!title)
         return std::unexpected(std::move(title.error()));
-    auto subtitle = config.get_string("subtitle", "");
+    auto subtitle = config.get<String>("subtitle", "");
     if (!subtitle)
         return std::unexpected(std::move(subtitle.error()));
     auto iconConfig = config.get("icon", Json());
@@ -63,7 +64,7 @@ std::expected<WidgetConstructResult, StarException> GuiReader::title_handler(Str
     if (iconConfig->is_null()) {
         pane->set_title_string(*title, *subtitle);
     } else {
-        auto type = iconConfig->get_string("type");
+        auto type = iconConfig->get<String>("type");
         if (!type)
             return std::unexpected(std::move(type.error()));
         // Pane commands mutate the owner without producing an icon.
@@ -89,7 +90,7 @@ GuiReader::pane_feature_handler(String const&, Json const& config) {
     if (!pane)
         return std::unexpected(
             StarException("Only Pane controls support the 'panefeature' command"));
-    auto anchorName = config.get_string("anchor", "None");
+    auto anchorName = config.get<String>("anchor", "None");
     if (!anchorName)
         return std::unexpected(std::move(anchorName.error()));
     auto anchor = enum_value<PANE_ANCHOR_NAMES>(*anchorName);
@@ -100,15 +101,12 @@ GuiReader::pane_feature_handler(String const&, Json const& config) {
     if (!hasOffset)
         return std::unexpected(std::move(hasOffset.error()));
     if (*hasOffset) {
-        auto offsetConfig = config.get("offset");
-        if (!offsetConfig)
-            return std::unexpected(std::move(offsetConfig.error()));
-        auto offset = json_to_vec2i(*offsetConfig);
+        auto offset = config.get<Vec2I>("offset");
         if (!offset)
             return std::unexpected(std::move(offset.error()));
         anchorOffset = *offset;
     }
-    auto positionLocked = config.get_bool("positionLocked", false);
+    auto positionLocked = config.get<bool>("positionLocked", false);
     if (!positionLocked)
         return std::unexpected(std::move(positionLocked.error()));
     pane->set_anchor(*anchor);
@@ -125,13 +123,13 @@ GuiReader::background_handler(String const&, Json const& config) {
     if (!pane)
         return std::unexpected(
             StarException("Only Pane controls support the 'background' command"));
-    auto header = config.get_string("fileHeader", "");
+    auto header = config.get<String>("fileHeader", "");
     if (!header)
         return std::unexpected(std::move(header.error()));
-    auto body = config.get_string("fileBody", "");
+    auto body = config.get<String>("fileBody", "");
     if (!body)
         return std::unexpected(std::move(body.error()));
-    auto footer = config.get_string("fileFooter", "");
+    auto footer = config.get<String>("fileFooter", "");
     if (!footer)
         return std::unexpected(std::move(footer.error()));
     auto result = pane->set_bg(*header, *body, *footer);

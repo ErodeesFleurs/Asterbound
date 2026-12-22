@@ -1,4 +1,5 @@
 import star.json;
+import star.json_codec;
 import star.json_extra;
 import star.string;
 import star.list;
@@ -382,11 +383,11 @@ SpeciesDefinition::create(ContentRuntime& content, Assets const& assets, Json co
 std::expected<void, StarException> SpeciesDefinition::init_(Assets const& assets,
                                                             Json const& config) {
     config_ = config;
-    auto kind = config.get_string("kind");
+    auto kind = config.get<String>("kind");
     if (!kind)
         return std::unexpected(std::move(kind.error()));
     kind_ = std::move(*kind);
-    auto humanoidPath = config.get_string("humanoidConfig", "/humanoid.config");
+    auto humanoidPath = config.get<String>("humanoidConfig", "/humanoid.config");
     if (!humanoidPath)
         return std::unexpected(std::move(humanoidPath.error()));
     humanoidConfig_ = std::move(*humanoidPath);
@@ -409,7 +410,7 @@ std::expected<void, StarException> SpeciesDefinition::init_(Assets const& assets
             return std::unexpected(std::move(value.error()));
         if (!*value)
             return {};
-        auto strings = json_to_string_list((**value).get());
+        auto strings = json_decode<StringList>((**value).get());
         if (!strings)
             return std::unexpected(std::move(strings.error()));
         destination = std::move(*strings);
@@ -423,29 +424,29 @@ std::expected<void, StarException> SpeciesDefinition::init_(Assets const& assets
     auto tooltip = config.get("charCreationTooltip");
     if (!tooltip)
         return std::unexpected(std::move(tooltip.error()));
-    auto title = tooltip->get_string("title", "");
+    auto title = tooltip->get<String>("title", "");
     if (!title)
         return std::unexpected(std::move(title.error()));
     tooltip_.title = std::move(*title);
-    auto subtitle = tooltip->get_string("subTitle", "");
+    auto subtitle = tooltip->get<String>("subTitle", "");
     if (!subtitle)
         return std::unexpected(std::move(subtitle.error()));
     tooltip_.subTitle = std::move(*subtitle);
-    auto description = tooltip->get_string("description", "");
+    auto description = tooltip->get<String>("description", "");
     if (!description)
         return std::unexpected(std::move(description.error()));
     tooltip_.description = std::move(*description);
-    auto nameList = config.get("nameGen").and_then(json_to_string_list);
+    auto nameList = config.get<StringList>("nameGen");
     if (!nameList)
         return std::unexpected(std::move(nameList.error()));
     nameGen_ = std::move(*nameList);
     if (auto labels = readStrings("charGenTextLabels", charGenTextLabels_); !labels)
         return std::unexpected(std::move(labels.error()));
-    auto skull = config.get_string("skull", "/humanoid/any/dead.png");
+    auto skull = config.get<String>("skull", "/humanoid/any/dead.png");
     if (!skull)
         return std::unexpected(std::move(skull.error()));
     skull_ = std::move(*skull);
-    auto noises = config.get("ouchNoises").and_then(json_to_string_list);
+    auto noises = config.get<StringList>("ouchNoises");
     if (!noises)
         return std::unexpected(std::move(noises.error()));
     ouchNoises_ = std::move(*noises);
@@ -487,7 +488,7 @@ std::expected<void, StarException> SpeciesDefinition::init_(Assets const& assets
     if (!effects)
         return std::unexpected(std::move(effects.error()));
     statusEffects_ = std::move(*effects);
-    auto directives = config.get_string("effectDirectives", "");
+    auto directives = config.get<String>("effectDirectives", "");
     if (!directives)
         return std::unexpected(std::move(directives.error()));
     effectDirectives_ = std::move(*directives);
@@ -495,7 +496,7 @@ std::expected<void, StarException> SpeciesDefinition::init_(Assets const& assets
     options_.species = kind_;
     auto readBool = [&](String const& key,
                         bool& destination) -> std::expected<void, StarException> {
-        auto value = config.get_bool(key, false);
+        auto value = config.get<bool>(key, false);
         if (!value)
             return std::unexpected(std::move(value.error()));
         destination = *value;
@@ -555,7 +556,7 @@ std::expected<void, StarException> SpeciesDefinition::init_(Assets const& assets
                                  auto readString = [&](String const& key, String fallback,
                                                        String& destination)
                                      -> std::expected<void, StarException> {
-                                     auto value = data.get_string(key, std::move(fallback));
+                                     auto value = data.get<String>(key, std::move(fallback));
                                      if (!value)
                                          return std::unexpected(std::move(value.error()));
                                      destination = std::move(*value);
@@ -565,7 +566,7 @@ std::expected<void, StarException> SpeciesDefinition::init_(Assets const& assets
                                                       String fallback, String& destination)
                                      -> std::expected<void, StarException> {
                                      auto inherited =
-                                         config.get_string(inheritedKey, std::move(fallback));
+                                         config.get<String>(inheritedKey, std::move(fallback));
                                      if (!inherited)
                                          return std::unexpected(std::move(inherited.error()));
                                      return readString(key, std::move(*inherited), destination);
@@ -581,7 +582,7 @@ std::expected<void, StarException> SpeciesDefinition::init_(Assets const& assets
                                              return std::unexpected(std::move(value.error()));
                                      }
                                      if (*value) {
-                                         auto strings = json_to_string_list((**value).get());
+                                         auto strings = json_decode<StringList>((**value).get());
                                          if (!strings)
                                              return std::unexpected(std::move(strings.error()));
                                          destination = std::move(*strings);

@@ -173,15 +173,15 @@ std::expected<void, StarException> TechController::disk_load(Json const& store) 
     switchingTech_ = true;
     auto finish = make_scope_exit([this] { switchingTech_ = false; });
 
-    auto modules = store.get_array("techModules", {});
+    auto modules = store.get<JsonArray>("techModules", {});
     if (!modules)
         return std::unexpected(std::move(modules.error()));
     List<std::tuple<String, JsonObject>> moduleInits;
     for (auto const& module : *modules) {
-        auto name = module.get_string("module");
+        auto name = module.get<String>("module");
         if (!name)
             return std::unexpected(std::move(name.error()));
-        auto data = module.get_object("scriptData", {});
+        auto data = module.get<JsonObject>("scriptData", {});
         if (!data)
             return std::unexpected(std::move(data.error()));
         moduleInits.push_back(std::make_tuple(std::move(*name), std::move(*data)));
@@ -648,7 +648,7 @@ TechController::prepare_tech_module_(PreparedTechModules& prepared, TechDatabase
         return root_.logger().warn("Tech module '{}' not found in tech database", name);
 
     auto const& config = found->get();
-    auto visible = config.parameters.get_bool("visible", true);
+    auto visible = config.parameters.get<bool>("visible", true);
     if (!visible)
         return std::unexpected(std::move(visible.error()));
     auto animator = TechAnimator::create(root_, config.animationConfig);
@@ -662,7 +662,7 @@ TechController::prepare_tech_module_(PreparedTechModules& prepared, TechDatabase
         if (!entries)
             return std::unexpected(std::move(entries.error()));
         for (auto const& [part, value] : *entries) {
-            auto image = value.to_string();
+            auto image = value.as<String>();
             if (!image)
                 return std::unexpected(std::move(image.error()));
             (*animator)->animator->set_part_tag(part, "partImage", std::move(*image));

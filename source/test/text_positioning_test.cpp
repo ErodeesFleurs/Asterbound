@@ -36,8 +36,8 @@ TEST(TextPositioning, DefaultsAndTranslatedLimitsRoundTrip) {
         ASSERT_TRUE(parsed);
         auto saved = parsed->translated({2, -3}).to_json();
         ASSERT_TRUE(saved);
-        EXPECT_EQ(saved->get_string("horizontalAnchor"), String("right"));
-        EXPECT_EQ(saved->get_string("verticalAnchor"), String("mid"));
+        EXPECT_EQ(saved->get<String>("horizontalAnchor"), String("right"));
+        EXPECT_EQ(saved->get<String>("verticalAnchor"), String("mid"));
         auto restored = TextPositioning::create(*saved);
         ASSERT_TRUE(restored);
         EXPECT_EQ(restored->pos, Vec2F(2, -3));

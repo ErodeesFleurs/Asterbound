@@ -2,6 +2,7 @@ import std;
 import star.resource_graph;
 import star.format;
 import star.json;
+import star.json_codec;
 import star.json_extra;
 import star.list;
 import star.random;
@@ -103,18 +104,18 @@ EffectSource::EffectSource(ConstructionKey, Root& root, Json definition, bool lo
 
 std::expected<std::unique_ptr<EffectSource>, StarException>
 EffectSource::create(Root& root, String const& suggestedSpawnLocation, Json definition) {
-    auto duration = definition.get_float("duration", 0);
+    auto duration = definition.get<float>("duration", 0);
     if (!duration)
         return std::unexpected(std::move(duration.error()));
-    auto variance = definition.get_float("durationVariance", 0);
+    auto variance = definition.get<float>("durationVariance", 0);
     if (!variance)
         return std::unexpected(std::move(variance.error()));
-    auto loops = definition.get_bool("loops", *duration != 0);
+    auto loops = definition.get<bool>("loops", *duration != 0);
     if (!loops)
         return std::unexpected(std::move(loops.error()));
     // The timer draw historically precedes validation of the spawn location.
     float timer = root.random().uniform_float() * (*duration + 0.5 * *variance);
-    auto location = definition.get_string("location", "normal");
+    auto location = definition.get<String>("location", "normal");
     if (!location)
         return std::unexpected(std::move(location.error()));
     auto spawnLocation = *location == "normal" && !suggestedSpawnLocation.empty()
@@ -196,7 +197,7 @@ EffectSource::select_particles_(std::size_t stage, std::optional<std::size_t>& s
     }
     auto& decoded = choices.decoded[*selection];
     if (!decoded) {
-        auto selected = json_to_string_list(options[*selection]);
+        auto selected = json_decode<StringList>(options[*selection]);
         if (!selected)
             return std::unexpected(std::move(selected.error()));
         decoded = std::move(*selected);
@@ -285,21 +286,21 @@ prepare_sound(Root& root, Assets const& assets, Json const& entry, Vec2F const& 
         return std::unexpected(std::move(sample.error()));
 
     if (isObject) {
-        auto loops = entry.get_int("loops", 0);
+        auto loops = entry.get<std::int64_t>("loops", 0);
         if (!loops)
             return std::unexpected(std::move(loops.error()));
         (*sample)->set_loops(*loops);
-        auto volume = entry.get_float("volume", 1.0f);
+        auto volume = entry.get<float>("volume", 1.0f);
         if (!volume)
             return std::unexpected(std::move(volume.error()));
         (*sample)->set_volume(*volume);
-        auto pitch = entry.get_float("pitch", 1.0f);
+        auto pitch = entry.get<float>("pitch", 1.0f);
         if (!pitch)
             return std::unexpected(std::move(pitch.error()));
-        auto variability = entry.get_float("pitchVariability", 0.0f);
+        auto variability = entry.get<float>("pitchVariability", 0.0f);
         if (!variability)
             return std::unexpected(std::move(variability.error()));
-        auto range = entry.get_float("audioRangeMultiplier", 1.0f);
+        auto range = entry.get<float>("audioRangeMultiplier", 1.0f);
         if (!range)
             return std::unexpected(std::move(range.error()));
         auto randomPitch = root.random().uniform_float() * 2.0f - 1.0f;

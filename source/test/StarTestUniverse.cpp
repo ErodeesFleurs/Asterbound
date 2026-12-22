@@ -491,7 +491,7 @@ TestUniverse::wait_for_world_ready(std::int64_t timeoutMilliseconds) {
     auto contexts = (*assets)->json("/worldserver.config:scriptContexts");
     if (!contexts)
         return std::unexpected(std::move(contexts.error()));
-    auto configuredContexts = contexts->to_object();
+    auto configuredContexts = contexts->as<JsonObject>();
     if (!configuredContexts)
         return std::unexpected(std::move(configuredContexts.error()));
 

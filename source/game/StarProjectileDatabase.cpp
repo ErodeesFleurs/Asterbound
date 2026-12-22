@@ -13,6 +13,10 @@ import star.force_regions;
 import star.format;
 import star.game_types;
 import star.json;
+import star.color;
+import star.json_fields;
+import star.rect;
+import star.vector;
 import star.json_extra;
 import star.json_diagnostic;
 import star.light_source;
@@ -36,32 +40,36 @@ namespace Star {
 
 namespace {
 
-template <typename Field, typename Value>
-concept field_assignable_from = requires(Field& field, Value&& value) { field = std::move(value); };
-
-template <typename Field, typename Value>
-requires field_assignable_from<Field, Value>
-std::expected<void, StarException> assign_field(Field& field,
-                                                std::expected<Value, StarException> value) {
-    if (!value)
-        return std::unexpected(std::move(value.error()));
-    field = std::move(*value);
-    return {};
-}
-
 constexpr auto MAX_PROJECTILE_FRAMES = std::uint64_t{std::numeric_limits<int>::max()} + 1;
 
-std::expected<unsigned, StarException> read_frame_count(Json const& config, String const& key,
-                                                        unsigned minimum) {
-    auto count = config.get_double(key, minimum);
-    if (!count)
-        return std::unexpected(std::move(count.error()));
-    if (!is_finite(*count) || *count < minimum || *count > MAX_PROJECTILE_FRAMES ||
-        std::trunc(*count) != *count)
-        return std::unexpected(
-            ProjectileDatabaseException::format("{} must be an integer between {} and {}", key,
-                                                minimum, MAX_PROJECTILE_FRAMES));
-    return static_cast<unsigned>(*count);
+auto frame_count(std::string_view key, unsigned& target, unsigned minimum) {
+    auto decode = [key, minimum](Json const& value) -> std::expected<unsigned, StarException> {
+        auto count = value.as<double>();
+        if (!count)
+            return std::unexpected(std::move(count.error()));
+        if (!is_finite(*count) || *count < minimum || *count > MAX_PROJECTILE_FRAMES ||
+            std::trunc(*count) != *count)
+            return std::unexpected(
+                ProjectileDatabaseException::format("{} must be an integer between {} and {}", key,
+                                                    minimum, MAX_PROJECTILE_FRAMES));
+        return static_cast<unsigned>(*count);
+    };
+    return json_fields::defaulted(String(key), target, minimum, std::move(decode));
+}
+
+auto periodic_actions(Json const& actions) {
+    using namespace json_fields;
+    using Action = std::tuple<float, bool, Json>;
+    auto decode = [](Json const& action) -> std::expected<Action, StarException> {
+        float time;
+        bool repeat;
+        if (auto read = read_fields(action, required("time", time),
+                                    defaulted("repeat", repeat, true));
+            !read)
+            return std::unexpected(std::move(read.error()));
+        return Action{time, repeat, action};
+    };
+    return json_to_list<Action>(actions, decode);
 }
 
 std::expected<MovementParameters, StarException> parse_movement_parameters(Json const& settings) {
@@ -109,7 +117,7 @@ read_physics_templates(Json const& config, String const& key, Parse parse) {
         auto parsed = parse(definition);
         if (!parsed)
             return std::unexpected(std::move(parsed.error()));
-        auto enabled = definition.get_bool("enabled", true);
+        auto enabled = definition.get<bool>("enabled", true);
         if (!enabled)
             return std::unexpected(std::move(enabled.error()));
         templates.emplace_back(std::move(*parsed), *enabled);
@@ -278,34 +286,25 @@ ProjectileDatabase::read_config_(Assets const& assets, String const& path,
         Json const& json = *document;
         auto config = std::make_shared<ProjectileConfig>();
 
-        if (auto read = assign_field(config->typeName, json.get_string("projectileName")); !read)
-            return std::unexpected(std::move(read.error()));
-        config->directory = AssetPath::directory(path);
-        if (auto read = assign_field(config->description, json.get_string("description", ""));
+        using namespace json_fields;
+        String physicsType;
+        if (auto read = read_fields(json, required("projectileName", config->typeName),
+                                    defaulted("description", config->description, ""),
+                                    defaulted("boundBox", config->boundBox, config->boundBox),
+                                    defaulted("physics", physicsType, "default"));
             !read)
             return std::unexpected(std::move(read.error()));
-
-        auto boundBox = json.opt("boundBox");
-        if (!boundBox)
-            return std::unexpected(std::move(boundBox.error()));
-        if (*boundBox) {
-            if (auto read = assign_field(config->boundBox, json_to_rectf(**boundBox)); !read)
-                return std::unexpected(std::move(read.error()));
-        }
-
-        auto physicsType = json.get_string("physics", "default");
-        if (!physicsType)
-            return std::unexpected(std::move(physicsType.error()));
+        config->directory = AssetPath::directory(path);
         auto movementSettings = json.opt("movementSettings");
         if (!movementSettings)
             return std::unexpected(std::move(movementSettings.error()));
         if (*movementSettings) {
-            if (auto object = (*movementSettings)->object_ptr(); !object)
+            if (auto object = (*movementSettings)->object_ref(); !object)
                 return std::unexpected(
                     json_diagnostic::child<JsonObject>(std::move(object.error()), json,
                                                        String("movementSettings")));
         }
-        auto physicsPath = Star::format("/projectiles/physics.config:{}", *physicsType);
+        auto physicsPath = Star::format("/projectiles/physics.config:{}", physicsType);
         auto physics = assets.json(physicsPath);
         if (!physics)
             return std::unexpected(assets.with_asset_context(std::move(physics.error()),
@@ -348,227 +347,116 @@ ProjectileDatabase::read_config_(Assets const& assets, String const& path,
                     return movementError(std::move(error), "Reading projectile gravity");
                 });
 
-        if (auto read =
-                assign_field(config->initialSpeed, json.get_float("speed", config->initialSpeed));
-            !read)
-            return std::unexpected(std::move(read.error()));
-        if (auto read = assign_field(config->acceleration,
-                                     json.get_float("acceleration", config->acceleration));
-            !read)
-            return std::unexpected(std::move(read.error()));
-        if (auto read = assign_field(config->power, json.get_float("power", config->power)); !read)
-            return std::unexpected(std::move(read.error()));
-        auto damagePoly = json.find("damagePoly");
-        if (!damagePoly)
-            return std::unexpected(std::move(damagePoly.error()));
-        if (*damagePoly) {
-            if (auto read = assign_field(config->damagePoly, json_to_polyf((*damagePoly)->get()));
-                !read)
-                return std::unexpected(std::move(read.error()));
-            config->damagePoly.scale(1.0f / TILE_PIXELS);
-        }
-        if (auto read = assign_field(config->piercing, json.get_bool("piercing", config->piercing));
-            !read)
-            return std::unexpected(std::move(read.error()));
-        if (auto read = assign_field(config->falldown, json.get_bool("falldown", config->falldown));
-            !read)
-            return std::unexpected(std::move(read.error()));
-        if (auto read = assign_field(config->bounces, json.get_int("bounces", config->bounces));
+        auto damagePoly = [](Json const& value) {
+            auto poly = value.as<PolyF>();
+            if (poly)
+                poly->scale(1.0f / TILE_PIXELS);
+            return poly;
+        };
+        if (auto read = read_fields(
+                json, defaulted("speed", config->initialSpeed, config->initialSpeed),
+                defaulted("acceleration", config->acceleration, config->acceleration),
+                defaulted("power", config->power, config->power),
+                if_present("damagePoly", config->damagePoly, damagePoly),
+                defaulted("piercing", config->piercing, config->piercing),
+                defaulted("falldown", config->falldown, config->falldown),
+                defaulted("bounces", config->bounces, config->bounces, json_decode<std::int64_t>),
+                defaulted("actionOnCollide", config->actionOnCollide, {}),
+                defaulted("actionOnReap", config->actionOnReap, {}),
+                defaulted("actionOnHit", config->actionOnHit, {}),
+                defaulted("actionOnTimeout", config->actionOnTimeout, {}),
+                defaulted("periodicActions", config->periodicActions, {}, periodic_actions));
             !read)
             return std::unexpected(std::move(read.error()));
 
-        if (auto read =
-                assign_field(config->actionOnCollide, json.get_array("actionOnCollide", {}));
-            !read)
-            return std::unexpected(std::move(read.error()));
-        if (auto read = assign_field(config->actionOnReap, json.get_array("actionOnReap", {}));
-            !read)
-            return std::unexpected(std::move(read.error()));
-        if (auto read = assign_field(config->actionOnHit, json.get_array("actionOnHit", {})); !read)
-            return std::unexpected(std::move(read.error()));
-        if (auto read =
-                assign_field(config->actionOnTimeout, json.get_array("actionOnTimeout", {}));
-            !read)
-            return std::unexpected(std::move(read.error()));
-        auto periodicActions = json.get_array("periodicActions", {});
-        if (!periodicActions)
-            return std::unexpected(std::move(periodicActions.error()));
-        config->periodicActions.reserve(periodicActions->size());
-        for (auto& action : *periodicActions) {
-            auto time = action.get_float("time");
-            if (!time)
-                return std::unexpected(std::move(time.error()));
-            auto repeat = action.get_bool("repeat", true);
-            if (!repeat)
-                return std::unexpected(std::move(repeat.error()));
-            config->periodicActions.emplace_back(*time, *repeat, std::move(action));
-        }
-
-        auto image = json.get_string("image");
+        auto image = json.get<String>("image");
         if (!image)
             return std::unexpected(std::move(image.error()));
         config->image = AssetPath::relative_to(path, *image);
-        if (auto read = assign_field(config->frameNumber, read_frame_count(json, "frameNumber", 1));
+        double rawCycle;
+        if (auto read = read_fields(
+                json, frame_count("frameNumber", config->frameNumber, 1),
+                defaulted("animationCycle", rawCycle, config->animationCycle),
+                defaulted("animationLoops", config->animationLoops, config->animationLoops),
+                frame_count("windupFrames", config->windupFrames, 0),
+                defaulted("intangibleWindup", config->intangibleWindup, config->intangibleWindup),
+                frame_count("winddownFrames", config->winddownFrames, 0),
+                defaulted("intangibleWinddown", config->intangibleWinddown,
+                          config->intangibleWinddown),
+                defaulted("flippable", config->flippable, config->flippable),
+                defaulted("orientationLocked", config->orientationLocked, config->orientationLocked));
             !read)
             return std::unexpected(std::move(read.error()));
-        auto rawCycle = json.get_double("animationCycle", config->animationCycle);
-        if (!rawCycle)
-            return std::unexpected(std::move(rawCycle.error()));
-        if (auto read = assign_field(config->animationLoops,
-                                     json.get_bool("animationLoops", config->animationLoops));
-            !read)
-            return std::unexpected(std::move(read.error()));
-        if (auto read =
-                assign_field(config->windupFrames, read_frame_count(json, "windupFrames", 0));
-            !read)
-            return std::unexpected(std::move(read.error()));
-        if (auto read = assign_field(config->intangibleWindup,
-                                     json.get_bool("intangibleWindup", config->intangibleWindup));
-            !read)
-            return std::unexpected(std::move(read.error()));
-        if (auto read =
-                assign_field(config->winddownFrames, read_frame_count(json, "winddownFrames", 0));
-            !read)
-            return std::unexpected(std::move(read.error()));
-        if (auto read =
-                assign_field(config->intangibleWinddown,
-                             json.get_bool("intangibleWinddown", config->intangibleWinddown));
-            !read)
-            return std::unexpected(std::move(read.error()));
-        if (auto read =
-                assign_field(config->flippable, json.get_bool("flippable", config->flippable));
-            !read)
-            return std::unexpected(std::move(read.error()));
-        if (auto read = assign_field(config->orientationLocked,
-                                     json.get_bool("orientationLocked", config->orientationLocked));
-            !read)
-            return std::unexpected(std::move(read.error()));
-        auto timing = config->animation_timing(*rawCycle);
+        auto timing = config->animation_timing(rawCycle);
         if (!timing)
             return std::unexpected(std::move(timing.error()));
         config->animationCycle = timing->cycle;
 
-        if (auto read =
-                assign_field(config->fullbright, json.get_bool("fullbright", config->fullbright));
+        auto renderLayer = [](Json const& value) {
+            return value.as<String>().and_then([](String const& name) {
+                return parse_render_layer(name);
+            });
+        };
+        // Only absence selects these defaults; explicit null must still decode.
+        config->lightColor = Color::rgb(0, 0, 0);
+        if (auto read = read_fields(
+                json, defaulted("fullbright", config->fullbright, config->fullbright),
+                defaulted("renderLayer", config->renderLayer, RENDER_LAYER_PROJECTILE, renderLayer),
+                if_present("lightColor", config->lightColor),
+                if_present("lightPosition", config->lightPosition));
             !read)
             return std::unexpected(std::move(read.error()));
-        auto renderLayer = json.get_string("renderLayer", "Projectile");
-        if (!renderLayer)
-            return std::unexpected(std::move(renderLayer.error()));
-        if (auto read = assign_field(config->renderLayer, parse_render_layer(*renderLayer)); !read)
-            return std::unexpected(std::move(read.error()));
+        auto lightType = parse_light_type(json);
+        if (!lightType)
+            return std::unexpected(std::move(lightType.error()));
+        config->lightType = *lightType;
 
-        auto lightColor = json.get("lightColor", JsonArray{0, 0, 0});
-        if (!lightColor)
-            return std::unexpected(std::move(lightColor.error()));
-        if (auto read = assign_field(config->lightColor, json_to_color(*lightColor)); !read)
-            return std::unexpected(std::move(read.error()));
-        auto lightPosition = json.get("lightPosition", JsonArray{0, 0});
-        if (!lightPosition)
-            return std::unexpected(std::move(lightPosition.error()));
-        if (auto read = assign_field(config->lightPosition, json_to_vec2f(*lightPosition)); !read)
-            return std::unexpected(std::move(read.error()));
-        if (auto read = assign_field(config->lightType, parse_light_type(json)); !read)
-            return std::unexpected(std::move(read.error()));
-
-        if (auto read =
-                assign_field(config->persistentAudio, json.get_string("persistentAudio", ""));
-            !read)
-            return std::unexpected(std::move(read.error()));
         float defaultTtl = config->animationLoops ? config->timeToLive : config->animationCycle;
-        if (auto read = assign_field(config->timeToLive, json.get_float("timeToLive", defaultTtl));
-            !read)
-            return std::unexpected(std::move(read.error()));
-
-        if (auto read =
-                assign_field(config->damageKindImage, json.get_string("damageKindImage", ""));
+        if (auto read = read_fields(json, defaulted("persistentAudio", config->persistentAudio, ""),
+                                    defaulted("timeToLive", config->timeToLive, defaultTtl),
+                                    defaulted("damageKindImage", config->damageKindImage, ""));
             !read)
             return std::unexpected(std::move(read.error()));
         if (!config->damageKindImage.empty())
             config->damageKindImage =
                 AssetPath::relative_to(config->directory, config->damageKindImage);
-        if (auto read = assign_field(config->damageKind, json.get_string("damageKind", "")); !read)
+        String damageType;
+        if (auto read = read_fields(json, defaulted("damageKind", config->damageKind, ""),
+                                    defaulted("damageType", damageType, "damage"));
+            !read)
             return std::unexpected(std::move(read.error()));
-        auto damageType = json.get_string("damageType", "damage");
-        if (!damageType)
-            return std::unexpected(std::move(damageType.error()));
         config->damageType =
-            enum_value<DAMAGE_TYPE_NAMES>(*damageType).transform_error([&](StarException error) {
+            enum_value<DAMAGE_TYPE_NAMES>(damageType).transform_error([&](StarException error) {
                 return assets.with_asset_context(std::move(error), path,
                                                  "Reading projectile damage type");
             });
-        if (auto read = assign_field(config->damageTeam, json.get("damageTeam", Json())); !read)
-            return std::unexpected(std::move(read.error()));
-        if (auto read =
-                assign_field(config->damageRepeatGroup, json.opt_string("damageRepeatGroup"));
+        auto statusEffects = [](Json const& value) {
+            return json_to_list<EphemeralStatusEffect>(value, json_to_ephemeral_status_effect);
+        };
+        auto entityMode = [](Json const& value) -> std::expected<ClientEntityMode, StarException> {
+            auto name = value.as<String>();
+            if (!name)
+                return std::unexpected(std::move(name.error()));
+            return enum_value<CLIENT_ENTITY_MODE_NAMES>(*name);
+        };
+        if (auto read = read_fields(
+                json, if_present("damageTeam", config->damageTeam),
+                optional("damageRepeatGroup", config->damageRepeatGroup),
+                optional("damageRepeatTimeout", config->damageRepeatTimeout),
+                defaulted("statusEffects", config->statusEffects, {}, statusEffects),
+                defaulted("emitters", config->emitters, {}),
+                defaulted("hydrophobic", config->hydrophobic, config->hydrophobic),
+                defaulted("rayCheckToSource", config->rayCheckToSource, config->rayCheckToSource),
+                defaulted("knockback", config->knockback, config->knockback),
+                defaulted("knockbackDirectional", config->knockbackDirectional,
+                          config->knockbackDirectional),
+                defaulted("onlyHitTerrain", config->onlyHitTerrain, config->onlyHitTerrain),
+                defaulted("clientEntityMode", config->clientEntityMode,
+                          ClientEntityMode::ClientMasterAllowed, entityMode),
+                defaulted("masterOnly", config->masterOnly, config->masterOnly),
+                if_present("scripts", config->scripts));
             !read)
             return std::unexpected(std::move(read.error()));
-        if (auto read =
-                assign_field(config->damageRepeatTimeout, json.opt_float("damageRepeatTimeout"));
-            !read)
-            return std::unexpected(std::move(read.error()));
-
-        auto statusEffects = json.opt("statusEffects");
-        if (!statusEffects)
-            return std::unexpected(std::move(statusEffects.error()));
-        if (*statusEffects) {
-            auto effects = (*statusEffects)->iterate_array();
-            if (!effects)
-                return std::unexpected(std::move(effects.error()));
-            config->statusEffects.reserve(effects->container->size());
-            for (auto const& effect : *effects) {
-                auto parsed = json_to_ephemeral_status_effect(effect);
-                if (!parsed)
-                    return std::unexpected(std::move(parsed.error()));
-                config->statusEffects.push_back(std::move(*parsed));
-            }
-        }
-
-        auto emitters = json.get_array("emitters", {});
-        if (!emitters)
-            return std::unexpected(std::move(emitters.error()));
-        if (auto read = assign_field(config->emitters, json_to_string_set(std::move(*emitters)));
-            !read)
-            return std::unexpected(std::move(read.error()));
-        if (auto read = assign_field(config->hydrophobic,
-                                     json.get_bool("hydrophobic", config->hydrophobic));
-            !read)
-            return std::unexpected(std::move(read.error()));
-        if (auto read = assign_field(config->rayCheckToSource,
-                                     json.get_bool("rayCheckToSource", config->rayCheckToSource));
-            !read)
-            return std::unexpected(std::move(read.error()));
-        if (auto read =
-                assign_field(config->knockback, json.get_float("knockback", config->knockback));
-            !read)
-            return std::unexpected(std::move(read.error()));
-        if (auto read =
-                assign_field(config->knockbackDirectional,
-                             json.get_bool("knockbackDirectional", config->knockbackDirectional));
-            !read)
-            return std::unexpected(std::move(read.error()));
-        if (auto read = assign_field(config->onlyHitTerrain,
-                                     json.get_bool("onlyHitTerrain", config->onlyHitTerrain));
-            !read)
-            return std::unexpected(std::move(read.error()));
-
-        auto entityMode = json.get_string("clientEntityMode", "ClientMasterAllowed");
-        if (!entityMode)
-            return std::unexpected(std::move(entityMode.error()));
-        auto parsedMode = enum_value<CLIENT_ENTITY_MODE_NAMES>(*entityMode);
-        if (!parsedMode)
-            return std::unexpected(std::move(parsedMode.error()));
-        config->clientEntityMode = *parsedMode;
-        if (auto read =
-                assign_field(config->masterOnly, json.get_bool("masterOnly", config->masterOnly));
-            !read)
-            return std::unexpected(std::move(read.error()));
-
-        auto scripts = json.get("scripts", JsonArray());
-        if (!scripts)
-            return std::unexpected(std::move(scripts.error()));
-        if (auto read = assign_field(config->scripts, json_to_string_list(*scripts)); !read)
-            return std::unexpected(json_diagnostic::at(std::move(read.error()), "scripts"));
         for (auto& script : config->scripts)
             script = AssetPath::relative_to(path, script);
 
@@ -577,25 +465,14 @@ ProjectileDatabase::read_config_(Assets const& assets, String const& path,
                                              "Loading projectile force and collision templates");
         });
 
-        auto persistentEffects = json.opt("persistentStatusEffects");
-        if (!persistentEffects)
-            return std::unexpected(std::move(persistentEffects.error()));
-        if (*persistentEffects) {
-            auto effects = (*persistentEffects)->iterate_array();
-            if (!effects)
-                return std::unexpected(std::move(effects.error()));
-            config->persistentStatusEffects.reserve(effects->container->size());
-            for (auto const& effect : *effects) {
-                auto parsed = json_to_persistent_status_effect(effect);
-                if (!parsed)
-                    return std::unexpected(std::move(parsed.error()));
-                config->persistentStatusEffects.push_back(std::move(*parsed));
-            }
-        }
-        auto statusArea = json.get("statusEffectArea", JsonArray());
-        if (!statusArea)
-            return std::unexpected(std::move(statusArea.error()));
-        if (auto read = assign_field(config->statusEffectArea, json_to_polyf(*statusArea)); !read)
+        auto persistentEffects = [](Json const& value) {
+            return json_to_list<PersistentStatusEffect>(value, json_to_persistent_status_effect);
+        };
+        if (auto read = read_fields(json,
+                                    defaulted("persistentStatusEffects",
+                                              config->persistentStatusEffects, {}, persistentEffects),
+                                    if_present("statusEffectArea", config->statusEffectArea));
+            !read)
             return std::unexpected(std::move(read.error()));
 
         config->config = std::move(*document);

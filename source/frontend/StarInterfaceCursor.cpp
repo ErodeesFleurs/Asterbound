@@ -1,6 +1,7 @@
 import std;
 import star.format;
 import star.json;
+import star.json_codec;
 import star.json_extra;
 import star.list;
 import star.image_processing;
@@ -56,7 +57,7 @@ std::expected<void, StarException> InterfaceCursor::reset_cursor() {
     auto config = (*assets)->json("/interface.config:defaultCursor");
     if (!config)
         return std::unexpected(std::move(config.error()));
-    auto path = config->to_string();
+    auto path = config->as<String>();
     if (!path)
         return std::unexpected(std::move(path.error()));
     return select_cursor_(binding.snapshot(), *path, false);
@@ -104,10 +105,7 @@ InterfaceCursor::load_cursor_(String const& configFile, Assets const& assets,
     auto config = assets.json(configFile);
     if (!config)
         return std::unexpected(std::move(config.error()));
-    auto offsetJson = config->get("offset");
-    if (!offsetJson)
-        return std::unexpected(std::move(offsetJson.error()));
-    auto offset = json_to_vec2i(*offsetJson);
+    auto offset = config->get<Vec2I>("offset");
     if (!offset)
         return std::unexpected(std::move(offset.error()));
 
@@ -117,7 +115,7 @@ InterfaceCursor::load_cursor_(String const& configFile, Assets const& assets,
     if (!hasImage)
         return std::unexpected(std::move(hasImage.error()));
     if (*hasImage) {
-        auto image = config->get_string("image");
+        auto image = config->get<String>("image");
         if (!image)
             return std::unexpected(std::move(image.error()));
         auto imageSize = metadata.image_size(*image);
@@ -141,10 +139,10 @@ InterfaceCursor::load_cursor_(String const& configFile, Assets const& assets,
         size = Vec2I(bounds->size());
         drawable = std::move(*animation);
     }
-    auto scale = config->get_uint("scale", 0);
+    auto scale = config->get<std::uint64_t>("scale", 0);
     if (!scale)
         return std::unexpected(std::move(scale.error()));
-    auto density = config->get_uint("pixelDensity", 1);
+    auto density = config->get<std::uint64_t>("pixelDensity", 1);
     if (!density)
         return std::unexpected(std::move(density.error()));
     if (!*density)

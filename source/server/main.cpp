@@ -74,7 +74,7 @@ static std::expected<void, StarException> run_server(std::span<String const> arg
             if (!rateSetting)
                 return std::unexpected(std::move(rateSetting.error()));
             if (*rateSetting) {
-                auto updateRate = rateSetting->to_float();
+                auto updateRate = rateSetting->as<float>();
                 if (!updateRate)
                     return std::unexpected(updateRate.error().with_context("Invalid updateRate"));
                 if (!is_finite(*updateRate) || *updateRate <= 0)
@@ -122,13 +122,13 @@ static std::expected<void, StarException> run_server(std::span<String const> arg
                     auto bind = (*configuration)->get(bindKey);
                     if (!bind)
                         return std::unexpected(std::move(bind.error()));
-                    auto host = bind->to_string();
+                    auto host = bind->as<String>();
                     if (!host)
                         return std::unexpected(std::move(host.error()));
                     auto port = (*configuration)->get(portKey);
                     if (!port)
                         return std::unexpected(std::move(port.error()));
-                    auto number = port->to_int();
+                    auto number = port->as<std::int64_t>();
                     if (!number)
                         return std::unexpected(std::move(number.error()));
                     if (!std::in_range<std::uint16_t>(*number))
@@ -142,9 +142,7 @@ static std::expected<void, StarException> run_server(std::span<String const> arg
                     [&]<typename Service>(std::unique_ptr<Service>& owner, String const& enabledKey,
                                           String const& bindKey, String const& portKey)
                     -> std::expected<void, StarException> {
-                    auto enabled = (*configuration)->get(enabledKey).and_then([](Json value) {
-                        return value.to_bool();
-                    });
+                    auto enabled = (*configuration)->get(enabledKey).and_then(&Json::as<bool>);
                     if (!enabled)
                         return std::unexpected(std::move(enabled.error()));
                     if (!*enabled)

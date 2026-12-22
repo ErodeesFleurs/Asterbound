@@ -155,25 +155,24 @@ UnlockItem::create(Root& root, Json const& config, String const& directory,
     if (!swingable)
         return std::unexpected(std::move(swingable.error()));
     auto recipes = item->instance_value("tierRecipesUnlock").and_then([](Json const& value) {
-        return value.opt_string();
+        return value.opt<String>();
     });
     if (!recipes)
         return std::unexpected(std::move(recipes.error()));
     item->tierRecipesUnlock_ = std::move(*recipes);
     auto upgrade = item->instance_value("shipUpgrade").and_then([](Json const& value) {
-        return value.opt_uint();
+        return value.opt<std::uint64_t>();
     });
     if (!upgrade)
         return std::unexpected(std::move(upgrade.error()));
     item->shipUpgrade_ = *upgrade;
     auto message = item->instance_value("unlockMessage").and_then([](Json const& value) {
-        return value.opt_string();
+        return value.opt<String>();
     });
     if (!message)
         return std::unexpected(std::move(message.error()));
     item->unlockMessage_ = message->value_or(String{});
-    auto image =
-        item->instance_value("image").and_then([](Json const& value) { return value.to_string(); });
+    auto image = item->instance_value("image").and_then(&Json::as<String>);
     if (!image)
         return std::unexpected(std::move(image.error()));
     auto metadata = root.content().get<ImageMetadataDatabase>();
@@ -210,9 +209,7 @@ std::expected<void, StarException> UnlockItem::fire_triggered() {
         return std::unexpected(std::move(itemOwner.error()));
     // Only players can use unlock items.
     if (auto player = as_ref<Player>(itemOwner->get())) {
-        auto shouldConsume = instance_value("consume", true).and_then([](Json const& value) {
-            return value.to_bool();
-        });
+        auto shouldConsume = instance_value("consume", true).and_then(&Json::as<bool>);
         if (!shouldConsume)
             return std::unexpected(std::move(shouldConsume.error()));
         if (*shouldConsume && !consume(1))
@@ -245,7 +242,7 @@ std::expected<void, StarException> UnlockItem::fire_triggered() {
             auto playerBlueprints =
                 playerConfig->get("defaultBlueprints", JsonObject())
                     .and_then([&](Json const& value) {
-                        return value.get_array(*tierRecipesUnlock_, JsonArray());
+                        return value.get<JsonArray>(*tierRecipesUnlock_, JsonArray());
                     });
             if (!playerBlueprints)
                 return std::unexpected(std::move(playerBlueprints.error()));
@@ -262,7 +259,7 @@ std::expected<void, StarException> UnlockItem::fire_triggered() {
             auto speciesBlueprints =
                 speciesConfig->get("defaultBlueprints", JsonObject())
                     .and_then([&](Json const& value) {
-                        return value.get_array(*tierRecipesUnlock_, JsonArray());
+                        return value.get<JsonArray>(*tierRecipesUnlock_, JsonArray());
                     });
             if (!speciesBlueprints)
                 return std::unexpected(std::move(speciesBlueprints.error()));

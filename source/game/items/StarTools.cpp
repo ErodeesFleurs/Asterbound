@@ -1,4 +1,5 @@
 import star.json;
+import star.json_codec;
 import star.xx_hash;
 import star.json_extra;
 import star.id_map;
@@ -157,20 +158,15 @@ MiningTool::create(Root& root, Json const& config, String const& directory,
     auto assets = root.assets();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
-    auto image =
-        item->instance_value("image").and_then([](Json const& value) { return value.to_string(); });
+    auto image = item->instance_value("image").and_then(&Json::as<String>);
     if (!image)
         return std::unexpected(std::move(image.error()));
     item->image_ = AssetPath::relative_to(directory, *image);
-    auto frames = item->instance_value("frames", 1).and_then([](Json const& value) {
-        return value.to_int();
-    });
+    auto frames = item->instance_value("frames", 1).and_then(&Json::as<std::int64_t>);
     if (!frames)
         return std::unexpected(std::move(frames.error()));
     item->frames_ = *frames;
-    auto cycle = item->instance_value("animationCycle", 1.0f).and_then([](Json const& value) {
-        return value.to_float();
-    });
+    auto cycle = item->instance_value("animationCycle", 1.0f).and_then(&Json::as<float>);
     if (!cycle)
         return std::unexpected(std::move(cycle.error()));
     item->frameCycle_ = *cycle;
@@ -185,32 +181,27 @@ MiningTool::create(Root& root, Json const& config, String const& directory,
     if (!idle)
         return std::unexpected(std::move(idle.error()));
     item->idleFrame_ = std::move(*idle);
-    auto position = item->instance_value("handPosition").and_then(json_to_vec2f);
+    auto position = item->instance_value("handPosition").and_then(json_decode<Vec2F>);
     if (!position)
         return std::unexpected(std::move(position.error()));
     item->handPosition_ = *position;
     for (auto const& [key, target] :
          {std::pair{std::string_view("blockRadius"), std::ref(item->blockRadius_)},
           std::pair{std::string_view("altBlockRadius"), std::ref(item->altBlockRadius_)}}) {
-        auto value =
-            item->instance_value(key).and_then([](Json const& value) { return value.to_float(); });
+        auto value = item->instance_value(key).and_then(&Json::as<float>);
         if (!value)
             return std::unexpected(std::move(value.error()));
         target.get() = *value;
     }
-    auto sounds = item->instance_value("strikeSounds").and_then(json_to_string_list);
+    auto sounds = item->instance_value("strikeSounds").and_then(json_decode<StringList>);
     if (!sounds)
         return std::unexpected(std::move(sounds.error()));
     item->strikeSounds_ = std::move(*sounds);
-    auto breakSound = item->instance_value("breakSound", "").and_then([](Json const& value) {
-        return value.to_string();
-    });
+    auto breakSound = item->instance_value("breakSound", "").and_then(&Json::as<String>);
     if (!breakSound)
         return std::unexpected(std::move(breakSound.error()));
     item->breakSound_ = std::move(*breakSound);
-    auto pointable = item->instance_value("pointable", false).and_then([](Json const& value) {
-        return value.to_bool();
-    });
+    auto pointable = item->instance_value("pointable", false).and_then(&Json::as<bool>);
     if (!pointable)
         return std::unexpected(std::move(pointable.error()));
     item->pointable_ = *pointable;
@@ -218,8 +209,7 @@ MiningTool::create(Root& root, Json const& config, String const& directory,
          {std::pair{std::string_view("/sfx.config:miningToolVolume"), std::ref(item->toolVolume_)},
           std::pair{std::string_view("/sfx.config:miningBlockVolume"),
                     std::ref(item->blockVolume_)}}) {
-        auto volume =
-            (*assets)->json(path).and_then([](Json const& value) { return value.to_float(); });
+        auto volume = (*assets)->json(path).and_then(&Json::as<float>);
         if (!volume)
             return std::unexpected(std::move(volume.error()));
         target.get() = *volume;
@@ -308,10 +298,9 @@ std::expected<void, StarException> MiningTool::fire(FireMode mode, bool shifting
                         auto assets = root().assets();
                         if (!assets)
                             return std::unexpected(std::move(assets.error()));
-                        auto defaultSound =
-                            (*assets)
-                                ->json("/client.config:defaultFootstepSound")
-                                .and_then([](Json const& value) { return value.to_string(); });
+                        auto defaultSound = (*assets)
+                                                ->json("/client.config:defaultFootstepSound")
+                                                .and_then(&Json::as<String>);
                         if (!defaultSound)
                             return std::unexpected(std::move(defaultSound.error()));
                         if (blockSound != *defaultSound)
@@ -322,9 +311,7 @@ std::expected<void, StarException> MiningTool::fire(FireMode mode, bool shifting
 
             TileDamage damage;
             auto damageTypeName =
-                instance_value("tileDamageType", "blockish").and_then([](Json const& value) {
-                    return value.to_string();
-                });
+                instance_value("tileDamageType", "blockish").and_then(&Json::as<String>);
             if (!damageTypeName)
                 return std::unexpected(std::move(damageTypeName.error()));
             auto damageType = enum_value<TILE_DAMAGE_TYPE_NAMES>(*damageTypeName);
@@ -336,13 +323,11 @@ std::expected<void, StarException> MiningTool::fire(FireMode mode, bool shifting
                 return std::unexpected(std::move(status.error()));
             auto amount = (*status == 0 ? instance_value("tileDamageBlunted", 0.1f)
                                         : instance_value("tileDamage", 1.0f))
-                              .and_then([](Json const& value) { return value.to_float(); });
+                              .and_then(&Json::as<float>);
             if (!amount)
                 return std::unexpected(std::move(amount.error()));
             damage.amount = *amount;
-            auto harvest = instance_value("harvestLevel", 1).and_then([](Json const& value) {
-                return value.to_uint();
-            });
+            auto harvest = instance_value("harvestLevel", 1).and_then(&Json::as<std::uint64_t>);
             if (!harvest)
                 return std::unexpected(std::move(harvest.error()));
             damage.harvestLevel = *harvest;
@@ -355,9 +340,7 @@ std::expected<void, StarException> MiningTool::fire(FireMode mode, bool shifting
                 used = true;
                 if (!itemOwner->get().is_admin()) {
                     auto perUse =
-                        instance_value("durabilityPerUse", 1.0f).and_then([](Json const& value) {
-                            return value.to_float();
-                        });
+                        instance_value("durabilityPerUse", 1.0f).and_then(&Json::as<float>);
                     if (!perUse)
                         return std::unexpected(std::move(perUse.error()));
                     auto changed = change_durability_(*perUse);
@@ -369,9 +352,8 @@ std::expected<void, StarException> MiningTool::fire(FireMode mode, bool shifting
                 auto assets = root().assets();
                 if (!assets)
                     return std::unexpected(std::move(assets.error()));
-                auto ding = (*assets)
-                                ->json("/client.config:defaultDingSound")
-                                .and_then([](Json const& value) { return value.to_string(); });
+                auto ding =
+                    (*assets)->json("/client.config:defaultDingSound").and_then(&Json::as<String>);
                 if (!ding)
                     return std::unexpected(std::move(ding.error()));
                 blockSound = std::move(*ding);
@@ -425,13 +407,10 @@ std::expected<void, StarException> MiningTool::update(float dt, FireMode mode, b
 }
 
 std::expected<float, StarException> MiningTool::durability_status() {
-    auto hit = instance_value("durabilityHit", 0.0f).and_then([](Json const& value) {
-        return value.to_float();
-    });
+    auto hit = instance_value("durabilityHit", 0.0f).and_then(&Json::as<float>);
     if (!hit)
         return std::unexpected(std::move(hit.error()));
-    auto durability =
-        instance_value("durability").and_then([](Json const& value) { return value.to_float(); });
+    auto durability = instance_value("durability").and_then(&Json::as<float>);
     if (!durability)
         return std::unexpected(std::move(durability.error()));
     return std::clamp(1.0f - *hit / *durability, 0.0f, 1.0f);
@@ -444,13 +423,10 @@ std::expected<float, StarException> MiningTool::get_angle(float aimAngle) {
 }
 
 std::expected<void, StarException> MiningTool::change_durability_(float amount) {
-    auto hit = instance_value("durabilityHit", 0.0f).and_then([](Json const& value) {
-        return value.to_float();
-    });
+    auto hit = instance_value("durabilityHit", 0.0f).and_then(&Json::as<float>);
     if (!hit)
         return std::unexpected(std::move(hit.error()));
-    auto durability =
-        instance_value("durability").and_then([](Json const& value) { return value.to_float(); });
+    auto durability = instance_value("durability").and_then(&Json::as<float>);
     if (!durability)
         return std::unexpected(std::move(durability.error()));
     auto stored = set_instance_value("durabilityHit", clamp(*hit + amount, 0.0f, *durability));
@@ -460,9 +436,7 @@ std::expected<void, StarException> MiningTool::change_durability_(float amount) 
     if (!status)
         return std::unexpected(std::move(status.error()));
     if (*status == 0.0f) {
-        auto repairable = instance_value("canBeRepaired", false).and_then([](Json const& value) {
-            return value.to_bool();
-        });
+        auto repairable = instance_value("canBeRepaired", false).and_then(&Json::as<bool>);
         if (!repairable)
             return std::unexpected(std::move(repairable.error()));
         if (!*repairable) {
@@ -491,20 +465,15 @@ HarvestingTool::create(Root& root, Json const& config, String const& directory,
     auto assets = root.assets();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
-    auto image =
-        item->instance_value("image").and_then([](Json const& value) { return value.to_string(); });
+    auto image = item->instance_value("image").and_then(&Json::as<String>);
     if (!image)
         return std::unexpected(std::move(image.error()));
     item->image_ = AssetPath::relative_to(directory, *image);
-    auto frames = item->instance_value("frames", 1).and_then([](Json const& value) {
-        return value.to_int();
-    });
+    auto frames = item->instance_value("frames", 1).and_then(&Json::as<std::int64_t>);
     if (!frames)
         return std::unexpected(std::move(frames.error()));
     item->frames_ = *frames;
-    auto cycle = item->instance_value("animationCycle", 1.0f).and_then([](Json const& value) {
-        return value.to_float();
-    });
+    auto cycle = item->instance_value("animationCycle", 1.0f).and_then(&Json::as<float>);
     if (!cycle)
         return std::unexpected(std::move(cycle.error()));
     item->frameCycle_ = *cycle;
@@ -518,23 +487,19 @@ HarvestingTool::create(Root& root, Json const& config, String const& directory,
     if (!idle)
         return std::unexpected(std::move(idle.error()));
     item->idleFrame_ = std::move(*idle);
-    auto position = item->instance_value("handPosition").and_then(json_to_vec2f);
+    auto position = item->instance_value("handPosition").and_then(json_decode<Vec2F>);
     if (!position)
         return std::unexpected(std::move(position.error()));
     item->handPosition_ = *position;
-    auto sounds = item->instance_value("strikeSounds").and_then(json_to_string_list);
+    auto sounds = item->instance_value("strikeSounds").and_then(json_decode<StringList>);
     if (!sounds)
         return std::unexpected(std::move(sounds.error()));
     item->strikeSounds_ = std::move(*sounds);
-    auto volume = (*assets)->json("/sfx.config:harvestToolVolume").and_then([](Json const& value) {
-        return value.to_float();
-    });
+    auto volume = (*assets)->json("/sfx.config:harvestToolVolume").and_then(&Json::as<float>);
     if (!volume)
         return std::unexpected(std::move(volume.error()));
     item->toolVolume_ = *volume;
-    auto power = item->instance_value("harvestPower", 1.0f).and_then([](Json const& value) {
-        return value.to_float();
-    });
+    auto power = item->instance_value("harvestPower", 1.0f).and_then(&Json::as<float>);
     if (!power)
         return std::unexpected(std::move(power.error()));
     item->harvestPower_ = *power;
@@ -638,7 +603,7 @@ WireTool::create(Root& root, Json const& config, String const& directory, Json c
     auto fireable = item->initialize_fireable(config);
     if (!fireable)
         return std::unexpected(std::move(fireable.error()));
-    auto overrides = parameters.to_object();
+    auto overrides = parameters.as<JsonObject>();
     if (!overrides)
         return std::unexpected(std::move(overrides.error()));
     auto merged = config.set_all(*overrides);
@@ -650,17 +615,15 @@ WireTool::create(Root& root, Json const& config, String const& directory, Json c
     auto assets = root.assets();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
-    auto position = item->instance_value("handPosition").and_then(json_to_vec2f);
+    auto position = item->instance_value("handPosition").and_then(json_decode<Vec2F>);
     if (!position)
         return std::unexpected(std::move(position.error()));
     item->handPosition_ = *position;
-    auto sounds = item->instance_value("strikeSounds").and_then(json_to_string_list);
+    auto sounds = item->instance_value("strikeSounds").and_then(json_decode<StringList>);
     if (!sounds)
         return std::unexpected(std::move(sounds.error()));
     item->strikeSounds_ = std::move(*sounds);
-    auto volume = (*assets)->json("/sfx.config:miningToolVolume").and_then([](Json const& value) {
-        return value.to_float();
-    });
+    auto volume = (*assets)->json("/sfx.config:miningToolVolume").and_then(&Json::as<float>);
     if (!volume)
         return std::unexpected(std::move(volume.error()));
     item->toolVolume_ = *volume;
@@ -753,9 +716,7 @@ std::expected<void, StarException> WireTool::fire(FireMode mode, bool shifting,
                 if (!assets)
                     return std::unexpected(std::move(assets.error()));
                 auto wireErrorSound =
-                    (*assets)->json("/client.config:wireFailSound").and_then([](Json const& value) {
-                        return value.to_string();
-                    });
+                    (*assets)->json("/client.config:wireFailSound").and_then(&Json::as<String>);
                 if (!wireErrorSound)
                     return std::unexpected(std::move(wireErrorSound.error()));
                 auto sound = ownerp->get().add_sound(*wireErrorSound, toolVolume_);
@@ -786,7 +747,7 @@ BeamMiningTool::create(Root& root, Json const& config, String const& directory,
     auto fireable = item->initialize_fireable(config);
     if (!fireable)
         return std::unexpected(std::move(fireable.error()));
-    auto overrides = directoryParameters.to_object();
+    auto overrides = directoryParameters.as<JsonObject>();
     if (!overrides)
         return std::unexpected(std::move(overrides.error()));
     auto merged = config.set_all(*overrides);
@@ -801,31 +762,24 @@ BeamMiningTool::create(Root& root, Json const& config, String const& directory,
     for (auto const& [key, target] :
          {std::pair{std::string_view("blockRadius"), std::ref(item->blockRadius_)},
           std::pair{std::string_view("altBlockRadius"), std::ref(item->altBlockRadius_)}}) {
-        auto value =
-            item->instance_value(key).and_then([](Json const& value) { return value.to_float(); });
+        auto value = item->instance_value(key).and_then(&Json::as<float>);
         if (!value)
             return std::unexpected(std::move(value.error()));
         target.get() = *value;
     }
-    auto damage = item->instance_value("tileDamage", 1.0f).and_then([](Json const& value) {
-        return value.to_float();
-    });
+    auto damage = item->instance_value("tileDamage", 1.0f).and_then(&Json::as<float>);
     if (!damage)
         return std::unexpected(std::move(damage.error()));
     item->tileDamage_ = *damage;
-    auto harvest = item->instance_value("harvestLevel", 1).and_then([](Json const& value) {
-        return value.to_uint();
-    });
+    auto harvest = item->instance_value("harvestLevel", 1).and_then(&Json::as<std::uint64_t>);
     if (!harvest)
         return std::unexpected(std::move(harvest.error()));
     item->harvestLevel_ = *harvest;
-    auto collect = item->instance_value("canCollectLiquid", false).and_then([](Json const& value) {
-        return value.to_bool();
-    });
+    auto collect = item->instance_value("canCollectLiquid", false).and_then(&Json::as<bool>);
     if (!collect)
         return std::unexpected(std::move(collect.error()));
     item->canCollectLiquid_ = *collect;
-    auto sounds = item->instance_value("strikeSounds").and_then(json_to_string_list);
+    auto sounds = item->instance_value("strikeSounds").and_then(json_decode<StringList>);
     if (!sounds)
         return std::unexpected(std::move(sounds.error()));
     item->strikeSounds_ = std::move(*sounds);
@@ -833,8 +787,7 @@ BeamMiningTool::create(Root& root, Json const& config, String const& directory,
          {std::pair{std::string_view("/sfx.config:miningToolVolume"), std::ref(item->toolVolume_)},
           std::pair{std::string_view("/sfx.config:miningBlockVolume"),
                     std::ref(item->blockVolume_)}}) {
-        auto volume =
-            (*assets)->json(path).and_then([](Json const& value) { return value.to_float(); });
+        auto volume = (*assets)->json(path).and_then(&Json::as<float>);
         if (!volume)
             return std::unexpected(std::move(volume.error()));
         target.get() = *volume;
@@ -844,16 +797,14 @@ BeamMiningTool::create(Root& root, Json const& config, String const& directory,
     if (!rateValue)
         return std::unexpected(std::move(rateValue.error()));
     if (*rateValue && rateValue->can_convert(Json::Type::Float)) {
-        auto rate = rateValue->to_float();
+        auto rate = rateValue->as<float>();
         if (!rate)
             return std::unexpected(std::move(rate.error()));
         item->tileDamage_ /= *rate;
         item->cooldownTime /= *rate;
     }
     auto effects =
-        item->instance_value("inhandStatusEffects", JsonArray()).and_then([](Json const& value) {
-            return value.to_array();
-        });
+        item->instance_value("inhandStatusEffects", JsonArray()).and_then(&Json::as<JsonArray>);
     if (!effects)
         return std::unexpected(std::move(effects.error()));
     for (auto const& value : *effects) {
@@ -1004,10 +955,9 @@ std::expected<void, StarException> BeamMiningTool::fire(FireMode mode, bool shif
                         auto assets = root().assets();
                         if (!assets)
                             return std::unexpected(std::move(assets.error()));
-                        auto defaultSound =
-                            (*assets)
-                                ->json("/client.config:defaultFootstepSound")
-                                .and_then([](Json const& value) { return value.to_string(); });
+                        auto defaultSound = (*assets)
+                                                ->json("/client.config:defaultFootstepSound")
+                                                .and_then(&Json::as<String>);
                         if (!defaultSound)
                             return std::unexpected(std::move(defaultSound.error()));
                         if (blockSound != *defaultSound)
@@ -1028,9 +978,8 @@ std::expected<void, StarException> BeamMiningTool::fire(FireMode mode, bool shif
                 auto assets = root().assets();
                 if (!assets)
                     return std::unexpected(std::move(assets.error()));
-                auto ding = (*assets)
-                                ->json("/client.config:defaultDingSound")
-                                .and_then([](Json const& value) { return value.to_string(); });
+                auto ding =
+                    (*assets)->json("/client.config:defaultDingSound").and_then(&Json::as<String>);
                 if (!ding)
                     return std::unexpected(std::move(ding.error()));
                 blockSound = std::move(*ding);
@@ -1073,10 +1022,9 @@ std::expected<void, StarException> BeamMiningTool::fire(FireMode mode, bool shif
                         used = *collected;
                     }
                     if (used) {
-                        auto sound =
-                            (*assets)
-                                ->json("/items/defaultParameters.config:liquidBlockSound")
-                                .and_then([](Json const& value) { return value.to_string(); });
+                        auto sound = (*assets)
+                                         ->json("/items/defaultParameters.config:liquidBlockSound")
+                                         .and_then(&Json::as<String>);
                         if (!sound)
                             return std::unexpected(std::move(sound.error()));
                         blockSound = std::move(*sound);
@@ -1140,13 +1088,12 @@ PaintingBeamTool::create(Root& root, Json const& config, String const& directory
     for (auto const& [key, target] :
          {std::pair{std::string_view("blockRadius"), std::ref(item->blockRadius_)},
           std::pair{std::string_view("altBlockRadius"), std::ref(item->altBlockRadius_)}}) {
-        auto value =
-            item->instance_value(key).and_then([](Json const& value) { return value.to_float(); });
+        auto value = item->instance_value(key).and_then(&Json::as<float>);
         if (!value)
             return std::unexpected(std::move(value.error()));
         target.get() = *value;
     }
-    auto sounds = item->instance_value("strikeSounds").and_then(json_to_string_list);
+    auto sounds = item->instance_value("strikeSounds").and_then(json_decode<StringList>);
     if (!sounds)
         return std::unexpected(std::move(sounds.error()));
     item->strikeSounds_ = std::move(*sounds);
@@ -1154,31 +1101,26 @@ PaintingBeamTool::create(Root& root, Json const& config, String const& directory
          {std::pair{std::string_view("/sfx.config:miningToolVolume"), std::ref(item->toolVolume_)},
           std::pair{std::string_view("/sfx.config:miningBlockVolume"),
                     std::ref(item->blockVolume_)}}) {
-        auto volume =
-            (*assets)->json(path).and_then([](Json const& value) { return value.to_float(); });
+        auto volume = (*assets)->json(path).and_then(&Json::as<float>);
         if (!volume)
             return std::unexpected(std::move(volume.error()));
         target.get() = *volume;
     }
     item->endType = EndType::Object;
-    auto colors = item->instance_value("colorNumbers").and_then([](Json const& value) {
-        return value.to_array();
-    });
+    auto colors = item->instance_value("colorNumbers").and_then(&Json::as<JsonArray>);
     if (!colors)
         return std::unexpected(std::move(colors.error()));
     for (auto const& color : *colors) {
-        auto value = json_to_color(color);
+        auto value = color.as<Color>();
         if (!value)
             return std::unexpected(std::move(value.error()));
         item->colors_.push_back(*value);
     }
-    auto keys = item->instance_value("colorKeys").and_then(json_to_string_list);
+    auto keys = item->instance_value("colorKeys").and_then(json_decode<StringList>);
     if (!keys)
         return std::unexpected(std::move(keys.error()));
     item->colorKeys_ = std::move(*keys);
-    auto index = item->instance_value("colorIndex", 0).and_then([](Json const& value) {
-        return value.to_int();
-    });
+    auto index = item->instance_value("colorIndex", 0).and_then(&Json::as<std::int64_t>);
     if (!index)
         return std::unexpected(std::move(index.error()));
     item->colorIndex_ = *index;

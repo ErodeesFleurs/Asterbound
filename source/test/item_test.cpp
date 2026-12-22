@@ -438,10 +438,10 @@ const GameTestRegistration RECIPE_CURRENCY_HASH(
         auto serialized = reverse.to_json();
         if (!fixture.check(bool(serialized), "serialize recipe"))
             return;
-        fixture.check(serialized->get_bool("matchInputParameters") == true,
+        fixture.check(serialized->get<bool>("matchInputParameters") == true,
                       "keep the recipe option's JSON key");
         fixture.check(serialized->get("currencyInputs").and_then([](Json const& value) {
-            return value.get_uint("money");
+            return value.get<std::uint64_t>("money");
         }) == 4u,
                       "keep the currency map's JSON key and value");
     });
@@ -691,7 +691,7 @@ const GameTestRegistration SCRIPTED_CONTAINER_RECIPES(
 
         auto duration = (*assets)
                             ->json("/items/defaultParameters.config:defaultCraftDuration")
-                            .and_then([](Json const& value) { return value.to_float(); });
+                            .and_then(&Json::as<float>);
         if (!succeeded(duration, "read default recipe duration") ||
             !fixture.check(*duration > 0, "default duration is positive") || !setScript(R"(
         function craftingRecipe(materials)
@@ -1766,7 +1766,7 @@ inventory_test_bag_slot(Root& root, PlayerInventory const& inventory,
     auto bags = config->get("itemBags");
     if (!bags)
         return std::unexpected(std::move(bags.error()));
-    auto object = bags->to_object();
+    auto object = bags->as<JsonObject>();
     if (!object)
         return std::unexpected(std::move(object.error()));
     for (auto const& name : object->keys()) {
@@ -2343,9 +2343,7 @@ const GameTestRegistration OBJECT_PLACEMENT_TRANSACTION(
         ASSERT_TRUE((*configuration)->set("placementAttempts", 0));
         ASSERT_TRUE((*configuration)->set("placementTriggers", 0));
         auto fireCount = [&](String const& key) {
-            return (*configuration)->get(key).and_then([](Json const& value) {
-                return value.to_int();
-            });
+            return (*configuration)->get(key).and_then(&Json::as<std::int64_t>);
         };
         auto dirt = (*materials)->material_id("dirt");
         ASSERT_TRUE(dirt);
@@ -3019,7 +3017,7 @@ const GameTestRegistration INVENTORY_CURRENCY_LIMITS(
         if (!fixture.check(bool(config), "read configured currency limit"))
             return;
         constexpr auto MAXIMUM = std::numeric_limits<std::uint64_t>::max();
-        auto limit = config->get_uint("playerMax", MAXIMUM);
+        auto limit = config->get<std::uint64_t>("playerMax", MAXIMUM);
         auto coin = CurrencyItem::create(root,
                                          JsonObject{{"itemName", "walletprobe"},
                                                     {"rarity", "common"},
@@ -3129,8 +3127,8 @@ const GameTestRegistration
         inventory.set_essential_item(EssentialItem::WireTool, *item);
         auto save = inventory.store();
         ASSERT_TRUE(save);
-        EXPECT_EQ(save->get_uint("customBarGroup"), 1u);
-        EXPECT_EQ(save->get_uint("selectedActionBar"), 255u);
+        EXPECT_EQ(save->get<std::uint64_t>("customBarGroup"), 1u);
+        EXPECT_EQ(save->get<std::uint64_t>("selectedActionBar"), 255u);
         EXPECT_EQ(save->contains("wireTool"), true);
         EXPECT_EQ(save->contains("wiretool"), false);
 
@@ -3424,7 +3422,7 @@ const GameTestRegistration NESTED_READY_CATALOG(
             auto const& path = assetPath.string();
             auto config = baseAssets->json(path);
             ASSERT_TRUE(config);
-            auto kind = config->get_string("kind");
+            auto kind = config->get<String>("kind");
             ASSERT_TRUE(kind);
             if (*kind == "human") {
                 humanPath = path;
@@ -3440,7 +3438,7 @@ const GameTestRegistration NESTED_READY_CATALOG(
             auto const& path = assetPath.string();
             auto config = baseAssets->json(path);
             ASSERT_TRUE(config);
-            auto type = config->get_string("type");
+            auto type = config->get<String>("type");
             ASSERT_TRUE(type);
             if (*type == "villager") {
                 npcConfig = std::move(*config);
@@ -3448,12 +3446,12 @@ const GameTestRegistration NESTED_READY_CATALOG(
             }
         }
         ASSERT_FALSE(npcConfig.is_null());
-        auto creationScripts = humanConfig.get_array("createScripts", {});
+        auto creationScripts = humanConfig.get<JsonArray>("createScripts", {});
         ASSERT_TRUE(creationScripts);
         if (creationScripts->empty())
             creationScripts->push_back("/humanoid/asterbound/create.lua");
         creationScripts->push_back("/readycatalog/create.lua");
-        auto buildScripts = humanConfig.get_array("buildScripts", {});
+        auto buildScripts = humanConfig.get<JsonArray>("buildScripts", {});
         ASSERT_TRUE(buildScripts);
         if (buildScripts->empty())
             buildScripts->push_back("/humanoid/asterbound/build.lua");
@@ -3623,7 +3621,7 @@ end
         ASSERT_TRUE(built);
         EXPECT_EQ(built->name(), "readycatalogbuilt");
         EXPECT_EQ(built->friendly_name(), "NestedReady_LeafOwner");
-        EXPECT_EQ(built->parameters().get_string("nestedCatalog"), "builder");
+        EXPECT_EQ(built->parameters().get<String>("nestedCatalog"), "builder");
         auto rebuiltResult = inventory_test_item(*database, "readycatalogbroken", 3);
         ASSERT_TRUE(rebuiltResult);
         auto const& rebuilt = *rebuiltResult;
@@ -3631,7 +3629,7 @@ end
         EXPECT_EQ(rebuilt->name(), "readycatalogleaf");
         EXPECT_EQ(rebuilt->count(), 3u);
         EXPECT_EQ(rebuilt->friendly_name(), "RebuiltReady_LeafOwner");
-        EXPECT_EQ(rebuilt->parameters().get_string("nestedCatalog"), "rebuilder");
+        EXPECT_EQ(rebuilt->parameters().get<String>("nestedCatalog"), "rebuilder");
         auto collections = root.content().get<CollectionDatabase>();
         ASSERT_TRUE(collections);
         auto leaf = (*collections)->collectable("readycatalogcollection", "leaf");
@@ -3641,7 +3639,7 @@ end
         ASSERT_TRUE(configuration);
         auto marker = (*configuration)->get("readySpeciesBuild");
         ASSERT_TRUE(marker);
-        EXPECT_EQ(marker->to_string(), "LeafOwner");
+        EXPECT_EQ(marker->as<String>(), "LeafOwner");
     });
 
 namespace {
@@ -3876,17 +3874,16 @@ end
                                       {"tail", SEED + 7, poolLevel(6)}};
                                  auto calls = (*configuration)
                                                   ->get("treasureBuilderCalls")
-                                                  .and_then([](Json const& value) {
-                                                      return value.to_array();
-                                                  });
+                                                  .and_then(&Json::as<JsonArray>);
                                  ASSERT_TRUE(calls) << calls.error().what();
                                  ASSERT_EQ(calls->size(), std::size(expected));
                                  for (std::size_t i = 0; i < calls->size(); ++i) {
                                      SCOPED_TRACE(i);
                                      auto const& call = (*calls)[i];
-                                     EXPECT_EQ(call.get_string("tag"), expected[i].tag);
-                                     EXPECT_EQ(call.get_uint("seed"), expected[i].seed % 65536);
-                                     auto level = call.get_float("level");
+                                     EXPECT_EQ(call.get<String>("tag"), expected[i].tag);
+                                     EXPECT_EQ(call.get<std::uint64_t>("seed"),
+                                               expected[i].seed % 65536);
+                                     auto level = call.get<float>("level");
                                      ASSERT_TRUE(level) << level.error().what();
                                      EXPECT_NEAR(*level, expected[i].level, 1e-6f);
                                  }
@@ -4538,22 +4535,18 @@ function uninit() visit("uninit") end
                                              failure == "uninit" ? "update" : failure;
                                          EXPECT_EQ((*item)
                                                        ->instance_value("lastHook")
-                                                       .and_then([](Json const& value) {
-                                                           return value.to_string();
-                                                       }),
+                                                       .and_then(&Json::as<String>),
                                                    expectedHook);
                                          // Storage retention is host work after activate/update. A failed script
                                          // must not prevent it, and the second tick must not re-enter that script.
                                          auto retained = (*item)->instance_value("scriptStorage");
                                          ASSERT_TRUE(retained);
-                                         EXPECT_EQ(retained->get_string("lastHook"), expectedHook);
+                                         EXPECT_EQ(retained->get<String>("lastHook"), expectedHook);
                                          ASSERT_TRUE((*item)->uninit());
                                          EXPECT_FALSE((*item)->initialized());
                                          EXPECT_EQ((*item)
                                                        ->instance_value("lastHook")
-                                                       .and_then([](Json const& value) {
-                                                           return value.to_string();
-                                                       }),
+                                                       .and_then(&Json::as<String>),
                                                    failure);
                                          std::string marker =
                                              "active-item-recovery:" + failure.utf8();
@@ -5378,18 +5371,18 @@ end
                 EXPECT_EQ(*target == original, !changed);
                 EXPECT_EQ(original->descriptor(), originalDescriptor);
                 EXPECT_EQ((*target)->count(), 4u);
-                EXPECT_EQ((*target)->parameters().get_bool("lifecycleChanged", false), changed);
+                EXPECT_EQ((*target)->parameters().get<bool>("lifecycleChanged", false), changed);
                 auto initCount = (*configuration)->get("lifecycleInit");
                 auto invokeCount = (*configuration)->get("lifecycleInvoke");
                 auto cleanupCount = (*configuration)->get("lifecycleCleanup");
                 ASSERT_TRUE(initCount);
                 ASSERT_TRUE(invokeCount);
                 ASSERT_TRUE(cleanupCount);
-                EXPECT_EQ(initCount->to_int(), 1);
-                EXPECT_EQ(invokeCount->to_int(), test.stage == "init" ? 0 : 1);
+                EXPECT_EQ(initCount->as<std::int64_t>(), 1);
+                EXPECT_EQ(invokeCount->as<std::int64_t>(), test.stage == "init" ? 0 : 1);
                 // DisableContext retires failed init/invoke sessions before explicit
                 // uninit. A configured second hook failure must not resurrect the hook.
-                EXPECT_EQ(cleanupCount->to_int(), test.stage.empty() ? 1 : 0);
+                EXPECT_EQ(cleanupCount->as<std::int64_t>(), test.stage.empty() ? 1 : 0);
             }
         }
     });
@@ -5753,7 +5746,7 @@ const GameTestRegistration ITEM_DESCRIPTOR_LARGE_COUNT(
                 return;
             auto json = original->to_json();
             // JSON uses a signed integer carrying the count bits, not a rounded double.
-            fixture.check(json.get_int("count") == std::bit_cast<std::int64_t>(count),
+            fixture.check(json.get<std::int64_t>("count") == std::bit_cast<std::int64_t>(count),
                           "JSON retains the signed count bits");
             auto jsonRoundTrip = json.repr().and_then(Json::parse).and_then([](Json const& parsed) {
                 return ItemDescriptor::create(parsed);
@@ -5811,7 +5804,7 @@ const GameTestRegistration ITEM_DESCRIPTOR_DISK_ENVELOPE(
             auto version = stored->get("version");
             auto subVersions = stored->get("subVersions");
             auto content = stored->get("content");
-            if (!fixture.check(stored->get_string("id") == "Item" && version &&
+            if (!fixture.check(stored->get<String>("id") == "Item" && version &&
                                    version->is_type(Json::Type::Int) && subVersions &&
                                    subVersions->is_type(Json::Type::Object) && content,
                                "disk envelope retains Item metadata and content"))

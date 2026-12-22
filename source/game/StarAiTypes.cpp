@@ -2,7 +2,9 @@ import std;
 import star.ai_types;
 import star.format;
 import star.json;
+import star.json_diagnostic;
 import star.json_extra;
+import star.json_value_codec;
 import star.ordered_set;
 import star.string;
 
@@ -16,9 +18,10 @@ std::expected<AiState, StarException> AiState::create(Json const& config) {
             return std::unexpected(std::move(field.error()));
         if (!*field)
             return OrderedHashSet<String>{};
-        return json_to_set<OrderedHashSet<String>>((*field)->get(), [](Json const& entry) {
-            return entry.to_string();
-        });
+        auto missions = json_to_set<OrderedHashSet<String>>((*field)->get(), json_decode<String>);
+        if (!missions)
+            return std::unexpected(json_diagnostic::at(std::move(missions.error()), key.utf8()));
+        return missions;
     };
     auto available = readMissions("availableMissions");
     if (!available)

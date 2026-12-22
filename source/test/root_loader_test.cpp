@@ -239,7 +239,7 @@ const GameTestRegistration BOOT_DEFAULTS_LAYERING(
         fixture.check(settings.assetsSettings.digestIgnore ==
                           StringList{R"(\.ogg$)", R"(\.wav$)", R"(\.abc$)"},
                       "inherit the asset array when the boot asset override is null");
-        fixture.check(settings.defaultConfiguration.get_int("maxPlayers") == 12,
+        fixture.check(settings.defaultConfiguration.get<std::int64_t>("maxPlayers") == 12,
                       "retain unoverridden factory configuration");
         auto safe = settings.defaultConfiguration.get("safe");
         if (!check_result(safe, "read the merged safe configuration"))
@@ -247,8 +247,8 @@ const GameTestRegistration BOOT_DEFAULTS_LAYERING(
         auto http = safe->get("luaHttp");
         if (!check_result(http, "read the merged HTTP configuration"))
             return;
-        fixture.check(safe->get_bool("alwaysAllowClipboard") == false &&
-                          http->get_bool("enabled") == true,
+        fixture.check(safe->get<bool>("alwaysAllowClipboard") == false &&
+                          http->get<bool>("enabled") == true,
                       "retain nested base and factory fields next to a boot override");
         fixture.check(http->get("trustedSites") == Json(JsonArray{"boot-site"}),
                       "replace the inherited nested configuration array");
@@ -327,7 +327,7 @@ const GameTestRegistration RUNTIME_CONFIG_OVERRIDE(
         ASSERT_TRUE(contents) << contents.error().what();
         auto saved = Json::parse_json(*contents);
         ASSERT_TRUE(saved) << saved.error().what();
-        EXPECT_EQ(saved->get_bool(key), false);
+        EXPECT_EQ(saved->get<bool>(key), false);
         EXPECT_EQ(File::is_regular_file(File::relative_to(storage, defaultFile)), false);
         auto original = root.configuration();
         ASSERT_TRUE(original) << original.error().what();

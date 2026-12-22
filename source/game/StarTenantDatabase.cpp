@@ -3,6 +3,8 @@ import star.asset_path;
 import star.assets;
 import star.format;
 import star.json;
+import star.json_codec;
+import star.vector;
 import star.json_extra;
 import star.logging;
 import star.random;
@@ -20,7 +22,7 @@ std::expected<void, StarException> validate_spawn(Json const& json) {
         return std::unexpected(std::move(spawn.error()));
     if (auto type = json_detail::string_field(json, "type"); !type)
         return std::unexpected(std::move(type.error()));
-    if (auto level = json.opt_float("level"); !level)
+    if (auto level = json.opt<float>("level"); !level)
         return std::unexpected(std::move(level.error()));
     // Optional overrides accept any JSON value and remain in the original config.
     if (spawn->get() == "monster")
@@ -63,7 +65,7 @@ TenantDatabase::create(ResourceInputs<TenantDatabase> const& inputs, Logger& log
     for (auto const& assetFile : files->get()) {
         auto const& file = assetFile.string();
         auto name = assets.json(file).and_then(
-            [](Json const& config) { return config.get_string("name"); });
+            [](Json const& config) { return config.get<String>("name"); });
         if (!name) {
             auto logged =
                 logger.error_exception(Star::format("Error loading tenant file {}", file),
@@ -137,7 +139,7 @@ std::expected<TenantDatabase::CachedTenant, StarException>
 TenantDatabase::parse_tenant_(Json config) {
     if (auto name = json_detail::string_field(config, "name"); !name)
         return std::unexpected(std::move(name.error()));
-    if (auto priority = config.get_float("priority"); !priority)
+    if (auto priority = config.get<float>("priority"); !priority)
         return std::unexpected(std::move(priority.error()));
     auto criteriaConfig =
         json_detail::require_field(config, "colonyTagCriteria").and_then([](auto field) {
@@ -148,7 +150,7 @@ TenantDatabase::parse_tenant_(Json config) {
     StringMap<unsigned> criteria;
     criteria.reserve(criteriaConfig->get().size());
     for (auto const& [tag, value] : criteriaConfig->get()) {
-        auto count = value.to_uint();
+        auto count = value.as<std::uint64_t>();
         if (!count)
             return std::unexpected(std::move(count.error()));
         criteria.try_emplace(tag, static_cast<unsigned>(*count));
@@ -169,7 +171,7 @@ TenantDatabase::parse_tenant_(Json config) {
         auto const& rentConfig = (*rent)->get();
         auto period =
             json_detail::require_field(rentConfig, "periodRange").and_then([](auto field) {
-                return json_to_vec2f(field.get());
+                return json_decode<Vec2F>(field.get());
             });
         if (!period)
             return std::unexpected(std::move(period.error()));

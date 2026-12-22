@@ -12,13 +12,13 @@ namespace Star {
 EntityDamageTeam::EntityDamageTeam(TeamType type, TeamNumber team) : type(type), team(team) {}
 
 std::expected<EntityDamageTeam, StarException> EntityDamageTeam::create(Json const& json) {
-    auto name = json.get_string("type");
+    auto name = json.get<String>("type");
     if (!name)
         return std::unexpected(std::move(name.error()));
     auto type = enum_value<TEAM_TYPE_NAMES>(*name);
     if (!type)
         return std::unexpected(std::move(type.error()));
-    auto team = json.get_uint("team", 0);
+    auto team = json.get<std::uint64_t>("team", 0);
     if (!team)
         return std::unexpected(std::move(team.error()));
     return EntityDamageTeam(*type, *team);

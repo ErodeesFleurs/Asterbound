@@ -1,5 +1,6 @@
 import star.json_extra;
 import star.json;
+import star.json_codec;
 import star.thread;
 import star.data_stream;
 import star.bi_map;
@@ -388,7 +389,7 @@ ItemDatabase::build_item_config_(ItemData const& data, Json parameters, std::opt
                                  std::optional<std::uint64_t> seed) const {
     auto loaded = [&]() -> std::expected<ItemConfig, StarException> {
         ItemConfig config{data.directory, data.config, std::move(parameters)};
-        auto builder = config.config.opt_string("builder");
+        auto builder = config.config.opt<String>("builder");
         if (!builder)
             return std::unexpected(std::move(builder.error()));
         if (!*builder)
@@ -457,7 +458,7 @@ ItemDatabase::item_shared(ItemDescriptor descriptor, std::optional<float> level,
     auto created = try_create_item_(std::get<0>(entry), level, seed);
     if (!created)
         return std::unexpected(std::move(created.error()));
-    auto builtSeed = (*created)->parameters().opt_uint("seed");
+    auto builtSeed = (*created)->parameters().opt<std::uint64_t>("seed");
     if (!builtSeed)
         return std::unexpected(std::move(builtSeed.error()));
     // Cache by the request, not the builder's output. An unseeded request
@@ -581,13 +582,13 @@ ItemDatabase::parse_recipe_(Json const& config, RecipeDefaultDuration& defaultDu
         auto currencies =
             config.get("currencyInputs", JsonObject()).and_then([](Json const& value) {
                 return json_to_map_v<StringMap<std::uint64_t>>(value, [](Json const& entry) {
-                    return entry.to_uint();
+                    return entry.as<std::uint64_t>();
                 });
             });
         if (!currencies)
             return std::unexpected(std::move(currencies.error()));
         res.currencyInputs = std::move(*currencies);
-        auto inputs = config.get_array("input");
+        auto inputs = config.get<JsonArray>("input");
         if (!inputs)
             return std::unexpected(std::move(inputs.error()));
         for (auto const& input : *inputs) {
@@ -626,7 +627,7 @@ ItemDatabase::parse_recipe_(Json const& config, RecipeDefaultDuration& defaultDu
         if (output->is_empty())
             return std::unexpected(RecipeException("Recipe requires a nonempty output"));
         res.output = std::move(*output);
-        auto duration = config.opt_float("duration");
+        auto duration = config.opt<float>("duration");
         if (!duration)
             return std::unexpected(std::move(duration.error()));
         if (*duration) {
@@ -635,7 +636,7 @@ ItemDatabase::parse_recipe_(Json const& config, RecipeDefaultDuration& defaultDu
             if (!defaultDuration) {
                 defaultDuration.emplace(
                     assets_->json("/items/defaultParameters.config:defaultCraftDuration")
-                        .and_then([](Json const& value) { return value.to_float(); })
+                        .and_then(&Json::as<float>)
                         .transform_error([&assets = *assets_](StarException error) {
                             return assets.with_asset_context(std::move(error),
                                                              "/items/defaultParameters.config",
@@ -647,7 +648,7 @@ ItemDatabase::parse_recipe_(Json const& config, RecipeDefaultDuration& defaultDu
             res.duration = **defaultDuration;
         }
         auto groups = config.get("groups", JsonArray()).and_then([](Json const& value) {
-            return json_to_string_set(value);
+            return value.as<StringSet>();
         });
         if (!groups)
             return std::unexpected(std::move(groups.error()));
@@ -665,13 +666,13 @@ ItemDatabase::parse_recipe_(Json const& config, RecipeDefaultDuration& defaultDu
         auto collectables =
             config.get("collectables", JsonObject()).and_then([](Json const& value) {
                 return json_to_map_v<StringMap<String>>(value, [](Json const& entry) {
-                    return entry.to_string();
+                    return entry.as<String>();
                 });
             });
         if (!collectables)
             return std::unexpected(std::move(collectables.error()));
         res.collectables = std::move(*collectables);
-        auto match = config.get_bool("matchInputParameters", false);
+        auto match = config.get<bool>("matchInputParameters", false);
         if (!match)
             return std::unexpected(std::move(match.error()));
         res.matchInputParameters = *match;
@@ -993,20 +994,20 @@ std::expected<void, StarException> ItemDatabase::add_item_set_(Assets const& ass
             auto config = assets.json(file);
             if (!config)
                 return std::unexpected(std::move(config.error()));
-            auto name = config->get_string("itemName");
+            auto name = config->get<String>("itemName");
             if (!name)
                 return std::unexpected(std::move(name.error()));
-            auto friendlyName = config->get_string("shortdescription", {});
+            auto friendlyName = config->get<String>("shortdescription", {});
             if (!friendlyName)
                 return std::unexpected(std::move(friendlyName.error()));
             auto tags = config->get("itemTags", JsonArray{}).and_then([](Json const& value) {
-                return json_to_string_set(value);
+                return value.as<StringSet>();
             });
             if (!tags)
                 return std::unexpected(std::move(tags.error()));
             auto scripts =
                 config->get("itemAgingScripts", JsonArray{}).and_then([](Json const& value) {
-                    return json_to_string_list(value);
+                    return value.as<StringList>();
                 });
             if (!scripts)
                 return std::unexpected(std::move(scripts.error()));
@@ -1039,24 +1040,24 @@ std::expected<void, StarException> ItemDatabase::add_object_drop_item_(Assets co
                                                                        Logger& logger,
                                                                        String const& objectPath,
                                                                        Json const& objectConfig) {
-    auto name = objectConfig.get_string("objectName");
+    auto name = objectConfig.get<String>("objectName");
     if (!name)
         return std::unexpected(std::move(name.error()));
-    auto friendlyName = objectConfig.get_string("shortdescription", {});
+    auto friendlyName = objectConfig.get<String>("shortdescription", {});
     if (!friendlyName)
         return std::unexpected(std::move(friendlyName.error()));
     auto tags = objectConfig.get("itemTags", JsonArray{}).and_then([](Json const& value) {
-        return json_to_string_set(value);
+        return value.as<StringSet>();
     });
     if (!tags)
         return std::unexpected(std::move(tags.error()));
     auto scripts =
         objectConfig.get("itemAgingScripts", JsonArray{}).and_then([](Json const& value) {
-            return json_to_string_list(value);
+            return value.as<StringList>();
         });
     if (!scripts)
         return std::unexpected(std::move(scripts.error()));
-    auto config = objectConfig.to_object();
+    auto config = objectConfig.as<JsonObject>();
     if (!config)
         return std::unexpected(std::move(config.error()));
     if (!config->contains("inventoryIcon")) {
@@ -1194,13 +1195,13 @@ std::expected<void, StarException> ItemDatabase::add_blueprints_(Assets const& a
         auto config = assets.json("/blueprint.config");
         if (!config)
             return std::unexpected(std::move(config.error()));
-        auto description = config->get_string("description");
+        auto description = config->get<String>("description");
         if (!description)
             return std::unexpected(std::move(description.error()));
-        auto shortDescription = config->get_string("shortdescription");
+        auto shortDescription = config->get<String>("shortdescription");
         if (!shortDescription)
             return std::unexpected(std::move(shortDescription.error()));
-        auto category = config->get_string("category");
+        auto category = config->get<String>("category");
         if (!category)
             return std::unexpected(std::move(category.error()));
         return BlueprintDefaults{std::move(*description), std::move(*shortDescription),

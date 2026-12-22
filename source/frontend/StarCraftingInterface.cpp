@@ -2,6 +2,7 @@ import star.json_extra;
 import std;
 import star.memory;
 import star.json;
+import star.json_codec;
 import star.xx_hash;
 import star.id_map;
 import star.data_stream;
@@ -246,11 +247,11 @@ CraftingPane::initialize_(std::shared_ptr<WorldClient> worldClient, std::shared_
     auto getResult336 = settings_.get("filter", JsonArray());
     if (!getResult336)
         return std::unexpected(std::move(getResult336.error()));
-    auto jsonToStringListResult337 = json_to_string_list(std::move(*getResult336));
+    auto jsonToStringListResult337 = getResult336->as<StringList>();
     if (!jsonToStringListResult337)
         return std::unexpected(std::move(jsonToStringListResult337.error()));
     filter_ = StringSet::from(std::move(*jsonToStringListResult337));
-    auto maxSpinCount = settings_.get_uint("maxSpinCount", 1000);
+    auto maxSpinCount = settings_.get<std::uint64_t>("maxSpinCount", 1000);
     if (!maxSpinCount)
         return std::unexpected(std::move(maxSpinCount.error()));
     maxSpinCount_ = *maxSpinCount;
@@ -326,7 +327,7 @@ CraftingPane::initialize_(std::shared_ptr<WorldClient> worldClient, std::shared_
             return std::unexpected(std::move(fetchChildResult356.error()));
         if (auto upgradeButton = std::move(*fetchChildResult356)) {
             upgradeButton->disable();
-            auto optArrayResult357 = settings_.opt_array("upgradeMaterials");
+            auto optArrayResult357 = settings_.opt<JsonArray>("upgradeMaterials");
             if (!optArrayResult357)
                 return std::unexpected(std::move(optArrayResult357.error()));
             std::optional<JsonArray> recipeData = std::move(*optArrayResult357);
@@ -336,10 +337,10 @@ CraftingPane::initialize_(std::shared_ptr<WorldClient> worldClient, std::shared_
             if (recipeData) {
                 upgradeRecipe_.emplace();
                 for (auto const& ingredient : *recipeData) {
-                    auto ingredientName = ingredient.get_string("item");
+                    auto ingredientName = ingredient.get<String>("item");
                     if (!ingredientName)
                         return std::unexpected(std::move(ingredientName.error()));
-                    auto ingredientCount = ingredient.get_uint("count");
+                    auto ingredientCount = ingredient.get<std::uint64_t>("count");
                     if (!ingredientCount)
                         return std::unexpected(std::move(ingredientCount.error()));
                     auto ingredientDescriptor =
@@ -380,7 +381,7 @@ CraftingPane::initialize_(std::shared_ptr<WorldClient> worldClient, std::shared_
         auto filter = (*configuration)->get_path("crafting.filterHaveMaterials");
         if (!filter)
             return std::unexpected(std::move(filter.error()));
-        auto checked = filter->to_bool();
+        auto checked = filter->as<bool>();
         if (!checked)
             return std::unexpected(std::move(checked.error()));
         filterHaveMaterials_->set_checked(*checked);
@@ -412,7 +413,7 @@ CraftingPane::initialize_(std::shared_ptr<WorldClient> worldClient, std::shared_
         return std::unexpected(std::move(result.error()));
 
     {
-        auto titleFromEntity = settings_.get_bool("titleFromEntity", false);
+        auto titleFromEntity = settings_.get<bool>("titleFromEntity", false);
         if (!titleFromEntity)
             return std::unexpected(std::move(titleFromEntity.error()));
         if (*titleFromEntity && sourceEntityId != NULL_ENTITY_ID) {
@@ -547,7 +548,7 @@ std::expected<void, StarException> CraftingPane::unlock_configured_recipes_(Stri
     if (!*recipeUnlocks)
         return {};
 
-    auto itemNames = json_to_string_list(**recipeUnlocks);
+    auto itemNames = json_decode<StringList>(**recipeUnlocks);
     if (!itemNames)
         return std::unexpected(std::move(itemNames.error()));
     for (String const& itemName : *itemNames) {
@@ -938,7 +939,7 @@ CraftingPane::setup_tooltip_(ItemRecipe const& recipe) {
             auto currencyConfig = currencies->get(currency);
             if (!currencyConfig)
                 return std::unexpected(std::move(currencyConfig.error()));
-            auto representative = currencyConfig->get_string("representativeItem");
+            auto representative = currencyConfig->get<String>("representativeItem");
             if (!representative)
                 return std::unexpected(std::move(representative.error()));
             auto descriptor = ItemDescriptor::create(std::move(*representative));
@@ -996,16 +997,16 @@ std::expected<void, StarException> CraftingPane::toggle_craft_() {
     float duration = (**recipe).get().duration;
     if (!(duration > 0))
         return craft_(count_);
-    auto disableTimer = settings_.get_bool("disableTimer", false);
+    auto disableTimer = settings_.get<bool>("disableTimer", false);
     if (!disableTimer)
         return std::unexpected(std::move(disableTimer.error()));
     if (*disableTimer)
         return craft_(count_);
 
-    auto batchSize = settings_.get_int("craftCount", 1);
+    auto batchSize = settings_.get<std::int64_t>("craftCount", 1);
     if (!batchSize)
         return std::unexpected(std::move(batchSize.error()));
-    auto sound = settings_.opt_string("craftingSound");
+    auto sound = settings_.opt<String>("craftingSound");
     if (!sound)
         return std::unexpected(std::move(sound.error()));
     if (*sound) {
@@ -1111,10 +1112,7 @@ CraftingPane::determine_recipes_(ContentSnapshot const& content, ItemDatabase co
         return std::unexpected(std::move(categories.error()));
     if (*categories) {
         if (auto button = (*categories)->checked_button()) {
-            auto groups = button->get().data().get_array("filter");
-            if (!groups)
-                return std::unexpected(std::move(groups.error()));
-            auto names = json_to_string_set(*groups);
+            auto names = button->get().data().get<StringSet>("filter");
             if (!names)
                 return std::unexpected(std::move(names.error()));
             categoryFilter = std::move(*names);
@@ -1127,11 +1125,11 @@ CraftingPane::determine_recipes_(ContentSnapshot const& content, ItemDatabase co
         return std::unexpected(std::move(rarities.error()));
     if (*rarities) {
         if (auto button = (*rarities)->checked_button()) {
-            auto values = button->get().data().get_array("rarity");
+            auto values = button->get().data().get<JsonArray>("rarity");
             if (!values)
                 return std::unexpected(std::move(values.error()));
             for (auto const& value : *values) {
-                auto name = value.to_string();
+                auto name = value.as<String>();
                 if (!name)
                     return std::unexpected(std::move(name.error()));
                 auto rarity = enum_value<RARITY_NAMES>(*name);
@@ -1150,17 +1148,17 @@ CraftingPane::determine_recipes_(ContentSnapshot const& content, ItemDatabase co
     bool admin = inventory.admin;
     bool requireMaterials = filterHaveMaterials_ && filterHaveMaterials_->is_checked();
     HashSet<ItemRecipe> recipes;
-    auto printer = settings_.get_bool("printer", false);
+    auto printer = settings_.get<bool>("printer", false);
     if (!printer)
         return std::unexpected(std::move(printer.error()));
     if (*printer) {
         auto objects = content.get<ObjectDatabase>();
         if (!objects)
             return std::unexpected(std::move(objects.error()));
-        auto printTime = settings_.get_float("printTime", 0);
+        auto printTime = settings_.get<float>("printTime", 0);
         if (!printTime)
             return std::unexpected(std::move(printTime.error()));
-        auto printFactor = settings_.get_float("printCostFactor", 1.0);
+        auto printFactor = settings_.get<float>("printCostFactor", 1.0);
         if (!printFactor)
             return std::unexpected(std::move(printFactor.error()));
         // Item construction can reenter the UI. Keep this refresh's names owned.
@@ -1203,12 +1201,12 @@ CraftingPane::determine_recipes_(ContentSnapshot const& content, ItemDatabase co
         if (!hasConfiguredRecipes)
             return std::unexpected(std::move(hasConfiguredRecipes.error()));
         if (*hasConfiguredRecipes) {
-            auto entries = settings_.get_array("recipes");
+            auto entries = settings_.get<JsonArray>("recipes");
             if (!entries)
                 return std::unexpected(std::move(entries.error()));
             for (auto const& entry : *entries) {
                 if (entry.type() == Json::Type::String) {
-                    auto name = entry.to_string();
+                    auto name = entry.as<String>();
                     if (!name)
                         return std::unexpected(std::move(name.error()));
                     recipes.insert_range(database.recipes_for_output_item(*name));
@@ -1232,7 +1230,7 @@ CraftingPane::determine_recipes_(ContentSnapshot const& content, ItemDatabase co
 
     bool requiresBlueprint = false;
     if (!admin) {
-        auto required = settings_.get_bool("requiresBlueprint", true);
+        auto required = settings_.get<bool>("requiresBlueprint", true);
         if (!required)
             return std::unexpected(std::move(required.error()));
         requiresBlueprint = *required;

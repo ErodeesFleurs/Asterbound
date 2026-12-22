@@ -3,6 +3,7 @@ import star.output_proxy;
 import star.memory;
 import star.json_extra;
 import star.json;
+import star.json_codec;
 import star.id_map;
 import star.poly;
 import star.list;
@@ -190,7 +191,7 @@ std::expected<void, StarException> Object::initialize(std::shared_ptr<ObjectConf
                                                       Json const& parameters) {
     config_ = std::move(config);
     if (!parameters.is_null()) {
-        auto objectParametersResult = parameters.to_object();
+        auto objectParametersResult = parameters.as<JsonObject>();
         if (!objectParametersResult)
             return std::unexpected(std::move(objectParametersResult.error()));
         auto objectParameters = std::move(*objectParametersResult);
@@ -216,7 +217,7 @@ std::expected<void, StarException> Object::initialize(std::shared_ptr<ObjectConf
         if (!unbreakableConfigResult)
             return std::unexpected(std::move(unbreakableConfigResult.error()));
         auto unbreakableConfig = std::move(*unbreakableConfigResult);
-        auto unbreakableResult = unbreakableConfig.to_bool();
+        auto unbreakableResult = unbreakableConfig.as<bool>();
         if (!unbreakableResult)
             return std::unexpected(std::move(unbreakableResult.error()));
         auto unbreakable = std::move(*unbreakableResult);
@@ -278,7 +279,7 @@ std::expected<void, StarException> Object::initialize(std::shared_ptr<ObjectConf
     if (!offeredConfigResult)
         return std::unexpected(std::move(offeredConfigResult.error()));
     auto offeredConfig = std::move(*offeredConfigResult);
-    auto offeredResult = offeredConfig.to_array();
+    auto offeredResult = offeredConfig.as<JsonArray>();
     if (!offeredResult)
         return std::unexpected(std::move(offeredResult.error()));
     auto offered = std::move(*offeredResult);
@@ -296,7 +297,7 @@ std::expected<void, StarException> Object::initialize(std::shared_ptr<ObjectConf
     if (!turnInConfigResult)
         return std::unexpected(std::move(turnInConfigResult.error()));
     auto turnInConfig = std::move(*turnInConfigResult);
-    auto turnInResult = json_to_string_set(turnInConfig);
+    auto turnInResult = turnInConfig.as<StringSet>();
     if (!turnInResult)
         return std::unexpected(std::move(turnInResult.error()));
     auto turnIn = std::move(*turnInResult);
@@ -307,7 +308,7 @@ std::expected<void, StarException> Object::initialize(std::shared_ptr<ObjectConf
     if (!colorConfigResult)
         return std::unexpected(std::move(colorConfigResult.error()));
     auto colorConfig = std::move(*colorConfigResult);
-    auto colorResult = colorConfig.to_string();
+    auto colorResult = colorConfig.as<String>();
     if (!colorResult)
         return std::unexpected(std::move(colorResult.error()));
     auto color = std::move(*colorResult);
@@ -316,12 +317,12 @@ std::expected<void, StarException> Object::initialize(std::shared_ptr<ObjectConf
     if (!keysConfigResult)
         return std::unexpected(std::move(keysConfigResult.error()));
     auto keysConfig = std::move(*keysConfigResult);
-    auto keysResult = keysConfig.to_object();
+    auto keysResult = keysConfig.as<JsonObject>();
     if (!keysResult)
         return std::unexpected(std::move(keysResult.error()));
     auto keys = std::move(*keysResult);
     for (auto const& pair : keys) {
-        auto valueResult = pair.second.to_string();
+        auto valueResult = pair.second.as<String>();
         if (!valueResult)
             return std::unexpected(std::move(valueResult.error()));
         auto value = std::move(*valueResult);
@@ -331,7 +332,7 @@ std::expected<void, StarException> Object::initialize(std::shared_ptr<ObjectConf
     if (!uniqueIdConfigResult)
         return std::unexpected(std::move(uniqueIdConfigResult.error()));
     auto uniqueIdConfig = std::move(*uniqueIdConfigResult);
-    auto uniqueIdResult = uniqueIdConfig.opt_string();
+    auto uniqueIdResult = uniqueIdConfig.opt<String>();
     if (!uniqueIdResult)
         return std::unexpected(std::move(uniqueIdResult.error()));
     auto uniqueId = std::move(*uniqueIdResult);
@@ -482,7 +483,7 @@ std::expected<void, StarException> Object::init(World& world, EntityId entityId,
         if (!colorConfigResult)
             return std::unexpected(std::move(colorConfigResult.error()));
         auto colorConfig = std::move(*colorConfigResult);
-        auto colorResult = colorConfig.to_string();
+        auto colorResult = colorConfig.as<String>();
         if (!colorResult)
             return std::unexpected(std::move(colorResult.error()));
         auto color = std::move(*colorResult);
@@ -508,7 +509,7 @@ std::expected<void, StarException> Object::init(World& world, EntityId entityId,
             return std::unexpected(std::move(directivesResult.error()));
         auto directives = std::move(*directivesResult);
         if (directives.is_type(Json::Type::String)) {
-            auto directiveStringResult = directives.to_string();
+            auto directiveStringResult = directives.as<String>();
             if (!directiveStringResult)
                 return std::unexpected(std::move(directiveStringResult.error()));
             auto directiveString = std::move(*directiveStringResult);
@@ -520,12 +521,12 @@ std::expected<void, StarException> Object::init(World& world, EntityId entityId,
             if (!keysConfigResult)
                 return std::unexpected(std::move(keysConfigResult.error()));
             auto keysConfig = std::move(*keysConfigResult);
-            auto keysResult = keysConfig.to_object();
+            auto keysResult = keysConfig.as<JsonObject>();
             if (!keysResult)
                 return std::unexpected(std::move(keysResult.error()));
             auto keys = std::move(*keysResult);
             for (auto const& pair : keys) {
-                auto valueResult = pair.second.to_string();
+                auto valueResult = pair.second.as<String>();
                 if (!valueResult)
                     return std::unexpected(std::move(valueResult.error()));
                 auto value = std::move(*valueResult);
@@ -543,7 +544,7 @@ std::expected<void, StarException> Object::init(World& world, EntityId entityId,
             if (!keepAliveConfigResult)
                 return std::unexpected(std::move(keepAliveConfigResult.error()));
             auto keepAliveConfig = std::move(*keepAliveConfigResult);
-            auto keepAliveResult = keepAliveConfig.to_bool();
+            auto keepAliveResult = keepAliveConfig.as<bool>();
             if (!keepAliveResult)
                 return std::unexpected(std::move(keepAliveResult.error()));
             auto keepAlive = std::move(*keepAliveResult);
@@ -553,7 +554,7 @@ std::expected<void, StarException> Object::init(World& world, EntityId entityId,
                 return std::unexpected(std::move(scriptsConfigResult.error()));
             auto scriptsConfig = std::move(*scriptsConfigResult);
             if (scriptsConfig.is_type(Json::Type::Array)) {
-                auto scriptsResult = json_to_string_list(scriptsConfig);
+                auto scriptsResult = scriptsConfig.as<StringList>();
                 if (!scriptsResult)
                     return std::unexpected(std::move(scriptsResult.error()));
                 auto scripts = std::move(*scriptsResult);
@@ -572,7 +573,7 @@ std::expected<void, StarException> Object::init(World& world, EntityId entityId,
             if (!deltaConfigResult)
                 return std::unexpected(std::move(deltaConfigResult.error()));
             auto deltaConfig = std::move(*deltaConfigResult);
-            auto deltaResult = deltaConfig.to_int();
+            auto deltaResult = deltaConfig.as<std::int64_t>();
             if (!deltaResult)
                 return std::unexpected(std::move(deltaResult.error()));
             auto delta = std::move(*deltaResult);
@@ -662,12 +663,12 @@ std::expected<void, StarException> Object::init(World& world, EntityId entityId,
         if (!partsConfigResult)
             return std::unexpected(std::move(partsConfigResult.error()));
         auto partsConfig = std::move(*partsConfigResult);
-        auto partsResult = partsConfig.to_object();
+        auto partsResult = partsConfig.as<JsonObject>();
         if (!partsResult)
             return std::unexpected(std::move(partsResult.error()));
         auto parts = std::move(*partsResult);
         for (auto const& pair : parts) {
-            auto imageResult = pair.second.to_string();
+            auto imageResult = pair.second.as<String>();
             if (!imageResult)
                 return std::unexpected(std::move(imageResult.error()));
             auto image = std::move(*imageResult);
@@ -677,7 +678,7 @@ std::expected<void, StarException> Object::init(World& world, EntityId entityId,
         if (!animationPositionConfigResult)
             return std::unexpected(std::move(animationPositionConfigResult.error()));
         auto animationPositionConfig = std::move(*animationPositionConfigResult);
-        auto animationPositionResult = json_to_vec2f(animationPositionConfig);
+        auto animationPositionResult = animationPositionConfig.as<Vec2F>();
         if (!animationPositionResult)
             return std::unexpected(std::move(animationPositionResult.error()));
         auto animationPosition = std::move(*animationPositionResult);
@@ -699,7 +700,7 @@ std::expected<void, StarException> Object::init(World& world, EntityId entityId,
         if (!centerConfigResult)
             return std::unexpected(std::move(centerConfigResult.error()));
         auto centerConfig = std::move(*centerConfigResult);
-        auto centerResult = centerConfig.to_float();
+        auto centerResult = centerConfig.as<float>();
         if (!centerResult)
             return std::unexpected(std::move(centerResult.error()));
         auto center = std::move(*centerResult);
@@ -1157,7 +1158,7 @@ Object::destroy(std::optional<std::reference_wrapper<RenderCallback>> renderCall
         if (!smashConfigResult)
             return std::unexpected(std::move(smashConfigResult.error()));
         auto smashConfig = std::move(*smashConfigResult);
-        auto smashResult = smashConfig.to_bool();
+        auto smashResult = smashConfig.as<bool>();
         if (!smashResult)
             return std::unexpected(std::move(smashResult.error()));
         auto smash = std::move(*smashResult);
@@ -1229,7 +1230,7 @@ Object::destroy(std::optional<std::reference_wrapper<RenderCallback>> renderCall
                 if (!retainConfigResult)
                     return std::unexpected(std::move(retainConfigResult.error()));
                 auto retainConfig = std::move(*retainConfigResult);
-                auto retainResult = retainConfig.opt_bool();
+                auto retainResult = retainConfig.opt<bool>();
                 if (!retainResult)
                     return std::unexpected(std::move(retainResult.error()));
                 auto retain = std::move(*retainResult);
@@ -1298,7 +1299,7 @@ Object::destroy(std::optional<std::reference_wrapper<RenderCallback>> renderCall
             if (!creatorResult)
                 return std::unexpected(std::move(creatorResult.error()));
             auto creator = std::move(*creatorResult);
-            auto countResult = config.get_uint("count", 1);
+            auto countResult = config.get<std::uint64_t>("count", 1);
             if (!countResult)
                 return std::unexpected(std::move(countResult.error()));
             auto count = std::move(*countResult);
@@ -1306,11 +1307,11 @@ Object::destroy(std::optional<std::reference_wrapper<RenderCallback>> renderCall
             if (!offsetConfigResult)
                 return std::unexpected(std::move(offsetConfigResult.error()));
             auto offsetConfig = std::move(*offsetConfigResult);
-            auto offsetResult = json_to_vec2f(offsetConfig);
+            auto offsetResult = offsetConfig.as<Vec2F>();
             if (!offsetResult)
                 return std::unexpected(std::move(offsetResult.error()));
             auto offset = std::move(*offsetResult);
-            auto flipResult = config.get_bool("flip", false);
+            auto flipResult = config.get<bool>("flip", false);
             if (!flipResult)
                 return std::unexpected(std::move(flipResult.error()));
             auto flip = std::move(*flipResult);
@@ -1346,7 +1347,7 @@ std::expected<String, StarException> Object::short_description() const {
     if (!valueResult)
         return std::unexpected(std::move(valueResult.error()));
     auto value = std::move(*valueResult);
-    return value.to_string();
+    return value.as<String>();
 }
 
 std::expected<String, StarException> Object::description() const {
@@ -1358,7 +1359,7 @@ std::expected<String, StarException> Object::description() const {
     if (!valueResult)
         return std::unexpected(std::move(valueResult.error()));
     auto value = std::move(*valueResult);
-    return value.to_string();
+    return value.as<String>();
 }
 
 bool Object::inspectable() const {
@@ -1370,7 +1371,7 @@ std::expected<std::optional<String>, StarException> Object::inspection_log_name(
     if (!valueResult)
         return std::unexpected(std::move(valueResult.error()));
     auto value = std::move(*valueResult);
-    auto nameResult = value.opt_string();
+    auto nameResult = value.opt<String>();
     if (!nameResult)
         return std::unexpected(std::move(nameResult.error()));
     auto name = std::move(*nameResult);
@@ -1383,7 +1384,7 @@ Object::inspection_description(String const& species) const {
     if (!generalConfigResult)
         return std::unexpected(std::move(generalConfigResult.error()));
     auto generalConfig = std::move(*generalConfigResult);
-    auto generalResult = generalConfig.opt_string();
+    auto generalResult = generalConfig.opt<String>();
     if (!generalResult)
         return std::unexpected(std::move(generalResult.error()));
     auto general = std::move(*generalResult);
@@ -1391,7 +1392,7 @@ Object::inspection_description(String const& species) const {
     if (!specificConfigResult)
         return std::unexpected(std::move(specificConfigResult.error()));
     auto specificConfig = std::move(*specificConfigResult);
-    auto specificResult = specificConfig.opt_string();
+    auto specificResult = specificConfig.opt<String>();
     if (!specificResult)
         return std::unexpected(std::move(specificResult.error()));
     auto specific = std::move(*specificResult);
@@ -1419,7 +1420,7 @@ std::expected<List<Drawable>, StarException> Object::cursor_hint_drawables() con
         return std::unexpected(std::move(placementConfigResult.error()));
     auto placementConfig = std::move(*placementConfigResult);
     if (placementConfig) {
-        auto placementImageResult = placementConfig.to_string();
+        auto placementImageResult = placementConfig.as<String>();
         if (!placementImageResult)
             return std::unexpected(std::move(placementImageResult.error()));
         auto placementImage = std::move(*placementImageResult);
@@ -1434,7 +1435,7 @@ std::expected<List<Drawable>, StarException> Object::cursor_hint_drawables() con
         if (!positionConfigResult)
             return std::unexpected(std::move(positionConfigResult.error()));
         auto positionConfig = std::move(*positionConfigResult);
-        auto imagePositionResult = json_to_vec2f(positionConfig);
+        auto imagePositionResult = positionConfig.as<Vec2F>();
         if (!imagePositionResult)
             return std::unexpected(std::move(imagePositionResult.error()));
         auto imagePosition = std::move(*imagePositionResult);
@@ -1517,7 +1518,7 @@ std::expected<Vec2F, StarException> Object::quest_indicator_position() const {
             return std::unexpected(std::move(configPositionResult.error()));
         auto configPosition = std::move(*configPositionResult);
         if (configPosition) {
-            auto offsetResult = json_to_vec2f(configPosition);
+            auto offsetResult = configPosition.as<Vec2F>();
             if (!offsetResult)
                 return std::unexpected(std::move(offsetResult.error()));
             auto offset = std::move(*offsetResult);
@@ -1554,7 +1555,7 @@ std::shared_ptr<ObjectConfig const> Object::config() const {
 }
 
 std::expected<void, StarException> Object::read_stored_data(Json const& diskStore) {
-    auto idResult = diskStore.opt_string("uniqueId");
+    auto idResult = diskStore.opt<String>("uniqueId");
     if (!idResult)
         return std::unexpected(std::move(idResult.error()));
     auto id = std::move(*idResult);
@@ -1563,7 +1564,7 @@ std::expected<void, StarException> Object::read_stored_data(Json const& diskStor
     if (!positionConfigResult)
         return std::unexpected(std::move(positionConfigResult.error()));
     auto positionConfig = std::move(*positionConfigResult);
-    auto positionResult = json_to_vec2i(positionConfig);
+    auto positionResult = positionConfig.as<Vec2I>();
     if (!positionResult)
         return std::unexpected(std::move(positionResult.error()));
     auto position = std::move(*positionResult);
@@ -1581,7 +1582,7 @@ std::expected<void, StarException> Object::read_stored_data(Json const& diskStor
     auto operation2 = set_orientation_index(index);
     if (!operation2)
         return std::unexpected(std::move(operation2.error()));
-    auto directionResult = diskStore.get_string("direction");
+    auto directionResult = diskStore.get<String>("direction");
     if (!directionResult)
         return std::unexpected(std::move(directionResult.error()));
     auto direction = std::move(*directionResult);
@@ -1594,12 +1595,12 @@ std::expected<void, StarException> Object::read_stored_data(Json const& diskStor
     if (!actionResult)
         return std::unexpected(std::move(actionResult.error()));
     auto action = std::move(*actionResult);
-    auto interactiveResult = diskStore.get_bool("interactive", !action.is_null());
+    auto interactiveResult = diskStore.get<bool>("interactive", !action.is_null());
     if (!interactiveResult)
         return std::unexpected(std::move(interactiveResult.error()));
     auto enabled = std::move(*interactiveResult);
     interactive.set(enabled);
-    auto storageResult = diskStore.get_object("scriptStorage", JsonObject());
+    auto storageResult = diskStore.get<JsonObject>("scriptStorage", JsonObject());
     if (!storageResult)
         return std::unexpected(std::move(storageResult.error()));
     auto storage = std::move(*storageResult);
@@ -1608,22 +1609,22 @@ std::expected<void, StarException> Object::read_stored_data(Json const& diskStor
         return std::unexpected(std::move(operation3.error()));
     auto readNodes = [&](WireDirection direction,
                          String const& key) -> std::expected<void, StarException> {
-        auto storedNodes = diskStore.get_array(key);
+        auto storedNodes = diskStore.get<JsonArray>(key);
         if (!storedNodes)
             return std::unexpected(std::move(storedNodes.error()));
         auto& entries = nodes_(direction);
         auto count = std::min(entries.size(), storedNodes->size());
         for (std::size_t i = 0; i < count; ++i) {
-            auto storedConnections = (*storedNodes)[i].get_array("connections");
+            auto storedConnections = (*storedNodes)[i].get<JsonArray>("connections");
             if (!storedConnections)
                 return std::unexpected(std::move(storedConnections.error()));
             List<WireConnection> connections;
             connections.reserve(storedConnections->size());
             for (auto const& connection : *storedConnections) {
-                auto location = connection.get(0).and_then(json_to_vec2i);
+                auto location = connection.get<Vec2I>(0);
                 if (!location)
                     return std::unexpected(std::move(location.error()));
-                auto nodeIndex = connection.get_uint(1);
+                auto nodeIndex = connection.get<std::uint64_t>(1);
                 if (!nodeIndex)
                     return std::unexpected(std::move(nodeIndex.error()));
                 connections.push_back(
@@ -1632,7 +1633,7 @@ std::expected<void, StarException> Object::read_stored_data(Json const& diskStor
             }
             auto& entry = entries[i];
             entry.connections.set(std::move(connections));
-            auto state = (*storedNodes)[i].get_bool("state");
+            auto state = (*storedNodes)[i].get<bool>("state");
             if (!state)
                 return std::unexpected(std::move(state.error()));
             entry.state.set(*state);
@@ -2147,12 +2148,12 @@ std::expected<LuaCallbacks, StarException> Object::make_object_callbacks_() {
                                                 return std::unexpected(
                                                     std::move(positionConfigResult.error()));
                                             auto positionConfig = std::move(*positionConfigResult);
-                                            auto positionResult = json_to_vec2i(positionConfig);
+                                            auto positionResult = positionConfig.as<Vec2I>();
                                             if (!positionResult)
                                                 return std::unexpected(
                                                     std::move(positionResult.error()));
                                             auto position = std::move(*positionResult);
-                                            auto nameResult = space.get_string(1);
+                                            auto nameResult = space.get<String>(1);
                                             if (!nameResult)
                                                 return std::unexpected(
                                                     std::move(nameResult.error()));
@@ -2367,7 +2368,7 @@ std::expected<Vec2F, StarException> Object::mouth_position() const {
             return std::unexpected(std::move(configPositionResult.error()));
         auto configPosition = std::move(*configPositionResult);
         if (configPosition) {
-            auto offsetResult = json_to_vec2f(configPosition);
+            auto offsetResult = configPosition.as<Vec2F>();
             if (!offsetResult)
                 return std::unexpected(std::move(offsetResult.error()));
             auto offset = std::move(*offsetResult);
@@ -2663,15 +2664,16 @@ std::expected<void, StarException> Object::check_liquid_broken_() {
 
 std::expected<Object::Node, StarException>
 Object::Node::create(Json const& positionConfig, Json const& config, WireDirection direction) {
-    auto position = json_to_vec2i(positionConfig);
+    auto position = positionConfig.as<Vec2I>();
     if (!position)
         return std::unexpected(std::move(position.error()));
-    auto color = config.get("color", json_from_color(Color::PALETTE_RED)).and_then(json_to_color);
+    auto color =
+        config.get("color", json_from_color(Color::PALETTE_RED)).and_then(json_decode<Color>);
     if (!color)
         return std::unexpected(std::move(color.error()));
-    auto icon = config.get_string("icon", direction == WireDirection::Input
-                                              ? String("/interface/wires/inbound.png")
-                                              : String("/interface/wires/outbound.png"));
+    auto icon = config.get<String>("icon", direction == WireDirection::Input
+                                               ? String("/interface/wires/inbound.png")
+                                               : String("/interface/wires/outbound.png"));
     if (!icon)
         return std::unexpected(std::move(icon.error()));
     Node node;

@@ -249,7 +249,7 @@ Songbook::note_mapping_(String const& instrument, String const& species, int not
             tuning->get("mapping").and_then([](Json const& value) { return value.object_ptr(); });
         if (!mapping)
             return std::unexpected(std::move(mapping.error()));
-        auto fallbackFadeout = tuning->get_double("fadeout");
+        auto fallbackFadeout = tuning->get<double>("fadeout");
         if (!fallbackFadeout)
             return std::unexpected(std::move(fallbackFadeout.error()));
 
@@ -265,14 +265,14 @@ Songbook::note_mapping_(String const& instrument, String const& species, int not
             auto pitch = lexical_cast<int>(key);
             if (!pitch)
                 return std::unexpected(std::move(pitch.error()));
-            auto frequency = entry.get_double("f");
+            auto frequency = entry.get<double>("f");
             if (!frequency)
                 return std::unexpected(std::move(frequency.error()));
             if (!is_finite(*frequency) || *frequency <= 0)
                 return std::unexpected(
                     StarException::format("Invalid frequency for instrument '{}' note {}",
                                           instrument, *pitch));
-            auto fadeout = entry.get_double("fadeOut", *fallbackFadeout);
+            auto fadeout = entry.get<double>("fadeOut", *fallbackFadeout);
             if (!fadeout)
                 return std::unexpected(std::move(fadeout.error()));
             if (!validFadeout(*fadeout))
@@ -301,7 +301,7 @@ Songbook::note_mapping_(String const& instrument, String const& species, int not
             if (!hasFile)
                 return std::unexpected(std::move(hasFile.error()));
             if (*hasFile) {
-                auto file = entry.get_string("file", "");
+                auto file = entry.get<String>("file", "");
                 if (!file)
                     return std::unexpected(std::move(file.error()));
                 if (auto added = addFile(std::move(*file)); !added)
@@ -317,7 +317,7 @@ Songbook::note_mapping_(String const& instrument, String const& species, int not
                         return std::unexpected(std::move(entries.error()));
                     files.reserve((*entries)->size());
                     for (auto const& fileEntry : **entries) {
-                        auto file = fileEntry.to_string();
+                        auto file = fileEntry.as<String>();
                         if (!file)
                             return std::unexpected(std::move(file.error()));
                         if (auto added = addFile(std::move(*file)); !added)
@@ -785,7 +785,7 @@ std::expected<List<Songbook::Note>, StarException> Songbook::parse_abc_(String c
             std::array<int, 7> mapping{};
             std::size_t i = 0;
             for (auto const& entry : **entries) {
-                auto value = entry.to_int();
+                auto value = entry.as<std::int64_t>();
                 if (!value)
                     return std::unexpected(std::move(value.error()));
                 if (!std::in_range<int>(*value))

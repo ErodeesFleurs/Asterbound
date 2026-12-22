@@ -28,7 +28,7 @@ concept celestial_integer_target =
 template <celestial_integer_target T = int>
 [[nodiscard]] std::expected<T, StarException> celestial_integer(Json const& value) {
     if (value.is_type(Json::Type::Float)) {
-        auto number = value.to_double();
+        auto number = value.as<double>();
         if (!number)
             return std::unexpected(std::move(number.error()));
         // An exclusive power-of-two bound remains exact even for 64-bit destinations.
@@ -40,7 +40,7 @@ template <celestial_integer_target T = int>
                 CelestialException("Celestial value is not a representable integer"));
         return static_cast<T>(*number);
     }
-    auto number = value.to_int();
+    auto number = value.as<std::int64_t>();
     if (!number)
         return std::unexpected(std::move(number.error()));
     if (!std::in_range<T>(*number))

@@ -103,7 +103,7 @@ PhysicsObject::create(Root& rootContext, std::shared_ptr<ObjectConfig const> con
         if (!region)
             return std::unexpected(std::move(region.error()));
         force.forceRegion = std::move(*region);
-        auto enabled = entry.get_bool("enabled", true);
+        auto enabled = entry.get<bool>("enabled", true);
         if (!enabled)
             return std::unexpected(std::move(enabled.error()));
         force.enabled.set(*enabled);
@@ -112,7 +112,7 @@ PhysicsObject::create(Root& rootContext, std::shared_ptr<ObjectConfig const> con
     if (!collisionsConfigResult)
         return std::unexpected(std::move(collisionsConfigResult.error()));
     auto collisionsConfig = std::move(*collisionsConfigResult);
-    auto collisionsResult = collisionsConfig.to_object();
+    auto collisionsResult = collisionsConfig.as<JsonObject>();
     if (!collisionsResult)
         return std::unexpected(std::move(collisionsResult.error()));
     auto collisions = std::move(*collisionsResult);
@@ -125,7 +125,7 @@ PhysicsObject::create(Root& rootContext, std::shared_ptr<ObjectConfig const> con
         collision.movingCollision = std::move(movingCollision);
         collision.xPosition.set(std::exchange(collision.movingCollision.position[0], 0.0f));
         collision.yPosition.set(std::exchange(collision.movingCollision.position[1], 0.0f));
-        auto enabledResult = pair.second.get_bool("enabled", true);
+        auto enabledResult = pair.second.get<bool>("enabled", true);
         if (!enabledResult)
             return std::unexpected(std::move(enabledResult.error()));
         auto enabled = std::move(*enabledResult);

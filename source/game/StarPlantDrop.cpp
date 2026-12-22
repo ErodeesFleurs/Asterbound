@@ -333,10 +333,10 @@ std::expected<void, StarException> PlantDrop::deliver_items_(World& world, ItemD
         for (; delivery.itemIndex < delivery.items->size(); ++delivery.itemIndex) {
             if (!delivery.pendingItem) {
                 auto const& item = (*delivery.items)[delivery.itemIndex];
-                auto name = item.get_string("item");
+                auto name = item.get<String>("item");
                 if (!name)
                     return std::unexpected(std::move(name.error()));
-                auto count = item.get_int("count", 1);
+                auto count = item.get<std::int64_t>("count", 1);
                 if (!count)
                     return std::unexpected(std::move(count.error()));
                 if (*count < 0)
@@ -496,7 +496,7 @@ PlantDrop::prepare_particles_(PlantDropPiece const& piece, Json const& config, S
     if ((*array)->empty())
         return particles;
 
-    auto density = particleConfig->get_float("density", 1);
+    auto density = particleConfig->get<float>("density", 1);
     if (!density)
         return std::unexpected(std::move(density.error()));
     if (!is_finite(*density) || *density <= 0)
@@ -522,7 +522,7 @@ PlantDrop::prepare_particles_(PlantDropPiece const& piece, Json const& config, S
         return std::unexpected(std::move(spaces.error()));
     if (spaces->empty())
         return particles;
-    auto hueShift = config.get_float("hueshift", 0);
+    auto hueShift = config.get<float>("hueshift", 0);
     if (!hueShift)
         return std::unexpected(std::move(hueShift.error()));
     if (!is_finite(*hueShift))
@@ -622,10 +622,10 @@ std::expected<bool, StarException> PlantDrop::submit_render_burst_(RenderCallbac
                     return std::unexpected(std::move(selected.error()));
                 burst.selectedSound = selected->get();
             }
-            auto file = burst.selectedSound->get_string("file");
+            auto file = burst.selectedSound->get<String>("file");
             if (!file)
                 return std::unexpected(std::move(file.error()));
-            auto volume = burst.selectedSound->get_float("volume", 1.0f);
+            auto volume = burst.selectedSound->get<float>("volume", 1.0f);
             if (!volume)
                 return std::unexpected(std::move(volume.error()));
             auto assets = root().assets();

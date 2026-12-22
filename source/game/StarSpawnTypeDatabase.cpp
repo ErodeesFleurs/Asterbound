@@ -4,6 +4,7 @@ import star.assets;
 import star.bi_map;
 import star.format;
 import star.json;
+import star.json_codec;
 import star.json_extra;
 import star.list;
 import star.map;
@@ -76,7 +77,7 @@ std::expected<SpawnParameters, StarException> SpawnParameters::create(Json const
 namespace {
 
 std::expected<double, StarException> float_in_range(Json const& value) {
-    auto number = value.to_double();
+    auto number = value.as<double>();
     if (!number)
         return std::unexpected(std::move(number.error()));
     if (!is_finite(*number) || std::abs(*number) > std::numeric_limits<float>::max())
@@ -126,7 +127,7 @@ std::expected<Vector<T, 2>, StarException> read_range(JsonObject const& object, 
 std::expected<std::variant<String, WeightedPool<String>>, StarException>
 read_monster_type(Json const& value) {
     if (value.is_type(Json::Type::Array)) {
-        auto pool = json_to_weighted_pool<String>(value);
+        auto pool = value.as<WeightedPool<String>>();
         if (!pool)
             return std::unexpected(std::move(pool.error()));
         if (pool->empty() ||
@@ -137,7 +138,7 @@ read_monster_type(Json const& value) {
                 SpawnTypeDatabaseException("Expected a nonempty pool of named monsters"));
         return std::move(*pool);
     }
-    auto name = value.to_string();
+    auto name = value.as<String>();
     if (!name)
         return std::unexpected(std::move(name.error()));
     if (name->empty())
@@ -173,7 +174,7 @@ read_spawn_type(Json const& config, JsonObject const& object, std::uint64_t& aut
     if (!seed) {
         mix = ++automaticSeed;
     } else if (!seed->get().is_null()) {
-        auto decoded = seed->get().to_uint();
+        auto decoded = seed->get().as<std::uint64_t>();
         if (!decoded)
             return std::unexpected(std::move(decoded.error()).with_context("seedMix"));
         mix = *decoded;
@@ -198,7 +199,7 @@ std::expected<SpawnProfile, StarException> SpawnProfile::create(Json const& conf
         return std::unexpected(std::move(types.error()));
     SpawnProfile profile;
     if (*types) {
-        auto names = json_to_string_set((*types)->get());
+        auto names = json_decode<StringSet>((*types)->get());
         if (!names)
             return std::unexpected(std::move(names.error()));
         profile.spawnTypes = std::move(*names);
@@ -262,12 +263,12 @@ parse_spawn_profile(Json const& config, ResolveNamedPool&& resolveNamedPool) {
                 [&]() -> std::expected<decltype(ParsedSpawnProfile::Group::pool), StarException> {
                 if (poolConfig->type() == Json::Type::String)
                     return resolveNamedPool(**poolConfig->string_ptr());
-                return json_to_weighted_pool<String>(*poolConfig);
+                return poolConfig->as<WeightedPool<String>>();
             };
             auto pool = readPool();
             if (!pool)
                 return std::unexpected(std::move(pool.error()));
-            auto count = group.get_uint("select");
+            auto count = group.get<std::uint64_t>("select");
             if (!count)
                 return std::unexpected(std::move(count.error()));
             result.groups.emplace_back(static_cast<SpawnGroupPool::size_type>(*count),
@@ -357,7 +358,7 @@ construct_spawn_profile(std::shared_ptr<Assets const> const& assets, Json const&
                 commonGroups.emplace(std::move(*loaded));
             }
             auto loaded = commonGroups->get(name).and_then(
-                [](Json const& pool) { return json_to_weighted_pool<String>(pool); });
+                [](Json const& pool) { return pool.as<WeightedPool<String>>(); });
             if (!loaded)
                 return std::unexpected(assets->with_asset_context(std::move(loaded.error()), path,
                                                                   "Loading common spawn group"));
@@ -402,11 +403,11 @@ SpawnTypeDatabase::create(Assets const& assets) {
             if (!entries)
                 return std::unexpected(std::move(entries.error()));
             for (auto const& entry : *entries) {
-                auto name = entry.get_string("name");
+                auto name = entry.get<String>("name");
                 if (!name)
                     return std::unexpected(std::move(name.error()).with_context("spawn type name"));
                 auto object =
-                    entry.object_ptr();  // get_string above established that entry is an object.
+                    entry.object_ptr();  // get<String> above established that entry is an object.
                 auto type = read_spawn_type(entry, **object, seedMix);
                 if (!type)
                     return std::unexpected(

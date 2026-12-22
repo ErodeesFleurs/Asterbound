@@ -2,6 +2,7 @@ import std;
 import star.string;
 import star.list;
 import star.json;
+import star.json_codec;
 import star.json_extra;
 import star.format;
 import star.asset_path;
@@ -25,10 +26,10 @@ std::expected<void, StarException> read_stored_traits(Json const& store, Variant
     auto descriptions = store.get("descriptions");
     if (!descriptions)
         return std::unexpected(std::move(descriptions.error()));
-    auto ceiling = store.get_bool("ceiling");
+    auto ceiling = store.get<bool>("ceiling");
     if (!ceiling)
         return std::unexpected(std::move(ceiling.error()));
-    auto ephemeral = store.get_bool("ephemeral");
+    auto ephemeral = store.get<bool>("ephemeral");
     if (!ephemeral)
         return std::unexpected(std::move(ephemeral.error()));
     variant.descriptions = std::move(*descriptions);
@@ -58,7 +59,7 @@ resolve_descriptions(Json const& settings, String const& name,
         if (*localized)
             descriptions.insert(key, value);
     }
-    auto text = settings.opt_string("description");
+    auto text = settings.opt<String>("description");
     if (!text)
         return std::unexpected(std::move(text.error()));
     descriptions.insert("description", *text ? std::move(**text)
@@ -71,7 +72,7 @@ resolve_damage(Assets const& assets, Json const& settings, Json const& defaultTa
     auto table = settings.find("damageTable");
     if (!table)
         return std::unexpected(std::move(table.error()));
-    auto health = settings.get_float("health", 1.0f);
+    auto health = settings.get<float>("health", 1.0f);
     if (!health)
         return std::unexpected(std::move(health.error()));
     return TileDamageParameters::create(assets, *table ? (*table)->get() : defaultTable, *health);
@@ -95,28 +96,28 @@ std::expected<Json, StarException> resolve_drop_config(Json const& settings) {
 
 std::expected<TreeVariant, StarException> TreeVariant::create(Assets const& assets,
                                                               Json const& store) {
-    auto stemName = store.get_string("stemName");
+    auto stemName = store.get<String>("stemName");
     if (!stemName)
         return std::unexpected(std::move(stemName.error()));
-    auto foliageName = store.get_string("foliageName");
+    auto foliageName = store.get<String>("foliageName");
     if (!foliageName)
         return std::unexpected(std::move(foliageName.error()));
-    auto stemDirectory = store.get_string("stemDirectory");
+    auto stemDirectory = store.get<String>("stemDirectory");
     if (!stemDirectory)
         return std::unexpected(std::move(stemDirectory.error()));
     auto stemSettings = store.get("stemSettings");
     if (!stemSettings)
         return std::unexpected(std::move(stemSettings.error()));
-    auto stemHueShift = store.get_float("stemHueShift");
+    auto stemHueShift = store.get<float>("stemHueShift");
     if (!stemHueShift)
         return std::unexpected(std::move(stemHueShift.error()));
-    auto foliageDirectory = store.get_string("foliageDirectory");
+    auto foliageDirectory = store.get<String>("foliageDirectory");
     if (!foliageDirectory)
         return std::unexpected(std::move(foliageDirectory.error()));
     auto foliageSettings = store.get("foliageSettings");
     if (!foliageSettings)
         return std::unexpected(std::move(foliageSettings.error()));
-    auto foliageHueShift = store.get_float("foliageHueShift");
+    auto foliageHueShift = store.get<float>("foliageHueShift");
     if (!foliageHueShift)
         return std::unexpected(std::move(foliageHueShift.error()));
     TreeVariant variant{
@@ -170,16 +171,16 @@ std::expected<Json, StarException> TreeVariant::to_json() const {
 
 std::expected<GrassVariant, StarException> GrassVariant::create(Assets const& assets,
                                                                 Json const& store) {
-    auto name = store.get_string("name");
+    auto name = store.get<String>("name");
     if (!name)
         return std::unexpected(std::move(name.error()));
-    auto directory = store.get_string("directory");
+    auto directory = store.get<String>("directory");
     if (!directory)
         return std::unexpected(std::move(directory.error()));
-    auto images = store.get("images").and_then(json_to_string_list);
+    auto images = store.get<StringList>("images");
     if (!images)
         return std::unexpected(std::move(images.error()));
-    auto hueShift = store.get_float("hueShift");
+    auto hueShift = store.get<float>("hueShift");
     if (!hueShift)
         return std::unexpected(std::move(hueShift.error()));
     GrassVariant variant{
@@ -213,13 +214,13 @@ std::expected<Json, StarException> GrassVariant::to_json() const {
 
 std::expected<BushVariant, StarException> BushVariant::create(Assets const& assets,
                                                               Json const& store) {
-    auto bushName = store.get_string("bushName");
+    auto bushName = store.get<String>("bushName");
     if (!bushName)
         return std::unexpected(std::move(bushName.error()));
-    auto modName = store.get_string("modName");
+    auto modName = store.get<String>("modName");
     if (!modName)
         return std::unexpected(std::move(modName.error()));
-    auto directory = store.get_string("directory");
+    auto directory = store.get<String>("directory");
     if (!directory)
         return std::unexpected(std::move(directory.error()));
     auto shapeArray = store.get("shapes").and_then(&Json::array_ptr);
@@ -228,18 +229,18 @@ std::expected<BushVariant, StarException> BushVariant::create(Assets const& asse
     List<BushShape> shapes;
     shapes.reserve((*shapeArray)->size());
     for (auto const& shape : **shapeArray) {
-        auto image = shape.get_string(0);
+        auto image = shape.get<String>(0);
         if (!image)
             return std::unexpected(std::move(image.error()));
-        auto mods = shape.get(1).and_then(json_to_string_list);
+        auto mods = shape.get<StringList>(1);
         if (!mods)
             return std::unexpected(std::move(mods.error()));
         shapes.push_back({std::move(*image), std::move(*mods)});
     }
-    auto baseHueShift = store.get_float("baseHueShift");
+    auto baseHueShift = store.get<float>("baseHueShift");
     if (!baseHueShift)
         return std::unexpected(std::move(baseHueShift.error()));
-    auto modHueShift = store.get_float("modHueShift");
+    auto modHueShift = store.get<float>("modHueShift");
     if (!modHueShift)
         return std::unexpected(std::move(modHueShift.error()));
     BushVariant variant{
@@ -309,7 +310,7 @@ PlantDatabase::create(ResourceInputs<PlantDatabase> const& inputs, Root& root) {
                     auto config = assets.json(file);
                     if (!config)
                         return std::unexpected(std::move(config.error()));
-                    auto name = config->get_string("name");
+                    auto name = config->get<String>("name");
                     if (!name)
                         return std::unexpected(std::move(name.error()));
                     // The first path in the asset scan order wins a duplicate name.
@@ -342,7 +343,7 @@ PlantDatabase::create(ResourceInputs<PlantDatabase> const& inputs, Root& root) {
 std::expected<StringList, StarException> PlantDatabase::tree_stem_names(bool ceiling) const {
     StringList names;
     for (auto const& [name, config] : treeStemConfigs_) {
-        auto isCeiling = config.settings.get_bool("ceiling", false);
+        auto isCeiling = config.settings.get<bool>("ceiling", false);
         if (!isCeiling)
             return std::unexpected(std::move(isCeiling.error()));
         if (*isCeiling == ceiling)
@@ -359,7 +360,7 @@ std::expected<String, StarException> PlantDatabase::tree_stem_shape(String const
     auto config = treeStemConfigs_.get(stemName);
     if (!config)
         return std::unexpected(std::move(config.error()));
-    return config->get().settings.get_string("shape");
+    return config->get().settings.get<String>("shape");
 }
 
 std::expected<String, StarException>
@@ -367,7 +368,7 @@ PlantDatabase::tree_foliage_shape(String const& foliageName) const {
     auto config = treeFoliageConfigs_.get(foliageName);
     if (!config)
         return std::unexpected(std::move(config.error()));
-    return config->get().settings.get_string("shape");
+    return config->get().settings.get<String>("shape");
 }
 
 std::optional<String> PlantDatabase::tree_stem_directory(String const& stemName) const {
@@ -413,7 +414,7 @@ std::expected<TreeVariant, StarException>
 PlantDatabase::resolve_tree_variant_(String const& stemName, Config const& stemConfig,
                                      float stemHueShift,
                                      std::optional<FoliageSelection> foliage) const {
-    auto ceiling = stemConfig.settings.get_bool("ceiling", false);
+    auto ceiling = stemConfig.settings.get<bool>("ceiling", false);
     if (!ceiling)
         return std::unexpected(std::move(ceiling.error()));
     auto stemDropConfig = resolve_drop_config(stemConfig.settings);
@@ -442,8 +443,8 @@ PlantDatabase::resolve_tree_variant_(String const& stemName, Config const& stemC
     if (!descriptions)
         return std::unexpected(std::move(descriptions.error()));
     // The two legacy asset fields are independent; only a tree with foliage uses allowsBlockPlacement.
-    auto ephemeral = foliage ? stemConfig.settings.get_bool("allowsBlockPlacement", false)
-                             : stemConfig.settings.get_bool("ephemeral", false);
+    auto ephemeral = foliage ? stemConfig.settings.get<bool>("allowsBlockPlacement", false)
+                             : stemConfig.settings.get<bool>("ephemeral", false);
     if (!ephemeral)
         return std::unexpected(std::move(ephemeral.error()));
     static Json const defaultDamageTable("/plants/treeDamage.config");
@@ -466,7 +467,7 @@ PlantDatabase::resolve_tree_variant_(String const& stemName, Config const& stemC
 std::expected<StringList, StarException> PlantDatabase::grass_names(bool ceiling) const {
     StringList names;
     for (auto const& [name, config] : grassConfigs_) {
-        auto isCeiling = config.settings.get_bool("ceiling", false);
+        auto isCeiling = config.settings.get<bool>("ceiling", false);
         if (!isCeiling)
             return std::unexpected(std::move(isCeiling.error()));
         if (*isCeiling == ceiling)
@@ -482,16 +483,16 @@ PlantDatabase::build_grass_variant(String const& name, float hueShift) const {
         return std::unexpected(
             PlantDatabaseException::format("grass '{}' not found in plant database", name));
     auto const& config = entry->second;
-    auto images = config.settings.get("images").and_then(json_to_string_list);
+    auto images = config.settings.get<StringList>("images");
     if (!images)
         return std::unexpected(std::move(images.error()));
-    auto ceiling = config.settings.get_bool("ceiling", false);
+    auto ceiling = config.settings.get<bool>("ceiling", false);
     if (!ceiling)
         return std::unexpected(std::move(ceiling.error()));
     auto descriptions = resolve_descriptions(config.settings, name);
     if (!descriptions)
         return std::unexpected(std::move(descriptions.error()));
-    auto ephemeral = config.settings.get_bool("ephemeral", true);
+    auto ephemeral = config.settings.get<bool>("ephemeral", true);
     if (!ephemeral)
         return std::unexpected(std::move(ephemeral.error()));
     static Json const defaultDamageTable("/plants/grassDamage.config");
@@ -513,7 +514,7 @@ PlantDatabase::build_grass_variant(String const& name, float hueShift) const {
 std::expected<StringList, StarException> PlantDatabase::bush_names(bool ceiling) const {
     StringList names;
     for (auto const& [name, config] : bushConfigs_) {
-        auto isCeiling = config.settings.get_bool("ceiling");
+        auto isCeiling = config.settings.get<bool>("ceiling");
         if (!isCeiling)
             return std::unexpected(std::move(isCeiling.error()));
         if (*isCeiling == ceiling)
@@ -531,7 +532,7 @@ std::expected<StringList, StarException> PlantDatabase::bush_mods(String const& 
         return std::unexpected(std::move(mods.error()));
     if (!*mods || (*mods)->get().is_null())
         return StringList{};
-    return json_to_string_list((*mods)->get());
+    return json_decode<StringList>((*mods)->get());
 }
 
 std::expected<BushVariant, StarException>
@@ -554,7 +555,7 @@ PlantDatabase::build_bush_variant(String const& bushName, float baseHueShift, St
         auto base = (*fields)->get("base");
         if (!base)
             return std::unexpected(std::move(base.error()));
-        auto image = base->get().to_string();
+        auto image = base->get().as<String>();
         if (!image)
             return std::unexpected(std::move(image.error()));
         StringList mods;
@@ -566,7 +567,7 @@ PlantDatabase::build_bush_variant(String const& bushName, float baseHueShift, St
             if (!selection)
                 return std::unexpected(std::move(selection.error()));
             if (*selection) {
-                auto parsed = json_to_string_list((*selection)->get());
+                auto parsed = json_decode<StringList>((*selection)->get());
                 if (!parsed)
                     return std::unexpected(std::move(parsed.error()));
                 mods = std::move(*parsed);
@@ -574,13 +575,13 @@ PlantDatabase::build_bush_variant(String const& bushName, float baseHueShift, St
         }
         shapes.push_back({std::move(*image), std::move(mods)});
     }
-    auto ceiling = config.settings.get_bool("ceiling", false);
+    auto ceiling = config.settings.get<bool>("ceiling", false);
     if (!ceiling)
         return std::unexpected(std::move(ceiling.error()));
     auto descriptions = resolve_descriptions(config.settings, bushName, std::cref(modName));
     if (!descriptions)
         return std::unexpected(std::move(descriptions.error()));
-    auto ephemeral = config.settings.get_bool("ephemeral", true);
+    auto ephemeral = config.settings.get<bool>("ephemeral", true);
     if (!ephemeral)
         return std::unexpected(std::move(ephemeral.error()));
     static Json const defaultDamageTable("/plants/bushDamage.config");

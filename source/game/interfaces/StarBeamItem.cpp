@@ -1,4 +1,5 @@
 import star.json;
+import star.json_codec;
 import star.json_extra;
 import star.vector;
 import star.math_common;
@@ -40,18 +41,18 @@ std::expected<void, StarException> BeamItem::initialize_beam(Json config) {
     auto defaults = (*assets)->json("/player.config:beamGunConfig");
     if (!defaults)
         return std::unexpected(std::move(defaults.error()));
-    auto overrides = config.to_object();
+    auto overrides = config.as<JsonObject>();
     if (!overrides)
         return std::unexpected(std::move(overrides.error()));
     auto merged = defaults->set_all(*overrides);
     if (!merged)
         return std::unexpected(std::move(merged.error()));
     config = std::move(*merged);
-    auto configuredImage = config.get_string("image");
+    auto configuredImage = config.get<String>("image");
     if (!configuredImage)
         return std::unexpected(std::move(configuredImage.error()));
     image = std::move(*configuredImage);
-    auto configuredEndImages = config.get("endImages").and_then(json_to_string_list);
+    auto configuredEndImages = config.get<StringList>("endImages");
     if (!configuredEndImages)
         return std::unexpected(std::move(configuredEndImages.error()));
     endImages = std::move(*configuredEndImages);
@@ -64,16 +65,16 @@ std::expected<void, StarException> BeamItem::initialize_beam(Json config) {
                     std::ref(farControlPointElasticity)},
           std::pair{std::string_view("nearControlPointDistance"),
                     std::ref(nearControlPointDistance)}}) {
-        auto value = config.get_float(key);
+        auto value = config.get<float>(key);
         if (!value)
             return std::unexpected(std::move(value.error()));
         target.get() = *value;
     }
-    auto hand = config.get("handPosition").and_then(json_to_vec2f);
+    auto hand = config.get<Vec2F>("handPosition");
     if (!hand)
         return std::unexpected(std::move(hand.error()));
     handPosition = *hand;
-    auto fire = config.get("firePosition").and_then(json_to_vec2f);
+    auto fire = config.get<Vec2F>("firePosition");
     if (!fire)
         return std::unexpected(std::move(fire.error()));
     firePosition = *fire;
@@ -82,44 +83,44 @@ std::expected<void, StarException> BeamItem::initialize_beam(Json config) {
          {std::pair{std::string_view("targetSegmentRun"), std::ref(targetSegmentRun)},
           std::pair{std::string_view("minBeamWidth"), std::ref(minBeamWidth)},
           std::pair{std::string_view("maxBeamWidth"), std::ref(maxBeamWidth)}}) {
-        auto value = config.get_float(key);
+        auto value = config.get<float>(key);
         if (!value)
             return std::unexpected(std::move(value.error()));
         target.get() = *value;
     }
-    auto widthDev = config.get_float("beamWidthDev", (maxBeamWidth - minBeamWidth) / 3);
+    auto widthDev = config.get<float>("beamWidthDev", (maxBeamWidth - minBeamWidth) / 3);
     if (!widthDev)
         return std::unexpected(std::move(widthDev.error()));
     beamWidthDev = *widthDev;
-    auto minJitter = config.get_float("minBeamJitter");
+    auto minJitter = config.get<float>("minBeamJitter");
     if (!minJitter)
         return std::unexpected(std::move(minJitter.error()));
     minBeamJitter = *minJitter;
-    auto maxJitter = config.get_float("maxBeamJitter");
+    auto maxJitter = config.get<float>("maxBeamJitter");
     if (!maxJitter)
         return std::unexpected(std::move(maxJitter.error()));
     maxBeamJitter = *maxJitter;
-    auto jitterDev = config.get_float("beamJitterDev", (maxBeamJitter * 2) / 3);
+    auto jitterDev = config.get<float>("beamJitterDev", (maxBeamJitter * 2) / 3);
     if (!jitterDev)
         return std::unexpected(std::move(jitterDev.error()));
     beamJitterDev = *jitterDev;
-    auto minTrans = config.get_float("minBeamTrans");
+    auto minTrans = config.get<float>("minBeamTrans");
     if (!minTrans)
         return std::unexpected(std::move(minTrans.error()));
     minBeamTrans = *minTrans;
-    auto maxTrans = config.get_float("maxBeamTrans");
+    auto maxTrans = config.get<float>("maxBeamTrans");
     if (!maxTrans)
         return std::unexpected(std::move(maxTrans.error()));
     maxBeamTrans = *maxTrans;
-    auto transDev = config.get_float("beamTransDev", (maxBeamTrans - minBeamTrans) / 3);
+    auto transDev = config.get<float>("beamTransDev", (maxBeamTrans - minBeamTrans) / 3);
     if (!transDev)
         return std::unexpected(std::move(transDev.error()));
     beamTransDev = *transDev;
-    auto minLines = config.get_int("minBeamLines");
+    auto minLines = config.get<std::int64_t>("minBeamLines");
     if (!minLines)
         return std::unexpected(std::move(minLines.error()));
     minBeamLines = *minLines;
-    auto maxLines = config.get_int("maxBeamLines");
+    auto maxLines = config.get<std::int64_t>("maxBeamLines");
     if (!maxLines)
         return std::unexpected(std::move(maxLines.error()));
     maxBeamLines = *maxLines;
@@ -127,7 +128,7 @@ std::expected<void, StarException> BeamItem::initialize_beam(Json config) {
          {std::pair{std::string_view("innerBrightnessScale"), std::ref(innerBrightnessScale)},
           std::pair{std::string_view("firstStripeThickness"), std::ref(firstStripeThickness)},
           std::pair{std::string_view("secondStripeThickness"), std::ref(secondStripeThickness)}}) {
-        auto value = config.get_float(key);
+        auto value = config.get<float>(key);
         if (!value)
             return std::unexpected(std::move(value.error()));
         target.get() = *value;

@@ -3,6 +3,7 @@ import star.format;
 import std;
 import star.type_identity;
 import star.json;
+import star.json_codec;
 import star.json_extra;
 import star.id_map;
 import star.strong_typedef;
@@ -107,7 +108,7 @@ TeleporterObject::create(Root& rootContext, std::shared_ptr<ObjectConfig const> 
     auto idConfig = object->config_value("uniqueId", Uuid(rootContext.random()).hex());
     if (!idConfig)
         return std::unexpected(std::move(idConfig.error()));
-    auto id = idConfig->opt_string();
+    auto id = idConfig->opt<String>();
     if (!id)
         return std::unexpected(std::move(id.error()));
     object->set_unique_id(std::move(*id));
@@ -119,7 +120,7 @@ std::expected<Vec2F, StarException> TeleporterObject::foot_position() const {
     if (!foot)
         return std::unexpected(std::move(foot.error()));
     if (*foot)
-        return json_to_vec2f(*foot);
+        return foot->as<Vec2F>();
     return Vec2F();
 }
 

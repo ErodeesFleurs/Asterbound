@@ -35,12 +35,12 @@ std::string describe(Assets const& assets, String const& path) {
 }
 
 Status check_legacy(Assets const& assets, String const& path, Json const& config) {
-    auto guards = config.get_object("vulkanLegacySourceGuard", {});
+    auto guards = config.get<JsonObject>("vulkanLegacySourceGuard", {});
     if (!guards)
         return std::unexpected(std::move(guards.error()));
     if (guards->empty())
         return {};
-    auto legacy = config.get_object("effectShaders", {});
+    auto legacy = config.get<JsonObject>("effectShaders", {});
     if (!legacy)
         return std::unexpected(std::move(legacy.error()));
     for (auto const& [stage, expectedValue] : *guards) {
@@ -83,16 +83,16 @@ Status check_legacy(Assets const& assets, String const& path, Json const& config
 }
 
 Status bind_surface_input(Json& config, String const& name, String const& target) {
-    auto textures = config.get_object("effectTextures", {});
+    auto textures = config.get<JsonObject>("effectTextures", {});
     if (!textures)
         return std::unexpected(std::move(textures.error()));
     if (!textures->find_ref(name))
         return {};
-    auto inputs = config.get_array("frameBufferTextures", {});
+    auto inputs = config.get<JsonArray>("frameBufferTextures", {});
     if (!inputs)
         return std::unexpected(std::move(inputs.error()));
     for (auto const& input : *inputs) {
-        auto texture = input.opt_string("texture");
+        auto texture = input.opt<String>("texture");
         if (!texture)
             return std::unexpected(std::move(texture.error()));
         if (*texture && **texture == name)
@@ -124,7 +124,7 @@ EffectLoader::EffectLoader(Assets const& assets, Renderer& renderer, Logger& log
 
 Status EffectLoader::load_(String const& name, String const& path, Json config,
                            String const& target, bool bindSpriteMask, bool bundled) {
-    auto variants = config.get_object("effectShadersVulkan");
+    auto variants = config.get<JsonObject>("effectShadersVulkan");
     if (!variants)
         return std::unexpected(
             ShaderIncompatible::format("Effect '{}' requires effectShadersVulkan with explicit "
@@ -182,7 +182,7 @@ Status EffectLoader::load_(String const& name, String const& path, Json config,
     for (auto const& [stage, value] : *variants) {
         if (!value.is_type(Json::Type::String))
             continue;
-        auto shader = value.to_string();
+        auto shader = value.as<String>();
         if (!shader)
             return std::unexpected(std::move(shader.error()));
         if (shader->utf8().contains('\n')) {
@@ -250,7 +250,7 @@ Status EffectLoader::load_core(String const& name, String const& sourceName, Str
 
 Status EffectLoader::check_inputs_(Json const& config, std::set<String> const& outputs) const {
     auto check = [&](Json const& object, String const& key) -> Status {
-        auto input = object.opt_string(key);
+        auto input = object.opt<String>(key);
         if (!input)
             return std::unexpected(std::move(input.error()));
         if (!*input)
@@ -265,7 +265,7 @@ Status EffectLoader::check_inputs_(Json const& config, std::set<String> const& o
     };
     if (auto blit = check(config, "blitFrameBuffer"); !blit)
         return blit;
-    auto inputs = config.get_array("frameBufferTextures", {});
+    auto inputs = config.get<JsonArray>("frameBufferTextures", {});
     if (!inputs)
         return std::unexpected(std::move(inputs.error()));
     for (auto const& input : *inputs)
@@ -283,7 +283,7 @@ std::expected<bool, StarException> EffectLoader::load_layer(StringList const& ef
         auto config = assets_.json(path);
         if (!config)
             return std::unexpected(std::move(config.error()));
-        auto output = config->opt_string("frameBuffer");
+        auto output = config->opt<String>("frameBuffer");
         if (!output)
             return std::unexpected(std::move(output.error()));
         if (available) {

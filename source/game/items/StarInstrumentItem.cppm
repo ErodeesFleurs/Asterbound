@@ -3,6 +3,7 @@ import std;
 import star.format;
 import star.type_identity;
 import star.json;
+import star.json_codec;
 import star.json_extra;
 import star.math_common;
 import star.id_map;
@@ -148,11 +149,11 @@ InstrumentItem::create(Root& root, Json const& config, String const& directory, 
     auto metadata = root.content().get<ImageMetadataDatabase>();
     if (!metadata)
         return std::unexpected(std::move(metadata.error()));
-    auto image =
-        item->instance_value("image").and_then([](Json const& value) { return value.to_string(); });
+    auto image = item->instance_value("image").and_then(&Json::as<String>);
     if (!image)
         return std::unexpected(std::move(image.error()));
-    auto position = item->instance_value("handPosition", JsonArray{0, 0}).and_then(json_to_vec2f);
+    auto position =
+        item->instance_value("handPosition", JsonArray{0, 0}).and_then(json_decode<Vec2F>);
     if (!position)
         return std::unexpected(std::move(position.error()));
     auto drawable = Drawable::make_image(**metadata, AssetPath::relative_to(directory, *image),
@@ -160,13 +161,11 @@ InstrumentItem::create(Root& root, Json const& config, String const& directory, 
     if (!drawable)
         return std::unexpected(std::move(drawable.error()));
     item->drawables_.push_back(std::move(*drawable));
-    auto activeImage = item->instance_value("activeImage").and_then([](Json const& value) {
-        return value.to_string();
-    });
+    auto activeImage = item->instance_value("activeImage").and_then(&Json::as<String>);
     if (!activeImage)
         return std::unexpected(std::move(activeImage.error()));
     auto activePosition =
-        item->instance_value("activeHandPosition", JsonArray{0, 0}).and_then(json_to_vec2f);
+        item->instance_value("activeHandPosition", JsonArray{0, 0}).and_then(json_decode<Vec2F>);
     if (!activePosition)
         return std::unexpected(std::move(activePosition.error()));
     auto activeDrawable =
@@ -175,9 +174,7 @@ InstrumentItem::create(Root& root, Json const& config, String const& directory, 
     if (!activeDrawable)
         return std::unexpected(std::move(activeDrawable.error()));
     item->activeDrawables_.push_back(std::move(*activeDrawable));
-    auto angle = item->instance_value("activeAngle").and_then([](Json const& value) {
-        return value.to_float();
-    });
+    auto angle = item->instance_value("activeAngle").and_then(&Json::as<float>);
     if (!angle)
         return std::unexpected(std::move(angle.error()));
     item->activeAngle_ = (*angle / 180.0f) * std::numbers::pi;
@@ -185,9 +182,7 @@ InstrumentItem::create(Root& root, Json const& config, String const& directory, 
          {std::pair{std::string_view("activeStatusEffects"), std::ref(item->activeStatusEffects_)},
           std::pair{std::string_view("inactiveStatusEffects"),
                     std::ref(item->inactiveStatusEffects_)}}) {
-        auto effects = item->instance_value(key, JsonArray()).and_then([](Json const& value) {
-            return value.to_array();
-        });
+        auto effects = item->instance_value(key, JsonArray()).and_then(&Json::as<JsonArray>);
         if (!effects)
             return std::unexpected(std::move(effects.error()));
         for (auto const& value : *effects) {
@@ -198,17 +193,16 @@ InstrumentItem::create(Root& root, Json const& config, String const& directory, 
         }
     }
     auto activeSources =
-        item->instance_value("activeEffectSources", JsonArray()).and_then(json_to_string_set);
+        item->instance_value("activeEffectSources", JsonArray()).and_then(json_decode<StringSet>);
     if (!activeSources)
         return std::unexpected(std::move(activeSources.error()));
     item->activeEffectSources_ = std::move(*activeSources);
     auto inactiveSources =
-        item->instance_value("inactiveEffectSources", JsonArray()).and_then(json_to_string_set);
+        item->instance_value("inactiveEffectSources", JsonArray()).and_then(json_decode<StringSet>);
     if (!inactiveSources)
         return std::unexpected(std::move(inactiveSources.error()));
     item->inactiveEffectSources_ = std::move(*inactiveSources);
-    auto kind =
-        item->instance_value("kind").and_then([](Json const& value) { return value.to_string(); });
+    auto kind = item->instance_value("kind").and_then(&Json::as<String>);
     if (!kind)
         return std::unexpected(std::move(kind.error()));
     item->kind_ = std::move(*kind);

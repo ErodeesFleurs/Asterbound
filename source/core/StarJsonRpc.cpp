@@ -62,7 +62,7 @@ struct JsonRpc::Transport {
         }
         if (!result && std::holds_alternative<TaskStopped>(result.error())) {
             auto unsent = std::ranges::find_if(pending, [id](Json const& message) {
-                return is_request(message) && message.get_uint("id") == id;
+                return is_request(message) && message.get<std::uint64_t>("id") == id;
             });
             if (unsent != pending.end())
                 pending.erase(unsent);
@@ -288,7 +288,7 @@ std::expected<void, StarException> JsonRpc::receive(std::span<char const> bytes)
             }
         } else if (commandName == "response" || commandName == "fail") {
             auto complete = [&]() -> std::expected<void, StarException> {
-                auto id = request.get_uint("id");
+                auto id = request.get<std::uint64_t>("id");
                 if (!id)
                     return std::unexpected(std::move(id.error()));
                 if (commandName == "fail")

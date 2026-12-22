@@ -35,10 +35,10 @@ std::expected<Json, StarException> WorldClientState::load_client_config_(Root& r
 
 std::expected<std::shared_ptr<WorldClientState>, StarException>
 WorldClientState::create_from_config_(Json const& clientConfig) {
-    auto windowBorder = clientConfig.get_int("windowMonitoringBorder");
+    auto windowBorder = clientConfig.get<std::int64_t>("windowMonitoringBorder");
     if (!windowBorder)
         return std::unexpected(std::move(windowBorder.error()));
-    auto presenceBorder = clientConfig.get_int("presenceEntityMonitoringBorder");
+    auto presenceBorder = clientConfig.get<std::int64_t>("presenceEntityMonitoringBorder");
     if (!presenceBorder)
         return std::unexpected(std::move(presenceBorder.error()));
     auto state = std::shared_ptr<WorldClientState>(new WorldClientState());

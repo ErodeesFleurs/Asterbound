@@ -4,6 +4,8 @@ import star.optional;
 import star.format;
 import star.output_proxy;
 import star.json;
+import star.json_diagnostic;
+import star.json_fields;
 import star.json_extra;
 import star.ordered_map;
 import star.rect;
@@ -528,7 +530,7 @@ Assets::discover_sources_(Logger& logger, StringList const& directories, StringL
 
         auto const& metadata = candidate.prepared.provider->metadata();
         if (auto value = metadata.find_ref("name")) {
-            auto parsed = value->get().to_string();
+            auto parsed = value->get().as<String>();
             if (!parsed)
                 return std::unexpected(std::move(parsed.error()));
             candidate.name = std::move(*parsed);
@@ -540,19 +542,19 @@ Assets::discover_sources_(Logger& logger, StringList const& directories, StringL
             candidate.version = std::move(*printed);
         }
         if (auto value = metadata.find_ref("priority")) {
-            auto priority = value->get().to_float();
+            auto priority = value->get().as<float>();
             if (!priority)
                 return std::unexpected(std::move(priority.error()));
             candidate.priority = *priority;
         }
         if (auto value = metadata.find_ref("requires")) {
-            auto requirements = json_to_string_list(value->get());
+            auto requirements = json_decode<StringList>(value->get());
             if (!requirements)
                 return std::unexpected(std::move(requirements.error()));
             candidate.requirements = std::move(*requirements);
         }
         if (auto value = metadata.find_ref("includes")) {
-            auto includes = json_to_string_list(value->get());
+            auto includes = json_decode<StringList>(value->get());
             if (!includes)
                 return std::unexpected(std::move(includes.error()));
             candidate.includes = std::move(*includes);
@@ -1221,12 +1223,18 @@ std::expected<void, StarException> Assets::initialize_(RandomService& random, Lo
                                         bool declared = false;
                                         for (String const& group :
                                              {String("onLoad"), String("postLoad")}) {
-                                            auto paths = scripts->get().opt_array(group);
+                                            auto paths = scripts->get().opt(group);
                                             if (!paths)
                                                 return std::unexpected(std::move(paths.error()));
                                             if (*paths) {
-                                                for (auto const& path : **paths) {
-                                                    auto text = path.to_string();
+                                                auto entries = (*paths)->array_ref();
+                                                if (!entries)
+                                                    return std::unexpected(
+                                                        json_diagnostic::at(std::move(
+                                                                                entries.error()),
+                                                                            group.utf8()));
+                                                for (auto const& path : entries->get()) {
+                                                    auto text = path.as<String>();
                                                     if (!text)
                                                         return std::unexpected(
                                                             std::move(text.error()));
@@ -1386,26 +1394,31 @@ std::expected<void, StarException> Assets::initialize_(RandomService& random, Lo
                                 return std::unexpected(std::move(patchPairs.error()));
                             std::size_t patchIndex = 0;
                             for (auto const& patchPair : *patchPairs) {
-                                auto patches = patchPair.get_array("patches");
-                                if (!patches)
-                                    return std::unexpected(std::move(patches.error()));
-                                auto paths = patchPair.get_array("paths");
-                                if (!paths)
-                                    return std::unexpected(std::move(paths.error()));
-                                for (auto const& path : *paths) {
-                                    auto targetPath = path.to_string();
+                                using namespace json_fields;
+                                Json::IteratorWrapper<JsonArray> patches, paths;
+                                auto fields =
+                                    read_fields(patchPair,
+                                                required("patches", patches, &Json::iterate_array),
+                                                required("paths", paths, &Json::iterate_array));
+                                if (!fields)
+                                    return std::unexpected(
+                                        json_diagnostic::at(std::move(fields.error()), patchIndex));
+                                for (auto const& path : paths) {
+                                    auto targetPath = path.string_ref();
                                     if (!targetPath)
                                         return std::unexpected(std::move(targetPath.error()));
-                                    auto targetKey = CaseInsensitiveStringView::create(*targetPath);
+                                    auto targetKey =
+                                        CaseInsensitiveStringView::create(targetPath->get());
                                     if (!targetKey)
                                         return std::unexpected(std::move(targetKey.error()));
                                     if (auto p = files_.find(*targetKey); p != files_.end()) {
-                                        if (!patches->empty())
+                                        if (!patches.container->empty())
                                             patchLists_[p->first].push_back(filename);
-                                        for (std::size_t i = 0; i != patches->size(); ++i) {
-                                            auto const& patch = (*patches)[i];
+                                        for (std::size_t i = 0; i != patches.container->size();
+                                             ++i) {
+                                            auto const& patch = (*patches.container)[i];
                                             if (patch.is_type(Json::Type::String)) {
-                                                auto patchPath = patch.to_string();
+                                                auto patchPath = patch.as<String>();
                                                 if (!patchPath)
                                                     return std::unexpected(
                                                         std::move(patchPath.error()));
@@ -1470,11 +1483,15 @@ std::expected<void, StarException> Assets::initialize_(RandomService& random, Lo
         auto const& source = providers[sourceIndex].provider;
         auto const& metadata = source->metadata();
         if (auto scripts = metadata.find_ref("scripts")) {
-            auto scriptGroup = scripts->get().opt_array(groupName);
+            auto scriptGroup = scripts->get().opt(groupName);
             if (!scriptGroup)
                 return std::unexpected(std::move(scriptGroup.error()));
             if (*scriptGroup) {
-                if (onLoad && pendingDiscovery && !(*scriptGroup)->empty()) {
+                auto scriptPaths = (*scriptGroup)->array_ref();
+                if (!scriptPaths)
+                    return std::unexpected(
+                        json_diagnostic::at(std::move(scriptPaths.error()), groupName.utf8()));
+                if (onLoad && pendingDiscovery && !scriptPaths->get().empty()) {
                     // Release pending pak handles before any script can try to change
                     // them. Reopen later providers at their original activation points.
                     pendingDiscovery = false;
@@ -1489,7 +1506,7 @@ std::expected<void, StarException> Assets::initialize_(RandomService& random, Lo
                 auto memoryAssets = std::make_shared<MemoryAssetSource>(memoryName, memoryMetadata);
                 auto now = std::chrono::time_point_cast<std::chrono::duration<double>>(
                     std::chrono::steady_clock::now());
-                auto scriptGroupText = Json(**scriptGroup).repr();
+                auto scriptGroupText = (*scriptGroup)->repr();
                 if (!scriptGroupText)
                     return std::unexpected(std::move(scriptGroupText.error()));
                 auto logged = logger_.info("Running {} scripts {}", groupName, *scriptGroupText);
@@ -1502,8 +1519,8 @@ std::expected<void, StarException> Assets::initialize_(RandomService& random, Lo
                     auto decorated = decorateLuaContext(*context, memoryAssets);
                     if (!decorated)
                         return std::unexpected(std::move(decorated.error()));
-                    for (auto const& scriptPath : **scriptGroup) {
-                        auto path = scriptPath.to_string();
+                    for (auto const& scriptPath : scriptPaths->get()) {
+                        auto path = scriptPath.as<String>();
                         if (!path)
                             return std::unexpected(std::move(path.error()));
                         LoadScriptReference selected{.source = source, .path = *path};
@@ -1539,8 +1556,8 @@ std::expected<void, StarException> Assets::initialize_(RandomService& random, Lo
                 auto ran = runScripts();
                 // A failed script closes the rest of its group too; those declarations
                 // will not be executed later and must not report a successful replacement.
-                for (auto const& scriptPath : **scriptGroup) {
-                    auto path = scriptPath.to_string();
+                for (auto const& scriptPath : scriptPaths->get()) {
+                    auto path = scriptPath.as<String>();
                     if (!path)
                         return std::unexpected(std::move(path.error()));
                     LoadScriptReference closed{.source = source, .path = std::move(*path)};
@@ -1655,7 +1672,7 @@ std::expected<void, StarException> Assets::initialize_(RandomService& random, Lo
         auto const& metadata = source->metadata();
         if (auto entry = metadata.find_ref("name");
             entry && entry->get().is_type(Json::Type::String)) {
-            auto name = entry->get().to_string();
+            auto name = entry->get().as<String>();
             if (!name)
                 return std::unexpected(std::move(name.error()));
             assetSourcePathsByName_.try_emplace(std::move(*name), std::cref(sourcePath));
@@ -1824,7 +1841,7 @@ std::expected<void, StarException> Assets::initialize_(RandomService& random, Lo
          {"font", AssetType::Font},
          {"bytes", AssetType::Bytes}}};
     for (auto const& script : *preloadScripts) {
-        auto typeName = script.get_string("type");
+        auto typeName = script.get<String>("type");
         if (!typeName)
             return std::unexpected(std::move(typeName.error()));
         auto lowerTypeName = typeName->to_lower();
@@ -1840,7 +1857,7 @@ std::expected<void, StarException> Assets::initialize_(RandomService& random, Lo
         if (!type)
             return std::unexpected(
                 AssetException::format("Unknown asset type '{}' in preload.config", *typeName));
-        auto path = script.get_string("path");
+        auto path = script.get<String>("path");
         if (!path)
             return std::unexpected(std::move(path.error()));
         auto components = AssetPath::split(*path);
@@ -2232,7 +2249,7 @@ std::expected<Json, StarException> Assets::json_(AssetPath path, bool persist) c
 std::expected<Json, StarException> Assets::fetch_json(Json const& v, String const& dir) const {
     if (!v.is_type(Json::Type::String))
         return v;
-    auto path = v.to_string();
+    auto path = v.as<String>();
     if (!path)
         return std::unexpected(std::move(path.error()));
     return json(AssetPath::relative_to(dir, *path));
@@ -2688,7 +2705,7 @@ Assets::parse_frames_specification_(Json const& frameConfig, String path) {
         if (!list)
             return std::unexpected(std::move(list.error()));
         for (auto const& pair : *list) {
-            auto parsedRect = json_to_recti(pair.second);
+            auto parsedRect = json_decode<RectI>(pair.second);
             if (!parsedRect)
                 return std::unexpected(std::move(parsedRect.error()));
             RectU rect(*parsedRect);
@@ -2710,7 +2727,7 @@ Assets::parse_frames_specification_(Json const& frameConfig, String path) {
         Vec2I beginValue{};
         auto beginResult = grid.find_ref("begin");
         if (beginResult) {
-            auto parsedBegin = json_to_vec2i(beginResult->get());
+            auto parsedBegin = json_decode<Vec2I>(beginResult->get());
             if (!parsedBegin)
                 return std::unexpected(std::move(parsedBegin.error()));
             beginValue = *parsedBegin;
@@ -2718,13 +2735,13 @@ Assets::parse_frames_specification_(Json const& frameConfig, String path) {
         auto sizeConfig = grid.get("size");
         if (!sizeConfig)
             return std::unexpected(std::move(sizeConfig.error()));
-        auto sizeResult = json_to_vec2i(sizeConfig->get());
+        auto sizeResult = json_decode<Vec2I>(sizeConfig->get());
         if (!sizeResult)
             return std::unexpected(std::move(sizeResult.error()));
         auto dimensionsConfig = grid.get("dimensions");
         if (!dimensionsConfig)
             return std::unexpected(std::move(dimensionsConfig.error()));
-        auto dimensionsResult = json_to_vec2i(dimensionsConfig->get());
+        auto dimensionsResult = json_decode<Vec2I>(dimensionsConfig->get());
         if (!dimensionsResult)
             return std::unexpected(std::move(dimensionsResult.error()));
         Vec2U begin(beginValue), size(*sizeResult), dimensions(*dimensionsResult);
@@ -2755,7 +2772,7 @@ Assets::parse_frames_specification_(Json const& frameConfig, String path) {
                     auto const& frame = (**row)[x];
                     if (frame.is_null())
                         continue;
-                    auto name = frame.to_string();
+                    auto name = frame.as<String>();
                     if (!name)
                         return std::unexpected(std::move(name.error()));
                     if (!name->empty())
@@ -2776,11 +2793,23 @@ Assets::parse_frames_specification_(Json const& frameConfig, String path) {
     if (!aliasesConfig)
         return std::unexpected(std::move(aliasesConfig.error()));
     if (*aliasesConfig && !(*aliasesConfig)->get().is_null()) {
-        auto aliases = (*aliasesConfig)->get().object_ref();
+        auto const& config = (*aliasesConfig)->get();
+        auto aliases = config.object_ref();
         if (!aliases)
-            return std::unexpected(std::move(aliases.error()));
+            return std::unexpected(json_diagnostic::element<JsonObject>(std::move(aliases.error()),
+                                                                        "aliases", config));
         auto const& definitions = aliases->get();
         using FrameName = std::reference_wrapper<String const>;
+        auto readAlias = [](String const& key,
+                            Json const& value) -> std::expected<FrameName, StarException> {
+            auto target = value.string_ref();
+            if (!target)
+                return std::unexpected(
+                    json_diagnostic::at(json_diagnostic::element<String>(std::move(target.error()),
+                                                                         key.utf8(), value),
+                                        "aliases"));
+            return target;
+        };
         HashMap<std::string_view, FrameName> compressed;
         std::vector<FrameName> aliasPath;
         for (auto const& [name, definition] : definitions) {
@@ -2789,7 +2818,7 @@ Assets::parse_frames_specification_(Json const& frameConfig, String path) {
                 continue;
             }
 
-            auto target = definition.string_ref();
+            auto target = readAlias(name, definition);
             if (!target)
                 return std::unexpected(std::move(target.error()));
             aliasPath.clear();
@@ -2815,7 +2844,7 @@ Assets::parse_frames_specification_(Json const& frameConfig, String path) {
                     return std::unexpected(AssetException(
                         Star::format("Infinite alias loop detected for alias '{}'", name)));
                 aliasPath.emplace_back(alias->first);
-                target = alias->second.string_ref();
+                target = readAlias(alias->first, alias->second);
                 if (!target)
                     return std::unexpected(std::move(target.error()));
             }

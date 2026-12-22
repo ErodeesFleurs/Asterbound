@@ -180,7 +180,7 @@ const GameTestRegistration INHERITED_PATCH_READS(
         ASSERT_TRUE(first) << first.error().what();
         auto original = (*first)->json("/target.json:state");
         ASSERT_TRUE(original) << original.error().what();
-        EXPECT_EQ(original->get_string("key"), "patched");
+        EXPECT_EQ(original->get<String>("key"), "patched");
         ASSERT_TRUE((*first)->json("/seed.json"));
         auto derived = (*first)->json("/derived.json");
         ASSERT_TRUE(derived);
@@ -215,7 +215,7 @@ const GameTestRegistration INHERITED_PATCH_READS(
             auto after = rebuilt->object_ptr();
             ASSERT_TRUE(before && after);
             EXPECT_NE(*after, *before);
-            EXPECT_EQ(rebuilt->get_bool("ok"), true);
+            EXPECT_EQ(rebuilt->get<bool>("ok"), true);
         }
         EXPECT_TRUE(dynamic.generationLocal);
         EXPECT_EQ((*second)->json("/dynamic.json:ordinal"), Json(1));
@@ -910,8 +910,8 @@ const GameTestRegistration REENTRANT_IMAGE_PATCH_CONTEXT(
         EXPECT_EQ((*image)->get(0, 0), (Vec4B{0, 0, 255, 255}));
         auto checked = (*assets)->json("/check.json");
         ASSERT_TRUE(checked) << checked.error().what();
-        EXPECT_EQ(checked->get_int("sum"), 32);
-        EXPECT_EQ(checked->get_int("calls"), 2);
+        EXPECT_EQ(checked->get<std::int64_t>("sum"), 32);
+        EXPECT_EQ(checked->get<std::int64_t>("calls"), 2);
     });
 
 const GameTestRegistration ASSETS_LUA_PATCH_PROVIDER(
@@ -1809,8 +1809,8 @@ const GameTestRegistration STAGED_PATCH_RESULTS(
         for (auto n : {8, 65536}) {
             auto result = (*assets)->json(Star::format("/text{}.json", n));
             ASSERT_TRUE(result) << result.error().what();
-            EXPECT_EQ(result->get_bool("changed"), true);
-            EXPECT_EQ(result->get_string("payload"), String(std::string(n, 'a')));
+            EXPECT_EQ(result->get<bool>("changed"), true);
+            EXPECT_EQ(result->get<String>("payload"), String(std::string(n, 'a')));
         }
         auto result = (*assets)->image("/staged.png");
         ASSERT_TRUE(result) << result.error().what();

@@ -91,11 +91,11 @@ AiDatabase::create(ResourceInputs<AiDatabase> const& inputs, Root& root) {
         if (!noCrew)
             return std::unexpected(std::move(noCrew.error()));
         result->noCrewSpeech_ = std::move(*noCrew);
-        auto charactersPerSecond = config->get_float("charactersPerSecond");
+        auto charactersPerSecond = config->get<float>("charactersPerSecond");
         if (!charactersPerSecond)
             return std::unexpected(std::move(charactersPerSecond.error()));
         result->animationConfig_.charactersPerSecond = *charactersPerSecond;
-        auto defaultAnimation = config->get_string("defaultAnimation");
+        auto defaultAnimation = config->get<String>("defaultAnimation");
         if (!defaultAnimation)
             return std::unexpected(std::move(defaultAnimation.error()));
         result->animationConfig_.defaultAnimation = std::move(*defaultAnimation);
@@ -103,7 +103,7 @@ AiDatabase::create(ResourceInputs<AiDatabase> const& inputs, Root& root) {
         if (!staticAnimation)
             return std::unexpected(std::move(staticAnimation.error()));
         result->animationConfig_.staticAnimation = std::move(*staticAnimation);
-        auto staticOpacity = config->get_float("staticOpacity");
+        auto staticOpacity = config->get<float>("staticOpacity");
         if (!staticOpacity)
             return std::unexpected(std::move(staticOpacity.error()));
         result->animationConfig_.staticOpacity = *staticOpacity;
@@ -111,7 +111,7 @@ AiDatabase::create(ResourceInputs<AiDatabase> const& inputs, Root& root) {
         if (!scanlineAnimation)
             return std::unexpected(std::move(scanlineAnimation.error()));
         result->animationConfig_.scanlineAnimation = std::move(*scanlineAnimation);
-        auto scanlineOpacity = config->get_float("scanlineOpacity");
+        auto scanlineOpacity = config->get<float>("scanlineOpacity");
         if (!scanlineOpacity)
             return std::unexpected(std::move(scanlineOpacity.error()));
         result->animationConfig_.scanlineOpacity = *scanlineOpacity;
@@ -217,13 +217,13 @@ String AiDatabase::default_animation() const {
 }
 
 std::expected<AiSpeech, StarException> AiDatabase::parse_speech_(Json const& v) {
-    auto animation = v.get_string("animation");
+    auto animation = v.get<String>("animation");
     if (!animation)
         return std::unexpected(std::move(animation.error()));
-    auto text = v.get_string("text");
+    auto text = v.get<String>("text");
     if (!text)
         return std::unexpected(std::move(text.error()));
-    auto speed = v.get_float("speedModifier", 1.0f);
+    auto speed = v.get<float>("speedModifier", 1.0f);
     if (!speed)
         return std::unexpected(std::move(speed.error()));
     return AiSpeech{std::move(*animation), std::move(*text), *speed};
@@ -231,13 +231,13 @@ std::expected<AiSpeech, StarException> AiDatabase::parse_speech_(Json const& v) 
 
 std::expected<AiDatabase::AiSpeciesParameters, StarException>
 AiDatabase::parse_species_parameters_(Json const& v) {
-    auto aiFrames = v.get_string("aiFrames");
+    auto aiFrames = v.get<String>("aiFrames");
     if (!aiFrames)
         return std::unexpected(std::move(aiFrames.error()));
-    auto portraitFrames = v.get_string("portraitFrames");
+    auto portraitFrames = v.get<String>("portraitFrames");
     if (!portraitFrames)
         return std::unexpected(std::move(portraitFrames.error()));
-    auto staticFrames = v.get_string("staticFrames");
+    auto staticFrames = v.get<String>("staticFrames");
     if (!staticFrames)
         return std::unexpected(std::move(staticFrames.error()));
     return AiSpeciesParameters{std::move(*aiFrames), std::move(*portraitFrames),
@@ -246,10 +246,10 @@ AiDatabase::parse_species_parameters_(Json const& v) {
 
 std::expected<AiSpeciesMissionText, StarException>
 AiDatabase::parse_species_mission_text_(Json const& vm) {
-    auto button = vm.get_string("buttonText");
+    auto button = vm.get<String>("buttonText");
     if (!button)
         return std::unexpected(std::move(button.error()));
-    auto repeat = vm.get_string("repeatButtonText");
+    auto repeat = vm.get<String>("repeatButtonText");
     if (!repeat)
         return std::unexpected(std::move(repeat.error()));
     auto speechConfig = vm.get("selectSpeech", {});
@@ -262,19 +262,19 @@ AiDatabase::parse_species_mission_text_(Json const& vm) {
 }
 
 std::expected<AiMission, StarException> AiDatabase::parse_mission_(Json const& vm) {
-    auto name = vm.get_string("missionName");
+    auto name = vm.get<String>("missionName");
     if (!name)
         return std::unexpected(std::move(name.error()));
-    auto world = vm.get_string("missionWorld");
+    auto world = vm.get<String>("missionWorld");
     if (!world)
         return std::unexpected(std::move(world.error()));
-    auto warpAnimation = vm.opt_string("warpAnimation");
+    auto warpAnimation = vm.opt<String>("warpAnimation");
     if (!warpAnimation)
         return std::unexpected(std::move(warpAnimation.error()));
-    auto warpDeploy = vm.opt_bool("warpDeploy");
+    auto warpDeploy = vm.opt<bool>("warpDeploy");
     if (!warpDeploy)
         return std::unexpected(std::move(warpDeploy.error()));
-    auto icon = vm.get_string("icon");
+    auto icon = vm.get<String>("icon");
     if (!icon)
         return std::unexpected(std::move(icon.error()));
     AiMission mission;

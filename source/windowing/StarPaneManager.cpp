@@ -1,6 +1,7 @@
 import std;
 import star.format;
 import star.json;
+import star.json_codec;
 import star.json_extra;
 import star.math_common;
 import star.vector;
@@ -41,12 +42,12 @@ std::expected<void, StarException> PaneManager::initialize_pane_manager() {
     if (!config)
         return std::unexpected(std::move(config.error()));
     auto field = [&](String const& key) { return json_detail::require_field(*config, key); };
-    auto number = [](auto value) { return value.get().to_float(); };
+    auto number = [](auto value) { return value.get().template as<float>(); };
     auto radius = field("tooltipMouseoverRadius").and_then(number);
     if (!radius)
         return std::unexpected(std::move(radius.error()));
     auto offset = field("tooltipMouseoverOffset").and_then([](auto value) {
-        return json_to_vec2i(value.get());
+        return json_decode<Vec2I>(value.get());
     });
     if (!offset)
         return std::unexpected(std::move(offset.error()));

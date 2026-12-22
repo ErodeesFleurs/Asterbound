@@ -59,9 +59,9 @@ const GameTestRegistration PARTICLE_JSON_NAMES(
         EXPECT_EQ(defaults->layer, Particle::Layer::Middle);
         auto defaultJson = defaults->to_json();
         ASSERT_TRUE(defaultJson) << defaultJson.error().what();
-        EXPECT_EQ(defaultJson->get_string("type"), String("variance"));
-        EXPECT_EQ(defaultJson->get_string("destructionAction"), String("none"));
-        EXPECT_EQ(defaultJson->get_string("layer"), String("middle"));
+        EXPECT_EQ(defaultJson->get<String>("type"), String("variance"));
+        EXPECT_EQ(defaultJson->get<String>("destructionAction"), String("none"));
+        EXPECT_EQ(defaultJson->get<String>("layer"), String("middle"));
 
         auto configured =
             Particle::create(fixture.root(), JsonObject{{"type", "EmBeR"},
@@ -78,9 +78,9 @@ const GameTestRegistration PARTICLE_JSON_NAMES(
         EXPECT_TRUE(configured->collidesLiquid);
         auto stored = configured->to_json();
         ASSERT_TRUE(stored) << stored.error().what();
-        EXPECT_EQ(stored->get_string("type"), String("ember"));
-        EXPECT_EQ(stored->get_string("destructionAction"), String("shrink"));
-        EXPECT_EQ(stored->get_string("layer"), String("front"));
+        EXPECT_EQ(stored->get<String>("type"), String("ember"));
+        EXPECT_EQ(stored->get<String>("destructionAction"), String("shrink"));
+        EXPECT_EQ(stored->get<String>("layer"), String("front"));
         auto restored = Particle::create(fixture.root(), *stored);
         ASSERT_TRUE(restored) << restored.error().what();
         auto restoredJson = restored->to_json();
@@ -739,7 +739,8 @@ const GameTestRegistration PARTICLE_FRAME_BATCHES(
                 ASSERT_EQ(a.animation.has_value(), b.animation.has_value()) << i;
                 if (b.animation)
                     ASSERT_EQ(a.animation->playback_state().timer,
-                              b.animation->playback_state().timer) << i;
+                              b.animation->playback_state().timer)
+                        << i;
             }
         };
 

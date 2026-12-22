@@ -3,6 +3,7 @@ import std;
 import star.format;
 import star.type_identity;
 import star.json;
+import star.json_codec;
 import star.json_extra;
 import star.math_common;
 import star.algorithm;
@@ -267,8 +268,7 @@ InspectionTool::create(Root& root, Json const& config, String const& directory,
     auto initialized = item->initialize(config, directory, parameters);
     if (!initialized)
         return std::unexpected(std::move(initialized.error()));
-    auto image =
-        item->instance_value("image").and_then([](Json const& value) { return value.to_string(); });
+    auto image = item->instance_value("image").and_then(&Json::as<String>);
     if (!image)
         return std::unexpected(std::move(image.error()));
     item->image_ = AssetPath::relative_to(directory, *image);
@@ -280,8 +280,7 @@ InspectionTool::create(Root& root, Json const& config, String const& directory,
     for (auto const& [key, target] :
          {std::pair{std::string_view("showHighlights"), std::ref(item->showHighlights_)},
           std::pair{std::string_view("allowScanning"), std::ref(item->allowScanning_)}}) {
-        auto value =
-            item->instance_value(key).and_then([](Json const& value) { return value.to_bool(); });
+        auto value = item->instance_value(key).and_then(&Json::as<bool>);
         if (!value)
             return std::unexpected(std::move(value.error()));
         target.get() = *value;
@@ -293,26 +292,20 @@ InspectionTool::create(Root& root, Json const& config, String const& directory,
     for (auto const& [key, target] :
          {std::pair{std::string_view("inspectionAngles"), std::ref(item->inspectionAngles_)},
           std::pair{std::string_view("inspectionRanges"), std::ref(item->inspectionRanges_)}}) {
-        auto value = item->instance_value(key).and_then(json_to_vec2f);
+        auto value = item->instance_value(key).and_then(json_decode<Vec2F>);
         if (!value)
             return std::unexpected(std::move(value.error()));
         target.get() = *value;
     }
-    auto ambient = item->instance_value("ambientInspectionRadius").and_then([](Json const& value) {
-        return value.to_float();
-    });
+    auto ambient = item->instance_value("ambientInspectionRadius").and_then(&Json::as<float>);
     if (!ambient)
         return std::unexpected(std::move(ambient.error()));
     item->ambientInspectionRadius_ = *ambient;
-    auto spaces = item->instance_value("fullInspectionSpaces").and_then([](Json const& value) {
-        return value.to_uint();
-    });
+    auto spaces = item->instance_value("fullInspectionSpaces").and_then(&Json::as<std::uint64_t>);
     if (!spaces)
         return std::unexpected(std::move(spaces.error()));
     item->fullInspectionSpaces_ = *spaces;
-    auto minimum = item->instance_value("minimumInspectionLevel").and_then([](Json const& value) {
-        return value.to_float();
-    });
+    auto minimum = item->instance_value("minimumInspectionLevel").and_then(&Json::as<float>);
     if (!minimum)
         return std::unexpected(std::move(minimum.error()));
     item->minimumInspectionLevel_ = *minimum;
@@ -621,13 +614,12 @@ InspectionTool::inspection_failure_text_(String const& failureType, String const
     auto contains = failureText->contains(species);
     if (!contains)
         return std::unexpected(std::move(contains.error()));
-    auto options = failureText->get_array(*contains ? species : String("default"));
+    auto options = failureText->get<JsonArray>(*contains ? species : String("default"));
     if (!options)
         return std::unexpected(std::move(options.error()));
     auto option = options->wrap(root().random().next_u64());
     if (!option)
         return std::unexpected(std::move(option.error()));
-    return option->get().to_string();
+    return option->get().as<String>();
 }
-
 }  // namespace Star

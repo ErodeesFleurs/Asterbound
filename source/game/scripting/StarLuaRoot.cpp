@@ -100,7 +100,7 @@ std::expected<void, StarException> LuaRoot::restart() {
     auto safeScripts = (*configuration)->get("safeScripts");
     if (!safeScripts)
         return std::unexpected(std::move(safeScripts.error()));
-    auto safe = safeScripts->to_bool();
+    auto safe = safeScripts->as<bool>();
     if (!safe)
         return std::unexpected(std::move(safe.error()));
     auto engine = LuaEngine::create(*safe);
@@ -124,25 +124,25 @@ std::expected<void, StarException> LuaRoot::restart() {
     auto recursion = (*configuration)->get("scriptRecursionLimit");
     if (!recursion)
         return std::unexpected(std::move(recursion.error()));
-    auto recursionLimit = recursion->to_uint();
+    auto recursionLimit = recursion->as<std::uint64_t>();
     if (!recursionLimit)
         return std::unexpected(std::move(recursionLimit.error()));
     auto instruction = (*configuration)->get("scriptInstructionLimit");
     if (!instruction)
         return std::unexpected(std::move(instruction.error()));
-    auto instructionLimit = instruction->to_uint();
+    auto instructionLimit = instruction->as<std::uint64_t>();
     if (!instructionLimit)
         return std::unexpected(std::move(instructionLimit.error()));
     auto profiling = (*configuration)->get("scriptProfilingEnabled");
     if (!profiling)
         return std::unexpected(std::move(profiling.error()));
-    auto profilingEnabled = profiling->to_bool();
+    auto profilingEnabled = profiling->as<bool>();
     if (!profilingEnabled)
         return std::unexpected(std::move(profilingEnabled.error()));
     auto interval = (*configuration)->get("scriptInstructionMeasureInterval");
     if (!interval)
         return std::unexpected(std::move(interval.error()));
-    auto measureInterval = interval->to_uint();
+    auto measureInterval = interval->as<std::uint64_t>();
     if (!measureInterval)
         return std::unexpected(std::move(measureInterval.error()));
     (*engine)->set_recursion_limit(*recursionLimit);

@@ -157,7 +157,7 @@ TEST(ChatWire, JsonAcceptsOnlyExactRepresentableConnectionIds) {
           Json(std::numeric_limits<double>::quiet_NaN()), Json("1"), Json(true), Json(JsonArray{})})
         EXPECT_FALSE(parseId(value))
             << value.type_name().utf8()
-            << ", binary64 = " << std::bit_cast<std::uint64_t>(value.to_double().value_or(0.0));
+            << ", binary64 = " << std::bit_cast<std::uint64_t>(value.as<double>().value_or(0.0));
 }
 
 }  // namespace

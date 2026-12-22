@@ -11,6 +11,7 @@ import star.format;
 import star.game_test;
 import star.input_event;
 import star.json;
+import star.json_codec;
 import star.key_bindings;
 import star.list;
 import star.rect;
@@ -2815,9 +2816,9 @@ void exercise_unavailable_audio(GameTest& fixture, Application const& applicatio
     ASSERT_TRUE(voice.init());
     ASSERT_TRUE(voice.update(0));
     auto saved = voice.save_json();
-    EXPECT_TRUE(saved.get_bool("enabled").value_or(false));
-    EXPECT_TRUE(saved.get_bool("inputEnabled").value_or(false));
-    EXPECT_EQ(saved.get_string("deviceName").value_or(String()), "absent microphone");
+    EXPECT_TRUE(saved.get<bool>("enabled").value_or(false));
+    EXPECT_TRUE(saved.get<bool>("inputEnabled").value_or(false));
+    EXPECT_EQ(saved.get<String>("deviceName").value_or(String()), "absent microphone");
     EXPECT_FALSE(controller->close_audio_input_device());
 }
 
@@ -2839,8 +2840,8 @@ void exercise_unavailable_microphone(GameTest& fixture, Application const& appli
     ASSERT_TRUE(voice.init());
     EXPECT_FALSE(controller->close_audio_input_device());
     auto saved = voice.save_json();
-    EXPECT_TRUE(saved.get_bool("inputEnabled").value_or(false));
-    EXPECT_EQ(saved.get_string("deviceName").value_or(String()), devices.front());
+    EXPECT_TRUE(saved.get<bool>("inputEnabled").value_or(false));
+    EXPECT_EQ(saved.get<String>("deviceName").value_or(String()), devices.front());
 
     ASSERT_TRUE(
         SDL_SetHintWithPriority(SDL_HINT_AUDIO_DISK_INPUT_FILE, "/dev/zero", SDL_HINT_OVERRIDE));
@@ -3847,8 +3848,9 @@ void exercise_character_focus_handoff(GameTest& fixture, Application const& appl
     auto mainGridName =
         (*assets)
             ->json("/interface/windowconfig/playerinventory.config:bagConfig.mainBag.itemGrid")
-            .and_then([](Json const& name) { return name.to_string(); });
-    auto hitBox = (*assets)->json("/interface.config:itemDraggableArea").and_then(json_to_recti);
+            .and_then(&Json::as<String>);
+    auto hitBox =
+        (*assets)->json("/interface.config:itemDraggableArea").and_then(json_decode<RectI>);
     ASSERT_TRUE(mainGridName && hitBox);
     auto clickFirstSlot = [&](ItemGridWidget& grid,
                               MouseButton button) -> std::expected<bool, StarException> {
@@ -3957,9 +3959,7 @@ void exercise_character_focus_handoff(GameTest& fixture, Application const& appl
     auto blocker = (*items)->item(*blockerDescriptor);
     ASSERT_TRUE(blocker) << blocker.error().what();
     auto bagDefinitions =
-        (*assets)->json("/player.config:inventory.itemBags").and_then([](Json const& value) {
-            return value.to_object();
-        });
+        (*assets)->json("/player.config:inventory.itemBags").and_then(&Json::as<JsonObject>);
     ASSERT_TRUE(bagDefinitions) << bagDefinitions.error().what();
     for (auto const& [name, definition] : *bagDefinitions) {
         auto allowed = primaryInventory->item_allowed_in_bag(*draggedItem, name);
@@ -5480,8 +5480,8 @@ const GameTestRegistration VOICE_SETTINGS(
         ASSERT_TRUE(initialized) << initialized.error().what();
         auto expectState = [&](String const& input, String const& channel, int channels) {
             auto saved = voice.save_json();
-            auto inputName = saved.get_string("inputMode");
-            auto channelName = saved.get_string("channelMode");
+            auto inputName = saved.get<String>("inputMode");
+            auto channelName = saved.get<String>("channelMode");
             ASSERT_TRUE(inputName);
             ASSERT_TRUE(channelName);
             EXPECT_EQ(*inputName, input);
@@ -7323,7 +7323,7 @@ void exercise_offset_grid(GameTest& fixture, Application const& application) {
     ASSERT_TRUE(context) << context.error().what();
     auto assets = root.assets();
     ASSERT_TRUE(assets);
-    auto area = (*assets)->json("/interface.config:itemDraggableArea").and_then(json_to_recti);
+    auto area = (*assets)->json("/interface.config:itemDraggableArea").and_then(json_decode<RectI>);
     ASSERT_TRUE(area);
     auto database = root.content().get<ItemDatabase>();
     ASSERT_TRUE(database);
@@ -9247,17 +9247,17 @@ void exercise_editor_metrics(GameTest& fixture, Application const& application) 
     ASSERT_TRUE(multiline);
     auto state = (*multiline)->editor_state();
     ASSERT_TRUE(state);
-    EXPECT_EQ(state->get_string("displayText").value_or(String()), "界↵é↵");
+    EXPECT_EQ(state->get<String>("displayText").value_or(String()), "界↵é↵");
     (*multiline)->set_hidden(true);
     ASSERT_TRUE((*multiline)->set_cursor_position(3));
     (*multiline)->set_text_style(style);
     auto masked = (*multiline)->editor_state();
     ASSERT_TRUE(masked);
-    EXPECT_EQ(masked->get_string("displayText").value_or(String()), "****");
+    EXPECT_EQ(masked->get<String>("displayText").value_or(String()), "****");
     ASSERT_TRUE(gui.set_text_style(style));
     auto stars = gui.string_width("***");
     ASSERT_TRUE(stars);
-    EXPECT_FLOAT_EQ(masked->get_float("cursorOffset").value_or(-1), *stars / 1.5f);
+    EXPECT_FLOAT_EQ(masked->get<float>("cursorOffset").value_or(-1), *stars / 1.5f);
 
     ASSERT_TRUE(editor.focus());
     editor.set_max_width(4);
@@ -9589,7 +9589,7 @@ void exercise_chat_history(GameTest& fixture, Application const& application) {
     ASSERT_TRUE(assets);
     auto config = (*assets)->json("/interface/asterbound/chat/chat.config");
     ASSERT_TRUE(config);
-    auto scripts = config->get_array("scripts");
+    auto scripts = config->get<JsonArray>("scripts");
     ASSERT_TRUE(scripts);
     scripts->push_back("/observe-chat.lua");
     auto augmented = config->set("scripts", std::move(*scripts));
@@ -10862,12 +10862,12 @@ const GameTestRegistration SCRIPT_INPUT_EDITOR(
         auto action = pane.call("read", {});
         ASSERT_TRUE(action) << action.error().what();
         ASSERT_TRUE(*action);
-        auto actions = (**action).get_array("actions");
+        auto actions = (**action).get<JsonArray>("actions");
         ASSERT_TRUE(actions) << actions.error().what();
         EXPECT_EQ(*actions, (JsonArray{"ChatStop"}));
         auto release = pane.input_json(KeyUpEvent{Key::Backspace});
         ASSERT_TRUE(release) << release.error().what();
-        auto releaseActions = release->get_array("actions");
+        auto releaseActions = release->get<JsonArray>("actions");
         ASSERT_TRUE(releaseActions) << releaseActions.error().what();
         EXPECT_TRUE(releaseActions->empty());
         auto committed = pane.send_event(TextInputEvent{"🙂"});
@@ -12573,7 +12573,7 @@ const GameTestRegistration BOOKMARK_EDITOR(
         ASSERT_TRUE(assets) << assets.error().what();
         auto config = (*assets)->json("/interface/asterbound/bookmarks/bookmarkeditor.config");
         ASSERT_TRUE(config) << config.error().what();
-        auto paneConfig = config->to_object();
+        auto paneConfig = config->as<JsonObject>();
         ASSERT_TRUE(paneConfig) << paneConfig.error().what();
         auto textboxLayout =
             (*assets)->json("/interface/windowconfig/editbookmark.config:paneLayout.name");
@@ -12782,7 +12782,7 @@ const GameTestRegistration POPUP_PRESENTATION(
         ASSERT_TRUE(assets) << assets.error().what();
         auto config = (*assets)->json("/interface/asterbound/popup/popup.config");
         ASSERT_TRUE(config) << config.error().what();
-        auto paneConfig = config->to_object();
+        auto paneConfig = config->as<JsonObject>();
         ASSERT_TRUE(paneConfig) << paneConfig.error().what();
         // Glyph layout/images require the GUI fixture. Use a real native TextBox as
         // the text sink here; pane.setTitle remains the actual native Pane binding.
@@ -12826,7 +12826,7 @@ const GameTestRegistration POPUP_PRESENTATION(
         ASSERT_TRUE(popup->call("showPopup", {JsonObject{{"message", "Random default"}}}));
         auto defaults = (*assets)->json("/interface/windowconfig/popup.config:onShowSound");
         ASSERT_TRUE(defaults) << defaults.error().what();
-        auto defaultSounds = defaults->to_array();
+        auto defaultSounds = defaults->as<JsonArray>();
         ASSERT_TRUE(defaultSounds) << defaultSounds.error().what();
         if (defaultSounds->empty()) {
             EXPECT_EQ(sounds.size(), 1u);
@@ -12915,7 +12915,7 @@ const GameTestRegistration SONGBOOK_PRESENTATION(
         ASSERT_TRUE(assets) << assets.error().what();
         auto config = (*assets)->json("/interface/asterbound/songbook/songbook.config");
         ASSERT_TRUE(config) << config.error().what();
-        auto paneConfig = config->to_object();
+        auto paneConfig = config->as<JsonObject>();
         ASSERT_TRUE(paneConfig) << paneConfig.error().what();
         // Use production Lua, real asset services, ListWidget and TextBox bindings.
         // Renderer-only imagery/labels stay in the GUI smoke; row text uses TextBox.
@@ -12964,7 +12964,7 @@ const GameTestRegistration SONGBOOK_PRESENTATION(
         ASSERT_TRUE(pane->call("search", {}));
         StringList visibleResources;
         for (std::size_t index = 0; index < (*list)->list_size(); ++index) {
-            auto path = (*list)->item_at(index)->data().to_string();
+            auto path = (*list)->item_at(index)->data().as<String>();
             ASSERT_TRUE(path) << path.error().what();
             visibleResources.push_back(std::move(*path));
         }
@@ -13017,7 +13017,7 @@ const GameTestRegistration SONGBOOK_PRESENTATION(
         ASSERT_TRUE(pane->call("update", {}));
         visibleResources.clear();
         for (std::size_t index = 0; index < (*list)->list_size(); ++index) {
-            auto path = (*list)->item_at(index)->data().to_string();
+            auto path = (*list)->item_at(index)->data().as<String>();
             ASSERT_TRUE(path) << path.error().what();
             visibleResources.push_back(std::move(*path));
         }
@@ -13035,7 +13035,7 @@ const GameTestRegistration SONGBOOK_PRESENTATION(
         ASSERT_TRUE(panes.display_pane(PaneLayer::Window, pane, {}));
         visibleResources.clear();
         for (std::size_t index = 0; index < (*list)->list_size(); ++index) {
-            auto path = (*list)->item_at(index)->data().to_string();
+            auto path = (*list)->item_at(index)->data().as<String>();
             ASSERT_TRUE(path);
             visibleResources.push_back(std::move(*path));
         }
@@ -13667,7 +13667,7 @@ const GameTestRegistration CODEX_PRESENTATION(
         ASSERT_TRUE(assets) << assets.error().what();
         auto config = (*assets)->json("/interface/asterbound/codex/codex.config");
         ASSERT_TRUE(config) << config.error().what();
-        auto paneConfig = config->to_object();
+        auto paneConfig = config->as<JsonObject>();
         ASSERT_TRUE(paneConfig) << paneConfig.error().what();
         paneConfig->set("gui", JsonObject{});
         paneConfig->set("scripts",
@@ -14086,7 +14086,7 @@ const GameTestRegistration QUEST_TRACKER_PRESENTATION(
         ASSERT_TRUE(assets) << assets.error().what();
         auto style = (*assets)->json("/interface/questtracker/questtracker.config");
         ASSERT_TRUE(style) << style.error().what();
-        auto layoutJson = style->get_object("paneLayout");
+        auto layoutJson = style->get<JsonObject>("paneLayout");
         ASSERT_TRUE(layoutJson) << layoutJson.error().what();
         auto progressLayout = style->query("paneLayout.questProgress");
         ASSERT_TRUE(progressLayout) << progressLayout.error().what();
@@ -14097,7 +14097,7 @@ const GameTestRegistration QUEST_TRACKER_PRESENTATION(
         layoutJson->erase("lblQuestObjectiveList");
         auto config = (*assets)->json("/interface/asterbound/questtracker/questtracker.config");
         ASSERT_TRUE(config) << config.error().what();
-        auto paneConfig = config->to_object();
+        auto paneConfig = config->as<JsonObject>();
         ASSERT_TRUE(paneConfig) << paneConfig.error().what();
         paneConfig->set("gui", *layoutJson);
         auto createdPane = ScriptTestPane::create(**context, Json(*paneConfig));
@@ -14143,7 +14143,7 @@ const GameTestRegistration QUEST_TRACKER_PRESENTATION(
         EXPECT_EQ((*progress)->drawing_offset(), (Vec2I{0, -(*frame)->size()[1]}));
         auto frameImage = (*compassFrame)->image();
         ASSERT_TRUE(frameImage) << frameImage.error().what();
-        EXPECT_EQ(*frameImage, *style->get_string("expandedCompassFrameImage"));
+        EXPECT_EQ(*frameImage, *style->get<String>("expandedCompassFrameImage"));
 
         // Widget hit testing uses the drawing area established by rendering. Exercise
         // real pointer boundaries in the GL smoke, not an undrawn headless widget.
@@ -14189,10 +14189,10 @@ const GameTestRegistration QUEST_TRACKER_PRESENTATION(
         ASSERT_TRUE(pane->tick(1.0f / 60));
         auto compactCompass = (*compassFrame)->image();
         ASSERT_TRUE(compactCompass) << compactCompass.error().what();
-        EXPECT_EQ(*compactCompass, *style->get_string("compassFrameImage"));
+        EXPECT_EQ(*compactCompass, *style->get<String>("compassFrameImage"));
 
-        auto acceleration = style->get_float("compassAcceleration");
-        auto friction = style->get_float("compassFriction");
+        auto acceleration = style->get<float>("compassAcceleration");
+        auto friction = style->get<float>("compassFriction");
         ASSERT_TRUE(acceleration && friction);
         float direction = 0, speed = 0;
         for (float target : {6.2f, 0.01f, 3.2f, -3.2f, 0.0f}) {
@@ -14608,7 +14608,7 @@ const GameTestRegistration QUEST_LOG_PRESENTATION(
         ASSERT_TRUE(assets);
         auto config = (*assets)->json("/interface/asterbound/questlog/questlog.config");
         ASSERT_TRUE(config) << config.error().what();
-        auto paneConfig = config->to_object();
+        auto paneConfig = config->as<JsonObject>();
         ASSERT_TRUE(paneConfig);
         paneConfig->set("gui", JsonObject{});
         auto createdPane = ScriptTestPane::create(**context, *paneConfig);
@@ -14797,7 +14797,7 @@ const GameTestRegistration QUEST_LOG_PRESENTATION(
         // Quest allocation with the same ID must also invalidate revision caches.
         auto storedA = VersionedJson::from_json(storedQuests["zzlog-a"]);
         ASSERT_TRUE(storedA) << storedA.error().what();
-        auto aData = storedA->content.to_object();
+        auto aData = storedA->content.as<JsonObject>();
         ASSERT_TRUE(aData);
         aData->set("text", "Replacement body");
         aData->set("portraitTitles", JsonObject{{"Objective", "Replacement portrait"}});
@@ -15210,9 +15210,7 @@ const GameTestRegistration QUEST_DIALOGS(
             return child && *child ? (*child)->get_text() : String{};
         };
         auto token = [&]() {
-            return pane->config().query("questDialog.token").and_then([](Json const& value) {
-                return value.to_uint();
-            });
+            return pane->config().query("questDialog.token").and_then(&Json::as<std::uint64_t>);
         };
         auto blocker = Pane::create(**context);
         ASSERT_TRUE(blocker);
@@ -15296,7 +15294,7 @@ const GameTestRegistration QUEST_DIALOGS(
         EXPECT_TRUE(domain->dialog_valid(*completionToken));
         auto resolved = domain->dialog_cinema(*completionToken);
         ASSERT_TRUE(resolved) << resolved.error().what();
-        EXPECT_EQ(resolved->get_bool("suppressInput"), true);
+        EXPECT_EQ(resolved->get<bool>("suppressInput"), true);
         ASSERT_TRUE(pane->call("close"));
         EXPECT_TRUE((*cinematic)->suppress_input());
         EXPECT_EQ(cinemaLoads, 1);
@@ -15311,7 +15309,7 @@ const GameTestRegistration QUEST_DIALOGS(
         ASSERT_TRUE(offerToken);
         auto repeatView = domain->pending_dialog("offer");
         ASSERT_TRUE(repeatView);
-        EXPECT_EQ(repeatView->get_uint("token"), *offerToken);
+        EXPECT_EQ(repeatView->get<std::uint64_t>("token"), *offerToken);
         auto objective = pane->fetch_child<ImageWidget>("objectivePortraitImage");
         ASSERT_TRUE(objective && *objective);
         EXPECT_NE((*objective)->size(), Vec2I{});
@@ -15485,7 +15483,7 @@ const GameTestRegistration QUEST_DIALOGS(
         ASSERT_TRUE(replace("zzdialog-offer", "Offer"));
         auto errorView = domain->pending_dialog("offer");
         ASSERT_TRUE(errorView);
-        auto errorToken = errorView->get_uint("token");
+        auto errorToken = errorView->get<std::uint64_t>("token");
         ASSERT_TRUE(errorToken);
         ASSERT_TRUE(controller->eval<LuaValue>("player.setProperty('zzdialogThrow', true)"));
         // A failed quest hook is isolated; the dialog decision and cleanup complete.
@@ -15536,7 +15534,7 @@ const GameTestRegistration PLANET_TEXT_PRESENTATION(
         EXPECT_TRUE(*available);
         auto config = (*assets)->json("/interface/asterbound/planettext/planettext.config");
         ASSERT_TRUE(config);
-        auto paneConfig = config->to_object();
+        auto paneConfig = config->as<JsonObject>();
         ASSERT_TRUE(paneConfig);
         // Real LabelWidget construction requires renderInit, even for an empty
         // string. Use a real native TextBox for text/visibility policy, not a mock
@@ -15670,7 +15668,7 @@ const GameTestRegistration PLANET_TEXT_PRESENTATION(
                 return testing::AssertionFailure() << timer.error().what();
             if (!*timer)
                 return testing::AssertionFailure() << "Missing planet countdown";
-            auto timerValue = (**timer).to_float();
+            auto timerValue = (**timer).as<float>();
             if (!timerValue)
                 return testing::AssertionFailure() << timerValue.error().what();
             if (*timerValue != expected.remaining)
@@ -15683,7 +15681,7 @@ const GameTestRegistration PLANET_TEXT_PRESENTATION(
                     return testing::AssertionFailure() << actual.error().what();
                 if (!*actual)
                     return testing::AssertionFailure() << "Missing planet alpha";
-                auto actualAlpha = (**actual).to_float();
+                auto actualAlpha = (**actual).as<float>();
                 if (!actualAlpha)
                     return testing::AssertionFailure() << actualAlpha.error().what();
                 if (*actualAlpha != alpha)
@@ -15853,7 +15851,7 @@ const GameTestRegistration NOTIFICATION_PRESENTATION(
 
         auto maximum = (*assets)->json("/interface.config:maxMessageCount");
         ASSERT_TRUE(maximum);
-        auto capacity = maximum->to_uint();
+        auto capacity = maximum->as<std::uint64_t>();
         ASSERT_TRUE(capacity);
         ASSERT_TRUE(pane->evaluate(
             Star::format("for index=1,{} do push({{text=tostring(index),cooldown=100}}) end",
@@ -15914,7 +15912,7 @@ const GameTestRegistration MAINBAR_GEOMETRY(
         ASSERT_TRUE(config);
         auto sizeJson = config->get("size");
         ASSERT_TRUE(sizeJson);
-        auto barSize = json_to_vec2i(*sizeJson);
+        auto barSize = sizeJson->as<Vec2I>();
         ASSERT_TRUE(barSize);
         auto luaRoot = LuaRoot::create(fixture.root());
         ASSERT_TRUE(luaRoot);
@@ -15940,7 +15938,7 @@ const GameTestRegistration MAINBAR_GEOMETRY(
                     ASSERT_TRUE(button);
                     auto polygonJson = button->get("poly");
                     ASSERT_TRUE(polygonJson);
-                    auto original = json_to_polyi(*polygonJson);
+                    auto original = polygonJson->as<PolyI>();
                     ASSERT_TRUE(original);
                     PolyF polygon(*original);
                     polygon.translate(origin);

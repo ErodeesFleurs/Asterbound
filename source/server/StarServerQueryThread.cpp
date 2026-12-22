@@ -6,6 +6,7 @@ import star.configuration;
 import star.data_stream;
 import star.data_stream_devices;
 import star.format;
+import star.json;
 import star.host_address;
 import star.list;
 import star.logging;
@@ -42,13 +43,13 @@ ServerQueryThread::create(UniverseServer& universe, HostAddressWithPort const& b
     auto maxPlayers = (*configuration)->get("maxPlayers");
     if (!maxPlayers)
         return std::unexpected(std::move(maxPlayers.error()));
-    auto count = maxPlayers->to_uint();
+    auto count = maxPlayers->as<std::uint64_t>();
     if (!count)
         return std::unexpected(std::move(count.error()));
     auto name = (*configuration)->get("serverName");
     if (!name)
         return std::unexpected(std::move(name.error()));
-    auto text = name->to_string();
+    auto text = name->as<String>();
     if (!text)
         return std::unexpected(std::move(text.error()));
     return std::unique_ptr<ServerQueryThread>(

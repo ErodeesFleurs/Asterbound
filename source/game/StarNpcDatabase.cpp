@@ -1,6 +1,8 @@
 import star.inventory_types;
 import star.json_extra;
 import star.json;
+import star.json_fields;
+import star.vector;
 import star.data_stream_extra;
 import star.string;
 import star.random;
@@ -122,33 +124,34 @@ namespace {
 
 std::expected<void, StarException> read_script_config(NpcVariant& variant, Json const& config,
                                                       bool generating = false) {
-    auto scripts = config.get("scripts").and_then(json_to_string_list);
-    if (!scripts)
-        return std::unexpected(std::move(scripts.error()));
-    if (generating) {
-        auto initialScriptDelta = config.get_uint("initialScriptDelta", 5);
-        if (!initialScriptDelta)
-            return std::unexpected(std::move(initialScriptDelta.error()));
-        variant.initialScriptDelta = *initialScriptDelta;
-    }
-    auto scriptConfig = config.get("scriptConfig");
-    if (!scriptConfig)
-        return std::unexpected(std::move(scriptConfig.error()));
-    variant.scripts = std::move(*scripts);
-    variant.scriptConfig = std::move(*scriptConfig);
+    using namespace json_fields;
+    StringList scripts;
+    auto fields = generating
+        ? read_fields(config, required("scripts", scripts),
+                      defaulted("initialScriptDelta", variant.initialScriptDelta, 5u,
+                                json_decode<std::uint64_t>),
+                      required("scriptConfig", variant.scriptConfig))
+        : read_fields(config, required("scripts", scripts),
+                      required("scriptConfig", variant.scriptConfig));
+    if (!fields)
+        return std::unexpected(std::move(fields.error()));
+    variant.scripts = std::move(scripts);
     return {};
 }
 
 std::expected<void, StarException> read_movement_and_status(ContentSnapshot const& content,
                                                             NpcVariant& variant, Json const& config,
                                                             bool disk = false) {
-    auto movement = config.get("movementParameters", {});
-    if (!movement)
-        return std::unexpected(std::move(movement.error()));
-    auto status =
-        disk ? config.get("statusControllerSettings", {}) : config.get("statusControllerSettings");
-    if (!status)
-        return std::unexpected(std::move(status.error()));
+    using namespace json_fields;
+    Json movement;
+    Json status;
+    auto settings = disk
+        ? read_fields(config, if_present("movementParameters", movement),
+                      if_present("statusControllerSettings", status))
+        : read_fields(config, if_present("movementParameters", movement),
+                      required("statusControllerSettings", status));
+    if (!settings)
+        return std::unexpected(std::move(settings.error()));
     auto functions = content.get<FunctionDatabase>();
     if (!functions)
         return std::unexpected(std::move(functions.error()));
@@ -167,51 +170,52 @@ std::expected<void, StarException> read_movement_and_status(ContentSnapshot cons
     auto energy = multiplier("npcLevelEnergyMultiplier");
     if (!energy)
         return std::unexpected(std::move(energy.error()));
-    auto effects = config.get("innateStatusEffects", JsonArray()).and_then([](Json const& effects) {
-        return json_to_list<PersistentStatusEffect>(effects, json_to_persistent_status_effect);
-    });
-    if (!effects)
-        return std::unexpected(std::move(effects.error()));
-    auto touchDamage = config.get("touchDamage", {});
-    if (!touchDamage)
-        return std::unexpected(std::move(touchDamage.error()));
+    List<PersistentStatusEffect> effects;
+    Json touchDamage;
+    auto combat = read_fields(
+        config, if_present("innateStatusEffects", effects, [](Json const& value) {
+            return json_to_list<PersistentStatusEffect>(value, json_to_persistent_status_effect);
+        }),
+        if_present("touchDamage", touchDamage));
+    if (!combat)
+        return std::unexpected(std::move(combat.error()));
 
-    effects->push_back(StatModifier(StatValueModifier{"powerMultiplier", *power}));
-    effects->push_back(StatModifier(StatBaseMultiplier{"protection", *protection}));
-    effects->push_back(StatModifier(StatBaseMultiplier{"maxHealth", *health}));
-    effects->push_back(StatModifier(StatBaseMultiplier{"maxEnergy", *energy}));
-    variant.movementParameters = std::move(*movement);
-    variant.statusControllerSettings = std::move(*status);
-    variant.innateStatusEffects = std::move(*effects);
-    variant.touchDamageConfig = std::move(*touchDamage);
+    effects.reserve(effects.size() + 4);
+    effects.push_back(StatModifier(StatValueModifier{"powerMultiplier", *power}));
+    effects.push_back(StatModifier(StatBaseMultiplier{"protection", *protection}));
+    effects.push_back(StatModifier(StatBaseMultiplier{"maxHealth", *health}));
+    effects.push_back(StatModifier(StatBaseMultiplier{"maxEnergy", *energy}));
+    variant.movementParameters = std::move(movement);
+    variant.statusControllerSettings = std::move(status);
+    variant.innateStatusEffects = std::move(effects);
+    variant.touchDamageConfig = std::move(touchDamage);
     return {};
 }
 
 std::expected<void, StarException> read_appearance(NpcVariant& variant, Json const& config) {
-    auto disableWornArmor = config.get_bool("disableWornArmor", true);
-    if (!disableWornArmor)
-        return std::unexpected(std::move(disableWornArmor.error()));
-    auto dropPools = config.get("dropPools", JsonArray{}).and_then(json_to_string_list);
-    if (!dropPools)
-        return std::unexpected(std::move(dropPools.error()));
-    variant.disableWornArmor = *disableWornArmor;
-    variant.dropPools = std::move(*dropPools);
+    using namespace json_fields;
+    bool disableWornArmor;
+    StringList dropPools;
+    auto fields = read_fields(config, defaulted("disableWornArmor", disableWornArmor, true),
+                              if_present("dropPools", dropPools));
+    if (!fields)
+        return std::unexpected(std::move(fields.error()));
+    variant.disableWornArmor = disableWornArmor;
+    variant.dropPools = std::move(dropPools);
     return {};
 }
 
 std::expected<void, StarException> read_display(Root& root, NpcVariant& variant,
                                                 Json const& config) {
-    auto color = config.get("nametagColor", JsonArray{255, 255, 255}).and_then(json_to_vec3b);
-    if (!color)
-        return std::unexpected(std::move(color.error()));
-    auto splashConfig = config.get("splashConfig");
-    if (!splashConfig)
-        return std::unexpected(std::move(splashConfig.error()));
-    auto splash = EntitySplashConfig::create(root, std::move(*splashConfig));
-    if (!splash)
-        return std::unexpected(std::move(splash.error()));
-    variant.nametagColor = *color;
-    variant.splashConfig = std::move(*splash);
+    using namespace json_fields;
+    Vec3B color{255, 255, 255};
+    auto fields = read_fields(config, if_present("nametagColor", color),
+                              required("splashConfig", variant.splashConfig, [&](Json const& value) {
+                                  return EntitySplashConfig::create(root, value);
+                              }));
+    if (!fields)
+        return std::unexpected(std::move(fields.error()));
+    variant.nametagColor = color;
     return {};
 }
 
@@ -224,15 +228,14 @@ std::expected<void, StarException> read_humanoid_config(ContentSnapshot const& c
     auto species = (*speciesDatabase)->species(variant.species);
     if (!species)
         return std::unexpected(std::move(species.error()));
-    auto unique = config.contains("humanoidConfig");
-    if (!unique)
-        return std::unexpected(std::move(unique.error()));
+    using namespace json_fields;
+    std::optional<String> path;
+    auto field = read_fields(config, if_present("humanoidConfig", path, json_decode<String>));
+    if (!field)
+        return std::unexpected(std::move(field.error()));
     auto humanoidConfig = [&]() -> std::expected<Json, StarException> {
-        if (!*unique)
-            return (*species)->humanoid_config();
-        auto path = config.get_string("humanoidConfig");
         if (!path)
-            return std::unexpected(std::move(path.error()));
+            return (*species)->humanoid_config();
         auto value = assets.json(*path);
         if (!value)
             return std::unexpected(assets.with_asset_context(std::move(value.error()), *path,
@@ -241,7 +244,7 @@ std::expected<void, StarException> read_humanoid_config(ContentSnapshot const& c
     }();
     if (!humanoidConfig)
         return std::unexpected(std::move(humanoidConfig.error()));
-    variant.uniqueHumanoidConfig = *unique;
+    variant.uniqueHumanoidConfig = path.has_value();
     variant.humanoidConfig = std::move(*humanoidConfig);
     return {};
 }
@@ -281,7 +284,7 @@ std::expected<void, StarException> NpcDatabase::initialize_(Assets const& assets
             if (!result4)
                 return std::unexpected(std::move(result4.error()));
             auto config = std::move(*result4);
-            auto result5 = config.get_string("type");
+            auto result5 = config.get<String>("type");
             if (!result5)
                 return std::unexpected(std::move(result5.error()));
             String typeName = std::move(*result5);
@@ -290,7 +293,7 @@ std::expected<void, StarException> NpcDatabase::initialize_(Assets const& assets
                 return std::unexpected(
                     NpcException(Star::format("Repeat npc type name '{}'", typeName)));
 
-            auto baseType = config.get_string("baseType", "");
+            auto baseType = config.get<String>("baseType", "");
             types.emplace(std::move(typeName), TypeConfig{std::move(config), std::move(baseType)});
 
             return {};
@@ -328,22 +331,16 @@ std::expected<NpcVariant, StarException> NpcDatabase::generate_npc_variant(
         return std::unexpected(std::move(result6.error()));
     auto config = std::move(*result6);
 
-    auto result7 = config.opt_string("description");
-    if (!result7)
-        return std::unexpected(std::move(result7.error()));
-    variant.description = std::move(*result7);
-
-    auto result8 = config.get_array("levelVariance", {0, 0});
-    if (!result8)
-        return std::unexpected(std::move(result8.error()));
-    auto result9 = json_to_vec2f(std::move(*result8));
-    if (!result9)
-        return std::unexpected(std::move(result9.error()));
-    auto levelVariance = std::move(*result9);
-    auto result10 = randSource.uniform_float(level + levelVariance[0], level + levelVariance[1]);
-    if (!result10)
-        return std::unexpected(std::move(result10.error()));
-    variant.level = std::max(std::move(*result10), 0.0f);
+    using namespace json_fields;
+    Vec2F levelVariance;
+    auto metadata = read_fields(config, optional("description", variant.description),
+                                defaulted("levelVariance", levelVariance, Vec2F{0, 0}));
+    if (!metadata)
+        return std::unexpected(std::move(metadata.error()));
+    auto rolledLevel = randSource.uniform_float(level + levelVariance[0], level + levelVariance[1]);
+    if (!rolledLevel)
+        return std::unexpected(std::move(rolledLevel.error()));
+    variant.level = std::max(*rolledLevel, 0.0f);
 
     auto scripts = read_script_config(variant, config, true);
     if (!scripts)
@@ -360,34 +357,37 @@ std::expected<NpcVariant, StarException> NpcDatabase::generate_npc_variant(
         return std::unexpected(std::move(generated.error()));
     auto identity = std::move(generated->identity);
 
-    auto result18 = config.get_object("humanoidParameters", JsonObject());
-    if (!result18)
-        return std::unexpected(std::move(result18.error()));
-    auto result19 = json_merge_object(generated->humanoidParameters, *result18);
-    if (!result19)
-        return std::unexpected(std::move(result19.error()));
-    variant.humanoidParameters = std::move(*result19);
+    Json parameters;
+    auto humanoid = read_fields(
+        config, defaulted("humanoidParameters", parameters, JsonObject{},
+                          [](Json const& value) -> std::expected<Json, StarException> {
+                              auto object = value.object_ref();
+                              if (!object)
+                                  return std::unexpected(std::move(object.error()));
+                              return value;
+                          }));
+    if (!humanoid)
+        return std::unexpected(std::move(humanoid.error()));
+    auto merged = json_merge_object(generated->humanoidParameters, parameters);
+    if (!merged)
+        return std::unexpected(std::move(merged.error()));
+    variant.humanoidParameters = std::move(*merged);
 
-    auto hasExplicitName = config.contains("npcname");
-    if (!hasExplicitName)
-        return std::unexpected(std::move(hasExplicitName.error()));
-    if (*hasExplicitName) {
-        auto name = config.get_string("npcname");
-        if (!name)
-            return std::unexpected(std::move(name.error()));
-        identity.name = std::move(*name);
+    std::optional<String> explicitName;
+    auto nameField = read_fields(config, if_present("npcname", explicitName, json_decode<String>));
+    if (!nameField)
+        return std::unexpected(std::move(nameField.error()));
+    if (explicitName) {
+        identity.name = std::move(*explicitName);
     } else {
-        auto hasNameGen = config.contains("nameGen");
-        if (!hasNameGen)
-            return std::unexpected(std::move(hasNameGen.error()));
-        if (*hasNameGen) {
+        auto rules = config.find("nameGen");
+        if (!rules)
+            return std::unexpected(std::move(rules.error()));
+        if (*rules) {
             auto generator = content.get<PatternedNameGenerator>();
             if (!generator)
                 return std::unexpected(std::move(generator.error()));
-            auto rules = config.get("nameGen");
-            if (!rules)
-                return std::unexpected(std::move(rules.error()));
-            auto rulesByGender = json_to_string_list(*rules);
+            auto rulesByGender = (*rules)->get().as<StringList>();
             if (!rulesByGender)
                 return std::unexpected(std::move(rulesByGender.error()));
             auto genderIndex = static_cast<std::size_t>(identity.gender);
@@ -401,39 +401,34 @@ std::expected<NpcVariant, StarException> NpcDatabase::generate_npc_variant(
             identity.name = std::move(*name);
         }
     }
-    // we're going to kinda end up doing this twice just to make sure it ends up generating with the right personality array
-    // its dumb that personality is the only identity value that isn't in the customization screen but comes from the humanoid config
-    // therefore we have to do this little dance here for the npcs that get unique humanoid configs, which is silly since if they
-    // got a unique humanoid config they probably would have had a predefined personality anyway, but whatever
-    {
-        auto result27 = config.contains("identity");
-        if (!result27)
-            return std::unexpected(std::move(result27.error()));
-        if (std::move(*result27)) {
-            auto result28 = identity.to_json();
-            if (!result28)
-                return std::unexpected(std::move(result28.error()));
-            auto result29 = config.get("identity");
-            if (!result29)
-                return std::unexpected(std::move(result29.error()));
-            auto result30 =
-                HumanoidIdentity::create(json_merge(std::move(*result28), std::move(*result29)));
-            if (!result30)
-                return std::unexpected(std::move(result30.error()));
-            identity = std::move(*result30);
-        }
-    }
+    // The overridden identity selects the personality pool. Reapply it after
+    // sampling so an explicit personality still wins without skipping the draw.
+    auto identityOverride = config.find("identity");
+    if (!identityOverride)
+        return std::unexpected(std::move(identityOverride.error()));
+    auto applyIdentity = [&]() -> std::expected<void, StarException> {
+        if (!*identityOverride)
+            return {};
+        auto encoded = identity.to_json();
+        if (!encoded)
+            return std::unexpected(std::move(encoded.error()));
+        auto updated = HumanoidIdentity::create(json_merge(*encoded, (*identityOverride)->get()));
+        if (!updated)
+            return std::unexpected(std::move(updated.error()));
+        identity = std::move(*updated);
+        return {};
+    };
+    if (auto applied = applyIdentity(); !applied)
+        return std::unexpected(std::move(applied.error()));
 
-    auto result31 = config.contains("humanoidConfig");
-    if (!result31)
-        return std::unexpected(std::move(result31.error()));
-    variant.uniqueHumanoidConfig = std::move(*result31);
-    if (variant.uniqueHumanoidConfig) {
-        auto result33 = config.get_string("humanoidConfig");
-        if (!result33)
-            return std::unexpected(std::move(result33.error()));
+    std::optional<String> path;
+    auto pathField = read_fields(config, if_present("humanoidConfig", path, json_decode<String>));
+    if (!pathField)
+        return std::unexpected(std::move(pathField.error()));
+    variant.uniqueHumanoidConfig = path.has_value();
+    if (path) {
         auto humanoidLoaded = [&]() -> std::expected<void, StarException> {
-            auto result34 = assets_->json(*result33);
+            auto result34 = assets_->json(*path);
             if (!result34)
                 return std::unexpected(std::move(result34.error()));
             variant.humanoidConfig = std::move(*result34);
@@ -441,23 +436,23 @@ std::expected<NpcVariant, StarException> NpcDatabase::generate_npc_variant(
                                                             variant.humanoidConfig, itemCatalog);
             if (!result35)
                 return std::unexpected(std::move(result35.error()));
-            auto usedHumanoidConfig = std::move(*result35);
-            // this only needs to be done if the npc has a unique humanoid config, otherwise the output from generateHumanoid should be fine
-            auto result36 = usedHumanoidConfig.get_array("personalities");
-            if (!result36)
-                return std::unexpected(std::move(result36.error()));
-            auto result37 = randSource.sample_ref(*result36);
-            if (!result37)
-                return std::unexpected(std::move(result37.error()));
-            auto result38 = parse_personality_array(result37->get());
-            if (!result38)
-                return std::unexpected(std::move(result38.error()));
-            identity.personality = std::move(*result38);
+            std::shared_ptr<JsonArray const> personalities;
+            auto fields = read_fields(std::move(*result35),
+                                      required("personalities", personalities, &Json::array_ptr));
+            if (!fields)
+                return std::unexpected(std::move(fields.error()));
+            auto selected = randSource.sample_ref(*personalities);
+            if (!selected)
+                return std::unexpected(std::move(selected.error()));
+            auto personality = parse_personality_array(selected->get());
+            if (!personality)
+                return std::unexpected(std::move(personality.error()));
+            identity.personality = std::move(*personality);
             return {};
         }();
         if (!humanoidLoaded)
             return std::unexpected(
-                assets_->with_asset_context(std::move(humanoidLoaded.error()), *result33,
+                assets_->with_asset_context(std::move(humanoidLoaded.error()), *path,
                                             "Loading NPC humanoid configuration"));
     } else {
         auto definition = speciesDatabase.species(species);
@@ -469,26 +464,8 @@ std::expected<NpcVariant, StarException> NpcDatabase::generate_npc_variant(
         variant.humanoidConfig = std::move(*humanoidConfig);
     }
 
-    // and where it ususally merges the identity
-    {
-        auto result40 = config.contains("identity");
-        if (!result40)
-            return std::unexpected(std::move(result40.error()));
-        if (std::move(*result40)) {
-            auto result41 = identity.to_json();
-            if (!result41)
-                return std::unexpected(std::move(result41.error()));
-            auto result42 = config.get("identity");
-            if (!result42)
-                return std::unexpected(std::move(result42.error()));
-            auto result43 =
-                HumanoidIdentity::create(json_merge(std::move(*result41), std::move(*result42)));
-            if (!result43)
-                return std::unexpected(std::move(result43.error()));
-            identity = std::move(*result43);
-        }
-    }
-
+    if (auto applied = applyIdentity(); !applied)
+        return std::unexpected(std::move(applied.error()));
     variant.humanoidIdentity = std::move(identity);
 
     auto movementAndStatus = read_movement_and_status(content, variant, config);
@@ -525,7 +502,7 @@ std::expected<NpcVariant, StarException> NpcDatabase::generate_npc_variant(
                     return std::unexpected(std::move(result62.error()));
                 for (auto const& levelItemsConfig : *result62) {
                     {
-                        auto result63 = levelItemsConfig.get_float(0);
+                        auto result63 = levelItemsConfig.get<float>(0);
                         if (!result63)
                             return std::unexpected(std::move(result63.error()));
                         if (variant.level >= std::move(*result63)) {
@@ -540,7 +517,7 @@ std::expected<NpcVariant, StarException> NpcDatabase::generate_npc_variant(
 
             if (!highestLevelItemsConfig.is_null()) {
                 int randomColorIndex = -1;
-                auto result65 = config.get_bool("matchColorIndices", false);
+                auto result65 = config.get<bool>("matchColorIndices", false);
                 if (!result65)
                     return std::unexpected(std::move(result65.error()));
                 bool matchColorIndices = std::move(*result65);
@@ -567,37 +544,27 @@ std::expected<NpcVariant, StarException> NpcDatabase::generate_npc_variant(
                             return std::unexpected(std::move(result71.error()));
                         ItemDescriptor item = std::move(*result71);
 
-                        // Randomize color index if colorIndex is an array
-                        {
-                            auto result72 = item.parameters().contains("colorIndex");
-                            if (!result72)
-                                return std::unexpected(std::move(result72.error()));
-                            if (std::move(*result72)) {
-                                auto result73 = item.parameters().get("colorIndex");
-                                if (!result73)
-                                    return std::unexpected(std::move(result73.error()));
-                                auto colorIndex = std::move(*result73);
-                                if (colorIndex.is_type(Json::Type::Array)) {
-                                    if (!matchColorIndices || randomColorIndex == -1) {
-                                        auto result74 = colorIndex.array_ptr();
-                                        if (!result74)
-                                            return std::unexpected(std::move(result74.error()));
-                                        auto result75 = randSource.sample_ref(**result74);
-                                        if (!result75)
-                                            return std::unexpected(std::move(result75.error()));
-                                        auto result76 = result75->get().to_int();
-                                        if (!result76)
-                                            return std::unexpected(std::move(result76.error()));
-                                        randomColorIndex = std::move(*result76);
-                                    }
-
-                                    auto result77 =
-                                        item.apply_parameters({{"colorIndex", randomColorIndex}});
-                                    if (!result77)
-                                        return std::unexpected(std::move(result77.error()));
-                                    item = std::move(*result77);
-                                }
+                        auto colorIndex = item.parameters().opt("colorIndex");
+                        if (!colorIndex)
+                            return std::unexpected(std::move(colorIndex.error()));
+                        if (*colorIndex && (*colorIndex)->is_type(Json::Type::Array)) {
+                            if (!matchColorIndices || randomColorIndex == -1) {
+                                auto choices = (*colorIndex)->array_ref();
+                                if (!choices)
+                                    return std::unexpected(std::move(choices.error()));
+                                auto selected = randSource.sample_ref(choices->get());
+                                if (!selected)
+                                    return std::unexpected(std::move(selected.error()));
+                                auto index = selected->get().as<std::int64_t>();
+                                if (!index)
+                                    return std::unexpected(std::move(index.error()));
+                                randomColorIndex = *index;
                             }
+
+                            auto colored = item.apply_parameters({{"colorIndex", randomColorIndex}});
+                            if (!colored)
+                                return std::unexpected(std::move(colored.error()));
+                            item = std::move(*colored);
                         }
 
                         variant.items[itemSlotConfig.first] = std::move(item);
@@ -611,23 +578,14 @@ std::expected<NpcVariant, StarException> NpcDatabase::generate_npc_variant(
     if (!appearance)
         return std::unexpected(std::move(appearance.error()));
 
-    auto result81 = config.get_bool("persistent", false);
-    if (!result81)
-        return std::unexpected(std::move(result81.error()));
-    variant.persistent = std::move(*result81);
-    auto result82 = config.get_bool("keepAlive", false);
-    if (!result82)
-        return std::unexpected(std::move(result82.error()));
-    variant.keepAlive = std::move(*result82);
-
-    auto result83 = config.get_uint("damageTeam", 0);
-    if (!result83)
-        return std::unexpected(std::move(result83.error()));
-    variant.damageTeam = std::move(*result83);
-    auto result84 = config.get_string("damageTeamType", "enemy");
-    if (!result84)
-        return std::unexpected(std::move(result84.error()));
-    auto damageTeamType = enum_value<TEAM_TYPE_NAMES>(*result84);
+    String teamName;
+    auto team = read_fields(config, defaulted("persistent", variant.persistent, false),
+                            defaulted("keepAlive", variant.keepAlive, false),
+                            defaulted("damageTeam", variant.damageTeam, 0, json_decode<std::uint64_t>),
+                            defaulted("damageTeamType", teamName, "enemy"));
+    if (!team)
+        return std::unexpected(std::move(team.error()));
+    auto damageTeamType = enum_value<TEAM_TYPE_NAMES>(teamName);
     if (!damageTeamType)
         return std::unexpected(std::move(damageTeamType.error()));
     variant.damageTeamType = *damageTeamType;
@@ -759,14 +717,11 @@ NpcDatabase::read_npc_variant(ByteArray const& data, NetCompatibilityRules rules
             return std::unexpected(std::move(result116.error()));
 
     } else {
-        auto result117 = config.get_object("humanoidParameters", JsonObject());
-        if (!result117)
-            return std::unexpected(std::move(result117.error()));
-        variant.humanoidParameters = std::move(*result117);
-        auto result118 = config.opt_string("description");
-        if (!result118)
-            return std::unexpected(std::move(result118.error()));
-        variant.description = std::move(*result118);
+        using namespace json_fields;
+        auto fields = read_fields(config, defaulted("humanoidParameters", variant.humanoidParameters, {}),
+                                  optional("description", variant.description));
+        if (!fields)
+            return std::unexpected(std::move(fields.error()));
     }
 
     auto binding = root_.content().pin();
@@ -853,33 +808,19 @@ std::expected<NpcVariant, StarException>
 NpcDatabase::read_npc_variant_from_json(Json const& data) const {
     NpcVariant variant;
 
-    auto result156 = data.get_string("species");
-    if (!result156)
-        return std::unexpected(std::move(result156.error()));
-    variant.species = std::move(*result156);
-    auto result157 = data.get_string("typeName");
-    if (!result157)
-        return std::unexpected(std::move(result157.error()));
-    variant.typeName = std::move(*result157);
-    auto result158 = data.get_float("level");
-    if (!result158)
-        return std::unexpected(std::move(result158.error()));
-    variant.level = std::move(*result158);
-    auto result159 = data.get_uint("seed");
-    if (!result159)
-        return std::unexpected(std::move(result159.error()));
-    variant.seed = std::move(*result159);
-    auto result160 = data.get("overrides");
-    if (!result160)
-        return std::unexpected(std::move(result160.error()));
-    variant.overrides = std::move(*result160);
+    using namespace json_fields;
+    auto header = read_fields(data, required("species", variant.species),
+                              required("typeName", variant.typeName), required("level", variant.level),
+                              required("seed", variant.seed), required("overrides", variant.overrides));
+    if (!header)
+        return std::unexpected(std::move(header.error()));
 
     auto result161 = build_config(variant.typeName, variant.overrides);
     if (!result161)
         return std::unexpected(std::move(result161.error()));
     auto config = std::move(*result161);
 
-    auto result162 = data.opt_string("description");
+    auto result162 = data.opt<String>("description");
     if (!result162)
         return std::unexpected(std::move(result162.error()));
     variant.description = std::move(*result162);
@@ -888,21 +829,13 @@ NpcDatabase::read_npc_variant_from_json(Json const& data) const {
     if (!scripts)
         return std::unexpected(std::move(scripts.error()));
 
-    auto result166 = data.get_int("initialScriptDelta");
-    if (!result166)
-        return std::unexpected(std::move(result166.error()));
-    variant.initialScriptDelta = std::move(*result166);
-    auto result167 = data.get("humanoidIdentity");
-    if (!result167)
-        return std::unexpected(std::move(result167.error()));
-    auto result168 = HumanoidIdentity::create(std::move(*result167));
-    if (!result168)
-        return std::unexpected(std::move(result168.error()));
-    variant.humanoidIdentity = std::move(*result168);
-    auto result169 = data.get_object("humanoidParameters", JsonObject());
-    if (!result169)
-        return std::unexpected(std::move(result169.error()));
-    variant.humanoidParameters = std::move(*result169);
+    auto identity = read_fields(
+        data, required("initialScriptDelta", variant.initialScriptDelta, json_decode<std::int64_t>),
+        required("humanoidIdentity", variant.humanoidIdentity,
+                 [](Json const& value) { return HumanoidIdentity::create(value); }),
+        defaulted("humanoidParameters", variant.humanoidParameters, {}));
+    if (!identity)
+        return std::unexpected(std::move(identity.error()));
 
     auto binding = root_.content().pin();
     auto const& content = binding.snapshot();
@@ -935,22 +868,14 @@ NpcDatabase::read_npc_variant_from_json(Json const& data) const {
     if (!appearance)
         return std::unexpected(std::move(appearance.error()));
 
-    auto result197 = data.get_bool("persistent");
-    if (!result197)
-        return std::unexpected(std::move(result197.error()));
-    variant.persistent = std::move(*result197);
-    auto result198 = data.get_bool("keepAlive");
-    if (!result198)
-        return std::unexpected(std::move(result198.error()));
-    variant.keepAlive = std::move(*result198);
-    auto result199 = data.get_uint("damageTeam");
-    if (!result199)
-        return std::unexpected(std::move(result199.error()));
-    variant.damageTeam = std::move(*result199);
-    auto result200 = data.get_string("damageTeamType");
-    if (!result200)
-        return std::unexpected(std::move(result200.error()));
-    auto damageTeamType = enum_value<TEAM_TYPE_NAMES>(*result200);
+    String teamName;
+    auto team = read_fields(data, required("persistent", variant.persistent),
+                            required("keepAlive", variant.keepAlive),
+                            required("damageTeam", variant.damageTeam, json_decode<std::uint64_t>),
+                            required("damageTeamType", teamName));
+    if (!team)
+        return std::unexpected(std::move(team.error()));
+    auto damageTeamType = enum_value<TEAM_TYPE_NAMES>(teamName);
     if (!damageTeamType)
         return std::unexpected(std::move(damageTeamType.error()));
     variant.damageTeamType = *damageTeamType;

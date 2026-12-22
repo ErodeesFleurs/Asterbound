@@ -144,7 +144,7 @@ std::expected<void, StarException> PlayerStorage::initialize_(String const& stor
     auto clearSetting = (*configuration)->get("clearPlayerFiles");
     if (!clearSetting)
         return std::unexpected(std::move(clearSetting.error()));
-    auto clearPlayerFiles = clearSetting->to_bool();
+    auto clearPlayerFiles = clearSetting->as<bool>();
     if (!clearPlayerFiles)
         return std::unexpected(std::move(clearPlayerFiles.error()));
     auto files = File::directory_entries(storageDirectory_);
@@ -183,7 +183,7 @@ std::expected<void, StarException> PlayerStorage::initialize_(String const& stor
                 auto json = VersionedJson::read_file(filename);
                 if (!json)
                     return std::unexpected(std::move(json.error()));
-                auto uuidText = json->content.get_string("uuid");
+                auto uuidText = json->content.get<String>("uuid");
                 if (!uuidText)
                     return std::unexpected(std::move(uuidText.error()));
                 auto uuid = parse_player_uuid(*uuidText);
@@ -249,7 +249,7 @@ std::expected<void, StarException> PlayerStorage::initialize_(String const& stor
         auto json = Json::parse_json(*contents);
         if (!json)
             return std::unexpected(std::move(json.error()));
-        auto object = json->to_object();
+        auto object = json->as<JsonObject>();
         if (!object)
             return std::unexpected(std::move(object.error()));
         // Validate the entire ordering before moving its first player or publishing metadata.

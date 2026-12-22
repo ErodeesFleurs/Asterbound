@@ -29,6 +29,7 @@ import star.map;
 import star.set;
 import star.rect;
 import star.json;
+import star.json_codec;
 import star.json_extra;
 import star.image;
 import star.texture_atlas;
@@ -2457,12 +2458,12 @@ bool shader_identifier(String const& name) {
 }
 Result<RenderEffectParameter> parse_parameter(String const& type, Json const& value) {
     if (type == "bool") {
-        auto parsed = value.to_bool();
+        auto parsed = value.as<bool>();
         if (!parsed)
             return std::unexpected(std::move(parsed.error()));
         return RenderEffectParameter(*parsed);
     } else if (type == "int") {
-        auto parsed = value.to_int();
+        auto parsed = value.as<std::int64_t>();
         if (!parsed)
             return std::unexpected(std::move(parsed.error()));
         if (*parsed < std::numeric_limits<int>::min() || *parsed > std::numeric_limits<int>::max())
@@ -2470,22 +2471,22 @@ Result<RenderEffectParameter> parse_parameter(String const& type, Json const& va
                 RendererException("Vulkan integer effect parameter is outside int32 range"));
         return RenderEffectParameter(static_cast<int>(*parsed));
     } else if (type == "float") {
-        auto parsed = value.to_float();
+        auto parsed = value.as<float>();
         if (!parsed)
             return std::unexpected(std::move(parsed.error()));
         return RenderEffectParameter(static_cast<float>(*parsed));
     } else if (type == "vec2") {
-        auto parsed = json_to_vec2f(value);
+        auto parsed = value.as<Vec2F>();
         if (!parsed)
             return std::unexpected(std::move(parsed.error()));
         return RenderEffectParameter(*parsed);
     } else if (type == "vec3") {
-        auto parsed = json_to_vec3f(value);
+        auto parsed = value.as<Vec3F>();
         if (!parsed)
             return std::unexpected(std::move(parsed.error()));
         return RenderEffectParameter(*parsed);
     } else if (type == "vec4") {
-        auto parsed = json_to_vec4f(value);
+        auto parsed = value.as<Vec4F>();
         if (!parsed)
             return std::unexpected(std::move(parsed.error()));
         return RenderEffectParameter(*parsed);
@@ -2655,9 +2656,9 @@ Result<void> VulkanRenderer::State::load_effect(String const& name, Json const& 
                                        name));
     auto effect = std::make_shared<Effect>();
     effect->device = device;
-    JSON_REQUIRE(postProcess, definition.get_bool("postProcess", false));
-    JSON_REQUIRE(fullOverwrite, definition.get_bool("fullOverwrite", false));
-    JSON_REQUIRE(surfaceInput, definition.get_bool("worldSurfaceInput", false));
+    JSON_REQUIRE(postProcess, definition.get<bool>("postProcess", false));
+    JSON_REQUIRE(fullOverwrite, definition.get<bool>("fullOverwrite", false));
+    JSON_REQUIRE(surfaceInput, definition.get<bool>("worldSurfaceInput", false));
     effect->fullOverwrite = *fullOverwrite;
     if (*postProcess)
         effect->timingGroup = &GpuTimings::postProcess;
@@ -2674,27 +2675,27 @@ Result<void> VulkanRenderer::State::load_effect(String const& name, Json const& 
     else if (name == "water")
         effect->timingGroup = &GpuTimings::water;
     effect->config = definition;
-    JSON_REQUIRE(include, definition.get_bool("includeVBTextures", true));
+    JSON_REQUIRE(include, definition.get<bool>("includeVBTextures", true));
     effect->includeTextures = *include;
-    JSON_REQUIRE(outputName, definition.opt_string("frameBuffer"));
+    JSON_REQUIRE(outputName, definition.opt<String>("frameBuffer"));
     effect->output = *outputName;
-    JSON_REQUIRE(blitName, definition.opt_string("blitFrameBuffer"));
+    JSON_REQUIRE(blitName, definition.opt<String>("blitFrameBuffer"));
     effect->blit = *blitName;
     effect->pingPong = effect->output && effect->blit && *effect->output == *effect->blit;
-    JSON_REQUIRE(emissionOutput, definition.get_bool("worldEmissionOutput", false));
-    JSON_REQUIRE(emissionInput, definition.opt_string("worldEmissionTexture"));
+    JSON_REQUIRE(emissionOutput, definition.get<bool>("worldEmissionOutput", false));
+    JSON_REQUIRE(emissionInput, definition.opt<String>("worldEmissionTexture"));
     // Other effects (notably worldReflection) can load the same shader and
     // config, but never write into the visible world's emission attachment.
     bool writeEmission = name == "world" && effect->output == String("main") && *emissionOutput;
     if (writeEmission && *emissionInput)
         return std::unexpected(
             RendererException("The Vulkan world effect cannot read its own emission attachment"));
-    JSON_REQUIRE(inputs, definition.get_array("frameBufferTextures", {}));
+    JSON_REQUIRE(inputs, definition.get<JsonArray>("frameBufferTextures", {}));
     for (auto const& input : *inputs) {
-        JSON_REQUIRE(framebuffer, input.opt_string("framebuffer"));
+        JSON_REQUIRE(framebuffer, input.opt<String>("framebuffer"));
         if (!*framebuffer)
             continue;
-        JSON_REQUIRE(texture, input.get_string("texture"));
+        JSON_REQUIRE(texture, input.get<String>("texture"));
         effect->inputs.emplace_back(*texture, **framebuffer);
         if (effect->output && **framebuffer == *effect->output)
             effect->pingPong = true;
@@ -2709,7 +2710,7 @@ Result<void> VulkanRenderer::State::load_effect(String const& name, Json const& 
                                   "textureSize1", "textureSize2",    "textureSize3",
                                   "texture0",     "texture1",        "texture2",
                                   "texture3",     "starColorState",  "starOutput"};
-    JSON_REQUIRE(parameters, definition.get_object("effectParameters", {}));
+    JSON_REQUIRE(parameters, definition.get<JsonObject>("effectParameters", {}));
     // Sort public names so the descriptor/uniform ABI does not depend on hash-map
     // insertion order or JSON object serialization order.
     for (auto const& [parameterName, value] : *parameters)
@@ -2717,9 +2718,9 @@ Result<void> VulkanRenderer::State::load_effect(String const& name, Json const& 
     for (auto& [parameterName, parameter] : effect->parameters) {
         auto found = parameters->find_ref(parameterName);
         auto const& value = found->get();
-        JSON_REQUIRE(uniform, value.get_string("uniform"));
-        JSON_REQUIRE(type, value.get_string("type"));
-        JSON_REQUIRE(scriptable, value.get_bool("scriptable", false));
+        JSON_REQUIRE(uniform, value.get<String>("uniform"));
+        JSON_REQUIRE(type, value.get<String>("type"));
+        JSON_REQUIRE(scriptable, value.get<bool>("scriptable", false));
         if (!shader_identifier(*uniform) || !uniformNames.insert(*uniform).second)
             return std::unexpected(
                 ShaderIncompatible::format("Invalid or duplicate Vulkan uniform '{}'", *uniform));
@@ -2753,16 +2754,16 @@ Result<void> VulkanRenderer::State::load_effect(String const& name, Json const& 
             parameter.value = std::move(*parsed);
         }
     }
-    JSON_REQUIRE(textures, definition.get_object("effectTextures", {}));
+    JSON_REQUIRE(textures, definition.get<JsonObject>("effectTextures", {}));
     for (auto const& [textureName, value] : *textures)
         effect->textures.emplace(textureName, EffectTexture{});
     std::uint32_t binding = 5;
     for (auto& [textureName, texture] : effect->textures) {
         auto const& value = textures->find_ref(textureName)->get();
-        JSON_REQUIRE(uniform, value.get_string("textureUniform"));
-        JSON_REQUIRE(sizeUniform, value.opt_string("textureSizeUniform"));
-        JSON_REQUIRE(addressingName, value.get_string("textureAddressing", "clamp"));
-        JSON_REQUIRE(filteringName, value.get_string("textureFiltering", "nearest"));
+        JSON_REQUIRE(uniform, value.get<String>("textureUniform"));
+        JSON_REQUIRE(sizeUniform, value.opt<String>("textureSizeUniform"));
+        JSON_REQUIRE(addressingName, value.get<String>("textureAddressing", "clamp"));
+        JSON_REQUIRE(filteringName, value.get<String>("textureFiltering", "nearest"));
         JSON_REQUIRE(addressing, enum_value<TEXTURE_ADDRESSING_NAMES>(*addressingName));
         JSON_REQUIRE(filtering, enum_value<TEXTURE_FILTERING_NAMES>(*filteringName));
         if (!shader_identifier(*uniform) || !uniformNames.insert(*uniform).second)
@@ -2938,27 +2939,27 @@ Result<void> VulkanRenderer::State::allocate_target(Framebuffer& buffer, unsigne
 
 Result<std::map<String, Framebuffer>>
 VulkanRenderer::State::create_targets(Json const& definition) {
-    JSON_REQUIRE(definitions, definition.get_object("frameBuffers", {}));
+    JSON_REQUIRE(definitions, definition.get<JsonObject>("frameBuffers", {}));
     std::map<String, Framebuffer> replacements;
     for (auto const& [name, value] : *definitions) {
         Framebuffer framebuffer;
-        JSON_REQUIRE(transient, value.get_bool("transient", false));
+        JSON_REQUIRE(transient, value.get<bool>("transient", false));
         framebuffer.transient = *transient;
-        JSON_REQUIRE(singleChannel, value.get_bool("singleChannel", false));
-        JSON_REQUIRE(clear, value.get_bool("clear", true));
+        JSON_REQUIRE(singleChannel, value.get<bool>("singleChannel", false));
+        JSON_REQUIRE(clear, value.get<bool>("clear", true));
         framebuffer.clear = *clear;
-        JSON_REQUIRE(alpha, value.get_bool("alpha", false));
+        JSON_REQUIRE(alpha, value.get<bool>("alpha", false));
         framebuffer.alpha = *alpha;
-        JSON_REQUIRE(doubleBuffered, value.get_bool("double", false));
+        JSON_REQUIRE(doubleBuffered, value.get<bool>("double", false));
         framebuffer.doubleBuffered = *doubleBuffered;
-        JSON_REQUIRE(divisor, value.get_uint("sizeDiv", 1));
+        JSON_REQUIRE(divisor, value.get<std::uint64_t>("sizeDiv", 1));
         if (!*divisor || *divisor > std::numeric_limits<unsigned>::max())
             return std::unexpected(RendererException(
                 "Vulkan framebuffer sizeDiv must be a positive unsigned integer"));
-        JSON_REQUIRE(fixedSize, value.opt_array("size"));
+        JSON_REQUIRE(fixedSize, value.opt<JsonArray>("size"));
         framebuffer.windowSized = !*fixedSize && *divisor == 1;
         if (*fixedSize) {
-            JSON_REQUIRE(parsedSize, json_to_vec2u(**fixedSize));
+            JSON_REQUIRE(parsedSize, json_decode<Vec2U>(**fixedSize));
             if (!(*parsedSize)[0] || !(*parsedSize)[1])
                 return std::unexpected(
                     RendererException("Vulkan fixed framebuffer dimensions must be positive"));
@@ -2968,7 +2969,7 @@ VulkanRenderer::State::create_targets(Json const& definition) {
             framebuffer.dimensions =
                 Vec2U(std::max(1u, size[0] / div), std::max(1u, size[1] / div));
         }
-        JSON_REQUIRE(hdrName, value.get_string("hdr", "Disabled"));
+        JSON_REQUIRE(hdrName, value.get<String>("hdr", "Disabled"));
         JSON_REQUIRE(hdrMode, hdrName->to_lower());
         bool floating = false;
         if (*hdrMode == "enabled")
@@ -2981,7 +2982,7 @@ VulkanRenderer::State::create_targets(Json const& definition) {
         // Every scene/postprocessing target must preserve super-white values,
         // including targets whose legacy configuration explicitly disabled floats.
         floating |= outputSettings.mode != RenderOutputMode::Legacy;
-        JSON_REQUIRE(sampleCount, value.get_uint("multisample", samples));
+        JSON_REQUIRE(sampleCount, value.get<std::uint64_t>("multisample", samples));
         if (*sampleCount > 64 || (*sampleCount && (*sampleCount & (*sampleCount - 1))))
             return std::unexpected(RendererException(
                 "Vulkan framebuffer multisample must be 0 or a power of two up to 64"));
@@ -2990,8 +2991,8 @@ VulkanRenderer::State::create_targets(Json const& definition) {
                 RendererException("Vulkan device does not support per-sample shading"));
         auto sampleBits =
             static_cast<VkSampleCountFlagBits>(std::max<std::uint64_t>(*sampleCount, 1));
-        JSON_REQUIRE(addressingName, value.get_string("textureAddressing", "clamp"));
-        JSON_REQUIRE(filteringName, value.get_string("textureFiltering", "nearest"));
+        JSON_REQUIRE(addressingName, value.get<String>("textureAddressing", "clamp"));
+        JSON_REQUIRE(filteringName, value.get<String>("textureFiltering", "nearest"));
         JSON_REQUIRE(addressing, enum_value<TEXTURE_ADDRESSING_NAMES>(*addressingName));
         JSON_REQUIRE(filtering, enum_value<TEXTURE_FILTERING_NAMES>(*filteringName));
         framebuffer.samples = sampleBits;
@@ -3892,7 +3893,7 @@ Result<void> VulkanRenderer::set_resource_budget(ResourceBudget const& budget,
     return {};
 }
 Result<void> VulkanRenderer::load_config(Json const& config) {
-    auto retain = config.get_bool("retainScriptableValues", false);
+    auto retain = config.get<bool>("retainScriptableValues", false);
     if (!retain)
         return std::unexpected(std::move(retain.error()));
     RENDER_REQUIRE(state_->flush());

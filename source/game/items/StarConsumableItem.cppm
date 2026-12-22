@@ -3,6 +3,7 @@ import std;
 import star.format;
 import star.type_identity;
 import star.json;
+import star.json_codec;
 import star.json_extra;
 import star.math_common;
 import star.id_map;
@@ -151,20 +152,20 @@ ConsumableItem::create(Root& root, Json const& config, String const& directory, 
     item->set_windup_time(0);
     item->set_cooldown_time(0.25f);
     item->requireEdgeTrigger = true;
-    auto start = config.get_float("swingStart", -60);
+    auto start = config.get<float>("swingStart", -60);
     if (!start)
         return std::unexpected(std::move(start.error()));
     item->swingStart = *start * std::numbers::pi / 180;
-    auto finish = config.get_float("swingFinish", 40);
+    auto finish = config.get<float>("swingFinish", 40);
     if (!finish)
         return std::unexpected(std::move(finish.error()));
     item->swingFinish = *finish * std::numbers::pi / 180;
-    auto aim = config.get_float("swingAimFactor", 0.2f);
+    auto aim = config.get<float>("swingAimFactor", 0.2f);
     if (!aim)
         return std::unexpected(std::move(aim.error()));
     item->swingAimFactor = *aim;
     auto blocking =
-        item->instance_value("blockingEffects", JsonArray()).and_then(json_to_string_set);
+        item->instance_value("blockingEffects", JsonArray()).and_then(json_decode<StringSet>);
     if (!blocking)
         return std::unexpected(std::move(blocking.error()));
     item->blockingEffects_ = std::move(*blocking);
@@ -172,20 +173,18 @@ ConsumableItem::create(Root& root, Json const& config, String const& directory, 
     if (!food)
         return std::unexpected(std::move(food.error()));
     if (*food) {
-        auto foodValue = food->to_float();
+        auto foodValue = food->as<float>();
         if (!foodValue)
             return std::unexpected(std::move(foodValue.error()));
         item->foodValue_ = *foodValue;
         item->blockingEffects_.add("wellfed");
     }
     auto emitters =
-        item->instance_value("emitters", JsonArray{"eating"}).and_then(json_to_string_set);
+        item->instance_value("emitters", JsonArray{"eating"}).and_then(json_decode<StringSet>);
     if (!emitters)
         return std::unexpected(std::move(emitters.error()));
     item->emitters_ = std::move(*emitters);
-    auto emote = item->instance_value("emote", "eat").and_then([](Json const& value) {
-        return value.to_string();
-    });
+    auto emote = item->instance_value("emote", "eat").and_then(&Json::as<String>);
     if (!emote)
         return std::unexpected(std::move(emote.error()));
     item->emote_ = std::move(*emote);
@@ -270,9 +269,7 @@ std::expected<bool, StarException> ConsumableItem::can_use_() const {
 }
 
 std::expected<void, StarException> ConsumableItem::trigger_effects_() {
-    auto options = instance_value("effects", JsonArray()).and_then([](Json const& value) {
-        return value.to_array();
-    });
+    auto options = instance_value("effects", JsonArray()).and_then(&Json::as<JsonArray>);
     if (!options)
         return std::unexpected(std::move(options.error()));
     auto itemOwner = owner();
@@ -282,7 +279,7 @@ std::expected<void, StarException> ConsumableItem::trigger_effects_() {
         auto selected = root().random().sample_ref(*options);
         if (!selected)
             return std::unexpected(std::move(selected.error()));
-        auto option = selected->get().to_array();
+        auto option = selected->get().as<JsonArray>();
         if (!option)
             return std::unexpected(std::move(option.error()));
         List<EphemeralStatusEffect> effects;

@@ -1,5 +1,9 @@
 import star.json_extra;
 import star.json;
+import star.json_fields;
+import star.poly;
+import star.rect;
+import star.vector;
 import star.id_map;
 import star.game_types;
 import star.casting;
@@ -102,6 +106,13 @@ import star.static_random;
 import star.math_common;
 namespace Star {
 namespace {
+std::expected<Json, StarException> checked_object(Json const& value) {
+    auto object = value.object_ref();
+    if (!object)
+        return std::unexpected(std::move(object.error()));
+    return value;
+}
+
 template <std::unsigned_integral T>
 requires(std::numeric_limits<T>::digits <= std::numeric_limits<double>::digits)
 std::expected<T, StarException> read_unsigned_field(Json const& parameters, String const& key,
@@ -111,7 +122,7 @@ std::expected<T, StarException> read_unsigned_field(Json const& parameters, Stri
         return std::unexpected(std::move(field.error()));
     if (!*field || (**field).get().is_null())
         return fallback;
-    auto number = (**field).get().to_double();
+    auto number = (**field).get().as<double>();
     if (!number)
         return std::unexpected(std::move(number.error()));
     if (!is_finite(*number) || *number < 0 || *number > std::numeric_limits<T>::max() ||
@@ -167,7 +178,7 @@ std::expected<void, StarException> MonsterDatabase::initialize_(Assets const& as
             auto config = assets.json(file);
             if (!config)
                 return std::unexpected(std::move(config.error()));
-            auto typeName = config->get_string("type");
+            auto typeName = config->get<String>("type");
             if (!typeName)
                 return std::unexpected(std::move(typeName.error()));
             if (self.get().monsterTypes_.contains(*typeName))
@@ -176,90 +187,48 @@ std::expected<void, StarException> MonsterDatabase::initialize_(Assets const& as
 
             auto& monsterType = self.get().monsterTypes_[*typeName];
             monsterType.typeName = std::move(*typeName);
-            auto shortDescription = config->opt_string("shortdescription");
-            if (!shortDescription)
-                return std::unexpected(std::move(shortDescription.error()));
-            monsterType.shortDescription = std::move(*shortDescription);
-            auto description = config->opt_string("description");
-            if (!description)
-                return std::unexpected(std::move(description.error()));
-            monsterType.description = std::move(*description);
+            using namespace json_fields;
+            auto relativePath = [&](Json const& value) {
+                return value.as<String>().transform(
+                    [&](String const& path) { return AssetPath::relative_to(file, path); });
+            };
+            std::optional<String> partParametersPath;
+            auto fields = read_fields(
+                *config, optional("shortdescription", monsterType.shortDescription),
+                optional("description", monsterType.description),
+                required("categories", monsterType.categories), required("parts", monsterType.partTypes),
+                required("animation", monsterType.animationConfigPath, relativePath),
+                defaulted("colors", monsterType.colors, "default"),
+                defaulted("reversed", monsterType.reversed, false),
+                if_present("dropPools", monsterType.dropPools),
+                if_present("baseParameters", monsterType.baseParameters),
+                if_present("partParameters", partParametersPath, relativePath));
+            if (!fields)
+                return std::unexpected(std::move(fields.error()));
 
-            auto categories = config->get("categories");
-            if (!categories)
-                return std::unexpected(std::move(categories.error()));
-            auto categoryNames = json_to_string_list(*categories);
-            if (!categoryNames)
-                return std::unexpected(std::move(categoryNames.error()));
-            monsterType.categories = std::move(*categoryNames);
-            auto parts = config->get("parts");
-            if (!parts)
-                return std::unexpected(std::move(parts.error()));
-            auto partTypes = json_to_string_list(*parts);
-            if (!partTypes)
-                return std::unexpected(std::move(partTypes.error()));
-            monsterType.partTypes = std::move(*partTypes);
-
-            auto animation = config->get_string("animation");
-            if (!animation)
-                return std::unexpected(std::move(animation.error()));
-            monsterType.animationConfigPath = AssetPath::relative_to(file, *animation);
-            auto colors = config->get_string("colors", "default");
-            if (!colors)
-                return std::unexpected(std::move(colors.error()));
-            monsterType.colors = std::move(*colors);
-            auto reversed = config->get_bool("reversed", false);
-            if (!reversed)
-                return std::unexpected(std::move(reversed.error()));
-            monsterType.reversed = *reversed;
-
-            auto hasDropPools = config->contains("dropPools");
-            if (!hasDropPools)
-                return std::unexpected(std::move(hasDropPools.error()));
-            if (*hasDropPools) {
-                auto dropPools = config->get_array("dropPools");
-                if (!dropPools)
-                    return std::unexpected(std::move(dropPools.error()));
-                monsterType.dropPools = std::move(*dropPools);
-            }
-            auto baseParameters = config->get("baseParameters", {});
-            if (!baseParameters)
-                return std::unexpected(std::move(baseParameters.error()));
-            monsterType.baseParameters = std::move(*baseParameters);
-
-            auto hasPartParameters = config->contains("partParameters");
-            if (!hasPartParameters)
-                return std::unexpected(std::move(hasPartParameters.error()));
-            if (*hasPartParameters) {
-                auto partParametersFile = config->get_string("partParameters");
-                if (!partParametersFile)
-                    return std::unexpected(std::move(partParametersFile.error()));
-                auto partParametersPath = AssetPath::relative_to(file, *partParametersFile);
+            if (partParametersPath) {
                 auto partParameters = [&]() -> std::expected<void, StarException> {
-                    auto source = assets.json(partParametersPath);
+                    auto source = assets.json(*partParametersPath);
                     if (!source)
                         return std::unexpected(std::move(source.error()));
-                    auto description = source->get_object("partParameterDescription");
-                    if (!description)
-                        return std::unexpected(std::move(description.error()));
-                    monsterType.partParameterDescription = std::move(*description);
-                    auto overrides = source->get_object("partParameters");
-                    if (!overrides)
-                        return std::unexpected(std::move(overrides.error()));
-                    monsterType.partParameterOverrides = std::move(*overrides);
-                    return {};
+                    return read_fields(
+                        std::move(*source),
+                        required("partParameterDescription", monsterType.partParameterDescription,
+                                 checked_object),
+                        required("partParameters", monsterType.partParameterOverrides, checked_object));
                 }();
                 if (!partParameters)
                     return std::unexpected(
                         assets.with_asset_context(std::move(partParameters.error()),
-                                                  partParametersPath,
+                                                  *partParametersPath,
                                                   "Loading monster part parameters"));
             } else {
                 // Older .monstertype files define the merge rules inline.
-                auto partParameterDescription = config->get_object("partParameterDescription", {});
-                if (!partParameterDescription)
-                    return std::unexpected(std::move(partParameterDescription.error()));
-                monsterType.partParameterDescription = std::move(*partParameterDescription);
+                auto description = read_fields(
+                    *config, defaulted("partParameterDescription", monsterType.partParameterDescription,
+                                       JsonObject{}, checked_object));
+                if (!description)
+                    return std::unexpected(std::move(description.error()));
             }
             monsterType.compile_part_parameter_rules();
             return {};
@@ -280,32 +249,28 @@ std::expected<void, StarException> MonsterDatabase::initialize_(Assets const& as
             if (config->is_null())
                 return {};
 
-            auto name = config->get_string("name");
-            if (!name)
-                return std::unexpected(std::move(name.error()));
-            auto category = config->get_string("category");
-            if (!category)
-                return std::unexpected(std::move(category.error()));
-            auto type = config->get_string("type");
-            if (!type)
-                return std::unexpected(std::move(type.error()));
-            auto frames = config->get("frames").and_then(&Json::object_ptr);
-            if (!frames)
-                return std::unexpected(std::move(frames.error()));
-            auto parameters = config->get("parameters", JsonObject());
-            if (!parameters)
-                return std::unexpected(std::move(parameters.error()));
+            using namespace json_fields;
+            MonsterPart part;
+            String category;
+            String type;
+            part.partParameters = JsonObject{};
+            auto fields = read_fields(std::move(*config), required("name", part.name),
+                                      required("category", category), required("type", type),
+                                      required("frames", part.frames, &Json::object_ptr),
+                                      if_present("parameters", part.partParameters));
+            if (!fields)
+                return std::unexpected(std::move(fields.error()));
 
-            auto categoryGroup = self.get().partDirectory_.try_emplace(std::move(*category)).first;
-            auto& partPool = categoryGroup->second[std::move(*type)];
+            auto categoryGroup = self.get().partDirectory_.try_emplace(std::move(category)).first;
+            auto& partPool = categoryGroup->second[std::move(type)];
             auto position =
-                std::ranges::lower_bound(partPool, *name, std::less<String>{}, &MonsterPart::name);
-            if (position != partPool.end() && position->name == *name)
+                std::ranges::lower_bound(partPool, part.name, std::less<String>{}, &MonsterPart::name);
+            if (position != partPool.end() && position->name == part.name)
                 return std::unexpected(
                     MonsterException(Star::format("Repeat monster part name '{}' for category '{}'",
-                                                  *name, categoryGroup->first)));
-            partPool.insert(position, MonsterPart{std::move(*name), AssetPath::directory(file),
-                                                  std::move(*frames), std::move(*parameters)});
+                                                  part.name, categoryGroup->first)));
+            part.path = AssetPath::directory(file);
+            partPool.insert(position, std::move(part));
             return {};
         }();
         if (!loaded)
@@ -324,36 +289,20 @@ std::expected<void, StarException> MonsterDatabase::initialize_(Assets const& as
             if (config->is_null())
                 return {};
 
+            using namespace json_fields;
             MonsterSkill skill;
-            auto name = config->get_string("name");
-            if (!name)
-                return std::unexpected(std::move(name.error()));
-            skill.name = std::move(*name);
-            auto label = config->get_string("label");
-            if (!label)
-                return std::unexpected(std::move(label.error()));
-            skill.label = std::move(*label);
-            auto image = config->get_string("image");
-            if (!image)
-                return std::unexpected(std::move(image.error()));
-            skill.image = std::move(*image);
-            auto skillConfig = config->get("config", JsonObject());
-            if (!skillConfig)
-                return std::unexpected(std::move(skillConfig.error()));
-            skill.config = std::move(*skillConfig);
-            auto parameters = config->get("parameters", JsonObject());
-            if (!parameters)
-                return std::unexpected(std::move(parameters.error()));
-            skill.parameters = std::move(*parameters);
-            auto animationParameters = config->get("animationParameters", JsonObject());
-            if (!animationParameters)
-                return std::unexpected(std::move(animationParameters.error()));
-            skill.animationParameters = std::move(*animationParameters);
+            skill.config = skill.parameters = skill.animationParameters = JsonObject{};
+            auto fields = read_fields(std::move(*config), required("name", skill.name),
+                                      required("label", skill.label), required("image", skill.image),
+                                      if_present("config", skill.config),
+                                      if_present("parameters", skill.parameters),
+                                      if_present("animationParameters", skill.animationParameters));
+            if (!fields)
+                return std::unexpected(std::move(fields.error()));
 
-            if (self.get().skills_.contains(skill.name))
+            if (!self.get().skills_.try_emplace(skill.name, std::move(skill)).second)
                 return std::unexpected(
                     MonsterException(Star::format("Repeat monster skill name '{}'", skill.name)));
-            self.get().skills_[skill.name] = std::move(skill);
             return {};
         }();
         if (!loaded)
@@ -372,16 +321,18 @@ std::expected<void, StarException> MonsterDatabase::initialize_(Assets const& as
             if (config->is_null())
                 return {};
 
-            auto paletteName = config->get_string("name");
+            auto paletteName = config->get<String>("name");
             if (!paletteName)
                 return std::unexpected(std::move(paletteName.error()));
             if (self.get().colorSwaps_.contains(*paletteName))
                 return std::unexpected(MonsterException(
                     Star::format("Duplicate monster colors name '{}'", *paletteName)));
 
-            auto swapSets = config->get_array("swaps");
-            if (!swapSets)
-                return std::unexpected(std::move(swapSets.error()));
+            using namespace json_fields;
+            std::shared_ptr<JsonArray const> swapSets;
+            auto fields = read_fields(*config, required("swaps", swapSets, &Json::array_ptr));
+            if (!fields)
+                return std::unexpected(std::move(fields.error()));
             for (auto const& swapSet : *swapSets) {
                 ColorReplaceMap colorSwaps;
                 auto swaps = swapSet.iterate_object();
@@ -391,7 +342,7 @@ std::expected<void, StarException> MonsterDatabase::initialize_(Assets const& as
                     auto from = Color::from_hex(key);
                     if (!from)
                         return std::unexpected(std::move(from.error()));
-                    auto text = value.to_string();
+                    auto text = value.as<String>();
                     if (!text)
                         return std::unexpected(std::move(text.error()));
                     auto to = Color::from_hex(*text);
@@ -431,12 +382,12 @@ MonsterDatabase::random_monster(String const& typeName, Json const& uniqueParame
 
     std::expected<std::uint64_t, StarException> seed;
     if ((*seedConfig)->type() == Json::Type::String) {
-        auto text = (*seedConfig)->to_string();
+        auto text = (*seedConfig)->as<String>();
         if (!text)
             return std::unexpected(std::move(text.error()));
         seed = lexical_cast<std::uint64_t>(*text);
     } else {
-        seed = (*seedConfig)->to_uint();
+        seed = (*seedConfig)->as<std::uint64_t>();
     }
     if (!seed)
         return std::unexpected(std::move(seed.error()));
@@ -504,16 +455,15 @@ MonsterDatabase::write_monster_variant_to_json(MonsterVariant const& variant) co
 
 std::expected<MonsterVariant, StarException>
 MonsterDatabase::read_monster_variant_from_json(Json const& variant) const {
-    auto type = variant.get_string("type");
-    if (!type)
-        return std::unexpected(std::move(type.error()));
-    auto seed = variant.get_uint("seed");
-    if (!seed)
-        return std::unexpected(std::move(seed.error()));
-    auto uniqueParameters = variant.get_object("uniqueParameters");
-    if (!uniqueParameters)
-        return std::unexpected(std::move(uniqueParameters.error()));
-    return monster_variant(*type, *seed, std::move(*uniqueParameters));
+    using namespace json_fields;
+    String type;
+    std::uint64_t seed;
+    Json uniqueParameters;
+    auto fields = read_fields(variant, required("type", type), required("seed", seed),
+                              required("uniqueParameters", uniqueParameters, checked_object));
+    if (!fields)
+        return std::unexpected(std::move(fields.error()));
+    return monster_variant(type, seed, uniqueParameters);
 }
 
 std::expected<std::shared_ptr<Monster>, StarException>
@@ -567,7 +517,7 @@ MonsterDatabase::apply_appearance_(MonsterVariant const& variant,
         animator.set_part_tag(part, "partImage", image);
     animator.set_zoom(variant.scale);
 
-    auto colors = variant.parameters.get_string("colors", "default");
+    auto colors = variant.parameters.get<String>("colors", "default");
     if (!colors)
         return std::unexpected(std::move(colors.error()));
     // Resolve the configured palette even when an explicit swap (including an empty one) wins.
@@ -694,10 +644,10 @@ MonsterDatabase::merge_part_parameters_(MonsterType const& monsterType,
             auto method = *rule->second;
             auto& current = merged.find(key)->second;
             if (method == PartMergeMethod::Add || method == PartMergeMethod::Multiply) {
-                auto left = current.to_double();
+                auto left = current.as<double>();
                 if (!left)
                     return std::unexpected(std::move(left.error()));
-                auto right = next.to_double();
+                auto right = next.as<double>();
                 if (!right)
                     return std::unexpected(std::move(right.error()));
                 current = method == PartMergeMethod::Add ? *left + *right : *left * *right;
@@ -724,7 +674,7 @@ MonsterDatabase::merge_part_parameters_(MonsterType const& monsterType,
                         appendedArrays.insert(key, join_parameter_arrays(*left, *right));
                     }
                 } else if (next.type() == Json::Type::Object) {
-                    auto combined = current.to_object();
+                    auto combined = current.as<JsonObject>();
                     if (!combined)
                         return std::unexpected(std::move(combined.error()));
                     auto right = next.object_ptr();
@@ -795,145 +745,77 @@ MonsterDatabase::merge_final_parameters_(JsonArray const& parameters) {
 std::expected<void, StarException>
 MonsterDatabase::read_common_parameters_(MonsterVariant& variant) {
     auto const& parameters = variant.parameters;
-    auto shortDescription = parameters.opt_string("shortdescription");
+    auto shortDescription = parameters.opt<String>("shortdescription");
     if (!shortDescription)
         return std::unexpected(std::move(shortDescription.error()));
     if (*shortDescription)
         variant.shortDescription = std::move(*shortDescription);
-    auto dropPool = parameters.get("dropPools", variant.dropPoolConfig);
-    if (!dropPool)
-        return std::unexpected(std::move(dropPool.error()));
-    variant.dropPoolConfig = std::move(*dropPool);
-
-    auto scriptPaths = parameters.get("scripts");
-    if (!scriptPaths)
-        return std::unexpected(std::move(scriptPaths.error()));
-    auto scripts = json_to_string_list(*scriptPaths);
+    using namespace json_fields;
+    Json animationCustom = JsonObject{};
+    auto scripts = read_fields(parameters, if_present("dropPools", variant.dropPoolConfig),
+                               required("scripts", variant.scripts),
+                               defaulted("animationScripts", variant.animationScripts, {}),
+                               if_present("animationCustom", animationCustom));
     if (!scripts)
         return std::unexpected(std::move(scripts.error()));
-    variant.scripts = std::move(*scripts);
-    auto animationScriptPaths = parameters.get_array("animationScripts", {});
-    if (!animationScriptPaths)
-        return std::unexpected(std::move(animationScriptPaths.error()));
-    auto animationScripts = json_to_string_list(std::move(*animationScriptPaths));
-    if (!animationScripts)
-        return std::unexpected(std::move(animationScripts.error()));
-    variant.animationScripts = std::move(*animationScripts);
-
-    auto animationCustom = parameters.get("animationCustom", JsonObject());
-    if (!animationCustom)
-        return std::unexpected(std::move(animationCustom.error()));
-    variant.animatorConfig = json_merge(variant.animatorConfig, *animationCustom);
+    variant.animatorConfig = json_merge(variant.animatorConfig, animationCustom);
     auto initialScriptDelta = read_unsigned_field(parameters, "initialScriptDelta", 5u);
     if (!initialScriptDelta)
         return std::unexpected(std::move(initialScriptDelta.error()));
     variant.initialScriptDelta = *initialScriptDelta;
-    auto bounds = parameters.get("metaBoundBox");
-    if (!bounds)
-        return std::unexpected(std::move(bounds.error()));
-    auto metaBoundBox = json_to_rectf(*bounds);
-    if (!metaBoundBox)
-        return std::unexpected(std::move(metaBoundBox.error()));
-    variant.metaBoundBox = *metaBoundBox;
-    auto renderLayerName = parameters.opt_string("renderLayer");
-    if (!renderLayerName)
-        return std::unexpected(std::move(renderLayerName.error()));
+    std::optional<String> renderLayerName;
+    auto rendering = read_fields(parameters, required("metaBoundBox", variant.metaBoundBox),
+                                 optional("renderLayer", renderLayerName));
+    if (!rendering)
+        return std::unexpected(std::move(rendering.error()));
     variant.renderLayer = RENDER_LAYER_MONSTER;
-    if (*renderLayerName) {
-        auto layer = parse_render_layer(**renderLayerName);
+    if (renderLayerName) {
+        auto layer = parse_render_layer(*renderLayerName);
         if (!layer)
             return std::unexpected(std::move(layer.error()));
         variant.renderLayer = *layer;
     }
-    auto scale = parameters.get_float("scale");
-    if (!scale)
-        return std::unexpected(std::move(scale.error()));
-    variant.scale = *scale;
-
-    auto movement = parameters.get("movementSettings", {});
-    if (!movement)
-        return std::unexpected(std::move(movement.error()));
-    auto movementSettings = ActorMovementParameters::create(*movement);
+    Json movement;
+    auto geometry = read_fields(parameters, required("scale", variant.scale),
+                                if_present("movementSettings", movement));
+    if (!geometry)
+        return std::unexpected(std::move(geometry.error()));
+    auto movementSettings = ActorMovementParameters::create(movement);
     if (!movementSettings)
         return std::unexpected(std::move(movementSettings.error()));
     variant.movementSettings = std::move(*movementSettings);
-    auto walkMultiplier = parameters.get_float("walkMultiplier", 1.0f);
-    if (!walkMultiplier)
-        return std::unexpected(std::move(walkMultiplier.error()));
-    variant.walkMultiplier = *walkMultiplier;
-    auto runMultiplier = parameters.get_float("runMultiplier", 1.0f);
-    if (!runMultiplier)
-        return std::unexpected(std::move(runMultiplier.error()));
-    variant.runMultiplier = *runMultiplier;
-    auto jumpMultiplier = parameters.get_float("jumpMultiplier", 1.0f);
-    if (!jumpMultiplier)
-        return std::unexpected(std::move(jumpMultiplier.error()));
-    variant.jumpMultiplier = *jumpMultiplier;
-    auto weightMultiplier = parameters.get_float("weightMultiplier", 1.0f);
-    if (!weightMultiplier)
-        return std::unexpected(std::move(weightMultiplier.error()));
-    variant.weightMultiplier = *weightMultiplier;
-    auto healthMultiplier = parameters.get_float("healthMultiplier", 1.0f);
-    if (!healthMultiplier)
-        return std::unexpected(std::move(healthMultiplier.error()));
-    variant.healthMultiplier = *healthMultiplier;
-    auto touchDamageMultiplier = parameters.get_float("touchDamageMultiplier", 1.0f);
-    if (!touchDamageMultiplier)
-        return std::unexpected(std::move(touchDamageMultiplier.error()));
-    variant.touchDamageMultiplier = *touchDamageMultiplier;
 
-    auto touchDamage = parameters.get("touchDamage", {});
-    if (!touchDamage)
-        return std::unexpected(std::move(touchDamage.error()));
-    variant.touchDamageConfig = std::move(*touchDamage);
-    auto animationDamageParts = parameters.get_object("animationDamageParts", {});
-    if (!animationDamageParts)
-        return std::unexpected(std::move(animationDamageParts.error()));
-    variant.animationDamageParts = std::move(*animationDamageParts);
-    auto statusSettings = parameters.get("statusSettings");
-    if (!statusSettings)
-        return std::unexpected(std::move(statusSettings.error()));
-    variant.statusSettings = std::move(*statusSettings);
-    auto mouth = parameters.get("mouthOffset");
-    if (!mouth)
-        return std::unexpected(std::move(mouth.error()));
-    auto mouthOffset = json_to_vec2f(*mouth);
-    if (!mouthOffset)
-        return std::unexpected(std::move(mouthOffset.error()));
-    variant.mouthOffset = *mouthOffset / TILE_PIXELS;
-    auto feet = parameters.get("feetOffset");
-    if (!feet)
-        return std::unexpected(std::move(feet.error()));
-    auto feetOffset = json_to_vec2f(*feet);
-    if (!feetOffset)
-        return std::unexpected(std::move(feetOffset.error()));
-    variant.feetOffset = *feetOffset / TILE_PIXELS;
-
-    auto powerLevelFunction =
-        parameters.get_string("powerLevelFunction", "monsterLevelPowerMultiplier");
-    if (!powerLevelFunction)
-        return std::unexpected(std::move(powerLevelFunction.error()));
-    variant.powerLevelFunction = std::move(*powerLevelFunction);
-    auto healthLevelFunction =
-        parameters.get_string("healthLevelFunction", "monsterLevelHealthMultiplier");
-    if (!healthLevelFunction)
-        return std::unexpected(std::move(healthLevelFunction.error()));
-    variant.healthLevelFunction = std::move(*healthLevelFunction);
-    auto clientModeName = parameters.get_string("clientEntityMode", "ClientSlaveOnly");
-    if (!clientModeName)
-        return std::unexpected(std::move(clientModeName.error()));
-    auto clientMode = enum_value<CLIENT_ENTITY_MODE_NAMES>(*clientModeName);
+    auto tileOffset = [](Json const& value) {
+        return value.as<Vec2F>().transform([](Vec2F offset) { return offset / TILE_PIXELS; });
+    };
+    String clientModeName;
+    auto combat = read_fields(
+        parameters, defaulted("walkMultiplier", variant.walkMultiplier, 1.0f),
+        defaulted("runMultiplier", variant.runMultiplier, 1.0f),
+        defaulted("jumpMultiplier", variant.jumpMultiplier, 1.0f),
+        defaulted("weightMultiplier", variant.weightMultiplier, 1.0f),
+        defaulted("healthMultiplier", variant.healthMultiplier, 1.0f),
+        defaulted("touchDamageMultiplier", variant.touchDamageMultiplier, 1.0f),
+        defaulted("touchDamage", variant.touchDamageConfig, {}),
+        defaulted("animationDamageParts", variant.animationDamageParts, {}),
+        required("statusSettings", variant.statusSettings),
+        required("mouthOffset", variant.mouthOffset, tileOffset),
+        required("feetOffset", variant.feetOffset, tileOffset),
+        defaulted("powerLevelFunction", variant.powerLevelFunction, "monsterLevelPowerMultiplier"),
+        defaulted("healthLevelFunction", variant.healthLevelFunction, "monsterLevelHealthMultiplier"),
+        defaulted("clientEntityMode", clientModeName, "ClientSlaveOnly"));
+    if (!combat)
+        return std::unexpected(std::move(combat.error()));
+    auto clientMode = enum_value<CLIENT_ENTITY_MODE_NAMES>(clientModeName);
     if (!clientMode)
         return std::unexpected(std::move(clientMode.error()));
     variant.clientEntityMode = *clientMode;
-    auto persistent = parameters.get_bool("persistent", false);
-    if (!persistent)
-        return std::unexpected(std::move(persistent.error()));
-    variant.persistent = *persistent;
-    auto damageTeamName = parameters.get_string("damageTeamType", "enemy");
-    if (!damageTeamName)
-        return std::unexpected(std::move(damageTeamName.error()));
-    auto damageTeamType = enum_value<TEAM_TYPE_NAMES>(*damageTeamName);
+    String damageTeamName;
+    auto team = read_fields(parameters, defaulted("persistent", variant.persistent, false),
+                            defaulted("damageTeamType", damageTeamName, "enemy"));
+    if (!team)
+        return std::unexpected(std::move(team.error()));
+    auto damageTeamType = enum_value<TEAM_TYPE_NAMES>(damageTeamName);
     if (!damageTeamType)
         return std::unexpected(std::move(damageTeamType.error()));
     variant.damageTeamType = *damageTeamType;
@@ -946,7 +828,7 @@ MonsterDatabase::read_common_parameters_(MonsterVariant& variant) {
     if (!poly)
         return std::unexpected(std::move(poly.error()));
     if (*poly) {
-        auto selfDamagePoly = json_to_polyf(*poly);
+        auto selfDamagePoly = poly->as<PolyF>();
         if (!selfDamagePoly)
             return std::unexpected(std::move(selfDamagePoly.error()));
         variant.selfDamagePoly = std::move(*selfDamagePoly);
@@ -956,42 +838,27 @@ MonsterDatabase::read_common_parameters_(MonsterVariant& variant) {
         variant.selfDamagePoly = *variant.movementSettings.standingPoly;
     }
 
-    auto portraitIcon = parameters.opt_string("portraitIcon");
-    if (!portraitIcon)
-        return std::unexpected(std::move(portraitIcon.error()));
-    variant.portraitIcon = std::move(*portraitIcon);
-    auto damageReceivedAggressiveDuration =
-        parameters.get_float("damageReceivedAggressiveDuration", 1.0f);
-    if (!damageReceivedAggressiveDuration)
-        return std::unexpected(std::move(damageReceivedAggressiveDuration.error()));
-    variant.damageReceivedAggressiveDuration = *damageReceivedAggressiveDuration;
-    auto onDamagedOthersAggressiveDuration =
-        parameters.get_float("onDamagedOthersAggressiveDuration", 5.0f);
-    if (!onDamagedOthersAggressiveDuration)
-        return std::unexpected(std::move(onDamagedOthersAggressiveDuration.error()));
-    variant.onDamagedOthersAggressiveDuration = *onDamagedOthersAggressiveDuration;
-    auto onFireAggressiveDuration = parameters.get_float("onFireAggressiveDuration", 5.0f);
-    if (!onFireAggressiveDuration)
-        return std::unexpected(std::move(onFireAggressiveDuration.error()));
-    variant.onFireAggressiveDuration = *onFireAggressiveDuration;
-
-    auto color = parameters.get("nametagColor", JsonArray{255, 255, 255});
-    if (!color)
-        return std::unexpected(std::move(color.error()));
-    auto nametagColor = json_to_vec3b(*color);
-    if (!nametagColor)
-        return std::unexpected(std::move(nametagColor.error()));
-    variant.nametagColor = *nametagColor;
-    auto colorSwap = parameters.opt_object("colorSwap");
-    if (!colorSwap)
-        return std::unexpected(std::move(colorSwap.error()));
-    if (*colorSwap) {
+    Vec3B nametagColor{255, 255, 255};
+    auto appearance = read_fields(
+        parameters, optional("portraitIcon", variant.portraitIcon),
+        defaulted("damageReceivedAggressiveDuration", variant.damageReceivedAggressiveDuration, 1.0f),
+        defaulted("onDamagedOthersAggressiveDuration", variant.onDamagedOthersAggressiveDuration, 5.0f),
+        defaulted("onFireAggressiveDuration", variant.onFireAggressiveDuration, 5.0f),
+        if_present("nametagColor", nametagColor));
+    if (!appearance)
+        return std::unexpected(std::move(appearance.error()));
+    variant.nametagColor = nametagColor;
+    std::shared_ptr<JsonObject const> colorSwap;
+    auto colors = read_fields(parameters, defaulted("colorSwap", colorSwap, {}, &Json::object_ptr));
+    if (!colors)
+        return std::unexpected(std::move(colors.error()));
+    if (colorSwap) {
         ColorReplaceMap swaps;
-        for (auto const& [key, value] : **colorSwap) {
+        for (auto const& [key, value] : *colorSwap) {
             auto from = Color::from_hex(key);
             if (!from)
                 return std::unexpected(std::move(from.error()));
-            auto text = value.to_string();
+            auto text = value.as<String>();
             if (!text)
                 return std::unexpected(std::move(text.error()));
             auto to = Color::from_hex(*text);
@@ -1054,7 +921,7 @@ MonsterDatabase::produce_monster_(String const& typeName, std::uint64_t seed,
                     return std::unexpected(std::move(configuredParts.error()));
                 selectedParts = std::move(*configuredParts);
             }
-            auto name = selectedParts->opt_string(partType);
+            auto name = selectedParts->opt<String>(partType);
             if (!name)
                 return std::unexpected(std::move(name.error()));
             if (*name) {
@@ -1075,7 +942,7 @@ MonsterDatabase::produce_monster_(String const& typeName, std::uint64_t seed,
     // Resolve only selected frames, before reading any part parameter overrides.
     for (MonsterPart const& part : parts) {
         for (auto const& [tag, frame] : *part.frames) {
-            auto image = frame.to_string();
+            auto image = frame.as<String>();
             if (!image)
                 return std::unexpected(std::move(image.error()));
             variant.animatorPartTags[tag] = AssetPath::relative_to(part.path, *image);
@@ -1089,15 +956,13 @@ MonsterDatabase::produce_monster_(String const& typeName, std::uint64_t seed,
         partParameters.push_back(part.partParameters);
         if (overrides.is_null())
             continue;
-        auto hasOverride = overrides.contains(part.name);
-        if (!hasOverride)
-            return std::unexpected(std::move(hasOverride.error()));
-        if (*hasOverride) {
-            auto parameters = overrides.get_object(part.name);
-            if (!parameters)
-                return std::unexpected(std::move(parameters.error()));
+        using namespace json_fields;
+        std::optional<Json> parameters;
+        auto field = read_fields(overrides, if_present(part.name, parameters, checked_object));
+        if (!field)
+            return std::unexpected(std::move(field.error()));
+        if (parameters)
             partParameters.push_back(std::move(*parameters));
-        }
     }
 
     auto mergedParts = merge_part_parameters_(monsterType, partParameters);
@@ -1141,38 +1006,23 @@ std::expected<void, StarException> MonsterDatabase::choose_skills_(MonsterVarian
     StringList specialSkills;
     std::uint64_t skillCount;
     if (*split) {
-        auto requested = parameters.get_uint("skillCount", 2);
-        if (!requested)
-            return std::unexpected(std::move(requested.error()));
-        skillCount = *requested;
-        auto baseList = parameters.get("baseSkills");
-        if (!baseList)
-            return std::unexpected(std::move(baseList.error()));
-        auto baseNames = json_to_string_list(*baseList);
-        if (!baseNames)
-            return std::unexpected(std::move(baseNames.error()));
-        primarySkills = std::move(*baseNames);
-        auto specialList = parameters.get("specialSkills");
-        if (!specialList)
-            return std::unexpected(std::move(specialList.error()));
-        auto specialNames = json_to_string_list(*specialList);
-        if (!specialNames)
-            return std::unexpected(std::move(specialNames.error()));
-        specialSkills = std::move(*specialNames);
+        using namespace json_fields;
+        auto fields = read_fields(parameters, defaulted("skillCount", skillCount, 2),
+                                  required("baseSkills", primarySkills),
+                                  required("specialSkills", specialSkills));
+        if (!fields)
+            return std::unexpected(std::move(fields.error()));
     } else {
-        auto hasSkills = parameters.contains("skills");
-        if (!hasSkills)
-            return std::unexpected(std::move(hasSkills.error()));
-        if (!*hasSkills)
+        auto skills = parameters.find("skills");
+        if (!skills)
+            return std::unexpected(std::move(skills.error()));
+        if (!*skills)
             return {};
-        auto skillList = parameters.get("skills");
-        if (!skillList)
-            return std::unexpected(std::move(skillList.error()));
-        auto names = json_to_string_list(*skillList);
+        auto names = (*skills)->get().as<StringList>();
         if (!names)
             return std::unexpected(std::move(names.error()));
         primarySkills = std::move(*names);
-        auto requested = parameters.get_uint("skillCount", 2);
+        auto requested = parameters.get<std::uint64_t>("skillCount", 2);
         if (!requested)
             return std::unexpected(std::move(requested.error()));
         skillCount = std::min<std::size_t>(*requested, primarySkills.size());

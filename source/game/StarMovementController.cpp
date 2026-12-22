@@ -514,19 +514,13 @@ Json MovementController::store_state() const {
 }
 
 std::expected<void, StarException> MovementController::load_state(Json const& state) {
-    auto positionJson = state.get("position");
-    if (!positionJson)
-        return std::unexpected(std::move(positionJson.error()));
-    auto positionValue = json_to_vec2f(*positionJson);
+    auto positionValue = state.get<Vec2F>("position");
     if (!positionValue)
         return std::unexpected(std::move(positionValue.error()));
-    auto velocityJson = state.get("velocity");
-    if (!velocityJson)
-        return std::unexpected(std::move(velocityJson.error()));
-    auto velocityValue = json_to_vec2f(*velocityJson);
+    auto velocityValue = state.get<Vec2F>("velocity");
     if (!velocityValue)
         return std::unexpected(std::move(velocityValue.error()));
-    auto rotationValue = state.get_float("rotation");
+    auto rotationValue = state.get<float>("rotation");
     if (!rotationValue)
         return std::unexpected(std::move(rotationValue.error()));
     set_position(*positionValue);

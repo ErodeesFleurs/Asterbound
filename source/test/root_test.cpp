@@ -2289,7 +2289,7 @@ expect_isolation_consumers(Root& root, LuaContext& context, String const& owner,
     auto config = (*assets)->json("/root-isolation.config");
     if (!config)
         return std::unexpected(std::move(config.error()));
-    EXPECT_EQ(config->get_string("owner"), owner);
+    EXPECT_EQ(config->get<String>("owner"), owner);
     auto database = root.content().get<TechDatabase>();
     if (!database)
         return std::unexpected(std::move(database.error()));
@@ -2303,7 +2303,7 @@ expect_isolation_consumers(Root& root, LuaContext& context, String const& owner,
     auto value = (*configuration)->get("rootIsolationOwner");
     if (!value)
         return std::unexpected(std::move(value.error()));
-    EXPECT_EQ(value->to_string(), configurationOwner);
+    EXPECT_EQ(value->as<String>(), configurationOwner);
     EXPECT_EQ(context.eval<String>("root.assetJson('/root-isolation.config').owner"), owner);
     EXPECT_EQ(context.eval<String>("root.techConfig('root-isolation').description"), owner);
     EXPECT_EQ(context.eval<String>("root.getConfiguration('rootIsolationOwner')"),
@@ -2493,7 +2493,7 @@ const GameTestRegistration MATERIAL_CONFIG_BINDING(
     auto json = Json::parse_json(*content);
     if (!json)
         return std::unexpected(std::move(json.error()));
-    return json->get_string("rootIsolationOwner");
+    return json->get<String>("rootIsolationOwner");
 }
 
 const GameTestRegistration
@@ -3968,10 +3968,10 @@ const GameTestRegistration
     }
   )LUA");
         ASSERT_TRUE(result) << result.error().what();
-        EXPECT_EQ(result->get_string("text"), String("<worldName> 日%<literal> {not:std-format}"));
-        EXPECT_EQ(result->get_string("binary"), String(std::string("a\0z\0qb", 6)));
+        EXPECT_EQ(result->get<String>("text"), String("<worldName> 日%<literal> {not:std-format}"));
+        EXPECT_EQ(result->get<String>("binary"), String(std::string("a\0z\0qb", 6)));
         EXPECT_EQ(result->get("rejected"), Json(JsonArray{true, true, true}));
-        EXPECT_EQ(result->get_string("recovered"), String("again"));
+        EXPECT_EQ(result->get<String>("recovered"), String("again"));
     });
 
 const GameTestRegistration
@@ -4401,8 +4401,8 @@ const GameTestRegistration TENANT_LUA_CONFIGS(
         ASSERT_TRUE(expected) << expected.error().what();
         EXPECT_EQ(configs->get("direct"), *expected);
         EXPECT_EQ(configs->get("matched"), *expected);
-        EXPECT_EQ(configs->get_string("directProvider"), provider);
-        EXPECT_EQ(configs->get_string("matchedProvider"), provider);
+        EXPECT_EQ(configs->get<String>("directProvider"), provider);
+        EXPECT_EQ(configs->get<String>("matchedProvider"), provider);
     });
 
 const GameTestRegistration TENANT_LUA_LAZY_ERRORS(
@@ -4780,7 +4780,7 @@ const GameTestRegistration DUNGEON_TMX_PAINT_PLAN(
         if (!check_dungeon_part_result(fixture, malformed,
                                        "parse definition with an overflowing local TMX coordinate"))
             return;
-        auto data = malformed->to_object();
+        auto data = malformed->as<JsonObject>();
         if (!check_dungeon_part_result(fixture, data, "decode malformed definition object"))
             return;
         fixture.check(!DungeonDefinition::create(**root, *data, "/"),
@@ -4812,7 +4812,7 @@ const GameTestRegistration DUNGEON_IMAGE_PALETTE(
   ])JSON");
         if (!check_dungeon_part_result(fixture, config, "parse palette definitions"))
             return;
-        auto entries = config->to_array();
+        auto entries = config->as<JsonArray>();
         if (!check_dungeon_part_result(fixture, entries, "decode palette definition array"))
             return;
         using dungeon::Direction;
@@ -5146,7 +5146,7 @@ const GameTestRegistration DUNGEON_IMAGE_PAINT_PLAN(
   })JSON");
         if (!check_dungeon_part_result(fixture, config, "parse image dungeon definition"))
             return;
-        auto data = config->to_object();
+        auto data = config->as<JsonObject>();
         if (!check_dungeon_part_result(fixture, data, "decode image dungeon definition object"))
             return;
         auto definition = DungeonDefinition::create(**root, *data, "/");
@@ -6575,7 +6575,7 @@ const GameTestRegistration STATUS_LUA_CODEC(
                 return;
             auto diskExport =
                 disk->get("persistentEffectCategories").and_then([](Json const& categories) {
-                    return categories.get_array("codec");
+                    return categories.get<JsonArray>("codec");
                 });
             fixture.check(callbackExport == expected && actorExport == expected &&
                               diskExport == expected,
@@ -6770,7 +6770,7 @@ const GameTestRegistration STATUS_LIFECYCLE(
         EXPECT_EQ(status.status_property("uninits"), Json(2));
         EXPECT_EQ(status.stat("probePower"), 1.0f);
         EXPECT_FALSE(status.tool_usage_suppressed());
-        auto name = status.status_property("winner").to_string();
+        auto name = status.status_property("winner").as<String>();
         ASSERT_TRUE(name) << name.error().what();
         auto summary = status.active_unique_status_effect_summary();
         ASSERT_EQ(summary.size(), 1u);
@@ -7379,7 +7379,7 @@ const GameTestRegistration VERSIONING_MIGRATIONS(
         EXPECT_FALSE(versions.update_versioned_json({"MainGap", 0, "", {}}));
         auto celestial = versions.load_versioned_json({"Celestial", 0, "", {}}, "Celestial");
         ASSERT_TRUE(celestial) << celestial.error().what();
-        auto message = celestial->to_string();
+        auto message = celestial->as<String>();
         ASSERT_TRUE(message) << message.error().what();
         EXPECT_EQ(message->contains("celestial.config"), true) << message->utf8();
     });
@@ -7559,7 +7559,7 @@ const GameTestRegistration
                        nullExample->get().type == "item" && nullExample->get().example.is_null(),
                    "distinguish omitted and explicit null examples");
         test.check(valueExample && valueExample->get().type == "item" &&
-                       valueExample->get().example.get_uint("count") == 3u,
+                       valueExample->get().example.get<std::uint64_t>("count") == 3u,
                    "retain typed item example");
         test.check(entry.scriptConfig.query("probe.source") == Json("shared"),
                    "script config keeps nested fields");
@@ -7571,7 +7571,7 @@ const GameTestRegistration
         test.check(entry.rewards.size() == 2 && entry.rewards[0].empty() &&
                        entry.rewards[1].size() == 2 && entry.rewards[1][0].name() == "money" &&
                        entry.rewards[1][1].name() == "torch" && entry.rewards[1][1].count() == 2 &&
-                       entry.rewards[1][1].parameters().get_int("colorIndex") == 4,
+                       entry.rewards[1][1].parameters().get<std::int64_t>("colorIndex") == 4,
                    "preserve empty option, item order, counts and item parameters");
         test.check(entry.requiredItems.size() == 2 && entry.requiredItems[0].is_null() &&
                        entry.requiredItems[1].count() == 5,
@@ -7693,12 +7693,12 @@ const GameTestRegistration QUEST_TEMPLATE_CATALOG_BOUNDARIES(
             return;
         auto current = (*reloaded)->find_quest_template("catalog-probe");
         fixture.check(current && *current &&
-                          current->value().get().scriptConfig.get_uint("value") == 2u &&
-                          borrowed->value().get().scriptConfig.get_uint("value") == 1u,
+                          current->value().get().scriptConfig.get<std::uint64_t>("value") == 2u &&
+                          borrowed->value().get().scriptConfig.get<std::uint64_t>("value") == 1u,
                       "each live catalog exposes its own template generation");
         borrowed->reset();
         catalog->reset();
-        fixture.check((*owned)->scriptConfig.get_uint("value") == 1u,
+        fixture.check((*owned)->scriptConfig.get<std::uint64_t>("value") == 1u,
                       "owned template outlives released catalog");
 
         auto overflow = static_cast<std::uint64_t>(std::numeric_limits<unsigned>::max()) + 1;
@@ -7775,8 +7775,8 @@ const GameTestRegistration
         ASSERT_TRUE(assets) << assets.error().what();
         auto store = variant->to_json();
         ASSERT_TRUE(store) << store.error().what();
-        EXPECT_EQ(store->get_string("bushName"), String("borrowed-mods"));
-        EXPECT_EQ(store->get_string("modName"), String("flower"));
+        EXPECT_EQ(store->get<String>("bushName"), String("borrowed-mods"));
+        EXPECT_EQ(store->get<String>("modName"), String("flower"));
         auto restored = BushVariant::create(**assets, *store);
         ASSERT_TRUE(restored) << restored.error().what();
         EXPECT_EQ(restored->to_json(), *store);
@@ -7854,7 +7854,7 @@ const GameTestRegistration PLANT_CATALOG_VARIANTS(
         auto listedConfig = catalog.tree_stem_config("catalog-probe");
         ASSERT_TRUE(listedConfig) << listedConfig.error().what();
         EXPECT_EQ(listedConfig->get("config"), *firstSettings);
-        EXPECT_EQ(listedConfig->get_string("path"), winningDirectory);
+        EXPECT_EQ(listedConfig->get<String>("path"), winningDirectory);
 
         auto leafless = catalog.build_tree_variant("catalog-probe", 12.0f);
         ASSERT_TRUE(leafless) << leafless.error().what();
@@ -7866,8 +7866,8 @@ const GameTestRegistration PLANT_CATALOG_VARIANTS(
         auto avian = firstSettings->get("avianDescription");
         ASSERT_TRUE(avian) << avian.error().what();
         EXPECT_EQ(leafless->descriptions.get("avianDescription"), *avian);
-        EXPECT_EQ(leafless->descriptions.get_string("description"), String("catalog-probe"));
-        EXPECT_EQ(leafless->stemDropConfig.get_string("catalogKind"), String("stem"));
+        EXPECT_EQ(leafless->descriptions.get<String>("description"), String("catalog-probe"));
+        EXPECT_EQ(leafless->stemDropConfig.get<String>("catalogKind"), String("stem"));
         EXPECT_TRUE(leafless->ephemeral);
         EXPECT_TRUE(leafless->foliageName.empty());
         EXPECT_EQ(leafless->foliageSettings, Json(JsonObject{}));
@@ -7875,9 +7875,9 @@ const GameTestRegistration PLANT_CATALOG_VARIANTS(
         EXPECT_EQ(leafy->stemSettings.object_ptr(), *firstObject);
         EXPECT_EQ(leafy->foliageName, "catalog-leaf");
         EXPECT_EQ(leafy->foliageHueShift, -6.0f);
-        EXPECT_EQ(leafy->descriptions.get_string("description"),
+        EXPECT_EQ(leafy->descriptions.get<String>("description"),
                   String("catalog-probe with catalog-leaf"));
-        EXPECT_EQ(leafy->foliageDropConfig.get_string("catalogKind"), String("foliage"));
+        EXPECT_EQ(leafy->foliageDropConfig.get<String>("catalogKind"), String("foliage"));
         EXPECT_FALSE(leafy->ephemeral);
 
         auto reverseLeafless = catalog.build_tree_variant("catalog-reverse", 0.0f);
@@ -7891,20 +7891,20 @@ const GameTestRegistration PLANT_CATALOG_VARIANTS(
         auto grass = catalog.build_grass_variant("catalog-grass", 17.0f);
         ASSERT_TRUE(grass) << grass.error().what();
         EXPECT_EQ(grass->images, (StringList{"first.png", "second.png"}));
-        EXPECT_EQ(grass->descriptions.get_string("description"), String("Catalog grass"));
+        EXPECT_EQ(grass->descriptions.get<String>("description"), String("Catalog grass"));
         EXPECT_FALSE(grass->ephemeral);
         auto grassStore = grass->to_json();
         ASSERT_TRUE(grassStore) << grassStore.error().what();
-        EXPECT_EQ(grassStore->get_float("hueShift"), 17.0f);
+        EXPECT_EQ(grassStore->get<float>("hueShift"), 17.0f);
         auto grassRestored = GrassVariant::create(**assets, *grassStore);
         ASSERT_TRUE(grassRestored) << grassRestored.error().what();
         EXPECT_EQ(grassRestored->to_json(), *grassStore);
 
         auto stored = leafless->to_json();
         ASSERT_TRUE(stored) << stored.error().what();
-        EXPECT_EQ(stored->get_string("stemName"), String("catalog-probe"));
-        EXPECT_EQ(stored->get_float("stemHueShift"), 12.0f);
-        EXPECT_EQ(stored->query_float("tileDamageParameters.totalHealth"), 5.0f);
+        EXPECT_EQ(stored->get<String>("stemName"), String("catalog-probe"));
+        EXPECT_EQ(stored->get<float>("stemHueShift"), 12.0f);
+        EXPECT_EQ(stored->query<float>("tileDamageParameters.totalHealth"), 5.0f);
         auto restored = TreeVariant::create(**assets, *stored);
         ASSERT_TRUE(restored) << restored.error().what();
         EXPECT_EQ(restored->to_json(), *stored);
@@ -8024,10 +8024,10 @@ const GameTestRegistration
         ASSERT_TRUE(chest) << chest.error().what();
         EXPECT_EQ(head->get().name(), "late-head");
         EXPECT_EQ(chest->get().name(), "late-chest");
-        auto color = head->get().parameters().get_int("colorIndex");
+        auto color = head->get().parameters().get<std::int64_t>("colorIndex");
         ASSERT_TRUE(color) << color.error().what();
         EXPECT_TRUE(*color == 2 || *color == 4);
-        EXPECT_EQ(chest->get().parameters().get_int("colorIndex"), *color);
+        EXPECT_EQ(chest->get().parameters().get<std::int64_t>("colorIndex"), *color);
 
         // Removing unselected levels cannot change any generated variant field or
         // equipment RNG draw. The last qualifying entry wins, not the greatest level.
@@ -8119,7 +8119,7 @@ const GameTestRegistration NPC_INHERITANCE_AND_LEGACY_VARIANT(
                                           {"override", 4}}));
         auto mid = catalog.build_config("npc-fixture-mid");
         ASSERT_TRUE(mid) << mid.error().what();
-        EXPECT_EQ(mid->get_int("probe"), 5);
+        EXPECT_EQ(mid->get<std::int64_t>("probe"), 5);
 
         auto generated =
             catalog.generate_npc_variant("human", "npc-fixture-child", 1.0f, 1234, overrides);
@@ -8440,7 +8440,7 @@ const GameTestRegistration
 
         auto stored = monsters.write_monster_variant_to_json(*selected);
         ASSERT_TRUE(stored) << stored.error().what();
-        EXPECT_EQ(stored->get_uint("seed"), SEED);
+        EXPECT_EQ(stored->get<std::uint64_t>("seed"), SEED);
         auto fromDisk = monsters.read_monster_variant_from_json(*stored);
         ASSERT_TRUE(fromDisk) << fromDisk.error().what();
         EXPECT_EQ(fromDisk->seed, SEED);
@@ -8499,7 +8499,7 @@ const GameTestRegistration
 
 void expect_isolation_module_error(Json const& result, String const& field,
                                    String const& fragment) {
-    auto message = result.get_string(field);
+    auto message = result.get<String>(field);
     ASSERT_TRUE(message) << message.error().what();
     EXPECT_TRUE(message->contains(fragment)) << message->utf8();
 }
@@ -8612,13 +8612,13 @@ const GameTestRegistration LUA_MODULES_RETRY_FAILURES_AND_CYCLES(
     }
   )LUA");
         ASSERT_TRUE(failures) << failures.error().what();
-        EXPECT_EQ(failures->get_bool("firstOk"), false);
-        EXPECT_EQ(failures->get_bool("secondOk"), false);
+        EXPECT_EQ(failures->get<bool>("firstOk"), false);
+        EXPECT_EQ(failures->get<bool>("secondOk"), false);
         expect_isolation_module_error(*failures, "firstError", "controlled module failure");
         expect_isolation_module_error(*failures, "secondError", "controlled module failure");
-        EXPECT_EQ(failures->get_int("attempts"), 2);
-        EXPECT_EQ(failures->get_int("dependencies"), 1);
-        EXPECT_EQ(failures->get_bool("ready"), false);
+        EXPECT_EQ(failures->get<std::int64_t>("attempts"), 2);
+        EXPECT_EQ(failures->get<std::int64_t>("dependencies"), 1);
+        EXPECT_EQ(failures->get<bool>("ready"), false);
         auto retry = context->eval<Json>(R"LUA(
     allowSuccess = true
     local results = select("#", require("/p5-failure.lua"))
@@ -8641,17 +8641,17 @@ const GameTestRegistration LUA_MODULES_RETRY_FAILURES_AND_CYCLES(
     }
   )LUA");
         ASSERT_TRUE(cycles) << cycles.error().what();
-        EXPECT_EQ(cycles->get_bool("selfOk"), false);
-        EXPECT_EQ(cycles->get_bool("cycleOk"), false);
+        EXPECT_EQ(cycles->get<bool>("selfOk"), false);
+        EXPECT_EQ(cycles->get<bool>("cycleOk"), false);
         expect_isolation_module_error(*cycles, "selfError", "/p5-self.lua -> /p5-self.lua");
         expect_isolation_module_error(*cycles, "cycleError",
                                       "/p5-cycle-a.lua -> /p5-cycle-b.lua -> /p5-cycle-a.lua");
-        EXPECT_EQ(cycles->get_int("selfAttempts"), 1);
-        EXPECT_EQ(cycles->get_int("aAttempts"), 1);
-        EXPECT_EQ(cycles->get_int("bAttempts"), 1);
-        EXPECT_EQ(cycles->get_bool("selfReady"), false);
-        EXPECT_EQ(cycles->get_bool("aReady"), false);
-        EXPECT_EQ(cycles->get_bool("bReady"), false);
+        EXPECT_EQ(cycles->get<std::int64_t>("selfAttempts"), 1);
+        EXPECT_EQ(cycles->get<std::int64_t>("aAttempts"), 1);
+        EXPECT_EQ(cycles->get<std::int64_t>("bAttempts"), 1);
+        EXPECT_EQ(cycles->get<bool>("selfReady"), false);
+        EXPECT_EQ(cycles->get<bool>("aReady"), false);
+        EXPECT_EQ(cycles->get<bool>("bReady"), false);
         auto recovered = context->eval<Json>(R"LUA(
     allowSelf = true
     allowCycle = true
@@ -8748,12 +8748,12 @@ const GameTestRegistration LUA_MODULES_REJECT_STALE_CONTEXTS(
     }
   )LUA");
         ASSERT_TRUE(staleReload) << staleReload.error().what();
-        EXPECT_EQ(staleReload->get_bool("ok"), false);
+        EXPECT_EQ(staleReload->get<bool>("ok"), false);
         expect_isolation_module_error(*staleReload, "message", "/p5-after-reload.lua");
-        EXPECT_EQ(staleReload->get_int("version"), 1);
-        EXPECT_EQ(staleReload->get_int("loadedResults"), 0);
-        EXPECT_EQ(staleReload->get_int("runs"), 1);
-        EXPECT_EQ(staleReload->get_bool("unseenAbsent"), true);
+        EXPECT_EQ(staleReload->get<std::int64_t>("version"), 1);
+        EXPECT_EQ(staleReload->get<std::int64_t>("loadedResults"), 0);
+        EXPECT_EQ(staleReload->get<std::int64_t>("runs"), 1);
+        EXPECT_EQ(staleReload->get<bool>("unseenAbsent"), true);
         auto reloaded =
             (*lua)->create_context(StringList{"/p5-version.lua", "/p5-after-reload.lua"});
         ASSERT_TRUE(reloaded) << reloaded.error().what();
@@ -8775,12 +8775,12 @@ const GameTestRegistration LUA_MODULES_REJECT_STALE_CONTEXTS(
     }
   )LUA");
         ASSERT_TRUE(staleRestart) << staleRestart.error().what();
-        EXPECT_EQ(staleRestart->get_bool("ok"), false);
+        EXPECT_EQ(staleRestart->get<bool>("ok"), false);
         expect_isolation_module_error(*staleRestart, "message", "/p5-after-restart.lua");
-        EXPECT_EQ(staleRestart->get_int("version"), 2);
-        EXPECT_EQ(staleRestart->get_int("loadedResults"), 0);
-        EXPECT_EQ(staleRestart->get_int("runs"), 1);
-        EXPECT_EQ(staleRestart->get_bool("unseenAbsent"), true);
+        EXPECT_EQ(staleRestart->get<std::int64_t>("version"), 2);
+        EXPECT_EQ(staleRestart->get<std::int64_t>("loadedResults"), 0);
+        EXPECT_EQ(staleRestart->get<std::int64_t>("runs"), 1);
+        EXPECT_EQ(staleRestart->get<bool>("unseenAbsent"), true);
         EXPECT_EQ(original->invoke_path<int>("version"), 1);
         EXPECT_EQ(reloaded->invoke_path<int>("afterReload"), 2);
         auto restarted =
@@ -8839,12 +8839,12 @@ const GameTestRegistration LUA_MODULES_REJECT_REENTRANT_INVALIDATION(
             ASSERT_TRUE(interrupted) << interrupted.error().what();
             // A published replacement does not interrupt the bound call.
             // Explicit engine retirement still invalidates the loader immediately.
-            EXPECT_EQ(interrupted->get_bool("ok"), !restart);
-            EXPECT_EQ(interrupted->get_int("version"), restart ? -1 : 1);
+            EXPECT_EQ(interrupted->get<bool>("ok"), !restart);
+            EXPECT_EQ(interrupted->get<std::int64_t>("version"), restart ? -1 : 1);
             if (restart)
                 expect_isolation_module_error(*interrupted, "message", "/p5-reentrant.lua");
-            EXPECT_EQ(interrupted->get_int("runs"), 1);
-            EXPECT_EQ(interrupted->get_int("retained"), 1);
+            EXPECT_EQ(interrupted->get<std::int64_t>("runs"), 1);
+            EXPECT_EQ(interrupted->get<std::int64_t>("retained"), 1);
             EXPECT_EQ(invalidations, 1);
             auto staleRetry = context->eval<Json>(R"LUA(
       invalidateDuringLoad = false
@@ -8852,10 +8852,10 @@ const GameTestRegistration LUA_MODULES_REJECT_REENTRANT_INVALIDATION(
       return {ok = ok, message = tostring(message), runs = moduleRuns}
     )LUA");
             ASSERT_TRUE(staleRetry) << staleRetry.error().what();
-            EXPECT_EQ(staleRetry->get_bool("ok"), !restart);
+            EXPECT_EQ(staleRetry->get<bool>("ok"), !restart);
             if (restart)
                 expect_isolation_module_error(*staleRetry, "message", "/p5-reentrant.lua");
-            EXPECT_EQ(staleRetry->get_int("runs"), 1);
+            EXPECT_EQ(staleRetry->get<std::int64_t>("runs"), 1);
             EXPECT_EQ(invalidations, 1);
             auto fresh = (*lua)->create_context("/p5-reentrant.lua");
             ASSERT_TRUE(fresh) << fresh.error().what();
@@ -9130,7 +9130,7 @@ const GameTestRegistration
     "brokenBounces":{"anchorPart":"body","checkLineCollision":true,"bounces":"invalid","damageSource":{"damage":4,"line":[[0,0],[18,0]]}}
   })JSON");
         ASSERT_TRUE(parts) << parts.error().what();
-        auto partMap = parts->to_object();
+        auto partMap = parts->as<JsonObject>();
         ASSERT_TRUE(partMap) << partMap.error().what();
         variant->animationDamageParts = std::move(*partMap);
         StringList partOrder;
@@ -9506,7 +9506,7 @@ const GameTestRegistration
         for (auto const& asset : paletteAssets->get()) {
             auto config = (*assets)->json(asset.string());
             ASSERT_TRUE(config) << config.error().what();
-            if (!config->is_null() && config->get_string("name") == String("default")) {
+            if (!config->is_null() && config->get<String>("name") == String("default")) {
                 auto relativePath = asset.string().substr(1);
                 ASSERT_TRUE(relativePath) << relativePath.error().what();
                 defaultPath = File::relative_to(overlay, *relativePath);
@@ -9540,7 +9540,7 @@ const GameTestRegistration
                                                     {"colorSwap",
                                                      JsonObject{{"ff0000", "ff00ff"}}}});
         ASSERT_TRUE(malformed) << malformed.error().what();
-        auto invalidColors = malformed->parameters.get_string("colors", "default");
+        auto invalidColors = malformed->parameters.get<String>("colors", "default");
         auto portraitError = (*reloaded)->monster_portrait(*malformed);
         auto entityError = (*reloaded)->create_monster(std::move(*malformed), 1.0f);
         ASSERT_FALSE(invalidColors);
@@ -9702,11 +9702,12 @@ const GameTestRegistration ITEM_SHARED_BUILDER_SEEDS(
                         "shared requests with different counts do not alias");
         auto otherLevel = db.item_shared(*ignore, 2.0f, 0);
         GameTest::check(validItem(otherLevel) && *otherLevel != *ignored &&
-                            (*otherLevel)->parameters().get_double("buildLevel") == 2.0,
+                            (*otherLevel)->parameters().get<double>("buildLevel") == 2.0,
                         "shared requests with different levels do not alias");
 
         auto retained = db.item_shared(*retain, {}, 17);
-        GameTest::check(validItem(retained) && (*retained)->parameters().get_uint("seed") == 17u &&
+        GameTest::check(validItem(retained) &&
+                            (*retained)->parameters().get<std::uint64_t>("seed") == 17u &&
                             db.item_shared(*retain, {}, 17) == *retained,
                         "an explicit seed still hits when the builder retains it");
         auto first = db.item_shared(*generate);
@@ -9714,18 +9715,19 @@ const GameTestRegistration ITEM_SHARED_BUILDER_SEEDS(
         if (!GameTest::check(validItem(first) && validItem(second),
                              "running the unseeded random builder twice"))
             return;
-        auto firstSeed = (*first)->parameters().get_uint("seed");
-        auto secondSeed = (*second)->parameters().get_uint("seed");
+        auto firstSeed = (*first)->parameters().get<std::uint64_t>("seed");
+        auto secondSeed = (*second)->parameters().get<std::uint64_t>("seed");
         if (!GameTest::check(firstSeed && secondSeed && *firstSeed != *secondSeed &&
                                  *first != *second,
                              "unseeded generation runs again and preserves its fresh seed"))
             return;
         auto explicitGeneratedSeed = db.item_shared(*generate, {}, *firstSeed);
         if (!GameTest::check(validItem(explicitGeneratedSeed) && *explicitGeneratedSeed != *first &&
-                                 (*explicitGeneratedSeed)->parameters().get_bool("wasSeeded") ==
+                                 (*explicitGeneratedSeed)->parameters().get<bool>("wasSeeded") ==
                                      true &&
-                                 (*explicitGeneratedSeed)->parameters().get_uint("seed") ==
-                                     *firstSeed &&
+                                 (*explicitGeneratedSeed)
+                                         ->parameters()
+                                         .get<std::uint64_t>("seed") == *firstSeed &&
                                  db.item_shared(*generate, {}, *firstSeed) ==
                                      *explicitGeneratedSeed,
                              "an unseeded result cannot populate the cache entry for the seed it "
@@ -9735,10 +9737,10 @@ const GameTestRegistration ITEM_SHARED_BUILDER_SEEDS(
         if (!GameTest::check(validItem(third),
                              "running the unseeded random builder after an explicit cache hit"))
             return;
-        auto thirdSeed = (*third)->parameters().get_uint("seed");
+        auto thirdSeed = (*third)->parameters().get<std::uint64_t>("seed");
         GameTest::check(thirdSeed && *thirdSeed != *firstSeed && *thirdSeed != *secondSeed &&
                             *third != *explicitGeneratedSeed &&
-                            (*third)->parameters().get_bool("wasSeeded") == false,
+                            (*third)->parameters().get<bool>("wasSeeded") == false,
                         "caching an explicit result does not stop later unseeded generation");
     });
 
@@ -9783,7 +9785,7 @@ const GameTestRegistration
                         auto json = drawable.to_json();
                         if (!json)
                             return std::unexpected(std::move(json.error()));
-                        auto width = json->get_float("width");
+                        auto width = json->get<float>("width");
                         if (!width)
                             return std::unexpected(std::move(width.error()));
                         result.push_back(*width);
@@ -9852,7 +9854,7 @@ hud_item_bag_slot(Root& root, PlayerInventory const& inventory, std::shared_ptr<
     auto config = (*assets)->json("/player.config:inventory.itemBags");
     if (!config)
         return std::unexpected(std::move(config.error()));
-    auto bags = config->to_object();
+    auto bags = config->as<JsonObject>();
     if (!bags)
         return std::unexpected(std::move(bags.error()));
     auto names = bags->keys();
@@ -10710,7 +10712,7 @@ const GameTestRegistration
              {0x7ff0000000000000ULL, 0xfff0000000000000ULL, 0x7ff8000000000000ULL}) {
             volatile std::uint64_t runtimeBits = bits;
             Json const nonfinite(std::bit_cast<double>(std::uint64_t(runtimeBits)));
-            auto stored = nonfinite.to_double();
+            auto stored = nonfinite.as<double>();
             if (!fixture.check(stored && std::bit_cast<std::uint64_t>(*stored) == bits,
                                "retain nonfinite radio fixture bits"))
                 return;

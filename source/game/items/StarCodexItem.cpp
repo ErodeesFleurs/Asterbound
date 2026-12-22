@@ -44,13 +44,11 @@ CodexItem::create(Root& root, Json const& config, String const& directory, Json 
     item->set_cooldown_time(0.5f);
     item->requireEdgeTrigger = true;
     auto codexId = item->instance_value("codexId").and_then(
-        [](Json const& value) { return value.to_string(); });
+        [](Json const& value) { return value.as<String>(); });
     if (!codexId)
         return std::unexpected(std::move(codexId.error()));
     item->codexId_ = std::move(*codexId);
-    auto iconPath = item->instance_value("codexIcon").and_then([](Json const& value) {
-        return value.to_string();
-    });
+    auto iconPath = item->instance_value("codexIcon").and_then(&Json::as<String>);
     if (!iconPath)
         return std::unexpected(std::move(iconPath.error()));
     auto metadata = root.content().get<ImageMetadataDatabase>();
@@ -84,7 +82,7 @@ std::expected<void, StarException> CodexItem::fire_triggered() {
         return std::unexpected(std::move(assets.error()));
     auto message = (known ? (*assets)->json("/codex.config:messages.alreadyKnown")
                           : (*assets)->json("/codex.config:messages.learned"))
-                       .and_then([](Json const& value) { return value.to_string(); });
+                       .and_then(&Json::as<String>);
     if (!message)
         return std::unexpected(std::move(message.error()));
 

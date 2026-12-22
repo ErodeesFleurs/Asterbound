@@ -152,7 +152,7 @@ ContainerObject::create(Root& rootContext, std::shared_ptr<ObjectConfig const> c
     if (!slotConfigResult)
         return std::unexpected(std::move(slotConfigResult.error()));
     auto slotConfig = std::move(*slotConfigResult);
-    auto slotsResult = slotConfig.to_int();
+    auto slotsResult = slotConfig.as<std::int64_t>();
     if (!slotsResult)
         return std::unexpected(std::move(slotsResult.error()));
     auto slots = std::move(*slotsResult);
@@ -191,7 +191,7 @@ std::expected<void, StarException> ContainerObject::init(World& world, EntityId 
             if (!seedConfigResult)
                 return std::unexpected(std::move(seedConfigResult.error()));
             auto seedConfig = std::move(*seedConfigResult);
-            auto seedResult = seedConfig.to_uint();
+            auto seedResult = seedConfig.as<std::uint64_t>();
             if (!seedResult)
                 return std::unexpected(std::move(seedResult.error()));
             auto seed = std::move(*seedResult);
@@ -199,7 +199,7 @@ std::expected<void, StarException> ContainerObject::init(World& world, EntityId 
             if (!levelConfigResult)
                 return std::unexpected(std::move(levelConfigResult.error()));
             auto levelConfig = std::move(*levelConfigResult);
-            auto objectLevelResult = levelConfig.to_float();
+            auto objectLevelResult = levelConfig.as<float>();
             if (!objectLevelResult)
                 return std::unexpected(std::move(objectLevelResult.error()));
             auto objectLevel = std::move(*objectLevelResult);
@@ -208,7 +208,7 @@ std::expected<void, StarException> ContainerObject::init(World& world, EntityId 
             if (!adjustmentConfigResult)
                 return std::unexpected(std::move(adjustmentConfigResult.error()));
             auto adjustmentConfig = std::move(*adjustmentConfigResult);
-            auto adjustmentResult = adjustmentConfig.to_float();
+            auto adjustmentResult = adjustmentConfig.as<float>();
             if (!adjustmentResult)
                 return std::unexpected(std::move(adjustmentResult.error()));
             auto adjustment = std::move(*adjustmentResult);
@@ -308,7 +308,7 @@ std::expected<void, StarException> ContainerObject::update(float dt, std::uint64
                     if (!cooldownConfigResult)
                         return std::unexpected(std::move(cooldownConfigResult.error()));
                     auto cooldownConfig = std::move(*cooldownConfigResult);
-                    auto cooldownResult = cooldownConfig.to_int();
+                    auto cooldownResult = cooldownConfig.as<std::int64_t>();
                     if (!cooldownResult)
                         return std::unexpected(std::move(cooldownResult.error()));
                     auto cooldown = std::move(*cooldownResult);
@@ -317,16 +317,11 @@ std::expected<void, StarException> ContainerObject::update(float dt, std::uint64
             }
         }
         ageItemsTimer_.update(currentWorld.get().epoch_time());
-        auto interval = config_value("ageItemsEvery", 10).and_then([](Json const& value) {
-            return value.to_double();
-        });
+        auto interval = config_value("ageItemsEvery", 10).and_then(&Json::as<double>);
         if (!interval)
             return std::unexpected(std::move(interval.error()));
         if (ageItemsTimer_.elapsed_time() > *interval) {
-            auto multiplier =
-                config_value("itemAgeMultiplier", 1.0f).and_then([](Json const& value) {
-                    return value.to_double();
-                });
+            auto multiplier = config_value("itemAgeMultiplier", 1.0f).and_then(&Json::as<double>);
             if (!multiplier)
                 return std::unexpected(std::move(multiplier.error()));
             double elapsed = ageItemsTimer_.elapsed_time() * *multiplier;
@@ -375,7 +370,7 @@ ContainerObject::collect_render_events(RenderCallback& renderCallback) {
                     if (!soundsConfigResult)
                         return std::unexpected(std::move(soundsConfigResult.error()));
                     auto soundsConfig = std::move(*soundsConfigResult);
-                    auto soundsResult = soundsConfig.to_array();
+                    auto soundsResult = soundsConfig.as<JsonArray>();
                     if (!soundsResult)
                         return std::unexpected(std::move(soundsResult.error()));
                     auto sounds = std::move(*soundsResult);
@@ -383,7 +378,7 @@ ContainerObject::collect_render_events(RenderCallback& renderCallback) {
                     if (!soundValueResult)
                         return std::unexpected(std::move(soundValueResult.error()));
                     auto soundValue = std::move(*soundValueResult);
-                    auto soundNameResult = soundValue.to_string();
+                    auto soundNameResult = soundValue.as<String>();
                     if (!soundNameResult)
                         return std::unexpected(std::move(soundNameResult.error()));
                     auto soundName = std::move(*soundNameResult);
@@ -406,7 +401,7 @@ ContainerObject::collect_render_events(RenderCallback& renderCallback) {
             if (!openFrameConfigResult)
                 return std::unexpected(std::move(openFrameConfigResult.error()));
             auto openFrameConfig = std::move(*openFrameConfigResult);
-            auto openFrameResult = openFrameConfig.to_int();
+            auto openFrameResult = openFrameConfig.as<std::int64_t>();
             if (!openFrameResult)
                 return std::unexpected(std::move(openFrameResult.error()));
             auto openFrame = std::move(*openFrameResult);
@@ -420,7 +415,7 @@ ContainerObject::collect_render_events(RenderCallback& renderCallback) {
                     if (!soundsConfigResult)
                         return std::unexpected(std::move(soundsConfigResult.error()));
                     auto soundsConfig = std::move(*soundsConfigResult);
-                    auto soundsResult = soundsConfig.to_array();
+                    auto soundsResult = soundsConfig.as<JsonArray>();
                     if (!soundsResult)
                         return std::unexpected(std::move(soundsResult.error()));
                     auto sounds = std::move(*soundsResult);
@@ -428,7 +423,7 @@ ContainerObject::collect_render_events(RenderCallback& renderCallback) {
                     if (!soundValueResult)
                         return std::unexpected(std::move(soundValueResult.error()));
                     auto soundValue = std::move(*soundValueResult);
-                    auto soundNameResult = soundValue.to_string();
+                    auto soundNameResult = soundValue.as<String>();
                     if (!soundNameResult)
                         return std::unexpected(std::move(soundNameResult.error()));
                     auto soundName = std::move(*soundNameResult);
@@ -455,7 +450,7 @@ ContainerObject::collect_render_events(RenderCallback& renderCallback) {
             if (!frameConfigResult)
                 return std::unexpected(std::move(frameConfigResult.error()));
             auto frameConfig = std::move(*frameConfigResult);
-            auto cooldownResult = frameConfig.to_int();
+            auto cooldownResult = frameConfig.as<std::int64_t>();
             if (!cooldownResult)
                 return std::unexpected(std::move(cooldownResult.error()));
             auto cooldown = std::move(*cooldownResult);
@@ -551,7 +546,7 @@ MessageResponseResult ContainerObject::receive_message(ConnectionId sendingConne
         if (!slotArgResult)
             return std::unexpected(std::move(slotArgResult.error()));
         auto slotArg = std::move(*slotArgResult);
-        auto slotResult = slotArg.get().to_uint();
+        auto slotResult = slotArg.get().as<std::uint64_t>();
         if (!slotResult)
             return std::unexpected(std::move(slotResult.error()));
         auto slot = std::move(*slotResult);
@@ -578,7 +573,7 @@ MessageResponseResult ContainerObject::receive_message(ConnectionId sendingConne
         if (!slotArgResult)
             return std::unexpected(std::move(slotArgResult.error()));
         auto slotArg = std::move(*slotArgResult);
-        auto slotResult = slotArg.get().to_uint();
+        auto slotResult = slotArg.get().as<std::uint64_t>();
         if (!slotResult)
             return std::unexpected(std::move(slotResult.error()));
         auto slot = std::move(*slotResult);
@@ -586,7 +581,7 @@ MessageResponseResult ContainerObject::receive_message(ConnectionId sendingConne
         if (!countArgResult)
             return std::unexpected(std::move(countArgResult.error()));
         auto countArg = std::move(*countArgResult);
-        auto countResult = countArg.get().to_uint();
+        auto countResult = countArg.get().as<std::uint64_t>();
         if (!countResult)
             return std::unexpected(std::move(countResult.error()));
         auto count = std::move(*countResult);
@@ -605,7 +600,7 @@ MessageResponseResult ContainerObject::receive_message(ConnectionId sendingConne
         if (!slotArgResult)
             return std::unexpected(std::move(slotArgResult.error()));
         auto slotArg = std::move(*slotArgResult);
-        auto slotResult = slotArg.get().to_uint();
+        auto slotResult = slotArg.get().as<std::uint64_t>();
         if (!slotResult)
             return std::unexpected(std::move(slotResult.error()));
         auto slot = std::move(*slotResult);
@@ -618,7 +613,7 @@ MessageResponseResult ContainerObject::receive_message(ConnectionId sendingConne
             return std::unexpected(std::move(itemResult.error()));
         auto item = std::move(*itemResult);
         auto combineArg = args.get(2);
-        auto combineResult = combineArg.opt_bool();
+        auto combineResult = combineArg.opt<bool>();
         if (!combineResult)
             return std::unexpected(std::move(combineResult.error()));
         auto combine = std::move(*combineResult);
@@ -637,7 +632,7 @@ MessageResponseResult ContainerObject::receive_message(ConnectionId sendingConne
         if (!slotArgResult)
             return std::unexpected(std::move(slotArgResult.error()));
         auto slotArg = std::move(*slotArgResult);
-        auto slotResult = slotArg.get().to_uint();
+        auto slotResult = slotArg.get().as<std::uint64_t>();
         if (!slotResult)
             return std::unexpected(std::move(slotResult.error()));
         auto slot = std::move(*slotResult);
@@ -683,7 +678,7 @@ MessageResponseResult ContainerObject::receive_message(ConnectionId sendingConne
         if (!slotArgResult)
             return std::unexpected(std::move(slotArgResult.error()));
         auto slotArg = std::move(*slotArgResult);
-        auto slotResult = slotArg.get().to_uint();
+        auto slotResult = slotArg.get().as<std::uint64_t>();
         if (!slotResult)
             return std::unexpected(std::move(slotResult.error()));
         auto slot = std::move(*slotResult);
@@ -691,7 +686,7 @@ MessageResponseResult ContainerObject::receive_message(ConnectionId sendingConne
         if (!countArgResult)
             return std::unexpected(std::move(countArgResult.error()));
         auto countArg = std::move(*countArgResult);
-        auto countResult = countArg.get().to_uint();
+        auto countResult = countArg.get().as<std::uint64_t>();
         if (!countResult)
             return std::unexpected(std::move(countResult.error()));
         auto count = std::move(*countResult);
@@ -731,7 +726,7 @@ std::expected<Json, StarException> ContainerObject::container_gui_config() const
     if (!configResult)
         return std::unexpected(std::move(configResult.error()));
     auto config = std::move(*configResult);
-    auto pathResult = config.to_string();
+    auto pathResult = config.as<String>();
     if (!pathResult)
         return std::unexpected(std::move(pathResult.error()));
     auto path = std::move(*pathResult);
@@ -755,7 +750,7 @@ std::expected<String, StarException> ContainerObject::container_sub_title() cons
     if (!categoriesResult)
         return std::unexpected(std::move(categoriesResult.error()));
     auto categories = std::move(*categoriesResult);
-    return categories.get_string(Object::category(), Object::category());
+    return categories.get<String>(Object::category(), Object::category());
 }
 
 std::expected<ItemDescriptor, StarException> ContainerObject::icon_item() const {
@@ -763,7 +758,7 @@ std::expected<ItemDescriptor, StarException> ContainerObject::icon_item() const 
     if (!configResult)
         return std::unexpected(std::move(configResult.error()));
     auto config = std::move(*configResult);
-    auto hasIconResult = config.to_bool();
+    auto hasIconResult = config.as<bool>();
     if (!hasIconResult)
         return std::unexpected(std::move(hasIconResult.error()));
     auto hasIcon = std::move(*hasIconResult);
@@ -786,7 +781,7 @@ std::expected<void, StarException> ContainerObject::container_open() {
     if (!frameConfigResult)
         return std::unexpected(std::move(frameConfigResult.error()));
     auto frameConfig = std::move(*frameConfigResult);
-    auto frameResult = frameConfig.to_int();
+    auto frameResult = frameConfig.as<std::int64_t>();
     if (!frameResult)
         return std::unexpected(std::move(frameResult.error()));
     auto frame = std::move(*frameResult);
@@ -796,7 +791,7 @@ std::expected<void, StarException> ContainerObject::container_open() {
     if (!cooldownConfigResult)
         return std::unexpected(std::move(cooldownConfigResult.error()));
     auto cooldownConfig = std::move(*cooldownConfigResult);
-    auto cooldownResult = cooldownConfig.to_int();
+    auto cooldownResult = cooldownConfig.as<std::int64_t>();
     if (!cooldownResult)
         return std::unexpected(std::move(cooldownResult.error()));
     auto cooldown = std::move(*cooldownResult);
@@ -990,7 +985,7 @@ ContainerObject::consume_items(ItemDescriptor const& descriptor) {
         if (!promiseResult)
             return std::unexpected(std::move(promiseResult.error()));
         auto promise = std::move(*promiseResult);
-        return promise.wrap([](Json res) { return res.to_bool(); });
+        return promise.wrap([](Json res) { return res.as<bool>(); });
     }
     auto resultResult = do_consume_items_(descriptor);
     if (!resultResult)
@@ -1011,7 +1006,7 @@ std::expected<RpcPromise<bool>, StarException> ContainerObject::consume_items(st
         if (!promiseResult)
             return std::unexpected(std::move(promiseResult.error()));
         auto promise = std::move(*promiseResult);
-        return promise.wrap([](Json res) { return res.to_bool(); });
+        return promise.wrap([](Json res) { return res.as<bool>(); });
     }
     auto resultResult = do_consume_items_(pos, count);
     if (!resultResult)
@@ -1038,7 +1033,7 @@ ContainerObject::clear_container() {
             if (!databaseResult)
                 return std::unexpected(std::move(databaseResult.error()));
             auto database = std::move(*databaseResult);
-            auto entriesResult = res.to_array();
+            auto entriesResult = res.as<JsonArray>();
             if (!entriesResult)
                 return std::unexpected(std::move(entriesResult.error()));
             auto entries = std::move(*entriesResult);
@@ -1169,7 +1164,7 @@ std::expected<void, StarException> ContainerObject::burn_container_contents() {
         stored = level;
     } else {
         stored = static_cast<double>(level);
-        if (stored.to_uint() != level)
+        if (stored.as<std::uint64_t>() != level)
             return std::unexpected(
                 JsonException("Cannot store ship fuel without losing precision"));
     }
@@ -1214,25 +1209,25 @@ std::expected<void, StarException> ContainerObject::read_stored_data(Json const&
     auto operation1 = Object::read_stored_data(diskStore);
     if (!operation1)
         return std::unexpected(std::move(operation1.error()));
-    auto openedResult = diskStore.get_int("opened");
+    auto openedResult = diskStore.get<std::int64_t>("opened");
     if (!openedResult)
         return std::unexpected(std::move(openedResult.error()));
     auto opened = std::move(*openedResult);
     opened_.set(opened);
-    auto currentStateResult = diskStore.get_int("currentState");
+    auto currentStateResult = diskStore.get<std::int64_t>("currentState");
     if (!currentStateResult)
         return std::unexpected(std::move(currentStateResult.error()));
     auto currentState = std::move(*currentStateResult);
     currentState_ = currentState;
-    auto crafting = diskStore.get_bool("crafting");
+    auto crafting = diskStore.get<bool>("crafting");
     if (!crafting)
         return std::unexpected(std::move(crafting.error()));
     crafting_.set(*crafting);
-    auto progress = diskStore.get_float("craftingProgress");
+    auto progress = diskStore.get<float>("craftingProgress");
     if (!progress)
         return std::unexpected(std::move(progress.error()));
     craftingProgress_.set(*progress);
-    auto initializedResult = diskStore.get_bool("initialized");
+    auto initializedResult = diskStore.get<bool>("initialized");
     if (!initializedResult)
         return std::unexpected(std::move(initializedResult.error()));
     auto initialized = std::move(*initializedResult);
@@ -1254,7 +1249,7 @@ std::expected<void, StarException> ContainerObject::read_stored_data(Json const&
     if (!slotsConfigResult)
         return std::unexpected(std::move(slotsConfigResult.error()));
     auto slotsConfig = std::move(*slotsConfigResult);
-    auto slotsResult = slotsConfig.to_uint();
+    auto slotsResult = slotsConfig.as<std::uint64_t>();
     if (!slotsResult)
         return std::unexpected(std::move(slotsResult.error()));
     auto slots = std::move(*slotsResult);
@@ -1296,7 +1291,7 @@ std::expected<ItemRecipe, StarException> ContainerObject::recipe_for_materials_(
         return slots.empty() ? slots : slots.first(slots.size() - 1);
     };
     if (!recipeGroup->is_null()) {
-        auto group = recipeGroup->to_string();
+        auto group = recipeGroup->as<String>();
         if (!group)
             return std::unexpected(std::move(group.error()));
         return (*database)->get_precise_recipe_for_materials(*group, inputSlots(), {});

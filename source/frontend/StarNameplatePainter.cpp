@@ -1,6 +1,7 @@
 import std;
 import star.format;
 import star.json;
+import star.json_codec;
 import star.xx_hash;
 import star.json_extra;
 import star.id_map;
@@ -182,25 +183,25 @@ std::expected<void, StarException> NameplatePainter::initialize_() {
     if (!config)
         return std::unexpected(std::move(config.error()));
     {
-        auto value = config->get_bool("showMasterNames");
+        auto value = config->get<bool>("showMasterNames");
         if (!value)
             return std::unexpected(std::move(value.error()));
         showMasterNames_ = *value;
     }
     {
-        auto value = config->get_float("opacityRate");
+        auto value = config->get<float>("opacityRate");
         if (!value)
             return std::unexpected(std::move(value.error()));
         opacityRate_ = *value;
     }
     {
-        auto value = config->query_float("inspectOpacityRate", opacityRate_);
+        auto value = config->query<float>("inspectOpacityRate", opacityRate_);
         if (!value)
             return std::unexpected(std::move(value.error()));
         inspectOpacityRate_ = *value;
     }
     {
-        auto value = config->get_float("opacityBoost");
+        auto value = config->get<float>("opacityBoost");
         if (!value)
             return std::unexpected(std::move(value.error()));
         opacityBoost_ = *value;
@@ -209,7 +210,7 @@ std::expected<void, StarException> NameplatePainter::initialize_() {
         auto json = config->get("offset");
         if (!json)
             return std::unexpected(std::move(json.error()));
-        auto value = json_to_vec2f(*json);
+        auto value = json->as<Vec2F>();
         if (!value)
             return std::unexpected(std::move(value.error()));
         offset_ = *value;
@@ -218,7 +219,7 @@ std::expected<void, StarException> NameplatePainter::initialize_() {
         auto json = config->get("statusOffset");
         if (!json)
             return std::unexpected(std::move(json.error()));
-        auto value = json_to_vec2f(*json);
+        auto value = json->as<Vec2F>();
         if (!value)
             return std::unexpected(std::move(value.error()));
         statusOffset_ = *value;
@@ -237,18 +238,15 @@ std::expected<void, StarException> NameplatePainter::initialize_() {
     if (!status)
         return std::unexpected(std::move(status.error()));
     statusTextStyle_ = std::move(*status);
-    auto colorJson = config->get("statusColor");
-    if (!colorJson)
-        return std::unexpected(std::move(colorJson.error()));
-    auto color = json_to_color(*colorJson);
+    auto color = config->get<Color>("statusColor");
     if (!color)
         return std::unexpected(std::move(color.error()));
     statusTextStyle_.color = color->to_rgba();
-    auto tween = config->get_float("tweenFactor");
+    auto tween = config->get<float>("tweenFactor");
     if (!tween)
         return std::unexpected(std::move(tween.error()));
     nametags_.set_tween_factor(*tween);
-    auto threshold = config->get_float("movementThreshold");
+    auto threshold = config->get<float>("movementThreshold");
     if (!threshold)
         return std::unexpected(std::move(threshold.error()));
     nametags_.set_movement_threshold(*threshold);

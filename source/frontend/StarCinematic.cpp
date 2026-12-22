@@ -1,6 +1,7 @@
 import std;
 import star.optional;
 import star.json;
+import star.json_codec;
 import star.xx_hash;
 import star.json_extra;
 import star.thread;
@@ -210,14 +211,14 @@ Cinematic::load_optional(std::expected<Json, StarException> definition) {
 }
 
 std::expected<void, StarException> Cinematic::load_definition_(Json const& definition) {
-    auto timeSkips = definition.get_array("timeSkips", JsonArray());
+    auto timeSkips = definition.get<JsonArray>("timeSkips", JsonArray());
     if (!timeSkips)
         return std::unexpected(std::move(timeSkips.error()));
     for (auto const& timeSkipDefinition : *timeSkips) {
-        auto available = timeSkipDefinition.get_float("available");
+        auto available = timeSkipDefinition.get<float>("available");
         if (!available)
             return std::unexpected(std::move(available.error()));
-        auto skipTo = timeSkipDefinition.get_float("skipTo");
+        auto skipTo = timeSkipDefinition.get<float>("skipTo");
         if (!skipTo)
             return std::unexpected(std::move(skipTo.error()));
         timeSkips_.push_back(TimeSkip{.availableTime = *available, .skipToTime = *skipTo});
@@ -226,14 +227,14 @@ std::expected<void, StarException> Cinematic::load_definition_(Json const& defin
         return a.availableTime < b.availableTime;
     });
 
-    auto cameras = definition.get_array("camera", JsonArray());
+    auto cameras = definition.get<JsonArray>("camera", JsonArray());
     if (!cameras)
         return std::unexpected(std::move(cameras.error()));
     for (auto const& cameraDefinition : *cameras) {
-        auto timecode = cameraDefinition.get_float("timecode");
+        auto timecode = cameraDefinition.get<float>("timecode");
         if (!timecode)
             return std::unexpected(std::move(timecode.error()));
-        auto zoom = cameraDefinition.get_float("zoom", 1.0f);
+        auto zoom = cameraDefinition.get<float>("zoom", 1.0f);
         if (!zoom)
             return std::unexpected(std::move(zoom.error()));
         CameraKeyFrame keyFrame{.timecode = *timecode, .zoom = *zoom, .pan = {}};
@@ -241,10 +242,7 @@ std::expected<void, StarException> Cinematic::load_definition_(Json const& defin
         if (!hasPan)
             return std::unexpected(std::move(hasPan.error()));
         if (*hasPan) {
-            auto panJson = cameraDefinition.get("pan");
-            if (!panJson)
-                return std::unexpected(std::move(panJson.error()));
-            auto pan = json_to_vec2f(*panJson);
+            auto pan = cameraDefinition.get<Vec2F>("pan");
             if (!pan)
                 return std::unexpected(std::move(pan.error()));
             keyFrame.pan = *pan;
@@ -252,28 +250,28 @@ std::expected<void, StarException> Cinematic::load_definition_(Json const& defin
         cameraKeyFrames_.push_back(keyFrame);
     }
 
-    auto panels = definition.get_array("panels");
+    auto panels = definition.get<JsonArray>("panels");
     if (!panels)
         return std::unexpected(std::move(panels.error()));
     for (auto const& panelDefinition : *panels) {
         auto panel = std::make_shared<Panel>();
-        auto useCamera = panelDefinition.get_bool("useCamera", true);
+        auto useCamera = panelDefinition.get<bool>("useCamera", true);
         if (!useCamera)
             return std::unexpected(std::move(useCamera.error()));
         panel->useCamera = *useCamera;
-        auto drawables = panelDefinition.get_array("drawables", {});
+        auto drawables = panelDefinition.get<JsonArray>("drawables", {});
         if (!drawables)
             return std::unexpected(std::move(drawables.error()));
         panel->drawables = std::move(*drawables);
         auto animationFrames =
-            panelDefinition.get_int("animationFrames", std::numeric_limits<int>::max());
+            panelDefinition.get<std::int64_t>("animationFrames", std::numeric_limits<int>::max());
         if (!animationFrames)
             return std::unexpected(std::move(animationFrames.error()));
         if (*animationFrames <= 0 || *animationFrames > std::numeric_limits<int>::max())
             return std::unexpected(
                 StarException("Cinematic animationFrames must be a positive int"));
         panel->animationFrames = *animationFrames;
-        auto text = panelDefinition.get_string("text", "");
+        auto text = panelDefinition.get<String>("text", "");
         if (!text)
             return std::unexpected(std::move(text.error()));
         panel->text = std::move(*text);
@@ -295,28 +293,28 @@ std::expected<void, StarException> Cinematic::load_definition_(Json const& defin
         if (!fontColorJson)
             return std::unexpected(std::move(fontColorJson.error()));
         if (*fontColorJson) {
-            auto color = json_to_vec4b(**fontColorJson);
+            auto color = json_decode<Vec4B>(**fontColorJson);
             if (!color)
                 return std::unexpected(std::move(color.error()));
             panel->textStyle.color = *color;
         }
-        auto fontSize = panelDefinition.get_uint("fontSize", panel->textStyle.fontSize);
+        auto fontSize = panelDefinition.get<std::uint64_t>("fontSize", panel->textStyle.fontSize);
         if (!fontSize)
             return std::unexpected(std::move(fontSize.error()));
         panel->textStyle.fontSize = *fontSize;
-        auto avatar = panelDefinition.get_string("avatar", "");
+        auto avatar = panelDefinition.get<String>("avatar", "");
         if (!avatar)
             return std::unexpected(std::move(avatar.error()));
         panel->avatar = std::move(*avatar);
-        auto startTime = panelDefinition.get_float("startTime", 0);
+        auto startTime = panelDefinition.get<float>("startTime", 0);
         if (!startTime)
             return std::unexpected(std::move(startTime.error()));
         panel->startTime = *startTime;
-        auto endTime = panelDefinition.get_float("endTime", 0);
+        auto endTime = panelDefinition.get<float>("endTime", 0);
         if (!endTime)
             return std::unexpected(std::move(endTime.error()));
         panel->endTime = *endTime;
-        auto loopTime = panelDefinition.get_float("loopTime", 0);
+        auto loopTime = panelDefinition.get<float>("loopTime", 0);
         if (!loopTime)
             return std::unexpected(std::move(loopTime.error()));
         panel->loopTime = *loopTime;
@@ -327,7 +325,7 @@ std::expected<void, StarException> Cinematic::load_definition_(Json const& defin
             return std::unexpected(std::move(keyframes.error()));
         for (auto const& keyframeDefinition : *keyframes) {
             KeyFrame keyframe;
-            auto timecode = keyframeDefinition.get_float("timecode");
+            auto timecode = keyframeDefinition.get<float>("timecode");
             if (!timecode)
                 return std::unexpected(std::move(timecode.error()));
             keyframe.timecode = *timecode;
@@ -344,22 +342,22 @@ std::expected<void, StarException> Cinematic::load_definition_(Json const& defin
                 }
                 return {};
             };
-            auto decoded = assignIfPresent("complete", keyframe.complete, &Json::to_bool);
+            auto decoded = assignIfPresent("complete", keyframe.complete, &Json::as<bool>);
             if (!decoded)
                 return std::unexpected(std::move(decoded.error()));
-            decoded = assignIfPresent("zoom", keyframe.zoom, &Json::to_float);
+            decoded = assignIfPresent("zoom", keyframe.zoom, &Json::as<float>);
             if (!decoded)
                 return std::unexpected(std::move(decoded.error()));
-            decoded = assignIfPresent("alpha", keyframe.alpha, &Json::to_float);
+            decoded = assignIfPresent("alpha", keyframe.alpha, &Json::as<float>);
             if (!decoded)
                 return std::unexpected(std::move(decoded.error()));
-            decoded = assignIfPresent("position", keyframe.position, json_to_vec2f);
+            decoded = assignIfPresent("position", keyframe.position, json_decode<Vec2F>);
             if (!decoded)
                 return std::unexpected(std::move(decoded.error()));
-            decoded = assignIfPresent("frame", keyframe.frame, &Json::to_float);
+            decoded = assignIfPresent("frame", keyframe.frame, &Json::as<float>);
             if (!decoded)
                 return std::unexpected(std::move(decoded.error()));
-            decoded = assignIfPresent("textPercentage", keyframe.textPercentage, &Json::to_float);
+            decoded = assignIfPresent("textPercentage", keyframe.textPercentage, &Json::as<float>);
             if (!decoded)
                 return std::unexpected(std::move(decoded.error()));
             panel->keyFrames.push_back(std::move(keyframe));
@@ -371,24 +369,24 @@ std::expected<void, StarException> Cinematic::load_definition_(Json const& defin
         panels_.push_back(std::move(panel));
     }
 
-    auto audio = definition.get_array("audio");
+    auto audio = definition.get<JsonArray>("audio");
     if (!audio)
         return std::unexpected(std::move(audio.error()));
     for (auto const& audioDefinition : *audio) {
         AudioCue cue;
-        auto timecode = audioDefinition.get_float("timecode");
+        auto timecode = audioDefinition.get<float>("timecode");
         if (!timecode)
             return std::unexpected(std::move(timecode.error()));
         cue.timecode = *timecode;
-        auto loops = audioDefinition.get_int("loops", 0);
+        auto loops = audioDefinition.get<std::int64_t>("loops", 0);
         if (!loops)
             return std::unexpected(std::move(loops.error()));
         cue.loops = *loops;
-        auto endTimecode = audioDefinition.get_float("endTimecode", 0);
+        auto endTimecode = audioDefinition.get<float>("endTimecode", 0);
         if (!endTimecode)
             return std::unexpected(std::move(endTimecode.error()));
         cue.endTimecode = *endTimecode;
-        auto resource = audioDefinition.get_string("resource");
+        auto resource = audioDefinition.get<String>("resource");
         if (!resource)
             return std::unexpected(std::move(resource.error()));
         cue.resource = std::move(*resource);
@@ -402,10 +400,7 @@ std::expected<void, StarException> Cinematic::load_definition_(Json const& defin
     if (!hasOffset)
         return std::unexpected(std::move(hasOffset.error()));
     if (*hasOffset) {
-        auto offsetJson = definition.get("offset");
-        if (!offsetJson)
-            return std::unexpected(std::move(offsetJson.error()));
-        auto offset = json_to_vec2f(*offsetJson);
+        auto offset = definition.get<Vec2F>("offset");
         if (!offset)
             return std::unexpected(std::move(offset.error()));
         offset_ = *offset;
@@ -414,41 +409,38 @@ std::expected<void, StarException> Cinematic::load_definition_(Json const& defin
     if (!hasBackgroundColor)
         return std::unexpected(std::move(hasBackgroundColor.error()));
     if (*hasBackgroundColor) {
-        auto backgroundColorJson = definition.get("backgroundColor");
-        if (!backgroundColorJson)
-            return std::unexpected(std::move(backgroundColorJson.error()));
-        auto color = json_to_vec4b(*backgroundColorJson);
+        auto color = definition.get<Vec4B>("backgroundColor");
         if (!color)
             return std::unexpected(std::move(color.error()));
         backgroundColor_ = *color;
     }
-    auto backgroundFadeTime = definition.get_float("backgroundFadeTime", 0);
+    auto backgroundFadeTime = definition.get<float>("backgroundFadeTime", 0);
     if (!backgroundFadeTime)
         return std::unexpected(std::move(backgroundFadeTime.error()));
     backgroundFadeTime_ = *backgroundFadeTime;
     completionTime_ += 2 * backgroundFadeTime_;
 
-    auto scissor = definition.get_bool("scissor", true);
+    auto scissor = definition.get<bool>("scissor", true);
     if (!scissor)
         return std::unexpected(std::move(scissor.error()));
     scissor_ = *scissor;
-    auto letterbox = definition.get_bool("letterbox", true);
+    auto letterbox = definition.get<bool>("letterbox", true);
     if (!letterbox)
         return std::unexpected(std::move(letterbox.error()));
     letterbox_ = *letterbox;
-    auto skippable = definition.get_bool("skippable", true);
+    auto skippable = definition.get<bool>("skippable", true);
     if (!skippable)
         return std::unexpected(std::move(skippable.error()));
     skippable_ = *skippable;
-    auto suppressInput = definition.get_bool("suppressInput", true);
+    auto suppressInput = definition.get<bool>("suppressInput", true);
     if (!suppressInput)
         return std::unexpected(std::move(suppressInput.error()));
     suppressInput_ = *suppressInput;
-    auto muteSfx = definition.get_bool("muteSfx", false);
+    auto muteSfx = definition.get<bool>("muteSfx", false);
     if (!muteSfx)
         return std::unexpected(std::move(muteSfx.error()));
     muteSfx_ = *muteSfx;
-    auto muteMusic = definition.get_bool("muteMusic", false);
+    auto muteMusic = definition.get<bool>("muteMusic", false);
     if (!muteMusic)
         return std::unexpected(std::move(muteMusic.error()));
     muteMusic_ = *muteMusic;
@@ -591,7 +583,7 @@ std::expected<void, StarException> Cinematic::render() {
                 metadata = std::move(*loaded);
             }
             for (auto const& d : panel->drawables) {
-                auto image = d.get_string("image");
+                auto image = d.get<String>("image");
                 if (!image)
                     return std::unexpected(
                         CinematicContentError("Invalid panel image", std::move(image.error())));

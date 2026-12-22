@@ -1,5 +1,6 @@
 import star.memory;
 import star.json;
+import star.json_codec;
 import star.json_extra;
 import star.xx_hash;
 import star.id_map;
@@ -1423,7 +1424,8 @@ std::expected<void, StarException> WorldStorage::unload_all(bool force) {
         // of tries to completely uninit and store all entities before giving up
         // and just letting some entities not be stored.
         if (entityMap_) {
-            auto unsignedforceUnloadTriesResult1 = storageConfig.get_uint("forceUnloadTries");
+            auto unsignedforceUnloadTriesResult1 =
+                storageConfig.get<std::uint64_t>("forceUnloadTries");
             if (!unsignedforceUnloadTriesResult1)
                 return std::unexpected(std::move(unsignedforceUnloadTriesResult1.error()));
             unsigned forceUnloadTries = std::move((*unsignedforceUnloadTriesResult1));
@@ -2040,31 +2042,35 @@ WorldStorage::read_tile_sector_(SectorResources& resources, ByteArray const& dat
                 return std::unexpected(std::move(read.error()));
 
             if (!matDatabase.is_valid_material_id(tile.foreground)) {
-                auto tileforegroundResult1 = storageConfig.get_uint("replacementMaterialId");
+                auto tileforegroundResult1 =
+                    storageConfig.get<std::uint64_t>("replacementMaterialId");
                 if (!tileforegroundResult1)
                     return std::unexpected(std::move(tileforegroundResult1.error()));
                 tile.foreground = std::move((*tileforegroundResult1));
             }
             if (!matDatabase.is_valid_material_id(tile.background)) {
-                auto tilebackgroundResult1 = storageConfig.get_uint("replacementMaterialId");
+                auto tilebackgroundResult1 =
+                    storageConfig.get<std::uint64_t>("replacementMaterialId");
                 if (!tilebackgroundResult1)
                     return std::unexpected(std::move(tilebackgroundResult1.error()));
                 tile.background = std::move((*tilebackgroundResult1));
             }
             if (!matDatabase.is_valid_mod_id(tile.foregroundMod)) {
-                auto tileforegroundModResult1 = storageConfig.get_uint("replacementModId");
+                auto tileforegroundModResult1 =
+                    storageConfig.get<std::uint64_t>("replacementModId");
                 if (!tileforegroundModResult1)
                     return std::unexpected(std::move(tileforegroundModResult1.error()));
                 tile.foregroundMod = std::move((*tileforegroundModResult1));
             }
             if (!matDatabase.is_valid_mod_id(tile.backgroundMod)) {
-                auto tilebackgroundModResult1 = storageConfig.get_uint("replacementModId");
+                auto tilebackgroundModResult1 =
+                    storageConfig.get<std::uint64_t>("replacementModId");
                 if (!tilebackgroundModResult1)
                     return std::unexpected(std::move(tilebackgroundModResult1.error()));
                 tile.backgroundMod = std::move((*tilebackgroundModResult1));
             }
             if (!liquidsDatabase.is_valid_liquid_id(tile.liquid.liquid)) {
-                auto replacementLiquidId = storageConfig.get_uint("replacementLiquidId");
+                auto replacementLiquidId = storageConfig.get<std::uint64_t>("replacementLiquidId");
                 if (!replacementLiquidId)
                     return std::unexpected(std::move(replacementLiquidId.error()));
                 LiquidId replacementLiquid = std::move((*replacementLiquidId));
@@ -2289,15 +2295,15 @@ std::expected<void, StarException> WorldStorage::initialize_() {
     auto encodedSectorLifetime = storageConfig.get("sectorTimeToLive");
     if (!encodedSectorLifetime)
         return std::unexpected(std::move(encodedSectorLifetime.error()));
-    auto decodedSectorLifetime = json_to_vec2f((*encodedSectorLifetime));
+    auto decodedSectorLifetime = json_decode<Vec2F>((*encodedSectorLifetime));
     if (!decodedSectorLifetime)
         return std::unexpected(std::move(decodedSectorLifetime.error()));
     sectorTimeToLive_ = std::move((*decodedSectorLifetime));
-    auto configuredQueueLifetime = storageConfig.get_float("generationQueueTimeToLive");
+    auto configuredQueueLifetime = storageConfig.get<float>("generationQueueTimeToLive");
     if (!configuredQueueLifetime)
         return std::unexpected(std::move(configuredQueueLifetime.error()));
     generationQueueTimeToLive_ = std::move((*configuredQueueLifetime));
-    auto budget = storageConfig.get_uint("residentTileBudgetBytes", 256u << 20);
+    auto budget = storageConfig.get<std::uint64_t>("residentTileBudgetBytes", 256u << 20);
     if (!budget)
         return std::unexpected(std::move(budget.error()));
     prefetch_->residentBudget = *budget;

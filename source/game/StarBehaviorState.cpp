@@ -137,7 +137,7 @@ Blackboard::parameters(StringMap<NodeParameter> const& parameters, std::uint64_t
         for (int i = 0; i < 2; ++i) {
             auto const& component = (**vector)[i];
             if (component.is_type(Json::Type::String)) {
-                auto key = component.to_string();
+                auto key = component.as<String>();
                 if (!key)
                     return std::unexpected(std::move(key.error()));
                 auto const& numbers =

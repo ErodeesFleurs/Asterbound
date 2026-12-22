@@ -1,6 +1,7 @@
 import star.output_proxy;
 import star.performance;
 import star.json;
+import star.json_fields;
 import star.json_extra;
 import star.id_map;
 import star.poly;
@@ -156,7 +157,7 @@ std::expected<void, StarException> Monster::initialize_(std::optional<float> lev
     auto indicatorConfig = (*assets)->json("/quests/quests.config:defaultIndicatorOffset");
     if (!indicatorConfig)
         return std::unexpected(std::move(indicatorConfig.error()));
-    auto indicatorOffset = json_to_vec2f(*indicatorConfig);
+    auto indicatorOffset = indicatorConfig->as<Vec2F>();
     if (!indicatorOffset)
         return std::unexpected(std::move(indicatorOffset.error()));
     questIndicatorOffset_ = *indicatorOffset;
@@ -185,18 +186,11 @@ std::expected<void, StarException> Monster::initialize_(std::optional<float> lev
         return std::unexpected(std::move(status.error()));
     statusController_ = std::move(*status);
 
-    auto scriptConfig = variant.parameters.opt_array("scripts");
-    if (!scriptConfig)
-        return std::unexpected(std::move(scriptConfig.error()));
-    if (*scriptConfig) {
-        auto scripts = json_to_string_list(std::move(**scriptConfig));
-        if (!scripts)
-            return std::unexpected(std::move(scripts.error()));
-        if (auto set = scriptComponent_.set_scripts(*scripts); !set)
-            return std::unexpected(std::move(set.error()));
-    } else if (auto set = scriptComponent_.set_scripts(variant.scripts); !set) {
+    auto scripts = variant.parameters.opt<StringList>("scripts");
+    if (!scripts)
+        return std::unexpected(std::move(scripts.error()));
+    if (auto set = scriptComponent_.set_scripts(*scripts ? **scripts : variant.scripts); !set)
         return std::unexpected(std::move(set.error()));
-    }
     scriptComponent_.set_update_delta(variant.initialScriptDelta);
 
     auto defaults = ActorMovementParameters::sensible_defaults(root());
@@ -247,79 +241,51 @@ std::expected<std::shared_ptr<Monster>, StarException> Monster::create(Root& roo
 }
 
 std::expected<void, StarException> Monster::load_state_(Json const& diskStore) {
-    auto result16 = diskStore.opt_float("monsterLevel");
-    if (!result16)
-        return std::unexpected(std::move(result16.error()));
-    monsterLevel_ = std::move(*result16);
-    auto result17 = diskStore.get("movementState");
-    if (!result17)
-        return std::unexpected(std::move(result17.error()));
-    auto result18 = movementController_->load_state(std::move(*result17));
-    if (!result18)
-        return std::unexpected(std::move(result18.error()));
+    using namespace json_fields;
+    Json movement;
+    auto header = read_fields(diskStore, optional("monsterLevel", monsterLevel_),
+                              required("movementState", movement));
+    if (!header)
+        return std::unexpected(std::move(header.error()));
+    if (auto loaded = movementController_->load_state(std::move(movement)); !loaded)
+        return std::unexpected(std::move(loaded.error()));
 
-    auto result19 = diskStore.get("statusController");
-    if (!result19)
-        return std::unexpected(std::move(result19.error()));
-    auto result20 = statusController_->disk_load(std::move(*result19));
-    if (!result20)
-        return std::unexpected(std::move(result20.error()));
+    auto status = diskStore.get("statusController");
+    if (!status)
+        return std::unexpected(std::move(status.error()));
+    if (auto loaded = statusController_->disk_load(std::move(*status)); !loaded)
+        return std::unexpected(std::move(loaded.error()));
 
-    auto result21 = diskStore.get_bool("damageOnTouch");
-    if (!result21)
-        return std::unexpected(std::move(result21.error()));
-    damageOnTouch_ = std::move(*result21);
-    auto result22 = diskStore.get_bool("aggressive");
-    if (!result22)
-        return std::unexpected(std::move(result22.error()));
-    aggressive_ = std::move(*result22);
-    auto result23 = diskStore.get_string("deathParticleBurst");
-    if (!result23)
-        return std::unexpected(std::move(result23.error()));
-    deathParticleBurst_ = std::move(*result23);
-    auto result24 = diskStore.get_string("deathSound");
-    if (!result24)
-        return std::unexpected(std::move(result24.error()));
-    deathSound_ = std::move(*result24);
-    auto result25 = diskStore.get_string("activeSkillName");
-    if (!result25)
-        return std::unexpected(std::move(result25.error()));
-    activeSkillName_ = std::move(*result25);
-    auto result26 = diskStore.get("dropPool");
-    if (!result26)
-        return std::unexpected(std::move(result26.error()));
-    dropPool_ = std::move(*result26);
-    auto result27 = diskStore.get("effectEmitter");
-    if (!result27)
-        return std::unexpected(std::move(result27.error()));
-    auto result28 = effectEmitter_->from_json(std::move(*result27));
-    if (!result28)
-        return std::unexpected(std::move(result28.error()));
+    Json emitter;
+    auto state = read_fields(diskStore, required("damageOnTouch", damageOnTouch_),
+                             required("aggressive", aggressive_),
+                             required("deathParticleBurst", deathParticleBurst_),
+                             required("deathSound", deathSound_),
+                             required("activeSkillName", activeSkillName_),
+                             required("dropPool", dropPool_), required("effectEmitter", emitter));
+    if (!state)
+        return std::unexpected(std::move(state.error()));
+    if (auto loaded = effectEmitter_->from_json(std::move(emitter)); !loaded)
+        return std::unexpected(std::move(loaded.error()));
 
-    auto result29 = diskStore.get_object("scriptStorage");
-    if (!result29)
-        return std::unexpected(std::move(result29.error()));
-    auto result30 = scriptComponent_.set_script_storage(std::move(*result29));
-    if (!result30)
-        return std::unexpected(std::move(result30.error()));
+    auto storage = diskStore.get<JsonObject>("scriptStorage");
+    if (!storage)
+        return std::unexpected(std::move(storage.error()));
+    if (auto loaded = scriptComponent_.set_script_storage(std::move(*storage)); !loaded)
+        return std::unexpected(std::move(loaded.error()));
 
-    auto result31 = diskStore.opt_string("uniqueId");
-    if (!result31)
-        return std::unexpected(std::move(result31.error()));
-    set_unique_id(std::move(*result31));
-    {
-        auto result32 = diskStore.contains("team");
-        if (!result32)
-            return std::unexpected(std::move(result32.error()));
-        if (std::move(*result32)) {
-            auto result33 = diskStore.get("team");
-            if (!result33)
-                return std::unexpected(std::move(result33.error()));
-            auto result34 = EntityDamageTeam::create(std::move(*result33));
-            if (!result34)
-                return std::unexpected(std::move(result34.error()));
-            set_team(std::move(*result34));
-        }
+    auto uniqueId = diskStore.opt<String>("uniqueId");
+    if (!uniqueId)
+        return std::unexpected(std::move(uniqueId.error()));
+    set_unique_id(std::move(*uniqueId));
+    auto team = diskStore.find("team");
+    if (!team)
+        return std::unexpected(std::move(team.error()));
+    if (*team) {
+        auto decoded = EntityDamageTeam::create((*team)->get());
+        if (!decoded)
+            return std::unexpected(std::move(decoded.error()));
+        set_team(std::move(*decoded));
     }
     return {};
 }
@@ -801,16 +767,17 @@ std::expected<List<DamageSource>, StarException> Monster::damage_sources() const
             animationDamageSourceTemplates_.resize(partConfigs.size());
         auto& part = animationDamageSourceTemplates_[index];
         if (!part) {
-            auto anchor = config.get_string("anchorPart");
-            if (!anchor)
-                return std::unexpected(std::move(anchor.error()));
-            auto damageConfig = config.get("damageSource");
-            if (!damageConfig)
-                return std::unexpected(std::move(damageConfig.error()));
-            auto source = DamageSource::create(*damageConfig);
+            using namespace json_fields;
+            String anchor;
+            Json damageConfig;
+            auto fields = read_fields(config, required("anchorPart", anchor),
+                                      required("damageSource", damageConfig));
+            if (!fields)
+                return std::unexpected(std::move(fields.error()));
+            auto source = DamageSource::create(damageConfig);
             if (!source)
                 return std::unexpected(std::move(source.error()));
-            part.emplace(AnimationDamageSourceTemplate{std::move(*anchor), std::move(*source),
+            part.emplace(AnimationDamageSourceTemplate{std::move(anchor), std::move(*source),
                                                        std::nullopt});
         }
 
@@ -829,12 +796,12 @@ std::expected<List<DamageSource>, StarException> Monster::damage_sources() const
             // Resolve the live anchor before parsing line settings, even when the
             // flag is false and the line will not emit any segments.
             if (!part->lineCollision) {
-                auto enabled = config.get_bool("checkLineCollision", false);
+                auto enabled = config.get<bool>("checkLineCollision", false);
                 if (!enabled)
                     return std::unexpected(std::move(enabled.error()));
                 std::int64_t bounces = 0;
                 if (*enabled) {
-                    auto count = config.get_int("bounces", 0);
+                    auto count = config.get<std::int64_t>("bounces", 0);
                     if (!count)
                         return std::unexpected(std::move(count.error()));
                     bounces = *count;
@@ -933,14 +900,14 @@ std::expected<bool, StarException> Monster::should_die() {
 
 std::expected<void, StarException> Monster::knockout() {
     knockedOut_ = true;
-    auto result113 = monsterVariant_.parameters.get_float("knockoutTime", 1.0f);
+    auto result113 = monsterVariant_.parameters.get<float>("knockoutTime", 1.0f);
     if (!result113)
         return std::unexpected(std::move(result113.error()));
     knockoutTimer_ = std::move(*result113);
 
     damageOnTouch_ = false;
 
-    auto result114 = monsterVariant_.parameters.get_string("knockoutEffect");
+    auto result114 = monsterVariant_.parameters.get<String>("knockoutEffect");
     if (!result114)
         return std::unexpected(std::move(result114.error()));
     String knockoutEffect = std::move(*result114);
@@ -950,17 +917,20 @@ std::expected<void, StarException> Monster::knockout() {
             return std::unexpected(std::move(result115.error()));
     }
 
-    auto result116 = monsterVariant_.parameters.get_object("knockoutAnimationStates", JsonObject());
-    if (!result116)
-        return std::unexpected(std::move(result116.error()));
-    auto knockoutAnimationStates = std::move(*result116);
-    for (auto const& pair : knockoutAnimationStates) {
-        auto result117 = pair.second.to_string();
-        if (!result117)
-            return std::unexpected(std::move(result117.error()));
-        auto result118 = networkedAnimator_->set_state(pair.first, std::move(*result117));
-        if (!result118)
-            return std::unexpected(std::move(result118.error()));
+    using namespace json_fields;
+    std::shared_ptr<JsonObject const> states;
+    auto field = read_fields(monsterVariant_.parameters,
+                             defaulted("knockoutAnimationStates", states, {}, &Json::object_ptr));
+    if (!field)
+        return std::unexpected(std::move(field.error()));
+    if (!states)
+        return {};
+    for (auto const& [name, value] : *states) {
+        auto state = value.as<String>();
+        if (!state)
+            return std::unexpected(std::move(state.error()));
+        if (auto set = networkedAnimator_->set_state(name, std::move(*state)); !set)
+            return std::unexpected(std::move(set.error()));
     }
     return {};
 }
@@ -983,7 +953,7 @@ Monster::destroy(std::optional<std::reference_wrapper<RenderCallback>> renderCal
 
         String treasurePool;
         if (dropPool_.is_type(Json::Type::String)) {
-            auto result121 = dropPool_.to_string();
+            auto result121 = dropPool_.as<String>();
             if (!result121)
                 return std::unexpected(std::move(result121.error()));
             treasurePool = std::move(*result121);
@@ -993,21 +963,14 @@ Monster::destroy(std::optional<std::reference_wrapper<RenderCallback>> renderCal
             // otherwise set the treasure pool to the "default" entry.
 
             for (auto const& damageSourceKind : deathDamageSourceKinds_) {
-                {
-                    auto result122 = dropPool_.contains(damageSourceKind);
-                    if (!result122)
-                        return std::unexpected(std::move(result122.error()));
-                    if (std::move(*result122)) {
-                        auto result123 = dropPool_.get_string(damageSourceKind);
-                        if (!result123)
-                            return std::unexpected(std::move(result123.error()));
-                        treasurePool = std::move(*result123);
-                    }
-                }
+                using namespace json_fields;
+                auto pool = read_fields(dropPool_, if_present(damageSourceKind, treasurePool));
+                if (!pool)
+                    return std::unexpected(std::move(pool.error()));
             }
 
             if (treasurePool.empty()) {
-                auto result124 = dropPool_.get_string("default");
+                auto result124 = dropPool_.get<String>("default");
                 if (!result124)
                     return std::unexpected(std::move(result124.error()));
                 treasurePool = std::move(*result124);

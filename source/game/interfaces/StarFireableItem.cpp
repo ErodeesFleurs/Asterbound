@@ -1,6 +1,7 @@
 import std;
 import star.format;
 import star.json;
+import star.json_codec;
 import star.json_extra;
 import star.id_map;
 import star.casting;
@@ -124,7 +125,7 @@ std::expected<void, StarException> FireableItem::init(ToolUserEntity& owner, Too
     if (!mode)
         return std::unexpected(std::move(mode.error()));
     if (*mode == EntityMode::Master && *scriptValue) {
-        auto scripts = json_to_string_list(**scriptValue);
+        auto scripts = json_decode<StringList>(**scriptValue);
         if (!scripts)
             return std::unexpected(std::move(scripts.error()));
         if (!scriptComponent) {
@@ -392,14 +393,14 @@ bool FireableItem::valid_aim_pos(Vec2F const&) {
 
 std::expected<void, StarException> FireableItem::set_params(Json const& params) {
     if (!alreadyInit) {
-        auto windup = params.get_float("windupTime", 0.0f);
+        auto windup = params.get<float>("windupTime", 0.0f);
         if (!windup)
             return std::unexpected(std::move(windup.error()));
         windupTime = *windup;
-        auto fireTime = params.get_float("fireTime", 0.15f);
+        auto fireTime = params.get<float>("fireTime", 0.15f);
         if (!fireTime)
             return std::unexpected(std::move(fireTime.error()));
-        auto cooldown = params.get_float("cooldown", *fireTime - windupTime);
+        auto cooldown = params.get<float>("cooldown", *fireTime - windupTime);
         if (!cooldown)
             return std::unexpected(std::move(cooldown.error()));
         cooldownTime = *cooldown;
@@ -407,24 +408,24 @@ std::expected<void, StarException> FireableItem::set_params(Json const& params) 
         if (!hasPosition)
             return std::unexpected(std::move(hasPosition.error()));
         if (*hasPosition) {
-            auto position = params.get("handPosition").and_then(json_to_vec2f);
+            auto position = params.get<Vec2F>("handPosition");
             if (!position)
                 return std::unexpected(std::move(position.error()));
             handPosition = *position;
         }
-        auto edge = params.get_bool("edgeTrigger", false);
+        auto edge = params.get<bool>("edgeTrigger", false);
         if (!edge)
             return std::unexpected(std::move(edge.error()));
         requireEdgeTrigger = *edge;
-        auto release = params.get_bool("fireOnRelease", false);
+        auto release = params.get<bool>("fireOnRelease", false);
         if (!release)
             return std::unexpected(std::move(release.error()));
         fireOnRelease = *release;
-        auto walk = params.get_bool("walkWhileFiring", false);
+        auto walk = params.get<bool>("walkWhileFiring", false);
         if (!walk)
             return std::unexpected(std::move(walk.error()));
         walkWhileFiring = *walk;
-        auto stop = params.get_bool("stopWhileFiring", false);
+        auto stop = params.get<bool>("stopWhileFiring", false);
         if (!stop)
             return std::unexpected(std::move(stop.error()));
         stopWhileFiring = *stop;

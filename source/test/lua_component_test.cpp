@@ -2231,7 +2231,7 @@ const GameTestRegistration INPUT_BIND_NAMES(
             ASSERT_TRUE(bind) << bind.error().what();
             auto serialized = Input::bind_to_json(*bind);
             ASSERT_TRUE(serialized) << serialized.error().what();
-            auto type = json.get_string("type");
+            auto type = json.get<String>("type");
             ASSERT_TRUE(type);
             EXPECT_EQ(*serialized, *type == "mouse" ? Json(JsonObject{{"type", "mouse"},
                                                                       {"value", "MouseFifth"}})
@@ -3304,7 +3304,7 @@ const GameTestRegistration
         ASSERT_TRUE(encoded);
         auto context = encoded->get("context");
         ASSERT_TRUE(context);
-        EXPECT_EQ(context->get_string("mode"), "RadioMessage");
+        EXPECT_EQ(context->get<String>("mode"), "RadioMessage");
 
         for (auto const& name : {String("unknown"), String(std::string("RadioMessage\0", 13)),
                                  String(std::string(1, static_cast<char>(0xff)))}) {
@@ -3323,7 +3323,7 @@ const GameTestRegistration
         EXPECT_TRUE(std::get<Json>(parameter->second).is_null());
         auto serialized = json_from_node_parameter(*parameter);
         ASSERT_TRUE(serialized);
-        EXPECT_EQ(serialized->get_string("type"), "number");
+        EXPECT_EQ(serialized->get<String>("type"), "number");
         auto output = json_to_node_output(JsonObject{{"type", "BoOl"}, {"key", Json()}});
         ASSERT_TRUE(output);
         EXPECT_EQ(output->type, NodeParameterType::Bool);

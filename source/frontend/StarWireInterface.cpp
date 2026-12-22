@@ -245,55 +245,55 @@ std::expected<void, StarException> WirePane::initialize_() {
     if (!config)
         return std::unexpected(std::move(config.error()));
     {
-        auto value = config->get_float("minWireWidth");
+        auto value = config->get<float>("minWireWidth");
         if (!value)
             return std::unexpected(std::move(value.error()));
         minBeamWidth_ = *value;
     }
     {
-        auto value = config->get_float("maxWireWidth");
+        auto value = config->get<float>("maxWireWidth");
         if (!value)
             return std::unexpected(std::move(value.error()));
         maxBeamWidth_ = *value;
     }
     {
-        auto value = config->get_float("wireWidthDev", (maxBeamWidth_ - minBeamWidth_) / 3);
+        auto value = config->get<float>("wireWidthDev", (maxBeamWidth_ - minBeamWidth_) / 3);
         if (!value)
             return std::unexpected(std::move(value.error()));
         beamWidthDev_ = *value;
     }
     {
-        auto value = config->get_float("minWireTrans");
+        auto value = config->get<float>("minWireTrans");
         if (!value)
             return std::unexpected(std::move(value.error()));
         minBeamTrans_ = *value;
     }
     {
-        auto value = config->get_float("maxWireTrans");
+        auto value = config->get<float>("maxWireTrans");
         if (!value)
             return std::unexpected(std::move(value.error()));
         maxBeamTrans_ = *value;
     }
     {
-        auto value = config->get_float("wireTransDev", (maxBeamTrans_ - minBeamTrans_) / 3);
+        auto value = config->get<float>("wireTransDev", (maxBeamTrans_ - minBeamTrans_) / 3);
         if (!value)
             return std::unexpected(std::move(value.error()));
         beamTransDev_ = *value;
     }
     {
-        auto value = config->get_float("innerBrightnessScale");
+        auto value = config->get<float>("innerBrightnessScale");
         if (!value)
             return std::unexpected(std::move(value.error()));
         innerBrightnessScale_ = *value;
     }
     {
-        auto value = config->get_float("firstStripeThickness");
+        auto value = config->get<float>("firstStripeThickness");
         if (!value)
             return std::unexpected(std::move(value.error()));
         firstStripeThickness_ = *value;
     }
     {
-        auto value = config->get_float("secondStripeThickness");
+        auto value = config->get<float>("secondStripeThickness");
         if (!value)
             return std::unexpected(std::move(value.error()));
         secondStripeThickness_ = *value;

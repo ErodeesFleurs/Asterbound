@@ -40,21 +40,21 @@ operator<<(DataStream& ds, StatEffectiveMultiplier const& value) {
 }
 
 std::expected<StatModifier, StarException> json_to_stat_modifier(Json const& config) {
-    auto statName = config.get_string("stat");
+    auto statName = config.get<String>("stat");
     if (!statName)
         return std::unexpected(std::move(statName.error()));
-    auto baseMultiplier = config.opt_float("baseMultiplier");
+    auto baseMultiplier = config.opt<float>("baseMultiplier");
     if (!baseMultiplier)
         return std::unexpected(std::move(baseMultiplier.error()));
     if (*baseMultiplier)
         return StatModifier(StatBaseMultiplier{.statName = std::move(*statName),
                                                .baseMultiplier = **baseMultiplier});
-    auto amount = config.opt_float("amount");
+    auto amount = config.opt<float>("amount");
     if (!amount)
         return std::unexpected(std::move(amount.error()));
     if (*amount)
         return StatModifier(StatValueModifier{.statName = std::move(*statName), .value = **amount});
-    auto effectiveMultiplier = config.opt_float("effectiveMultiplier");
+    auto effectiveMultiplier = config.opt<float>("effectiveMultiplier");
     if (!effectiveMultiplier)
         return std::unexpected(std::move(effectiveMultiplier.error()));
     if (*effectiveMultiplier)
@@ -85,7 +85,7 @@ std::expected<Json, StarException> json_from_stat_modifier(StatModifier const& m
 std::expected<PersistentStatusEffect, StarException>
 json_to_persistent_status_effect(Json const& config) {
     if (config.is_type(Json::Type::String)) {
-        auto name = config.to_string();
+        auto name = config.as<String>();
         if (!name)
             return std::unexpected(std::move(name.error()));
         return PersistentStatusEffect(std::move(*name));
@@ -121,16 +121,16 @@ operator<<(DataStream& ds, EphemeralStatusEffect const& value) {
 std::expected<EphemeralStatusEffect, StarException>
 json_to_ephemeral_status_effect(Json const& config) {
     if (config.is_type(Json::Type::String)) {
-        auto name = config.to_string();
+        auto name = config.as<String>();
         if (!name)
             return std::unexpected(std::move(name.error()));
         return EphemeralStatusEffect{.uniqueEffect = std::move(*name), .duration = {}};
     }
     if (config.is_type(Json::Type::Object)) {
-        auto name = config.get_string("effect");
+        auto name = config.get<String>("effect");
         if (!name)
             return std::unexpected(std::move(name.error()));
-        auto duration = config.opt_float("duration");
+        auto duration = config.opt<float>("duration");
         if (!duration)
             return std::unexpected(std::move(duration.error()));
         return EphemeralStatusEffect{.uniqueEffect = std::move(*name), .duration = *duration};

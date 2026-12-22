@@ -3,6 +3,7 @@ import star.tileset_database;
 import star.native_runtime;
 import star.json_extra;
 import star.json;
+import star.json_codec;
 import star.list;
 import star.bi_map;
 import star.data_stream;
@@ -180,19 +181,19 @@ std::expected<StringSet, StarException> categorize_object(Root& root, String con
     if (!config)
         return std::unexpected(std::move(config.error()));
     StringSet categories;
-    auto category = defaults->get_string("category");
+    auto category = defaults->get<String>("category");
     if (!category)
         return std::unexpected(std::move(category.error()));
     if ((*config)->category != *category)
         categories.insert("objects-by-category/" + (*config)->category);
     for (auto const& tag : (*config)->colonyTags)
         categories.insert("objects-by-colonytag/" + tag);
-    auto type = defaults->get_string("objectType");
+    auto type = defaults->get<String>("objectType");
     if (!type)
         return std::unexpected(std::move(type.error()));
     if ((*config)->type != *type)
         categories.insert("objects-by-type/" + (*config)->type);
-    auto race = defaults->get_string("race");
+    auto race = defaults->get<String>("race");
     if (!race)
         return std::unexpected(std::move(race.error()));
     if ((*config)->race != *race)
@@ -217,7 +218,7 @@ draw_nodes(Assets const& assets, std::shared_ptr<::Star::Image> const& image, Ve
     if (!nodeImage)
         return std::unexpected(std::move(nodeImage.error()));
     for (Json const& node : nodes) {
-        auto position = json_to_vec2i(node);
+        auto position = node.as<Vec2I>();
         if (!position)
             return std::unexpected(std::move(position.error()));
         Vec2I nodePos = *position * TILE_PIXELS + Vec2I(0, TILE_PIXELS - (*nodeImage)->height());
@@ -281,13 +282,13 @@ define_object_orientation(Root& root, TilesetUpdater& updater, String const& obj
     auto objectConfig = objects->get_config(objectName);
     if (!objectConfig)
         return std::unexpected(std::move(objectConfig.error()));
-    auto inputNodes = (*objectConfig)->config.get_array("inputNodes", {});
+    auto inputNodes = (*objectConfig)->config.get<JsonArray>("inputNodes", {});
     if (!inputNodes)
         return std::unexpected(std::move(inputNodes.error()));
     auto inputsDrawn = draw_nodes(*assets, combinedImage, imagePosition, *inputNodes, INBOUND_NODE);
     if (!inputsDrawn)
         return std::unexpected(std::move(inputsDrawn.error()));
-    auto outputNodes = (*objectConfig)->config.get_array("outputNodes", {});
+    auto outputNodes = (*objectConfig)->config.get<JsonArray>("outputNodes", {});
     if (!outputNodes)
         return std::unexpected(std::move(outputNodes.error()));
     auto outputsDrawn =

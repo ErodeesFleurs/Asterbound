@@ -59,7 +59,7 @@ std::expected<RectU, StarException> json_to_rectu(Json const& v);
 Json json_from_rectu(RectU const& rect);
 
 // A named/hex string or an RGB[A] array. Numeric channels convert through
-// get_int (fractional values truncate), then narrow to bytes; absent alpha is 255.
+// get<std::int64_t> (fractional values truncate), then narrow to bytes; absent alpha is 255.
 std::expected<Color, StarException> json_to_color(Json const& v);
 Json json_from_color(Color const& color);
 
@@ -81,18 +81,8 @@ Json json_from_line2f(Line2F const& line);
 std::expected<Mat3F, StarException> json_to_mat3f(Json const& v);
 Json json_from_mat3f(Mat3F const& v);
 
-std::expected<StringList, StarException> json_to_string_list(Json const& v);
 Json json_from_string_list(List<String> const& v);
-std::expected<StringSet, StarException> json_to_string_set(Json const& v);
 Json json_from_string_set(StringSet const& v);
-std::expected<List<float>, StarException> json_to_float_list(Json const& v);
-std::expected<List<int>, StarException> json_to_int_list(Json const& v);
-std::expected<List<Vec2I>, StarException> json_to_vec2i_list(Json const& v);
-std::expected<List<Vec2U>, StarException> json_to_vec2u_list(Json const& v);
-std::expected<List<Vec2F>, StarException> json_to_vec2f_list(Json const& v);
-std::expected<List<Vec4B>, StarException> json_to_vec4b_list(Json const& v);
-std::expected<List<Color>, StarException> json_to_color_list(Json const& v);
-std::expected<List<Directives>, StarException> json_to_directives_list(Json const& v);
 Json json_from_directives_list(List<Directives> const& v);
 
 std::expected<Json, StarException>
@@ -155,61 +145,7 @@ std::expected<T, StarException> convert(Converter&& converter, Value const& valu
         return std::expected<T, StarException>(std::in_place, std::move(converted));
     }
 }
-
-template <typename T, std::size_t extent, typename Getter>
-std::expected<Array<T, extent>, StarException> array(Json const& v, Getter getter,
-                                                     std::string_view name) {
-    auto size = v.size();
-    if (!size)
-        return std::unexpected(std::move(size.error()));
-    if (*size != extent)
-        return std::unexpected(
-            JsonException(Star::format("Json array not of size {} in {}", extent, name)));
-    Array<T, extent> result;
-    for (std::size_t i = 0; i < extent; ++i) {
-        auto item = std::invoke(getter, v, i);
-        if (!item)
-            return std::unexpected(json_diagnostic::child<T>(std::move(item.error()), v, i));
-        result[i] = std::move(*item);
-    }
-    return result;
-}
 }  // namespace json_extra_detail
-
-template <std::size_t extent>
-std::expected<Array<unsigned, extent>, StarException> json_to_array_u(Json const& v) {
-    return json_extra_detail::array<
-        unsigned,
-        extent>(v, [](Json const& j, std::size_t i) { return j.get_uint(i); }, "jsonToArrayU");
-}
-template <std::size_t extent>
-std::expected<Array<std::size_t, extent>, StarException> json_to_array_s(Json const& v) {
-    return json_extra_detail::array<
-        std::size_t,
-        extent>(v, [](Json const& j, std::size_t i) { return j.get_uint(i); }, "jsonToArrayS");
-}
-template <std::size_t extent>
-std::expected<Array<int, extent>, StarException> json_to_array_i(Json const& v) {
-    return json_extra_detail::array<
-        int, extent>(v, [](Json const& j, std::size_t i) { return j.get_int(i); }, "jsonToArrayI");
-}
-template <std::size_t extent>
-std::expected<Array<float, extent>, StarException> json_to_array_f(Json const& v) {
-    return json_extra_detail::array<
-        float,
-        extent>(v, [](Json const& j, std::size_t i) { return j.get_float(i); }, "jsonToArrayF");
-}
-template <std::size_t extent>
-std::expected<Array<double, extent>, StarException> json_to_array_d(Json const& v) {
-    return json_extra_detail::array<
-        double,
-        extent>(v, [](Json const& j, std::size_t i) { return j.get_double(i); }, "jsonToArrayD");
-}
-template <std::size_t extent>
-std::expected<Array<String, extent>, StarException> json_to_string_array(Json const& v) {
-    return json_extra_detail::array<String, extent>(
-        v, [](Json const& j, std::size_t i) { return j.get_string(i); }, "jsonToStringArray");
-}
 
 template <typename Value, typename Converter>
 requires(json_converter<Value, Converter&, Json> &&
@@ -449,20 +385,6 @@ std::expected<WeightedPool<T>, StarException> json_to_weighted_pool(Json const& 
     return result;
 }
 
-namespace json_extra_detail {
-template <typename T>
-concept weighted_pool_json_item =
-    (std::same_as<T, int> || std::same_as<T, unsigned> || std::same_as<T, float> ||
-     std::same_as<T, double> || std::same_as<T, String> || std::same_as<T, JsonArray> ||
-     std::same_as<T, JsonObject> || json_converter<T, Construct<T>&, Json>) &&
-    requires(WeightedPool<T>& pool, T& item) { pool.insert(0.0, std::move(item)); };
-}  // namespace json_extra_detail
-
-template <typename T>
-requires(json_extra_detail::weighted_pool_json_item<T>)
-std::expected<WeightedPool<T>, StarException> json_to_weighted_pool(Json const& source) {
-    return json_to_weighted_pool<T>(source, Construct<T>());
-}
 template <typename T, typename Converter>
 requires(json_converter<Json, Converter&, T>)
 std::expected<Json, StarException> json_from_weighted_pool(WeightedPool<T> const& pool,
@@ -489,21 +411,6 @@ std::expected<Json, StarException> json_from_weighted_pool(WeightedPool<T> const
     return json_from_weighted_pool(pool, Construct<Json>());
 }
 
-template <>
-std::expected<WeightedPool<int>, StarException> json_to_weighted_pool(Json const& source);
-template <>
-std::expected<WeightedPool<unsigned>, StarException> json_to_weighted_pool(Json const& source);
-template <>
-std::expected<WeightedPool<float>, StarException> json_to_weighted_pool(Json const& source);
-template <>
-std::expected<WeightedPool<double>, StarException> json_to_weighted_pool(Json const& source);
-template <>
-std::expected<WeightedPool<String>, StarException> json_to_weighted_pool(Json const& source);
-template <>
-std::expected<WeightedPool<JsonArray>, StarException> json_to_weighted_pool(Json const& source);
-template <>
-std::expected<WeightedPool<JsonObject>, StarException> json_to_weighted_pool(Json const& source);
-
 template <typename Float>
 Polygon<Float> fix_inside_out_poly(Polygon<Float> p) {
     if (p.sides() > 2) {
@@ -519,71 +426,56 @@ export module star.json_extra;
 
 export namespace Star::json_extra_detail {
 using ::Star::json_extra_detail::convert;
-}
-
-export namespace Star {
-using ::Star::json_to_size;
-using ::Star::json_from_size;
+using ::Star::json_extra_detail::encode_array;
 using ::Star::json_to_vec2d;
 using ::Star::json_to_vec2f;
-using ::Star::json_from_vec2f;
 using ::Star::json_to_vec2i;
-using ::Star::json_from_vec2i;
 using ::Star::json_to_vec2u;
-using ::Star::json_from_vec2u;
 using ::Star::json_to_vec2b;
-using ::Star::json_from_vec2b;
 using ::Star::json_to_vec3d;
 using ::Star::json_to_vec3f;
-using ::Star::json_from_vec3f;
 using ::Star::json_to_vec3i;
-using ::Star::json_from_vec3i;
 using ::Star::json_to_vec3b;
 using ::Star::json_to_vec4b;
 using ::Star::json_to_vec4i;
 using ::Star::json_to_vec4f;
 using ::Star::json_to_rectd;
-using ::Star::json_from_rectd;
 using ::Star::json_to_rectf;
-using ::Star::json_from_rectf;
 using ::Star::json_to_recti;
-using ::Star::json_from_recti;
 using ::Star::json_to_rectu;
-using ::Star::json_from_rectu;
 using ::Star::json_to_color;
-using ::Star::json_from_color;
-using ::Star::fix_inside_out_poly;
 using ::Star::json_to_polyd;
 using ::Star::json_to_polyf;
 using ::Star::json_to_polyi;
-using ::Star::json_from_polyf;
 using ::Star::json_to_line2f;
-using ::Star::json_from_line2f;
 using ::Star::json_to_mat3f;
+}  // namespace Star::json_extra_detail
+
+export namespace Star {
+using ::Star::json_to_size;
+using ::Star::json_from_size;
+using ::Star::json_from_vec2f;
+using ::Star::json_from_vec2i;
+using ::Star::json_from_vec2u;
+using ::Star::json_from_vec2b;
+using ::Star::json_from_vec3f;
+using ::Star::json_from_vec3i;
+using ::Star::json_from_rectd;
+using ::Star::json_from_rectf;
+using ::Star::json_from_recti;
+using ::Star::json_from_rectu;
+using ::Star::json_from_color;
+using ::Star::fix_inside_out_poly;
+using ::Star::json_from_polyf;
+using ::Star::json_from_line2f;
 using ::Star::json_from_mat3f;
-using ::Star::json_to_string_list;
 using ::Star::json_from_string_list;
-using ::Star::json_to_string_set;
 using ::Star::json_from_string_set;
-using ::Star::json_to_float_list;
-using ::Star::json_to_int_list;
-using ::Star::json_to_vec2i_list;
-using ::Star::json_to_vec2u_list;
-using ::Star::json_to_vec2f_list;
-using ::Star::json_to_vec4b_list;
-using ::Star::json_to_color_list;
-using ::Star::json_to_directives_list;
 using ::Star::json_from_directives_list;
 using ::Star::weighted_choice_from_json;
 using ::Star::binned_choice_from_json;
 using ::Star::json_to_weighted_pool;
 using ::Star::json_from_weighted_pool;
-using ::Star::json_to_array_u;
-using ::Star::json_to_array_s;
-using ::Star::json_to_array_i;
-using ::Star::json_to_array_f;
-using ::Star::json_to_array_d;
-using ::Star::json_to_string_array;
 using ::Star::json_to_list;
 using ::Star::json_from_list;
 using ::Star::json_to_set;
@@ -600,20 +492,4 @@ using ::Star::json_converter;
 using ::Star::json_from_optional;
 using ::Star::json_to_optional;
 
-extern "C++" {
-template <>
-std::expected<WeightedPool<int>, StarException> json_to_weighted_pool(Json const& source);
-template <>
-std::expected<WeightedPool<unsigned>, StarException> json_to_weighted_pool(Json const& source);
-template <>
-std::expected<WeightedPool<float>, StarException> json_to_weighted_pool(Json const& source);
-template <>
-std::expected<WeightedPool<double>, StarException> json_to_weighted_pool(Json const& source);
-template <>
-std::expected<WeightedPool<String>, StarException> json_to_weighted_pool(Json const& source);
-template <>
-std::expected<WeightedPool<JsonArray>, StarException> json_to_weighted_pool(Json const& source);
-template <>
-std::expected<WeightedPool<JsonObject>, StarException> json_to_weighted_pool(Json const& source);
-}
 }  // namespace Star

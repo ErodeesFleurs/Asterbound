@@ -29,7 +29,7 @@ std::expected<int, StarException> count_fields(Json const& json,
                                                std::initializer_list<std::string_view> fields) {
     int count = 0;
     for (auto field : fields) {
-        auto text = json.get_string(field, "");
+        auto text = json.get<String>(field, "");
         if (!text)
             return std::unexpected(std::move(text.error()));
         auto words = count_words(*text);
@@ -64,7 +64,7 @@ std::expected<int, StarException> count_only_strings(Json const& json) {
             count += *words;
         }
     } else if (json.is_type(Json::Type::String)) {
-        auto text = json.to_string();
+        auto text = json.as<String>();
         if (!text)
             return std::unexpected(std::move(text.error()));
         auto assetPath = text->starts_with("/");
@@ -160,11 +160,11 @@ int main(int argc, char** argv) {
                 auto count = count_fields(json, {"title", "description"});
                 if (!count)
                     return std::unexpected(std::move(count.error()));
-                auto pages = json.get_array("contentPages", JsonArray());
+                auto pages = json.get<JsonArray>("contentPages", JsonArray());
                 if (!pages)
                     return std::unexpected(std::move(pages.error()));
                 for (auto const& page : *pages) {
-                    auto text = page.to_string();
+                    auto text = page.as<String>();
                     if (!text)
                         return std::unexpected(std::move(text.error()));
                     auto words = count_words(*text);
@@ -272,7 +272,7 @@ int main(int argc, char** argv) {
                                      return std::unexpected(std::move(entries.error()));
                                  int count = 0;
                                  for (auto const& panel : *entries) {
-                                     auto text = panel.opt_string("text");
+                                     auto text = panel.opt<String>("text");
                                      if (!text)
                                          return std::unexpected(std::move(text.error()));
                                      if (!*text)

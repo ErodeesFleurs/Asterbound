@@ -76,7 +76,7 @@ std::expected<VersionNumber, StarException> json_version(Json const& value) {
     if (value.is_type(Json::Type::Float))
         return std::unexpected(
             VersionedJsonException::format("Expected an unsigned 32-bit integer version, got {}",
-                                           *value.to_double()));
+                                           *value.as<double>()));
     return std::unexpected(
         VersionedJsonException::format("Expected an unsigned 32-bit integer version, got {}",
                                        value.type_name()));
@@ -208,10 +208,10 @@ Json VersionedJson::to_json() const {
 }
 std::expected<VersionedJson, StarException> VersionedJson::from_json(Json const& source) {
     // Legacy '__' fields remain readable; modern fields take precedence.
-    auto id = source.opt_string("id");
+    auto id = source.opt<String>("id");
     if (!id)
         return std::unexpected(std::move(id.error()));
-    auto legacyId = source.opt_string("__id");
+    auto legacyId = source.opt<String>("__id");
     if (!legacyId)
         return std::unexpected(std::move(legacyId.error()));
     if (!*id)

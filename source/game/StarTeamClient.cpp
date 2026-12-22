@@ -211,7 +211,7 @@ std::expected<void, StarException> TeamClient::invite_player(String const& playe
                                   self.pendingInviteResults_.push_back(StringList());
                                   StringList& invited =
                                       std::get<StringList>(self.pendingInviteResults_.back());
-                                  auto entries = response.to_array();
+                                  auto entries = response.as<JsonArray>();
                                   if (!entries)
                                       return std::unexpected(std::move(entries.error()));
                                   for (auto& entry : *entries) {
@@ -221,7 +221,7 @@ std::expected<void, StarException> TeamClient::invite_player(String const& playe
                                       if (!name)
                                           return std::unexpected(std::move(name.error()));
                                       if (name->is_type(Json::Type::String)) {
-                                          auto text = name->to_string();
+                                          auto text = name->as<String>();
                                           if (!text)
                                               return std::unexpected(std::move(text.error()));
                                           invited.push_back(std::move(*text));
@@ -319,7 +319,7 @@ std::expected<void, StarException> TeamClient::update() {
             summary.asset = std::move(path);
             return std::unexpected(std::move(error).with_summary(std::move(summary)));
         }
-        return value->to_float();
+        return value->as<float>();
     };
     if (!hasPendingInvitation_ && !invitationPollRunning_) {
         auto interval = readInterval("invitationPollInterval");
@@ -338,13 +338,13 @@ std::expected<void, StarException> TeamClient::update() {
                 [&self = *this](Json const& response) -> std::expected<void, StarException> {
                     if (response.is_null() || self.hasPendingInvitation_)
                         return {};
-                    auto uuidText = response.get_string("inviterUuid");
+                    auto uuidText = response.get<String>("inviterUuid");
                     if (!uuidText)
                         return std::unexpected(std::move(uuidText.error()));
                     auto uuid = Uuid::from_hex((*uuidText).utf8());
                     if (!uuid)
                         return std::unexpected(std::move(uuid.error()));
-                    auto name = response.get_string("inviterName");
+                    auto name = response.get<String>("inviterName");
                     if (!name)
                         return std::unexpected(std::move(name.error()));
                     self.pendingInvitation_ = {*uuid, std::move(*name)};
@@ -394,7 +394,7 @@ namespace {
 std::expected<TeamClient::Member, StarException>
 parse_team_member(Json const& entry, Root& root,
                   std::shared_ptr<ImageMetadataDatabase const>& metadata) {
-    auto name = entry.get_string("name");
+    auto name = entry.get<String>("name");
     if (!name)
         return std::unexpected(std::move(name.error()));
     auto uuidText = json_detail::string_field(entry, "uuid");
@@ -403,13 +403,13 @@ parse_team_member(Json const& entry, Root& root,
     auto uuid = Uuid::from_hex(uuidText->get().utf8());
     if (!uuid)
         return std::unexpected(std::move(uuid.error()));
-    auto entity = entry.get_int("entity");
+    auto entity = entry.get<std::int64_t>("entity");
     if (!entity)
         return std::unexpected(std::move(entity.error()));
-    auto health = entry.get_float("health");
+    auto health = entry.get<float>("health");
     if (!health)
         return std::unexpected(std::move(health.error()));
-    auto energy = entry.get_float("energy");
+    auto energy = entry.get<float>("energy");
     if (!energy)
         return std::unexpected(std::move(energy.error()));
     auto worldText = json_detail::string_field(entry, "world");
@@ -418,10 +418,10 @@ parse_team_member(Json const& entry, Root& root,
     auto world = parse_world_id(worldText->get());
     if (!world)
         return std::unexpected(std::move(world.error()));
-    auto x = entry.get_float("x");
+    auto x = entry.get<float>("x");
     if (!x)
         return std::unexpected(std::move(x.error()));
-    auto y = entry.get_float("y");
+    auto y = entry.get<float>("y");
     if (!y)
         return std::unexpected(std::move(y.error()));
     auto warpText = json_detail::string_field(entry, "warpMode");
@@ -468,7 +468,7 @@ std::expected<void, StarException> TeamClient::pull_full_update() {
 }
 
 std::expected<void, StarException> TeamClient::apply_full_update_(Json const& response) {
-    auto version = response.opt_int("version");
+    auto version = response.opt<std::int64_t>("version");
     if (!version)
         return std::unexpected(std::move(version.error()));
     auto teamField = response.find("teamUuid");

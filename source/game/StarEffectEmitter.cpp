@@ -269,11 +269,11 @@ std::expected<void, StarException> EffectEmitter::from_json(Json const& diskStor
         json_to_set<Set<RequestedSource>>(*config,
                                           [](Json const& value)
                                               -> std::expected<RequestedSource, StarException> {
-                                              auto position = value.get_string("position");
+                                              auto position = value.get<String>("position");
                                               if (!position)
                                                   return std::unexpected(
                                                       std::move(position.error()));
-                                              auto source = value.get_string("source");
+                                              auto source = value.get<String>("source");
                                               if (!source)
                                                   return std::unexpected(std::move(source.error()));
                                               return std::pair{std::move(*position),

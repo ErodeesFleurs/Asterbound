@@ -91,7 +91,7 @@ const GameTestRegistration SCRIPT_RESULTS("InteractionTypes", "ScriptResults", [
     for (Json const& malformed :
          {Json(false), Json(JsonObject{}), Json(JsonArray{}), Json(JsonArray{2})}) {
         auto result = interact_action_from_script(malformed, ENTITY_ID);
-        auto first = malformed.get_string(0);
+        auto first = malformed.get<String>(0);
         check(!result && !first && result.error().is<JsonException>() &&
                   result.error().what() == first.error().what(),
               "malformed name is diagnosed before reading data");

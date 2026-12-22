@@ -1,5 +1,7 @@
 import star.json;
+import star.json_diagnostic;
 import star.json_extra;
+import star.json_fields;
 import star.id_map;
 import star.bi_map;
 import star.a_star;
@@ -94,43 +96,19 @@ namespace Star {
 ActorJumpProfile::ActorJumpProfile() = default;
 
 std::expected<ActorJumpProfile, StarException> ActorJumpProfile::create(Json const& config) {
+    using namespace json_fields;
     ActorJumpProfile value;
-    auto jumpSpeedResult = config.opt_float("jumpSpeed");
-    if (!jumpSpeedResult)
-        return std::unexpected(std::move(jumpSpeedResult.error()));
-    value.jumpSpeed = *jumpSpeedResult;
-    auto jumpControlForceResult = config.opt_float("jumpControlForce");
-    if (!jumpControlForceResult)
-        return std::unexpected(std::move(jumpControlForceResult.error()));
-    value.jumpControlForce = *jumpControlForceResult;
-    auto jumpInitialPercentageResult = config.opt_float("jumpInitialPercentage");
-    if (!jumpInitialPercentageResult)
-        return std::unexpected(std::move(jumpInitialPercentageResult.error()));
-    value.jumpInitialPercentage = *jumpInitialPercentageResult;
-    auto jumpHoldTimeResult = config.opt_float("jumpHoldTime");
-    if (!jumpHoldTimeResult)
-        return std::unexpected(std::move(jumpHoldTimeResult.error()));
-    value.jumpHoldTime = *jumpHoldTimeResult;
-    auto jumpTotalHoldTimeResult = config.opt_float("jumpTotalHoldTime");
-    if (!jumpTotalHoldTimeResult)
-        return std::unexpected(std::move(jumpTotalHoldTimeResult.error()));
-    value.jumpTotalHoldTime = *jumpTotalHoldTimeResult;
-    auto multiJumpResult = config.opt_bool("multiJump");
-    if (!multiJumpResult)
-        return std::unexpected(std::move(multiJumpResult.error()));
-    value.multiJump = *multiJumpResult;
-    auto reJumpDelayResult = config.opt_float("reJumpDelay");
-    if (!reJumpDelayResult)
-        return std::unexpected(std::move(reJumpDelayResult.error()));
-    value.reJumpDelay = *reJumpDelayResult;
-    auto autoJumpResult = config.opt_bool("autoJump");
-    if (!autoJumpResult)
-        return std::unexpected(std::move(autoJumpResult.error()));
-    value.autoJump = *autoJumpResult;
-    auto collisionCancelledResult = config.opt_bool("collisionCancelled");
-    if (!collisionCancelledResult)
-        return std::unexpected(std::move(collisionCancelledResult.error()));
-    value.collisionCancelled = *collisionCancelledResult;
+    auto fields = read_fields(config, optional("jumpSpeed", value.jumpSpeed),
+                              optional("jumpControlForce", value.jumpControlForce),
+                              optional("jumpInitialPercentage", value.jumpInitialPercentage),
+                              optional("jumpHoldTime", value.jumpHoldTime),
+                              optional("jumpTotalHoldTime", value.jumpTotalHoldTime),
+                              optional("multiJump", value.multiJump),
+                              optional("reJumpDelay", value.reJumpDelay),
+                              optional("autoJump", value.autoJump),
+                              optional("collisionCancelled", value.collisionCancelled));
+    if (!fields)
+        return std::unexpected(std::move(fields.error()));
     return value;
 }
 
@@ -192,240 +170,76 @@ ActorMovementParameters::sensible_defaults(Root& root) {
     auto config = (*assets)->json("/default_actor_movement.config");
     if (!config)
         return std::unexpected(std::move(config.error()));
-    auto object = config->to_object();
-    if (!object)
-        return std::unexpected(std::move(object.error()));
-    return create(Json(std::move(*object)));
+    if (auto object = config->object_ref(); !object)
+        return std::unexpected(json_diagnostic::leaf(std::move(object.error()), *config, "object"));
+    return create(*config);
 }
 
 ActorMovementParameters::ActorMovementParameters() = default;
 
 std::expected<ActorMovementParameters, StarException>
 ActorMovementParameters::create(Json const& config) {
+    using namespace json_fields;
     ActorMovementParameters value;
     if (config.is_null())
         return value;
 
-    auto massResult = config.opt_float("mass");
-    if (!massResult)
-        return std::unexpected(std::move(massResult.error()));
-    value.mass = *massResult;
-    auto gravityMultiplierResult = config.opt_float("gravityMultiplier");
-    if (!gravityMultiplierResult)
-        return std::unexpected(std::move(gravityMultiplierResult.error()));
-    value.gravityMultiplier = *gravityMultiplierResult;
-    auto liquidBuoyancyResult = config.opt_float("liquidBuoyancy");
-    if (!liquidBuoyancyResult)
-        return std::unexpected(std::move(liquidBuoyancyResult.error()));
-    value.liquidBuoyancy = *liquidBuoyancyResult;
-    auto airBuoyancyResult = config.opt_float("airBuoyancy");
-    if (!airBuoyancyResult)
-        return std::unexpected(std::move(airBuoyancyResult.error()));
-    value.airBuoyancy = *airBuoyancyResult;
-    auto bounceFactorResult = config.opt_float("bounceFactor");
-    if (!bounceFactorResult)
-        return std::unexpected(std::move(bounceFactorResult.error()));
-    value.bounceFactor = *bounceFactorResult;
-    auto stopOnFirstBounceResult = config.opt_bool("stopOnFirstBounce");
-    if (!stopOnFirstBounceResult)
-        return std::unexpected(std::move(stopOnFirstBounceResult.error()));
-    value.stopOnFirstBounce = *stopOnFirstBounceResult;
-    auto enableSurfaceSlopeCorrectionResult = config.opt_bool("enableSurfaceSlopeCorrection");
-    if (!enableSurfaceSlopeCorrectionResult)
-        return std::unexpected(std::move(enableSurfaceSlopeCorrectionResult.error()));
-    value.enableSurfaceSlopeCorrection = *enableSurfaceSlopeCorrectionResult;
-    auto slopeSlidingFactorResult = config.opt_float("slopeSlidingFactor");
-    if (!slopeSlidingFactorResult)
-        return std::unexpected(std::move(slopeSlidingFactorResult.error()));
-    value.slopeSlidingFactor = *slopeSlidingFactorResult;
-    auto maxMovementPerStepResult = config.opt_float("maxMovementPerStep");
-    if (!maxMovementPerStepResult)
-        return std::unexpected(std::move(maxMovementPerStepResult.error()));
-    value.maxMovementPerStep = *maxMovementPerStepResult;
-    auto maximumCorrectionResult = config.opt_float("maximumCorrection");
-    if (!maximumCorrectionResult)
-        return std::unexpected(std::move(maximumCorrectionResult.error()));
-    value.maximumCorrection = *maximumCorrectionResult;
-    auto speedLimitResult = config.opt_float("speedLimit");
-    if (!speedLimitResult)
-        return std::unexpected(std::move(speedLimitResult.error()));
-    value.speedLimit = *speedLimitResult;
+    Json collision, standing, crouching;
+    auto physics = read_fields(
+        config, optional("mass", value.mass), optional("gravityMultiplier", value.gravityMultiplier),
+        optional("liquidBuoyancy", value.liquidBuoyancy), optional("airBuoyancy", value.airBuoyancy),
+        optional("bounceFactor", value.bounceFactor),
+        optional("stopOnFirstBounce", value.stopOnFirstBounce),
+        optional("enableSurfaceSlopeCorrection", value.enableSurfaceSlopeCorrection),
+        optional("slopeSlidingFactor", value.slopeSlidingFactor),
+        optional("maxMovementPerStep", value.maxMovementPerStep),
+        optional("maximumCorrection", value.maximumCorrection), optional("speedLimit", value.speedLimit),
+        if_present("collisionPoly", collision), if_present("standingPoly", standing),
+        if_present("crouchingPoly", crouching));
+    if (!physics)
+        return std::unexpected(std::move(physics.error()));
 
-    // "collisionPoly" is used as a synonym for setting both the standing and
-    // crouching polys.
-
-    auto collisionPolyConfigResult = config.get("collisionPoly", {});
-    if (!collisionPolyConfigResult)
-        return std::unexpected(std::move(collisionPolyConfigResult.error()));
-    auto const& collisionPolyConfig = *collisionPolyConfigResult;
-    auto standingPolyConfigResult = config.get("standingPoly", {});
-    if (!standingPolyConfigResult)
-        return std::unexpected(std::move(standingPolyConfigResult.error()));
-    auto const& standingPolyConfig = *standingPolyConfigResult;
-    auto crouchingPolyConfigResult = config.get("crouchingPoly", {});
-    if (!crouchingPolyConfigResult)
-        return std::unexpected(std::move(crouchingPolyConfigResult.error()));
-    auto const& crouchingPolyConfig = *crouchingPolyConfigResult;
-
-    if (!standingPolyConfig.is_null()) {
-        auto standingPolyValue = json_to_polyf(standingPolyConfig);
-        if (!standingPolyValue)
-            return std::unexpected(std::move(standingPolyValue.error()));
-        value.standingPoly = std::move(*standingPolyValue);
-    } else if (!collisionPolyConfig.is_null()) {
-        auto standingPolyValue = json_to_polyf(collisionPolyConfig);
-        if (!standingPolyValue)
-            return std::unexpected(std::move(standingPolyValue.error()));
-        value.standingPoly = std::move(*standingPolyValue);
+    // Decode only the selected polygons, standing first. Both poses may use the same fallback.
+    auto standingPoly = (standing.is_null() ? collision : standing).opt<PolyF>();
+    if (!standingPoly)
+        return std::unexpected(std::move(standingPoly.error()));
+    value.standingPoly = std::move(*standingPoly);
+    if (standing.is_null() && crouching.is_null()) {
+        value.crouchingPoly = value.standingPoly;
+    } else {
+        auto crouchingPoly = (crouching.is_null() ? collision : crouching).opt<PolyF>();
+        if (!crouchingPoly)
+            return std::unexpected(std::move(crouchingPoly.error()));
+        value.crouchingPoly = std::move(*crouchingPoly);
     }
 
-    if (!crouchingPolyConfig.is_null()) {
-        auto crouchingPolyValue = json_to_polyf(crouchingPolyConfig);
-        if (!crouchingPolyValue)
-            return std::unexpected(std::move(crouchingPolyValue.error()));
-        value.crouchingPoly = std::move(*crouchingPolyValue);
-    } else if (!collisionPolyConfig.is_null()) {
-        auto crouchingPolyValue = json_to_polyf(collisionPolyConfig);
-        if (!crouchingPolyValue)
-            return std::unexpected(std::move(crouchingPolyValue.error()));
-        value.crouchingPoly = std::move(*crouchingPolyValue);
-    }
-
-    auto stickyCollisionResult = config.opt_bool("stickyCollision");
-    if (!stickyCollisionResult)
-        return std::unexpected(std::move(stickyCollisionResult.error()));
-    value.stickyCollision = *stickyCollisionResult;
-    auto stickyForceResult = config.opt_float("stickyForce");
-    if (!stickyForceResult)
-        return std::unexpected(std::move(stickyForceResult.error()));
-    value.stickyForce = *stickyForceResult;
-
-    auto walkSpeedResult = config.opt_float("walkSpeed");
-    if (!walkSpeedResult)
-        return std::unexpected(std::move(walkSpeedResult.error()));
-    value.walkSpeed = *walkSpeedResult;
-    auto runSpeedResult = config.opt_float("runSpeed");
-    if (!runSpeedResult)
-        return std::unexpected(std::move(runSpeedResult.error()));
-    value.runSpeed = *runSpeedResult;
-    auto flySpeedResult = config.opt_float("flySpeed");
-    if (!flySpeedResult)
-        return std::unexpected(std::move(flySpeedResult.error()));
-    value.flySpeed = *flySpeedResult;
-    auto airFrictionResult = config.opt_float("airFriction");
-    if (!airFrictionResult)
-        return std::unexpected(std::move(airFrictionResult.error()));
-    value.airFriction = *airFrictionResult;
-    auto liquidFrictionResult = config.opt_float("liquidFriction");
-    if (!liquidFrictionResult)
-        return std::unexpected(std::move(liquidFrictionResult.error()));
-    value.liquidFriction = *liquidFrictionResult;
-    auto minimumLiquidPercentageResult = config.opt_float("minimumLiquidPercentage");
-    if (!minimumLiquidPercentageResult)
-        return std::unexpected(std::move(minimumLiquidPercentageResult.error()));
-    value.minimumLiquidPercentage = *minimumLiquidPercentageResult;
-    auto liquidImpedanceResult = config.opt_float("liquidImpedance");
-    if (!liquidImpedanceResult)
-        return std::unexpected(std::move(liquidImpedanceResult.error()));
-    value.liquidImpedance = *liquidImpedanceResult;
-    auto normalGroundFrictionResult = config.opt_float("normalGroundFriction");
-    if (!normalGroundFrictionResult)
-        return std::unexpected(std::move(normalGroundFrictionResult.error()));
-    value.normalGroundFriction = *normalGroundFrictionResult;
-    auto ambulatingGroundFrictionResult = config.opt_float("ambulatingGroundFriction");
-    if (!ambulatingGroundFrictionResult)
-        return std::unexpected(std::move(ambulatingGroundFrictionResult.error()));
-    value.ambulatingGroundFriction = *ambulatingGroundFrictionResult;
-    auto groundForceResult = config.opt_float("groundForce");
-    if (!groundForceResult)
-        return std::unexpected(std::move(groundForceResult.error()));
-    value.groundForce = *groundForceResult;
-    auto airForceResult = config.opt_float("airForce");
-    if (!airForceResult)
-        return std::unexpected(std::move(airForceResult.error()));
-    value.airForce = *airForceResult;
-    auto liquidForceResult = config.opt_float("liquidForce");
-    if (!liquidForceResult)
-        return std::unexpected(std::move(liquidForceResult.error()));
-    value.liquidForce = *liquidForceResult;
-
-    auto airJumpProfileConfig = config.opt("airJumpProfile");
-    if (!airJumpProfileConfig)
-        return std::unexpected(std::move(airJumpProfileConfig.error()));
-    if (*airJumpProfileConfig) {
-        auto airJumpProfileValue = ActorJumpProfile::create(**airJumpProfileConfig);
-        if (!airJumpProfileValue)
-            return std::unexpected(std::move(airJumpProfileValue.error()));
-        value.airJumpProfile = std::move(*airJumpProfileValue);
-    }
-    auto liquidJumpProfileConfig = config.opt("liquidJumpProfile");
-    if (!liquidJumpProfileConfig)
-        return std::unexpected(std::move(liquidJumpProfileConfig.error()));
-    if (*liquidJumpProfileConfig) {
-        auto liquidJumpProfileValue = ActorJumpProfile::create(**liquidJumpProfileConfig);
-        if (!liquidJumpProfileValue)
-            return std::unexpected(std::move(liquidJumpProfileValue.error()));
-        value.liquidJumpProfile = std::move(*liquidJumpProfileValue);
-    }
-
-    auto fallStatusSpeedMinResult = config.opt_float("fallStatusSpeedMin");
-    if (!fallStatusSpeedMinResult)
-        return std::unexpected(std::move(fallStatusSpeedMinResult.error()));
-    value.fallStatusSpeedMin = *fallStatusSpeedMinResult;
-    auto fallThroughSustainFramesResult = config.opt_int("fallThroughSustainFrames");
-    if (!fallThroughSustainFramesResult)
-        return std::unexpected(std::move(fallThroughSustainFramesResult.error()));
-    value.fallThroughSustainFrames = *fallThroughSustainFramesResult;
-    auto maximumPlatformCorrectionResult = config.opt_float("maximumPlatformCorrection");
-    if (!maximumPlatformCorrectionResult)
-        return std::unexpected(std::move(maximumPlatformCorrectionResult.error()));
-    value.maximumPlatformCorrection = *maximumPlatformCorrectionResult;
-    auto maximumPlatformCorrectionVelocityFactorResult =
-        config.opt_float("maximumPlatformCorrectionVelocityFactor");
-    if (!maximumPlatformCorrectionVelocityFactorResult)
-        return std::unexpected(std::move(maximumPlatformCorrectionVelocityFactorResult.error()));
-    value.maximumPlatformCorrectionVelocityFactor = *maximumPlatformCorrectionVelocityFactorResult;
-
-    auto physicsEffectCategoriesConfig = config.opt("physicsEffectCategories");
-    if (!physicsEffectCategoriesConfig)
-        return std::unexpected(std::move(physicsEffectCategoriesConfig.error()));
-    if (*physicsEffectCategoriesConfig) {
-        auto physicsEffectCategoriesValue = json_to_string_set(**physicsEffectCategoriesConfig);
-        if (!physicsEffectCategoriesValue)
-            return std::unexpected(std::move(physicsEffectCategoriesValue.error()));
-        value.physicsEffectCategories = std::move(*physicsEffectCategoriesValue);
-    }
-
-    auto groundMovementMinimumSustainResult = config.opt_float("groundMovementMinimumSustain");
-    if (!groundMovementMinimumSustainResult)
-        return std::unexpected(std::move(groundMovementMinimumSustainResult.error()));
-    value.groundMovementMinimumSustain = *groundMovementMinimumSustainResult;
-    auto groundMovementMaximumSustainResult = config.opt_float("groundMovementMaximumSustain");
-    if (!groundMovementMaximumSustainResult)
-        return std::unexpected(std::move(groundMovementMaximumSustainResult.error()));
-    value.groundMovementMaximumSustain = *groundMovementMaximumSustainResult;
-    auto groundMovementCheckDistanceResult = config.opt_float("groundMovementCheckDistance");
-    if (!groundMovementCheckDistanceResult)
-        return std::unexpected(std::move(groundMovementCheckDistanceResult.error()));
-    value.groundMovementCheckDistance = *groundMovementCheckDistanceResult;
-
-    auto collisionEnabledResult = config.opt_bool("collisionEnabled");
-    if (!collisionEnabledResult)
-        return std::unexpected(std::move(collisionEnabledResult.error()));
-    value.collisionEnabled = *collisionEnabledResult;
-    auto frictionEnabledResult = config.opt_bool("frictionEnabled");
-    if (!frictionEnabledResult)
-        return std::unexpected(std::move(frictionEnabledResult.error()));
-    value.frictionEnabled = *frictionEnabledResult;
-    auto gravityEnabledResult = config.opt_bool("gravityEnabled");
-    if (!gravityEnabledResult)
-        return std::unexpected(std::move(gravityEnabledResult.error()));
-    value.gravityEnabled = *gravityEnabledResult;
-
-    auto pathExploreRateResult = config.opt_float("pathExploreRate");
-    if (!pathExploreRateResult)
-        return std::unexpected(std::move(pathExploreRateResult.error()));
-    value.pathExploreRate = *pathExploreRateResult;
+    auto movement = read_fields(
+        config, optional("stickyCollision", value.stickyCollision),
+        optional("stickyForce", value.stickyForce), optional("walkSpeed", value.walkSpeed),
+        optional("runSpeed", value.runSpeed), optional("flySpeed", value.flySpeed),
+        optional("airFriction", value.airFriction), optional("liquidFriction", value.liquidFriction),
+        optional("minimumLiquidPercentage", value.minimumLiquidPercentage),
+        optional("liquidImpedance", value.liquidImpedance),
+        optional("normalGroundFriction", value.normalGroundFriction),
+        optional("ambulatingGroundFriction", value.ambulatingGroundFriction),
+        optional("groundForce", value.groundForce), optional("airForce", value.airForce),
+        optional("liquidForce", value.liquidForce),
+        defaulted("airJumpProfile", value.airJumpProfile, {}, ActorJumpProfile::create),
+        defaulted("liquidJumpProfile", value.liquidJumpProfile, {}, ActorJumpProfile::create),
+        optional("fallStatusSpeedMin", value.fallStatusSpeedMin),
+        optional("fallThroughSustainFrames", value.fallThroughSustainFrames),
+        optional("maximumPlatformCorrection", value.maximumPlatformCorrection),
+        optional("maximumPlatformCorrectionVelocityFactor",
+                 value.maximumPlatformCorrectionVelocityFactor),
+        optional("physicsEffectCategories", value.physicsEffectCategories),
+        optional("groundMovementMinimumSustain", value.groundMovementMinimumSustain),
+        optional("groundMovementMaximumSustain", value.groundMovementMaximumSustain),
+        optional("groundMovementCheckDistance", value.groundMovementCheckDistance),
+        optional("collisionEnabled", value.collisionEnabled),
+        optional("frictionEnabled", value.frictionEnabled),
+        optional("gravityEnabled", value.gravityEnabled), optional("pathExploreRate", value.pathExploreRate));
+    if (!movement)
+        return std::unexpected(std::move(movement.error()));
     return value;
 }
 
@@ -637,45 +451,23 @@ ActorMovementModifiers::ActorMovementModifiers() {
 
 std::expected<ActorMovementModifiers, StarException>
 ActorMovementModifiers::create(Json const& config) {
+    using namespace json_fields;
     ActorMovementModifiers value;
-    if (!config.is_null()) {
-        auto groundMovementModifierResult = config.get_float("groundMovementModifier", 1.0f);
-        if (!groundMovementModifierResult)
-            return std::unexpected(std::move(groundMovementModifierResult.error()));
-        value.groundMovementModifier = *groundMovementModifierResult;
-        auto liquidMovementModifierResult = config.get_float("liquidMovementModifier", 1.0f);
-        if (!liquidMovementModifierResult)
-            return std::unexpected(std::move(liquidMovementModifierResult.error()));
-        value.liquidMovementModifier = *liquidMovementModifierResult;
-        auto speedModifierResult = config.get_float("speedModifier", 1.0f);
-        if (!speedModifierResult)
-            return std::unexpected(std::move(speedModifierResult.error()));
-        value.speedModifier = *speedModifierResult;
-        auto airJumpModifierResult = config.get_float("airJumpModifier", 1.0f);
-        if (!airJumpModifierResult)
-            return std::unexpected(std::move(airJumpModifierResult.error()));
-        value.airJumpModifier = *airJumpModifierResult;
-        auto liquidJumpModifierResult = config.get_float("liquidJumpModifier", 1.0f);
-        if (!liquidJumpModifierResult)
-            return std::unexpected(std::move(liquidJumpModifierResult.error()));
-        value.liquidJumpModifier = *liquidJumpModifierResult;
-        auto runningSuppressedResult = config.get_bool("runningSuppressed", false);
-        if (!runningSuppressedResult)
-            return std::unexpected(std::move(runningSuppressedResult.error()));
-        value.runningSuppressed = *runningSuppressedResult;
-        auto jumpingSuppressedResult = config.get_bool("jumpingSuppressed", false);
-        if (!jumpingSuppressedResult)
-            return std::unexpected(std::move(jumpingSuppressedResult.error()));
-        value.jumpingSuppressed = *jumpingSuppressedResult;
-        auto facingSuppressedResult = config.get_bool("facingSuppressed", false);
-        if (!facingSuppressedResult)
-            return std::unexpected(std::move(facingSuppressedResult.error()));
-        value.facingSuppressed = *facingSuppressedResult;
-        auto movementSuppressedResult = config.get_bool("movementSuppressed", false);
-        if (!movementSuppressedResult)
-            return std::unexpected(std::move(movementSuppressedResult.error()));
-        value.movementSuppressed = *movementSuppressedResult;
-    }
+    if (config.is_null())
+        return value;
+
+    auto fields = read_fields(
+        config, defaulted("groundMovementModifier", value.groundMovementModifier, 1.0f),
+        defaulted("liquidMovementModifier", value.liquidMovementModifier, 1.0f),
+        defaulted("speedModifier", value.speedModifier, 1.0f),
+        defaulted("airJumpModifier", value.airJumpModifier, 1.0f),
+        defaulted("liquidJumpModifier", value.liquidJumpModifier, 1.0f),
+        defaulted("runningSuppressed", value.runningSuppressed, false),
+        defaulted("jumpingSuppressed", value.jumpingSuppressed, false),
+        defaulted("facingSuppressed", value.facingSuppressed, false),
+        defaulted("movementSuppressed", value.movementSuppressed, false));
+    if (!fields)
+        return std::unexpected(std::move(fields.error()));
     return value;
 }
 
@@ -845,19 +637,19 @@ std::expected<void, StarException> ActorMovementController::load_state(Json cons
     auto loaded = MovementController::load_state(state);
     if (!loaded)
         return std::unexpected(std::move(loaded.error()));
-    auto movingName = state.get_string("movingDirection");
+    auto movingName = state.get<String>("movingDirection");
     if (!movingName)
         return std::unexpected(std::move(movingName.error()));
     auto movingDirection = enum_value<DIRECTION_NAMES>(*movingName);
     if (!movingDirection)
         return std::unexpected(std::move(movingDirection.error()));
-    auto facingName = state.get_string("facingDirection");
+    auto facingName = state.get<String>("facingDirection");
     if (!facingName)
         return std::unexpected(std::move(facingName.error()));
     auto facingDirection = enum_value<DIRECTION_NAMES>(*facingName);
     if (!facingDirection)
         return std::unexpected(std::move(facingDirection.error()));
-    auto crouchingValue = state.get_bool("crouching");
+    auto crouchingValue = state.get<bool>("crouching");
     if (!crouchingValue)
         return std::unexpected(std::move(crouchingValue.error()));
     set_moving_direction_(*movingDirection);

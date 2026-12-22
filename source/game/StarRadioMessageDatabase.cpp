@@ -58,7 +58,7 @@ std::expected<String, StarException> read_payload_string(Json const& config, Str
         if (*field && (*field)->get().is_type(Json::Type::String))
             return String();
     }
-    return config.get_string(key);
+    return config.get<String>(key);
 }
 
 std::expected<std::int64_t, StarException> read_portrait_frames(Json const& config) {
@@ -66,13 +66,13 @@ std::expected<std::int64_t, StarException> read_portrait_frames(Json const& conf
     if (!field)
         return std::unexpected(std::move(field.error()));
     if (field->is_type(Json::Type::Float)) {
-        auto value = field->to_double();
+        auto value = field->as<double>();
         // Keep the Json::to_int diagnostic, but classify before the fast-math conversion.
         if (!is_finite(*value))
             return std::unexpected(
                 JsonException::format("Cannot convert out-of-range float {} to int", *value));
     }
-    return field->to_int();
+    return field->as<std::int64_t>();
 }
 
 std::expected<float, StarException> checked_timing(double value, std::string_view key) {
@@ -186,13 +186,13 @@ std::expected<void, StarException> RadioMessageDatabase::parse_radio_message_(
         return std::unexpected(RadioMessageDatabaseException(
             "Invalid radio message specification; expected message name or configuration."));
     auto mergedConfig = json_merge(defaults, config);
-    auto configuredId = mergedConfig.get_string("messageId", "");
+    auto configuredId = mergedConfig.get<String>("messageId", "");
     if (!configuredId)
         return std::unexpected(std::move(configuredId.error()));
     if ((messageId ? messageId->get() : *configuredId).empty())
         return std::unexpected(
             RadioMessageDatabaseException("Custom radio messages must specify a messageId!"));
-    auto typeName = mergedConfig.get_string("type");
+    auto typeName = mergedConfig.get<String>("type");
     if (!typeName)
         return std::unexpected(std::move(typeName.error()));
     auto type = maybe_enum_value<RADIO_MESSAGE_TYPE_NAMES>(*typeName);
@@ -203,11 +203,11 @@ std::expected<void, StarException> RadioMessageDatabase::parse_radio_message_(
             Star::format("Unknown radio message type '{}'", *typeName)));
     auto messageType = **type;
     // Mission messages may repeat when the mission is replayed.
-    auto unique = messageType == RadioMessageType::Mission ? config.get_bool("unique", false)
-                                                           : mergedConfig.get_bool("unique");
+    auto unique = messageType == RadioMessageType::Mission ? config.get<bool>("unique", false)
+                                                           : mergedConfig.get<bool>("unique");
     if (!unique)
         return std::unexpected(std::move(unique.error()));
-    auto important = mergedConfig.get_bool("important");
+    auto important = mergedConfig.get<bool>("important");
     if (!important)
         return std::unexpected(std::move(important.error()));
     auto text = read_payload_string(mergedConfig, "text", output.has_value());
@@ -222,13 +222,13 @@ std::expected<void, StarException> RadioMessageDatabase::parse_radio_message_(
     auto portraitFrames = read_portrait_frames(mergedConfig);
     if (!portraitFrames)
         return std::unexpected(std::move(portraitFrames.error()));
-    auto portraitSpeed = mergedConfig.get_double("portraitSpeed");
+    auto portraitSpeed = mergedConfig.get<double>("portraitSpeed");
     if (!portraitSpeed)
         return std::unexpected(std::move(portraitSpeed.error()));
-    auto textSpeed = mergedConfig.get_double("textSpeed");
+    auto textSpeed = mergedConfig.get<double>("textSpeed");
     if (!textSpeed)
         return std::unexpected(std::move(textSpeed.error()));
-    auto persistTime = mergedConfig.get_double("persistTime");
+    auto persistTime = mergedConfig.get<double>("persistTime");
     if (!persistTime)
         return std::unexpected(std::move(persistTime.error()));
     auto chatterSound = read_payload_string(mergedConfig, "chatterSound", output.has_value());

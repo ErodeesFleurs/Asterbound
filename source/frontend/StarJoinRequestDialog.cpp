@@ -100,7 +100,7 @@ std::expected<void, StarException> JoinRequestDialog::display_request(
     auto constructed = reader.construct(*layout, *this);
     if (!constructed)
         return std::unexpected(std::move(constructed.error()));
-    auto message = config->get_string("joinMessage");
+    auto message = config->get<String>("joinMessage");
     if (!message)
         return std::unexpected(std::move(message.error()));
     auto label = fetch_child<LabelWidget>("message");

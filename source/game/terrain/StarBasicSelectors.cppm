@@ -54,7 +54,7 @@ std::string_view const ConstantSelector::NAME = "constant";
 
 std::expected<std::shared_ptr<ConstantSelector>, StarException>
 ConstantSelector::create(Json const& config, TerrainSelectorParameters const& parameters) {
-    auto value = config.get_float("value");
+    auto value = config.get<float>("value");
     if (!value)
         return std::unexpected(std::move(value.error()));
     return std::make_shared<ConstantSelector>(ConstructionKey{}, config, parameters, *value);
@@ -73,10 +73,10 @@ std::string_view const FlatSurfaceSelector::NAME = "flatSurface";
 
 std::expected<std::shared_ptr<FlatSurfaceSelector>, StarException>
 FlatSurfaceSelector::create(Json const& config, TerrainSelectorParameters const& parameters) {
-    auto adjustment = config.get_float("adjustment", 0);
+    auto adjustment = config.get<float>("adjustment", 0);
     if (!adjustment)
         return std::unexpected(std::move(adjustment.error()));
-    auto flip = config.get_bool("flip", false);
+    auto flip = config.get<bool>("flip", false);
     if (!flip)
         return std::unexpected(std::move(flip.error()));
     return std::make_shared<FlatSurfaceSelector>(ConstructionKey{}, config, parameters, *adjustment,

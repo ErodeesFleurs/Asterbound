@@ -443,16 +443,16 @@ std::expected<void, StarException> WorldServerThread::run_loop_() {
     if (!startup)
         return std::unexpected(std::move(startup.error()));
     auto const& [config, fidelityConfig] = *startup;
-    auto updateMeasureWindow = config.get_double("updateMeasureWindow");
+    auto updateMeasureWindow = config.get<double>("updateMeasureWindow");
     if (!updateMeasureWindow)
         return std::unexpected(std::move(updateMeasureWindow.error()));
-    auto fidelityDecrementScore = config.get_double("fidelityDecrementScore");
+    auto fidelityDecrementScore = config.get<double>("fidelityDecrementScore");
     if (!fidelityDecrementScore)
         return std::unexpected(std::move(fidelityDecrementScore.error()));
-    auto fidelityIncrementScore = config.get_double("fidelityIncrementScore");
+    auto fidelityIncrementScore = config.get<double>("fidelityIncrementScore");
     if (!fidelityIncrementScore)
         return std::unexpected(std::move(fidelityIncrementScore.error()));
-    auto serverFidelityMode = fidelityConfig.to_string();
+    auto serverFidelityMode = fidelityConfig.as<String>();
     if (!serverFidelityMode)
         return std::unexpected(std::move(serverFidelityMode.error()));
     auto automatic = serverFidelityMode->equals_ignore_case("automatic");
@@ -465,7 +465,7 @@ std::expected<void, StarException> WorldServerThread::run_loop_() {
             return std::unexpected(std::move(fidelity.error()));
         lockedFidelity = *fidelity;
     }
-    auto storageIntervalConfig = config.get_double("worldStorageInterval");
+    auto storageIntervalConfig = config.get<double>("worldStorageInterval");
     if (!storageIntervalConfig)
         return std::unexpected(std::move(storageIntervalConfig.error()));
     double storageInterval = *storageIntervalConfig / 1000.0;

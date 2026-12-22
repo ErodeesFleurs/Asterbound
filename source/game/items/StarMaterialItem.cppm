@@ -3,6 +3,7 @@ import std;
 import star.type_identity;
 import star.xx_hash;
 import star.json;
+import star.json_codec;
 import star.json_extra;
 import star.id_map;
 import star.data_stream;
@@ -319,7 +320,7 @@ MaterialItem::create(Root& root, Json const& config, String const& directory,
         return std::unexpected(std::move(material.error()));
     item->material_ = *material;
     auto hue = item->instance_value("materialHueShift", 0)
-                   .and_then([](Json const& value) { return value.to_float(); })
+                   .and_then(&Json::as<float>)
                    .and_then(material_hue_from_degrees);
     if (!hue)
         return std::unexpected(std::move(hue.error()));
@@ -351,7 +352,7 @@ MaterialItem::create(Root& root, Json const& config, String const& directory,
         if (!icons)
             return std::unexpected(std::move(icons.error()));
     }
-    auto twoHanded = config.get_bool("twoHanded", true);
+    auto twoHanded = config.get<bool>("twoHanded", true);
     if (!twoHanded)
         return std::unexpected(std::move(twoHanded.error()));
     item->set_two_handed(*twoHanded);
@@ -361,28 +362,28 @@ MaterialItem::create(Root& root, Json const& config, String const& directory,
     auto defaults = (*assets)->json("/items/defaultParameters.config");
     if (!defaults)
         return std::unexpected(std::move(defaults.error()));
-    auto defaultCooldown = defaults->query_float("materialItems.cooldown");
+    auto defaultCooldown = defaults->query<float>("materialItems.cooldown");
     if (!defaultCooldown)
         return std::unexpected(std::move(defaultCooldown.error()));
-    auto cooldown = config.query_float("materialItems.cooldown", *defaultCooldown);
+    auto cooldown = config.query<float>("materialItems.cooldown", *defaultCooldown);
     if (!cooldown)
         return std::unexpected(std::move(cooldown.error()));
     item->set_cooldown_time(*cooldown);
-    auto defaultRadius = defaults->get_float("blockRadius");
+    auto defaultRadius = defaults->get<float>("blockRadius");
     if (!defaultRadius)
         return std::unexpected(std::move(defaultRadius.error()));
-    auto radius = config.get_float("blockRadius", *defaultRadius);
+    auto radius = config.get<float>("blockRadius", *defaultRadius);
     if (!radius)
         return std::unexpected(std::move(radius.error()));
     item->blockRadius_ = *radius;
-    auto defaultAlt = defaults->get_float("altBlockRadius");
+    auto defaultAlt = defaults->get<float>("altBlockRadius");
     if (!defaultAlt)
         return std::unexpected(std::move(defaultAlt.error()));
-    auto alt = config.get_float("altBlockRadius", *defaultAlt);
+    auto alt = config.get<float>("altBlockRadius", *defaultAlt);
     if (!alt)
         return std::unexpected(std::move(alt.error()));
     item->altBlockRadius_ = *alt;
-    auto overrideName = config.get_string("collisionOverride", "None");
+    auto overrideName = config.get<String>("collisionOverride", "None");
     if (!overrideName)
         return std::unexpected(std::move(overrideName.error()));
     auto collisionOverride = maybe_enum_value<TILE_COLLISION_OVERRIDE_NAMES>(*overrideName);
@@ -393,11 +394,11 @@ MaterialItem::create(Root& root, Json const& config, String const& directory,
     auto collision = (*database)->material_collision_kind(item->material_);
     if (!collision)
         return std::unexpected(std::move(collision.error()));
-    auto multiplace = config.get_bool("allowMultiplace", BLOCK_COLLISION_SET.contains(*collision));
+    auto multiplace = config.get<bool>("allowMultiplace", BLOCK_COLLISION_SET.contains(*collision));
     if (!multiplace)
         return std::unexpected(std::move(multiplace.error()));
     item->multiplace_ = *multiplace;
-    auto sounds = config.get("placeSounds", JsonArray()).and_then(json_to_string_list);
+    auto sounds = config.get("placeSounds", JsonArray()).and_then(json_decode<StringList>);
     if (!sounds)
         return std::unexpected(std::move(sounds.error()));
     item->placeSounds_ = std::move(*sounds);
@@ -817,10 +818,7 @@ MaterialItem::block_swap_(float radius, TileLayer layer,
     auto defaultDamage = beamAxe.instance_value("primaryAbility.tileDamage", 1.0f);
     if (!defaultDamage)
         return std::unexpected(std::move(defaultDamage.error()));
-    auto amount =
-        beamAxe.instance_value("tileDamage", *defaultDamage).and_then([](Json const& value) {
-            return value.to_float();
-        });
+    auto amount = beamAxe.instance_value("tileDamage", *defaultDamage).and_then(&Json::as<float>);
     if (!amount)
         return std::unexpected(std::move(amount.error()));
     damage.amount = *amount;
@@ -828,9 +826,7 @@ MaterialItem::block_swap_(float radius, TileLayer layer,
     if (!defaultHarvest)
         return std::unexpected(std::move(defaultHarvest.error()));
     auto harvest =
-        beamAxe.instance_value("harvestLevel", *defaultHarvest).and_then([](Json const& value) {
-            return value.to_uint();
-        });
+        beamAxe.instance_value("harvestLevel", *defaultHarvest).and_then(&Json::as<std::uint64_t>);
     if (!harvest)
         return std::unexpected(std::move(harvest.error()));
     damage.harvestLevel = *harvest;
@@ -938,10 +934,9 @@ MaterialItem::block_swap_(float radius, TileLayer layer,
                 return std::unexpected(std::move(sound.error()));
             blockSound = std::move(*sound);
             if (!blockSound.empty()) {
-                auto defaultSound =
-                    (*assets)
-                        ->json("/client.config:defaultFootstepSound")
-                        .and_then([](Json const& value) { return value.to_string(); });
+                auto defaultSound = (*assets)
+                                        ->json("/client.config:defaultFootstepSound")
+                                        .and_then(&Json::as<String>);
                 if (!defaultSound)
                     return std::unexpected(std::move(defaultSound.error()));
                 if (blockSound != *defaultSound)
@@ -950,10 +945,7 @@ MaterialItem::block_swap_(float radius, TileLayer layer,
         }
     }
 
-    auto blockVolume =
-        (*assets)->json("/sfx.config:miningBlockVolume").and_then([](Json const& value) {
-            return value.to_float();
-        });
+    auto blockVolume = (*assets)->json("/sfx.config:miningBlockVolume").and_then(&Json::as<float>);
     if (!blockVolume)
         return std::unexpected(std::move(blockVolume.error()));
     auto played = itemOwner->get().add_sound(blockSound, *blockVolume);
@@ -963,7 +955,7 @@ MaterialItem::block_swap_(float radius, TileLayer layer,
     if (!strikeSounds)
         return std::unexpected(std::move(strikeSounds.error()));
     if (!strikeSounds->is_null()) {
-        auto sounds = json_to_string_list(*strikeSounds);
+        auto sounds = strikeSounds->as<StringList>();
         if (!sounds)
             return std::unexpected(std::move(sounds.error()));
         auto soundResult = root().random().sample_value(*sounds);
@@ -971,9 +963,7 @@ MaterialItem::block_swap_(float radius, TileLayer layer,
             return std::unexpected(std::move(soundResult.error()));
         auto sound = std::move(*soundResult);
         auto toolVolume =
-            (*assets)->json("/sfx.config:miningToolVolume").and_then([](Json const& value) {
-                return value.to_float();
-            });
+            (*assets)->json("/sfx.config:miningToolVolume").and_then(&Json::as<float>);
         if (!toolVolume)
             return std::unexpected(std::move(toolVolume.error()));
         auto played = itemOwner->get().add_sound(sound, *toolVolume);
@@ -1040,7 +1030,7 @@ std::expected<void, StarException> MaterialItem::update_properties_from_player_(
     if (!blockRadius)
         return std::unexpected(std::move(blockRadius.error()));
     if (blockRadius->is_type(Json::Type::Float)) {
-        auto value = blockRadius->to_float();
+        auto value = blockRadius->as<float>();
         if (!value)
             return std::unexpected(std::move(value.error()));
         blockRadius_ = *value;
@@ -1049,7 +1039,7 @@ std::expected<void, StarException> MaterialItem::update_properties_from_player_(
     if (!altRadius)
         return std::unexpected(std::move(altRadius.error()));
     if (altRadius->is_type(Json::Type::Float)) {
-        auto value = altRadius->to_float();
+        auto value = altRadius->as<float>();
         if (!value)
             return std::unexpected(std::move(value.error()));
         altBlockRadius_ = *value;
@@ -1058,7 +1048,7 @@ std::expected<void, StarException> MaterialItem::update_properties_from_player_(
     if (!collision)
         return std::unexpected(std::move(collision.error()));
     if (collision->is_type(Json::Type::String)) {
-        auto name = collision->to_string();
+        auto name = collision->as<String>();
         if (!name)
             return std::unexpected(std::move(name.error()));
         auto value = maybe_enum_value<TILE_COLLISION_OVERRIDE_NAMES>(*name);
@@ -1070,7 +1060,7 @@ std::expected<void, StarException> MaterialItem::update_properties_from_player_(
     if (!blockSwap)
         return std::unexpected(std::move(blockSwap.error()));
     if (blockSwap->is_type(Json::Type::Bool)) {
-        auto value = blockSwap->to_bool();
+        auto value = blockSwap->as<bool>();
         if (!value)
             return std::unexpected(std::move(value.error()));
         blockSwap_ = *value;
@@ -1237,7 +1227,7 @@ MaterialItem::prepare_placement_hue_(std::optional<PlacementHue>& placementHue,
     if (!hue)
         return std::unexpected(std::move(hue.error()));
     if (!hue->is_null()) {
-        auto explicitHue = hue->to_float().and_then(material_hue_from_degrees);
+        auto explicitHue = hue->as<float>().and_then(material_hue_from_degrees);
         if (!explicitHue)
             return std::unexpected(std::move(explicitHue.error()));
         placementHue.emplace(*explicitHue);

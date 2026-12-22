@@ -76,7 +76,7 @@ SliderBarWidget::create(GuiContext& context, String const& grid, bool showSpinne
         config = std::move(*settings);
     }
     if (!images) {
-        auto base = config.get_string("jog");
+        auto base = config.get<String>("jog");
         if (!base)
             return std::unexpected(std::move(base.error()));
         images.emplace().base = std::move(*base);
@@ -89,19 +89,19 @@ SliderBarWidget::create(GuiContext& context, String const& grid, bool showSpinne
         return std::unexpected(std::move(set.error()));
     slider->jog_->set_pressed_offset({0, 0});
     if (showSpinner) {
-        auto left = config.get_string("leftBase");
+        auto left = config.get<String>("leftBase");
         if (!left)
             return std::unexpected(std::move(left.error()));
-        auto leftHover = config.get_string("leftHover");
+        auto leftHover = config.get<String>("leftHover");
         if (!leftHover)
             return std::unexpected(std::move(leftHover.error()));
-        auto right = config.get_string("rightBase");
+        auto right = config.get<String>("rightBase");
         if (!right)
             return std::unexpected(std::move(right.error()));
-        auto rightHover = config.get_string("rightHover");
+        auto rightHover = config.get<String>("rightHover");
         if (!rightHover)
             return std::unexpected(std::move(rightHover.error()));
-        auto padding = config.get_int("defaultPadding");
+        auto padding = config.get<std::int64_t>("defaultPadding");
         if (!padding)
             return std::unexpected(std::move(padding.error()));
         auto metadata = content.get<ImageMetadataDatabase>();

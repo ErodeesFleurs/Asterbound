@@ -2,6 +2,8 @@ import std;
 import star.memory;
 import star.format;
 import star.json;
+import star.json_fields;
+import star.color;
 import star.json_extra;
 import star.string;
 import star.string_view;
@@ -19,7 +21,7 @@ namespace Star {
 std::expected<TextStyle, StarException> TextStyle::create(Json const& config) {
     TextStyle result;
     if (config.is_type(Json::Type::String)) {
-        auto font = config.to_string();
+        auto font = config.as<String>();
         if (!font)
             return std::unexpected(std::move(font.error()));
         result.font = std::move(*font);
@@ -33,53 +35,36 @@ std::expected<TextStyle, StarException> TextStyle::create(Json const& config) {
 std::expected<void, StarException> TextStyle::load_json(Json const& config) {
     if (!config)
         return {};
-    auto spacing = config.get_float("lineSpacing", lineSpacing);
-    if (!spacing)
-        return std::unexpected(std::move(spacing.error()));
-    auto colorJson = config.find("color");
-    if (!colorJson)
-        return std::unexpected(std::move(colorJson.error()));
-    auto nextColor = color;
-    if (*colorJson && !(*colorJson)->get().is_null()) {
-        auto converted = json_to_color((*colorJson)->get());
-        if (!converted)
-            return std::unexpected(std::move(converted.error()));
-        nextColor = converted->to_rgba();
-    }
-    auto shadowJson = config.find("shadow");
-    if (!shadowJson)
-        return std::unexpected(std::move(shadowJson.error()));
-    auto nextShadow = shadow;
-    if (*shadowJson && !(*shadowJson)->get().is_null()) {
-        auto converted = json_to_color((*shadowJson)->get());
-        if (!converted)
-            return std::unexpected(std::move(converted.error()));
-        nextShadow = converted->to_rgba();
-    }
-    auto size = config.get_uint("fontSize", fontSize);
-    if (!size)
-        return std::unexpected(std::move(size.error()));
-    if (!std::in_range<unsigned>(*size))
+    using namespace json_fields;
+    float spacing;
+    std::optional<Color> nextColor, nextShadow;
+    std::uint64_t size;
+    auto style = read_fields(config, defaulted("lineSpacing", spacing, lineSpacing),
+                             optional("color", nextColor), optional("shadow", nextShadow),
+                             defaulted("fontSize", size, fontSize));
+    if (!style)
+        return style;
+    if (!std::in_range<unsigned>(size))
         return std::unexpected(StarException("fontSize out of range"));
-    auto fontJson = config.opt_string("font");
-    if (!fontJson)
-        return std::unexpected(std::move(fontJson.error()));
-    auto directivesJson = config.opt_string("directives");
-    if (!directivesJson)
-        return std::unexpected(std::move(directivesJson.error()));
-    auto backDirectivesJson = config.opt_string("backDirectives");
-    if (!backDirectivesJson)
-        return std::unexpected(std::move(backDirectivesJson.error()));
-    lineSpacing = *spacing;
-    fontSize = static_cast<unsigned>(*size);
-    color = nextColor;
-    shadow = nextShadow;
-    if (*fontJson)
-        font = std::move(**fontJson);
-    if (*directivesJson)
-        directives = std::move(**directivesJson);
-    if (*backDirectivesJson)
-        backDirectives = std::move(**backDirectivesJson);
+
+    std::optional<String> nextFont, nextDirectives, nextBackDirectives;
+    auto text =
+        read_fields(config, optional("font", nextFont), optional("directives", nextDirectives),
+                    optional("backDirectives", nextBackDirectives));
+    if (!text)
+        return text;
+    lineSpacing = spacing;
+    fontSize = static_cast<unsigned>(size);
+    if (nextColor)
+        color = nextColor->to_rgba();
+    if (nextShadow)
+        shadow = nextShadow->to_rgba();
+    if (nextFont)
+        font = std::move(*nextFont);
+    if (nextDirectives)
+        directives = std::move(*nextDirectives);
+    if (nextBackDirectives)
+        backDirectives = std::move(*nextBackDirectives);
     return {};
 }
 

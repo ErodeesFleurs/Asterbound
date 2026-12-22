@@ -1399,7 +1399,7 @@ capture_fields(WorldServer& world, std::vector<WorldReplayFieldDigest>& fields) 
         auto metadata = WorldReplayAccess::metadata(world);
         if (!metadata)
             return std::unexpected(std::move(metadata.error()));
-        auto object = metadata->to_object();
+        auto object = metadata->as<JsonObject>();
         if (!object)
             return std::unexpected(std::move(object.error()));
         for (auto const& [key, value] : *object) {
@@ -1435,7 +1435,7 @@ capture_fields(WorldServer& world, std::vector<WorldReplayFieldDigest>& fields) 
         auto weather = WorldReplayAccess::weather(world);
         if (!weather)
             return std::unexpected(std::move(weather.error()));
-        auto object = weather->to_object();
+        auto object = weather->as<JsonObject>();
         if (!object)
             return std::unexpected(std::move(object.error()));
         for (auto const& [key, value] : *object) {

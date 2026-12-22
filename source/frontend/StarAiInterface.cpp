@@ -125,11 +125,11 @@ std::expected<void, StarException> AiInterface::initialize_() {
     for (auto const& stack : {std::ref(mainStack_), std::ref(missionStack_), std::ref(crewStack_)})
         if (stack.get())
             stack.get()->set_pause_hidden_pages(true);
-    auto leftPadding = config->get_int("breadcrumbLeftPadding");
+    auto leftPadding = config->get<std::int64_t>("breadcrumbLeftPadding");
     if (!leftPadding)
         return std::unexpected(std::move(leftPadding.error()));
     breadcrumbLeftPadding_ = *leftPadding;
-    auto rightPadding = config->get_int("breadcrumbRightPadding");
+    auto rightPadding = config->get<std::int64_t>("breadcrumbRightPadding");
     if (!rightPadding)
         return std::unexpected(std::move(rightPadding.error()));
     breadcrumbRightPadding_ = *rightPadding;
@@ -204,23 +204,23 @@ std::expected<void, StarException> AiInterface::initialize_() {
     if (!dismissRecruit)
         return std::unexpected(std::move(dismissRecruit.error()));
     species_ = client_->main_player()->ship_species();
-    auto missionBreadcrumb = config->get_string("missionBreadcrumbText");
+    auto missionBreadcrumb = config->get<String>("missionBreadcrumbText");
     if (!missionBreadcrumb)
         return std::unexpected(std::move(missionBreadcrumb.error()));
     missionBreadcrumbText_ = std::move(*missionBreadcrumb);
-    auto missionDeploy = config->get_string("missionDeployText");
+    auto missionDeploy = config->get<String>("missionDeployText");
     if (!missionDeploy)
         return std::unexpected(std::move(missionDeploy.error()));
     missionDeployText_ = std::move(*missionDeploy);
-    auto crewBreadcrumb = config->get_string("crewBreadcrumbText");
+    auto crewBreadcrumb = config->get<String>("crewBreadcrumbText");
     if (!crewBreadcrumb)
         return std::unexpected(std::move(crewBreadcrumb.error()));
     crewBreadcrumbText_ = std::move(*crewBreadcrumb);
-    auto recruitNameText = config->get_string("defaultRecruitName");
+    auto recruitNameText = config->get<String>("defaultRecruitName");
     if (!recruitNameText)
         return std::unexpected(std::move(recruitNameText.error()));
     defaultRecruitName_ = std::move(*recruitNameText);
-    auto description = config->get_string("defaultRecruitDescription");
+    auto description = config->get<String>("defaultRecruitDescription");
     if (!description)
         return std::unexpected(std::move(description.error()));
     defaultRecruitDescription_ = std::move(*description);
@@ -286,7 +286,7 @@ std::expected<void, StarException> AiInterface::update(float dt) {
                 auto soundConfig = (*assets)->json("/interface/ai/ai.config:chatterSound");
                 if (!soundConfig)
                     return std::unexpected(std::move(soundConfig.error()));
-                auto soundName = soundConfig->to_string();
+                auto soundName = soundConfig->as<String>();
                 if (!soundName)
                     return std::unexpected(std::move(soundName.error()));
                 auto sound = (*assets)->audio(*soundName);

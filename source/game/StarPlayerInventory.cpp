@@ -132,7 +132,7 @@ constexpr std::size_t SLOT_CAPACITY = std::size_t{1} + std::numeric_limits<std::
 
 std::expected<std::size_t, StarException>
 bounded_integer(Json const& object, String const& key, std::size_t minimum, std::size_t maximum) {
-    auto value = object.get_double(key);
+    auto value = object.get<double>(key);
     if (!value)
         return std::unexpected(std::move(value.error()));
     // Counts alone admit 256; all other representable values are slot indices.
@@ -237,7 +237,7 @@ PlayerInventory::create_(Root& root, Json inventoryConfig, Json currenciesConfig
         if (is_reserved_bag_name(name))
             return std::unexpected(
                 InventoryException::format("Reserved inventory bag name '{}'", name));
-        auto priority = config.get_int("priority", 0);
+        auto priority = config.get<std::int64_t>("priority", 0);
         if (!priority)
             return std::unexpected(std::move(priority.error()));
         auto size = bounded_integer(config, "size", 0, SLOT_CAPACITY);
@@ -247,7 +247,7 @@ PlayerInventory::create_(Root& root, Json inventoryConfig, Json currenciesConfig
         bags_[name] = std::make_shared<ItemBag>(root_, *size);
         bagsNetState_[name].resize(*size);
     }
-    auto currencies = currenciesConfig_.to_object();
+    auto currencies = currenciesConfig_.as<JsonObject>();
     if (!currencies)
         return std::unexpected(std::move(currencies.error()));
     for (auto const& currency : *currencies)
@@ -1110,7 +1110,8 @@ PlayerInventory::add_currency(String const& currencyType, std::uint64_t amount) 
     auto currency = config->get(currencyType);
     if (!currency)
         return std::unexpected(std::move(currency.error()));
-    auto maximum = currency->get_uint("playerMax", std::numeric_limits<std::uint64_t>::max());
+    auto maximum =
+        currency->get<std::uint64_t>("playerMax", std::numeric_limits<std::uint64_t>::max());
     if (!maximum)
         return std::unexpected(std::move(maximum.error()));
     auto& balance = currencies_[currencyType];
@@ -1423,7 +1424,7 @@ void PlayerInventory::set_equipment_visibility(EquipmentSlot slot, bool visible)
         return std::unexpected(std::move(currencies.error()));
     StringMap<std::uint64_t> balances;
     for (auto const& [name, value] : *currencies) {
-        auto count = value.to_uint();
+        auto count = value.as<std::uint64_t>();
         if (!count)
             return std::unexpected(std::move(count.error()));
         balances[name] = *count;
@@ -1476,7 +1477,7 @@ void PlayerInventory::set_equipment_visibility(EquipmentSlot slot, bool visible)
         if (!loaded)
             return std::unexpected(std::move(loaded.error()));
     }
-    auto visibility = store.opt_uint("equipmentVisibilityMask");
+    auto visibility = store.opt<std::uint64_t>("equipmentVisibilityMask");
     if (!visibility)
         return std::unexpected(std::move(visibility.error()));
 
@@ -1941,7 +1942,7 @@ PlayerInventory::auto_add_to_custom_bar_(InventorySlot slot) {
     auto config = (*configuration)->get_path("inventory.pickupToActionBar");
     if (!config)
         return std::unexpected(std::move(config.error()));
-    auto enabled = config->to_bool();
+    auto enabled = config->as<bool>();
     if (!enabled)
         return std::unexpected(std::move(enabled.error()));
     if (!*enabled)

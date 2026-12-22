@@ -3,6 +3,7 @@ import std;
 import star.format;
 import star.type_identity;
 import star.json;
+import star.json_codec;
 import star.json_extra;
 import star.set;
 import star.string;
@@ -76,11 +77,11 @@ CurrencyItem::create(Root& root, Json const& config, String const& directory) {
     auto initialized = item->initialize(config, directory);
     if (!initialized)
         return std::unexpected(std::move(initialized.error()));
-    auto currency = config.get_string("currency");
+    auto currency = config.get<String>("currency");
     if (!currency)
         return std::unexpected(std::move(currency.error()));
     item->currency_ = std::move(*currency);
-    auto value = config.get_uint("value");
+    auto value = config.get<std::uint64_t>("value");
     if (!value)
         return std::unexpected(std::move(value.error()));
     item->value_ = *value;
@@ -95,7 +96,7 @@ std::expected<String, StarException> CurrencyItem::pickup_sound() const {
     auto smallLimitValue = instance_value("smallStackLimit", 100);
     if (!smallLimitValue)
         return std::unexpected(std::move(smallLimitValue.error()));
-    auto smallLimit = smallLimitValue->to_uint();
+    auto smallLimit = smallLimitValue->as<std::uint64_t>();
     if (!smallLimit)
         return std::unexpected(std::move(smallLimit.error()));
     String soundsKey;
@@ -105,7 +106,7 @@ std::expected<String, StarException> CurrencyItem::pickup_sound() const {
         auto mediumLimitValue = instance_value("mediumStackLimit", 10000);
         if (!mediumLimitValue)
             return std::unexpected(std::move(mediumLimitValue.error()));
-        auto mediumLimit = mediumLimitValue->to_uint();
+        auto mediumLimit = mediumLimitValue->as<std::uint64_t>();
         if (!mediumLimit)
             return std::unexpected(std::move(mediumLimit.error()));
         soundsKey = count() <= *mediumLimit ? std::string_view("pickupSoundsMedium")
@@ -115,7 +116,7 @@ std::expected<String, StarException> CurrencyItem::pickup_sound() const {
     if (!soundsValue)
         return std::unexpected(std::move(soundsValue.error()));
     if (!soundsValue->is_null()) {
-        auto sounds = json_to_string_set(*soundsValue);
+        auto sounds = soundsValue->as<StringSet>();
         if (!sounds)
             return std::unexpected(std::move(sounds.error()));
         auto sound = root().random().sample_ref(*sounds);

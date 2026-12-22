@@ -30,7 +30,7 @@ std::optional<std::uint8_t> inventory_index(double value) {
 
 namespace {
 std::expected<std::uint8_t, StarException> json_index(Json const& json) {
-    auto number = json.to_double();
+    auto number = json.as<double>();
     if (!number)
         return std::unexpected(std::move(number.error()));
     if (auto index = inventory_index(*number))

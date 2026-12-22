@@ -1,4 +1,5 @@
 import star.json;
+import star.json_codec;
 import star.json_extra;
 import star.ordered_map;
 import star.lru_cache;
@@ -202,14 +203,11 @@ WorldTemplate::create(Root& root, Json const& store) {
     if (!sky)
         return std::unexpected(std::move(sky.error()));
     result->skyParameters_ = std::move(*sky);
-    auto seed = store.get_uint("seed");
+    auto seed = store.get<std::uint64_t>("seed");
     if (!seed)
         return std::unexpected(std::move(seed.error()));
     result->seed_ = *seed;
-    auto sizeJson = store.get("size");
-    if (!sizeJson)
-        return std::unexpected(std::move(sizeJson.error()));
-    auto size = json_to_vec2u(*sizeJson);
+    auto size = store.get<Vec2U>("size");
     if (!size)
         return std::unexpected(std::move(size.error()));
     result->geometry_ = WorldGeometry(*size);
@@ -222,17 +220,14 @@ WorldTemplate::create(Root& root, Json const& store) {
             return std::unexpected(std::move(layout.error()));
         result->layout_ = std::move(*layout);
     }
-    auto customRegions = store.get_array("customTerrainRegions", JsonArray());
+    auto customRegions = store.get<JsonArray>("customTerrainRegions", JsonArray());
     if (!customRegions)
         return std::unexpected(std::move(customRegions.error()));
     for (auto const& config : *customRegions) {
-        auto regionJson = config.get("region");
-        if (!regionJson)
-            return std::unexpected(std::move(regionJson.error()));
-        auto region = json_to_polyf(*regionJson);
+        auto region = config.get<PolyF>("region");
         if (!region)
             return std::unexpected(std::move(region.error()));
-        auto solid = config.get_bool("solid");
+        auto solid = config.get<bool>("solid");
         if (!solid)
             return std::unexpected(std::move(solid.error()));
         result->append_custom_terrain_region_(std::move(*region), *solid);
@@ -362,13 +357,13 @@ WorldTemplate::find_sensible_player_start() const {
     auto const& playerStartSearchRegions = layout_->player_start_search_regions();
     if (playerStartSearchRegions.empty())
         return {};
-    auto tries = templateConfig_.get_int("playerStartSearchTries");
+    auto tries = templateConfig_.get<std::int64_t>("playerStartSearchTries");
     if (!tries)
         return std::unexpected(std::move(tries.error()));
-    auto radius = templateConfig_.get_int("playerStartFreeBlocksRadius");
+    auto radius = templateConfig_.get<std::int64_t>("playerStartFreeBlocksRadius");
     if (!radius)
         return std::unexpected(std::move(radius.error()));
-    auto height = templateConfig_.get_int("playerStartFreeBlocksHeight");
+    auto height = templateConfig_.get<std::int64_t>("playerStartFreeBlocksHeight");
     if (!height)
         return std::unexpected(std::move(height.error()));
     for (int i = 0; i < *tries; ++i) {
@@ -1089,7 +1084,7 @@ WorldTemplate::biome_item_validity_at(int x, int y) const {
 std::expected<float, StarException> WorldTemplate::gravity() const {
     if (worldParameters_)
         return worldParameters_->gravity;
-    return templateConfig_.get_float("defaultGravity");
+    return templateConfig_.get<float>("defaultGravity");
 }
 
 float WorldTemplate::threat_level() const {
@@ -1112,24 +1107,24 @@ std::expected<void, StarException> WorldTemplate::initialize_() {
     if (!config)
         return std::unexpected(std::move(config.error()));
     templateConfig_ = std::move(*config);
-    auto size = templateConfig_.get_float("customTerrainBlendSize");
+    auto size = templateConfig_.get<float>("customTerrainBlendSize");
     if (!size)
         return std::unexpected(std::move(size.error()));
     customTerrainBlendSize_ = *size;
-    auto weight = templateConfig_.get_float("customTerrainBlendWeight");
+    auto weight = templateConfig_.get<float>("customTerrainBlendWeight");
     if (!weight)
         return std::unexpected(std::move(weight.error()));
     customTerrainBlendWeight_ = *weight;
-    auto cacheSize = templateConfig_.get_int("blockCacheSize");
+    auto cacheSize = templateConfig_.get<std::int64_t>("blockCacheSize");
     if (!cacheSize)
         return std::unexpected(std::move(cacheSize.error()));
     {
         std::lock_guard lock(blockCacheMutex_);
         blockCache_.set_capacity(*cacheSize);
     }
-    biomeTransitionThreshold_ = templateConfig_.get_float("biomeTransitionThreshold", 0);
-    surfaceCaveAttenuationDist_ = templateConfig_.get_float("surfaceCaveAttenuationDist", 0);
-    surfaceCaveAttenuationFactor_ = templateConfig_.get_float("surfaceCaveAttenuationFactor", 1);
+    biomeTransitionThreshold_ = templateConfig_.get<float>("biomeTransitionThreshold", 0);
+    surfaceCaveAttenuationDist_ = templateConfig_.get<float>("surfaceCaveAttenuationDist", 0);
+    surfaceCaveAttenuationFactor_ = templateConfig_.get<float>("surfaceCaveAttenuationFactor", 1);
     geometry_ = Vec2U(2048, 2048);
     seed_ = this->get_root_().random().next_u64();
     return {};

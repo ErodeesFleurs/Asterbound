@@ -1065,9 +1065,7 @@ void ContentRuntime::cleanup_() {
 
 std::expected<bool, StarException> ContentRuntime::allow_remote_() {
     return root_.configuration().and_then([](auto const& config) {
-        return config->get_path("safe.allowRemoteAssets", true).and_then([](Json const& value) {
-            return value.to_bool();
-        });
+        return config->get_path("safe.allowRemoteAssets", true).and_then(&Json::as<bool>);
     });
 }
 

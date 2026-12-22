@@ -2,6 +2,7 @@ import std;
 import star.format;
 import star.xx_hash;
 import star.json;
+import star.json_codec;
 import star.json_extra;
 import star.id_map;
 import star.list;
@@ -174,7 +175,7 @@ std::expected<void, StarException> ChatBubbleManager::initialize_() {
     auto colorJson = config->get("textColor");
     if (!colorJson)
         return std::unexpected(std::move(colorJson.error()));
-    auto color = json_to_color(*colorJson);
+    auto color = colorJson->as<Color>();
     if (!color)
         return std::unexpected(std::move(color.error()));
     textStyle_.color = color->to_rgba();
@@ -188,7 +189,7 @@ std::expected<void, StarException> ChatBubbleManager::initialize_() {
         auto json = config->get("textPadding");
         if (!json)
             return std::unexpected(std::move(json.error()));
-        auto value = json_to_vec2f(*json);
+        auto value = json->as<Vec2F>();
         if (!value)
             return std::unexpected(std::move(value.error()));
         textPadding_ = *value;
@@ -197,7 +198,7 @@ std::expected<void, StarException> ChatBubbleManager::initialize_() {
         auto json = config->get("bubbleOffset");
         if (!json)
             return std::unexpected(std::move(json.error()));
-        auto value = json_to_vec2f(*json);
+        auto value = json->as<Vec2F>();
         if (!value)
             return std::unexpected(std::move(value.error()));
         bubbleOffset_ = *value;
@@ -206,7 +207,7 @@ std::expected<void, StarException> ChatBubbleManager::initialize_() {
         auto json = config->get("portraitMorePosition");
         if (!json)
             return std::unexpected(std::move(json.error()));
-        auto value = json_to_vec2i(*json);
+        auto value = json->as<Vec2I>();
         if (!value)
             return std::unexpected(std::move(value.error()));
         portraitMorePosition_ = *value;
@@ -215,7 +216,7 @@ std::expected<void, StarException> ChatBubbleManager::initialize_() {
         auto json = config->get("portraitBackgroundSize");
         if (!json)
             return std::unexpected(std::move(json.error()));
-        auto value = json_to_vec2i(*json);
+        auto value = json->as<Vec2I>();
         if (!value)
             return std::unexpected(std::move(value.error()));
         portraitBackgroundSize_ = *value;
@@ -224,7 +225,7 @@ std::expected<void, StarException> ChatBubbleManager::initialize_() {
         auto json = config->get("portraitPosition");
         if (!json)
             return std::unexpected(std::move(json.error()));
-        auto value = json_to_vec2i(*json);
+        auto value = json->as<Vec2I>();
         if (!value)
             return std::unexpected(std::move(value.error()));
         portraitPosition_ = *value;
@@ -233,7 +234,7 @@ std::expected<void, StarException> ChatBubbleManager::initialize_() {
         auto json = config->get("portraitSize");
         if (!json)
             return std::unexpected(std::move(json.error()));
-        auto value = json_to_vec2i(*json);
+        auto value = json->as<Vec2I>();
         if (!value)
             return std::unexpected(std::move(value.error()));
         portraitSize_ = *value;
@@ -242,78 +243,78 @@ std::expected<void, StarException> ChatBubbleManager::initialize_() {
         auto json = config->get("portraitTextPosition");
         if (!json)
             return std::unexpected(std::move(json.error()));
-        auto value = json_to_vec2i(*json);
+        auto value = json->as<Vec2I>();
         if (!value)
             return std::unexpected(std::move(value.error()));
         portraitTextPosition_ = *value;
     }
     {
-        auto value = config->get_float("partSize");
+        auto value = config->get<float>("partSize");
         if (!value)
             return std::unexpected(std::move(value.error()));
         partSize_ = *value;
     }
     {
-        auto value = config->get_float("maxAge");
+        auto value = config->get<float>("maxAge");
         if (!value)
             return std::unexpected(std::move(value.error()));
         maxAge_ = std::move(*value);
     }
     {
-        auto value = config->get_float("portraitMaxAge");
+        auto value = config->get<float>("portraitMaxAge");
         if (!value)
             return std::unexpected(std::move(value.error()));
         portraitMaxAge_ = std::move(*value);
     }
     {
-        auto value = config->get_float("interBubbleMargin");
+        auto value = config->get<float>("interBubbleMargin");
         if (!value)
             return std::unexpected(std::move(value.error()));
         interBubbleMargin_ = std::move(*value);
     }
     {
-        auto value = config->get_int("maxMessagePerEntity");
+        auto value = config->get<std::int64_t>("maxMessagePerEntity");
         if (!value)
             return std::unexpected(std::move(value.error()));
         maxMessagePerEntity_ = std::move(*value);
     }
     {
-        auto value = config->get_string("portraitBackgroundImage");
+        auto value = config->get<String>("portraitBackgroundImage");
         if (!value)
             return std::unexpected(std::move(value.error()));
         portraitBackgroundImage_ = std::move(*value);
     }
     {
-        auto value = config->get_string("portraitMoreImage");
+        auto value = config->get<String>("portraitMoreImage");
         if (!value)
             return std::unexpected(std::move(value.error()));
         portraitMoreImage_ = std::move(*value);
     }
     {
-        auto value = config->get_uint("portraitTextWidth");
+        auto value = config->get<std::uint64_t>("portraitTextWidth");
         if (!value)
             return std::unexpected(std::move(value.error()));
         portraitTextWidth_ = std::move(*value);
     }
     {
-        auto value = config->get_float("portraitChatterFramerate");
+        auto value = config->get<float>("portraitChatterFramerate");
         if (!value)
             return std::unexpected(std::move(value.error()));
         portraitChatterFramerate_ = std::move(*value);
     }
     {
-        auto value = config->get_float("portraitChatterDuration");
+        auto value = config->get<float>("portraitChatterDuration");
         if (!value)
             return std::unexpected(std::move(value.error()));
         portraitChatterDuration_ = std::move(*value);
     }
     {
-        auto value = config->get_float("furthestTextDistance");
+        auto value = config->get<float>("furthestTextDistance");
         if (!value)
             return std::unexpected(std::move(value.error()));
         furthestVisibleTextDistance_ = std::move(*value);
     }
-    auto wrap = config->get_uint("textWrapWidth");
+    auto wrap = config->get<std::uint64_t>("textWrapWidth");
     if (!wrap)
         return std::unexpected(std::move(wrap.error()));
     textTemplate_ =
@@ -322,13 +323,13 @@ std::expected<void, StarException> ChatBubbleManager::initialize_() {
         TextPositioning{Vec2F(portraitTextPosition_), HorizontalAnchor::LeftAnchor,
                         VerticalAnchor::TopAnchor, portraitTextWidth_};
     {
-        auto value = config->get_float("tweenFactor");
+        auto value = config->get<float>("tweenFactor");
         if (!value)
             return std::unexpected(std::move(value.error()));
         bubbles_.set_tween_factor(*value);
     }
     {
-        auto value = config->get_float("movementThreshold");
+        auto value = config->get<float>("movementThreshold");
         if (!value)
             return std::unexpected(std::move(value.error()));
         bubbles_.set_movement_threshold(*value);
@@ -337,7 +338,7 @@ std::expected<void, StarException> ChatBubbleManager::initialize_() {
     if (!functions)
         return std::unexpected(std::move(functions.error()));
     {
-        auto name = config->get_string("textFadeFunction");
+        auto name = config->get<String>("textFadeFunction");
         if (!name)
             return std::unexpected(std::move(name.error()));
         auto value = (*functions)->named_function(*name);
@@ -346,7 +347,7 @@ std::expected<void, StarException> ChatBubbleManager::initialize_() {
         textFadeFunction_ = std::move(*value);
     }
     {
-        auto name = config->get_string("bubbleFadeFunction");
+        auto name = config->get<String>("bubbleFadeFunction");
         if (!name)
             return std::unexpected(std::move(name.error()));
         auto value = (*functions)->named_function(*name);
@@ -506,7 +507,7 @@ std::expected<void, StarException> ChatBubbleManager::render(WorldClient const& 
     auto setting = (*configuration)->get("speechBubbles");
     if (!setting)
         return std::unexpected(std::move(setting.error()));
-    auto enabled = setting->to_bool();
+    auto enabled = setting->as<bool>();
     if (!enabled)
         return std::unexpected(std::move(enabled.error()));
     if (!*enabled)
@@ -602,14 +603,14 @@ std::expected<void, StarException> ChatBubbleManager::add_chat_actions(List<Chat
 
         if (std::holds_alternative<SayChatAction>(action)) {
             auto& sayAction = std::get<SayChatAction>(action);
-            auto actionConfig = sayAction.config.opt_object();
+            auto actionConfig = sayAction.config.opt<JsonObject>();
             if (!actionConfig)
                 return std::unexpected(std::move(actionConfig.error()));
             config = std::move(*actionConfig).value_or(JsonObject{});
             position = sayAction.position;
 
             TextStyle textStyle = textStyle_;
-            auto fontSize = config.get_uint("fontSize", textStyle.fontSize);
+            auto fontSize = config.get<std::uint64_t>("fontSize", textStyle.fontSize);
             if (!fontSize)
                 return std::unexpected(std::move(fontSize.error()));
             textStyle.fontSize = *fontSize;
@@ -617,7 +618,7 @@ std::expected<void, StarException> ChatBubbleManager::add_chat_actions(List<Chat
             if (!colorJson)
                 return std::unexpected(std::move(colorJson.error()));
             if (*colorJson) {
-                auto color = json_to_color(**colorJson);
+                auto color = json_decode<Color>(**colorJson);
                 if (!color)
                     return std::unexpected(std::move(color.error()));
                 textStyle.color = color->to_rgba();
@@ -648,7 +649,7 @@ std::expected<void, StarException> ChatBubbleManager::add_chat_actions(List<Chat
             int middleIdx = (innerTiles[0] - 1) / 2;
 
             List<BubbleImage> backgroundImages;
-            auto border = config.get_bool("drawBorder", true);
+            auto border = config.get<bool>("drawBorder", true);
             if (!border)
                 return std::unexpected(std::move(border.error()));
             if (*border) {
@@ -775,7 +776,7 @@ std::expected<void, StarException> ChatBubbleManager::add_chat_actions(List<Chat
 
         } else if (std::holds_alternative<PortraitChatAction>(action)) {
             auto& portraitAction = std::get<PortraitChatAction>(action);
-            auto actionConfig = portraitAction.config.opt_object();
+            auto actionConfig = portraitAction.config.opt<JsonObject>();
             if (!actionConfig)
                 return std::unexpected(std::move(actionConfig.error()));
             config = std::move(*actionConfig).value_or(JsonObject{});
@@ -783,7 +784,7 @@ std::expected<void, StarException> ChatBubbleManager::add_chat_actions(List<Chat
 
             List<BubbleImage> backgroundImages;
             backgroundImages.push_back(std::make_tuple(portraitBackgroundImage_, Vec2F()));
-            auto more = config.get_bool("drawMoreIndicator", false);
+            auto more = config.get<bool>("drawMoreIndicator", false);
             if (!more)
                 return std::unexpected(std::move(more.error()));
             if (*more)
@@ -813,7 +814,7 @@ std::expected<void, StarException> ChatBubbleManager::add_chat_actions(List<Chat
         }
 
         if (!silent) {
-            auto sound = config.opt_string("sound");
+            auto sound = config.opt<String>("sound");
             if (!sound)
                 return std::unexpected(std::move(sound.error()));
             if (*sound) {
@@ -828,10 +829,10 @@ std::expected<void, StarException> ChatBubbleManager::add_chat_actions(List<Chat
                     return std::unexpected(std::move(instance.error()));
                 auto audioInstance = std::move(*instance);
                 audioInstance->set_position(position);
-                auto volume = config.get_float("volume", 1.0f);
+                auto volume = config.get<float>("volume", 1.0f);
                 if (!volume)
                     return std::unexpected(std::move(volume.error()));
-                auto pitch = config.get_float("pitch", 1.0f);
+                auto pitch = config.get<float>("pitch", 1.0f);
                 if (!pitch)
                     return std::unexpected(std::move(pitch.error()));
                 audioInstance->set_volume(*volume);

@@ -1,5 +1,6 @@
 import std;
 import star.json;
+import star.json_codec;
 import star.json_extra;
 import star.list;
 import star.rect;
@@ -83,7 +84,7 @@ std::expected<void, StarException> ItemSlotWidget::Batch::load_defaults_(Json co
     auto countJson = json_detail::require_field(config, "itemCountRightAnchor");
     if (!countJson)
         return std::unexpected(std::move(countJson.error()));
-    auto count = json_to_vec2f(countJson->get());
+    auto count = json_decode<Vec2F>(countJson->get());
     if (!count)
         return std::unexpected(std::move(count.error()));
     countPosition_ = TextPositioning(*count, HorizontalAnchor::RightAnchor);
@@ -98,14 +99,14 @@ std::expected<void, StarException> ItemSlotWidget::Batch::load_defaults_(Json co
     auto areaJson = json_detail::require_field(config, "itemDraggableArea");
     if (!areaJson)
         return std::unexpected(std::move(areaJson.error()));
-    auto area = json_to_recti(areaJson->get());
+    auto area = json_decode<RectI>(areaJson->get());
     if (!area)
         return std::unexpected(std::move(area.error()));
     itemDraggableArea_ = *area;
     auto offsetJson = json_detail::require_field(config, "itemIconDurabilityOffset");
     if (!offsetJson)
         return std::unexpected(std::move(offsetJson.error()));
-    auto offset = json_to_vec2i(offsetJson->get());
+    auto offset = json_decode<Vec2I>(offsetJson->get());
     if (!offset)
         return std::unexpected(std::move(offset.error()));
     durabilityOffset_ = *offset;
@@ -329,7 +330,8 @@ std::expected<bool, StarException> ItemSlotWidget::skip_empty_(RectI const& regi
                 auto size = context().texture_size(path.get());
                 if (!size)
                     return std::unexpected(std::move(size.error()));
-                if (RectF(region).padded(1.0f / context().interface_scale())
+                if (RectF(region)
+                        .padded(1.0f / context().interface_scale())
                         .intersects(RectF::with_size(Vec2F(origin), Vec2F(*size))))
                     return false;
             }
@@ -340,8 +342,8 @@ std::expected<bool, StarException> ItemSlotWidget::skip_empty_(RectI const& regi
 }
 
 template <typename Draw>
-static std::expected<void, StarException> draw_rarity_border(Item const& item,
-                                                             Vec2F position, Draw const& draw) {
+static std::expected<void, StarException> draw_rarity_border(Item const& item, Vec2F position,
+                                                             Draw const& draw) {
     static std::array const borders{
         AssetPath("/interface/inventory/itembordercommon.png"),
         AssetPath("/interface/inventory/itemborderuncommon.png"),
@@ -446,7 +448,8 @@ std::expected<void, StarException> ItemSlotWidget::render_impl() {
             auto extent = gui.texture_size(path);
             if (!extent)
                 return std::unexpected(std::move(extent.error()));
-            if (!RectF(drawingArea).padded(1.0f / gui.interface_scale())
+            if (!RectF(drawingArea)
+                     .padded(1.0f / gui.interface_scale())
                      .intersects(RectF::with_size(at, Vec2F(*extent))))
                 return {};
         }
@@ -461,10 +464,11 @@ std::expected<void, StarException> ItemSlotWidget::render_impl() {
             Vec2F const dimensions(*extent);
             auto const& transform = image.transformation;
             RectF bounds;
-            for (auto corner : {Vec2F{}, Vec2F(dimensions.x(), 0), dimensions,
-                                Vec2F(0, dimensions.y())})
+            for (auto corner :
+                 {Vec2F{}, Vec2F(dimensions.x(), 0), dimensions, Vec2F(0, dimensions.y())})
                 bounds.combine(transform.transform_point(corner));
-            if (!RectF(drawingArea).padded(1.0f / gui.interface_scale())
+            if (!RectF(drawingArea)
+                     .padded(1.0f / gui.interface_scale())
                      .intersects(bounds.translated(center + icon.position)))
                 return {};
         }

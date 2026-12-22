@@ -69,7 +69,7 @@ PersistenceRuntime::read_configuration_(String const& path) const {
     if (*version != *defaultVersion)
         return std::unexpected(
             ConfigurationException("User config version does not match default config version"));
-    auto config = parsed->to_object();
+    auto config = parsed->as<JsonObject>();
     if (!config)
         return std::unexpected(std::move(config.error()));
     auto defaults = defaults_.object_ptr();
@@ -212,7 +212,7 @@ PersistenceRuntime::assign_source_id_(Assets const& assets, String const& source
         String name = File::base_name(path);
         if (auto value = metadata->find_ref("name");
             value && value->get().is_type(Json::Type::String)) {
-            auto named = value->get().to_string();
+            auto named = value->get().as<String>();
             if (!named)
                 return std::unexpected(std::move(named.error()));
             if (!named->empty())

@@ -32,12 +32,12 @@ borrow_optional_object(Json const& config, String const& key) {
 
 std::expected<StatSet::ResourceStat, StarException>
 read_stat_or_value(Json const& config, String const& statKey, String const& valueKey) {
-    auto stat = config.opt_string(statKey);
+    auto stat = config.opt<String>(statKey);
     if (!stat)
         return std::unexpected(std::move(stat.error()));
     if (*stat)
         return std::move(**stat);
-    auto value = config.opt_float(valueKey);
+    auto value = config.opt<float>(valueKey);
     if (!value)
         return std::unexpected(std::move(value.error()));
     if (*value)
@@ -55,7 +55,7 @@ StatCollection::create(Json const& config) {
         return std::unexpected(std::move(stats.error()));
     if (*stats) {
         for (auto const& [statName, statConfig] : (*stats)->get()) {
-            auto baseValue = statConfig.get_float("baseValue", 0.0f);
+            auto baseValue = statConfig.get<float>("baseValue", 0.0f);
             if (!baseValue)
                 return std::unexpected(std::move(baseValue.error()));
             auto added = collection->stats_.add_stat(statName, *baseValue);
@@ -117,13 +117,13 @@ StatCollection::create(Json const& config) {
 
 std::expected<StatCollection::ResourceDefault, StarException>
 StatCollection::read_resource_default_(Json const& config, bool hasMaximum) {
-    auto initialValue = config.opt_float("initialValue");
+    auto initialValue = config.opt<float>("initialValue");
     if (!initialValue)
         return std::unexpected(std::move(initialValue.error()));
     if (*initialValue)
         return AbsoluteResourceValue{**initialValue};
 
-    auto initialFraction = config.opt_float("initialPercentage");
+    auto initialFraction = config.opt<float>("initialPercentage");
     if (!initialFraction)
         return std::unexpected(std::move(initialFraction.error()));
     if (*initialFraction)

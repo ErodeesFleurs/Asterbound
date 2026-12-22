@@ -1,4 +1,6 @@
 import star.json;
+import star.json_codec;
+import star.weighted_pool;
 import star.json_extra;
 import star.random;
 import star.material_types;
@@ -63,7 +65,7 @@ std::expected<float, StarException> pick_hue_shift(Json const& config, std::uint
     float hue = 0;
     // Invalid unselected options still invalidate the configuration.
     for (std::size_t i = 0; i < (*options)->size(); ++i) {
-        auto value = (**options)[i].to_float();
+        auto value = (**options)[i].as<float>();
         if (!value)
             return std::unexpected(std::move(value.error()));
         if (i == selected)
@@ -93,7 +95,7 @@ std::expected<void, StarException> visit_ores(Root& root, Json const& config, fl
     if (!entries)
         return std::unexpected(std::move(entries.error()));
     for (auto const& entry : *entries) {
-        auto density = entry.get_float(1);
+        auto density = entry.get<float>(1);
         if (!density)
             return std::unexpected(std::move(density.error()));
         if (*density > 0) {
@@ -131,7 +133,7 @@ read_placeables(Root& root, MaterialDatabase const& materials, Json const& confi
     if (!grass)
         return std::unexpected(std::move(grass.error()));
     result.grassMod = *grass;
-    auto density = config.get_float("grassModDensity", 0);
+    auto density = config.get<float>("grassModDensity", 0);
     if (!density)
         return std::unexpected(std::move(density.error()));
     result.grassModDensity = *density;
@@ -139,7 +141,7 @@ read_placeables(Root& root, MaterialDatabase const& materials, Json const& confi
     if (!ceiling)
         return std::unexpected(std::move(ceiling.error()));
     result.ceilingGrassMod = *ceiling;
-    auto ceilingDensity = config.get_float("ceilingGrassModDensity", 0);
+    auto ceilingDensity = config.get<float>("ceilingGrassModDensity", 0);
     if (!ceilingDensity)
         return std::unexpected(std::move(ceilingDensity.error()));
     result.ceilingGrassModDensity = *ceilingDensity;
@@ -180,7 +182,7 @@ BiomeDatabase::create(ResourceInputs<BiomeDatabase> const& inputs, Root& root) {
                     return std::unexpected(std::move(parameters.error()));
                 if (parameters->is_null())
                     return {};
-                auto name = parameters->get_string("name");
+                auto name = parameters->get<String>("name");
                 if (!name)
                     return std::unexpected(std::move(name.error()));
                 auto [entry, added] =
@@ -255,14 +257,14 @@ std::expected<WeatherPool, StarException> BiomeDatabase::biome_weathers(String c
     auto poolConfig = (*assets)->fetch_json(path->get());
     if (!poolConfig)
         return std::unexpected(std::move(poolConfig.error()));
-    return json_to_weighted_pool<String>(*poolConfig);
+    return poolConfig->as<WeightedPool<String>>();
 }
 
 std::expected<bool, StarException> BiomeDatabase::biome_is_airless(String const& biomeName) const {
     auto config = biomes_.get(biomeName);
     if (!config)
         return std::unexpected(std::move(config.error()));
-    return config->get().parameters.get_bool("airless", false);
+    return config->get().parameters.get<bool>("airless", false);
 }
 
 std::expected<SkyColoring, StarException>
@@ -286,7 +288,7 @@ BiomeDatabase::biome_friendly_name(String const& biomeName) const {
     auto config = biomes_.get(biomeName);
     if (!config)
         return std::unexpected(std::move(config.error()));
-    return config->get().parameters.get_string("friendlyName");
+    return config->get().parameters.get<String>("friendlyName");
 }
 
 std::expected<StringList, StarException>
@@ -298,7 +300,7 @@ BiomeDatabase::biome_status_effects(String const& biomeName) const {
     if (!effects)
         return std::unexpected(std::move(effects.error()));
     if (*effects)
-        return json_to_string_list(**effects);
+        return json_decode<StringList>(**effects);
     return StringList();
 }
 
@@ -358,12 +360,12 @@ BiomeDatabase::create_biome(String const& biomeName, std::uint64_t seed, float v
         biome->materialHueShift = *materialHue;
         biome->baseName = biomeName;
         {
-            auto value = parameters.get_string("description", "");
+            auto value = parameters.get<String>("description", "");
             if (!value)
                 return std::unexpected(std::move(value.error()));
             biome->description = std::move(*value);
         }
-        auto main = parameters.opt_string("mainBlock");
+        auto main = parameters.opt<String>("mainBlock");
         if (!main)
             return std::unexpected(std::move(main.error()));
         if (*main) {
@@ -415,7 +417,7 @@ BiomeDatabase::create_biome(String const& biomeName, std::uint64_t seed, float v
         if (!underground)
             return std::unexpected(std::move(underground.error()));
         biome->undergroundPlaceables = std::move(*underground);
-        auto parallax = parameters.opt_string("parallax");
+        auto parallax = parameters.opt<String>("parallax");
         if (!parallax)
             return std::unexpected(std::move(parallax.error()));
         if (*parallax) {

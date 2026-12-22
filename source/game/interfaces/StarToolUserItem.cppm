@@ -4,6 +4,7 @@ import star.type_identity;
 import star.set;
 import star.format;
 import star.json;
+import star.json_codec;
 import star.json_extra;
 import star.id_map;
 import star.casting;
@@ -142,23 +143,19 @@ protected:
     [[nodiscard]]
     static std::expected<HandheldLight, StarException> parse_handheld_light(Item const& item,
                                                                             float unitsPerTile) {
-        auto handPosition = item.instance_value("handPosition").and_then(json_to_vec2f);
+        auto handPosition = item.instance_value("handPosition").and_then(json_decode<Vec2F>);
         if (!handPosition)
             return std::unexpected(std::move(handPosition.error()));
-        auto lightPosition = item.instance_value("lightPosition").and_then(json_to_vec2f);
+        auto lightPosition = item.instance_value("lightPosition").and_then(json_decode<Vec2F>);
         if (!lightPosition)
             return std::unexpected(std::move(lightPosition.error()));
-        auto color = item.instance_value("lightColor").and_then(json_to_color);
+        auto color = item.instance_value("lightColor").and_then(json_decode<Color>);
         if (!color)
             return std::unexpected(std::move(color.error()));
-        auto pointBeam = item.instance_value("beamLevel").and_then([](Json const& value) {
-            return value.to_float();
-        });
+        auto pointBeam = item.instance_value("beamLevel").and_then(&Json::as<float>);
         if (!pointBeam)
             return std::unexpected(std::move(pointBeam.error()));
-        auto beamAmbience = item.instance_value("beamAmbience").and_then([](Json const& value) {
-            return value.to_float();
-        });
+        auto beamAmbience = item.instance_value("beamAmbience").and_then(&Json::as<float>);
         if (!beamAmbience)
             return std::unexpected(std::move(beamAmbience.error()));
         return HandheldLight{-*handPosition / unitsPerTile,

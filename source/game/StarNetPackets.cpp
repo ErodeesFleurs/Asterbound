@@ -2,6 +2,8 @@ import star.json_extra;
 import star.sha256;
 import star.xx_hash;
 import star.json;
+import star.json_fields;
+import star.json_codec;
 import star.id_map;
 import star.data_stream;
 import star.list;
@@ -93,6 +95,13 @@ namespace Star {
 extern VersionNumber const STAR_PROTOCOL_VERSION = 747;
 
 namespace {
+std::expected<Uuid, StarException> read_message_uuid(Json const& value) {
+    auto text = value.string_ref();
+    if (!text)
+        return std::unexpected(std::move(text.error()));
+    return Uuid::from_hex(text->get().utf8());
+}
+
 using PacketRandomSource = std::optional<std::reference_wrapper<RandomService>>;
 
 struct PacketRegistration {
@@ -557,19 +566,8 @@ std::expected<void, StarException> PausePacket::write(DataStream& ds) const {
 }
 
 std::expected<void, StarException> PausePacket::read_json(Json const& json) {
-    {
-        auto result = json.get_bool("pause");
-        if (!result)
-            return std::unexpected(std::move(result.error()));
-        pause = std::move(*result);
-    }
-    {
-        auto result = json.get_float("timescale", 1.0f);
-        if (!result)
-            return std::unexpected(std::move(result.error()));
-        timescale = std::move(*result);
-    }
-    return {};
+    using namespace json_fields;
+    return read_fields(json, required("pause", pause), defaulted("timescale", timescale, 1.0f));
 }
 
 std::expected<Json, StarException> PausePacket::write_json() const {
@@ -591,19 +589,9 @@ std::expected<void, StarException> ServerInfoPacket::write(DataStream& ds) const
 }
 
 std::expected<void, StarException> ServerInfoPacket::read_json(Json const& json) {
-    {
-        auto result = json.get_uint("players");
-        if (!result)
-            return std::unexpected(std::move(result.error()));
-        players = std::move(*result);
-    }
-    {
-        auto result = json.get_uint("maxPlayers");
-        if (!result)
-            return std::unexpected(std::move(result.error()));
-        maxPlayers = std::move(*result);
-    }
-    return {};
+    using namespace json_fields;
+    return read_fields(json, required("players", players, json_decode<std::uint64_t>),
+                       required("maxPlayers", maxPlayers, json_decode<std::uint64_t>));
 }
 
 std::expected<Json, StarException> ServerInfoPacket::write_json() const {
@@ -1513,36 +1501,20 @@ std::expected<void, StarException> EntityMessagePacket::read_json(Json const& js
     if (!jsonEntityId)
         return std::unexpected(std::move(jsonEntityId.error()));
     if (jsonEntityId->can_convert(Json::Type::Int)) {
-        auto id = jsonEntityId->to_int();
+        auto id = jsonEntityId->as<std::int64_t>();
         if (!id)
             return std::unexpected(std::move(id.error()));
         entityId = static_cast<EntityId>(*id);
     } else {
-        auto id = jsonEntityId->to_string();
+        auto id = jsonEntityId->as<String>();
         if (!id)
             return std::unexpected(std::move(id.error()));
         entityId = std::move(*id);
     }
-    auto decodedMessage = json.get_string("message");
-    if (!decodedMessage)
-        return std::unexpected(std::move(decodedMessage.error()));
-    message = std::move(*decodedMessage);
-    auto decodedArgs = json.get_array("args");
-    if (!decodedArgs)
-        return std::unexpected(std::move(decodedArgs.error()));
-    args = std::move(*decodedArgs);
-    auto uuidString = json.get_string("uuid");
-    if (!uuidString)
-        return std::unexpected(std::move(uuidString.error()));
-    auto decodedUuid = Uuid::from_hex((*uuidString).utf8());
-    if (!decodedUuid)
-        return std::unexpected(std::move(decodedUuid.error()));
-    uuid = std::move(*decodedUuid);
-    auto from = json.get_uint("fromConnection");
-    if (!from)
-        return std::unexpected(std::move(from.error()));
-    fromConnection = *from;
-    return {};
+    using namespace json_fields;
+    return read_fields(json, required("message", message), required("args", args),
+                       required("uuid", uuid, read_message_uuid),
+                       required("fromConnection", fromConnection, json_decode<std::uint64_t>));
 }
 
 std::expected<Json, StarException> EntityMessagePacket::write_json() const {
@@ -1591,7 +1563,7 @@ std::expected<void, StarException> UpdateWorldPropertiesPacket::write(DataStream
 
 std::expected<void, StarException> UpdateWorldPropertiesPacket::read_json(Json const& json) {
     {
-        auto result = json.get_object("updatedProperties");
+        auto result = json.get<JsonObject>("updatedProperties");
         if (!result)
             return std::unexpected(std::move(result.error()));
         updatedProperties = std::move(*result);
@@ -1620,19 +1592,9 @@ std::expected<void, StarException> UpdateTileProtectionPacket::write(DataStream&
 }
 
 std::expected<void, StarException> UpdateTileProtectionPacket::read_json(Json const& json) {
-    {
-        auto result = json.get_uint("dungeonId");
-        if (!result)
-            return std::unexpected(std::move(result.error()));
-        dungeonId = std::move(*result);
-    }
-    {
-        auto result = json.get_bool("isProtected");
-        if (!result)
-            return std::unexpected(std::move(result.error()));
-        isProtected = std::move(*result);
-    }
-    return {};
+    using namespace json_fields;
+    return read_fields(json, required("dungeonId", dungeonId, json_decode<std::uint64_t>),
+                       required("isProtected", isProtected));
 }
 
 std::expected<Json, StarException> UpdateTileProtectionPacket::write_json() const {
@@ -1654,19 +1616,9 @@ std::expected<void, StarException> SetDungeonGravityPacket::write(DataStream& ds
 }
 
 std::expected<void, StarException> SetDungeonGravityPacket::read_json(Json const& json) {
-    {
-        auto result = json.get_uint("dungeonId");
-        if (!result)
-            return std::unexpected(std::move(result.error()));
-        dungeonId = std::move(*result);
-    }
-    {
-        auto result = json.opt_float("gravity");
-        if (!result)
-            return std::unexpected(std::move(result.error()));
-        gravity = std::move(*result);
-    }
-    return {};
+    using namespace json_fields;
+    return read_fields(json, required("dungeonId", dungeonId, json_decode<std::uint64_t>),
+                       optional("gravity", gravity));
 }
 
 std::expected<Json, StarException> SetDungeonGravityPacket::write_json() const {
@@ -1689,19 +1641,9 @@ std::expected<void, StarException> SetDungeonBreathablePacket::write(DataStream&
 }
 
 std::expected<void, StarException> SetDungeonBreathablePacket::read_json(Json const& json) {
-    {
-        auto result = json.get_uint("dungeonId");
-        if (!result)
-            return std::unexpected(std::move(result.error()));
-        dungeonId = std::move(*result);
-    }
-    {
-        auto result = json.opt_bool("breathable");
-        if (!result)
-            return std::unexpected(std::move(result.error()));
-        breathable = std::move(*result);
-    }
-    return {};
+    using namespace json_fields;
+    return read_fields(json, required("dungeonId", dungeonId, json_decode<std::uint64_t>),
+                       optional("breathable", breathable));
 }
 
 std::expected<Json, StarException> SetDungeonBreathablePacket::write_json() const {
@@ -1727,12 +1669,12 @@ std::expected<void, StarException> SetPlayerStartPacket::read_json(Json const& j
     auto startData = json.get("playerStart");
     if (!startData)
         return std::unexpected(std::move(startData.error()));
-    auto start = json_to_vec2f(*startData);
+    auto start = startData->as<Vec2F>();
     if (!start)
         return std::unexpected(std::move(start.error()));
     playerStart = *start;
     {
-        auto result = json.get_bool("respawnInWorld");
+        auto result = json.get<bool>("respawnInWorld");
         if (!result)
             return std::unexpected(std::move(result.error()));
         respawnInWorld = std::move(*result);
@@ -2110,38 +2052,11 @@ std::expected<void, StarException> UniverseMessage::write(DataStream& ds) const 
 }
 
 std::expected<void, StarException> UniverseMessage::read_json(Json const& json) {
-    {
-        auto result = json.get_uint("connection");
-        if (!result)
-            return std::unexpected(std::move(result.error()));
-        connection = std::move(*result);
-    }
-    {
-        auto result = json.get_string("message");
-        if (!result)
-            return std::unexpected(std::move(result.error()));
-        message = std::move(*result);
-    }
-    {
-        auto result = json.get_array("args");
-        if (!result)
-            return std::unexpected(std::move(result.error()));
-        args = std::move(*result);
-    }
-    auto uuidString = json.get_string("uuid");
-    if (!uuidString)
-        return std::unexpected(std::move(uuidString.error()));
-    auto decodedUuid = Uuid::from_hex((*uuidString).utf8());
-    if (!decodedUuid)
-        return std::unexpected(std::move(decodedUuid.error()));
-    uuid = std::move(*decodedUuid);
-    {
-        auto result = json.get_uint("fromConnection");
-        if (!result)
-            return std::unexpected(std::move(result.error()));
-        fromConnection = std::move(*result);
-    }
-    return {};
+    using namespace json_fields;
+    return read_fields(json, required("connection", connection, json_decode<std::uint64_t>),
+                       required("message", message), required("args", args),
+                       required("uuid", uuid, read_message_uuid),
+                       required("fromConnection", fromConnection, json_decode<std::uint64_t>));
 }
 
 std::expected<Json, StarException> UniverseMessage::write_json() const {

@@ -2,6 +2,7 @@ import std;
 import star.string;
 import star.format;
 import star.json;
+import star.json_fields;
 import star.json_extra;
 import star.ordered_map;
 import star.matrix3;
@@ -58,22 +59,14 @@ AnimatedPartSet::create(Json config, std::uint8_t animatorVersion) {
         if (animatorVersion > 0 && !stateTypeConfig.is_type(Json::Type::Object))
             continue;
         StateType newStateType;
-        auto priority = stateTypeConfig.get_float("priority", 0.0f);
-        if (!priority)
-            return std::unexpected(std::move(priority.error()));
-        newStateType.priority = *priority;
-        auto enabled = stateTypeConfig.get_bool("enabled", true);
-        if (!enabled)
-            return std::unexpected(std::move(enabled.error()));
-        newStateType.enabled = *enabled;
-        auto defaultState = stateTypeConfig.get_string("default", "");
-        if (!defaultState)
-            return std::unexpected(std::move(defaultState.error()));
-        newStateType.defaultState = std::move(*defaultState);
-        auto properties = stateTypeConfig.get_object("properties", {});
-        if (!properties)
-            return std::unexpected(std::move(properties.error()));
-        newStateType.stateTypeProperties = std::move(*properties);
+        using namespace json_fields;
+        auto stateType =
+            read_fields(stateTypeConfig, defaulted("priority", newStateType.priority, 0.0f),
+                        defaulted("enabled", newStateType.enabled, true),
+                        defaulted("default", newStateType.defaultState, {}),
+                        defaulted("properties", newStateType.stateTypeProperties, {}));
+        if (!stateType)
+            return std::unexpected(std::move(stateType.error()));
         auto states = stateTypeConfig.get("states", JsonObject());
         if (!states)
             return std::unexpected(std::move(states.error()));
@@ -84,7 +77,7 @@ AnimatedPartSet::create(Json config, std::uint8_t animatorVersion) {
             if (animatorVersion > 0 && !stateConfig.is_type(Json::Type::Object))
                 continue;
             auto newState = std::make_shared<State>();
-            auto frames = stateConfig.get_int("frames", 1);
+            auto frames = stateConfig.get<std::int64_t>("frames", 1);
             if (!frames)
                 return std::unexpected(std::move(frames.error()));
             if (*frames < 1 || *frames > std::numeric_limits<int>::max())
@@ -92,7 +85,7 @@ AnimatedPartSet::create(Json config, std::uint8_t animatorVersion) {
                     Star::format("Animation frame count out of range for state '{}/{}'",
                                  stateTypeName, stateName)));
             newState->frames = *frames;
-            auto cycle = stateConfig.get_double("cycle", 1.0);
+            auto cycle = stateConfig.get<double>("cycle", 1.0);
             if (!cycle)
                 return std::unexpected(std::move(cycle.error()));
             auto checkedCycle = checked_animation_cycle(*cycle);
@@ -102,25 +95,19 @@ AnimatedPartSet::create(Json config, std::uint8_t animatorVersion) {
                                  "for state '{}/{}'",
                                  stateTypeName, stateName)));
             newState->cycle = *checkedCycle;
-            auto modeName = stateConfig.get_string("mode", "end");
+            auto modeName = stateConfig.get<String>("mode", "end");
             if (!modeName)
                 return std::unexpected(std::move(modeName.error()));
             auto mode = string_to_animation_mode_(*modeName);
             if (!mode)
                 return std::unexpected(std::move(mode.error()));
             newState->animationMode = *mode;
-            auto transition = stateConfig.get_string("transition", "");
-            if (!transition)
-                return std::unexpected(std::move(transition.error()));
-            newState->transitionState = std::move(*transition);
-            auto stateProperties = stateConfig.get_object("properties", {});
-            if (!stateProperties)
-                return std::unexpected(std::move(stateProperties.error()));
-            newState->stateProperties = std::move(*stateProperties);
-            auto frameProperties = stateConfig.get_object("frameProperties", {});
-            if (!frameProperties)
-                return std::unexpected(std::move(frameProperties.error()));
-            newState->stateFrameProperties = std::move(*frameProperties);
+            auto properties =
+                read_fields(stateConfig, defaulted("transition", newState->transitionState, {}),
+                            defaulted("properties", newState->stateProperties, {}),
+                            defaulted("frameProperties", newState->stateFrameProperties, {}));
+            if (!properties)
+                return std::unexpected(std::move(properties.error()));
             newStateType.states[stateName] = std::move(newState);
         }
         newStateType.states.sort_by_key();
@@ -143,7 +130,7 @@ AnimatedPartSet::create(Json config, std::uint8_t animatorVersion) {
         if (animatorVersion > 0 && !partConfig.is_type(Json::Type::Object))
             continue;
         Part newPart;
-        auto properties = partConfig.get_object("properties", {});
+        auto properties = partConfig.get<JsonObject>("properties", {});
         if (!properties)
             return std::unexpected(std::move(properties.error()));
         newPart.partProperties = std::move(*properties);
@@ -160,7 +147,7 @@ AnimatedPartSet::create(Json config, std::uint8_t animatorVersion) {
             for (auto const& [stateName, initialStateConfig] : *states) {
                 auto stateConfig = initialStateConfig;
                 if (animatorVersion > 0 && stateConfig.is_type(Json::Type::String)) {
-                    auto name = stateConfig.to_string();
+                    auto name = stateConfig.as<String>();
                     if (!name)
                         return std::unexpected(std::move(name.error()));
                     auto target = stateTypeConfig.get(*name);
@@ -170,10 +157,10 @@ AnimatedPartSet::create(Json config, std::uint8_t animatorVersion) {
                 }
                 if (animatorVersion > 0 && !stateConfig.is_type(Json::Type::Object))
                     continue;
-                auto properties = stateConfig.get_object("properties", {});
+                auto properties = stateConfig.get<JsonObject>("properties", {});
                 if (!properties)
                     return std::unexpected(std::move(properties.error()));
-                auto frames = stateConfig.get_object("frameProperties", {});
+                auto frames = stateConfig.get<JsonObject>("frameProperties", {});
                 if (!frames)
                     return std::unexpected(std::move(frames.error()));
                 newPart.partStates[stateTypeName][stateName] =
@@ -765,13 +752,13 @@ static std::expected<Mat3F, StarException> apply_transforms(Mat3F mat, Json cons
     if (!entries)
         return std::unexpected(std::move(entries.error()));
     for (auto const& v : *entries) {
-        auto action = v.get_string(0);
+        auto action = v.get<String>(0);
         if (!action)
             return std::unexpected(std::move(action.error()));
         if (*action == "reset") {
             mat = Mat3F::identity();
         } else if (*action == "translate") {
-            auto translation = v.get(1).and_then(json_to_vec2f);
+            auto translation = v.get<Vec2F>(1);
             if (!translation)
                 return std::unexpected(std::move(translation.error()));
             mat.translate(*translation);
@@ -790,18 +777,18 @@ static std::expected<Mat3F, StarException> apply_transforms(Mat3F mat, Json cons
                 return std::unexpected(std::move(centerValue.error()));
             std::expected<Vec2F, StarException> center = Vec2F();
             if (*centerValue)
-                center = json_to_vec2f((*centerValue)->get());
+                center = json_decode<Vec2F>((*centerValue)->get());
             else if (centerProperty)
-                center = json_to_vec2f(centerProperty->get());
+                center = json_decode<Vec2F>(centerProperty->get());
             if (!center)
                 return std::unexpected(std::move(center.error()));
             if (*action == "scale") {
-                auto scale = v.get(1).and_then(json_to_vec2f);
+                auto scale = v.get<Vec2F>(1);
                 if (!scale)
                     return std::unexpected(std::move(scale.error()));
                 mat.scale(*scale, *center);
             } else {
-                auto angle = v.get_float(1);
+                auto angle = v.get<float>(1);
                 if (!angle)
                     return std::unexpected(std::move(angle.error()));
                 mat.rotate(*action == "rotateDegrees" ? *angle * std::numbers::pi / 180 : *angle,
@@ -810,7 +797,7 @@ static std::expected<Mat3F, StarException> apply_transforms(Mat3F mat, Json cons
         } else if (*action == "transform") {
             std::array<float, 6> values;
             for (std::size_t i = 0; i < values.size(); ++i) {
-                auto value = v.get_float(i + 1);
+                auto value = v.get<float>(i + 1);
                 if (!value)
                     return std::unexpected(std::move(value.error()));
                 values[i] = *value;
@@ -845,7 +832,7 @@ transform_endpoints(AnimatedPartSet::AffinePose const& base,
         return std::unexpected(std::move(current.error()));
     result.current.set_animation_affine_transform(*current);
     if (auto value = part.properties.find_ref("interpolated")) {
-        auto interpolated = value->get().to_bool();
+        auto interpolated = value->get().as<bool>();
         if (!interpolated)
             return std::unexpected(std::move(interpolated.error()));
         if (*interpolated) {

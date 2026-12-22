@@ -775,8 +775,8 @@ const GameTestRegistration STABLE_BRUSH_ORDER(
             for (auto const& entry : facade.spawns) {
                 auto const& spawn = entry.second;
                 bool const npc = index % 2 == 0;
-                EXPECT_EQ(spawn.get_string("kind"), npc ? String("npc") : String("monster"));
-                EXPECT_EQ(npc ? spawn.get_string("species") : spawn.get_string("typeName"),
+                EXPECT_EQ(spawn.get<String>("kind"), npc ? String("npc") : String("monster"));
+                EXPECT_EQ(npc ? spawn.get<String>("species") : spawn.get<String>("typeName"),
                           npc ? String("human") : String("poptop"));
                 EXPECT_EQ(spawn.get("seed"), Json(seeds[index++]));
             }

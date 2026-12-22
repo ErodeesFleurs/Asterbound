@@ -259,19 +259,19 @@ std::expected<TeleportDialog::Request, StarException>
 TeleportDialog::Request::parse(Json const& config) {
     if (!config.is_type(Json::Type::Object))
         return std::unexpected(JsonException("Teleport dialog request must be an object"));
-    auto canBookmark = config.get_bool("canBookmark", false);
+    auto canBookmark = config.get<bool>("canBookmark", false);
     if (!canBookmark)
         return std::unexpected(std::move(canBookmark.error()));
-    auto canTeleport = config.get_bool("canTeleport", true);
+    auto canTeleport = config.get<bool>("canTeleport", true);
     if (!canTeleport)
         return std::unexpected(std::move(canTeleport.error()));
-    auto bookmarkName = config.get_string("bookmarkName", "");
+    auto bookmarkName = config.get<String>("bookmarkName", "");
     if (!bookmarkName)
         return std::unexpected(std::move(bookmarkName.error()));
-    auto includeParty = config.get_bool("includePartyMembers", false);
+    auto includeParty = config.get<bool>("includePartyMembers", false);
     if (!includeParty)
         return std::unexpected(std::move(includeParty.error()));
-    auto includeBookmarks = config.get_bool("includePlayerBookmarks", false);
+    auto includeBookmarks = config.get<bool>("includePlayerBookmarks", false);
     if (!includeBookmarks)
         return std::unexpected(std::move(includeBookmarks.error()));
     Request result{*canBookmark,  *canTeleport,      std::move(*bookmarkName),
@@ -286,28 +286,28 @@ TeleportDialog::Request::parse(Json const& config) {
         return std::unexpected(std::move(destinations.error()));
     result.destinations.reserve((*destinations)->size());
     for (auto const& dest : **destinations) {
-        auto prerequisite = dest.opt_string("prerequisiteQuest");
+        auto prerequisite = dest.opt<String>("prerequisiteQuest");
         if (!prerequisite)
             return std::unexpected(std::move(prerequisite.error()));
-        auto warpText = dest.get_string("warpAction");
+        auto warpText = dest.get<String>("warpAction");
         if (!warpText)
             return std::unexpected(std::move(warpText.error()));
         auto warp = parse_warp_action(*warpText);
         if (!warp)
             return std::unexpected(std::move(warp.error()));
-        auto deploy = dest.get_bool("deploy", false);
+        auto deploy = dest.get<bool>("deploy", false);
         if (!deploy)
             return std::unexpected(std::move(deploy.error()));
-        auto mission = dest.get_bool("mission", false);
+        auto mission = dest.get<bool>("mission", false);
         if (!mission)
             return std::unexpected(std::move(mission.error()));
-        auto name = dest.get_string("name");
+        auto name = dest.get<String>("name");
         if (!name)
             return std::unexpected(std::move(name.error()));
-        auto planet = dest.get_string("planetName", "");
+        auto planet = dest.get<String>("planetName", "");
         if (!planet)
             return std::unexpected(std::move(planet.error()));
-        auto icon = dest.opt_string("icon");
+        auto icon = dest.opt<String>("icon");
         if (!icon)
             return std::unexpected(std::move(icon.error()));
         if (*icon)
@@ -401,28 +401,28 @@ std::expected<void, StarException> TeleportDialog::initialize_(Request request) 
         (*assets)->json("/interface/windowconfig/teleportdialog.config:beamPartyMemberLabel");
     if (!beamLabelConfig)
         return std::unexpected(std::move(beamLabelConfig.error()));
-    auto beamPartyMember = beamLabelConfig->to_string();
+    auto beamPartyMember = beamLabelConfig->as<String>();
     if (!beamPartyMember)
         return std::unexpected(std::move(beamPartyMember.error()));
     auto deployLabelConfig =
         (*assets)->json("/interface/windowconfig/teleportdialog.config:deployPartyMemberLabel");
     if (!deployLabelConfig)
         return std::unexpected(std::move(deployLabelConfig.error()));
-    auto deployPartyMember = deployLabelConfig->to_string();
+    auto deployPartyMember = deployLabelConfig->as<String>();
     if (!deployPartyMember)
         return std::unexpected(std::move(deployPartyMember.error()));
     auto beamIconConfig =
         (*assets)->json("/interface/windowconfig/teleportdialog.config:beamPartyMemberIcon");
     if (!beamIconConfig)
         return std::unexpected(std::move(beamIconConfig.error()));
-    auto beamPartyMemberIcon = beamIconConfig->to_string();
+    auto beamPartyMemberIcon = beamIconConfig->as<String>();
     if (!beamPartyMemberIcon)
         return std::unexpected(std::move(beamPartyMemberIcon.error()));
     auto deployIconConfig =
         (*assets)->json("/interface/windowconfig/teleportdialog.config:deployPartyMemberIcon");
     if (!deployIconConfig)
         return std::unexpected(std::move(deployIconConfig.error()));
-    auto deployPartyMemberIcon = deployIconConfig->to_string();
+    auto deployPartyMemberIcon = deployIconConfig->as<String>();
     if (!deployPartyMemberIcon)
         return std::unexpected(std::move(deployPartyMemberIcon.error()));
     if (request.includeParty) {

@@ -159,14 +159,14 @@ LiquidItem::create(Root& root, Json const& config, String const& directory, Json
     auto database = root.content().get<LiquidsDatabase>();
     if (!database)
         return std::unexpected(std::move(database.error()));
-    auto liquid = config.get_string("liquid");
+    auto liquid = config.get<String>("liquid");
     if (!liquid)
         return std::unexpected(std::move(liquid.error()));
     auto id = (*database)->liquid_id(*liquid);
     if (!id)
         return std::unexpected(std::move(id.error()));
     item->liquidId_ = *id;
-    auto twoHanded = config.get_bool("twoHanded", true);
+    auto twoHanded = config.get<bool>("twoHanded", true);
     if (!twoHanded)
         return std::unexpected(std::move(twoHanded.error()));
     item->set_two_handed(*twoHanded);
@@ -179,19 +179,18 @@ LiquidItem::create(Root& root, Json const& config, String const& directory, Json
     item->quantity_ = *quantity;
     auto cooldown = (*assets)
                         ->json("/items/defaultParameters.config:liquidItems.cooldown")
-                        .and_then([](Json const& value) { return value.to_float(); });
+                        .and_then(&Json::as<float>);
     if (!cooldown)
         return std::unexpected(std::move(cooldown.error()));
     item->set_cooldown_time(*cooldown);
-    auto radius = (*assets)
-                      ->json("/items/defaultParameters.config:blockRadius")
-                      .and_then([](Json const& value) { return value.to_float(); });
+    auto radius =
+        (*assets)->json("/items/defaultParameters.config:blockRadius").and_then(&Json::as<float>);
     if (!radius)
         return std::unexpected(std::move(radius.error()));
     item->blockRadius_ = *radius;
     auto altRadius = (*assets)
                          ->json("/items/defaultParameters.config:altBlockRadius")
-                         .and_then([](Json const& value) { return value.to_float(); });
+                         .and_then(&Json::as<float>);
     if (!altRadius)
         return std::unexpected(std::move(altRadius.error()));
     item->altBlockRadius_ = *altRadius;

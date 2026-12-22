@@ -2,6 +2,7 @@ module;
 import std;
 import star.type_identity;
 import star.json;
+import star.json_codec;
 import star.json_extra;
 import star.random;
 import star.id_map;
@@ -148,20 +149,15 @@ TillingTool::create(Root& root, Json const& config, String const& directory,
     auto assets = root.assets();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
-    auto image =
-        item->instance_value("image").and_then([](Json const& value) { return value.to_string(); });
+    auto image = item->instance_value("image").and_then(&Json::as<String>);
     if (!image)
         return std::unexpected(std::move(image.error()));
     item->image_ = AssetPath::relative_to(directory, *image);
-    auto frames = item->instance_value("frames", 1).and_then([](Json const& value) {
-        return value.to_int();
-    });
+    auto frames = item->instance_value("frames", 1).and_then(&Json::as<std::int64_t>);
     if (!frames)
         return std::unexpected(std::move(frames.error()));
     item->frames_ = *frames;
-    auto cycle = item->instance_value("animationCycle", 1.0f).and_then([](Json const& value) {
-        return value.to_float();
-    });
+    auto cycle = item->instance_value("animationCycle", 1.0f).and_then(&Json::as<float>);
     if (!cycle)
         return std::unexpected(std::move(cycle.error()));
     item->frameCycle_ = *cycle;
@@ -175,17 +171,15 @@ TillingTool::create(Root& root, Json const& config, String const& directory,
     if (!idle)
         return std::unexpected(std::move(idle.error()));
     item->idleFrame_ = std::move(*idle);
-    auto position = item->instance_value("handPosition").and_then(json_to_vec2f);
+    auto position = item->instance_value("handPosition").and_then(json_decode<Vec2F>);
     if (!position)
         return std::unexpected(std::move(position.error()));
     item->handPosition_ = *position;
-    auto sounds = item->instance_value("strikeSounds").and_then(json_to_string_list);
+    auto sounds = item->instance_value("strikeSounds").and_then(json_decode<StringList>);
     if (!sounds)
         return std::unexpected(std::move(sounds.error()));
     item->strikeSounds_ = std::move(*sounds);
-    auto volume = (*assets)->json("/sfx.config:harvestToolVolume").and_then([](Json const& value) {
-        return value.to_float();
-    });
+    auto volume = (*assets)->json("/sfx.config:harvestToolVolume").and_then(&Json::as<float>);
     if (!volume)
         return std::unexpected(std::move(volume.error()));
     item->toolVolume_ = *volume;
@@ -285,7 +279,7 @@ std::expected<void, StarException> TillingTool::fire(FireMode mode, bool shiftin
                         return std::unexpected(std::move(assets.error()));
                     auto ding = (*assets)
                                     ->json("/client.config:defaultDingSound")
-                                    .and_then([](Json const& value) { return value.to_string(); });
+                                    .and_then(&Json::as<String>);
                     if (!ding)
                         return std::unexpected(std::move(ding.error()));
                     strikeSound = std::move(*ding);

@@ -1,4 +1,5 @@
 import star.json;
+import star.json_codec;
 import star.json_extra;
 import star.bi_map;
 import star.format;
@@ -14,10 +15,10 @@ import star.player_tech;
 namespace Star {
 
 std::expected<PlayerTech, StarException> PlayerTech::create(Root& root, Json const& json) {
-    auto available = json.get("availableTechs").and_then(json_to_string_set);
+    auto available = json.get<StringSet>("availableTechs");
     if (!available)
         return std::unexpected(std::move(available.error()));
-    auto enabled = json.get("enabledTechs").and_then(json_to_string_set);
+    auto enabled = json.get<StringSet>("enabledTechs");
     if (!enabled)
         return std::unexpected(std::move(enabled.error()));
 

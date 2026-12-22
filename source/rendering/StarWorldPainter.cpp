@@ -3,6 +3,7 @@ import star.image_metadata_database;
 import star.algorithm;
 import star.format;
 import star.json;
+import star.json_codec;
 import star.json_extra;
 import star.id_map;
 import star.game_types;
@@ -252,10 +253,10 @@ std::expected<void, StarException> WorldPainter::initialize_(Assets const& asset
         auto type = enum_value<ENTITY_HIGHLIGHT_EFFECT_TYPE_NAMES>(p.first);
         if (!type)
             return std::unexpected(std::move(type.error()));
-        auto underlay = p.second.get_string("underlay", "");
+        auto underlay = p.second.get<String>("underlay", "");
         if (!underlay)
             return std::unexpected(std::move(underlay.error()));
-        auto overlay = p.second.get_string("overlay", "");
+        auto overlay = p.second.get<String>("overlay", "");
         if (!overlay)
             return std::unexpected(std::move(overlay.error()));
         highlights.set(*type, {Directives(std::move(*underlay)), Directives(std::move(*overlay))});
@@ -264,7 +265,7 @@ std::expected<void, StarException> WorldPainter::initialize_(Assets const& asset
         auto json = assets.json(path);
         if (!json)
             return std::unexpected(std::move(json.error()));
-        return json_to_vec2f(*json);
+        return json->as<Vec2F>();
     };
     auto offset = loadVector("/rendering.config:entityBarOffset");
     if (!offset)
@@ -281,7 +282,7 @@ std::expected<void, StarException> WorldPainter::initialize_(Assets const& asset
     auto preloadJson = assets.json("/rendering.config:preloadTextureChance");
     if (!preloadJson)
         return std::unexpected(std::move(preloadJson.error()));
-    auto preload = preloadJson->to_float();
+    auto preload = preloadJson->as<float>();
     if (!preload)
         return std::unexpected(std::move(preload.error()));
 
@@ -852,7 +853,7 @@ WorldPainter::render_layers_(WorldRenderData const& renderData, LightingPass con
         return std::unexpected(std::move(r.error()));
 
     if (!particleSettings_) {
-        auto asInt = [](Json const& value) { return value.to_int(); };
+        auto asInt = [](Json const& value) { return value.as<std::int64_t>(); };
         auto fontSize = assets_->json("/rendering.config:textParticleFontSize").and_then(asInt);
         if (!fontSize)
             return std::unexpected(std::move(fontSize.error()));
@@ -1018,9 +1019,7 @@ std::expected<void, StarException> WorldPainter::setup_lighting_(LightingPass co
     }
     if (!lightMapMultiplier_) {
         auto multiplier =
-            assets_->json("/rendering.config:lightMapMultiplier").and_then([](Json const& value) {
-                return value.to_float();
-            });
+            assets_->json("/rendering.config:lightMapMultiplier").and_then(&Json::as<float>);
         if (!multiplier)
             return std::unexpected(std::move(multiplier.error()));
         lightMapMultiplier_ = *multiplier;
@@ -1042,15 +1041,15 @@ std::expected<void, StarException> WorldPainter::update_surface_settings_() {
     if (surfaceConfigRevision_ == snapshot.revision)
         return {};
     auto const& settings = snapshot.value;
-    auto enhanced = settings.get_bool("enhancedLighting", false);
+    auto enhanced = settings.get<bool>("enhancedLighting", false);
     if (!enhanced)
         return std::unexpected(std::move(enhanced.error()));
-    auto water = settings.get_bool("waterEffects", false);
+    auto water = settings.get<bool>("waterEffects", false);
     if (!water)
         return std::unexpected(std::move(water.error()));
     auto strength = [&](String const& key, double fallback,
                         double maximum) -> std::expected<float, StarException> {
-        auto value = settings.get_double(key, fallback);
+        auto value = settings.get<double>(key, fallback);
         if (!value)
             return std::unexpected(std::move(value.error()));
         if (!is_finite(*value) || *value < 0 || *value > maximum)
@@ -1071,7 +1070,7 @@ std::expected<void, StarException> WorldPainter::update_surface_settings_() {
     if (!specular)
         return std::unexpected(std::move(specular.error()));
     auto direction =
-        settings.get("waterShadowDirection", JsonArray{-0.6, 0.8}).and_then(json_to_vec2f);
+        settings.get("waterShadowDirection", JsonArray{-0.6, 0.8}).and_then(json_decode<Vec2F>);
     if (!direction)
         return std::unexpected(std::move(direction.error()));
     if (!is_finite(direction->x()) || !is_finite(direction->y()) ||
@@ -1079,16 +1078,16 @@ std::expected<void, StarException> WorldPainter::update_surface_settings_() {
         std::max(std::abs(direction->x()), std::abs(direction->y())) > 1.0f)
         return std::unexpected(RendererException(
             "waterShadowDirection must be a nonzero finite vector with components in [-1,1]"));
-    auto terrainShadows = settings.get_bool("terrainShadows", true);
+    auto terrainShadows = settings.get<bool>("terrainShadows", true);
     if (!terrainShadows)
         return std::unexpected(std::move(terrainShadows.error()));
-    auto terrainBounce = settings.get_bool("terrainBounce", true);
+    auto terrainBounce = settings.get<bool>("terrainBounce", true);
     if (!terrainBounce)
         return std::unexpected(std::move(terrainBounce.error()));
-    auto materialReflection = settings.get_bool("materialReflection", true);
+    auto materialReflection = settings.get<bool>("materialReflection", true);
     if (!materialReflection)
         return std::unexpected(std::move(materialReflection.error()));
-    auto quality = settings.get_int("terrainShadowQuality", 1);
+    auto quality = settings.get<std::int64_t>("terrainShadowQuality", 1);
     if (!quality)
         return std::unexpected(std::move(quality.error()));
     shadowDivisor_ = 4u >> std::clamp<std::int64_t>(*quality, 0, 2);
@@ -1585,7 +1584,7 @@ std::expected<void, StarException>
 WorldPainter::draw_entity_layer_(List<Drawable> const& drawables,
                                  EntityHighlightEffect highlightEffect) {
     if (!maxHighlightLevel_) {
-        auto level = highlightConfig_.get_float("maxHighlightLevel", 1.0);
+        auto level = highlightConfig_.get<float>("maxHighlightLevel", 1.0);
         if (!level)
             return std::unexpected(std::move(level.error()));
         maxHighlightLevel_ = *level;

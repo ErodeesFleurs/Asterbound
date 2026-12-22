@@ -20,7 +20,7 @@ template <std::unsigned_integral T>
 std::expected<T, StarException> stored_id(Json const& entry, std::string_view field) {
     // All MaterialId, ModId and MaterialHue values are exactly representable in a double.
     static_assert(std::numeric_limits<T>::digits <= std::numeric_limits<double>::digits);
-    auto number = entry.to_double();
+    auto number = entry.as<double>();
     if (!number)
         return std::unexpected(std::move(number.error()));
     if (!(*number >= 0 && *number <= std::numeric_limits<T>::max()) ||
@@ -59,7 +59,7 @@ std::expected<BiomePlaceables, StarException> BiomePlaceables::create(Assets con
     if (!grass)
         return std::unexpected(std::move(grass.error()));
     result.grassMod = *grass;
-    auto density = variant.get_float("grassModDensity");
+    auto density = variant.get<float>("grassModDensity");
     if (!density)
         return std::unexpected(std::move(density.error()));
     result.grassModDensity = *density;
@@ -67,7 +67,7 @@ std::expected<BiomePlaceables, StarException> BiomePlaceables::create(Assets con
     if (!ceiling)
         return std::unexpected(std::move(ceiling.error()));
     result.ceilingGrassMod = *ceiling;
-    auto ceilingDensity = variant.get_float("ceilingGrassModDensity");
+    auto ceilingDensity = variant.get<float>("ceilingGrassModDensity");
     if (!ceilingDensity)
         return std::unexpected(std::move(ceilingDensity.error()));
     result.ceilingGrassModDensity = *ceilingDensity;
@@ -110,13 +110,13 @@ std::optional<std::reference_wrapper<TreeVariant const>> BiomePlaceables::first_
 std::expected<Biome, StarException> Biome::create(Root& root, Json const& store) {
     Biome result;
     {
-        auto value = store.get_string("baseName");
+        auto value = store.get<String>("baseName");
         if (!value)
             return std::unexpected(std::move(value.error()));
         result.baseName = std::move(*value);
     }
     {
-        auto value = store.get_string("description");
+        auto value = store.get<String>("description");
         if (!value)
             return std::unexpected(std::move(value.error()));
         result.description = std::move(*value);
@@ -125,7 +125,7 @@ std::expected<Biome, StarException> Biome::create(Root& root, Json const& store)
     if (!main)
         return std::unexpected(std::move(main.error()));
     result.mainBlock = *main;
-    auto hue = store.get_float("hueShift");
+    auto hue = store.get<float>("hueShift");
     if (!hue)
         return std::unexpected(std::move(hue.error()));
     result.hueShift = *hue;
@@ -152,7 +152,7 @@ std::expected<Biome, StarException> Biome::create(Root& root, Json const& store)
             entry.get(0).and_then([](Json const& id) { return stored_id<ModId>(id, "ores"); });
         if (!mod)
             return std::unexpected(std::move(mod.error()));
-        auto density = entry.get_float(1);
+        auto density = entry.get<float>(1);
         if (!density)
             return std::unexpected(std::move(density.error()));
         result.ores.emplace_back(*mod, *density);

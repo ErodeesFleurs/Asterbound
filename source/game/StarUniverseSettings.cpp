@@ -1,4 +1,6 @@
 import star.json;
+import star.json_codec;
+import star.vector;
 import star.json_extra;
 import star.thread;
 import star.data_stream;
@@ -31,22 +33,19 @@ namespace Star {
 
 namespace {
 std::expected<PlaceDungeonFlagAction, StarException> parse_flag_action(Json const& json) {
-    auto actionType = json.get_string("type");
+    auto actionType = json.get<String>("type");
     if (!actionType)
         return std::unexpected(std::move(actionType.error()));
     if (*actionType != "placeDungeon")
         return std::unexpected(
             StarException::format("Unsupported universe flag action type {}", *actionType));
-    auto dungeon = json.get_string("dungeonId");
+    auto dungeon = json.get<String>("dungeonId");
     if (!dungeon)
         return std::unexpected(std::move(dungeon.error()));
-    auto instance = json.get_string("targetInstance");
+    auto instance = json.get<String>("targetInstance");
     if (!instance)
         return std::unexpected(std::move(instance.error()));
-    auto positionData = json.get("targetPosition");
-    if (!positionData)
-        return std::unexpected(std::move(positionData.error()));
-    auto position = json_to_vec2i(*positionData);
+    auto position = json.get<Vec2I>("targetPosition");
     if (!position)
         return std::unexpected(std::move(position.error()));
     return PlaceDungeonFlagAction{std::move(*dungeon), std::move(*instance), *position};
@@ -98,16 +97,13 @@ UniverseSettings::create(Root& root) {
 }
 
 std::expected<UniverseSettings::Stored, StarException> UniverseSettings::decode(Json const& json) {
-    auto uuidText = json.get_string("uuid");
+    auto uuidText = json.get<String>("uuid");
     if (!uuidText)
         return std::unexpected(std::move(uuidText.error()));
     auto uuid = Uuid::from_hex((*uuidText).utf8());
     if (!uuid)
         return std::unexpected(std::move(uuid.error()));
-    auto flagData = json.get("flags");
-    if (!flagData)
-        return std::unexpected(std::move(flagData.error()));
-    auto flags = json_to_string_set(*flagData);
+    auto flags = json.get<StringSet>("flags");
     if (!flags)
         return std::unexpected(std::move(flags.error()));
     return Stored{std::move(*uuid), std::move(*flags)};

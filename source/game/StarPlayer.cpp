@@ -399,7 +399,7 @@ Player::initialize_(std::shared_ptr<PlayerConfig const> config, Uuid uuid,
     if (!footstepVolumeVarianceJsonResult)
         return std::unexpected(std::move(footstepVolumeVarianceJsonResult.error()));
     auto footstepVolumeVarianceJson = std::move(*footstepVolumeVarianceJsonResult);
-    auto footstepVolumeVarianceResult = footstepVolumeVarianceJson.to_float();
+    auto footstepVolumeVarianceResult = footstepVolumeVarianceJson.as<float>();
     if (!footstepVolumeVarianceResult)
         return std::unexpected(std::move(footstepVolumeVarianceResult.error()));
     auto footstepVolumeVariance = std::move(*footstepVolumeVarianceResult);
@@ -408,7 +408,7 @@ Player::initialize_(std::shared_ptr<PlayerConfig const> config, Uuid uuid,
     if (!landingVolumeJsonResult)
         return std::unexpected(std::move(landingVolumeJsonResult.error()));
     auto landingVolumeJson = std::move(*landingVolumeJsonResult);
-    auto landingVolumeResult = landingVolumeJson.to_float();
+    auto landingVolumeResult = landingVolumeJson.as<float>();
     if (!landingVolumeResult)
         return std::unexpected(std::move(landingVolumeResult.error()));
     auto landingVolume = std::move(*landingVolumeResult);
@@ -664,19 +664,19 @@ Player::create(Root& rootOwner, std::shared_ptr<PlayerConfig const> config, Json
 }
 
 std::expected<void, StarException> Player::disk_load(Json const& diskStore) {
-    auto idResult = diskStore.get_string("uuid");
+    auto idResult = diskStore.get<String>("uuid");
     if (!idResult)
         return std::unexpected(std::move(idResult.error()));
     auto id = std::move(*idResult);
     if (temporary_ && unique_id() != id)
         return std::unexpected(PlayerException("Cannot change a temporary character's UUID"));
     set_unique_id(std::move(id));
-    auto descriptionResult = diskStore.get_string("description");
+    auto descriptionResult = diskStore.get<String>("description");
     if (!descriptionResult)
         return std::unexpected(std::move(descriptionResult.error()));
     auto description = std::move(*descriptionResult);
     description_ = std::move(description);
-    auto modeNameResult = diskStore.get_string("modeType");
+    auto modeNameResult = diskStore.get<String>("modeType");
     if (!modeNameResult)
         return std::unexpected(std::move(modeNameResult.error()));
     auto modeResult = enum_value<PLAYER_MODE_NAMES>(*modeNameResult);
@@ -775,7 +775,7 @@ std::expected<void, StarException> Player::disk_load(Json const& diskStore) {
     if (!speciesDefResult)
         return std::unexpected(std::move(speciesDefResult.error()));
     auto speciesDef = std::move(*speciesDefResult);
-    auto shipSpeciesResult = diskStore.get_string("shipSpecies", identity_.species);
+    auto shipSpeciesResult = diskStore.get<String>("shipSpecies", identity_.species);
     if (!shipSpeciesResult)
         return std::unexpected(std::move(shipSpeciesResult.error()));
     auto shipSpecies = std::move(*shipSpeciesResult);
@@ -797,7 +797,7 @@ std::expected<void, StarException> Player::disk_load(Json const& diskStore) {
     auto deployment = std::move(*deploymentResult);
     if (auto result = deployment_->disk_load(deployment); !result)
         return std::unexpected(std::move(result.error()));
-    auto parametersResult = diskStore.get_object("humanoidParameters", JsonObject());
+    auto parametersResult = diskStore.get<JsonObject>("humanoidParameters", JsonObject());
     if (!parametersResult)
         return std::unexpected(std::move(parametersResult.error()));
     auto parameters = std::move(*parametersResult);
@@ -808,7 +808,7 @@ std::expected<void, StarException> Player::disk_load(Json const& diskStore) {
         return std::unexpected(std::move(result.error()));
     effectsAnimator_->set_global_tag("effectDirectives", speciesDef->effect_directives());
     deathParticleBurst_.set(humanoid()->default_death_particles());
-    auto propertiesResult = diskStore.get_object("genericProperties");
+    auto propertiesResult = diskStore.get<JsonObject>("genericProperties");
     if (!propertiesResult)
         return std::unexpected(std::move(propertiesResult.error()));
     auto properties = std::move(*propertiesResult);
@@ -839,14 +839,14 @@ std::expected<void, StarException> Player::disk_load(Json const& diskStore) {
     if (!storageJsonResult)
         return std::unexpected(std::move(storageJsonResult.error()));
     auto storageJson = std::move(*storageJsonResult);
-    auto storageResult = storageJson.to_object();
+    auto storageResult = storageJson.as<JsonObject>();
     if (!storageResult)
         return std::unexpected(std::move(storageResult.error()));
     auto storage = std::move(*storageResult);
     for (auto&& p : storage) {
         if (auto script = genericScriptContexts_.maybe(p.first).value_or(
                 std::shared_ptr<GenericScriptComponent>{})) {
-            auto objectResult = p.second.to_object();
+            auto objectResult = p.second.as<JsonObject>();
             if (!objectResult)
                 return std::unexpected(std::move(objectResult.error()));
             auto object = std::move(*objectResult);
@@ -1731,7 +1731,7 @@ Player::process_presentation_message(Root& root, PresentationMessage message, Js
             return String("playCinematic requires an object or an asset path");
         bool unique = false;
         if (args.size() > 1) {
-            auto value = args[1].to_bool();
+            auto value = args[1].as<bool>();
             if (!value)
                 return String("playCinematic unique must be a boolean");
             unique = *value;
@@ -1756,7 +1756,7 @@ Player::process_presentation_message(Root& root, PresentationMessage message, Js
     bool play = message == PresentationMessage::PlayMusic;
     std::size_t fadeIndex = play ? 1 : 0;
     if (args.size() > fadeIndex) {
-        auto fade = args[fadeIndex].to_double();
+        auto fade = args[fadeIndex].as<double>();
         if (!fade || !is_finite(*fade) || *fade < 0 || *fade > std::numeric_limits<float>::max())
             return String("Music fade time must be a finite nonnegative duration");
         request.fadeTime = static_cast<float>(*fade);
@@ -1765,7 +1765,7 @@ Player::process_presentation_message(Root& root, PresentationMessage message, Js
         if (args.empty())
             return String("playAltMusic requires a track or playlist");
         if (args.size() > 2) {
-            auto loops = args[2].to_int();
+            auto loops = args[2].as<std::int64_t>();
             if (!loops || !std::in_range<int>(*loops))
                 return String("playAltMusic loops must fit in an integer");
             request.loops = static_cast<int>(*loops);
@@ -1813,7 +1813,7 @@ MessageResponseResult Player::receive_message(ConnectionId fromConnection, Strin
     if (message == "queueRadioMessage" && !args.empty()) {
         float delay = 0;
         if (args.size() > 1 && args[1].can_convert(Json::Type::Float)) {
-            auto valueResult = args[1].to_float();
+            auto valueResult = args[1].as<float>();
             if (!valueResult)
                 return std::unexpected(std::move(valueResult.error()));
             auto value = std::move(*valueResult);
@@ -1829,7 +1829,7 @@ MessageResponseResult Player::receive_message(ConnectionId fromConnection, Strin
     } else if (message == "warp") {
         std::optional<String> animation;
         if (args.size() > 1) {
-            auto valueResult = args[1].to_string();
+            auto valueResult = args[1].as<String>();
             if (!valueResult)
                 return std::unexpected(std::move(valueResult.error()));
             auto value = std::move(*valueResult);
@@ -1837,13 +1837,13 @@ MessageResponseResult Player::receive_message(ConnectionId fromConnection, Strin
         }
         bool deploy = false;
         if (args.size() > 2) {
-            auto valueResult = args[2].to_bool();
+            auto valueResult = args[2].as<bool>();
             if (!valueResult)
                 return std::unexpected(std::move(valueResult.error()));
             auto value = std::move(*valueResult);
             deploy = value;
         }
-        auto actionResult = args.get(0).to_string();
+        auto actionResult = args.get(0).as<String>();
         if (!actionResult)
             return std::unexpected(std::move(actionResult.error()));
         auto action = std::move(*actionResult);
@@ -1867,17 +1867,17 @@ MessageResponseResult Player::receive_message(ConnectionId fromConnection, Strin
         if (!fieldsResult)
             return std::unexpected(std::move(fieldsResult.error()));
         auto const& fields = fieldsResult->get();
-        auto eventResult = eventJson.to_string();
+        auto eventResult = eventJson.as<String>();
         if (!eventResult)
             return std::unexpected(std::move(eventResult.error()));
         auto event = std::move(*eventResult);
         statistics()->record_event(std::move(event), fields);
     } else if (message == "addCollectable") {
-        auto collectionResult = args.get(0).to_string();
+        auto collectionResult = args.get(0).as<String>();
         if (!collectionResult)
             return std::unexpected(std::move(collectionResult.error()));
         auto collection = std::move(*collectionResult);
-        auto collectableResult = args.get(1).to_string();
+        auto collectableResult = args.get(1).as<String>();
         if (!collectableResult)
             return std::unexpected(std::move(collectableResult.error()));
         auto collectable = std::move(*collectableResult);
@@ -2439,7 +2439,7 @@ std::expected<void, StarException> Player::update(float dt, std::uint64_t) {
                 return std::unexpected(std::move(headRotationPropertyResult.error()));
             auto headRotationProperty = std::move(*headRotationPropertyResult);
             if (headRotationProperty.is_type(Json::Type::Float)) {
-                auto rotationResult = headRotationProperty.to_float();
+                auto rotationResult = headRotationProperty.as<float>();
                 if (!rotationResult)
                     return std::unexpected(std::move(rotationResult.error()));
                 auto rotation = std::move(*rotationResult);
@@ -2461,7 +2461,7 @@ std::expected<void, StarException> Player::update(float dt, std::uint64_t) {
                 auto statusFlag = statusController_->status_property(disableFlag);
                 bool disabled = false;
                 if (statusFlag.is_type(Json::Type::Bool)) {
-                    auto flagResult = statusFlag.to_bool();
+                    auto flagResult = statusFlag.as<bool>();
                     if (!flagResult)
                         return std::unexpected(std::move(flagResult.error()));
                     auto flag = std::move(*flagResult);
@@ -2660,7 +2660,7 @@ std::expected<void, StarException> Player::render(RenderCallback& renderCallback
         return std::unexpected(std::move(overrideLayerResult.error()));
     auto overrideLayer = std::move(*overrideLayerResult);
     if (overrideLayer.can_convert(Json::Type::Int)) {
-        auto valueResult = overrideLayer.to_uint();
+        auto valueResult = overrideLayer.as<std::uint64_t>();
         if (!valueResult)
             return std::unexpected(std::move(valueResult.error()));
         layer = *valueResult;
@@ -2812,18 +2812,18 @@ Player::trigger_pickup_events(std::shared_ptr<Item> const& source) {
     if (!messagesResult)
         return std::unexpected(std::move(messagesResult.error()));
     auto messages = std::move(*messagesResult);
-    auto messageArrayResult = messages.to_array();
+    auto messageArrayResult = messages.as<JsonArray>();
     if (!messageArrayResult)
         return std::unexpected(std::move(messageArrayResult.error()));
     auto messageArray = std::move(*messageArrayResult);
     for (auto const& message : messageArray) {
         if (message.is_type(Json::Type::Array)) {
-            auto partsResult = message.to_array();
+            auto partsResult = message.as<JsonArray>();
             if (!partsResult)
                 return std::unexpected(std::move(partsResult.error()));
             auto parts = std::move(*partsResult);
             if (parts.size() >= 2 && parts[1].can_convert(Json::Type::Float)) {
-                auto delayResult = parts[1].to_float();
+                auto delayResult = parts[1].as<float>();
                 if (!delayResult)
                     return std::unexpected(std::move(delayResult.error()));
                 auto delay = std::move(*delayResult);
@@ -2866,7 +2866,7 @@ Player::trigger_pickup_events(std::shared_ptr<Item> const& source) {
         return std::unexpected(std::move(consumeResult.error()));
     auto consume = std::move(*consumeResult);
     if (consume) {
-        auto enabledResult = consume.to_bool();
+        auto enabledResult = consume.as<bool>();
         if (!enabledResult)
             return std::unexpected(std::move(enabledResult.error()));
         auto enabled = std::move(*enabledResult);
@@ -3385,7 +3385,7 @@ std::expected<void, StarException> Player::process_secondary_interactions() {
                 return {};
             case InteractActionType::SitDown:
                 {
-                    auto index = action.data.to_uint();
+                    auto index = action.data.as<std::uint64_t>();
                     if (!index)
                         return std::unexpected(std::move(index.error()));
                     auto lounged = lounge(action.entityId, *index);
@@ -3395,10 +3395,10 @@ std::expected<void, StarException> Player::process_secondary_interactions() {
                 }
             case InteractActionType::Message:
                 {
-                    auto type = action.data.get_string("messageType");
+                    auto type = action.data.get<String>("messageType");
                     if (!type)
                         return std::unexpected(std::move(type.error()));
-                    auto arguments = action.data.get_array("messageArgs");
+                    auto arguments = action.data.get<JsonArray>("messageArgs");
                     if (!arguments)
                         return std::unexpected(std::move(arguments.error()));
                     auto owner = connection_for_entity(action.entityId);
@@ -4189,7 +4189,7 @@ std::expected<void, StarException> Player::apply_net_armor_secrets_() {
             return std::unexpected(std::move(version.error()));
         if (!version->is_type(Json::Type::Int))
             continue;
-        auto revision = version->to_uint();
+        auto revision = version->as<std::uint64_t>();
         if (!revision)
             return std::unexpected(std::move(revision.error()));
         if (*revision <= armorSecretNetVersions_.value(slot, 0))
@@ -4432,7 +4432,7 @@ std::expected<String, StarException> Player::nametag() const {
         return std::unexpected(std::move(valueResult.error()));
     auto value = std::move(*valueResult);
     if (value.is_type(Json::Type::String))
-        return value.to_string();
+        return value.as<String>();
     return identity_.name;
 }
 
@@ -5049,9 +5049,7 @@ Player::process_radio_message_(Json const& config, float delay) {
         auto configuration = root().configuration();
         if (!configuration)
             return std::unexpected(std::move(configuration.error()));
-        auto enabled = (*configuration)->get("tutorialMessages").and_then([](Json const& value) {
-            return value.to_bool();
-        });
+        auto enabled = (*configuration)->get("tutorialMessages").and_then(&Json::as<bool>);
         if (!enabled)
             return std::unexpected(std::move(enabled.error()));
         if (!*enabled)

@@ -1,4 +1,5 @@
 import star.json;
+import star.json_codec;
 import star.xx_hash;
 import star.json_extra;
 import star.ordered_map;
@@ -242,7 +243,7 @@ std::expected<void, StarException> UniverseServer::initialize_() {
     auto digestConfig = configuration->get("serverOverrideAssetsDigest");
     if (!digestConfig)
         return std::unexpected(std::move(digestConfig.error()));
-    auto digestOverride = digestConfig->opt_string();
+    auto digestOverride = digestConfig->opt<String>();
     if (!digestOverride)
         return std::unexpected(std::move(digestOverride.error()));
     if (*digestOverride) {
@@ -252,10 +253,7 @@ std::expected<void, StarException> UniverseServer::initialize_() {
             !result)
             return std::unexpected(std::move(result.error()));
     }
-    auto clearConfig = configuration->get("clearUniverseFiles");
-    if (!clearConfig)
-        return std::unexpected(std::move(clearConfig.error()));
-    auto clear = clearConfig->to_bool();
+    auto clear = configuration->get("clearUniverseFiles").and_then(&Json::as<bool>);
     if (!clear)
         return std::unexpected(std::move(clear.error()));
     if (*clear) {
@@ -284,21 +282,18 @@ std::expected<void, StarException> UniverseServer::initialize_() {
         return std::unexpected(std::move(result.error()));
     if (auto result = load_temp_world_index_(binding.snapshot()); !result)
         return std::unexpected(std::move(result.error()));
-    auto playersConfig = configuration->get("maxPlayers");
-    if (!playersConfig)
-        return std::unexpected(std::move(playersConfig.error()));
-    auto players = playersConfig->to_uint();
+    auto players = configuration->get("maxPlayers").and_then(&Json::as<std::uint64_t>);
     if (!players)
         return std::unexpected(std::move(players.error()));
     maxPlayers_ = *players;
     auto universeConfig = assets->json("/universe_server.config");
     if (!universeConfig)
         return std::unexpected(std::move(universeConfig.error()));
-    auto speciesShips = universeConfig->get_object("speciesShips");
+    auto speciesShips = universeConfig->get<JsonObject>("speciesShips");
     if (!speciesShips)
         return std::unexpected(std::move(speciesShips.error()));
     for (auto const& pair : *speciesShips) {
-        auto ships = json_to_string_list(pair.second);
+        auto ships = json_decode<StringList>(pair.second);
         if (!ships)
             return std::unexpected(std::move(ships.error()));
         speciesShips_[pair.first] = std::move(*ships);
@@ -307,7 +302,7 @@ std::expected<void, StarException> UniverseServer::initialize_() {
     if (!teamManager)
         return std::unexpected(std::move(teamManager.error()));
     teamManager_ = std::move(*teamManager);
-    auto workerThreads = universeConfig->get_uint("workerPoolThreads");
+    auto workerThreads = universeConfig->get<std::uint64_t>("workerPoolThreads");
     if (!workerThreads)
         return std::unexpected(std::move(workerThreads.error()));
     if (auto result = workerPool_.start(*workerThreads); !result)
@@ -316,7 +311,7 @@ std::expected<void, StarException> UniverseServer::initialize_() {
     if (!scheduler)
         return std::unexpected(std::move(scheduler.error()));
     worldLoads_.emplace(*scheduler, stopSource_.get_token());
-    auto networkThreads = universeConfig->opt_uint("networkWorkerThreads");
+    auto networkThreads = universeConfig->opt<std::uint64_t>("networkWorkerThreads");
     if (!networkThreads)
         return std::unexpected(std::move(networkThreads.error()));
     auto networkScheduler = root_.kernel().execution().scheduler(ExecutionDomain::Cpu);
@@ -336,7 +331,7 @@ std::expected<void, StarException> UniverseServer::initialize_() {
     auto secureConfig = configuration->get_path("security.secureWarps");
     if (!secureConfig)
         return std::unexpected(std::move(secureConfig.error()));
-    auto secureWarps = secureConfig->opt_bool();
+    auto secureWarps = secureConfig->opt<bool>();
     if (!secureWarps)
         return std::unexpected(std::move(secureWarps.error()));
     secureWarps_ = secureWarps->value_or(true);
@@ -830,12 +825,12 @@ std::expected<bool, StarException> UniverseServer::unban_uuid(String const& uuid
     auto json = (*config)->get("bannedUuids");
     if (!json)
         return std::unexpected(std::move(json.error()));
-    auto entries = json->to_array();
+    auto entries = json->as<JsonArray>();
     if (!entries)
         return std::unexpected(std::move(entries.error()));
     bool found = false;
     for (auto it = entries->begin(); it != entries->end();) {
-        auto uuid = it->get_string("uuid");
+        auto uuid = it->get<String>("uuid");
         if (!uuid)
             return std::unexpected(std::move(uuid.error()));
         if (*uuid == uuidString) {
@@ -870,12 +865,12 @@ std::expected<bool, StarException> UniverseServer::unban_ip(String const& addres
     auto json = (*config)->get("bannedIPs");
     if (!json)
         return std::unexpected(std::move(json.error()));
-    auto entries = json->to_array();
+    auto entries = json->as<JsonArray>();
     if (!entries)
         return std::unexpected(std::move(entries.error()));
     bool found = false;
     for (auto it = entries->begin(); it != entries->end();) {
-        auto ip = it->get_string("ip");
+        auto ip = it->get<String>("ip");
         if (!ip)
             return std::unexpected(std::move(ip.error()));
         if (*ip == clean) {
@@ -1033,7 +1028,7 @@ std::expected<void, StarException> UniverseServer::run_loop_(std::stop_token sto
     });
     if (!intervalJson)
         return std::unexpected(std::move(intervalJson.error()));
-    auto interval = intervalJson->to_int();
+    auto interval = intervalJson->as<std::int64_t>();
     if (!interval)
         return std::unexpected(std::move(interval.error()));
 
@@ -1047,13 +1042,13 @@ std::expected<void, StarException> UniverseServer::run_loop_(std::stop_token sto
                 auto bindJson = (*configuration)->get("gameServerBind");
                 if (!bindJson)
                     return std::unexpected(std::move(bindJson.error()));
-                auto bind = bindJson->to_string();
+                auto bind = bindJson->as<String>();
                 if (!bind)
                     return std::unexpected(std::move(bind.error()));
                 auto portJson = (*configuration)->get("gameServerPort");
                 if (!portJson)
                     return std::unexpected(std::move(portJson.error()));
-                auto port = portJson->to_uint();
+                auto port = portJson->as<std::uint64_t>();
                 if (!port)
                     return std::unexpected(std::move(port.error()));
                 if (!std::in_range<std::uint16_t>(*port))
@@ -1069,7 +1064,7 @@ std::expected<void, StarException> UniverseServer::run_loop_(std::stop_token sto
                 auto pendingJson = (*assets)->json("/universe_server.config:maxPendingConnections");
                 if (!pendingJson)
                     return std::unexpected(std::move(pendingJson.error()));
-                auto pending = pendingJson->to_uint();
+                auto pending = pendingJson->as<std::uint64_t>();
                 if (!pending)
                     return std::unexpected(std::move(pending.error()));
                 if (auto result =
@@ -1628,7 +1623,7 @@ std::expected<void, StarException> UniverseServer::update_ships_() {
                 if (!speciesJson)
                     return std::unexpected(std::move(speciesJson.error()));
                 if (speciesJson->is_type(Json::Type::String)) {
-                    auto parsed = speciesJson->to_string();
+                    auto parsed = speciesJson->as<String>();
                     if (!parsed)
                         return std::unexpected(std::move(parsed.error()));
                     species = std::move(*parsed);
@@ -1650,7 +1645,7 @@ std::expected<void, StarException> UniverseServer::update_ships_() {
                 unsigned newLevel =
                     ships.empty() ? 0u : std::min<unsigned>(ships.size() - 1, seed.shipLevel);
                 if (level->is_type(Json::Type::Int)) {
-                    auto oldLevel = level->to_uint();
+                    auto oldLevel = level->as<std::uint64_t>();
                     if (!oldLevel)
                         return std::unexpected(std::move(oldLevel.error()));
                     if (*oldLevel < newLevel) {
@@ -1711,7 +1706,7 @@ UniverseServer::send_clock_updates_(ContentSnapshot const& content) {
     auto json = (*assets)->json("/universe_server.config:clockUpdatePacketInterval");
     if (!json)
         return std::unexpected(std::move(json.error()));
-    auto interval = json->to_int();
+    auto interval = json->as<std::int64_t>();
     if (!interval)
         return std::unexpected(std::move(interval.error()));
     auto now = std::chrono::time_point_cast<std::chrono::milliseconds>(
@@ -1809,7 +1804,7 @@ std::expected<void, StarException> UniverseServer::reap_connections_() {
     auto json = (*assets)->json("/universe_server.config:connectionTimeout");
     if (!json)
         return std::unexpected(std::move(json.error()));
-    auto timeout = json->to_int();
+    auto timeout = json->as<std::int64_t>();
     if (!timeout)
         return std::unexpected(std::move(timeout.error()));
     {
@@ -2304,7 +2299,7 @@ std::expected<void, StarException> UniverseServer::fly_ships_(ContentSnapshot co
     auto waitJson = (*assets)->json("/universe_server.config:queuedFlightWaitTime");
     if (!waitJson)
         return std::unexpected(std::move(waitJson.error()));
-    auto wait = waitJson->to_double();
+    auto wait = waitJson->as<double>();
     if (!wait)
         return std::unexpected(std::move(wait.error()));
     double queuedFlightWaitTime = *wait;
@@ -2643,7 +2638,7 @@ UniverseServer::clear_broken_worlds_(ContentSnapshot const& content) {
         auto json = (*assets)->json("/universe_server.config:clearBrokenWorldsInterval");
         if (!json)
             return std::unexpected(std::move(json.error()));
-        auto interval = json->to_int();
+        auto interval = json->as<std::int64_t>();
         if (!interval)
             return std::unexpected(std::move(interval.error()));
         clearBrokenWorldsDeadline_ =
@@ -3136,7 +3131,7 @@ std::expected<void, StarException> UniverseServer::do_triggered_storage_() {
     auto json = (*assets)->json("/universe_server.config:universeStorageInterval");
     if (!json)
         return std::unexpected(std::move(json.error()));
-    auto interval = json->to_int();
+    auto interval = json->as<std::int64_t>();
     if (!interval)
         return std::unexpected(std::move(interval.error()));
     {
@@ -3327,7 +3322,7 @@ std::expected<void, StarException> UniverseServer::load_settings_(ContentSnapsho
             auto settings = UniverseSettings::decode(*json);
             if (!settings)
                 return std::unexpected(std::move(settings.error()));
-            auto time = json->get_double("time");
+            auto time = json->get<double>("time");
             if (!time)
                 return std::unexpected(std::move(time.error()));
             return SavedState{std::move(*settings), *time};
@@ -3373,7 +3368,7 @@ UniverseServer::next_starter_world_() {
     auto defaultJson = (*assets)->json("/universe_server.config:defaultWorldCoordinate");
     if (!defaultJson)
         return std::unexpected(std::move(defaultJson.error()));
-    auto defaultCoordinate = defaultJson->to_string();
+    auto defaultCoordinate = defaultJson->as<String>();
     if (!defaultCoordinate)
         return std::unexpected(std::move(defaultCoordinate.error()));
     if (!defaultCoordinate->empty()) {
@@ -3408,7 +3403,7 @@ UniverseServer::next_starter_world_() {
                     auto visitable = (*parameters)->visitable_parameters();
                     if (!visitable)
                         return false;
-                    auto biome = filter.opt_string("terrestrialBiome");
+                    auto biome = filter.opt<String>("terrestrialBiome");
                     if (!biome)
                         return std::unexpected(std::move(biome.error()));
                     if (*biome) {
@@ -3416,7 +3411,7 @@ UniverseServer::next_starter_world_() {
                         if (!terrestrial || **biome != terrestrial->primaryBiome)
                             return false;
                     }
-                    auto size = filter.opt_string("terrestrialSize");
+                    auto size = filter.opt<String>("terrestrialSize");
                     if (!size)
                         return std::unexpected(std::move(size.error()));
                     if (*size) {
@@ -3424,7 +3419,7 @@ UniverseServer::next_starter_world_() {
                         if (!terrestrial || **size != terrestrial->sizeName)
                             return false;
                     }
-                    auto dungeon = filter.opt_string("floatingDungeon");
+                    auto dungeon = filter.opt<String>("floatingDungeon");
                     if (!dungeon)
                         return std::unexpected(std::move(dungeon.error()));
                     if (*dungeon) {
@@ -3437,72 +3432,71 @@ UniverseServer::next_starter_world_() {
                 auto config = assets->json("/universe_server.config:findStarterWorldParameters");
                 if (!config)
                     return std::unexpected(std::move(config.error()));
-                auto tries = config->get_uint("tries");
+                auto tries = config->get<std::uint64_t>("tries");
                 if (!tries)
                     return std::unexpected(std::move(tries.error()));
-                auto range = config->get_uint("range");
+                auto range = config->get<std::uint64_t>("range");
                 if (!range)
                     return std::unexpected(std::move(range.error()));
                 auto random =
-                    database->find_random_world(*tries, *range,
-                                                [&](CelestialCoordinate const& coordinate)
-                                                    -> std::expected<bool, StarException> {
-                                                    // End the search on this candidate; the caller
-                                                    // discards it when reporting cancellation.
-                                                    if (stop.stop_requested())
-                                                        return true;
-                                                    auto starter = config->get("starterWorld");
-                                                    if (!starter)
-                                                        return std::unexpected(
-                                                            std::move(starter.error()));
-                                                    auto matches =
-                                                        filterWorld(coordinate, *starter);
-                                                    if (!matches)
-                                                        return std::unexpected(
-                                                            std::move(matches.error()));
-                                                    if (!*matches)
-                                                        return false;
-                                                    auto system = coordinate.system();
-                                                    if (!system)
-                                                        return std::unexpected(
-                                                            std::move(system.error()));
-                                                    auto planets = database->children(*system);
-                                                    if (!planets)
-                                                        return std::unexpected(
-                                                            std::move(planets.error()));
-                                                    List<CelestialCoordinate> children;
-                                                    for (auto const& planet : *planets) {
-                                                        children.push_back(planet);
-                                                        auto satellites =
-                                                            database->children(planet);
-                                                        if (!satellites)
-                                                            return std::unexpected(
-                                                                std::move(satellites.error()));
-                                                        children.append_range(*satellites);
-                                                    }
-                                                    auto required =
-                                                        config->get_array("requiredSystemWorlds",
-                                                                          {});
-                                                    if (!required)
-                                                        return std::unexpected(
-                                                            std::move(required.error()));
-                                                    for (auto const& filter : *required) {
-                                                        bool found = false;
-                                                        for (auto const& world : children) {
-                                                            auto match = filterWorld(world, filter);
-                                                            if (!match)
-                                                                return std::unexpected(
-                                                                    std::move(match.error()));
-                                                            if (*match) {
-                                                                found = true;
-                                                                break;
-                                                            }
-                                                        }
-                                                        if (!found)
-                                                            return false;
-                                                    }
+                    database
+                        ->find_random_world(*tries, *range,
+                                            [&](CelestialCoordinate const& coordinate)
+                                                -> std::expected<bool, StarException> {
+                                                // End the search on this candidate; the caller
+                                                // discards it when reporting cancellation.
+                                                if (stop.stop_requested())
                                                     return true;
-                                                });
+                                                auto starter = config->get("starterWorld");
+                                                if (!starter)
+                                                    return std::unexpected(
+                                                        std::move(starter.error()));
+                                                auto matches = filterWorld(coordinate, *starter);
+                                                if (!matches)
+                                                    return std::unexpected(
+                                                        std::move(matches.error()));
+                                                if (!*matches)
+                                                    return false;
+                                                auto system = coordinate.system();
+                                                if (!system)
+                                                    return std::unexpected(
+                                                        std::move(system.error()));
+                                                auto planets = database->children(*system);
+                                                if (!planets)
+                                                    return std::unexpected(
+                                                        std::move(planets.error()));
+                                                List<CelestialCoordinate> children;
+                                                for (auto const& planet : *planets) {
+                                                    children.push_back(planet);
+                                                    auto satellites = database->children(planet);
+                                                    if (!satellites)
+                                                        return std::unexpected(
+                                                            std::move(satellites.error()));
+                                                    children.append_range(*satellites);
+                                                }
+                                                auto required =
+                                                    config->get<JsonArray>("requiredSystemWorlds",
+                                                                           {});
+                                                if (!required)
+                                                    return std::unexpected(
+                                                        std::move(required.error()));
+                                                for (auto const& filter : *required) {
+                                                    bool found = false;
+                                                    for (auto const& world : children) {
+                                                        auto match = filterWorld(world, filter);
+                                                        if (!match)
+                                                            return std::unexpected(
+                                                                std::move(match.error()));
+                                                        if (*match) {
+                                                            found = true;
+                                                            break;
+                                                        }
+                                                    }
+                                                    if (!found)
+                                                        return false;
+                                                }
+                                                return true;
+                                            });
                 if (!random)
                     return std::unexpected(std::move(random.error()));
                 if (stop.stop_requested())
@@ -3540,7 +3534,7 @@ UniverseServer::load_temp_world_index_(ContentSnapshot const& content) {
             auto settings = (*database)->load_versioned_json(*versioned, "TempWorldIndex");
             if (!settings)
                 return std::unexpected(std::move(settings.error()));
-            auto entries = settings->to_object();
+            auto entries = settings->as<JsonObject>();
             if (!entries)
                 return std::unexpected(std::move(entries.error()));
             for (auto const& entry : *entries) {
@@ -3556,10 +3550,10 @@ UniverseServer::load_temp_world_index_(ContentSnapshot const& content) {
                 auto second = entry.second.get(1);
                 if (!second)
                     return std::unexpected(std::move(second.error()));
-                auto timestamp = first->to_uint();
+                auto timestamp = first->as<std::uint64_t>();
                 if (!timestamp)
                     return std::unexpected(std::move(timestamp.error()));
-                auto lifetime = second->to_uint();
+                auto lifetime = second->as<std::uint64_t>();
                 if (!lifetime)
                     return std::unexpected(std::move(lifetime.error()));
                 tempWorldIndex_.insert(std::get<InstanceWorldId>(*world), {*timestamp, *lifetime});
@@ -3661,18 +3655,18 @@ UniverseServer::is_banned_user_(std::optional<HostAddress> hostAddress, Uuid pla
         auto json = (*config)->get("bannedIPs");
         if (!json)
             return std::unexpected(std::move(json.error()));
-        auto bans = json->to_array();
+        auto bans = json->as<JsonArray>();
         if (!bans)
             return std::unexpected(std::move(bans.error()));
         for (auto const& ban : *bans) {
-            auto text = ban.get_string("ip");
+            auto text = ban.get<String>("ip");
             if (!text)
                 return std::unexpected(std::move(text.error()));
             auto address = HostAddress::lookup(*text);
             if (!address)
                 return std::unexpected(std::move(address.error()));
             if (*address == *hostAddress) {
-                auto reason = ban.get_string("reason");
+                auto reason = ban.get<String>("reason");
                 if (!reason)
                     return std::unexpected(std::move(reason.error()));
                 return std::optional<String>(std::move(*reason));
@@ -3686,18 +3680,18 @@ UniverseServer::is_banned_user_(std::optional<HostAddress> hostAddress, Uuid pla
     auto json = (*config)->get("bannedUuids");
     if (!json)
         return std::unexpected(std::move(json.error()));
-    auto bans = json->to_array();
+    auto bans = json->as<JsonArray>();
     if (!bans)
         return std::unexpected(std::move(bans.error()));
     for (auto const& ban : *bans) {
-        auto text = ban.get_string("uuid");
+        auto text = ban.get<String>("uuid");
         if (!text)
             return std::unexpected(std::move(text.error()));
         auto uuid = Uuid::from_hex((*text).utf8());
         if (!uuid)
             return std::unexpected(std::move(uuid.error()));
         if (*uuid == playerUuid) {
-            auto reason = ban.get_string("reason");
+            auto reason = ban.get<String>("reason");
             if (!reason)
                 return std::unexpected(std::move(reason.error()));
             return std::optional<String>(std::move(*reason));
@@ -3753,7 +3747,7 @@ std::expected<void, StarException> UniverseServer::do_perm_ban_(ConnectionId cli
             auto json = (*config)->get("bannedIPs");
             if (!json)
                 return std::unexpected(std::move(json.error()));
-            auto bannedIPs = json->to_array();
+            auto bannedIPs = json->as<JsonArray>();
             if (!bannedIPs)
                 return std::unexpected(std::move(bannedIPs.error()));
             bannedIPs->push_back(JsonObject{
@@ -3769,7 +3763,7 @@ std::expected<void, StarException> UniverseServer::do_perm_ban_(ConnectionId cli
             auto json = (*config)->get("bannedUuids");
             if (!json)
                 return std::unexpected(std::move(json.error()));
-            auto bannedUuids = json->to_array();
+            auto bannedUuids = json->as<JsonArray>();
             if (!bannedUuids)
                 return std::unexpected(std::move(bannedUuids.error()));
             bannedUuids->push_back(JsonObject{
@@ -3937,7 +3931,7 @@ UniverseServer::packets_received_(UniverseConnectionServer&, ConnectionId client
                         blocked = true;
                     } else {
                         auto parsed = [&]() -> std::expected<WarpAction, StarException> {
-                            auto text = entityMessage->args[0].to_string();
+                            auto text = entityMessage->args[0].as<String>();
                             if (!text)
                                 return std::unexpected(std::move(text.error()));
                             return parse_warp_action(*text);
@@ -4049,7 +4043,7 @@ UniverseServer::packets_received_(UniverseConnectionServer&, ConnectionId client
                         auto json = (*configuration)->get(name);
                         if (!json)
                             return std::unexpected(std::move(json.error()));
-                        auto value = json->opt_bool();
+                        auto value = json->opt<bool>();
                         if (!value)
                             return std::unexpected(std::move(value.error()));
                         return value->value_or(fallback);
@@ -4246,7 +4240,7 @@ UniverseServer::accept_connection_(ContentSnapshot const& content, UniverseConne
         auto waitJson = assets->json("/universe_server.config:clientWaitLimit");
         if (!waitJson)
             return std::unexpected(std::move(waitJson.error()));
-        auto wait = waitJson->to_int();
+        auto wait = waitJson->as<std::int64_t>();
         if (!wait)
             return std::unexpected(std::move(wait.error()));
         int clientWaitLimit = *wait;
@@ -4254,14 +4248,14 @@ UniverseServer::accept_connection_(ContentSnapshot const& content, UniverseConne
             assets->json("/universe_server.config:serverAssetsMismatchMessage");
         if (!serverMismatchJson)
             return std::unexpected(std::move(serverMismatchJson.error()));
-        auto serverMismatch = serverMismatchJson->to_string();
+        auto serverMismatch = serverMismatchJson->as<String>();
         if (!serverMismatch)
             return std::unexpected(std::move(serverMismatch.error()));
         auto clientMismatchJson =
             assets->json("/universe_server.config:clientAssetsMismatchMessage");
         if (!clientMismatchJson)
             return std::unexpected(std::move(clientMismatchJson.error()));
-        auto clientMismatch = clientMismatchJson->to_string();
+        auto clientMismatch = clientMismatchJson->as<String>();
         if (!clientMismatch)
             return std::unexpected(std::move(clientMismatch.error()));
         auto settings = configuration->get("connectionSettings");
@@ -4308,7 +4302,7 @@ UniverseServer::accept_connection_(ContentSnapshot const& content, UniverseConne
         bool offerMainWorldBatch = false;
         response->allowed = true;
         if (!legacyClient) {
-            auto name = settings->get_string("compression", "None");
+            auto name = settings->get<String>("compression", "None");
             if (!name)
                 return std::unexpected(std::move(name.error()));
             auto modeResult = maybe_enum_value<NET_COMPRESSION_MODE_NAMES>(*name);
@@ -4383,7 +4377,7 @@ UniverseServer::accept_connection_(ContentSnapshot const& content, UniverseConne
                      std::chrono::steady_clock::now() + std::chrono::microseconds(500))});
             return {};
         };
-        auto latest = settings->get_bool("requireLatestVersion", false);
+        auto latest = settings->get<bool>("requireLatestVersion", false);
         if (!latest)
             return std::unexpected(std::move(latest.error()));
         VersionNumber peerVersion = legacyClient ? LEGACY_VERSION : 1;
@@ -4409,10 +4403,7 @@ UniverseServer::accept_connection_(ContentSnapshot const& content, UniverseConne
         } else {
             if (assetsDigestOverride_ ? connect->assetsDigest != *assetsDigestOverride_
                                       : connect->assetsDigest != assets->digest()) {
-                auto mismatchJson = configuration->get("allowAssetsMismatch");
-                if (!mismatchJson)
-                    return std::unexpected(std::move(mismatchJson.error()));
-                auto mismatch = mismatchJson->to_bool();
+                auto mismatch = configuration->get("allowAssetsMismatch").and_then(&Json::as<bool>);
                 if (!mismatch)
                     return std::unexpected(std::move(mismatch.error()));
                 if (!*mismatch)
@@ -4424,7 +4415,7 @@ UniverseServer::accept_connection_(ContentSnapshot const& content, UniverseConne
                 auto lengthJson = assets->json("/universe_server.config:passwordSaltLength");
                 if (!lengthJson)
                     return std::unexpected(std::move(lengthJson.error()));
-                auto length = lengthJson->to_uint();
+                auto length = lengthJson->as<std::uint64_t>();
                 if (!length)
                     return std::unexpected(std::move(length.error()));
                 auto salt = secure_random_bytes(*length);
@@ -4456,11 +4447,11 @@ UniverseServer::accept_connection_(ContentSnapshot const& content, UniverseConne
                     return std::unexpected(std::move(account.error()));
                 bool success = false;
                 if (*account) {
-                    auto admin = account->get_bool("admin", false);
+                    auto admin = account->get<bool>("admin", false);
                     if (!admin)
                         return std::unexpected(std::move(admin.error()));
                     administrator = *admin;
-                    auto password = account->get_string("password");
+                    auto password = account->get<String>("password");
                     if (!password)
                         return std::unexpected(std::move(password.error()));
                     success =
@@ -4471,18 +4462,14 @@ UniverseServer::accept_connection_(ContentSnapshot const& content, UniverseConne
                     return fail(Star::format("No such account '{}' or incorrect password",
                                              connect->account));
             } else {
-                auto anonymousJson = configuration->get("allowAnonymousConnections");
-                if (!anonymousJson)
-                    return std::unexpected(std::move(anonymousJson.error()));
-                auto anonymous = anonymousJson->to_bool();
+                auto anonymous =
+                    configuration->get("allowAnonymousConnections").and_then(&Json::as<bool>);
                 if (!anonymous)
                     return std::unexpected(std::move(anonymous.error()));
                 if (!*anonymous)
                     return fail("Anonymous connections disallowed");
-                auto adminJson = configuration->get("anonymousConnectionsAreAdmin");
-                if (!adminJson)
-                    return std::unexpected(std::move(adminJson.error()));
-                auto admin = adminJson->to_bool();
+                auto admin =
+                    configuration->get("anonymousConnectionsAreAdmin").and_then(&Json::as<bool>);
                 if (!admin)
                     return std::unexpected(std::move(admin.error()));
                 administrator = *admin;
@@ -4501,12 +4488,12 @@ UniverseServer::accept_connection_(ContentSnapshot const& content, UniverseConne
             if (!brand)
                 return std::unexpected(std::move(brand.error()));
             if (*brand) {
-                auto text = brand->to_string();
+                auto text = brand->as<String>();
                 if (!text)
                     return std::unexpected(std::move(text.error()));
                 connectionLog += Star::format(" ({} client)", *text);
             }
-            auto legacy = connect->info.get_bool("legacy", false);
+            auto legacy = connect->info.get<bool>("legacy", false);
             if (!legacy)
                 return std::unexpected(std::move(legacy.error()));
             if (*legacy)
@@ -4515,16 +4502,16 @@ UniverseServer::accept_connection_(ContentSnapshot const& content, UniverseConne
         NetCompatibilityRules rules(peerVersion, administrator);
         bool mainWorldBatch = false;
         if (!legacyClient && !rules.is_legacy() && connect->info) {
-            auto capability = connect->info.get_bool(STATUS_EFFECT_NAMES_CAPABILITY, false);
+            auto capability = connect->info.get<bool>(STATUS_EFFECT_NAMES_CAPABILITY, false);
             if (!capability)
                 return std::unexpected(std::move(capability.error()));
             rules = rules.with_status_effect_names(*capability);
-            auto retirement = connect->info.get_bool(SUB_WORLD_RETIREMENT_CAPABILITY, false);
+            auto retirement = connect->info.get<bool>(SUB_WORLD_RETIREMENT_CAPABILITY, false);
             if (!retirement)
                 return std::unexpected(std::move(retirement.error()));
             rules = rules.with_sub_world_retirement(*retirement);
             if (offerMainWorldBatch && peerVersion >= 16) {
-                auto echo = connect->info.get_bool(MAIN_WORLD_BATCH_CAPABILITY, false);
+                auto echo = connect->info.get<bool>(MAIN_WORLD_BATCH_CAPABILITY, false);
                 if (!echo)
                     return std::unexpected(std::move(echo.error()));
                 mainWorldBatch = *echo;
@@ -4680,10 +4667,10 @@ UniverseServer::accept_connection_(ContentSnapshot const& content, UniverseConne
         auto intro = assets->json("/universe_server.config:introInstance");
         if (!intro)
             return std::unexpected(std::move(intro.error()));
-        auto fallback = intro->get_string("default", "");
+        auto fallback = intro->get<String>("default", "");
         if (!fallback)
             return std::unexpected(std::move(fallback.error()));
-        auto speciesIntro = intro->get_string(connect->shipSpecies, *fallback);
+        auto speciesIntro = intro->get<String>(connect->shipSpecies, *fallback);
         if (!speciesIntro)
             return std::unexpected(std::move(speciesIntro.error()));
         if (!speciesIntro->empty() && !connect->introComplete) {
@@ -4711,7 +4698,7 @@ UniverseServer::accept_connection_(ContentSnapshot const& content, UniverseConne
                 if (!*config)
                     useRevive = false;
                 else {
-                    auto persistent = (*config)->get_bool("persistent", false);
+                    auto persistent = (*config)->get<bool>("persistent", false);
                     if (!persistent)
                         return std::unexpected(std::move(persistent.error()));
                     useRevive = *persistent;
@@ -4743,7 +4730,7 @@ UniverseServer::accept_connection_(ContentSnapshot const& content, UniverseConne
             auto config = assets->json("/universe_server.config");
             if (!config)
                 return std::unexpected(std::move(config.error()));
-            auto defaultWarp = config->opt_string("defaultReviveWarp");
+            auto defaultWarp = config->opt<String>("defaultReviveWarp");
             if (!defaultWarp)
                 return std::unexpected(std::move(defaultWarp.error()));
             if (*defaultWarp) {
@@ -5326,7 +5313,7 @@ UniverseServer::ship_world_promise_(ClientShipWorldId const& id) {
                                             return std::unexpected(
                                                 std::move(configuredSize.error()));
                                         if (*configuredSize) {
-                                            auto parsed = json_to_vec2u(*configuredSize);
+                                            auto parsed = configuredSize->as<Vec2U>();
                                             if (!parsed)
                                                 return std::unexpected(std::move(parsed.error()));
                                             size = *parsed;
@@ -5400,7 +5387,7 @@ UniverseServer::ship_world_promise_(ClientShipWorldId const& id) {
                                             !set)
                                             return std::unexpected(std::move(set.error()));
                                     } else {
-                                        auto time = epoch->to_double();
+                                        auto time = epoch->as<double>();
                                         if (!time)
                                             return std::unexpected(std::move(time.error()));
                                         clock->set_time(time::time_since_epoch() - *time);
@@ -5531,14 +5518,14 @@ UniverseServer::instance_world_promise_(InstanceWorldId const& id) {
             return std::unexpected(std::move(hasSeed.error()));
         std::uint64_t seed;
         if (*hasSeed) {
-            auto configuredSeed = config->get_uint("seed");
+            auto configuredSeed = config->get<std::uint64_t>("seed");
             if (!configuredSeed)
                 return std::unexpected(std::move(configuredSeed.error()));
             seed = *configuredSeed;
         } else {
             seed = mRoot.random().next_u64();
         }
-        auto type = config->get_string("type");
+        auto type = config->get<String>("type");
         if (!type)
             return std::unexpected(std::move(type.error()));
         std::shared_ptr<VisitableWorldParameters> parameters;
@@ -5546,10 +5533,10 @@ UniverseServer::instance_world_promise_(InstanceWorldId const& id) {
         if (!terrestrial)
             return std::unexpected(std::move(terrestrial.error()));
         if (*terrestrial) {
-            auto planetType = config->get_string("planetType");
+            auto planetType = config->get<String>("planetType");
             if (!planetType)
                 return std::unexpected(std::move(planetType.error()));
-            auto size = config->get_string("planetSize");
+            auto size = config->get<String>("planetSize");
             if (!size)
                 return std::unexpected(std::move(size.error()));
             auto generated = generate_terrestrial_world_parameters(mRoot, *planetType, *size, seed);
@@ -5572,7 +5559,7 @@ UniverseServer::instance_world_promise_(InstanceWorldId const& id) {
                 if (!*floating)
                     return std::unexpected(
                         UniverseServerException(Star::format("Unknown world type: '{}'\n", *type)));
-                auto dungeon = config->get_string("dungeonWorld");
+                auto dungeon = config->get<String>("dungeonWorld");
                 if (!dungeon)
                     return std::unexpected(std::move(dungeon.error()));
                 auto generated = generate_floating_dungeon_world_parameters(mRoot, *dungeon);
@@ -5587,7 +5574,7 @@ UniverseServer::instance_world_promise_(InstanceWorldId const& id) {
         if (!hasBeam)
             return std::unexpected(std::move(hasBeam.error()));
         if (*hasBeam) {
-            auto beam = config->get_string("beamUpRule");
+            auto beam = config->get<String>("beamUpRule");
             if (!beam)
                 return std::unexpected(std::move(beam.error()));
             auto rule = enum_value<BEAM_UP_RULE_NAMES>(*beam);
@@ -5595,7 +5582,7 @@ UniverseServer::instance_world_promise_(InstanceWorldId const& id) {
                 return std::unexpected(std::move(rule.error()));
             parameters->beamUpRule = *rule;
         }
-        auto deathDrops = config->get_bool("disableDeathDrops", false);
+        auto deathDrops = config->get<bool>("disableDeathDrops", false);
         if (!deathDrops)
             return std::unexpected(std::move(deathDrops.error()));
         parameters->disableDeathDrops = *deathDrops;
@@ -5608,16 +5595,16 @@ UniverseServer::instance_world_promise_(InstanceWorldId const& id) {
         auto worldTemplate = WorldTemplate::create(mRoot, parameters, *sky, seed);
         if (!worldTemplate)
             return std::unexpected(std::move(worldTemplate.error()));
-        auto properties = config->get_object("worldProperties", {});
+        auto properties = config->get<JsonObject>("worldProperties", {});
         if (!properties)
             return std::unexpected(std::move(properties.error()));
-        auto spawning = config->get_bool("spawningEnabled", true);
+        auto spawning = config->get<bool>("spawningEnabled", true);
         if (!spawning)
             return std::unexpected(std::move(spawning.error()));
-        auto persistent = config->get_bool("persistent", false);
+        auto persistent = config->get<bool>("persistent", false);
         if (!persistent)
             return std::unexpected(std::move(persistent.error()));
-        auto useClock = config->get_bool("useUniverseClock", false);
+        auto useClock = config->get<bool>("useUniverseClock", false);
         if (!useClock)
             return std::unexpected(std::move(useClock.error()));
 
@@ -5685,7 +5672,7 @@ UniverseServer::instance_world_promise_(InstanceWorldId const& id) {
             }
         } else {
             auto path = universe.temp_world_file_(id);
-            auto expiry = config->opt_int("tempWorldDeleteTime");
+            auto expiry = config->opt<std::int64_t>("tempWorldDeleteTime");
             if (!expiry)
                 return std::unexpected(std::move(expiry.error()));
             std::uint64_t deleteTime = expiry->value_or(0);
@@ -5881,7 +5868,7 @@ UniverseServer::client_custom_world_promise_(
     auto disallowJson = (*configuration)->get("disallowClientCustomWorlds");
     if (!disallowJson)
         return std::unexpected(std::move(disallowJson.error()));
-    auto disallow = disallowJson->opt_bool();
+    auto disallow = disallowJson->opt<bool>();
     if (!disallow)
         return std::unexpected(std::move(disallow.error()));
     if (disallow->value_or(false))
@@ -5957,7 +5944,7 @@ UniverseServer::client_custom_world_promise_(
                                             !set)
                                             return std::unexpected(std::move(set.error()));
                                     } else {
-                                        auto time = epoch->to_double();
+                                        auto time = epoch->as<double>();
                                         if (!time)
                                             return std::unexpected(std::move(time.error()));
                                         clock->set_time(time::time_since_epoch() - *time);
@@ -6038,7 +6025,7 @@ std::expected<void, StarException> UniverseServer::notify_world_created_(WorldId
     auto allJson = (*configuration)->get("notifyClientsOnWorldCreate");
     if (!allJson)
         return std::unexpected(std::move(allJson.error()));
-    auto all = allJson->opt_bool();
+    auto all = allJson->opt<bool>();
     if (!all)
         return std::unexpected(std::move(all.error()));
     bool notifyAll = all->value_or(false);
@@ -6047,7 +6034,7 @@ std::expected<void, StarException> UniverseServer::notify_world_created_(WorldId
         auto adminsJson = (*configuration)->get("notifyAdminsOnWorldCreate");
         if (!adminsJson)
             return std::unexpected(std::move(adminsJson.error()));
-        auto admins = adminsJson->opt_bool();
+        auto admins = adminsJson->opt<bool>();
         if (!admins)
             return std::unexpected(std::move(admins.error()));
         notifyAdmins = admins->value_or(false);
@@ -6219,14 +6206,14 @@ UniverseServer::start_lua_scripts_(ContentSnapshot const& content) {
     if (!root)
         return std::unexpected(std::move(root.error()));
     luaRoot_ = std::move(*root);
-    auto pause = config->get_float("luaGcPause");
+    auto pause = config->get<float>("luaGcPause");
     if (!pause)
         return std::unexpected(std::move(pause.error()));
-    auto multiplier = config->get_float("luaGcStepMultiplier");
+    auto multiplier = config->get<float>("luaGcStepMultiplier");
     if (!multiplier)
         return std::unexpected(std::move(multiplier.error()));
     luaRoot_->tune_auto_garbage_collection(*pause, *multiplier);
-    auto contexts = config->get_object("scriptContexts");
+    auto contexts = config->get<JsonObject>("scriptContexts");
     if (!contexts)
         return std::unexpected(std::move(contexts.error()));
     for (auto const& context : *contexts) {
@@ -6247,7 +6234,7 @@ UniverseServer::start_lua_scripts_(ContentSnapshot const& content) {
             return std::unexpected(std::move(added.error()));
         if (auto added = script->add_thread_callbacks("celestial", *celestial); !added)
             return std::unexpected(std::move(added.error()));
-        auto scripts = json_to_string_list(context.second);
+        auto scripts = json_decode<StringList>(context.second);
         if (!scripts)
             return std::unexpected(std::move(scripts.error()));
         if (auto set = script->set_scripts(std::move(*scripts)); !set)

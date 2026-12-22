@@ -63,10 +63,10 @@ void SlidingWindow::record_sample_(float value) {
 
 std::expected<EpochTimer, StarException> EpochTimer::from_json(Json const& json) {
     auto last =
-        json.get("lastEpochTime").and_then([](Json const& value) { return value.opt_double(); });
+        json.get("lastEpochTime").and_then([](Json const& value) { return value.opt<double>(); });
     if (!last)
         return std::unexpected(std::move(last.error()));
-    auto elapsed = json.get_double("elapsedTime");
+    auto elapsed = json.get<double>("elapsedTime");
     if (!elapsed)
         return std::unexpected(std::move(elapsed.error()));
     EpochTimer timer;

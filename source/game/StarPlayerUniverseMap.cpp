@@ -2,6 +2,7 @@ import std;
 import star.celestial_coordinate;
 import star.format;
 import star.json;
+import star.json_fields;
 import star.json_extra;
 import star.list;
 import star.set;
@@ -79,23 +80,15 @@ std::expected<JsonArray, StarException> bookmark_array(Set<Bookmark<T>> const& b
 
 template <universe_bookmark_target T>
 std::expected<Bookmark<T>, StarException> Bookmark<T>::from_json(Json const& json) {
-    auto targetJson = json.get("target");
-    if (!targetJson)
-        return std::unexpected(std::move(targetJson.error()));
-    auto target = bookmark_target_from_json<T>(*targetJson);
-    if (!target)
-        return std::unexpected(std::move(target.error()));
-    auto targetName = json.get_string("targetName");
-    if (!targetName)
-        return std::unexpected(std::move(targetName.error()));
-    auto bookmarkName = json.get_string("bookmarkName");
-    if (!bookmarkName)
-        return std::unexpected(std::move(bookmarkName.error()));
-    auto icon = json.get_string("icon");
-    if (!icon)
-        return std::unexpected(std::move(icon.error()));
-    return Bookmark{std::move(*target), std::move(*targetName), std::move(*bookmarkName),
-                    std::move(*icon)};
+    using namespace json_fields;
+    Bookmark result;
+    auto parsed =
+        read_fields(json, required("target", result.target, bookmark_target_from_json<T>),
+                    required("targetName", result.targetName),
+                    required("bookmarkName", result.bookmarkName), required("icon", result.icon));
+    if (!parsed)
+        return std::unexpected(std::move(parsed.error()));
+    return result;
 }
 
 template <universe_bookmark_target T>
@@ -357,7 +350,7 @@ PlayerUniverseMap::SystemMap::from_json(Json const& json) {
     if (!objects)
         return std::unexpected(std::move(objects.error()));
     for (auto const& [key, value] : **objects) {
-        auto typeName = value.get_string("typeName");
+        auto typeName = value.get<String>("typeName");
         if (!typeName)
             return std::unexpected(std::move(typeName.error()));
         auto orbitJson = value.get("orbit");
@@ -433,7 +426,7 @@ PlayerUniverseMap::UniverseMap::from_json(Json const& json) {
         auto locationJson = value.get(0);
         if (!locationJson)
             return std::unexpected(std::move(locationJson.error()));
-        auto location = json_to_vec3i(*locationJson);
+        auto location = locationJson->as<Vec3I>();
         if (!location)
             return std::unexpected(std::move(location.error()));
         auto systemJson = value.get(1);

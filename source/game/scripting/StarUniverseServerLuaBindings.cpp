@@ -398,7 +398,7 @@ lua_bindings::make_universe_server_callbacks(Root& root, UniverseServer& univers
                                             auto users = (*config)->get("serverUsers");
                                             if (!users)
                                                 return std::unexpected(std::move(users.error()));
-                                            auto serverUsers = users->to_object();
+                                            auto serverUsers = users->as<JsonObject>();
                                             if (!serverUsers)
                                                 return std::unexpected(
                                                     std::move(serverUsers.error()));
@@ -421,7 +421,7 @@ lua_bindings::make_universe_server_callbacks(Root& root, UniverseServer& univers
                                             auto users = (*config)->get("serverUsers");
                                             if (!users)
                                                 return std::unexpected(std::move(users.error()));
-                                            auto serverUsers = users->to_object();
+                                            auto serverUsers = users->as<JsonObject>();
                                             if (!serverUsers)
                                                 return std::unexpected(
                                                     std::move(serverUsers.error()));
@@ -447,7 +447,7 @@ lua_bindings::make_universe_server_callbacks(Root& root, UniverseServer& univers
                                                     std::move(serverUsers.error()));
                                             JsonObject result;
                                             for (auto const& p : *serverUsers) {
-                                                auto admin = p.second.get_bool("admin", false);
+                                                auto admin = p.second.get<bool>("admin", false);
                                                 if (!admin)
                                                     return std::unexpected(
                                                         std::move(admin.error()));
@@ -490,14 +490,14 @@ lua_bindings::make_universe_server_callbacks(Root& root, UniverseServer& univers
                 if (!hasSeed)
                     return std::unexpected(std::move(hasSeed.error()));
                 if (*hasSeed) {
-                    auto seed = worldConfig.get_uint("seed");
+                    auto seed = worldConfig.get<std::uint64_t>("seed");
                     if (!seed)
                         return std::unexpected(std::move(seed.error()));
                     worldSeed = *seed;
                 } else {
                     worldSeed = root.random().next_u64();
                 }
-                auto worldType = worldConfig.get_string("type");
+                auto worldType = worldConfig.get<String>("type");
                 if (!worldType)
                     return std::unexpected(std::move(worldType.error()));
                 std::expected<std::shared_ptr<VisitableWorldParameters>, StarException>
@@ -506,10 +506,10 @@ lua_bindings::make_universe_server_callbacks(Root& root, UniverseServer& univers
                     !terrestrialMatch) {
                     return std::unexpected(std::move(terrestrialMatch.error()));
                 } else if (*terrestrialMatch) {
-                    auto planetType = worldConfig.get_string("planetType");
+                    auto planetType = worldConfig.get<String>("planetType");
                     if (!planetType)
                         return std::unexpected(std::move(planetType.error()));
-                    auto planetSize = worldConfig.get_string("planetSize");
+                    auto planetSize = worldConfig.get<String>("planetSize");
                     if (!planetSize)
                         return std::unexpected(std::move(planetSize.error()));
                     worldParameters = generate_terrestrial_world_parameters(root, *planetType,
@@ -523,7 +523,7 @@ lua_bindings::make_universe_server_callbacks(Root& root, UniverseServer& univers
                            !dungeonMatch) {
                     return std::unexpected(std::move(dungeonMatch.error()));
                 } else if (*dungeonMatch) {
-                    auto dungeonWorld = worldConfig.get_string("dungeonWorld");
+                    auto dungeonWorld = worldConfig.get<String>("dungeonWorld");
                     if (!dungeonWorld)
                         return std::unexpected(std::move(dungeonWorld.error()));
                     worldParameters =
@@ -534,12 +534,12 @@ lua_bindings::make_universe_server_callbacks(Root& root, UniverseServer& univers
                 }
                 if (!worldParameters)
                     return std::unexpected(std::move(worldParameters.error()));
-                auto level = worldConfig.opt_float("level");
+                auto level = worldConfig.opt<float>("level");
                 if (!level)
                     return std::unexpected(std::move(level.error()));
                 if (*level)
                     (*worldParameters)->threatLevel = **level;
-                auto beamUpRule = worldConfig.opt_string("beamUpRule");
+                auto beamUpRule = worldConfig.opt<String>("beamUpRule");
                 if (!beamUpRule)
                     return std::unexpected(std::move(beamUpRule.error()));
                 if (*beamUpRule) {
@@ -548,7 +548,7 @@ lua_bindings::make_universe_server_callbacks(Root& root, UniverseServer& univers
                         return std::unexpected(std::move(rule.error()));
                     (*worldParameters)->beamUpRule = *rule;
                 }
-                auto disableDeathDrops = worldConfig.get_bool("disableDeathDrops", false);
+                auto disableDeathDrops = worldConfig.get<bool>("disableDeathDrops", false);
                 if (!disableDeathDrops)
                     return std::unexpected(std::move(disableDeathDrops.error()));
                 (*worldParameters)->disableDeathDrops = *disableDeathDrops;

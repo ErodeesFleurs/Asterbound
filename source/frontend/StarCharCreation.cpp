@@ -2,6 +2,7 @@ import star.json_extra;
 import std;
 import star.output_proxy;
 import star.json;
+import star.json_codec;
 import star.xx_hash;
 import star.id_map;
 import star.ordered_map;
@@ -233,7 +234,7 @@ std::expected<void, StarException> CharCreationPane::init_(
         (*assets)->json("/interface/windowconfig/charcreation.config:speciesOrdering");
     if (!speciesConfig)
         return std::unexpected(std::move(speciesConfig.error()));
-    auto speciesList = json_to_string_list(*speciesConfig);
+    auto speciesList = speciesConfig->as<StringList>();
     if (!speciesList)
         return std::unexpected(std::move(speciesList.error()));
     speciesList_ = std::move(*speciesList);
@@ -536,7 +537,7 @@ std::expected<void, StarException> CharCreationPane::changed_() {
         return std::unexpected(std::move(modeButton.error()));
     if (auto result = (*modeButton)->check(); !result)
         return std::unexpected(std::move(result.error()));
-    auto description = (*modeButton)->data().get_string("description", "fail");
+    auto description = (*modeButton)->data().get<String>("description", "fail");
     if (!description)
         return std::unexpected(std::move(description.error()));
     if (auto result = setRequiredLabel("labelMode", *description); !result)

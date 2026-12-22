@@ -4,6 +4,7 @@ import star.assets;
 import star.configuration;
 import star.format;
 import star.json;
+import star.json_codec;
 import star.json_extra;
 import star.list;
 import star.main_mixer;
@@ -55,7 +56,7 @@ std::expected<void, StarException> MainMixer::update(float dt, bool muteSfx, boo
         auto setting = volumeSettings.get(settingName, {});
         if (!setting)
             return std::unexpected(std::move(setting.error()));
-        auto rawVolume = setting->to_float();
+        auto rawVolume = setting->as<float>();
         if (!rawVolume)
             return std::unexpected(std::move(rawVolume.error()));
 
@@ -138,18 +139,15 @@ std::expected<void, StarException> MainMixer::update(float dt, bool muteSfx, boo
         auto sfxConfig = (*assets)->json("/sfx.config");
         if (!sfxConfig)
             return std::unexpected(std::move(sfxConfig.error()));
-        auto distance = sfxConfig->get_float("baseMaxDistance");
+        auto distance = sfxConfig->get<float>("baseMaxDistance");
         if (!distance)
             return std::unexpected(std::move(distance.error()));
         float baseMaxDistance = *distance;
-        auto stereoJson = sfxConfig->get("stereoAdjustmentRange");
-        if (!stereoJson)
-            return std::unexpected(std::move(stereoJson.error()));
-        auto stereo = json_to_vec2f(*stereoJson);
+        auto stereo = sfxConfig->get<Vec2F>("stereoAdjustmentRange");
         if (!stereo)
             return std::unexpected(std::move(stereo.error()));
         Vec2F stereoAdjustmentRange = *stereo;
-        auto gamma = sfxConfig->get_float("attenuationGamma");
+        auto gamma = sfxConfig->get<float>("attenuationGamma");
         if (!gamma)
             return std::unexpected(std::move(gamma.error()));
         float inverseAttenuationGamma = 1.0f / *gamma;

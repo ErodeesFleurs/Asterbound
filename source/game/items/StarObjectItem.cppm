@@ -168,15 +168,13 @@ ObjectItem::create(Root& root, Json const& config, String const& directory,
     auto beam = item->initialize_beam(config);
     if (!beam)
         return std::unexpected(std::move(beam.error()));
-    auto twoHanded = config.get_bool("twoHanded", true);
+    auto twoHanded = config.get<bool>("twoHanded", true);
     if (!twoHanded)
         return std::unexpected(std::move(twoHanded.error()));
     item->set_two_handed(*twoHanded);
     // Retained script storage participates in the existing item stacking contract.
     auto retain =
-        item->instance_value("retainObjectParametersInItem", false).and_then([](Json const& value) {
-            return value.to_bool();
-        });
+        item->instance_value("retainObjectParametersInItem", false).and_then(&Json::as<bool>);
     if (!retain)
         return std::unexpected(std::move(retain.error()));
     if (*retain) {
@@ -239,9 +237,7 @@ std::expected<void, StarException> ObjectItem::fire(FireMode mode, bool shifting
 }
 
 std::expected<String, StarException> ObjectItem::object_name() const {
-    return instance_value("objectName", "<objectName missing>").and_then([](Json const& value) {
-        return value.to_string();
-    });
+    return instance_value("objectName", "<objectName missing>").and_then(&Json::as<String>);
 }
 
 std::expected<Json, StarException> ObjectItem::object_parameters() const {

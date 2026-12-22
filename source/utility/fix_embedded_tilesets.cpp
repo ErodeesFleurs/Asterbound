@@ -56,10 +56,10 @@ repair_tileset(Json tileset, String const& mapPath, String const& tilesetPath) {
         return std::unexpected(std::move(external.error()));
     if (*external)
         return std::optional<Json>{};
-    auto firstGid = tileset.get_uint("firstgid");
+    auto firstGid = tileset.get<std::uint64_t>("firstgid");
     if (!firstGid)
         return std::unexpected(std::move(firstGid.error()));
-    auto tilesetName = tileset.get_string("name");
+    auto tilesetName = tileset.get<String>("name");
     if (!tilesetName)
         return std::unexpected(std::move(tilesetName.error()));
     String filename = File::relative_to(tilesetPath, *tilesetName + ".json");
@@ -79,7 +79,7 @@ repair_tileset(Json tileset, String const& mapPath, String const& tilesetPath) {
 [[nodiscard]]
 std::expected<std::optional<Json>, StarException> repair(Json mapJson, String const& mapPath,
                                                          String const& tilesetPath) {
-    auto tilesets = mapJson.get_array("tilesets");
+    auto tilesets = mapJson.get<JsonArray>("tilesets");
     if (!tilesets)
         return std::unexpected(std::move(tilesets.error()));
     bool changed = false;

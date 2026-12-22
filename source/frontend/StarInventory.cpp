@@ -1,6 +1,7 @@
 import std;
 import star.algorithm;
 import star.json;
+import star.json_codec;
 import star.json_extra;
 import star.xx_hash;
 import star.id_map;
@@ -444,7 +445,7 @@ InventoryPane::initialize_(std::shared_ptr<Player> player,
             if (!configured)
                 return std::unexpected(std::move(configured.error()));
             if (*configured) {
-                auto name = configured->to_string();
+                auto name = configured->as<String>();
                 if (!name)
                     return std::unexpected(std::move(name.error()));
                 auto type = parse_interact_action_type(*name);
@@ -472,7 +473,7 @@ InventoryPane::initialize_(std::shared_ptr<Player> player,
     if (!getResult37)
         return std::unexpected(std::move(getResult37.error()));
     Json itemBagConfig = std::move(*getResult37);
-    auto toObjectResult38 = itemBagConfig.to_object();
+    auto toObjectResult38 = itemBagConfig.as<JsonObject>();
     if (!toObjectResult38)
         return std::unexpected(std::move(toObjectResult38.error()));
     auto bagOrder = std::move(*toObjectResult38).keys();
@@ -485,7 +486,7 @@ InventoryPane::initialize_(std::shared_ptr<Player> player,
                         auto getResult39 = itemBagConfig.get(name);
                         if (!getResult39)
                             return std::unexpected(std::move(getResult39.error()));
-                        auto getIntResult40 = std::move(*getResult39).get_int("order", 0);
+                        auto getIntResult40 = std::move(*getResult39).get<std::int64_t>("order", 0);
                         if (!getIntResult40)
                             return std::unexpected(std::move(getIntResult40.error()));
                         return std::move(*getIntResult40);
@@ -496,7 +497,7 @@ InventoryPane::initialize_(std::shared_ptr<Player> player,
         auto getResult42 = itemBagConfig.get(name);
         if (!getResult42)
             return std::unexpected(std::move(getResult42.error()));
-        auto getStringResult43 = std::move(*getResult42).get_string("itemGrid");
+        auto getStringResult43 = std::move(*getResult42).get<String>("itemGrid");
         if (!getStringResult43)
             return std::unexpected(std::move(getStringResult43.error()));
         auto itemGrid = std::move(*getStringResult43);
@@ -640,7 +641,7 @@ InventoryPane::initialize_(std::shared_ptr<Player> player,
     auto burnConfig = config.get("trashBurnTimeout");
     if (!burnConfig)
         return std::unexpected(std::move(burnConfig.error()));
-    auto burnDuration = std::move(*burnConfig).to_float();
+    auto burnDuration = std::move(*burnConfig).as<float>();
     if (!burnDuration)
         return std::unexpected(std::move(burnDuration.error()));
     trashBurn_ = GameTimer(std::move(*burnDuration));
@@ -695,7 +696,7 @@ InventoryPane::initialize_(std::shared_ptr<Player> player,
         if (!getResult70)
             return std::unexpected(std::move(getResult70.error()));
         auto itemTab = std::move(*getResult70);
-        auto getStringResult71 = itemTab.get_string("itemGrid");
+        auto getStringResult71 = itemTab.get<String>("itemGrid");
         if (!getStringResult71)
             return std::unexpected(std::move(getStringResult71.error()));
         auto fetchChildResult72 = fetch_child<ItemGridWidget>(std::move(*getStringResult71));
@@ -705,14 +706,14 @@ InventoryPane::initialize_(std::shared_ptr<Player> player,
         if (!bagSet)
             return std::unexpected(std::move(bagSet.error()));
         itemGrids_[name] = std::move(*fetchChildResult72);
-        auto getStringResult75 = itemTab.get_string("newItemMarker");
+        auto getStringResult75 = itemTab.get<String>("newItemMarker");
         if (!getStringResult75)
             return std::unexpected(std::move(getStringResult75.error()));
         auto fetchChildResult76 = fetch_child<Widget>(std::move(*getStringResult75));
         if (!fetchChildResult76)
             return std::unexpected(std::move(fetchChildResult76.error()));
         newItemMarkers_[name] = std::move(*fetchChildResult76);
-        auto getStringResult77 = itemTab.get_string("tabButtonData");
+        auto getStringResult77 = itemTab.get<String>("tabButtonData");
         if (!getStringResult77)
             return std::unexpected(std::move(getStringResult77.error()));
         tabButtonData_[name] = std::move(*getStringResult77);
@@ -734,7 +735,7 @@ InventoryPane::initialize_(std::shared_ptr<Player> player,
     auto nameResult83 = player_->name();
     if (!nameResult83)
         return std::unexpected(std::move(nameResult83.error()));
-    auto getStringResult84 = config.get_string("subtitle");
+    auto getStringResult84 = config.get<String>("subtitle");
     if (!getStringResult84)
         return std::unexpected(std::move(getStringResult84.error()));
     auto setTitleResult85 =
@@ -743,7 +744,7 @@ InventoryPane::initialize_(std::shared_ptr<Player> player,
         return std::unexpected(std::move(setTitleResult85.error()));
 
     {
-        auto getBoolResult86 = config.get_bool("alwaysDisplayCosmetics", false);
+        auto getBoolResult86 = config.get<bool>("alwaysDisplayCosmetics", false);
         if (!getBoolResult86)
             return std::unexpected(std::move(getBoolResult86.error()));
         if ((displayingCosmetics_ = alwaysDisplayCosmetics_ = std::move(*getBoolResult86))) {
@@ -777,7 +778,7 @@ InventoryPane::initialize_(std::shared_ptr<Player> player,
     auto getResult91 = std::move(*getResult90).get("pickup");
     if (!getResult91)
         return std::unexpected(std::move(getResult91.error()));
-    auto jsonToStringListResult92 = json_to_string_list(std::move(*getResult91));
+    auto jsonToStringListResult92 = getResult91->as<StringList>();
     if (!jsonToStringListResult92)
         return std::unexpected(std::move(jsonToStringListResult92.error()));
     pickUpSounds_ = std::move(*jsonToStringListResult92);
@@ -787,7 +788,7 @@ InventoryPane::initialize_(std::shared_ptr<Player> player,
     auto getResult94 = std::move(*getResult93).get("putdown");
     if (!getResult94)
         return std::unexpected(std::move(getResult94.error()));
-    auto jsonToStringListResult95 = json_to_string_list(std::move(*getResult94));
+    auto jsonToStringListResult95 = getResult94->as<StringList>();
     if (!jsonToStringListResult95)
         return std::unexpected(std::move(jsonToStringListResult95.error()));
     putDownSounds_ = std::move(*jsonToStringListResult95);
@@ -797,7 +798,7 @@ InventoryPane::initialize_(std::shared_ptr<Player> player,
     auto getResult97 = std::move(*getResult96).get("someup");
     if (!getResult97)
         return std::unexpected(std::move(getResult97.error()));
-    auto jsonToStringListResult98 = json_to_string_list(std::move(*getResult97));
+    auto jsonToStringListResult98 = getResult97->as<StringList>();
     if (!jsonToStringListResult98)
         return std::unexpected(std::move(jsonToStringListResult98.error()));
     someUpSounds_ = std::move(*jsonToStringListResult98);
@@ -807,7 +808,7 @@ InventoryPane::initialize_(std::shared_ptr<Player> player,
     auto getResult100 = std::move(*getResult99).get("somedown");
     if (!getResult100)
         return std::unexpected(std::move(getResult100.error()));
-    auto jsonToStringListResult101 = json_to_string_list(std::move(*getResult100));
+    auto jsonToStringListResult101 = getResult100->as<StringList>();
     if (!jsonToStringListResult101)
         return std::unexpected(std::move(jsonToStringListResult101.error()));
     someDownSounds_ = std::move(*jsonToStringListResult101);
@@ -837,7 +838,7 @@ InventoryPane::create_tooltip(Vec2I const& screenPosition) {
                 auto widgetData = itemSlot->data();
                 if (widgetData && widgetData.type() == Json::Type::Object) {
                     {
-                        auto optStringResult104 = widgetData.opt_string("tooltipText");
+                        auto optStringResult104 = widgetData.opt<String>("tooltipText");
                         if (!optStringResult104)
                             return std::unexpected(std::move(optStringResult104.error()));
                         if (auto text = std::move(*optStringResult104)) {
@@ -1171,7 +1172,7 @@ std::expected<void, StarException> InventoryPane::update_pet_panel_() {
         auto config = (*assets)->json("/interface/windowconfig/playerinventory.config");
         if (!config)
             return std::unexpected(std::move(config.error()));
-        return config->get_string("defaultPetNameLabel");
+        return config->get<String>("defaultPetNameLabel");
     }();
     if (!nameText)
         return std::unexpected(std::move(nameText.error()));

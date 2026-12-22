@@ -178,7 +178,7 @@ std::expected<TextStyle, StarException> canvas_text_style(Json const& sizeOrStyl
                                                           std::optional<String>&& directives) {
     if (sizeOrStyle.is_type(Json::Type::Object))
         return TextStyle::create(sizeOrStyle);
-    auto size = sizeOrStyle.to_uint();
+    auto size = sizeOrStyle.as<std::uint64_t>();
     if (!size)
         return std::unexpected(std::move(size.error()));
     if (!std::in_range<unsigned>(*size))
@@ -1207,7 +1207,7 @@ make_widget_callbacks(GuiContext& context, Widget& widget, std::shared_ptr<GuiRe
                                   object->get().find_ref(std::string_view(fields[i].first));
                               if (!field)
                                   continue;
-                              auto value = field->get().to_bool();
+                              auto value = field->get().as<bool>();
                               if (!value)
                                   return std::unexpected(std::move(value.error()));
                               flags[i] = *value;

@@ -14,7 +14,7 @@ namespace {
 
 std::expected<std::pair<String, TechConfig>, StarException> parse_tech(Json const& config,
                                                                        String const& path) {
-    auto name = config.get_string("name");
+    auto name = config.get<String>("name");
     if (!name)
         return std::unexpected(std::move(name.error()));
     TechConfig tech;

@@ -43,7 +43,7 @@ std::expected<Vec2I, StarException> list_vector(Json const& schema, String const
         return std::unexpected(GuiException::format("Expected two list {} components", field));
     Vec2I result;
     for (std::size_t i = 0; i < 2; ++i) {
-        auto number = components->get()[i].to_int();
+        auto number = components->get()[i].as<std::int64_t>();
         if (!number)
             return std::unexpected(std::move(number.error()));
         if (!std::in_range<int>(*number))
@@ -232,7 +232,7 @@ std::expected<void, StarException> ListWidget::set_schema(Json const& schema) {
                        std::pair{std::string_view("unselectedBG"), std::ref(unselectedBg)},
                        std::pair{std::string_view("hoverBG"), std::ref(hoverBg)},
                        std::pair{std::string_view("disabledBG"), std::ref(disabledBg)}}) {
-        auto value = schema.get_string(entry.first, "");
+        auto value = schema.get<String>(entry.first, "");
         if (!value)
             return schemaError(std::move(value.error()));
         entry.second.get() = std::move(*value);
@@ -244,7 +244,7 @@ std::expected<void, StarException> ListWidget::set_schema(Json const& schema) {
         auto json = (*assets)->json("/interface.config:disabledButton");
         if (!json)
             return schemaError(std::move(json.error()));
-        auto suffix = json->to_string();
+        auto suffix = json->as<String>();
         if (!suffix)
             return schemaError(std::move(suffix.error()));
         disabledBg = unselectedBg + *suffix;

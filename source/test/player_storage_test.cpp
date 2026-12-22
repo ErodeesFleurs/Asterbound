@@ -110,7 +110,7 @@ const GameTestRegistration MODE_PUBLICATION(
                 return;
         }
         auto savedMode = (*player)->disk_store().and_then(
-            [](Json const& save) { return save.get_string("modeType"); });
+            [](Json const& save) { return save.get<String>("modeType"); });
         if (!fixture.check(savedMode && *savedMode == "casual", "only the committed mode is saved"))
             return;
         auto reload = [&](String const& config) {
@@ -542,7 +542,7 @@ const GameTestRegistration
                                "preserve exact integer without passing through double"))
                 return;
             log->record_death();
-            auto saved = log->to_json().get_int("deathCount");
+            auto saved = log->to_json().get<std::int64_t>("deathCount");
             if (!fixture.check(saved && *saved == (count == MAXIMUM ? MAXIMUM : count + 1),
                                "increment and saturate on disk"))
                 return;
@@ -559,7 +559,7 @@ const GameTestRegistration
         for (std::uint64_t bits : {0x7ff0000000000000ULL, 0x7ff8000000000000ULL}) {
             volatile std::uint64_t runtimeBits = bits;
             Json nonfinite(std::bit_cast<double>(std::uint64_t(runtimeBits)));
-            auto stored = nonfinite.to_double();
+            auto stored = nonfinite.as<double>();
             if (!fixture.check(stored && std::bit_cast<std::uint64_t>(*stored) == bits,
                                "retain nonfinite test input bits"))
                 return;
@@ -791,7 +791,7 @@ const GameTestRegistration FACTORY_DEFAULTS(
                                ordered[1].name() == "copperore" &&
                                ordered[2].name() == "dirtmaterial" && ordered[0].count() == 2 &&
                                ordered[2].count() == 3 &&
-                               ordered[2].parameters().get_string("grade") == String("b"),
+                               ordered[2].parameters().get<String>("grade") == String("b"),
                            "duplicate names keep their source order, counts and parameters"))
             return;
         auto noItems = parse("defaultItems", Json());
@@ -820,7 +820,8 @@ const GameTestRegistration FACTORY_LIVE_SETTINGS(
             {"op":"replace","path":"/teleportInStatusEffects","value":["snapshot-arrival",false]},
             {"op":"replace","path":"/blueprintUnlock","value":"Learn <ItemName>"},
             {"op":"remove","path":"/blueprintAlreadyKnown"}
-        ])"), patch));
+        ])"),
+                                     patch));
         auto settings = fixture.root_settings();
         settings.assetSources.push_back(overlay);
         settings.assetsSettings.budget.jsonBytes = 0;
@@ -838,7 +839,7 @@ const GameTestRegistration FACTORY_LIVE_SETTINGS(
         ASSERT_TRUE(made) << made.error().what();
         auto& player = **made;
         auto blueprint = ItemDescriptor::create("perfectlygenericitem", 1,
-                                                 JsonObject{{"shortdescription", "Snapshot"}});
+                                                JsonObject{{"shortdescription", "Snapshot"}});
         ASSERT_TRUE(blueprint);
         ASSERT_EQ(player.add_blueprint(*blueprint), true);
         EXPECT_EQ(player.pull_queued_messages(), List<String>({"Learn Snapshot"}));
@@ -858,7 +859,8 @@ const GameTestRegistration FACTORY_LIVE_SETTINGS(
             {"op":"replace","path":"/nametagColor","value":[11,22,33]},
             {"op":"replace","path":"/teleportInStatusEffects","value":[{"effect":"snapshot-arrival"}]},
             {"op":"replace","path":"/blueprintAlreadyKnown","value":"Known <ItemName>"}
-        ])"), patch));
+        ])"),
+                                     patch));
         ASSERT_TRUE(root.hot_reload());
         auto assets = root.assets();
         ASSERT_TRUE(assets);
@@ -1215,13 +1217,13 @@ const GameTestRegistration
                        EXPECT_FALSE(storage->set_metadata("selection", "new"));
                        auto oldBytes = read_metadata(directory);
                        ASSERT_TRUE(oldBytes);
-                       EXPECT_EQ(oldBytes->get_string("selection"), String("old"));
+                       EXPECT_EQ(oldBytes->get<String>("selection"), String("old"));
                        EXPECT_EQ(storage->get_metadata("selection"), Json("new"));
                        ASSERT_TRUE(File::remove(stage));
                        ASSERT_TRUE(storage->set_metadata("selection", "new"));
                        auto newBytes = read_metadata(directory);
                        ASSERT_TRUE(newBytes);
-                       EXPECT_EQ(newBytes->get_string("selection"), String("new"));
+                       EXPECT_EQ(newBytes->get<String>("selection"), String("new"));
                        ASSERT_TRUE(File::write_file(String("owned collision"), stage));
                        EXPECT_TRUE(storage->set_metadata("selection", "new"));
                        EXPECT_FALSE(storage->set_metadata("explicitNull", Json()));
@@ -1229,7 +1231,7 @@ const GameTestRegistration
                        ASSERT_TRUE(storage->set_metadata("explicitNull", Json()));
                        auto nullBytes = read_metadata(directory);
                        ASSERT_TRUE(nullBytes);
-                       auto object = nullBytes->to_object();
+                       auto object = nullBytes->as<JsonObject>();
                        ASSERT_TRUE(object);
                        EXPECT_TRUE(object->contains("explicitNull"));
                        EXPECT_FALSE(object->contains("missing"));
@@ -1847,8 +1849,8 @@ TEST(PlayerBlueprintsTest, LegacyEntriesRoundTripWithoutChangingLookupIdentity) 
 
     auto expectSave = [&](JsonArray const& expectedKnown, JsonArray const& expectedNew) {
         auto const state = book->to_json();
-        auto knownEntries = state.get_array("knownBlueprints");
-        auto newEntries = state.get_array("newBlueprints");
+        auto knownEntries = state.get<JsonArray>("knownBlueprints");
+        auto newEntries = state.get<JsonArray>("newBlueprints");
         ASSERT_TRUE(knownEntries && newEntries);
         EXPECT_TRUE(std::ranges::is_permutation(*knownEntries, expectedKnown));
         EXPECT_TRUE(std::ranges::is_permutation(*newEntries, expectedNew));
@@ -1889,7 +1891,7 @@ TEST(PlayerBlueprintsTest, BorrowedLoadPreservesRequiredArrayAndDescriptorErrors
                                                 {"newBlueprints",
                                                  JsonObject{{"knownBlueprints", JsonArray{}},
                                                             {"newBlueprints", "wrong"}}}}) {
-        auto expectedError = state.get_array(key);
+        auto expectedError = state.get<JsonArray>(key);
         auto book = PlayerBlueprints::create(state);
         ASSERT_FALSE(expectedError);
         ASSERT_FALSE(book);
@@ -2012,7 +2014,7 @@ const GameTestRegistration VALIDATE_BEFORE_PUBLISH(
         if (!fixture.check(updated &&
                                updated->content.query("identity.name") == Json("Updated alias") &&
                                replacement &&
-                               replacement->content.get_string("uuid") == freshUuid->hex(),
+                               replacement->content.get<String>("uuid") == freshUuid->hex(),
                            "the active alias and the collision-free replacement reached disk"))
             return;
         if (!fixture.check(bool((*storage)->delete_player(*uuid)),

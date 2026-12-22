@@ -246,13 +246,13 @@ std::expected<void, StarException> ScrollBar::set_button_images_(Json const& ima
         auto state = json_detail::require_field(direction->get(), entry.first);
         if (!state)
             return std::unexpected(std::move(state.error()));
-        auto base = state->get().get_string("base");
+        auto base = state->get().get<String>("base");
         if (!base)
             return std::unexpected(std::move(base.error()));
-        auto hover = state->get().get_string("hover");
+        auto hover = state->get().get<String>("hover");
         if (!hover)
             return std::unexpected(std::move(hover.error()));
-        auto pressed = state->get().get_string("pressed");
+        auto pressed = state->get().get<String>("pressed");
         if (!pressed)
             return std::unexpected(std::move(pressed.error()));
         auto configured = entry.second.get().set_images({std::move(*base),
@@ -341,7 +341,7 @@ ScrollArea::create(GuiContext& context, ButtonWidget::Defaults& defaults, Json c
     auto config = (*assets)->json("/interface.config:scrollArea");
     if (!config)
         return std::unexpected(std::move(config.error()));
-    auto advance = config->get_int("buttonAdvance");
+    auto advance = config->get<std::int64_t>("buttonAdvance");
     if (!advance)
         return std::unexpected(std::move(advance.error()));
 

@@ -3,6 +3,7 @@ import star.assets;
 import star.content_runtime;
 import star.format;
 import star.json;
+import star.json_codec;
 import star.json_extra;
 import star.name_generator;
 import star.random;
@@ -38,23 +39,20 @@ PatternedNameGenerator::create(Assets const& assets, ContentRuntime& content,
             auto config = assets.json(file);
             if (!config)
                 return std::unexpected(std::move(config.error()));
-            auto name = config->get_string("name");
+            auto name = config->get<String>("name");
             if (!name)
                 return std::unexpected(std::move(name.error()));
             if (result->markovSources_.contains(*name))
                 return std::unexpected(
                     NameGeneratorException::format("Duplicate name source '{}', config file '{}'",
                                                    *name, file));
-            auto prefixSize = config->get_uint("prefixSize", 1);
+            auto prefixSize = config->get<std::uint64_t>("prefixSize", 1);
             if (!prefixSize)
                 return std::unexpected(std::move(prefixSize.error()));
-            auto endSize = config->get_uint("endSize", 1);
+            auto endSize = config->get<std::uint64_t>("endSize", 1);
             if (!endSize)
                 return std::unexpected(std::move(endSize.error()));
-            auto namesConfig = config->get("sourceNames");
-            if (!namesConfig)
-                return std::unexpected(std::move(namesConfig.error()));
-            auto names = json_to_string_list(*namesConfig);
+            auto names = config->get<StringList>("sourceNames");
             if (!names)
                 return std::unexpected(std::move(names.error()));
             auto source = make_markov_source_(*prefixSize, *endSize, std::move(*names));
@@ -155,7 +153,7 @@ PatternedNameGenerator::process_rule_(JsonArray const& rule, RandomSource& rando
                 return std::unexpected(std::move(value.error()));
             mode = (*value)->utf8();
         }
-        auto configuredTitleCase = meta.get_bool("titleCase", false);
+        auto configuredTitleCase = meta.get<bool>("titleCase", false);
         if (!configuredTitleCase)
             return std::unexpected(std::move(configuredTitleCase.error()));
         titleCase = *configuredTitleCase;
@@ -193,7 +191,7 @@ PatternedNameGenerator::process_rule_(JsonArray const& rule, RandomSource& rando
             }
         }
     } else if (mode == "markov") {
-        auto sourceName = meta.get_string("source");
+        auto sourceName = meta.get<String>("source");
         if (!sourceName)
             return std::unexpected(std::move(sourceName.error()));
         auto foundSource = markovSources_.find_ref(*sourceName);
@@ -208,10 +206,10 @@ PatternedNameGenerator::process_rule_(JsonArray const& rule, RandomSource& rando
         if ((*range)->size() < 2)
             return std::unexpected(
                 NameGeneratorException("Name targetLength must contain two bounds"));
-        auto minimum = (**range)[0].to_uint();
+        auto minimum = (**range)[0].as<std::uint64_t>();
         if (!minimum)
             return std::unexpected(std::move(minimum.error()));
-        auto maximum = (**range)[1].to_uint();
+        auto maximum = (**range)[1].as<std::uint64_t>();
         if (!maximum)
             return std::unexpected(std::move(maximum.error()));
         auto target = random.uniform_uint(*minimum, *maximum);

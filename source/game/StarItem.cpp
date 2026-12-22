@@ -1,4 +1,5 @@
 import star.json;
+import star.json_codec;
 import star.json_extra;
 import star.set;
 import star.string;
@@ -74,7 +75,7 @@ std::expected<void, StarException> Item::initialize(Json config, String director
     parameters_ = std::move(parameters);
     if (!parameters_.is_type(Json::Type::Object))
         return std::unexpected(ItemException("Item parameters not an object"));
-    auto name = config_.get_string("itemName");
+    auto name = config_.get<String>("itemName");
     if (!name)
         return std::unexpected(std::move(name.error()));
     name_ = std::move(*name);
@@ -85,30 +86,22 @@ std::expected<void, StarException> Item::initialize(Json config, String director
     auto defaults = (*assets)->json("/items/defaultParameters.config");
     if (!defaults)
         return std::unexpected(std::move(defaults.error()));
-    auto defaultMaxStack =
-        defaults->get("defaultMaxStack").and_then([](Json const& value) { return value.to_int(); });
+    auto defaultMaxStack = defaults->get("defaultMaxStack").and_then(&Json::as<std::int64_t>);
     if (!defaultMaxStack)
         return std::unexpected(std::move(defaultMaxStack.error()));
-    auto maxStack = instance_value("maxStack", *defaultMaxStack).and_then([](Json const& value) {
-        return value.to_int();
-    });
+    auto maxStack = instance_value("maxStack", *defaultMaxStack).and_then(&Json::as<std::int64_t>);
     if (!maxStack)
         return std::unexpected(std::move(maxStack.error()));
     maxStack_ = *maxStack;
-    auto shortDescription = instance_value("shortdescription", "").and_then([](Json const& value) {
-        return value.to_string();
-    });
+    auto shortDescription = instance_value("shortdescription", "").and_then(&Json::as<String>);
     if (!shortDescription)
         return std::unexpected(std::move(shortDescription.error()));
     shortDescription_ = std::move(*shortDescription);
-    auto description = instance_value("description", "").and_then([](Json const& value) {
-        return value.to_string();
-    });
+    auto description = instance_value("description", "").and_then(&Json::as<String>);
     if (!description)
         return std::unexpected(std::move(description.error()));
     description_ = std::move(*description);
-    auto rarity =
-        instance_value("rarity").and_then([](Json const& value) { return value.to_string(); });
+    auto rarity = instance_value("rarity").and_then(&Json::as<String>);
     if (!rarity)
         return std::unexpected(std::move(rarity.error()));
     auto rarityValue = enum_value<RARITY_NAMES>(*rarity);
@@ -126,7 +119,7 @@ std::expected<void, StarException> Item::initialize(Json config, String director
             if (!array)
                 return std::unexpected(std::move(array.error()));
             for (auto imageConfig : *array) {
-                auto image = imageConfig.opt_string("image");
+                auto image = imageConfig.opt<String>("image");
                 if (!image)
                     return std::unexpected(std::move(image.error()));
                 if (*image) {
@@ -142,7 +135,7 @@ std::expected<void, StarException> Item::initialize(Json config, String director
                 drawables.push_back(std::move(*drawable));
             }
         } else {
-            auto image = icon.to_string();
+            auto image = icon.as<String>();
             if (!image)
                 return std::unexpected(std::move(image.error()));
             auto drawable =
@@ -180,24 +173,18 @@ std::expected<void, StarException> Item::initialize(Json config, String director
         secondaryIconDrawables_.reset();
     }
 
-    auto twoHanded = instance_value("twoHanded", false).and_then([](Json const& value) {
-        return value.to_bool();
-    });
+    auto twoHanded = instance_value("twoHanded", false).and_then(&Json::as<bool>);
     if (!twoHanded)
         return std::unexpected(std::move(twoHanded.error()));
     twoHanded_ = *twoHanded;
     auto defaultPrice = defaults->get("defaultPrice");
     if (!defaultPrice)
         return std::unexpected(std::move(defaultPrice.error()));
-    auto price = instance_value("price", *defaultPrice).and_then([](Json const& value) {
-        return value.to_int();
-    });
+    auto price = instance_value("price", *defaultPrice).and_then(&Json::as<std::int64_t>);
     if (!price)
         return std::unexpected(std::move(price.error()));
     price_ = *price;
-    auto tooltipKind = instance_value("tooltipKind", "").and_then([](Json const& value) {
-        return value.to_string();
-    });
+    auto tooltipKind = instance_value("tooltipKind", "").and_then(&Json::as<String>);
     if (!tooltipKind)
         return std::unexpected(std::move(tooltipKind.error()));
     tooltipKind_ = std::move(*tooltipKind);
@@ -205,46 +192,39 @@ std::expected<void, StarException> Item::initialize(Json config, String director
     if (!largeImage)
         return std::unexpected(std::move(largeImage.error()));
     if (!largeImage->is_null()) {
-        auto image = largeImage->to_string();
+        auto image = largeImage->as<String>();
         if (!image)
             return std::unexpected(std::move(image.error()));
         largeImage_ = AssetPath::relative_to(directory_, *image);
     }
-    auto category = instance_value("category", "").and_then([](Json const& value) {
-        return value.to_string();
-    });
+    auto category = instance_value("category", "").and_then(&Json::as<String>);
     if (!category)
         return std::unexpected(std::move(category.error()));
     category_ = std::move(*category);
     auto pickupSounds = config_.get("pickupSounds", JsonArray{}).and_then([](Json const& value) {
-        return json_to_string_set(value);
+        return value.as<StringSet>();
     });
     if (!pickupSounds)
         return std::unexpected(std::move(pickupSounds.error()));
     pickupSounds_ = std::move(*pickupSounds);
     if (pickupSounds_.empty()) {
         auto sounds = defaults->get("pickupSounds").and_then([](Json const& value) {
-            return json_to_string_set(value);
+            return value.as<StringSet>();
         });
         if (!sounds)
             return std::unexpected(std::move(sounds.error()));
         pickupSounds_ = std::move(*sounds);
     }
-    auto defaultTimeToLive = defaults->get("defaultTimeToLive").and_then([](Json const& value) {
-        return value.to_float();
-    });
+    auto defaultTimeToLive = defaults->get("defaultTimeToLive").and_then(&Json::as<float>);
     if (!defaultTimeToLive)
         return std::unexpected(std::move(defaultTimeToLive.error()));
-    auto timeToLive =
-        instance_value("timeToLive", *defaultTimeToLive).and_then([](Json const& value) {
-            return value.to_float();
-        });
+    auto timeToLive = instance_value("timeToLive", *defaultTimeToLive).and_then(&Json::as<float>);
     if (!timeToLive)
         return std::unexpected(std::move(timeToLive.error()));
     timeToLive_ = *timeToLive;
     auto blueprints =
         instance_value("learnBlueprintsOnPickup", JsonArray{}).and_then([](Json const& value) {
-            return json_to_string_list(value);
+            return value.as<StringList>();
         });
     if (!blueprints)
         return std::unexpected(std::move(blueprints.error()));
@@ -261,7 +241,7 @@ std::expected<void, StarException> Item::initialize(Json config, String director
     if (!collectables)
         return std::unexpected(std::move(collectables.error()));
     for (auto const& pair : *collectables) {
-        auto value = pair.second.to_string();
+        auto value = pair.second.as<String>();
         if (!value)
             return std::unexpected(std::move(value.error()));
         collectablesOnPickup_[pair.first] = std::move(*value);
@@ -514,7 +494,7 @@ std::expected<List<QuestArcDescriptor>, StarException> Item::pickup_quest_templa
 
 std::expected<StringSet, StarException> Item::item_tags() const {
     return config_.get("itemTags", JsonArray{}).and_then([](Json const& value) {
-        return json_to_string_set(value);
+        return value.as<StringSet>();
     });
 }
 
@@ -552,7 +532,7 @@ std::expected<Json, StarException> Item::instance_value_of_type(String const& na
 }
 
 std::expected<Json, StarException> Item::instance_values() const {
-    auto parameters = parameters_.to_object();
+    auto parameters = parameters_.as<JsonObject>();
     if (!parameters)
         return std::unexpected(std::move(parameters.error()));
     return config_.set_all(std::move(*parameters));

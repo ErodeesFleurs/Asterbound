@@ -122,8 +122,8 @@ const GameTestRegistration
             return;
         auto& drop = **thrown;
         auto stored = drop.disk_store();
-        if (!fixture.check(stored && stored->get_bool("eternal") == true &&
-                               stored->get_string("mode") == "Intangible",
+        if (!fixture.check(stored && stored->get<bool>("eternal") == true &&
+                               stored->get<String>("mode") == "Intangible",
                            "thrown descriptor retains lifetime and pickup delay"))
             return;
         if (!fixture.check(bool(drop.update(1.0f / 60, 1)),
@@ -167,14 +167,14 @@ const GameTestRegistration PERSISTENT_SNAPSHOT(
         ASSERT_TRUE(original) << original.error().what();
         auto result = snapshot(setup, (*drop)->entity_id());
         ASSERT_TRUE(result) << result.error().what();
-        EXPECT_EQ(result->get_string("schema"), String("asterbound.entitySnapshot"));
-        EXPECT_EQ(result->get_int("schemaVersion"), 1);
-        EXPECT_EQ(result->get_string("type"), String("itemDrop"));
-        EXPECT_EQ(result->get_int("entityId"), (*drop)->entity_id());
+        EXPECT_EQ(result->get<String>("schema"), String("asterbound.entitySnapshot"));
+        EXPECT_EQ(result->get<std::int64_t>("schemaVersion"), 1);
+        EXPECT_EQ(result->get<String>("type"), String("itemDrop"));
+        EXPECT_EQ(result->get<std::int64_t>("entityId"), (*drop)->entity_id());
         EXPECT_EQ(result->get("position"), json_from_vec2f((*drop)->position()));
-        EXPECT_EQ(result->get_string("authority"), String("master"));
-        EXPECT_EQ(result->get_bool("complete"), true);
-        EXPECT_EQ(result->get_string("format"), String("disk"));
+        EXPECT_EQ(result->get<String>("authority"), String("master"));
+        EXPECT_EQ(result->get<bool>("complete"), true);
+        EXPECT_EQ(result->get<String>("format"), String("disk"));
         auto data = result->get("data");
         ASSERT_TRUE(data);
         auto versioned = VersionedJson::from_json(*data);
@@ -237,10 +237,10 @@ const GameTestRegistration REPLICA_PLAYER_SNAPSHOT(
         ASSERT_TRUE(localDisk) << localDisk.error().what();
         auto result = snapshot(setup, id);
         ASSERT_TRUE(result) << result.error().what();
-        EXPECT_EQ(result->get_string("type"), String("player"));
-        EXPECT_EQ(result->get_string("authority"), String("replica"));
-        EXPECT_EQ(result->get_bool("complete"), false);
-        EXPECT_EQ(result->get_string("format"), String("disk"));
+        EXPECT_EQ(result->get<String>("type"), String("player"));
+        EXPECT_EQ(result->get<String>("authority"), String("replica"));
+        EXPECT_EQ(result->get<bool>("complete"), false);
+        EXPECT_EQ(result->get<String>("format"), String("disk"));
         auto data = result->get("data");
         ASSERT_TRUE(data);
         auto versioned = VersionedJson::from_json(*data);
@@ -256,13 +256,13 @@ const GameTestRegistration REPLICA_PLAYER_SNAPSHOT(
         ASSERT_TRUE(scripts);
         auto properties = versioned->content.get("genericProperties");
         ASSERT_TRUE(properties);
-        EXPECT_EQ(properties->get_string("snapshotLocalReplicaMarker"), String("retained"));
-        auto warnings = result->get_array("warnings");
+        EXPECT_EQ(properties->get<String>("snapshotLocalReplicaMarker"), String("retained"));
+        auto warnings = result->get<JsonArray>("warnings");
         ASSERT_TRUE(warnings);
         ASSERT_FALSE(warnings->empty());
         bool unsynchronizedWarning = false;
         for (auto const& warning : *warnings) {
-            auto text = warning.to_string();
+            auto text = warning.as<String>();
             ASSERT_TRUE(text);
             auto contains = text->contains("not synchronized");
             ASSERT_TRUE(contains) << contains.error().what();
@@ -959,16 +959,16 @@ const GameTestRegistration TRANSIENT_SNAPSHOTS(
             ASSERT_TRUE(baseline) << baseline.error().what();
             auto result = snapshot(setup, entity->entity_id());
             ASSERT_TRUE(result) << result.error().what();
-            EXPECT_EQ(result->get_string("format"), String("net"));
-            EXPECT_EQ(result->get_string("authority"), String("master"));
-            EXPECT_EQ(result->get_bool("complete"), false);
+            EXPECT_EQ(result->get<String>("format"), String("net"));
+            EXPECT_EQ(result->get<String>("authority"), String("master"));
+            EXPECT_EQ(result->get<bool>("complete"), false);
             auto data = result->get("data");
             ASSERT_TRUE(data);
-            EXPECT_EQ(data->get_string("encoding"), String("base64"));
-            EXPECT_EQ(data->get_uint("compatibilityVersion"), rules.version());
-            EXPECT_EQ(data->get_uint("netStateVersion"), baseline->second);
-            auto store = data->get_string("netStore");
-            auto state = data->get_string("netState");
+            EXPECT_EQ(data->get<String>("encoding"), String("base64"));
+            EXPECT_EQ(data->get<std::uint64_t>("compatibilityVersion"), rules.version());
+            EXPECT_EQ(data->get<std::uint64_t>("netStateVersion"), baseline->second);
+            auto store = data->get<String>("netStore");
+            auto state = data->get<String>("netState");
             ASSERT_TRUE(store);
             ASSERT_TRUE(state);
             ASSERT_FALSE(store->empty());
@@ -997,8 +997,8 @@ const GameTestRegistration TRANSIENT_SNAPSHOTS(
             ASSERT_TRUE(movedSnapshot) << movedSnapshot.error().what();
             auto movedData = movedSnapshot->get("data");
             ASSERT_TRUE(movedData);
-            EXPECT_EQ(movedData->get_uint("netStateVersion"), baseline->second);
-            auto movedState = movedData->get_string("netState");
+            EXPECT_EQ(movedData->get<std::uint64_t>("netStateVersion"), baseline->second);
+            auto movedState = movedData->get<String>("netState");
             ASSERT_TRUE(movedState);
             ASSERT_TRUE((*restored)->read_net_state(base64_decode(movedState->utf8()), 0.f, rules));
             EXPECT_EQ((*restored)->position(), entity->position());

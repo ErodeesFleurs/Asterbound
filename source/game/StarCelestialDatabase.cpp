@@ -1,5 +1,6 @@
 import star.json_extra;
 import star.json;
+import star.json_codec;
 import star.rect;
 import star.ordered_map;
 import star.lru_cache;
@@ -148,7 +149,7 @@ CelestialMasterDatabase::init_(std::optional<String> const& databaseFile) {
     auto const& config = *configResult;
     auto configured = [&]() -> std::expected<void, StarException> {
         {
-            auto value = config.get_bool("saveAllChunks", false);
+            auto value = config.get<bool>("saveAllChunks", false);
             if (!value)
                 return std::unexpected(std::move(value.error()));
             chunksAlwaysPersistent_ = *value;
@@ -184,7 +185,7 @@ CelestialMasterDatabase::init_(std::optional<String> const& databaseFile) {
             baseInformation.zCoordRange = *value;
         }
         {
-            auto value = config.get_bool("enforceCoordRange", false);
+            auto value = config.get<bool>("enforceCoordRange", false);
             if (!value)
                 return std::unexpected(std::move(value.error()));
             baseInformation.enforceCoordRange = *value;
@@ -193,13 +194,13 @@ CelestialMasterDatabase::init_(std::optional<String> const& databaseFile) {
         if (!validated)
             return std::unexpected(std::move(validated.error()));
         {
-            auto value = config.get_float("systemProbability");
+            auto value = config.get<float>("systemProbability");
             if (!value)
                 return std::unexpected(std::move(value.error()));
             generationInformation_.systemProbability = *value;
         }
         {
-            auto value = config.get_float("constellationProbability");
+            auto value = config.get<float>("constellationProbability");
             if (!value)
                 return std::unexpected(std::move(value.error()));
             generationInformation_.constellationProbability = *value;
@@ -218,32 +219,32 @@ CelestialMasterDatabase::init_(std::optional<String> const& databaseFile) {
             generationInformation_.constellationMaxTries = *value;
         }
         {
-            auto value = config.get_float("maximumConstellationLineLength");
+            auto value = config.get<float>("maximumConstellationLineLength");
             if (!value)
                 return std::unexpected(std::move(value.error()));
             generationInformation_.maximumConstellationLineLength = *value;
         }
         {
-            auto value = config.get_float("minimumConstellationLineLength");
+            auto value = config.get<float>("minimumConstellationLineLength");
             if (!value)
                 return std::unexpected(std::move(value.error()));
             generationInformation_.minimumConstellationLineLength = *value;
         }
         {
-            auto value = config.get_float("minimumConstellationMagnitude");
+            auto value = config.get<float>("minimumConstellationMagnitude");
             if (!value)
                 return std::unexpected(std::move(value.error()));
             generationInformation_.minimumConstellationMagnitude = *value;
         }
         {
-            auto value = config.get_float("minimumConstellationLineCloseness");
+            auto value = config.get<float>("minimumConstellationLineCloseness");
             if (!value)
                 return std::unexpected(std::move(value.error()));
             generationInformation_.minimumConstellationLineCloseness = *value;
         }
 
         // Sorted maps preserve weighted-pool population order and deterministic generation.
-        auto systemTypes = config.get_object("systemTypes");
+        auto systemTypes = config.get<JsonObject>("systemTypes");
         if (!systemTypes)
             return std::unexpected(std::move(systemTypes.error()));
         for (auto const& pair : Map<String, Json>::from(*systemTypes)) {
@@ -255,18 +256,18 @@ CelestialMasterDatabase::init_(std::optional<String> const& databaseFile) {
                 type.baseParameters = std::move(*value);
             }
             {
-                auto value = pair.second.get_array("variationParameters", JsonArray());
+                auto value = pair.second.get<JsonArray>("variationParameters", JsonArray());
                 if (!value)
                     return std::unexpected(std::move(value.error()));
                 type.variationParameters = std::move(*value);
             }
-            auto regions = pair.second.get_array("orbitRegions", JsonArray());
+            auto regions = pair.second.get<JsonArray>("orbitRegions", JsonArray());
             if (!regions)
                 return std::unexpected(std::move(regions.error()));
             for (auto const& regionJson : *regions) {
                 CelestialOrbitRegion region;
                 {
-                    auto value = regionJson.get_string("regionName");
+                    auto value = regionJson.get<String>("regionName");
                     if (!value)
                         return std::unexpected(std::move(value.error()));
                     region.regionName = std::move(*value);
@@ -278,14 +279,14 @@ CelestialMasterDatabase::init_(std::optional<String> const& databaseFile) {
                     region.orbitRange = std::move(*value);
                 }
                 {
-                    auto value = regionJson.get_float("bodyProbability");
+                    auto value = regionJson.get<float>("bodyProbability");
                     if (!value)
                         return std::unexpected(std::move(value.error()));
                     region.bodyProbability = std::move(*value);
                 }
                 {
                     auto value = regionJson.get("planetaryTypes").and_then([](Json const& value) {
-                        return json_to_weighted_pool<String>(value);
+                        return value.as<WeightedPool<String>>();
                     });
                     if (!value)
                         return std::unexpected(std::move(value.error()));
@@ -293,7 +294,7 @@ CelestialMasterDatabase::init_(std::optional<String> const& databaseFile) {
                 }
                 {
                     auto value = regionJson.get("satelliteTypes").and_then([](Json const& value) {
-                        return json_to_weighted_pool<String>(value);
+                        return value.as<WeightedPool<String>>();
                     });
                     if (!value)
                         return std::unexpected(std::move(value.error()));
@@ -319,13 +320,13 @@ CelestialMasterDatabase::init_(std::optional<String> const& databaseFile) {
                 return std::unexpected(std::move(value.error()));
             generationInformation_.systemTypeBins = std::move(*value);
         }
-        auto planetaryTypes = config.get_object("planetaryTypes");
+        auto planetaryTypes = config.get<JsonObject>("planetaryTypes");
         if (!planetaryTypes)
             return std::unexpected(std::move(planetaryTypes.error()));
         for (auto const& pair : Map<String, Json>::from(*planetaryTypes)) {
             PlanetaryType type;
             {
-                auto value = pair.second.get_float("satelliteProbability");
+                auto value = pair.second.get<float>("satelliteProbability");
                 if (!value)
                     return std::unexpected(std::move(value.error()));
                 type.satelliteProbability = std::move(*value);
@@ -351,14 +352,14 @@ CelestialMasterDatabase::init_(std::optional<String> const& databaseFile) {
                 type.baseParameters = std::move(*value);
             }
             {
-                auto value = pair.second.get_array("variationParameters", JsonArray());
+                auto value = pair.second.get<JsonArray>("variationParameters", JsonArray());
                 if (!value)
                     return std::unexpected(std::move(value.error()));
                 type.variationParameters = std::move(*value);
             }
             generationInformation_.planetaryTypes[pair.first] = std::move(type);
         }
-        auto satelliteTypes = config.get_object("satelliteTypes");
+        auto satelliteTypes = config.get<JsonObject>("satelliteTypes");
         if (!satelliteTypes)
             return std::unexpected(std::move(satelliteTypes.error()));
         for (auto const& pair : Map<String, Json>::from(*satelliteTypes)) {
@@ -370,13 +371,13 @@ CelestialMasterDatabase::init_(std::optional<String> const& databaseFile) {
                 type.baseParameters = std::move(*value);
             }
             {
-                auto value = pair.second.get_array("variationParameters", JsonArray());
+                auto value = pair.second.get<JsonArray>("variationParameters", JsonArray());
                 if (!value)
                     return std::unexpected(std::move(value.error()));
                 type.variationParameters = std::move(*value);
             }
             {
-                auto value = pair.second.get_object("orbitParameters", JsonObject());
+                auto value = pair.second.get<JsonObject>("orbitParameters", JsonObject());
                 if (!value)
                     return std::unexpected(std::move(value.error()));
                 type.orbitParameters = std::move(*value);
@@ -396,7 +397,7 @@ CelestialMasterDatabase::init_(std::optional<String> const& databaseFile) {
         auto const& names = *namesResult;
         {
             auto value = names.get("planetarySuffixes").and_then([](Json const& value) {
-                return json_to_string_list(value);
+                return value.as<StringList>();
             });
             if (!value)
                 return std::unexpected(std::move(value.error()));
@@ -404,21 +405,21 @@ CelestialMasterDatabase::init_(std::optional<String> const& databaseFile) {
         }
         {
             auto value = names.get("satelliteSuffixes").and_then([](Json const& value) {
-                return json_to_string_list(value);
+                return value.as<StringList>();
             });
             if (!value)
                 return std::unexpected(std::move(value.error()));
             generationInformation_.satelliteSuffixes = std::move(*value);
         }
         {
-            auto entries = names.get_array("systemPrefixNames");
+            auto entries = names.get<JsonArray>("systemPrefixNames");
             if (!entries)
                 return std::unexpected(std::move(entries.error()));
             for (auto const& entry : *entries) {
-                auto weight = entry.get_float(0);
+                auto weight = entry.get<float>(0);
                 if (!weight)
                     return std::unexpected(std::move(weight.error()));
-                auto name = entry.get_string(1);
+                auto name = entry.get<String>(1);
                 if (!name)
                     return std::unexpected(std::move(name.error()));
                 auto inserted =
@@ -428,14 +429,14 @@ CelestialMasterDatabase::init_(std::optional<String> const& databaseFile) {
             }
         }
         {
-            auto entries = names.get_array("systemNames");
+            auto entries = names.get<JsonArray>("systemNames");
             if (!entries)
                 return std::unexpected(std::move(entries.error()));
             for (auto const& entry : *entries) {
-                auto weight = entry.get_float(0);
+                auto weight = entry.get<float>(0);
                 if (!weight)
                     return std::unexpected(std::move(weight.error()));
-                auto name = entry.get_string(1);
+                auto name = entry.get<String>(1);
                 if (!name)
                     return std::unexpected(std::move(name.error()));
                 auto inserted =
@@ -445,14 +446,14 @@ CelestialMasterDatabase::init_(std::optional<String> const& databaseFile) {
             }
         }
         {
-            auto entries = names.get_array("systemSuffixNames");
+            auto entries = names.get<JsonArray>("systemSuffixNames");
             if (!entries)
                 return std::unexpected(std::move(entries.error()));
             for (auto const& entry : *entries) {
-                auto weight = entry.get_float(0);
+                auto weight = entry.get<float>(0);
                 if (!weight)
                     return std::unexpected(std::move(weight.error()));
-                auto name = entry.get_string(1);
+                auto name = entry.get<String>(1);
                 if (!name)
                     return std::unexpected(std::move(name.error()));
                 auto inserted =
@@ -520,7 +521,7 @@ CelestialMasterDatabase::init_(std::optional<String> const& databaseFile) {
             return std::unexpected(std::move(manualCommit.error()));
     }
     {
-        auto value = config.get_float("commitInterval");
+        auto value = config.get<float>("commitInterval");
         if (!value)
             return std::unexpected(assets->with_asset_context(std::move(value.error()),
                                                               "/celestial.config",
@@ -805,9 +806,7 @@ CelestialMasterDatabase::scan_systems(RectI const& region,
                                      if (contains_system(region, pair.first.vec2())) {
                                          if (includedTypes) {
                                              auto type = pair.second.get_parameter("typeName", "")
-                                                             .and_then([](Json const& value) {
-                                                                 return value.to_string();
-                                                             });
+                                                             .and_then(&Json::as<String>);
                                              if (!type)
                                                  return std::unexpected(std::move(type.error()));
                                              if (!includedTypes->contains(*type))
@@ -1016,10 +1015,7 @@ CelestialMasterDatabase::produce_chunk_(Vec2I const& chunkIndex) const {
             return std::unexpected(std::move(information.error()));
         if (*information) {
             auto& system = **information;
-            auto magnitude =
-                system.first.get_parameter("magnitude").and_then([](Json const& value) {
-                    return value.to_float();
-                });
+            auto magnitude = system.first.get_parameter("magnitude").and_then(&Json::as<float>);
             if (!magnitude)
                 return std::unexpected(std::move(magnitude.error()));
             chunk.systemParameters[location] = std::move(system.first);
@@ -1043,7 +1039,7 @@ CelestialMasterDatabase::produce_system_(RandomSource& random, Vec3I const& loca
         return std::unexpected(std::move(selector.error()));
     float typeSelector = *selector;
     auto typeName = binned_choice_from_json(generationInformation_.systemTypeBins, typeSelector, "")
-                        .and_then([](Json const& value) { return value.to_string(); });
+                        .and_then(&Json::as<String>);
     if (!typeName)
         return std::unexpected(std::move(typeName.error()));
     if (typeName->empty())
@@ -1287,7 +1283,7 @@ CelestialSlaveDatabase::create(std::shared_ptr<Assets const> const& assets, Rand
         return std::unexpected(assets->with_asset_context(std::move(config.error()),
                                                           "/celestial.config",
                                                           "Loading celestial configuration"));
-    auto timeout = config->get_float("requestTimeout");
+    auto timeout = config->get<float>("requestTimeout");
     if (!timeout)
         return std::unexpected(assets->with_asset_context(std::move(timeout.error()),
                                                           "/celestial.config",
@@ -1549,9 +1545,7 @@ CelestialSlaveDatabase::scan_systems(RectI const& region,
                                  continue;
                              if (includedTypes) {
                                  auto type = parameters.get_parameter("typeName", "")
-                                                 .and_then([](Json const& value) {
-                                                     return value.to_string();
-                                                 });
+                                                 .and_then(&Json::as<String>);
                                  if (!type)
                                      return std::unexpected(std::move(type.error()));
                                  if (!includedTypes->contains(*type))

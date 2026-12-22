@@ -211,7 +211,7 @@ WorldClient::ClientReplication::request_drops(ClientScene const& scene, Json con
         // Clear requestedDrops every so often in case of entity id reuse or
         // desyncs etc
         {
-            auto result168 = config.get_int("itemRequestReset");
+            auto result168 = config.get<std::int64_t>("itemRequestReset");
             if (!result168)
                 return std::unexpected(std::move(result168.error()));
             if (scene.current_step() % (std::move(*result168)) == 0) {
@@ -328,7 +328,7 @@ std::expected<void, StarException> WorldClient::ClientReplication::queue_updates
     packets.push_back(std::make_shared<StepUpdatePacket>(scene.elapsed()));
 
     if (!clientStateUpdatePeriod_) {
-        auto period = config.get_int("worldClientStateUpdateDelta");
+        auto period = config.get<std::int64_t>("worldClientStateUpdateDelta");
         if (!period)
             return std::unexpected(std::move(period.error()));
         if (*period <= 0)

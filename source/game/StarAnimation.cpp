@@ -1,4 +1,6 @@
 import star.json;
+import star.json_codec;
+import star.vector;
 import star.json_extra;
 import star.string;
 import star.data_stream;
@@ -53,7 +55,7 @@ std::expected<Animation::Preparation, StarException> Animation::prepare_(Root& r
     String sourceDirectory;
     if (directory.empty()) {
         if (config.is_type(Json::Type::String)) {
-            auto path = config.to_string();
+            auto path = config.as<String>();
             if (!path)
                 return std::unexpected(std::move(path.error()));
             sourceDirectory = AssetPath::directory(*path);
@@ -70,14 +72,14 @@ std::expected<Animation::Preparation, StarException> Animation::prepare_(Root& r
     if (!fetched)
         return std::unexpected(std::move(fetched.error()));
     config = std::move(*fetched);
-    auto modeName = config.get_string("mode", "endAndDisappear");
+    auto modeName = config.get<String>("mode", "endAndDisappear");
     if (!modeName)
         return std::unexpected(std::move(modeName.error()));
     auto mode = enum_value<MODE_NAMES>(*modeName);
     if (!mode)
         return std::unexpected(std::move(mode.error()));
     animation.mode_ = *mode;
-    auto base = config.get_string("frames", "");
+    auto base = config.get<String>("frames", "");
     if (!base)
         return std::unexpected(std::move(base.error()));
     if (!base->empty()) {
@@ -92,7 +94,7 @@ std::expected<Animation::Preparation, StarException> Animation::prepare_(Root& r
 
     auto positiveCount = [&](String const& field,
                              std::int64_t maximum) -> std::expected<std::int64_t, StarException> {
-        auto value = config.get_double(field, 1.0);
+        auto value = config.get<double>(field, 1.0);
         if (!value)
             return std::unexpected(
                 std::move(value.error()).with_context("Reading Animation " + field.utf8()));
@@ -106,7 +108,7 @@ std::expected<Animation::Preparation, StarException> Animation::prepare_(Root& r
     if (!frameCount)
         return std::unexpected(std::move(frameCount.error()));
     animation.frameCount_ = static_cast<int>(*frameCount);
-    auto cycle = config.get_float("animationCycle", 1.0);
+    auto cycle = config.get<float>("animationCycle", 1.0);
     if (!cycle)
         return std::unexpected(
             std::move(cycle.error()).with_context("Reading Animation animationCycle"));
@@ -117,7 +119,7 @@ std::expected<Animation::Preparation, StarException> Animation::prepare_(Root& r
     animation.frameDuration_ = *cycle / animation.frameCount_;
     if (animation.frameDuration_ == 0)
         return std::unexpected(StarException("Animation animationCycle / frameNumber underflows"));
-    auto loops = config.get_float("loops", 1.0);
+    auto loops = config.get<float>("loops", 1.0);
     if (!loops)
         return std::unexpected(std::move(loops.error()).with_context("Reading Animation loops"));
     if (!is_finite(*loops) || *loops < 0)
@@ -125,7 +127,7 @@ std::expected<Animation::Preparation, StarException> Animation::prepare_(Root& r
     animation.duration_ = *cycle * *loops;
     if (!is_finite(animation.duration_))
         return std::unexpected(StarException("Animation animationCycle * loops overflows"));
-    auto angle = config.get_float("angle", 0.0f);
+    auto angle = config.get<float>("angle", 0.0f);
     if (!angle)
         return std::unexpected(std::move(angle.error()));
     if (!is_finite(*angle))
@@ -135,7 +137,7 @@ std::expected<Animation::Preparation, StarException> Animation::prepare_(Root& r
     if (!offsetConfig)
         return std::unexpected(std::move(offsetConfig.error()));
     if (*offsetConfig) {
-        auto offset = json_to_vec2f((*offsetConfig)->get());
+        auto offset = json_decode<Vec2F>((*offsetConfig)->get());
         if (!offset)
             return std::unexpected(
                 std::move(offset.error()).with_context("Reading Animation offset"));
@@ -144,11 +146,11 @@ std::expected<Animation::Preparation, StarException> Animation::prepare_(Root& r
                 StarException("Animation offset components must fit in finite floats"));
         animation.offset_ = *offset;
     }
-    auto centered = config.get_bool("centered", true);
+    auto centered = config.get<bool>("centered", true);
     if (!centered)
         return std::unexpected(std::move(centered.error()));
     animation.centered_ = *centered;
-    auto processing = config.get_string("processing", "");
+    auto processing = config.get<String>("processing", "");
     if (!processing)
         return std::unexpected(std::move(processing.error()));
     animation.processing_ = std::move(*processing);
@@ -157,7 +159,7 @@ std::expected<Animation::Preparation, StarException> Animation::prepare_(Root& r
         return std::unexpected(std::move(colorConfig.error()));
     animation.color_ = Color::PALETTE_WHITE;
     if (*colorConfig) {
-        auto color = json_to_color(**colorConfig);
+        auto color = json_decode<Color>(**colorConfig);
         if (!color)
             return std::unexpected(std::move(color.error()));
         animation.color_ = *color;

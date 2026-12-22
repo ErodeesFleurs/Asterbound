@@ -157,13 +157,13 @@ void push_json_value(lua_State& state, Json const& value) {
             lua_pushnil(&state);
             return;
         case Json::Type::Bool:
-            lua_pushboolean(&state, *value.to_bool());
+            lua_pushboolean(&state, *value.as<bool>());
             return;
         case Json::Type::Int:
-            lua_pushinteger(&state, *value.to_int());
+            lua_pushinteger(&state, *value.as<std::int64_t>());
             return;
         case Json::Type::Float:
-            lua_pushnumber(&state, *value.to_double());
+            lua_pushnumber(&state, *value.as<double>());
             return;
         case Json::Type::String:
             {

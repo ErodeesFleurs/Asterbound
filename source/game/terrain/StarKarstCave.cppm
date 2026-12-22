@@ -97,23 +97,23 @@ std::string_view const KarstCaveSelector::NAME = "karstcave";
 std::expected<std::shared_ptr<KarstCaveSelector>, StarException>
 KarstCaveSelector::create(Json const& config, TerrainSelectorParameters const& parameters) {
     auto result = std::make_shared<KarstCaveSelector>(ConstructionKey{}, config, parameters);
-    auto sectorSize = config.get_uint("sectorSize", 64);
+    auto sectorSize = config.get<std::uint64_t>("sectorSize", 64);
     if (!sectorSize)
         return std::unexpected(std::move(sectorSize.error()));
     result->sectorSize_ = *sectorSize;
-    auto layerResolution = config.get_int("layerResolution");
+    auto layerResolution = config.get<std::int64_t>("layerResolution");
     if (!layerResolution)
         return std::unexpected(std::move(layerResolution.error()));
     result->layerResolution_ = *layerResolution;
-    auto layerDensity = config.get_float("layerDensity");
+    auto layerDensity = config.get<float>("layerDensity");
     if (!layerDensity)
         return std::unexpected(std::move(layerDensity.error()));
     result->layerDensity_ = *layerDensity;
-    auto bufferHeight = config.get_int("bufferHeight");
+    auto bufferHeight = config.get<std::int64_t>("bufferHeight");
     if (!bufferHeight)
         return std::unexpected(std::move(bufferHeight.error()));
     result->bufferHeight_ = *bufferHeight;
-    auto caveTaperPoint = config.get_float("caveTaperPoint");
+    auto caveTaperPoint = config.get<float>("caveTaperPoint");
     if (!caveTaperPoint)
         return std::unexpected(std::move(caveTaperPoint.error()));
     result->caveTaperPoint_ = *caveTaperPoint;
@@ -131,11 +131,11 @@ KarstCaveSelector::create(Json const& config, TerrainSelectorParameters const& p
         return std::unexpected(std::move(caveFloor.error()));
     result->worldWidth_ = parameters.worldWidth;
     result->seed_ = parameters.seed;
-    auto layerCacheSize = config.get_uint("layerPerlinsCacheSize", 16);
+    auto layerCacheSize = config.get<std::uint64_t>("layerPerlinsCacheSize", 16);
     if (!layerCacheSize)
         return std::unexpected(std::move(layerCacheSize.error()));
     result->layerCache_.set_capacity(*layerCacheSize);
-    auto sectorCacheSize = config.get_uint("sectorCacheSize", 16);
+    auto sectorCacheSize = config.get<std::uint64_t>("sectorCacheSize", 16);
     if (!sectorCacheSize)
         return std::unexpected(std::move(sectorCacheSize.error()));
     result->sectorCache_.set_capacity(*sectorCacheSize);

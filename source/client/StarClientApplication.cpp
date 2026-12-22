@@ -13,6 +13,7 @@ import star.world_lua_bindings;
 import star.memory;
 import star.xx_hash;
 import star.json;
+import star.json_codec;
 import star.json_extra;
 import star.time;
 import star.file;
@@ -494,34 +495,29 @@ std::expected<void, StarException> ClientApplication::application_init_() {
         return std::unexpected(std::move(configResult.error()));
     auto const& configuration = *configResult;
     auto settings = configuration->current_configuration();
-    auto windowedSize = settings.get("windowedResolution", {}).and_then(json_to_vec2u);
+    auto windowedSize = settings.get("windowedResolution", {}).and_then(json_decode<Vec2U>);
     if (!windowedSize)
         return std::unexpected(std::move(windowedSize.error()));
-    auto fullscreenSize = settings.get("fullscreenResolution", {}).and_then(json_to_vec2u);
+    auto fullscreenSize = settings.get("fullscreenResolution", {}).and_then(json_decode<Vec2U>);
     if (!fullscreenSize)
         return std::unexpected(std::move(fullscreenSize.error()));
-    auto fullscreen =
-        settings.get("fullscreen", {}).and_then([](Json const& value) { return value.to_bool(); });
+    auto fullscreen = settings.get("fullscreen", {}).and_then(&Json::as<bool>);
     if (!fullscreen)
         return std::unexpected(std::move(fullscreen.error()));
-    auto borderless =
-        settings.get("borderless", {}).and_then([](Json const& value) { return value.to_bool(); });
+    auto borderless = settings.get("borderless", {}).and_then(&Json::as<bool>);
     if (!borderless)
         return std::unexpected(std::move(borderless.error()));
-    auto maximized =
-        settings.get("maximized", {}).and_then([](Json const& value) { return value.to_bool(); });
+    auto maximized = settings.get("maximized", {}).and_then(&Json::as<bool>);
     if (!maximized)
         return std::unexpected(std::move(maximized.error()));
     auto controller = settings.get("controllerInput", {}).and_then([](Json const& value) {
-        return value.opt_bool();
+        return value.opt<bool>();
     });
     if (!controller)
         return std::unexpected(std::move(controller.error()));
     controllerInput_ = controller->value_or(false);
 #ifdef STAR_SYSTEM_WINDOWS
-    auto workaround = settings.get("borderlessWorkaround", true).and_then([](Json const& value) {
-        return value.to_bool();
-    });
+    auto workaround = settings.get("borderlessWorkaround", true).and_then(&Json::as<bool>);
     if (!workaround)
         return std::unexpected(std::move(workaround.error()));
     appController->set_borderless_workaround(*workaround);
@@ -544,7 +540,7 @@ std::expected<void, StarException> ClientApplication::application_init_() {
     if (!configuredRate)
         return std::unexpected(std::move(configuredRate.error()));
     if (*configuredRate) {
-        auto rate = configuredRate->to_float();
+        auto rate = configuredRate->as<float>();
         if (!rate)
             return std::unexpected(std::move(rate.error()));
         if (!is_finite(*rate) || *rate <= 0.0f)
@@ -556,7 +552,7 @@ std::expected<void, StarException> ClientApplication::application_init_() {
     if (!serverRate)
         return std::unexpected(std::move(serverRate.error()));
     if (*serverRate) {
-        auto rate = serverRate->to_float();
+        auto rate = serverRate->as<float>();
         if (!rate)
             return std::unexpected(std::move(rate.error()));
         if (!is_finite(*rate) || *rate <= 0.0f)
@@ -612,14 +608,10 @@ std::expected<void, StarException> ClientApplication::application_init_() {
         io.Fonts->AddFontFromMemoryTTF(immediateFont_.span().data(), immediateFont_.size(), 16,
                                        &config, io.Fonts->GetGlyphRangesDefault());
     }
-    auto minScale = assets->json("/interface.config:minInterfaceScale").and_then([](Json j) {
-        return j.to_float();
-    });
+    auto minScale = assets->json("/interface.config:minInterfaceScale").and_then(&Json::as<float>);
     if (!minScale)
         return std::unexpected(std::move(minScale.error()));
-    auto maxScale = assets->json("/interface.config:maxInterfaceScale").and_then([](Json j) {
-        return j.to_float();
-    });
+    auto maxScale = assets->json("/interface.config:maxInterfaceScale").and_then(&Json::as<float>);
     if (!maxScale)
         return std::unexpected(std::move(maxScale.error()));
     if (!is_finite(*minScale) || !is_finite(*maxScale) || *minScale <= 0 || *maxScale <= 0)
@@ -628,18 +620,16 @@ std::expected<void, StarException> ClientApplication::application_init_() {
     minInterfaceScale_ = *minScale;
     maxInterfaceScale_ = *maxScale;
     auto crossover = assets->json("/interface.config:interfaceCrossoverRes").and_then([](Json j) {
-        return json_to_vec2f(j);
+        return j.as<Vec2F>();
     });
     if (!crossover)
         return std::unexpected(std::move(crossover.error()));
     crossoverRes_ = *crossover;
-    auto title =
-        assets->json("/client.config:windowTitle").and_then([](Json j) { return j.to_string(); });
+    auto title = assets->json("/client.config:windowTitle").and_then(&Json::as<String>);
     if (!title)
         return std::unexpected(std::move(title.error()));
     appController->set_application_title(*title);
-    auto frameSkip =
-        assets->json("/client.config:maxFrameSkip").and_then([](Json j) { return j.to_uint(); });
+    auto frameSkip = assets->json("/client.config:maxFrameSkip").and_then(&Json::as<std::uint64_t>);
     if (!frameSkip)
         return std::unexpected(std::move(frameSkip.error()));
     appController->set_max_frame_skip(*frameSkip);
@@ -705,7 +695,7 @@ std::expected<void, StarException> ClientApplication::render_init_() {
 #ifdef STAR_SYSTEM_LINUX
     if (app_controller()->steam_is_flatpak()) {
         auto shown =
-            config->get("steamFlatpakWarningShown").and_then([](Json j) { return j.opt_bool(); });
+            config->get("steamFlatpakWarningShown").and_then([](Json j) { return j.opt<bool>(); });
         if (!shown)
             return std::unexpected(std::move(shown.error()));
         if (!shown->value_or(false)) {
@@ -716,7 +706,7 @@ std::expected<void, StarException> ClientApplication::render_init_() {
                                .and_then([](auto assets) {
                                    return assets->json("/interface.config:steamFlatpakWarning");
                                })
-                               .and_then([](Json j) { return j.to_string(); });
+                               .and_then(&Json::as<String>);
             if (!message)
                 return std::unexpected(std::move(message.error()));
             auto displayed = errorScreen_->set_message(*message);
@@ -1308,22 +1298,22 @@ constexpr char POST_PROCESS_GROUPS_ROOT[] = "postProcessGroups";
 
 std::expected<ClientApplication::SurfaceEffects, StarException>
 ClientApplication::surface_effects_(Json const& settings) {
-    auto water = settings.get_bool("waterEffects", false);
+    auto water = settings.get<bool>("waterEffects", false);
     if (!water)
         return std::unexpected(std::move(water.error()));
-    auto enhanced = settings.get_bool("enhancedLighting", false);
+    auto enhanced = settings.get<bool>("enhancedLighting", false);
     if (!enhanced)
         return std::unexpected(std::move(enhanced.error()));
-    auto shadows = settings.get_bool("terrainShadows", true);
+    auto shadows = settings.get<bool>("terrainShadows", true);
     if (!shadows)
         return std::unexpected(std::move(shadows.error()));
-    auto bounce = settings.get_bool("terrainBounce", true);
+    auto bounce = settings.get<bool>("terrainBounce", true);
     if (!bounce)
         return std::unexpected(std::move(bounce.error()));
     // Only the active target participates in reload decisions.
     unsigned shadowDivisor = 0;
     if (*enhanced && *shadows) {
-        auto quality = settings.get_int("terrainShadowQuality", 1);
+        auto quality = settings.get<std::int64_t>("terrainShadowQuality", 1);
         if (!quality)
             return std::unexpected(std::move(quality.error()));
         shadowDivisor = 4u >> std::clamp<std::int64_t>(*quality, 0, 2);
@@ -1354,7 +1344,7 @@ std::expected<void, StarException> ClientApplication::render_reload_() {
         return std::unexpected(std::move(configResult.error()));
     auto config = *configResult;
     auto settings = config->current_configuration();
-    auto strict = settings.get_bool("strictShaderCompatibility", false);
+    auto strict = settings.get<bool>("strictShaderCompatibility", false);
     if (!strict)
         return std::unexpected(std::move(strict.error()));
     auto surfaceEffects = surface_effects_(settings);
@@ -1368,7 +1358,7 @@ std::expected<void, StarException> ClientApplication::render_reload_() {
         if (!targets)
             return std::unexpected(std::move(targets.error()));
         if (surfaceEffects->water) {
-            auto buffers = surfaces->get_object("frameBuffers");
+            auto buffers = surfaces->get<JsonObject>("frameBuffers");
             if (!buffers)
                 return std::unexpected(std::move(buffers.error()));
             targets = targets->set_all(std::move(*buffers));
@@ -1456,9 +1446,7 @@ std::expected<void, StarException> ClientApplication::render_reload_() {
     } else {
         postProcessGroups_.clear();
     }
-    auto groups = assets->json("/client.config:postProcessGroups").and_then([](Json j) {
-        return j.to_object();
-    });
+    auto groups = assets->json("/client.config:postProcessGroups").and_then(&Json::as<JsonObject>);
     if (!groups)
         return std::unexpected(std::move(groups.error()));
     for (auto&& [name, definition] : *groups) {
@@ -1467,11 +1455,11 @@ std::expected<void, StarException> ClientApplication::render_reload_() {
         auto groupConfig = groupsConfig->opt(name);
         if (!groupConfig)
             return std::unexpected(std::move(groupConfig.error()));
-        auto enabled = definition.get_bool("enabledDefault", true);
+        auto enabled = definition.get<bool>("enabledDefault", true);
         if (!enabled)
             return std::unexpected(std::move(enabled.error()));
         if (*groupConfig) {
-            enabled = (**groupConfig).get_bool("enabled", *enabled);
+            enabled = (**groupConfig).get<bool>("enabled", *enabled);
             if (!enabled)
                 return std::unexpected(std::move(enabled.error()));
         } else {
@@ -1493,11 +1481,11 @@ std::expected<void, StarException> ClientApplication::render_reload_() {
     if (!layers)
         return std::unexpected(std::move(layers.error()));
     for (auto const& layer : *layers) {
-        auto effects = layer.get("effects").and_then(json_to_string_list);
+        auto effects = layer.get<StringList>("effects");
         if (!effects)
             return std::unexpected(std::move(effects.error()));
         std::optional<std::reference_wrapper<PostProcessGroup>> group;
-        auto groupName = layer.opt_string("group");
+        auto groupName = layer.opt<String>("group");
         if (!groupName)
             return std::unexpected(std::move(groupName.error()));
         if (*groupName) {
@@ -1506,7 +1494,7 @@ std::expected<void, StarException> ClientApplication::render_reload_() {
                 return std::unexpected(std::move(found.error()));
             group = *found;
         }
-        auto label = layer.opt_string("name");
+        auto label = layer.opt<String>("name");
         if (!label)
             return std::unexpected(std::move(label.error()));
         if (*label) {
@@ -1519,14 +1507,14 @@ std::expected<void, StarException> ClientApplication::render_reload_() {
             return std::unexpected(std::move(available.error()));
         if (!*available)
             effects->clear();
-        auto passes = layer.get_uint("passes", 1);
+        auto passes = layer.get<std::uint64_t>("passes", 1);
         if (!passes)
             return std::unexpected(std::move(passes.error()));
         if (*label) {
             if (auto old = livePasses.find(**label); old != livePasses.end())
                 *passes = old->second;
         }
-        auto worldEmission = layer.get_bool("worldEmission", false);
+        auto worldEmission = layer.get<bool>("worldEmission", false);
         if (!worldEmission)
             return std::unexpected(std::move(worldEmission.error()));
         postProcessLayers_.push_back(PostProcessLayer{.effects = std::move(*effects),
@@ -1758,7 +1746,7 @@ std::expected<void, StarException> ClientApplication::prepare_title_services_() 
         return std::unexpected(std::move(alwaysAllow.error()));
     bool allowClipboard = false;
     if (*alwaysAllow) {
-        auto allowed = alwaysAllow->to_bool();
+        auto allowed = alwaysAllow->as<bool>();
         if (!allowed)
             return std::unexpected(std::move(allowed.error()));
         allowClipboard = *allowed;
@@ -1771,7 +1759,7 @@ std::expected<void, StarException> ClientApplication::prepare_title_services_() 
         !installed)
         return installed;
     auto httpEnabled = (*config)->get_path("safe.luaHttp.enabled").and_then([](Json const& value) {
-        return value.opt_bool();
+        return value.opt<bool>();
     });
     if (!httpEnabled)
         return std::unexpected(std::move(httpEnabled.error()));
@@ -1858,14 +1846,10 @@ std::expected<void, StarException> ClientApplication::prepare_title_form_() {
     if (pendingMultiPlayerConnection_ &&
         std::holds_alternative<P2PNetworkingPeerId>(pendingMultiPlayerConnection_->server))
         return titleScreen_->go_to_multi_player_select_character(true);
-    auto address = (*config)->get_path("title.multiPlayerAddress").and_then([](Json const& value) {
-        return value.to_string();
-    });
+    auto address = (*config)->get_path("title.multiPlayerAddress").and_then(&Json::as<String>);
     if (!address)
         return std::unexpected(std::move(address.error()));
-    auto port = (*config)->get_path("title.multiPlayerPort").and_then([](Json const& value) {
-        return value.to_string();
-    });
+    auto port = (*config)->get_path("title.multiPlayerPort").and_then(&Json::as<String>);
     if (!port)
         return std::unexpected(std::move(port.error()));
     if (pendingMultiPlayerConnection_) {
@@ -1877,16 +1861,14 @@ std::expected<void, StarException> ClientApplication::prepare_title_form_() {
         return updated;
     if (auto updated = titleScreen_->set_multi_player_port(*port); !updated)
         return updated;
-    auto account = (*config)->get_path("title.multiPlayerAccount").and_then([](Json const& value) {
-        return value.to_string();
-    });
+    auto account = (*config)->get_path("title.multiPlayerAccount").and_then(&Json::as<String>);
     if (!account)
         return std::unexpected(std::move(account.error()));
     if (auto updated = titleScreen_->set_multi_player_account(*account); !updated)
         return updated;
     auto legacy =
         (*config)->get_path("title.multiPlayerForceLegacy").and_then([](Json const& value) {
-            return value.opt_bool();
+            return value.opt<bool>();
         });
     if (!legacy)
         return std::unexpected(std::move(legacy.error()));
@@ -1910,15 +1892,13 @@ std::expected<void, StarException> ClientApplication::start_session_(MainAppStat
         return std::unexpected(std::move(assets.error()));
     auto loading = (*assets)
                        ->json("/client.config:loadingCinematic")
-                       .and_then([](Json j) { return j.to_string(); })
+                       .and_then(&Json::as<String>)
                        .and_then([&](String path) { return (*assets)->json(path); });
     if (auto loaded = cinematicOverlay_->load_optional(std::move(loading)); !loaded)
         return loaded;
     Json pendingIntro;
     if (!player_->log().intro_complete()) {
-        auto intro = (*assets)->json("/client.config:introCinematic").and_then([](Json j) {
-            return j.to_string();
-        });
+        auto intro = (*assets)->json("/client.config:introCinematic").and_then(&Json::as<String>);
         if (intro)
             pendingIntro =
                 Json(intro->replace_tags(StringMap<String>{{"species", player_->species()}}));
@@ -2022,7 +2002,7 @@ std::expected<bool, StarException> ClientApplication::connect_multi_player_() {
         return false;
     auto mismatch = root_->configuration()
                         .and_then([](auto config) { return config->get("allowAssetsMismatch"); })
-                        .and_then([](Json json) { return json.to_bool(); });
+                        .and_then(&Json::as<bool>);
     if (!mismatch)
         return std::unexpected(std::move(mismatch.error()));
     auto connected =
@@ -2197,7 +2177,7 @@ std::expected<void, StarException> ClientApplication::load_mods_() {
                        .and_then([&](auto config) {
                            return config->get("includeUGC", root_->settings().includeUGC);
                        })
-                       .and_then([](Json j) { return j.to_bool(); });
+                       .and_then(&Json::as<bool>);
     if (!include)
         return std::unexpected(std::move(include.error()));
     if (!service || !*include)
@@ -2229,9 +2209,8 @@ std::expected<void, StarException> ClientApplication::update_mods_(float dt) {
     auto config = root_->configuration();
     if (!config)
         return std::unexpected(std::move(config.error()));
-    auto include = (*config)->get("includeUGC", root_->settings().includeUGC).and_then([](Json j) {
-        return j.to_bool();
-    });
+    auto include =
+        (*config)->get("includeUGC", root_->settings().includeUGC).and_then(&Json::as<bool>);
     if (!include)
         return std::unexpected(std::move(include.error()));
     if (!service || !*include)
@@ -2289,16 +2268,15 @@ std::expected<void, StarException> ClientApplication::update_mods_(float dt) {
     auto assets = root_->assets();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
-    auto shown = (*config)->get("modsWarningShown").and_then([](Json j) { return j.opt_bool(); });
+    auto shown = (*config)->get("modsWarningShown").and_then([](Json j) { return j.opt<bool>(); });
     if (!shown)
         return std::unexpected(std::move(shown.error()));
     if (shown->value_or(false))
         return change_state_(MainAppState::Splash);
     if (auto saved = (*config)->set("modsWarningShown", true); !saved)
         return std::unexpected(std::move(saved.error()));
-    auto message = (*assets)->json("/interface.config:modsWarningMessage").and_then([](Json j) {
-        return j.to_string();
-    });
+    auto message =
+        (*assets)->json("/interface.config:modsWarningMessage").and_then(&Json::as<String>);
     if (!message)
         return std::unexpected(std::move(message.error()));
     if (auto displayed = errorScreen_->set_message(*message); !displayed)
@@ -2408,7 +2386,7 @@ std::expected<void, StarException> ClientApplication::update_title_(float dt) {
                 auto configured = (*config)->get("gameServerPort");
                 if (!configured)
                     return std::unexpected(std::move(configured.error()));
-                auto defaultPort = configured->to_uint();
+                auto defaultPort = configured->as<std::uint64_t>();
                 if (!defaultPort)
                     return titleScreen_
                         ->show_connection_error("port", "Default port is invalid. Enter a port.");
@@ -2551,7 +2529,7 @@ std::expected<void, StarException> ClientApplication::update_running_(float dt) 
                 if (value.is_type(Json::Type::String))
                     activityDetails_ = *value.string_ptr();
                 else if (value.is_type(Json::Type::Array)) {
-                    if (auto tags = json_to_string_list(value))
+                    if (auto tags = value.as<StringList>())
                         activityDetails_ = std::move(*tags);
                 }
                 if (std::holds_alternative<std::monostate>(activityDetails_)) {
@@ -3016,7 +2994,7 @@ ClientApplication::camera_smoothing_settings_() {
     if (!config)
         return std::unexpected(std::move(config.error()));
     auto readSetting = [&](String const& key) -> std::expected<float, StarException> {
-        auto value = config->get_float(key);
+        auto value = config->get<float>(key);
         if (!value)
             return std::unexpected(assets->with_asset_context(std::move(value.error()), path,
                                                               Star::format("Reading '{}'", key)));

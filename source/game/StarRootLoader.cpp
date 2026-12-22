@@ -4,6 +4,7 @@ import star.bi_map;
 import star.file;
 import star.format;
 import star.json;
+import star.json_codec;
 import star.json_extra;
 import star.logging;
 import star.math_common;
@@ -106,11 +107,11 @@ std::expected<T, StarException> read_count(Json const& object, String const& key
     if (*field && !(*field)->get().is_null()) {
         auto const& value = (*field)->get();
         if (value.type() == Json::Type::Int) {
-            auto integer = *value.to_int();
+            auto integer = *value.as<std::int64_t>();
             if (std::in_range<T>(integer))
                 return static_cast<T>(integer);
         } else if (value.type() == Json::Type::Float) {
-            auto number = *value.to_double();
+            auto number = *value.as<double>();
             // An exclusive power of two stays exact even when max(T) rounds up as a double.
             if (is_finite(number) && number >= 0 &&
                 number < std::ldexp(1.0, std::numeric_limits<T>::digits) &&
@@ -125,7 +126,7 @@ std::expected<T, StarException> read_count(Json const& object, String const& key
 }
 
 std::expected<float, StarException> read_seconds(Json const& object, String const& key) {
-    auto number = object.get_double(key);
+    auto number = object.get<double>(key);
     if (!number)
         return std::unexpected(std::move(number.error()).with_context(key.utf8()));
     if (!is_finite(*number) || std::abs(*number) > std::numeric_limits<float>::max())
@@ -143,7 +144,7 @@ std::expected<StringList, StarException> read_string_list(Json const& object, St
             return std::unexpected(JsonException::format("Missing {}", key));
         return StringList{};
     }
-    auto list = json_to_string_list((*field)->get());
+    auto list = json_decode<StringList>((*field)->get());
     if (!list)
         return std::unexpected(std::move(list.error()).with_context(key.utf8()));
     return list;
@@ -194,10 +195,10 @@ std::expected<Assets::Settings, StarException> decode_assets_settings(Json const
     auto workers = read_count<unsigned>(settings, "workerPoolSize");
     if (!workers)
         return std::unexpected(std::move(workers.error()));
-    auto image = settings.opt_string("missingImage");
+    auto image = settings.opt<String>("missingImage");
     if (!image)
         return std::unexpected(std::move(image.error()).with_context("missingImage"));
-    auto audio = settings.opt_string("missingAudio");
+    auto audio = settings.opt<String>("missingAudio");
     if (!audio)
         return std::unexpected(std::move(audio.error()).with_context("missingAudio"));
     auto paths = read_string_list(settings, "pathIgnore", true);
@@ -209,10 +210,10 @@ std::expected<Assets::Settings, StarException> decode_assets_settings(Json const
     auto limits = decode_budget(settings);
     if (!limits)
         return std::unexpected(std::move(limits.error()).with_context("budget"));
-    auto incremental = settings.get_bool("incrementalDiscovery", true);
+    auto incremental = settings.get<bool>("incrementalDiscovery", true);
     if (!incremental)
         return std::unexpected(std::move(incremental.error()).with_context("incrementalDiscovery"));
-    auto automatic = settings.get_bool("autoReload", false);
+    auto automatic = settings.get<bool>("autoReload", false);
     if (!automatic)
         return std::unexpected(std::move(automatic.error()).with_context("autoReload"));
     return Assets::Settings{.assetTimeToLive = *ttl,
@@ -249,10 +250,10 @@ decode_boot_settings(Json const& boot, RootLoader::Defaults const& defaults,
     if (!extraDefaults)
         return std::unexpected(
             std::move(extraDefaults.error()).with_context("defaultConfiguration"));
-    auto storage = boot.get_string("storageDirectory");
+    auto storage = boot.get<String>("storageDirectory");
     if (!storage)
         return std::unexpected(std::move(storage.error()).with_context("storageDirectory"));
-    auto logDirectory = boot.opt_string("logDirectory");
+    auto logDirectory = boot.opt<String>("logDirectory");
     if (!logDirectory)
         return std::unexpected(std::move(logDirectory.error()).with_context("logDirectory"));
     Root::Settings result;
@@ -262,7 +263,7 @@ decode_boot_settings(Json const& boot, RootLoader::Defaults const& defaults,
     auto limit = read_count<std::uint64_t>(boot, "logFileSizeLimit", result.logFileSizeLimit);
     if (!limit)
         return std::unexpected(std::move(limit.error()));
-    auto ugc = boot.get_bool("includeUGC", true);
+    auto ugc = boot.get<bool>("includeUGC", true);
     if (!ugc)
         return std::unexpected(std::move(ugc.error()).with_context("includeUGC"));
     result.assetsSettings = std::move(*assets);

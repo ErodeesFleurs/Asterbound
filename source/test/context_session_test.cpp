@@ -188,7 +188,7 @@ connect_local_peer(UniverseServer& server, Uuid const& uuid, String playerName =
         return std::unexpected(StarException("Local context protocol rejected"));
     JsonObject info{{"openProtocolVersion", OPEN_PROTOCOL_VERSION}};
     if (echoMainWorldBatch) {
-        auto offered = allowed->info.get_bool(MAIN_WORLD_BATCH_CAPABILITY, false);
+        auto offered = allowed->info.get<bool>(MAIN_WORLD_BATCH_CAPABILITY, false);
         if (!offered)
             return std::unexpected(std::move(offered.error()));
         if (*offered)
@@ -959,7 +959,7 @@ const GameTestRegistration PERIODIC_STORAGE_FAILURE(
         ASSERT_FALSE(failure);
         auto periodic = VersionedJson::read_file(settings);
         ASSERT_TRUE(periodic) << periodic.error().what();
-        EXPECT_EQ(periodic->content.get_double("time"), 10.0);
+        EXPECT_EQ(periodic->content.get<double>("time"), 10.0);
 
         ASSERT_TRUE(File::remove_all(index));
         auto closed = server.close();
@@ -967,7 +967,7 @@ const GameTestRegistration PERIODIC_STORAGE_FAILURE(
         EXPECT_EQ(closed.error().what(), failure.error().what());
         auto finalSettings = VersionedJson::read_file(settings);
         ASSERT_TRUE(finalSettings) << finalSettings.error().what();
-        EXPECT_EQ(finalSettings->content.get_double("time"), 20.0);
+        EXPECT_EQ(finalSettings->content.get<double>("time"), 20.0);
         auto finalIndex = VersionedJson::read_file(index);
         ASSERT_TRUE(finalIndex) << finalIndex.error().what();
         EXPECT_EQ(finalIndex->content, Json(JsonObject{}));
@@ -1042,7 +1042,7 @@ const GameTestRegistration STALE_CONTEXT_STORAGE(
         if (!fixture.check(bool(oldFinal),
                            oldFinal ? "read the old final save" : oldFinal.error().what()))
             return;
-        auto oldAdmin = oldFinal->content.get_bool("isAdmin");
+        auto oldAdmin = oldFinal->content.get<bool>("isAdmin");
         fixture.check(oldAdmin && *oldAdmin, "the old final save records administrator state");
         auto changed = server.set_admin(replacement->id, false);
         if (!fixture.check(bool(changed), changed ? "change the replacement's admin state"
@@ -1059,7 +1059,7 @@ const GameTestRegistration STALE_CONTEXT_STORAGE(
         auto saved = VersionedJson::read_file(filename);
         if (!fixture.check(bool(saved), saved ? "read the replacement save" : saved.error().what()))
             return;
-        auto currentAdmin = saved->content.get_bool("isAdmin");
+        auto currentAdmin = saved->content.get<bool>("isAdmin");
         fixture.check(currentAdmin && !*currentAdmin,
                       "the stale candidate does not overwrite the replacement save");
         auto oldRevive = oldFinal->content.get("reviveWarp");
@@ -1125,7 +1125,7 @@ const GameTestRegistration
         ASSERT_TRUE(invited->is_type(Json::Type::Array));
         auto polled = invoke(wingHandlers, "team.pollInvitation", {{"playerUuid", wingUuid.hex()}});
         ASSERT_TRUE(polled) << polled.error().what();
-        EXPECT_EQ(polled->get_string("inviterUuid"), leaderUuid.hex());
+        EXPECT_EQ(polled->get<String>("inviterUuid"), leaderUuid.hex());
         auto accepted =
             invoke(wingHandlers, "team.acceptInvitation",
                    {{"inviterUuid", leaderUuid.hex()}, {"inviteeUuid", wingUuid.hex()}});
@@ -1398,9 +1398,8 @@ const GameTestRegistration WORLD_THREAD_STOP_WAIT(
         ASSERT_TRUE(assets) << assets.error().what();
         auto measureConfig = (*assets)->json("/universe_server.config:updateMeasureWindow");
         ASSERT_TRUE(measureConfig) << measureConfig.error().what();
-        auto window = measureConfig->to_double();
+        auto window = measureConfig->as<double>();
         ASSERT_TRUE(window) << window.error().what();
-
         auto storage = File::ephemeral_file(root.random());
         ASSERT_TRUE(storage) << storage.error().what();
         auto world = WorldServer::create(root, Vec2U(2048, 2048), std::move(*storage));

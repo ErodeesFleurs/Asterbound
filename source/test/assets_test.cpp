@@ -1041,7 +1041,7 @@ const GameTestRegistration DISCOVERY_REOPENS_AFTER_ON_LOAD(
             SCOPED_TRACE(path);
             auto value = (*assets)->json(String(std::string_view(path)));
             ASSERT_TRUE(value) << value.error().what();
-            EXPECT_EQ(value->get_string("origin"), String(std::string_view(origin)));
+            EXPECT_EQ(value->get<String>("origin"), String(std::string_view(origin)));
         }
         EXPECT_TRUE((*assets)->asset_source_path_for_name("After"));
         EXPECT_TRUE((*assets)->asset_source_path_for_name("PakAfter"));
@@ -1644,7 +1644,7 @@ const GameTestRegistration OBJECT_CURSOR_PREVIEW_RANDOM_ISOLATION(
             auto flickering = config->contains("flickerPeriod");
             ASSERT_TRUE(flickering);
             if (*flickering) {
-                auto name = config->get_string("objectName");
+                auto name = config->get<String>("objectName");
                 ASSERT_TRUE(name);
                 objectName = std::move(*name);
                 break;
@@ -2491,7 +2491,7 @@ const GameTestRegistration ASSET_METADATA_LENGTHS(
         expect_batch_matches_scalar(**source, requests);
         auto recovered = (*assets)->json("/mutable.json");
         ASSERT_TRUE(recovered);
-        EXPECT_EQ(recovered->get_int("recovered"), 42);
+        EXPECT_EQ(recovered->get<std::int64_t>("recovered"), 42);
 
         ASSERT_TRUE(File::remove(path));
         auto missing = (*source)->file_size("/mutable.json");
@@ -3294,12 +3294,12 @@ const GameTestRegistration ASSETS_CONST_ANIMATION_CACHES_REFRESH_FRAMES_AND_PART
         EXPECT_EQ(part.activeState->frame, 1u);
         auto partFrame = part.properties.get("partFrame");
         ASSERT_TRUE(partFrame);
-        auto partFrameValue = partFrame->get().to_int();
+        auto partFrameValue = partFrame->get().as<std::int64_t>();
         ASSERT_TRUE(partFrameValue);
         EXPECT_EQ(*partFrameValue, 40);
         auto nextPartFrame = part.nextProperties.get("partFrame");
         ASSERT_TRUE(nextPartFrame);
-        auto nextPartFrameValue = nextPartFrame->get().to_int();
+        auto nextPartFrameValue = nextPartFrame->get().as<std::int64_t>();
         ASSERT_TRUE(nextPartFrameValue);
         EXPECT_EQ(*nextPartFrameValue, 30);
         auto stateResult = frozen.active_state("movement");
@@ -3310,7 +3310,7 @@ const GameTestRegistration ASSETS_CONST_ANIMATION_CACHES_REFRESH_FRAMES_AND_PART
         EXPECT_FLOAT_EQ(state.frameProgress, 0.5f);
         auto stateFrame = state.properties.get("stateFrame");
         ASSERT_TRUE(stateFrame);
-        auto stateFrameValue = stateFrame->get().to_int();
+        auto stateFrameValue = stateFrame->get().as<std::int64_t>();
         ASSERT_TRUE(stateFrameValue);
         EXPECT_EQ(*stateFrameValue, 20);
 
@@ -3330,7 +3330,7 @@ const GameTestRegistration ASSETS_CONST_ANIMATION_CACHES_REFRESH_FRAMES_AND_PART
                 auto frame = active.properties.get("partFrame");
                 if (!frame)
                     return std::unexpected(std::move(frame.error()));
-                auto value = frame->get().to_int();
+                auto value = frame->get().template as<std::int64_t>();
                 if (!value)
                     return std::unexpected(std::move(value.error()));
                 EXPECT_EQ(*value, 40);
@@ -3348,7 +3348,7 @@ const GameTestRegistration ASSETS_CONST_ANIMATION_CACHES_REFRESH_FRAMES_AND_PART
         ASSERT_TRUE(updatedPart);
         auto base = updatedPart->get().properties.get("base");
         ASSERT_TRUE(base);
-        auto baseValue = base->get().to_bool();
+        auto baseValue = base->get().as<bool>();
         ASSERT_TRUE(baseValue);
         EXPECT_FALSE(*baseValue);
         ASSERT_TRUE(animation.set_state_type_enabled("movement", false));
@@ -3777,7 +3777,7 @@ const GameTestRegistration ASSETS_ANIMATION_DURATION_LIMITS(
         for (auto bits : {0x7ff0000000000000ULL, 0x7ff8000000000001ULL}) {
             volatile std::uint64_t input = bits;
             Json cycle(std::bit_cast<double>(static_cast<std::uint64_t>(input)));
-            auto stored = cycle.to_double();
+            auto stored = cycle.as<double>();
             ASSERT_TRUE(stored);
             ASSERT_EQ(std::bit_cast<std::uint64_t>(*stored), bits);
             EXPECT_FALSE(create(1, std::move(cycle), "end"));
@@ -4029,7 +4029,7 @@ const GameTestRegistration EFFECT_DUPLICATE_KINDS(
             auto const& duplicatePath = std::next(paths->get().begin())->string();
             auto duplicate = (*assets)->json(duplicatePath);
             auto kind =
-                duplicate ? duplicate->get_string("kind") : std::unexpected(duplicate.error());
+                duplicate ? duplicate->get<String>("kind") : std::unexpected(duplicate.error());
             if (!GameTest::check(bool(kind), "read the second asset's exact kind spelling"))
                 return;
 
@@ -4318,7 +4318,7 @@ const GameTestRegistration PARTICLE_CATALOG_DUPLICATE_KINDS(
             auto const& duplicatePath = std::next(files->get().begin())->string();
             auto duplicate = (*assets)->json(duplicatePath);
             ASSERT_TRUE(duplicate) << duplicate.error().what();
-            auto duplicateKind = duplicate->get_string("kind");
+            auto duplicateKind = duplicate->get<String>("kind");
             ASSERT_TRUE(duplicateKind) << duplicateKind.error().what();
 
             auto database = (*root)->content().get<ParticleDatabase>();
@@ -5163,7 +5163,7 @@ end
                         continue;
                     }
                     ASSERT_TRUE(loaded) << loaded.error().what();
-                    auto serial = loaded->get_int("serial");
+                    auto serial = loaded->get<std::int64_t>("serial");
                     ASSERT_TRUE(serial);
                     EXPECT_GE(*serial, 1);
                     EXPECT_LE(*serial, 32);
@@ -5173,7 +5173,7 @@ end
             EXPECT_EQ(serials.size(), 31u);
             auto final = (*assets)->json(paths[32]);
             ASSERT_TRUE(final) << final.error().what();
-            auto count = final->get_int("serial");
+            auto count = final->get<std::int64_t>("serial");
             ASSERT_TRUE(count);
             EXPECT_EQ(*count, 33);
             EXPECT_FALSE((*assets)->json(paths[17]));
@@ -5607,7 +5607,7 @@ const GameTestRegistration FRAME_ALIAS_FAILURES(
         ASSERT_TRUE(assets) << assets.error().what();
 
         auto firstAlias = [](String const& text) {
-            return Json::parse(text).value().get_object("aliases").value().begin()->first;
+            return Json::parse(text).value().get<JsonObject>("aliases").value().begin()->first;
         };
         auto checkError = [&](String const& image, StarException const& expected) {
             auto frames = (*assets)->image_frames(image);
@@ -5619,8 +5619,11 @@ const GameTestRegistration FRAME_ALIAS_FAILURES(
         checkError("/cycle.png",
                    AssetException(Star::format("Infinite alias loop detected for alias '{}'",
                                                firstAlias(cycle))));
-        auto badType = Json(7).to_string();
-        auto badContainer = Json(JsonArray{}).to_object();
+        Json badAlias = JsonObject{{"aliases", JsonObject{{"bad", 7}}}};
+        auto badType = badAlias.query<String>("aliases.bad");
+        auto badContainer = Json(JsonObject{{"aliases", JsonArray{}}}).get<JsonObject>("aliases");
+        ASSERT_FALSE(badType);
+        ASSERT_FALSE(badContainer);
         checkError("/bad.png", badType.error());
         checkError("/container.png", badContainer.error());
         AssetException missing("No such frame 'gone' found for alias 'link'");
@@ -5740,7 +5743,7 @@ const GameTestRegistration RELOAD_DURING_LUA_PATCH(
                 (*assets)->hot_reload();
                 auto current = (*assets)->json("/target.json");
                 ASSERT_TRUE(current) << current.error().what();
-                ASSERT_EQ(current->get_int("epoch"), 2);
+                ASSERT_EQ(current->get<std::int64_t>("epoch"), 2);
                 if (worker)
                     ASSERT_TRUE((*assets)->queue_jsons(StringList{"/fence.json"}));
                 gate->resume.release();
@@ -5760,7 +5763,7 @@ const GameTestRegistration RELOAD_DURING_LUA_PATCH(
                 ASSERT_TRUE(File::write_file(String(R"({"value":2})"), dependency));
                 auto nested = (*assets)->json("/dependency.json");
                 ASSERT_TRUE(nested) << nested.error().what();
-                EXPECT_EQ(nested->get_int("value"), 2);
+                EXPECT_EQ(nested->get<std::int64_t>("value"), 2);
             }
         }
     });
@@ -6055,8 +6058,8 @@ const GameTestRegistration ASSETS_LOAD_GROUP_INVALIDATES_RESULTS(
         ASSERT_TRUE(assets) << assets.error().what();
         auto observed = (*assets)->json("/observed.json");
         ASSERT_TRUE(observed) << observed.error().what();
-        EXPECT_EQ(observed->get_int("replaced"), 2);
-        EXPECT_EQ(observed->get_int("repaired"), 3);
+        EXPECT_EQ(observed->get<std::int64_t>("replaced"), 2);
+        EXPECT_EQ(observed->get<std::int64_t>("repaired"), 3);
     });
 
 const GameTestRegistration ASSETS_FAILURE_CACHE_RELOAD(
@@ -6090,7 +6093,7 @@ const GameTestRegistration ASSETS_FAILURE_CACHE_RELOAD(
         ASSERT_TRUE(AssetWorkerTestAccess::drain(**assets));
         auto following = (*assets)->json("/following.json");
         ASSERT_TRUE(following);
-        EXPECT_EQ(following->get_int("following"), 17);
+        EXPECT_EQ(following->get<std::int64_t>("following"), 17);
         auto cached = (*assets)->json("/failure.json");
         ASSERT_FALSE(cached);
         EXPECT_EQ(cached.error().diagnostic_summary()->reason, reason);
@@ -6099,7 +6102,7 @@ const GameTestRegistration ASSETS_FAILURE_CACHE_RELOAD(
         ASSERT_TRUE(AssetWorkerTestAccess::drain(**assets));
         auto recovered = (*assets)->json("/failure.json");
         ASSERT_TRUE(recovered);
-        EXPECT_EQ(recovered->get_int("recovered"), 42);
+        EXPECT_EQ(recovered->get<std::int64_t>("recovered"), 42);
     });
 
 const GameTestRegistration RECOVERABLE_DATABASE_PROVIDER(
@@ -6216,7 +6219,7 @@ const GameTestRegistration
             auto json = (*assets)->json("/emotes.config");
             ASSERT_TRUE(json);
             // The legacy constructor iterated a copy, so ties use the copied object's order.
-            auto groups = json->get_object("emoteBindings");
+            auto groups = json->get<JsonObject>("emoteBindings");
             ASSERT_TRUE(groups);
             for (String const& message : List<String>{"",
                                                       "ABC",
@@ -6257,10 +6260,10 @@ const GameTestRegistration
                                                 : HumanoidEmote::Blabbering;
                 float best = -1;
                 for (auto const& [name, group] : *groups) {
-                    auto bindings = group.to_array();
+                    auto bindings = group.as<JsonArray>();
                     ASSERT_TRUE(bindings);
                     for (auto const& binding : *bindings) {
-                        auto text = binding.to_string();
+                        auto text = binding.as<String>();
                         ASSERT_TRUE(text);
                         auto position = message.find(*text);
                         ASSERT_TRUE(position);
@@ -6302,9 +6305,8 @@ const GameTestRegistration
         auto assets = Assets::create(logger, fixture.root().random(), fixture.root().log_map(),
                                      settings, {*directory});
         ASSERT_TRUE(assets);
-        auto binding = (*assets)
-                           ->json("/emotes.config:emoteBindings.Happy[0]")
-                           .and_then([](Json const& value) { return value.to_string(); });
+        auto binding =
+            (*assets)->json("/emotes.config:emoteBindings.Happy[0]").and_then(&Json::as<String>);
         ASSERT_TRUE(binding);
         EXPECT_EQ(*binding, String(std::string("za\xff")));
         auto processor = EmoteProcessor::create(**assets);

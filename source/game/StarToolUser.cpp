@@ -192,16 +192,16 @@ ToolUser::ToolUser(Root& root)
     auto config = (*assets)->json("/player.config");
     if (!config)
         return std::unexpected(std::move(config.error()));
-    auto radius = config->get_float("initialBeamGunRadius");
+    auto radius = config->get<float>("initialBeamGunRadius");
     if (!radius)
         return std::unexpected(std::move(radius.error()));
-    auto border = config->get_int("previewGlowBorder");
+    auto border = config->get<std::int64_t>("previewGlowBorder");
     if (!border)
         return std::unexpected(std::move(border.error()));
-    auto inner = config->get_float("objectPreviewInnerAlpha");
+    auto inner = config->get<float>("objectPreviewInnerAlpha");
     if (!inner)
         return std::unexpected(std::move(inner.error()));
-    auto outer = config->get_float("objectPreviewOuterAlpha");
+    auto outer = config->get<float>("objectPreviewOuterAlpha");
     if (!outer)
         return std::unexpected(std::move(outer.error()));
     beamGunRadius_ = *radius;
@@ -954,7 +954,7 @@ ToolUser::receive_message(String const& message, bool localMessage, JsonArray co
         return std::unexpected(
             ToolUserItemException("Cannot query beam radius without a tool owner"));
     auto bonus =
-        user_->get().status_controller().status_property("bonusBeamGunRadius", 0).to_float();
+        user_->get().status_controller().status_property("bonusBeamGunRadius", 0).as<float>();
     if (!bonus)
         return std::unexpected(std::move(bonus.error()));
     return beamGunRadius_ + *bonus;

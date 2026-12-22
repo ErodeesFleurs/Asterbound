@@ -2,6 +2,7 @@ import std;
 import star.algorithm;
 import star.json_extra;
 import star.json;
+import star.json_codec;
 import star.bi_map;
 import star.vector;
 import star.rect;
@@ -78,8 +79,8 @@ std::expected<void, StarException> Pane::initialize_pane() {
     if (!config)
         return std::unexpected(std::move(config.error()));
     auto field = [&](String const& key) { return json_detail::require_field(*config, key); };
-    auto offset = [](auto value) { return json_to_vec2i(value.get()); };
-    auto color = [](auto value) { return json_to_color(value.get()); };
+    auto offset = [](auto value) { return json_decode<Vec2I>(value.get()); };
+    auto color = [](auto value) { return json_decode<Color>(value.get()); };
     auto style =
         field("paneTextStyle").and_then([](auto value) { return TextStyle::create(value.get()); });
     if (!style)

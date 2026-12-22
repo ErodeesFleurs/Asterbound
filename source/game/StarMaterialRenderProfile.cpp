@@ -7,6 +7,7 @@ import star.format;
 import star.game_types;
 import star.image_metadata_database;
 import star.json;
+import star.json_codec;
 import star.json_extra;
 import star.list;
 import star.map;
@@ -43,7 +44,7 @@ std::expected<Vec2F, StarException> parse_stride(Json const& config, String cons
     if (!value)
         return std::unexpected(std::move(value.error()));
     if (*value)
-        return json_to_vec2f((*value)->get());
+        return json_decode<Vec2F>((*value)->get());
     return Vec2F(0, 0);
 }
 
@@ -83,7 +84,7 @@ std::expected<Vec2I, StarException> parse_match_position(Json const& config) {
 
     Vec2I position;
     for (std::size_t axis = 0; axis != 2; ++axis) {
-        auto coordinate = (*components->container)[axis].to_int();
+        auto coordinate = (*components->container)[axis].as<std::int64_t>();
         if (!coordinate)
             return std::unexpected(std::move(coordinate.error()));
         constexpr auto LIMIT = MATERIAL_RENDER_PROFILE_MAX_NEIGHBOR_DISTANCE;
@@ -98,7 +99,7 @@ std::expected<Vec2I, StarException> parse_match_position(Json const& config) {
 }
 
 std::expected<MaterialRule, StarException> parse_rule(Json const& config) {
-    auto joinName = config.get_string("join", "all");
+    auto joinName = config.get<String>("join", "all");
     if (!joinName)
         return std::unexpected(std::move(joinName.error()));
     auto join = enum_value<MATERIAL_JOIN_TYPE_NAMES>(*joinName);
@@ -116,10 +117,10 @@ std::expected<MaterialRule, StarException> parse_rule(Json const& config) {
         return std::unexpected(std::move(entriesArray.error()));
     result.entries.reserve(entriesArray->container->size());
     for (auto const& entryConfig : *entriesArray) {
-        auto inverse = entryConfig.get_bool("inverse", false);
+        auto inverse = entryConfig.get<bool>("inverse", false);
         if (!inverse)
             return std::unexpected(std::move(inverse.error()));
-        auto name = entryConfig.get_string("type");
+        auto name = entryConfig.get<String>("type");
         if (!name)
             return std::unexpected(std::move(name.error()));
         auto kind = maybe_enum_value<RULE_KIND_NAMES>(*name);
@@ -138,7 +139,7 @@ std::expected<MaterialRule, StarException> parse_rule(Json const& config) {
                 break;
             case RuleKind::EqualsSelf:
                 {
-                    auto matchHue = entryConfig.get_bool("matchHue", false);
+                    auto matchHue = entryConfig.get<bool>("matchHue", false);
                     if (!matchHue)
                         return std::unexpected(std::move(matchHue.error()));
                     result.entries.push_back({MaterialRule::RuleEqualsSelf{*matchHue}, *inverse});
@@ -146,8 +147,8 @@ std::expected<MaterialRule, StarException> parse_rule(Json const& config) {
                 }
             case RuleKind::EqualsId:
                 {
-                    auto id =
-                        checked_unsigned<std::uint16_t>(entryConfig.get_uint("id"), "EqualsId.id");
+                    auto id = checked_unsigned<std::uint16_t>(entryConfig.get<std::uint64_t>("id"),
+                                                              "EqualsId.id");
                     if (!id)
                         return std::unexpected(std::move(id.error()));
                     result.entries.push_back({MaterialRule::RuleEqualsId{*id}, *inverse});
@@ -155,7 +156,7 @@ std::expected<MaterialRule, StarException> parse_rule(Json const& config) {
                 }
             case RuleKind::PropertyEquals:
                 {
-                    auto propertyName = entryConfig.get_string("propertyName");
+                    auto propertyName = entryConfig.get<String>("propertyName");
                     if (!propertyName)
                         return std::unexpected(std::move(propertyName.error()));
                     auto value = entryConfig.get("propertyValue");
@@ -200,25 +201,26 @@ private:
 };
 
 std::expected<void, StarException> MaterialProfileCompiler::compile_settings_(Json const& spec) {
-    auto transparent = spec.get_bool("lightTransparent", false);
+    auto transparent = spec.get<bool>("lightTransparent", false);
     if (!transparent)
         return std::unexpected(std::move(transparent.error()));
-    auto foreground = spec.get_bool("foregroundLightTransparent", *transparent);
+    auto foreground = spec.get<bool>("foregroundLightTransparent", *transparent);
     if (!foreground)
         return std::unexpected(std::move(foreground.error()));
     profile_.foregroundLightTransparent = *foreground;
-    auto background = spec.get_bool("backgroundLightTransparent", *transparent);
+    auto background = spec.get<bool>("backgroundLightTransparent", *transparent);
     if (!background)
         return std::unexpected(std::move(background.error()));
     profile_.backgroundLightTransparent = *background;
 
-    auto multiColored = spec.get_bool("multiColored", false);
+    auto multiColored = spec.get<bool>("multiColored", false);
     if (!multiColored)
         return std::unexpected(std::move(multiColored.error()));
     if (*multiColored) {
-        auto count = checked_unsigned<std::uint8_t>(spec.get_uint("colorVariants",
-                                                                  MAX_MATERIAL_COLOR_VARIANT + 1),
-                                                    "colorVariants");
+        auto count =
+            checked_unsigned<std::uint8_t>(spec.get<std::uint64_t>("colorVariants",
+                                                                   MAX_MATERIAL_COLOR_VARIANT + 1),
+                                           "colorVariants");
         if (!count)
             return std::unexpected(std::move(count.error()));
         profile_.colorVariants = *count;
@@ -233,20 +235,20 @@ std::expected<void, StarException> MaterialProfileCompiler::compile_settings_(Js
             return std::unexpected(std::move(entries.error()));
         profile_.colorDirectives.reserve(entries->container->size());
         for (auto const& entry : *entries) {
-            auto text = entry.to_string();
+            auto text = entry.as<String>();
             if (!text)
                 return std::unexpected(std::move(text.error()));
             profile_.colorDirectives.emplace_back(*text);
         }
     }
 
-    auto occludesBehind = spec.get_bool("occludesBelow", true);
+    auto occludesBehind = spec.get<bool>("occludesBelow", true);
     if (!occludesBehind)
         return std::unexpected(std::move(occludesBehind.error()));
     profile_.occludesBehind = *occludesBehind;
 
     // The storage width is independent of the renderer's mod-layer sort bit.
-    auto zLevel = checked_unsigned<std::uint32_t>(spec.get_uint("zLevel", 0), "zLevel");
+    auto zLevel = checked_unsigned<std::uint32_t>(spec.get<std::uint64_t>("zLevel", 0), "zLevel");
     if (!zLevel)
         return std::unexpected(std::move(zLevel.error()));
     profile_.zLevel = *zLevel;
@@ -254,7 +256,7 @@ std::expected<void, StarException> MaterialProfileCompiler::compile_settings_(Js
     auto lightConfig = spec.get("radiantLight", JsonArray{0, 0, 0});
     if (!lightConfig)
         return std::unexpected(std::move(lightConfig.error()));
-    auto light = json_to_vec3b(*lightConfig);
+    auto light = lightConfig->as<Vec3B>();
     if (!light)
         return std::unexpected(std::move(light.error()));
     profile_.radiantLight = Color::rgb(*light).to_rgb_f();
@@ -270,7 +272,7 @@ std::expected<void, StarException> MaterialProfileCompiler::compile_settings_(Js
         auto absorption = optConfig.get("absorption");
         if (!absorption)
             return std::unexpected(std::move(absorption.error()));
-        auto absVec = json_to_vec3f(*absorption);
+        auto absVec = absorption->as<Vec3F>();
         if (!absVec)
             return std::unexpected(std::move(absVec.error()));
         if (!is_finite((*absVec)[0]) || !is_finite((*absVec)[1]) || !is_finite((*absVec)[2]) ||
@@ -279,7 +281,7 @@ std::expected<void, StarException> MaterialProfileCompiler::compile_settings_(Js
                 "opticalProperties absorption must be finite and non-negative"));
         optical.absorption = *absVec;
 
-        auto reflectivity = optConfig.get_double("reflectivity", 0.5);
+        auto reflectivity = optConfig.get<double>("reflectivity", 0.5);
         if (!reflectivity)
             return std::unexpected(std::move(reflectivity.error()));
         optical.reflectivity = static_cast<float>(*reflectivity);
@@ -288,7 +290,7 @@ std::expected<void, StarException> MaterialProfileCompiler::compile_settings_(Js
             return std::unexpected(MaterialRenderProfileException(
                 "opticalProperties reflectivity must be finite and in [0, 1]"));
 
-        auto specularity = optConfig.get_double("specularity", 0.25);
+        auto specularity = optConfig.get<double>("specularity", 0.25);
         if (!specularity)
             return std::unexpected(std::move(specularity.error()));
         optical.specularity = static_cast<float>(*specularity);
@@ -297,7 +299,7 @@ std::expected<void, StarException> MaterialProfileCompiler::compile_settings_(Js
             return std::unexpected(MaterialRenderProfileException(
                 "opticalProperties specularity must be finite and in [0, 1]"));
 
-        auto chromatic = optConfig.get_bool("chromaticTransmission", false);
+        auto chromatic = optConfig.get<bool>("chromaticTransmission", false);
         if (!chromatic)
             return std::unexpected(std::move(chromatic.error()));
         optical.chromaticTransmission = *chromatic;
@@ -305,7 +307,7 @@ std::expected<void, StarException> MaterialProfileCompiler::compile_settings_(Js
         profile_.opticalProperties = std::move(optical);
     }
 
-    auto representative = spec.get_string("representativePiece");
+    auto representative = spec.get<String>("representativePiece");
     if (!representative)
         return std::unexpected(std::move(representative.error()));
     profile_.representativePiece = std::move(*representative);
@@ -343,10 +345,10 @@ MaterialProfileCompiler::compile_pieces_(ImageMetadataDatabase const& imageMetad
     if (pieces->container->empty())
         return {};
 
-    auto defaultTexture = spec.get_string("texture");
+    auto defaultTexture = spec.get<String>("texture");
     if (!defaultTexture)
         return std::unexpected(std::move(defaultTexture.error()));
-    auto defaultVariants = spec.get_uint("variants", 1);
+    auto defaultVariants = spec.get<std::uint64_t>("variants", 1);
     if (!defaultVariants)
         return std::unexpected(std::move(defaultVariants.error()));
     auto colorRows = std::size_t(profile_.colorVariants) + 1;
@@ -357,13 +359,13 @@ MaterialProfileCompiler::compile_pieces_(ImageMetadataDatabase const& imageMetad
         MaterialRenderPiece piece;
         piece.pieceId = profile_.compiledPieces_.size();
         piece.lastColor_ = profile_.colorVariants;
-        auto texture = pieceConfig.opt_string("texture");
+        auto texture = pieceConfig.opt<String>("texture");
         if (!texture)
             return std::unexpected(std::move(texture.error()));
         piece.texture = AssetPath::relative_to(relativePath,
                                                texture->has_value() ? **texture : *defaultTexture);
 
-        auto count = pieceConfig.opt_uint("variants");
+        auto count = pieceConfig.opt<std::uint64_t>("variants");
         if (!count)
             return std::unexpected(std::move(count.error()));
         auto variants = count->value_or(*defaultVariants);
@@ -375,10 +377,10 @@ MaterialProfileCompiler::compile_pieces_(ImageMetadataDatabase const& imageMetad
         piece.variantCount_ = static_cast<unsigned>(variants);
         auto rectangleCount = static_cast<std::size_t>(variants) * colorRows;
 
-        auto size = pieceConfig.get("textureSize").and_then(json_to_vec2f);
+        auto size = pieceConfig.get<Vec2F>("textureSize");
         if (!size)
             return std::unexpected(std::move(size.error()));
-        auto position = pieceConfig.get("texturePosition").and_then(json_to_vec2f);
+        auto position = pieceConfig.get<Vec2F>("texturePosition");
         if (!position)
             return std::unexpected(std::move(position.error()));
         auto variantStride = parse_stride(pieceConfig, "variantStride");
@@ -427,7 +429,7 @@ MaterialProfileCompiler::compile_points_(Json const& spec) {
         auto position = parse_match_position(*positionConfig);
         if (!position)
             return std::unexpected(std::move(position.error()));
-        auto name = point.get_string(1);
+        auto name = point.get<String>(1);
         if (!name)
             return std::unexpected(std::move(name.error()));
         auto rule = ruleIndices_.get(*name);
@@ -445,7 +447,7 @@ MaterialProfileCompiler::compile_placements_(Json const& spec) {
         return std::unexpected(std::move(placements.error()));
     Range range{profile_.compiledPlacements_.size(), placements->container->size()};
     for (auto const& placement : *placements) {
-        auto name = placement.get_string(0);
+        auto name = placement.get<String>(0);
         if (!name)
             return std::unexpected(std::move(name.error()));
         auto pieceIndex = profile_.pieceIndices_.get(*name);
@@ -454,7 +456,7 @@ MaterialProfileCompiler::compile_placements_(Json const& spec) {
         auto positionConfig = placement.get(1);
         if (!positionConfig)
             return std::unexpected(std::move(positionConfig.error()));
-        auto position = json_to_vec2f(*positionConfig);
+        auto position = positionConfig->as<Vec2F>();
         if (!position)
             return std::unexpected(std::move(position.error()));
         profile_.compiledPlacements_.push_back({pieceIndex->get(), *position});
@@ -498,7 +500,7 @@ MaterialProfileCompiler::compile_match_(Json const& config) {
     if (*subMatches && !(*subMatches)->get().is_null()) {
         auto const& listConfig = (*subMatches)->get();
         if (listConfig.is_type(Json::Type::String)) {
-            auto name = listConfig.to_string();
+            auto name = listConfig.as<String>();
             if (!name)
                 return std::unexpected(std::move(name.error()));
             auto range = namedMatches_.get(*name);
@@ -514,7 +516,7 @@ MaterialProfileCompiler::compile_match_(Json const& config) {
         }
     }
 
-    auto layer = config.opt_string("requiredLayer");
+    auto layer = config.opt<String>("requiredLayer");
     if (!layer)
         return std::unexpected(std::move(layer.error()));
     if (*layer) {
@@ -523,15 +525,15 @@ MaterialProfileCompiler::compile_match_(Json const& config) {
             return std::unexpected(std::move(value.error()));
         match.requiredLayer = *value;
     }
-    auto haltOnMatch = config.get_bool("haltOnMatch", false);
+    auto haltOnMatch = config.get<bool>("haltOnMatch", false);
     if (!haltOnMatch)
         return std::unexpected(std::move(haltOnMatch.error()));
     match.haltOnMatch = *haltOnMatch;
-    auto haltOnSubMatch = config.get_bool("haltOnSubMatch", false);
+    auto haltOnSubMatch = config.get<bool>("haltOnSubMatch", false);
     if (!haltOnSubMatch)
         return std::unexpected(std::move(haltOnSubMatch.error()));
     match.haltOnSubMatch = *haltOnSubMatch;
-    auto occlude = config.opt_bool("occlude");
+    auto occlude = config.opt<bool>("occlude");
     if (!occlude)
         return std::unexpected(std::move(occlude.error()));
     match.occlude = *occlude;
@@ -566,7 +568,7 @@ MaterialProfileCompiler::compile_named_matches_(Json const& spec) {
         return std::unexpected(std::move(matches.error()));
     namedMatches_.reserve(matches->container->size());
     for (auto const& entry : *matches) {
-        auto name = entry.get_string(0);
+        auto name = entry.get<String>(0);
         if (!name)
             return std::unexpected(std::move(name.error()));
         auto listConfig = entry.get(1);

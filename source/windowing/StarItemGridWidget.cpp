@@ -3,6 +3,7 @@ import star.memory;
 import star.casting;
 import star.math_common;
 import star.json;
+import star.json_codec;
 import star.json_extra;
 import star.vector;
 import star.input_event;
@@ -61,13 +62,13 @@ ItemGridWidget::create(GuiContext& context, std::shared_ptr<ItemBag const> bag,
     if (!config)
         return std::unexpected(std::move(config.error()));
     auto area = json_detail::require_field(*config, "itemDraggableArea").and_then([](auto value) {
-        return json_to_recti(value.get());
+        return json_decode<RectI>(value.get());
     });
     if (!area)
         return std::unexpected(std::move(area.error()));
     auto offset = [&](std::string_view key) {
         return json_detail::require_field(*config, key).and_then([](auto value) {
-            return json_to_vec2i(value.get());
+            return json_decode<Vec2I>(value.get());
         });
     };
     auto durability = offset("itemIconDurabilityOffset");

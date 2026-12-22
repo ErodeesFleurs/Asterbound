@@ -32,7 +32,7 @@ std::expected<std::shared_ptr<FuelWidget>, StarException> FuelWidget::create(Gui
     auto font = config->get("font");
     if (!font)
         return std::unexpected(std::move(font.error()));
-    auto size = font->get_uint("buttonSize");
+    auto size = font->get<std::uint64_t>("buttonSize");
     if (!size)
         return std::unexpected(std::move(size.error()));
     if (!*size || !std::in_range<unsigned>(*size))

@@ -482,7 +482,7 @@ TEST(VisitableWorldParameters, SecondaryRegionListsPreserveSurplusAndRejectShort
 
     auto disk = legacy_terrestrial_disk();
     ASSERT_TRUE(disk) << disk.error().what();
-    auto subRegions = disk->query_array("surfaceLayer.secondarySubRegions");
+    auto subRegions = disk->query<JsonArray>("surfaceLayer.secondarySubRegions");
     ASSERT_TRUE(subRegions) << subRegions.error().what();
     ASSERT_EQ(subRegions->size(), 2u);
     auto tooShort = disk->set_path("surfaceLayer.secondarySubRegions", JsonArray{});

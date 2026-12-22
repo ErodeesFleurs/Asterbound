@@ -3,6 +3,7 @@ import star.memory;
 import std;
 import star.optional;
 import star.json;
+import star.json_codec;
 import star.json_extra;
 import star.color;
 import star.bi_map;
@@ -42,7 +43,7 @@ std::expected<Vec2F, StarException> read_vec2f(Json const& config, String const&
     if (!value)
         return std::unexpected(std::move(value.error()));
     if (*value)
-        return json_to_vec2f((*value)->get());
+        return json_decode<Vec2F>((*value)->get());
     return fallback;
 }
 
@@ -51,7 +52,7 @@ std::expected<Vec2F, StarException> read_vec2f(Json const& config, String const&
 std::expected<Particle, StarException> Particle::create(Root& root, Json const& config,
                                                         String const& path) {
     Particle particle;
-    auto typeName = config.get_string("type", "variance");
+    auto typeName = config.get<String>("type", "variance");
     if (!typeName)
         return std::unexpected(std::move(typeName.error()));
     auto type = enum_value<TYPE_NAMES>(*typeName);
@@ -59,20 +60,20 @@ std::expected<Particle, StarException> Particle::create(Root& root, Json const& 
         return std::unexpected(std::move(type.error()));
     particle.type = *type;
     particle.color = particle.type == Type::Variance ? Color::PALETTE_CLEAR : Color::PALETTE_WHITE;
-    auto size = config.get_float("size", particle.type == Type::Variance ? 0.0f : 1.0f);
+    auto size = config.get<float>("size", particle.type == Type::Variance ? 0.0f : 1.0f);
     if (!size)
         return std::unexpected(std::move(size.error()));
     particle.size = particle.baseSize = *size;
-    auto string = config.get_string("string", "");
+    auto string = config.get<String>("string", "");
     if (!string)
         return std::unexpected(std::move(string.error()));
-    auto animation = config.get_string("animation", std::move(*string));
+    auto animation = config.get<String>("animation", std::move(*string));
     if (!animation)
         return std::unexpected(std::move(animation.error()));
-    auto text = config.get_string("text", std::move(*animation));
+    auto text = config.get<String>("text", std::move(*animation));
     if (!text)
         return std::unexpected(std::move(text.error()));
-    auto image = config.get_string("image", std::move(*text));
+    auto image = config.get<String>("image", std::move(*text));
     if (!image)
         return std::unexpected(std::move(image.error()));
     particle.string = std::move(*image);
@@ -94,7 +95,7 @@ std::expected<Particle, StarException> Particle::create(Root& root, Json const& 
     if (!colorConfig)
         return std::unexpected(std::move(colorConfig.error()));
     if (*colorConfig) {
-        auto color = json_to_color((*colorConfig)->get());
+        auto color = json_decode<Color>((*colorConfig)->get());
         if (!color)
             return std::unexpected(std::move(color.error()));
         particle.color = *color;
@@ -103,16 +104,16 @@ std::expected<Particle, StarException> Particle::create(Root& root, Json const& 
     if (!lightConfig)
         return std::unexpected(std::move(lightConfig.error()));
     if (*lightConfig) {
-        auto light = json_to_color((*lightConfig)->get());
+        auto light = json_decode<Color>((*lightConfig)->get());
         if (!light)
             return std::unexpected(std::move(light.error()));
         particle.light = *light;
     }
-    auto fade = config.get_float("fade", 0.0f);
+    auto fade = config.get<float>("fade", 0.0f);
     if (!fade)
         return std::unexpected(std::move(fade.error()));
     particle.fade = *fade;
-    auto fullbright = config.get_bool("fullbright", false);
+    auto fullbright = config.get<bool>("fullbright", false);
     if (!fullbright)
         return std::unexpected(std::move(fullbright.error()));
     particle.fullbright = *fullbright;
@@ -123,7 +124,7 @@ std::expected<Particle, StarException> Particle::create(Root& root, Json const& 
     auto initialVelocity = config.find("initialVelocity");
     if (!initialVelocity)
         return std::unexpected(std::move(initialVelocity.error()));
-    auto velocity = *initialVelocity ? json_to_vec2f((*initialVelocity)->get())
+    auto velocity = *initialVelocity ? json_decode<Vec2F>((*initialVelocity)->get())
                                      : read_vec2f(config, "velocity");
     if (!velocity)
         return std::unexpected(std::move(velocity.error()));
@@ -137,74 +138,74 @@ std::expected<Particle, StarException> Particle::create(Root& root, Json const& 
     if (!approach)
         return std::unexpected(std::move(approach.error()));
     particle.approach = *approach;
-    auto flip = config.get_bool("flip", false);
+    auto flip = config.get<bool>("flip", false);
     if (!flip)
         return std::unexpected(std::move(flip.error()));
     particle.flip = *flip;
-    auto flippable = config.get_bool("flippable", true);
+    auto flippable = config.get<bool>("flippable", true);
     if (!flippable)
         return std::unexpected(std::move(flippable.error()));
     particle.flippable = *flippable;
-    auto rotation = config.get_float("rotation", 0.0f);
+    auto rotation = config.get<float>("rotation", 0.0f);
     if (!rotation)
         return std::unexpected(std::move(rotation.error()));
     particle.rotation = *rotation * std::numbers::pi / 180.0f;
-    auto angularVelocity = config.get_float("angularVelocity", 0.0f);
+    auto angularVelocity = config.get<float>("angularVelocity", 0.0f);
     if (!angularVelocity)
         return std::unexpected(std::move(angularVelocity.error()));
     particle.angularVelocity = *angularVelocity * std::numbers::pi / 180.0f;
-    auto length = config.get_float("length", 10.0f);
+    auto length = config.get<float>("length", 10.0f);
     if (!length)
         return std::unexpected(std::move(length.error()));
     particle.length = *length;
-    auto actionName = config.get_string("destructionAction", "None");
+    auto actionName = config.get<String>("destructionAction", "None");
     if (!actionName)
         return std::unexpected(std::move(actionName.error()));
     auto action = enum_value<DESTRUCTION_ACTION_NAMES>(*actionName);
     if (!action)
         return std::unexpected(std::move(action.error()));
     particle.destructionAction = *action;
-    auto destructionImage = config.get_string("destructionImage", "");
+    auto destructionImage = config.get<String>("destructionImage", "");
     if (!destructionImage)
         return std::unexpected(std::move(destructionImage.error()));
     if (particle.destructionAction == DestructionAction::Image &&
         !destructionImage->utf8().starts_with('/'))
         *destructionImage = AssetPath::relative_to(path, *destructionImage);
     particle.destructionImage = std::move(*destructionImage);
-    auto destructionTime = config.get_float("destructionTime", 0.0f);
+    auto destructionTime = config.get<float>("destructionTime", 0.0f);
     if (!destructionTime)
         return std::unexpected(std::move(destructionTime.error()));
     particle.destructionTime = *destructionTime;
-    auto timeToLive = config.get_float("timeToLive", 0.0f);
+    auto timeToLive = config.get<float>("timeToLive", 0.0f);
     if (!timeToLive)
         return std::unexpected(std::move(timeToLive.error()));
     particle.timeToLive = *timeToLive;
-    auto layerName = config.get_string("layer", "middle");
+    auto layerName = config.get<String>("layer", "middle");
     if (!layerName)
         return std::unexpected(std::move(layerName.error()));
     auto layer = enum_value<LAYER_NAMES>(*layerName);
     if (!layer)
         return std::unexpected(std::move(layer.error()));
     particle.layer = *layer;
-    auto underwaterOnly = config.get_bool("underwaterOnly", false);
+    auto underwaterOnly = config.get<bool>("underwaterOnly", false);
     if (!underwaterOnly)
         return std::unexpected(std::move(underwaterOnly.error()));
     particle.underwaterOnly = *underwaterOnly;
     auto collidesForeground =
-        config.get_bool("collidesForeground",
-                        particle.layer != Layer::Front || particle.underwaterOnly);
+        config.get<bool>("collidesForeground",
+                         particle.layer != Layer::Front || particle.underwaterOnly);
     if (!collidesForeground)
         return std::unexpected(std::move(collidesForeground.error()));
     particle.collidesForeground = *collidesForeground;
-    auto collidesLiquid = config.get_bool("collidesLiquid", particle.type == Type::Ember);
+    auto collidesLiquid = config.get<bool>("collidesLiquid", particle.type == Type::Ember);
     if (!collidesLiquid)
         return std::unexpected(std::move(collidesLiquid.error()));
     particle.collidesLiquid = *collidesLiquid;
-    auto ignoreWind = config.get_bool("ignoreWind", true);
+    auto ignoreWind = config.get<bool>("ignoreWind", true);
     if (!ignoreWind)
         return std::unexpected(std::move(ignoreWind.error()));
     particle.ignoreWind = *ignoreWind;
-    auto trail = config.get_bool("trail", false);
+    auto trail = config.get<bool>("trail", false);
     if (!trail)
         return std::unexpected(std::move(trail.error()));
     particle.trail = *trail;

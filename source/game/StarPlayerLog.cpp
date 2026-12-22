@@ -3,6 +3,7 @@ import std;
 import star.string;
 import star.set;
 import star.json;
+import star.json_codec;
 import star.json_extra;
 
 import star.player_log;
@@ -19,11 +20,11 @@ std::expected<PlayerLog, StarException> PlayerLog::create(Json const& json) {
         return std::unexpected(
             JsonException("deathCount must be a nonnegative signed 64-bit integer"));
     log.deathCount_ = *deaths;
-    auto playTime = json.get_double("playTime");
+    auto playTime = json.get<double>("playTime");
     if (!playTime)
         return std::unexpected(std::move(playTime.error()));
     log.playTime_ = *playTime;
-    auto introComplete = json.get_bool("introComplete");
+    auto introComplete = json.get<bool>("introComplete");
     if (!introComplete)
         return std::unexpected(std::move(introComplete.error()));
     log.introComplete_ = *introComplete;
@@ -34,7 +35,7 @@ std::expected<PlayerLog, StarException> PlayerLog::create(Json const& json) {
         auto value = json.get(field.first);
         if (!value)
             return std::unexpected(std::move(value.error()));
-        auto strings = json_to_string_set(*value);
+        auto strings = value->as<StringSet>();
         if (!strings)
             return std::unexpected(std::move(strings.error()));
         field.second.get() = std::move(*strings);
@@ -44,7 +45,7 @@ std::expected<PlayerLog, StarException> PlayerLog::create(Json const& json) {
     if (!collections)
         return std::unexpected(std::move(collections.error()));
     for (auto const& entry : *collections) {
-        auto strings = json_to_string_set(entry.second);
+        auto strings = json_decode<StringSet>(entry.second);
         if (!strings)
             return std::unexpected(std::move(strings.error()));
         log.collections_.try_emplace(entry.first, std::move(*strings));

@@ -243,7 +243,7 @@ std::expected<void, StarException> ModUploader::load_directory_impl_() {
                                             "version",       "description",  "tags",
                                             "steamContentId"};
     for (std::size_t i = 0; i < keys.size(); ++i) {
-        auto field = metadata.value(keys[i], "").to_string();
+        auto field = metadata.value(keys[i], "").as<String>();
         if (!field)
             return std::unexpected(
                 StarException(Star::format("Invalid mod metadata field '{}'", keys[i]),
@@ -404,7 +404,7 @@ std::expected<void, StarException> ModUploader::upload_to_steam_impl_(QProgressD
     steamItemCreateResult_.reset();
     steamItemSubmitResult_.reset();
     auto metadata = assetSource_->metadata();
-    auto modIdField = metadata.value("steamContentId", "").to_string();
+    auto modIdField = metadata.value("steamContentId", "").as<String>();
     if (!modIdField)
         return std::unexpected(std::move(modIdField.error()));
     String modIdString = std::move(*modIdField);

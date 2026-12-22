@@ -37,9 +37,12 @@ TEST(AiStateTest, MissingListsDefaultToEmptyIndependently) {
 TEST(AiStateTest, ReportsFirstInvalidEntryBeforeReadingCompletedMissions) {
     auto state = AiState::create(JsonObject{{"availableMissions", JsonArray{"ok", false, 2}},
                                             {"completedMissions", JsonObject{}}});
-    auto firstError = Json(false).to_string();
     ASSERT_FALSE(state);
-    ASSERT_FALSE(firstError);
     EXPECT_TRUE(state.error().is<JsonException>());
-    EXPECT_EQ(state.error().what(), firstError.error().what());
+    auto detail = state.error().diagnostic_summary()->json;
+    ASSERT_TRUE(detail);
+    EXPECT_EQ(detail->path(), "availableMissions[1]");
+    EXPECT_EQ(detail->expected, "string");
+    EXPECT_EQ(detail->actual, "bool");
+    EXPECT_EQ(detail->value, "false");
 }

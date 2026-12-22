@@ -478,7 +478,7 @@ std::expected<std::shared_ptr<Tileset>, StarException> Tileset::create(Root& roo
     auto tileProperties = json.find("tileproperties");
     if (!tileProperties)
         return std::unexpected(std::move(tileProperties.error()));
-    auto count = json.get_int("tilecount");
+    auto count = json.get<std::int64_t>("tilecount");
     if (!count)
         return std::unexpected(std::move(count.error()));
     if (*count < 0)

@@ -2,6 +2,9 @@ import std;
 import star.byte_array;
 import star.format;
 import star.json;
+import star.json_codec;
+import star.rect;
+import star.vector;
 import star.json_extra;
 import star.list;
 import star.math_common;
@@ -54,14 +57,14 @@ std::expected<DeploymentConfig, StarException> DeploymentConfig::parse(Json rawC
             std::move(scriptPaths.error()).with_context("Reading deploymentConfig.scripts"));
     StringList scripts;
     if (*scriptPaths) {
-        auto parsed = json_to_string_list((**scriptPaths).get());
+        auto parsed = json_decode<StringList>((**scriptPaths).get());
         if (!parsed)
             return std::unexpected(
                 std::move(parsed.error()).with_context("Reading deploymentConfig.scripts"));
         scripts = std::move(*parsed);
     }
 
-    auto delta = rawConfig.get_double("scriptDelta", 10);
+    auto delta = rawConfig.get<double>("scriptDelta", 10);
     if (!delta)
         return std::unexpected(
             std::move(delta.error()).with_context("Reading deploymentConfig.scriptDelta"));
@@ -113,10 +116,7 @@ PlayerConfig::create(Root& root, Json const& json) {
         if (!blueprints)
             return std::unexpected(std::move(blueprints.error()));
     }
-    auto boundsConfig = json.get("metaBoundBox");
-    if (!boundsConfig)
-        return std::unexpected(std::move(boundsConfig.error()));
-    auto bounds = json_to_rectf(*boundsConfig);
+    auto bounds = json.get<RectF>("metaBoundBox");
     if (!bounds)
         return std::unexpected(std::move(bounds.error()));
     config->metaBoundBox = *bounds;
@@ -144,7 +144,7 @@ PlayerConfig::create(Root& root, Json const& json) {
           std::pair{std::string_view{"teleportOutTime"}, std::ref(config->teleportOutTime)},
           std::pair{std::string_view{"deployInTime"}, std::ref(config->deployInTime)},
           std::pair{std::string_view{"deployOutTime"}, std::ref(config->deployOutTime)}}) {
-        auto value = json.get_float(field.first);
+        auto value = json.get<float>(field.first);
         if (!value)
             return std::unexpected(std::move(value.error()));
         field.second.get() = *value;
@@ -155,7 +155,7 @@ PlayerConfig::create(Root& root, Json const& json) {
         auto value = json.get(field.first);
         if (!value)
             return std::unexpected(std::move(value.error()));
-        auto vector = json_to_vec2f(*value);
+        auto vector = value->as<Vec2F>();
         if (!vector)
             return std::unexpected(std::move(vector.error()));
         field.second.get() = *vector;
@@ -170,7 +170,7 @@ PlayerConfig::create(Root& root, Json const& json) {
     for (auto const& field :
          {std::pair{std::string_view{"effectsAnimator"}, std::ref(config->effectsAnimator)},
           std::pair{std::string_view{"bodyMaterialKind"}, std::ref(config->bodyMaterialKind)}}) {
-        auto value = json.get_string(field.first);
+        auto value = json.get<String>(field.first);
         if (!value)
             return std::unexpected(std::move(value.error()));
         field.second.get() = std::move(*value);
@@ -183,7 +183,7 @@ PlayerConfig::create(Root& root, Json const& json) {
         if (!contexts)
             return std::unexpected(std::move(contexts.error()));
         for (auto const& entry : **contexts) {
-            auto name = entry.second.to_string();
+            auto name = entry.second.as<String>();
             if (!name)
                 return std::unexpected(std::move(name.error()));
             config->genericScriptContexts[entry.first] = std::move(*name);
@@ -201,7 +201,7 @@ PlayerConfig::create(Root& root, Json const& json) {
           std::pair{std::string_view{"emoteCooldown"}, std::ref(config->emoteCooldown)},
           std::pair{std::string_view{"ageItemsEvery"}, std::ref(config->ageItemsEvery)},
           std::pair{std::string_view{"foodLowThreshold"}, std::ref(config->foodLowThreshold)}}) {
-        auto value = json.get_float(key);
+        auto value = json.get<float>(key);
         if (!value)
             return std::unexpected(
                 std::move(value.error()).with_context(Star::format("Reading {}", key)));
@@ -211,7 +211,7 @@ PlayerConfig::create(Root& root, Json const& json) {
          {std::pair{std::string_view{"walkIntoInteractBias"},
                     std::ref(config->walkIntoInteractBias)},
           std::pair{std::string_view{"blinkInterval"}, std::ref(config->blinkInterval)}}) {
-        auto value = json.get(key).and_then(json_to_vec2f);
+        auto value = json.get(key).and_then(json_decode<Vec2F>);
         if (!value)
             return std::unexpected(
                 std::move(value.error()).with_context(Star::format("Reading {}", key)));
@@ -241,14 +241,15 @@ PlayerConfig::create(Root& root, Json const& json) {
     auto read = [&](String const& key, auto decode) -> decltype(decode(json)) {
         auto value = json_detail::require_field(json, key);
         if (!value)
-            return std::unexpected(AssetException(
-                Star::format("Could not read JSON value /player.config:{}", key), value.error()));
+            return std::unexpected(
+                AssetException(Star::format("Could not read JSON value /player.config:{}", key),
+                               value.error()));
         return decode(value->get()).transform_error([&](StarException error) {
             return std::move(error).with_context(Star::format("Reading /player.config:{}", key));
         });
     };
-    auto message = [](Json const& value) { return value.to_string(); };
-    config->nametagColor = read("nametagColor", json_to_vec3b);
+    auto message = [](Json const& value) { return value.as<String>(); };
+    config->nametagColor = read("nametagColor", json_decode<Vec3B>);
     config->blueprintAlreadyKnown = read("blueprintAlreadyKnown", message);
     config->blueprintUnlock = read("blueprintUnlock", message);
     config->collectableUnlock = read("collectableUnlock", message);

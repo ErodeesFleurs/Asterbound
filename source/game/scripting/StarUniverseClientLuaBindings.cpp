@@ -184,7 +184,7 @@ lua_bindings::make_client_character_callbacks(UniverseClient& universe, std::sto
                                                return std::unexpected(std::move(contexts.error()));
                                            scriptContexts.emplace();
                                            for (auto const& [name, path] : **contexts) {
-                                               auto script = path.to_string();
+                                               auto script = path.as<String>();
                                                if (!script)
                                                    return std::unexpected(
                                                        std::move(script.error()));
@@ -314,14 +314,14 @@ lua_bindings::make_universe_client_thread_callbacks(Root& root, UniverseClient& 
                 if (!hasSeed)
                     return std::unexpected(std::move(hasSeed.error()));
                 if (*hasSeed) {
-                    auto seed = worldConfig.get_uint("seed");
+                    auto seed = worldConfig.get<std::uint64_t>("seed");
                     if (!seed)
                         return std::unexpected(std::move(seed.error()));
                     worldSeed = *seed;
                 } else {
                     worldSeed = root.random().next_u64();
                 }
-                auto worldType = worldConfig.get_string("type");
+                auto worldType = worldConfig.get<String>("type");
                 if (!worldType)
                     return std::unexpected(std::move(worldType.error()));
                 std::expected<std::shared_ptr<VisitableWorldParameters>, StarException>
@@ -330,10 +330,10 @@ lua_bindings::make_universe_client_thread_callbacks(Root& root, UniverseClient& 
                     !terrestrialMatch) {
                     return std::unexpected(std::move(terrestrialMatch.error()));
                 } else if (*terrestrialMatch) {
-                    auto planetType = worldConfig.get_string("planetType");
+                    auto planetType = worldConfig.get<String>("planetType");
                     if (!planetType)
                         return std::unexpected(std::move(planetType.error()));
-                    auto planetSize = worldConfig.get_string("planetSize");
+                    auto planetSize = worldConfig.get<String>("planetSize");
                     if (!planetSize)
                         return std::unexpected(std::move(planetSize.error()));
                     worldParameters = generate_terrestrial_world_parameters(root, *planetType,
@@ -347,7 +347,7 @@ lua_bindings::make_universe_client_thread_callbacks(Root& root, UniverseClient& 
                            !dungeonMatch) {
                     return std::unexpected(std::move(dungeonMatch.error()));
                 } else if (*dungeonMatch) {
-                    auto dungeonWorld = worldConfig.get_string("dungeonWorld");
+                    auto dungeonWorld = worldConfig.get<String>("dungeonWorld");
                     if (!dungeonWorld)
                         return std::unexpected(std::move(dungeonWorld.error()));
                     worldParameters =
@@ -358,12 +358,12 @@ lua_bindings::make_universe_client_thread_callbacks(Root& root, UniverseClient& 
                 }
                 if (!worldParameters)
                     return std::unexpected(std::move(worldParameters.error()));
-                auto level = worldConfig.opt_float("level");
+                auto level = worldConfig.opt<float>("level");
                 if (!level)
                     return std::unexpected(std::move(level.error()));
                 if (*level)
                     (*worldParameters)->threatLevel = **level;
-                auto beamUpRule = worldConfig.opt_string("beamUpRule");
+                auto beamUpRule = worldConfig.opt<String>("beamUpRule");
                 if (!beamUpRule)
                     return std::unexpected(std::move(beamUpRule.error()));
                 if (*beamUpRule) {
@@ -372,7 +372,7 @@ lua_bindings::make_universe_client_thread_callbacks(Root& root, UniverseClient& 
                         return std::unexpected(std::move(rule.error()));
                     (*worldParameters)->beamUpRule = *rule;
                 }
-                auto disableDeathDrops = worldConfig.get_bool("disableDeathDrops", false);
+                auto disableDeathDrops = worldConfig.get<bool>("disableDeathDrops", false);
                 if (!disableDeathDrops)
                     return std::unexpected(std::move(disableDeathDrops.error()));
                 (*worldParameters)->disableDeathDrops = *disableDeathDrops;

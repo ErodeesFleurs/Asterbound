@@ -1,4 +1,5 @@
 import star.json;
+import star.json_codec;
 import star.json_extra;
 import star.bi_map;
 import star.random;
@@ -22,7 +23,7 @@ import star.math_common;
 namespace Star {
 namespace {
 std::expected<BiomeItem, StarException> read_micro_dungeon_names(Json const& value) {
-    auto names = json_to_string_set(value);
+    auto names = value.as<StringSet>();
     if (!names)
         return std::unexpected(std::move(names.error()));
     if (names->empty() || names->contains(String{}))
@@ -71,13 +72,13 @@ std::expected<BiomeItem, StarException> variant_to_biome_item(Assets const& asse
         if (!pairs)
             return std::unexpected(std::move(pairs.error()));
         for (auto const& pair : *pairs) {
-            auto weight = pair.get_float(0);
+            auto weight = pair.get<float>(0);
             if (!weight)
                 return std::unexpected(std::move(weight.error()));
             auto object = pair.get(1);
             if (!object)
                 return std::unexpected(std::move(object.error()));
-            auto name = object->get_string(0);
+            auto name = object->get<String>(0);
             if (!name)
                 return std::unexpected(std::move(name.error()));
             auto parameters = object->get(1);
@@ -90,7 +91,7 @@ std::expected<BiomeItem, StarException> variant_to_biome_item(Assets const& asse
         }
         return BiomeItem{std::move(pool)};
     } else if (tag == "treasureBoxSet") {
-        auto name = value->to_string();
+        auto name = value->as<String>();
         if (!name)
             return std::unexpected(std::move(name.error()));
         return BiomeItem{TreasureBoxSet(std::move(*name))};
@@ -188,13 +189,13 @@ std::expected<TreeCandidates, StarException> prepare_tree_candidates(Root& root,
     auto stemConfig = config.get("treeStemList", JsonArray());
     if (!stemConfig)
         return std::unexpected(std::move(stemConfig.error()));
-    auto stems = json_to_string_list(*stemConfig);
+    auto stems = stemConfig->as<StringList>();
     if (!stems)
         return std::unexpected(std::move(stems.error()));
     auto foliageConfig = config.get("treeFoliageList", JsonArray());
     if (!foliageConfig)
         return std::unexpected(std::move(foliageConfig.error()));
-    auto foliages = json_to_string_list(*foliageConfig);
+    auto foliages = foliageConfig->as<StringList>();
     if (!foliages)
         return std::unexpected(std::move(foliages.error()));
 
@@ -267,7 +268,7 @@ create_tree_item(Root& root, Json const& config, RandomSource& rand,
     if (!stemRandom)
         return std::unexpected(std::move(stemRandom.error()));
     if (firstVariant) {
-        auto limit = config.get_float("treeStemHueShiftMax", 0);
+        auto limit = config.get<float>("treeStemHueShiftMax", 0);
         if (!limit)
             return std::unexpected(std::move(limit.error()));
         candidates.stemHueMax = *limit;
@@ -276,7 +277,7 @@ create_tree_item(Root& root, Json const& config, RandomSource& rand,
     if (!foliageRandom)
         return std::unexpected(std::move(foliageRandom.error()));
     if (firstVariant) {
-        auto limit = config.get_float("treeFoliageHueShiftMax", 0);
+        auto limit = config.get<float>("treeFoliageHueShiftMax", 0);
         if (!limit)
             return std::unexpected(std::move(limit.error()));
         candidates.foliageHueMax = *limit;
@@ -313,16 +314,13 @@ create_item(Root& root, Json const& config, RandomSource& rand, float biomeHueSh
             std::optional<TreeCandidates>& treeCandidates) {
     if (treeCandidates)
         return create_tree_item(root, config, rand, treeCandidates);
-    auto type = config.get_string("type");
+    auto type = config.get<String>("type");
     if (!type)
         return std::unexpected(std::move(type.error()));
     if (auto match = type->equals_ignore_case("grass"); !match)
         return std::unexpected(std::move(match.error()));
     else if (*match) {
-        auto grassConfig = config.get("grasses");
-        if (!grassConfig)
-            return std::unexpected(std::move(grassConfig.error()));
-        auto grasses = json_to_string_list(*grassConfig);
+        auto grasses = config.get<StringList>("grasses");
         if (!grasses)
             return std::unexpected(std::move(grasses.error()));
         auto plants = root.content().get<PlantDatabase>();
@@ -338,13 +336,13 @@ create_item(Root& root, Json const& config, RandomSource& rand, float biomeHueSh
     } else if (auto match = type->equals_ignore_case("bush"); !match)
         return std::unexpected(std::move(match.error()));
     else if (*match) {
-        auto bushes = config.get_array("bushes", {});
+        auto bushes = config.get<JsonArray>("bushes", {});
         if (!bushes)
             return std::unexpected(std::move(bushes.error()));
         auto settings = rand.sample_value(*bushes);
         if (!settings)
             return std::unexpected(std::move(settings.error()));
-        auto name = settings->get_string("name");
+        auto name = settings->get<String>("name");
         if (!name)
             return std::unexpected(std::move(name.error()));
         auto plants = root.content().get<PlantDatabase>();
@@ -359,14 +357,14 @@ create_item(Root& root, Json const& config, RandomSource& rand, float biomeHueSh
         auto baseRandom = rand.uniform_float(-1.0f, 1.0f);
         if (!baseRandom)
             return std::unexpected(std::move(baseRandom.error()));
-        auto baseMax = settings->get_float("baseHueShiftMax");
+        auto baseMax = settings->get<float>("baseHueShiftMax");
         if (!baseMax)
             return std::unexpected(std::move(baseMax.error()));
         float baseHue = *baseRandom * *baseMax;
         auto modRandom = rand.uniform_float(-1.0f, 1.0f);
         if (!modRandom)
             return std::unexpected(std::move(modRandom.error()));
-        auto modMax = settings->get_float("modHueShiftMax");
+        auto modMax = settings->get<float>("modHueShiftMax");
         if (!modMax)
             return std::unexpected(std::move(modMax.error()));
         auto variant = (*plants)->build_bush_variant(*name, baseHue, *mod, *modRandom * *modMax);
@@ -380,7 +378,7 @@ create_item(Root& root, Json const& config, RandomSource& rand, float biomeHueSh
     } else if (auto match = type->equals_ignore_case("object"); !match)
         return std::unexpected(std::move(match.error()));
     else if (*match) {
-        auto sets = config.get_array("objectSets");
+        auto sets = config.get<JsonArray>("objectSets");
         if (!sets)
             return std::unexpected(std::move(sets.error()));
         auto poolConfig = rand.sample_value(*sets);
@@ -390,7 +388,7 @@ create_item(Root& root, Json const& config, RandomSource& rand, float biomeHueSh
         auto parameters = poolConfig->get("parameters", JsonObject());
         if (!parameters)
             return std::unexpected(std::move(parameters.error()));
-        auto pairs = poolConfig->get_array("pool");
+        auto pairs = poolConfig->get<JsonArray>("pool");
         if (!pairs)
             return std::unexpected(std::move(pairs.error()));
         for (auto const& pair : *pairs) {
@@ -400,10 +398,10 @@ create_item(Root& root, Json const& config, RandomSource& rand, float biomeHueSh
             if (*size != 2)
                 return std::unexpected(
                     BiomeException("Wrong size for objects weight / list pair in biome items"));
-            auto weight = pair.get_float(0);
+            auto weight = pair.get<float>(0);
             if (!weight)
                 return std::unexpected(std::move(weight.error()));
-            auto name = pair.get_string(1);
+            auto name = pair.get<String>(1);
             if (!name)
                 return std::unexpected(std::move(name.error()));
             auto inserted = pool.insert(*weight, std::pair{std::move(*name), *parameters});
@@ -414,11 +412,10 @@ create_item(Root& root, Json const& config, RandomSource& rand, float biomeHueSh
     } else if (auto match = type->equals_ignore_case("treasureBox"); !match)
         return std::unexpected(std::move(match.error()));
     else if (*match) {
-        auto sets = config.get_array("treasureBoxSets");
+        auto sets = config.get<JsonArray>("treasureBoxSets");
         if (!sets)
             return std::unexpected(std::move(sets.error()));
-        auto name =
-            rand.sample_value(*sets).and_then([](Json const& value) { return value.to_string(); });
+        auto name = rand.sample_value(*sets).and_then(&Json::as<String>);
         if (!name)
             return std::unexpected(std::move(name.error()));
         return BiomeItem{TreasureBoxSet(std::move(*name))};
@@ -442,7 +439,7 @@ BiomeItemDistribution::create(Root& root, Json const& config, std::uint64_t seed
                               float biomeHueShift) {
     BiomeItemDistribution result;
     RandomSource rand(seed);
-    auto modeName = config.get_string("mode", "floor");
+    auto modeName = config.get<String>("mode", "floor");
     if (!modeName)
         return std::unexpected(std::move(modeName.error()));
     auto mode = enum_value<BIOME_PLACEMENT_MODE_NAMES>(*modeName);
@@ -450,12 +447,12 @@ BiomeItemDistribution::create(Root& root, Json const& config, std::uint64_t seed
         return std::unexpected(std::move(mode.error()));
     result.mode_ = *mode;
     {
-        auto value = config.get_float("priority", 0.0f);
+        auto value = config.get<float>("priority", 0.0f);
         if (!value)
             return std::unexpected(std::move(value.error()));
         result.priority_ = std::move(*value);
     }
-    auto count = config.get_double("variants", 1);
+    auto count = config.get<double>("variants", 1);
     if (!count)
         return std::unexpected(std::move(count.error()));
     if (!(*count >= 0 && *count <= std::numeric_limits<int>::max()) || *count != std::trunc(*count))
@@ -468,7 +465,7 @@ BiomeItemDistribution::create(Root& root, Json const& config, std::uint64_t seed
         auto assets = root.assets();
         if (!assets)
             return std::unexpected(std::move(assets.error()));
-        auto path = settings->to_string();
+        auto path = settings->as<String>();
         if (!path)
             return std::unexpected(std::move(path.error()));
         {
@@ -478,7 +475,7 @@ BiomeItemDistribution::create(Root& root, Json const& config, std::uint64_t seed
             *settings = std::move(*value);
         }
     }
-    auto typeName = settings->get_string("type");
+    auto typeName = settings->get<String>("type");
     if (!typeName)
         return std::unexpected(std::move(typeName.error()));
     auto type = enum_value<DISTRIBUTION_TYPE_NAMES>(*typeName);
@@ -488,7 +485,7 @@ BiomeItemDistribution::create(Root& root, Json const& config, std::uint64_t seed
     std::optional<TreeCandidates> treeCandidates;
     if (result.distribution_ == DistributionType::Random) {
         {
-            auto value = settings->get_float("blockProbability");
+            auto value = settings->get<float>("blockProbability");
             if (!value)
                 return std::unexpected(std::move(value.error()));
             result.blockProbability_ = *value;
@@ -502,20 +499,20 @@ BiomeItemDistribution::create(Root& root, Json const& config, std::uint64_t seed
                 result.randomItems_.push_back(std::move(**item));
         }
     } else if (result.distribution_ == DistributionType::Periodic) {
-        auto octaves = settings->get_double("octaves", 1);
+        auto octaves = settings->get<double>("octaves", 1);
         if (!octaves)
             return std::unexpected(std::move(octaves.error()));
-        auto alpha = settings->get_double("alpha", 2.0);
+        auto alpha = settings->get<double>("alpha", 2.0);
         if (!alpha)
             return std::unexpected(std::move(alpha.error()));
-        auto beta = settings->get_double("beta", 2.0);
+        auto beta = settings->get<double>("beta", 2.0);
         if (!beta)
             return std::unexpected(std::move(beta.error()));
         // The legacy formulas round these inputs to float before multiplying the
         // variance or taking the reciprocal. Keep that first rounding.
         auto readScalar = [&](String const& key,
                               double fallback) -> std::expected<float, StarException> {
-            auto value = settings->get_double(key, fallback);
+            auto value = settings->get<double>(key, fallback);
             if (!value)
                 return std::unexpected(std::move(value.error()));
             if (!is_finite(*value) || std::abs(*value) > std::numeric_limits<float>::max())
@@ -529,14 +526,14 @@ BiomeItemDistribution::create(Root& root, Json const& config, std::uint64_t seed
         auto densityPeriod = readScalar("densityPeriod", 10);
         if (!densityPeriod)
             return std::unexpected(std::move(densityPeriod.error()));
-        auto densityOffset = settings->get_double("densityOffset", 2.0);
+        auto densityOffset = settings->get<double>("densityOffset", 2.0);
         if (!densityOffset)
             return std::unexpected(std::move(densityOffset.error()));
         auto typePeriod = readScalar("typePeriod", 10);
         if (!typePeriod)
             return std::unexpected(std::move(typePeriod.error()));
         {
-            auto value = settings->get_int("modulus", 1);
+            auto value = settings->get<std::int64_t>("modulus", 1);
             if (!value)
                 return std::unexpected(std::move(value.error()));
             if (!std::in_range<int>(*value) || *value == std::numeric_limits<int>::min() ||
@@ -592,26 +589,26 @@ BiomeItemDistribution::create(Root& root, Json const& config, std::uint64_t seed
 std::expected<BiomeItemDistribution, StarException>
 BiomeItemDistribution::create(Assets const& assets, Json const& store) {
     BiomeItemDistribution result;
-    auto mode = store.get_string("mode").and_then(
+    auto mode = store.get<String>("mode").and_then(
         [](String const& name) { return enum_value<BIOME_PLACEMENT_MODE_NAMES>(name); });
     if (!mode)
         return std::unexpected(std::move(mode.error()));
     result.mode_ = *mode;
-    auto distribution = store.get_string("distribution").and_then([](String const& name) {
+    auto distribution = store.get<String>("distribution").and_then([](String const& name) {
         return enum_value<DISTRIBUTION_TYPE_NAMES>(name);
     });
     if (!distribution)
         return std::unexpected(std::move(distribution.error()));
     result.distribution_ = *distribution;
-    auto priority = store.get_float("priority");
+    auto priority = store.get<float>("priority");
     if (!priority)
         return std::unexpected(std::move(priority.error()));
     result.priority_ = *priority;
-    auto probability = store.get_float("blockProbability");
+    auto probability = store.get<float>("blockProbability");
     if (!probability)
         return std::unexpected(std::move(probability.error()));
     result.blockProbability_ = *probability;
-    auto seed = store.get_uint("blockSeed");
+    auto seed = store.get<std::uint64_t>("blockSeed");
     if (!seed)
         return std::unexpected(std::move(seed.error()));
     result.blockSeed_ = *seed;
@@ -642,7 +639,7 @@ BiomeItemDistribution::create(Assets const& assets, Json const& store) {
         return std::unexpected(std::move(distortion.error()));
     result.modulusDistortion_ = std::move(*distortion);
     {
-        auto value = store.get_int("modulus");
+        auto value = store.get<std::int64_t>("modulus");
         if (!value)
             return std::unexpected(std::move(value.error()));
         if (!std::in_range<int>(*value) ||
@@ -651,7 +648,7 @@ BiomeItemDistribution::create(Assets const& assets, Json const& store) {
         result.modulus_ = static_cast<int>(*value);
     }
     {
-        auto value = store.get_int("modulusOffset");
+        auto value = store.get<std::int64_t>("modulusOffset");
         if (!value)
             return std::unexpected(std::move(value.error()));
         if (!std::in_range<int>(*value))

@@ -2,6 +2,7 @@ import std;
 import star.format;
 import star.logging;
 import star.json;
+import star.json_codec;
 import star.string;
 import star.list;
 import star.vector;
@@ -199,7 +200,7 @@ std::expected<void, StarException> WorldClient::initialize_(ClientSubWorldId sub
 
     universe_ = universe;
 
-    auto result34 = clientConfig_.get_float("idleSubWorldExpireTime");
+    auto result34 = clientConfig_.get<float>("idleSubWorldExpireTime");
     if (!result34)
         return std::unexpected(std::move(result34.error()));
     expiryTimer_ = GameTimer((std::move(*result34)));
@@ -214,10 +215,10 @@ std::expected<void, StarException> WorldClient::initialize_(ClientSubWorldId sub
     if (!result35)
         return std::unexpected(std::move(result35.error()));
     scripts_.lua = (std::move(*result35));
-    auto result36 = clientConfig_.get_float("luaGcPause");
+    auto result36 = clientConfig_.get<float>("luaGcPause");
     if (!result36)
         return std::unexpected(std::move(result36.error()));
-    auto result37 = clientConfig_.get_float("luaGcStepMultiplier");
+    auto result37 = clientConfig_.get<float>("luaGcStepMultiplier");
     if (!result37)
         return std::unexpected(std::move(result37.error()));
     scripts_.lua->tune_auto_garbage_collection((std::move(*result36)), (std::move(*result37)));
@@ -239,7 +240,7 @@ std::expected<void, StarException> WorldClient::initialize_(ClientSubWorldId sub
         },
         this->root().simulation_batches());
 
-    auto batchDuration = clientConfig_.get_float("damageNotificationBatchDuration");
+    auto batchDuration = clientConfig_.get<float>("damageNotificationBatchDuration");
     if (!batchDuration)
         return std::unexpected(std::move(batchDuration.error()));
     presentation_.damageNotificationBatchDuration = std::chrono::duration<float>(*batchDuration);
@@ -1245,7 +1246,7 @@ WorldClient::update_entities_(float dt, std::pmr::vector<EntityHandle>& toRemove
         auto const clientWindow = replication_.clientState->window();
         auto const center = RectF(clientWindow).center();
         worldState_.sky->set_altitude(center[1]);
-        auto result161 = clientConfig_.get_int("particleRegionPadding");
+        auto result161 = clientConfig_.get<std::int64_t>("particleRegionPadding");
         if (!result161)
             return std::unexpected(std::move(result161.error()));
         particleRegion = clientWindow.padded((std::move(*result161)));
@@ -1647,7 +1648,7 @@ WorldClient::initialize_world_(ContentSnapshot const& content,
         std::make_shared<DamageManager>(*this, *worldState_.entities, startPacket.clientId);
     playerStart_ = startPacket.playerRespawn;
     respawnInWorld_ = startPacket.respawnInWorld;
-    auto result259 = startPacket.worldProperties.opt_object();
+    auto result259 = startPacket.worldProperties.opt<JsonObject>();
     if (!result259)
         return std::unexpected(std::move(result259.error()));
     worldProperties_ = (std::move(*result259)).value_or(JsonObject{});
@@ -1699,7 +1700,7 @@ WorldClient::initialize_world_(ContentSnapshot const& content,
     auto result266 = (std::move(*result265))->get("monochromeLighting");
     if (!result266)
         return std::unexpected(std::move(result266.error()));
-    auto result267 = (std::move(*result266)).to_bool();
+    auto result267 = (std::move(*result266)).as<bool>();
     if (!result267)
         return std::unexpected(std::move(result267.error()));
     auto result269 = assets->json("/lighting.config:lighting");
@@ -1747,15 +1748,15 @@ WorldClient::initialize_world_(ContentSnapshot const& content,
     }
     // script contexts for both kinds of worlds
     {
-        auto result279 = clientConfig_.get_object("worldScriptContexts");
+        auto result279 = clientConfig_.get<JsonObject>("worldScriptContexts");
         if (!result279)
             return std::unexpected(std::move(result279.error()));
         for (auto&& p : (std::move(*result279))) {
             auto scriptComponent = std::make_shared<ScriptComponent>(this->root());
-            auto result280 = p.second.to_array();
+            auto result280 = p.second.as<JsonArray>();
             if (!result280)
                 return std::unexpected(std::move(result280.error()));
-            auto result281 = json_to_string_list((std::move(*result280)));
+            auto result281 = json_decode<StringList>((std::move(*result280)));
             if (!result281)
                 return std::unexpected(std::move(result281.error()));
             auto result282 = scriptComponent->set_scripts((std::move(*result281)));
@@ -1770,8 +1771,8 @@ WorldClient::initialize_world_(ContentSnapshot const& content,
     }
     {
         auto result284 =
-            clientConfig_.get_object(headless_ ? std::string_view("subWorldScriptContexts")
-                                               : std::string_view("mainWorldScriptContexts"));
+            clientConfig_.get<JsonObject>(headless_ ? std::string_view("subWorldScriptContexts")
+                                                    : std::string_view("mainWorldScriptContexts"));
         if (!result284)
             return std::unexpected(std::move(result284.error()));
         for (auto&& p : (std::move(*result284))) {
@@ -1783,10 +1784,10 @@ WorldClient::initialize_world_(ContentSnapshot const& content,
                 continue;
             }
             auto scriptComponent = std::make_shared<ScriptComponent>(this->root());
-            auto result286 = p.second.to_array();
+            auto result286 = p.second.as<JsonArray>();
             if (!result286)
                 return std::unexpected(std::move(result286.error()));
-            auto result287 = json_to_string_list((std::move(*result286)));
+            auto result287 = json_decode<StringList>((std::move(*result286)));
             if (!result287)
                 return std::unexpected(std::move(result287.error()));
             auto result288 = scriptComponent->set_scripts((std::move(*result287)));
@@ -2028,14 +2029,14 @@ std::expected<bool, StarException> WorldClient::exposed_to_weather(Vec2F const& 
         auto result304 = assets->json("/weather.config:weatherRayCheckDistance");
         if (!result304)
             return std::unexpected(std::move(result304.error()));
-        auto result305 = (std::move(*result304)).to_float();
+        auto result305 = (std::move(*result304)).as<float>();
         if (!result305)
             return std::unexpected(std::move(result305.error()));
         float weatherRayCheckDistance = (std::move(*result305));
         auto result306 = assets->json("/weather.config:weatherRayCheckWindInfluence");
         if (!result306)
             return std::unexpected(std::move(result306.error()));
-        auto result307 = (std::move(*result306)).to_float();
+        auto result307 = (std::move(*result306)).as<float>();
         if (!result307)
             return std::unexpected(std::move(result307.error()));
         float weatherRayCheckWindInfluence = (std::move(*result307));

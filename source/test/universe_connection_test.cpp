@@ -1719,7 +1719,7 @@ const GameTestRegistration SUBWORLD_RETIREMENT(
                 return std::unexpected(std::move(result.error()));
             if (!*result)
                 return std::unexpected(StarException("Subworld step-count request had no reply"));
-            return (**result).to_uint();
+            return (**result).as<std::uint64_t>();
         };
         // This local server and client share a Root. Change its live scale
         // without pumping the owner; the worker must still answer at scale zero.

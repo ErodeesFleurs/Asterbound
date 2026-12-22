@@ -79,12 +79,12 @@ const GameTestRegistration STORAGE_ROUND_TRIP(
                 EXPECT_EQ(created->mode(), expectedMode);
                 auto stored = created->to_json();
                 ASSERT_TRUE(stored) << stored.error().what();
-                auto canonicalMode = stored->get_string("mode");
+                auto canonicalMode = stored->get<String>("mode");
                 ASSERT_TRUE(canonicalMode) << canonicalMode.error().what();
                 auto loweredMode = String(mode).to_lower();
                 ASSERT_TRUE(loweredMode) << loweredMode.error().what();
                 EXPECT_EQ(*canonicalMode, *loweredMode);
-                auto canonicalType = stored->get_string("distribution");
+                auto canonicalType = stored->get<String>("distribution");
                 ASSERT_TRUE(canonicalType) << canonicalType.error().what();
                 auto loweredType = String(type).to_lower();
                 ASSERT_TRUE(loweredType) << loweredType.error().what();

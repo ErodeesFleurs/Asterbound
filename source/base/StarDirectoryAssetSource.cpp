@@ -229,7 +229,7 @@ DirectoryAssetSource::scan_source_(
                                              format("Could not load metadata file '{}' from assets",
                                                     *metadataFile),
                                          parsed.error()));
-            auto metadata = parsed->to_object();
+            auto metadata = parsed->as<JsonObject>();
             if (!metadata)
                 return std::unexpected(
                     AssetSourceException(Star::

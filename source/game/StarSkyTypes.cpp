@@ -4,6 +4,7 @@ import std;
 import star.string;
 import star.data_stream;
 import star.json;
+import star.json_codec;
 import star.color;
 import star.sky_types;
 import star.sky_render_data;
@@ -33,7 +34,7 @@ std::expected<SkyColoring, StarException> SkyColoring::create(Json const& varian
         auto value = variant.get(key);
         if (!value)
             return std::unexpected(std::move(value.error()));
-        return json_to_color(*value);
+        return value->as<Color>();
     };
     auto getColorPair =
         [&](String const& key) -> std::expected<std::pair<Color, Color>, StarException> {
@@ -46,10 +47,10 @@ std::expected<SkyColoring, StarException> SkyColoring::create(Json const& varian
         auto second = pair->get(1);
         if (!second)
             return std::unexpected(std::move(second.error()));
-        auto firstColor = json_to_color(*first);
+        auto firstColor = first->as<Color>();
         if (!firstColor)
             return std::unexpected(std::move(firstColor.error()));
-        auto secondColor = json_to_color(*second);
+        auto secondColor = second->as<Color>();
         if (!secondColor)
             return std::unexpected(std::move(secondColor.error()));
         return std::pair{*firstColor, *secondColor};

@@ -94,7 +94,6 @@ private:
     std::vector<std::variant<ArrayEdit, ObjectEdit>> undo_;
     std::size_t depth_ = 0;
     std::size_t groupId_ = 0;
-
 public:
     explicit Builder(Json base) : root_(std::move(base)) {}
     Builder(Builder const&) = delete;
@@ -106,18 +105,21 @@ public:
         Json root_;
         std::size_t mark_;
         bool committed_ = false;
-
     public:
         explicit Group(Builder& builder);
         Group(Group const&) = delete;
         Group& operator=(Group const&) = delete;
         ~Group();
-        void commit() { committed_ = true; }
+        void commit() {
+            committed_ = true;
+        }
     };
 
     [[nodiscard]] std::expected<void, StarException> apply(Json const& op);
     void merge_nulling(Json const& patch);
-    void seal() { drafts_.clear(); }
+    void seal() {
+        drafts_.clear();
+    }
     [[nodiscard]] std::expected<Json, StarException> take() {
         // No published snapshot can still be reachable by an undo operation.
         if (depth_)
@@ -129,7 +131,6 @@ public:
         seal();
         root_ = std::move(base);
     }
-
 private:
     friend std::expected<Json, StarException> apply_merge(Json const& base, Json const& op);
 
@@ -140,7 +141,7 @@ private:
     Json merge_(Json target, Json const& overrides, bool nulling);
     void share_(Json const& subtree);
     std::expected<void, StarException> edit_(String const& path, Change change,
-                                            Json const& argument, Json const* search = nullptr);
+                                             Json const& argument, Json const* search = nullptr);
     std::expected<void, StarException> change_(Json const& op, Change change);
     std::expected<void, StarException> transfer_(Json const& op, bool move);
 };
@@ -193,7 +194,7 @@ std::expected<void, StarException> apply_test(Json const& base, Json const& op) 
     auto path = string_field(op, "path");
     if (!path)
         return std::unexpected(std::move(path.error()));
-    auto inverse = op.get_bool("inverse", false);
+    auto inverse = op.get<bool>("inverse", false);
     if (!inverse)
         return std::unexpected(std::move(inverse.error()));
     auto tested = [&]() -> std::expected<void, StarException> {
@@ -269,7 +270,9 @@ bool same_container(Json const& a, Json const& b) {
 }  // namespace
 
 Builder::Group::Group(Builder& builder)
-    : builder_(builder), root_(builder.root_), mark_(builder.undo_.size()) {
+    : builder_(builder),
+      root_(builder.root_),
+      mark_(builder.undo_.size()) {
     ++builder_.depth_;
     ++builder_.groupId_;
 }
@@ -389,7 +392,7 @@ void Builder::merge_nulling(Json const& patch) {
 }
 
 std::expected<void, StarException> Builder::edit_(String const& path, Change change,
-                                                 Json const& argument, Json const* search) {
+                                                  Json const& argument, Json const* search) {
     using json_path::TraversalException;
     // Only merge defers reading its value until after locating the target.
     auto replacement = [&](Json const& target) -> std::expected<Json, StarException> {
@@ -451,7 +454,8 @@ std::expected<void, StarException> Builder::edit_(String const& path, Change cha
         auto old = members.find(key);
         if (old == members.end()) {
             if (change == Change::Merge)
-                return std::unexpected(TraversalException::format("No such key '{}' in merge", key));
+                return std::unexpected(
+                    TraversalException::format("No such key '{}' in merge", key));
             return std::unexpected(
                 TraversalException::format("Could not find \"{}\" to remove", key));
         }

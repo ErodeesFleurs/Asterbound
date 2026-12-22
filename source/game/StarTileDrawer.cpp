@@ -9,6 +9,7 @@ import star.drawable;
 import star.format;
 import star.game_types;
 import star.json;
+import star.json_codec;
 import star.json_extra;
 import star.liquid_types;
 import star.list;
@@ -63,7 +64,7 @@ static std::expected<Color, StarException> foreground_layer_color(Assets const& 
     auto config = assets.json("/rendering.config:foregroundLayerColor");
     if (!config)
         return std::unexpected(std::move(config.error()));
-    return json_to_color(*config);
+    return config->as<Color>();
 }
 
 std::expected<TileDrawer::LayerSettings, StarException>
@@ -71,7 +72,7 @@ TileDrawer::layer_settings(Assets const& assets) {
     auto backgroundConfig = assets.json("/rendering.config:backgroundLayerColor");
     if (!backgroundConfig)
         return std::unexpected(std::move(backgroundConfig.error()));
-    auto background = json_to_color(*backgroundConfig);
+    auto background = backgroundConfig->as<Color>();
     if (!background)
         return std::unexpected(std::move(background.error()));
     auto foreground = foreground_layer_color(assets);
@@ -80,7 +81,7 @@ TileDrawer::layer_settings(Assets const& assets) {
     auto liquidConfig = assets.json("/rendering.config:liquidDrawLevels");
     if (!liquidConfig)
         return std::unexpected(std::move(liquidConfig.error()));
-    auto liquid = json_to_vec2f(*liquidConfig);
+    auto liquid = liquidConfig->as<Vec2F>();
     if (!liquid)
         return std::unexpected(std::move(liquid.error()));
     auto const range = liquid->y() - liquid->x();

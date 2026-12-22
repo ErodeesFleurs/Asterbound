@@ -25,7 +25,7 @@ std::expected<std::size_t, StarException> json_to_size(Json const& v) {
         return npos;
     if (!v.can_convert(Json::Type::Int))
         return std::unexpected(JsonException("Json not an int in jsonToSize"));
-    return v.to_uint();
+    return v.as<std::uint64_t>();
 }
 
 Json json_from_size(std::size_t s) {
@@ -45,9 +45,10 @@ json_vector(Json const& source, std::string_view diagnostic) {
         auto const& component = components->get()[i];
         auto number = [&] {
             if constexpr (std::floating_point<Component>)
-                return component.to_double();
+                return JsonCodec<double>::decode(component);
             else
-                return component.to_int();  // Unsigned vectors also narrow from signed integers.
+                return JsonCodec<std::int64_t>::decode(
+                    component);  // Unsigned vectors also narrow from signed integers.
         }();
         if (!number)
             return std::unexpected(
@@ -163,7 +164,8 @@ std::expected<Rect, StarException> json_rect(Json const& v, Getter getter, Conve
 
 std::expected<RectD, StarException> json_to_rectd(Json const& v) {
     return json_rect<RectD, Vec2D>(
-        v, [](Json const& j, std::size_t) { return j.to_double(); }, json_to_vec2d, "jsonToRectD");
+        v, [](Json const& j, std::size_t) { return JsonCodec<double>::decode(j); }, json_to_vec2d,
+        "jsonToRectD");
 }
 std::expected<RectF, StarException> json_to_rectf(Json const& v) {
     auto result = json_to_rectd(v);
@@ -173,7 +175,8 @@ std::expected<RectF, StarException> json_to_rectf(Json const& v) {
 }
 std::expected<RectI, StarException> json_to_recti(Json const& v) {
     return json_rect<RectI, Vec2I>(
-        v, [](Json const& j, std::size_t) { return j.to_int(); }, json_to_vec2i, "jsonToRectI");
+        v, [](Json const& j, std::size_t) { return JsonCodec<std::int64_t>::decode(j); },
+        json_to_vec2i, "jsonToRectI");
 }
 std::expected<RectU, StarException> json_to_rectu(Json const& v) {
     // The first component historically uses signed conversion, the others unsigned.
@@ -181,8 +184,8 @@ std::expected<RectU, StarException> json_to_rectu(Json const& v) {
         v,
         [](Json const& j, std::size_t i) -> std::expected<std::uint64_t, StarException> {
             if (i != 0)
-                return j.to_uint();
-            auto value = j.to_int();
+                return JsonCodec<std::uint64_t>::decode(j);
+            auto value = JsonCodec<std::int64_t>::decode(j);
             if (!value)
                 return std::unexpected(std::move(value.error()));
             return static_cast<std::uint64_t>(*value);
@@ -329,42 +332,6 @@ Json json_from_mat3f(Mat3F const& v) {
     return JsonArray{json_from_vec3f(v[0]), json_from_vec3f(v[1]), json_from_vec3f(v[2])};
 }
 
-std::expected<StringList, StarException> json_to_string_list(Json const& v) {
-    return json_decode<List<String>>(v);
-}
-std::expected<List<float>, StarException> json_to_float_list(Json const& v) {
-    return json_decode<List<float>>(v);
-}
-std::expected<List<int>, StarException> json_to_int_list(Json const& v) {
-    return json_decode<List<int>>(v);
-}
-std::expected<List<Vec2I>, StarException> json_to_vec2i_list(Json const& v) {
-    return json_decode<List<Vec2I>>(v);
-}
-std::expected<List<Vec2U>, StarException> json_to_vec2u_list(Json const& v) {
-    return json_decode<List<Vec2U>>(v);
-}
-std::expected<List<Vec2F>, StarException> json_to_vec2f_list(Json const& v) {
-    return json_decode<List<Vec2F>>(v);
-}
-std::expected<List<Vec4B>, StarException> json_to_vec4b_list(Json const& v) {
-    return json_decode<List<Vec4B>>(v);
-}
-std::expected<List<Color>, StarException> json_to_color_list(Json const& v) {
-    return json_decode<List<Color>>(v);
-}
-std::expected<StringSet, StarException> json_to_string_set(Json const& v) {
-    return json_to_set<StringSet>(v, json_decode<String>);
-}
-std::expected<List<Directives>, StarException> json_to_directives_list(Json const& v) {
-    return json_to_list<Directives>(v,
-                                    [](Json const& j) -> std::expected<Directives, StarException> {
-                                        auto text = j.string_ref();
-                                        if (!text)
-                                            return std::unexpected(std::move(text.error()));
-                                        return Directives(text->get());
-                                    });
-}
 Json json_from_string_list(List<String> const& v) {
     JsonArray result;
     result.reserve(v.size());
@@ -405,7 +372,7 @@ weighted_choice_from_json(RandomService& random, Json const& source, Json const&
         if (type != Json::Type::Int && type != Json::Type::Float)
             return 1.0f;
         ++index;
-        return *entry.to_float();
+        return *entry.as<float>();
     };
     float sum = 0;
     for (std::size_t i = 0; i < entries.size(); ++i) {
@@ -434,7 +401,7 @@ std::expected<Json, StarException> binned_choice_from_json(Json const& bins, flo
     std::vector<std::pair<float, std::size_t>> ordered;
     ordered.reserve(entries.size());
     for (std::size_t i = 0; i < entries.size(); ++i) {
-        auto minimum = entries[i].get_float(0);
+        auto minimum = entries[i].get<float>(0);
         if (!minimum)
             return std::unexpected(std::move(minimum.error()));
         ordered.emplace_back(*minimum, i);
@@ -446,35 +413,6 @@ std::expected<Json, StarException> binned_choice_from_json(Json const& bins, flo
         if (minimum <= target)
             return entries[index].get(1);
     return def;
-}
-
-template <>
-std::expected<WeightedPool<int>, StarException> json_to_weighted_pool(Json const& source) {
-    return json_decode<WeightedPool<int>>(source);
-}
-template <>
-std::expected<WeightedPool<unsigned>, StarException> json_to_weighted_pool(Json const& source) {
-    return json_decode<WeightedPool<unsigned>>(source);
-}
-template <>
-std::expected<WeightedPool<float>, StarException> json_to_weighted_pool(Json const& source) {
-    return json_decode<WeightedPool<float>>(source);
-}
-template <>
-std::expected<WeightedPool<double>, StarException> json_to_weighted_pool(Json const& source) {
-    return json_decode<WeightedPool<double>>(source);
-}
-template <>
-std::expected<WeightedPool<String>, StarException> json_to_weighted_pool(Json const& source) {
-    return json_decode<WeightedPool<String>>(source);
-}
-template <>
-std::expected<WeightedPool<JsonArray>, StarException> json_to_weighted_pool(Json const& source) {
-    return json_decode<WeightedPool<JsonArray>>(source);
-}
-template <>
-std::expected<WeightedPool<JsonObject>, StarException> json_to_weighted_pool(Json const& source) {
-    return json_decode<WeightedPool<JsonObject>>(source);
 }
 
 }  // namespace Star

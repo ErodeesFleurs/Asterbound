@@ -2,6 +2,7 @@ import star.format;
 import std;
 import star.string;
 import star.json;
+import star.json_codec;
 import star.json_extra;
 import star.ordered_map;
 import star.either;
@@ -126,7 +127,7 @@ SkyParameters::create(Root& root, CelestialCoordinate const& coordinate,
     auto type = (**systemParameters).get_parameter("typeName");
     if (!type)
         return std::unexpected(std::move(type.error()));
-    auto sunType = type->to_string();
+    auto sunType = type->as<String>();
     if (!sunType)
         return std::unexpected(std::move(sunType.error()));
     sky.sunType = std::move(*sunType);
@@ -157,12 +158,12 @@ std::expected<SkyBody, StarException> read_sky_body(Json const& config, std::uin
     if (!pos)
         return std::unexpected(std::move(pos.error()));
     if (*pos && !(*pos)->get().is_null()) {
-        auto parsed = json_to_vec2f((*pos)->get());
+        auto parsed = json_decode<Vec2F>((*pos)->get());
         if (!parsed)
             return std::unexpected(std::move(parsed.error()));
         position = *parsed;
     } else {
-        auto seed = config.opt_uint("seed");
+        auto seed = config.opt<std::uint64_t>("seed");
         if (!seed)
             return std::unexpected(std::move(seed.error()));
         if (*seed) {
@@ -180,10 +181,10 @@ std::expected<SkyBody, StarException> read_sky_body(Json const& config, std::uin
     List<std::pair<String, float>> layers;
     layers.reserve((*layersJson)->size());
     for (auto const& layer : **layersJson) {
-        auto image = layer.get_string("image");
+        auto image = layer.get<String>("image");
         if (!image)
             return std::unexpected(std::move(image.error()));
-        auto scale = layer.get_float("scale");
+        auto scale = layer.get<float>("scale");
         if (!scale)
             return std::unexpected(std::move(scale.error()));
         layers.push_back({std::move(*image), *scale});
@@ -197,11 +198,11 @@ std::expected<SkyParameters, StarException> SkyParameters::create(Json const& co
     SkyParameters sky;
     if (config.is_null())
         return sky;
-    auto seed = config.get_uint("seed");
+    auto seed = config.get<std::uint64_t>("seed");
     if (!seed)
         return std::unexpected(std::move(seed.error()));
     sky.seed = *seed;
-    auto dayLength = config.opt_float("dayLength");
+    auto dayLength = config.opt<float>("dayLength");
     if (!dayLength)
         return std::unexpected(std::move(dayLength.error()));
     sky.dayLength = *dayLength;
@@ -232,20 +233,20 @@ std::expected<SkyParameters, StarException> SkyParameters::create(Json const& co
     if (*horizons) {
         sky.horizonImages.reserve((*horizons)->size());
         for (auto const& horizon : **horizons) {
-            auto left = horizon.get_string("left");
+            auto left = horizon.get<String>("left");
             if (!left)
                 return std::unexpected(std::move(left.error()));
-            auto right = horizon.get_string("right");
+            auto right = horizon.get<String>("right");
             if (!right)
                 return std::unexpected(std::move(right.error()));
             sky.horizonImages.push_back({std::move(*left), std::move(*right)});
         }
     }
-    auto clouds = config.get_bool("horizonClouds", true);
+    auto clouds = config.get<bool>("horizonClouds", true);
     if (!clouds)
         return std::unexpected(std::move(clouds.error()));
     sky.horizonClouds = *clouds;
-    auto typeName = config.get_string("skyType", "barren");
+    auto typeName = config.get<String>("skyType", "barren");
     if (!typeName)
         return std::unexpected(std::move(typeName.error()));
     auto type = enum_value<SKY_TYPE_NAMES>(*typeName);
@@ -265,21 +266,21 @@ std::expected<SkyParameters, StarException> SkyParameters::create(Json const& co
         if (!light)
             return std::unexpected(std::move(light.error()));
         if (*light) {
-            auto color = json_to_color(**light);
+            auto color = json_decode<Color>(**light);
             if (!color)
                 return std::unexpected(std::move(color.error()));
             sky.skyColoring.set_right(*color);
         }
     }
-    auto space = config.opt_float("spaceLevel");
+    auto space = config.opt<float>("spaceLevel");
     if (!space)
         return std::unexpected(std::move(space.error()));
     sky.spaceLevel = *space;
-    auto surface = config.opt_float("surfaceLevel");
+    auto surface = config.opt<float>("surfaceLevel");
     if (!surface)
         return std::unexpected(std::move(surface.error()));
     sky.surfaceLevel = *surface;
-    auto sun = config.get_string("sunType", "");
+    auto sun = config.get<String>("sunType", "");
     if (!sun)
         return std::unexpected(std::move(sun.error()));
     sky.sunType = std::move(*sun);

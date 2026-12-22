@@ -40,10 +40,10 @@ ItemDescriptor::create(String name, std::uint64_t count, Json parameters) {
 
 std::expected<ItemDescriptor, StarException> ItemDescriptor::create(Json const& spec) {
     if (spec.type() == Json::Type::Array) {
-        auto name = spec.get_string(0);
+        auto name = spec.get<String>(0);
         if (!name)
             return std::unexpected(std::move(name.error()));
-        auto count = spec.get_int(1, 1);
+        auto count = spec.get<std::int64_t>(1, 1);
         if (!count)
             return std::unexpected(std::move(count.error()));
         auto parameters = spec.find(2);
@@ -64,10 +64,10 @@ std::expected<ItemDescriptor, StarException> ItemDescriptor::create(Json const& 
             key = entries.find_ref("item");
         if (!key)
             return std::unexpected(StarException("Item name missing."));
-        auto name = key->get().to_string();
+        auto name = key->get().as<String>();
         if (!name)
             return std::unexpected(std::move(name.error()));
-        auto count = spec.get_int("count", 1);
+        auto count = spec.get<std::int64_t>("count", 1);
         if (!count)
             return std::unexpected(std::move(count.error()));
         // Validate legacy data even when parameters replaces it. Named nulls use the fallback.
@@ -84,7 +84,7 @@ std::expected<ItemDescriptor, StarException> ItemDescriptor::create(Json const& 
         return ItemDescriptor(std::move(*name), *count, parameters->get());
     }
     if (spec.type() == Json::Type::String) {
-        auto name = spec.to_string();
+        auto name = spec.as<String>();
         if (!name)
             return std::unexpected(std::move(name.error()));
         return ItemDescriptor(std::move(*name), 1, empty_parameters());
@@ -142,7 +142,7 @@ std::expected<ItemDescriptor, StarException>
 ItemDescriptor::apply_parameters(JsonObject const& overrides) const {
     if (overrides.empty() && parameters_.is_type(Json::Type::Object))
         return *this;
-    auto merged = parameters_.to_object();
+    auto merged = parameters_.as<JsonObject>();
     if (!merged)
         return std::unexpected(std::move(merged.error()));
     for (auto const& [key, value] : overrides)

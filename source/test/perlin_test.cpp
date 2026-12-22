@@ -74,7 +74,7 @@ TEST(PerlinTest, ExplicitSeedOverridesWithoutMutatingConfig) {
     EXPECT_FALSE(PerlinD::create(config));
     auto encoded = override->to_json();
     ASSERT_TRUE(encoded);
-    auto actualSeed = encoded->get_uint("seed");
+    auto actualSeed = encoded->get<std::uint64_t>("seed");
     ASSERT_TRUE(actualSeed);
     EXPECT_EQ(*actualSeed, SEED);
     auto restored = PerlinD::create(*encoded);
@@ -216,7 +216,7 @@ TEST(PerlinTest, FractionalZeroOctavesPreserveSeedAcrossAssignment) {
     assigned = *zero;
     auto encoded = assigned.to_json();
     ASSERT_TRUE(encoded);
-    auto seed = encoded->get_uint("seed");
+    auto seed = encoded->get<std::uint64_t>("seed");
     ASSERT_TRUE(seed);
     EXPECT_EQ(*seed, 19u);
     EXPECT_EQ(assigned.octaves(), 0u);

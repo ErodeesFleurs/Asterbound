@@ -34,13 +34,13 @@ CollectionDatabase::create(Assets const& assets, ContentRuntime& content) {
             auto config = assets.json(file);
             if (!config)
                 return std::unexpected(std::move(config.error()));
-            auto name = config->get_string("name");
+            auto name = config->get<String>("name");
             if (!name)
                 return std::unexpected(std::move(name.error()));
-            auto title = config->get_string("title", *name);
+            auto title = config->get<String>("title", *name);
             if (!title)
                 return std::unexpected(std::move(title.error()));
-            auto typeName = config->get_string("type", "generic");
+            auto typeName = config->get<String>("type", "generic");
             if (!typeName)
                 return std::unexpected(std::move(typeName.error()));
             auto type = maybe_enum_value<COLLECTION_TYPE_NAMES>(*typeName);
@@ -190,16 +190,16 @@ bool CollectionDatabase::contains(String const& name, String const& id) const {
 
 namespace {
 std::expected<Collectable, StarException> parse_generic(String const& name, Json const& config) {
-    auto order = config.get_int("order", 0);
+    auto order = config.get<std::int64_t>("order", 0);
     if (!order)
         return std::unexpected(std::move(order.error()));
-    auto title = config.get_string("title", "");
+    auto title = config.get<String>("title", "");
     if (!title)
         return std::unexpected(std::move(title.error()));
-    auto description = config.get_string("description", "");
+    auto description = config.get<String>("description", "");
     if (!description)
         return std::unexpected(std::move(description.error()));
-    auto icon = config.get_string("icon", "");
+    auto icon = config.get<String>("icon", "");
     if (!icon)
         return std::unexpected(std::move(icon.error()));
     return Collectable{name, static_cast<int>(*order), std::move(*title), std::move(*description),
@@ -213,7 +213,7 @@ CollectionDatabase::parse_monster_(String const& name, Json const& config) const
     auto collectable = parse_generic(name, config);
     if (!collectable)
         return std::unexpected(std::move(collectable.error()));
-    auto monsterType = config.get_string("monsterType");
+    auto monsterType = config.get<String>("monsterType");
     if (!monsterType)
         return std::unexpected(std::move(monsterType.error()));
     auto database = content_.get<MonsterDatabase>();
@@ -240,7 +240,7 @@ CollectionDatabase::parse_item_(String const& name, Json const& config, ItemCata
         catalogOwner = std::move(*loaded);
         catalog = std::cref(*catalogOwner);
     }
-    auto itemName = config.get_string("item");
+    auto itemName = config.get<String>("item");
     if (!itemName)
         return std::unexpected(std::move(itemName.error()));
     auto descriptor = ItemDescriptor::create(*itemName, 1);
@@ -263,7 +263,7 @@ CollectionDatabase::parse_item_(String const& name, Json const& config, ItemCata
             return std::unexpected(std::move(inventoryIcon.error()));
         if (inventoryIcon->is_type(Json::Type::String)) {
             // The resolved item owns its actual directory, including rebuilder replacements.
-            auto icon = inventoryIcon->to_string();
+            auto icon = inventoryIcon->as<String>();
             if (!icon)
                 return std::unexpected(std::move(icon.error()));
             collectable->icon = AssetPath::relative_to((*item)->directory(), *icon);

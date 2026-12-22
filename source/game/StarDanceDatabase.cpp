@@ -4,6 +4,7 @@ import star.dance_database;
 import star.format;
 import star.game_timers;
 import star.json;
+import star.json_codec;
 import star.json_extra;
 import star.logging;
 import star.math_common;
@@ -31,7 +32,7 @@ std::expected<float, StarException> read_interval(double value) {
 std::expected<Vec2F, StarException> read_offset(Json const& value) {
     if (value.is_null())
         return Vec2F{};
-    auto offset = json_to_vec2d(value);
+    auto offset = value.as<Vec2D>();
     if (!offset)
         return std::unexpected(std::move(offset.error()));
     auto x = finite_float((*offset)[0]);
@@ -46,13 +47,13 @@ std::expected<Vec2F, StarException> read_offset(Json const& value) {
 std::expected<DanceStep, StarException> read_pose(Json const& body, Json const& frontArm,
                                                   Json const& backArm, Json const& headOffset,
                                                   Json const& frontOffset, Json const& backOffset) {
-    auto bodyFrame = body.opt_string();
+    auto bodyFrame = body.opt<String>();
     if (!bodyFrame)
         return std::unexpected(std::move(bodyFrame.error()));
-    auto frontArmFrame = frontArm.opt_string();
+    auto frontArmFrame = frontArm.opt<String>();
     if (!frontArmFrame)
         return std::unexpected(std::move(frontArmFrame.error()));
-    auto backArmFrame = backArm.opt_string();
+    auto backArmFrame = backArm.opt<String>();
     if (!backArmFrame)
         return std::unexpected(std::move(backArmFrame.error()));
     auto head = read_offset(headOffset);
@@ -99,7 +100,7 @@ std::expected<DanceStep, StarException> read_dance_step(Json const& step) {
         auto const& value = field(key);
         if (value.is_null())
             return fallback;
-        return value.to_double().and_then(finite_float);
+        return value.as<double>().and_then(finite_float);
     };
     auto front = angle("frontArmRotation", 0);
     if (!front)
@@ -114,19 +115,19 @@ std::expected<DanceStep, StarException> read_dance_step(Json const& step) {
 }
 
 std::expected<std::shared_ptr<Dance const>, StarException> read_dance(Json const& config) {
-    auto name = config.get_string("name");
+    auto name = config.get<String>("name");
     if (!name)
         return std::unexpected(std::move(name.error()));
-    auto states = config.get("states").and_then(json_to_string_list);
+    auto states = config.get<StringList>("states");
     if (!states)
         return std::unexpected(std::move(states.error()));
-    auto cycle = config.get_double("cycle").and_then(read_interval);
+    auto cycle = config.get<double>("cycle").and_then(read_interval);
     if (!cycle)
         return std::unexpected(std::move(cycle.error()));
-    auto cyclic = config.get_bool("cyclic");
+    auto cyclic = config.get<bool>("cyclic");
     if (!cyclic)
         return std::unexpected(std::move(cyclic.error()));
-    auto duration = config.get_double("duration").and_then(read_interval);
+    auto duration = config.get<double>("duration").and_then(read_interval);
     if (!duration)
         return std::unexpected(std::move(duration.error()));
     auto steps = config.get("steps").and_then(

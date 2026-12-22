@@ -2,6 +2,7 @@ import std;
 import star.resource_graph;
 import star.json_extra;
 import star.json;
+import star.json_codec;
 import star.poly;
 import star.list;
 import star.bi_map;
@@ -75,7 +76,7 @@ MaxSpawnCountRule::create(Json const& rule) {
     auto settings = rule.get(1);
     if (!settings)
         return std::unexpected(std::move(settings.error()));
-    auto count = settings->get_int(0);
+    auto count = settings->get<std::int64_t>(0);
     if (!count)
         return std::unexpected(std::move(count.error()));
     auto result = std::shared_ptr<MaxSpawnCountRule>(new MaxSpawnCountRule);
@@ -85,12 +86,12 @@ MaxSpawnCountRule::create(Json const& rule) {
 
 std::expected<std::shared_ptr<DoNotConnectToPartRule>, StarException>
 DoNotConnectToPartRule::create(Json const& rule) {
-    auto entries = rule.get_array(1);
+    auto entries = rule.get<JsonArray>(1);
     if (!entries)
         return std::unexpected(std::move(entries.error()));
     auto result = std::shared_ptr<DoNotConnectToPartRule>(new DoNotConnectToPartRule);
     for (auto const& entry : *entries) {
-        auto name = entry.to_string();
+        auto name = entry.as<String>();
         if (!name)
             return std::unexpected(std::move(name.error()));
         result->partNames_.add(std::move(*name));
@@ -100,12 +101,12 @@ DoNotConnectToPartRule::create(Json const& rule) {
 
 std::expected<std::shared_ptr<DoNotCombineWithRule>, StarException>
 DoNotCombineWithRule::create(Json const& rule) {
-    auto entries = rule.get_array(1);
+    auto entries = rule.get<JsonArray>(1);
     if (!entries)
         return std::unexpected(std::move(entries.error()));
     auto result = std::shared_ptr<DoNotCombineWithRule>(new DoNotCombineWithRule);
     for (auto const& entry : *entries) {
-        auto name = entry.to_string();
+        auto name = entry.as<String>();
         if (!name)
             return std::unexpected(std::move(name.error()));
         result->parts_.add(std::move(*name));
@@ -146,7 +147,7 @@ Brush::read_brushes(Root& root, Json const& brushes) {
 
 std::expected<std::optional<std::shared_ptr<Rule const>>, StarException>
 Rule::parse(Root& root, Json const& rule) {
-    auto key = rule.get_string(0);
+    auto key = rule.get<String>(0);
     if (!key)
         return std::unexpected(std::move(key.error()));
     if (*key == "worldGenMustContainLiquid")
@@ -229,7 +230,7 @@ bool Rule::requires_liquid() const {
 template <typename MaterialBrush>
 [[nodiscard]] static std::expected<std::shared_ptr<Brush const>, StarException>
 parse_material_brush(Json const& brush) {
-    auto material = brush.get_string(1);
+    auto material = brush.get<String>(1);
     if (!material)
         return std::unexpected(std::move(material.error()));
     std::optional<String> mod;
@@ -237,7 +238,7 @@ parse_material_brush(Json const& brush) {
     if (!size)
         return std::unexpected(std::move(size.error()));
     if (*size > 2) {
-        auto name = brush.get_string(2);
+        auto name = brush.get<String>(2);
         if (!name)
             return std::unexpected(std::move(name.error()));
         mod = std::move(*name);
@@ -248,7 +249,7 @@ parse_material_brush(Json const& brush) {
 
 [[nodiscard]] std::expected<std::shared_ptr<Brush const>, StarException>
 parse_object_brush(Json const& brush) {
-    auto object = brush.get_string(1);
+    auto object = brush.get<String>(1);
     if (!object)
         return std::unexpected(std::move(object.error()));
     auto size = brush.size();
@@ -256,14 +257,14 @@ parse_object_brush(Json const& brush) {
         return std::unexpected(std::move(size.error()));
     JsonObject settings;
     if (*size > 2) {
-        auto s = brush.get_object(2);
+        auto s = brush.get<JsonObject>(2);
         if (!s)
             return std::unexpected(std::move(s.error()));
         settings = std::move(*s);
     }
     Star::Direction direction = Star::Direction::Left;
     if (auto d = settings.maybe("direction")) {
-        auto name = d->to_string();
+        auto name = d->as<String>();
         if (!name)
             return std::unexpected(std::move(name.error()));
         auto parsed = enum_value<DIRECTION_NAMES>(*name);
@@ -281,7 +282,7 @@ parse_surface_brush(Json const& brush) {
     auto settings = brush.get(1, JsonObject{});
     if (!settings)
         return std::unexpected(std::move(settings.error()));
-    auto variant = settings->opt_double("variant");
+    auto variant = settings->opt<double>("variant");
     if (!variant)
         return std::unexpected(std::move(variant.error()));
     auto configuredVariant = variant->value_or(0);
@@ -293,7 +294,7 @@ parse_surface_brush(Json const& brush) {
     auto material = biome_material_for_variant(static_cast<std::int64_t>(configuredVariant));
     if (!material)
         return std::unexpected(std::move(material.error()));
-    auto mod = settings->opt_string("mod");
+    auto mod = settings->opt<String>("mod");
     if (!mod)
         return std::unexpected(std::move(mod.error()));
     return std::make_shared<const BiomeBrush>(*material, std::move(*mod));
@@ -304,10 +305,10 @@ parse_wire_brush(Json const& brush) {
     auto settings = brush.get(1);
     if (!settings)
         return std::unexpected(std::move(settings.error()));
-    auto group = settings->get_string("group");
+    auto group = settings->get<String>("group");
     if (!group)
         return std::unexpected(std::move(group.error()));
-    auto local = settings->get_bool("local", true);
+    auto local = settings->get<bool>("local", true);
     if (!local)
         return std::unexpected(std::move(local.error()));
     return std::make_shared<const WireBrush>(*group, *local);
@@ -315,7 +316,7 @@ parse_wire_brush(Json const& brush) {
 
 [[nodiscard]] std::expected<std::shared_ptr<Brush const>, StarException>
 parse_item_brush(Json const& brush) {
-    auto name = brush.get_string(1);
+    auto name = brush.get<String>(1);
     if (!name)
         return std::unexpected(std::move(name.error()));
     auto item = ItemDescriptor::create(*name, 1, Json());
@@ -326,7 +327,7 @@ parse_item_brush(Json const& brush) {
 
 std::expected<std::shared_ptr<Brush const>, StarException> Brush::parse(Root& root,
                                                                         Json const& brush) {
-    auto key = brush.get_string(0);
+    auto key = brush.get<String>(0);
     if (!key)
         return std::unexpected(std::move(key.error()));
     if (*key == "clear")
@@ -369,10 +370,10 @@ std::expected<std::shared_ptr<Brush const>, StarException> Brush::parse(Root& ro
     if (*key == "surfacebackground")
         return parse_surface_brush<SurfaceBackgroundBrush>(brush);
     if (*key == "liquid") {
-        auto name = brush.get_string(1);
+        auto name = brush.get<String>(1);
         if (!name)
             return std::unexpected(std::move(name.error()));
-        auto source = brush.get_bool(2, false);
+        auto source = brush.get<bool>(2, false);
         if (!source)
             return std::unexpected(std::move(source.error()));
         return std::make_shared<LiquidBrush>(*name, 1.0f, *source);
@@ -386,7 +387,7 @@ std::expected<std::shared_ptr<Brush const>, StarException> Brush::parse(Root& ro
 
 std::expected<std::shared_ptr<RandomBrush>, StarException> RandomBrush::create(Root& root,
                                                                                Json const& brush) {
-    auto options = brush.get_array(1);
+    auto options = brush.get<JsonArray>(1);
     if (!options)
         return std::unexpected(std::move(options.error()));
     auto result = std::shared_ptr<RandomBrush>(new RandomBrush);
@@ -544,7 +545,7 @@ std::expected<void, StarException> ItemBrush::paint(Vec2I position, Phase phase,
 
 std::expected<std::shared_ptr<NpcBrush>, StarException> NpcBrush::create(Root& root,
                                                                          Json const& brush) {
-    auto map = brush.to_object();
+    auto map = brush.as<JsonObject>();
     if (!map)
         return std::unexpected(std::move(map.error()));
     if (map->value("seed") == Json("stable"))
@@ -563,7 +564,7 @@ std::expected<void, StarException> NpcBrush::paint(Vec2I position, Phase phase,
         return std::unexpected(std::move(hasSpecies.error()));
     if (*hasSpecies) {
         // Preserve comma-separated unquoted species and the original draw.
-        auto species = npc_.get_string("species");
+        auto species = npc_.get<String>("species");
         if (!species)
             return std::unexpected(std::move(species.error()));
         auto compact = species->replace(" ", "");
@@ -791,7 +792,7 @@ parse_part(Root& root, DungeonDefinition const& dungeon, Json const& definition,
     auto def = definition.get("def");
     if (!def)
         return std::unexpected(std::move(def.error()));
-    auto kind = def->get_string(0);
+    auto kind = def->get<String>(0);
     if (!kind)
         return std::unexpected(std::move(kind.error()));
     std::unique_ptr<PartReader> reader;
@@ -816,7 +817,7 @@ Part::create(Root& root, DungeonDefinition const& dungeon, Json const& part,
              std::unique_ptr<PartReader> reader) {
     auto result = std::shared_ptr<Part>(new Part(root));
 
-    auto name = part.get_string("name");
+    auto name = part.get<String>("name");
     if (!name)
         return std::unexpected(std::move(name.error()));
     result->name_ = std::move(*name);
@@ -827,27 +828,27 @@ Part::create(Root& root, DungeonDefinition const& dungeon, Json const& part,
     if (!rules)
         return std::unexpected(std::move(rules.error()));
     result->rules_ = std::move(*rules);
-    auto chance = part.get_float("chance", 1);
+    auto chance = part.get<float>("chance", 1);
     if (!chance)
         return std::unexpected(std::move(chance.error()));
     result->chance_ = *chance <= 0 ? 0.0001f : *chance;
-    auto mark = part.get_bool("markDungeonId", true);
+    auto mark = part.get<bool>("markDungeonId", true);
     if (!mark)
         return std::unexpected(std::move(mark.error()));
     result->markDungeonId_ = *mark;
-    auto always = part.get_bool("overrideAllowAlways", false);
+    auto always = part.get<bool>("overrideAllowAlways", false);
     if (!always)
         return std::unexpected(std::move(always.error()));
     result->overrideAllowAlways_ = *always;
-    auto minimum = part.opt_float("minimumThreatLevel");
+    auto minimum = part.opt<float>("minimumThreatLevel");
     if (!minimum)
         return std::unexpected(std::move(minimum.error()));
     result->minimumThreatLevel_ = *minimum;
-    auto maximum = part.opt_float("maximumThreatLevel");
+    auto maximum = part.opt<float>("maximumThreatLevel");
     if (!maximum)
         return std::unexpected(std::move(maximum.error()));
     result->maximumThreatLevel_ = *maximum;
-    auto clear = part.get_bool("clearAnchoredObjects", true);
+    auto clear = part.get<bool>("clearAnchoredObjects", true);
     if (!clear)
         return std::unexpected(std::move(clear.error()));
     result->clearAnchoredObjects_ = *clear;
@@ -858,7 +859,7 @@ Part::create(Root& root, DungeonDefinition const& dungeon, Json const& part,
     if (!assetDefinitions)
         return std::unexpected(std::move(assetDefinitions.error()));
     if (assetDefinitions->type() == Json::Type::String) {
-        auto asset = assetDefinitions->to_string();
+        auto asset = assetDefinitions->as<String>();
         if (!asset)
             return std::unexpected(std::move(asset.error()));
         auto loaded = reader->read_asset(AssetPath::relative_to(dungeon.directory(), *asset));
@@ -869,7 +870,7 @@ Part::create(Root& root, DungeonDefinition const& dungeon, Json const& part,
         if (!assets)
             return std::unexpected(std::move(assets.error()));
         for (auto const& definition : *assets) {
-            auto asset = definition.to_string();
+            auto asset = definition.as<String>();
             if (!asset)
                 return std::unexpected(std::move(asset.error()));
             auto loaded = reader->read_asset(AssetPath::relative_to(dungeon.directory(), *asset));
@@ -1765,7 +1766,7 @@ DungeonDefinitions::create(ResourceInputs<DungeonDefinitions> const& inputs, Roo
         auto metadata = dungeon->get("metadata");
         if (!metadata)
             return std::unexpected(std::move(metadata.error()));
-        auto name = metadata->get_string("name");
+        auto name = metadata->get<String>("name");
         if (!name)
             return std::unexpected(std::move(name.error()));
         result->paths_.insert(*name, file);
@@ -1809,7 +1810,7 @@ DungeonDefinitions::read_definition_(String const& path) const {
         auto json = (*assets)->json(path);
         if (!json)
             return std::unexpected(std::move(json.error()));
-        auto definition = json->to_object();
+        auto definition = json->as<JsonObject>();
         if (!definition)
             return std::unexpected(std::move(definition.error()));
         return DungeonDefinition::create(this->root(), *definition, AssetPath::directory(path));
@@ -1829,23 +1830,23 @@ DungeonDefinition::create(Root& root, JsonObject const& definition, String const
     if (!metadataValue)
         return std::unexpected(std::move(metadataValue.error()));
     Json const& metadataJson = metadataValue->get();
-    auto metadata = metadataJson.to_object();
+    auto metadata = metadataJson.as<JsonObject>();
     if (!metadata)
         return std::unexpected(std::move(metadata.error()));
     result->metadata_ = std::move(*metadata);
-    auto name = metadataJson.get_string("name");
+    auto name = metadataJson.get<String>("name");
     if (!name)
         return std::unexpected(std::move(name.error()));
     result->name_ = std::move(*name);
-    auto displayName = result->metadata_.value("displayName", "").to_string();
+    auto displayName = result->metadata_.value("displayName", "").as<String>();
     if (!displayName)
         return std::unexpected(std::move(displayName.error()));
     result->displayName_ = std::move(*displayName);
-    auto species = metadataJson.get_string("species");
+    auto species = metadataJson.get<String>("species");
     if (!species)
         return std::unexpected(std::move(species.error()));
     result->species_ = std::move(*species);
-    auto protectedValue = result->metadata_.value("protected", false).to_bool();
+    auto protectedValue = result->metadata_.value("protected", false).as<bool>();
     if (!protectedValue)
         return std::unexpected(std::move(protectedValue.error()));
     result->isProtected_ = *protectedValue;
@@ -1855,29 +1856,26 @@ DungeonDefinition::create(Root& root, JsonObject const& definition, String const
             return std::unexpected(std::move(rules.error()));
         result->rules_ = std::move(*rules);
     }
-    auto radius = result->metadata_.value("maxRadius", 100).to_int();
+    auto radius = result->metadata_.value("maxRadius", 100).as<std::int64_t>();
     if (!radius)
         return std::unexpected(std::move(radius.error()));
     if (!std::in_range<int>(*radius))
         return std::unexpected(DungeonException("Dungeon maxRadius is outside the integer range"));
     result->maxRadius_ = static_cast<int>(*radius);
-    auto maxParts = result->metadata_.value("maxParts", 100).to_int();
+    auto maxParts = result->metadata_.value("maxParts", 100).as<std::int64_t>();
     if (!maxParts)
         return std::unexpected(std::move(maxParts.error()));
     if (!std::in_range<int>(*maxParts))
         return std::unexpected(DungeonException("Dungeon maxParts is outside the integer range"));
     result->maxParts_ = static_cast<int>(*maxParts);
-    auto freeSpace = result->metadata_.value("extendSurfaceFreeSpace", 0).to_int();
+    auto freeSpace = result->metadata_.value("extendSurfaceFreeSpace", 0).as<std::int64_t>();
     if (!freeSpace)
         return std::unexpected(std::move(freeSpace.error()));
     if (!std::in_range<int>(*freeSpace))
         return std::unexpected(
             DungeonException("Dungeon extendSurfaceFreeSpace is outside the integer range"));
     result->extendSurfaceFreeSpace_ = static_cast<int>(*freeSpace);
-    auto anchorJson = metadataJson.get("anchor");
-    if (!anchorJson)
-        return std::unexpected(std::move(anchorJson.error()));
-    auto anchors = json_to_string_list(*anchorJson);
+    auto anchors = metadataJson.get<StringList>("anchor");
     if (!anchors)
         return std::unexpected(std::move(anchors.error()));
     result->anchors_ = std::move(*anchors);
@@ -1909,13 +1907,13 @@ DungeonDefinition::create(Root& root, JsonObject const& definition, String const
         for (auto const& connection : entry.second->connections())
             result->connectorsByValue_[connection->value()].push_back(std::cref(*connection));
     if (auto gravityJson = result->metadata_.maybe("gravity")) {
-        auto gravity = gravityJson->to_float();
+        auto gravity = gravityJson->as<float>();
         if (!gravity)
             return std::unexpected(std::move(gravity.error()));
         result->gravity_ = *gravity;
     }
     if (auto breathableJson = result->metadata_.maybe("breathable")) {
-        auto breathable = breathableJson->to_bool();
+        auto breathable = breathableJson->as<bool>();
         if (!breathable)
             return std::unexpected(std::move(breathable.error()));
         result->breathable_ = *breathable;

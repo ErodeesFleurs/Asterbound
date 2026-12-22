@@ -113,7 +113,7 @@ std::expected<void, StarException> ModsMenu::init_() {
         if (auto result = (*modName)->set_text(*name); !result)
             return std::unexpected(std::move(result.error()));
         if (auto iconImage = metadata->find_ref("icon")) {
-            auto image = iconImage->get().to_string();
+            auto image = iconImage->get().as<String>();
             if (!image)
                 return std::unexpected(std::move(image.error()));
             auto icon = (*listItem)->require_child<ImageWidget>("icon");
@@ -211,16 +211,16 @@ std::expected<void, StarException> ModsMenu::refresh_selection_() {
         auto name = best_mod_name_(*metadata, source->get());
         if (!name)
             return std::unexpected(std::move(name.error()));
-        auto author = metadata->value("author", "No Author Set").to_string();
+        auto author = metadata->value("author", "No Author Set").as<String>();
         if (!author)
             return std::unexpected(std::move(author.error()));
         auto version = metadata->value("version", "No Version Set").print_string();
         if (!version)
             return std::unexpected(std::move(version.error()));
-        auto description = metadata->value("description", "").to_string();
+        auto description = metadata->value("description", "").as<String>();
         if (!description)
             return std::unexpected(std::move(description.error()));
-        auto link = metadata->value("link", "").to_string();
+        auto link = metadata->value("link", "").as<String>();
         if (!link)
             return std::unexpected(std::move(link.error()));
         if (auto result = modName_->set_text(*name); !result)
@@ -246,9 +246,9 @@ std::expected<void, StarException> ModsMenu::refresh_selection_() {
 std::expected<String, StarException> ModsMenu::best_mod_name_(JsonObject const& metadata,
                                                               String const& sourcePath) {
     if (auto value = metadata.find_ref("friendlyName"))
-        return value->get().to_string();
+        return value->get().as<String>();
     if (auto value = metadata.find_ref("name"))
-        return value->get().to_string();
+        return value->get().as<String>();
     String baseName = File::base_name(sourcePath);
     auto contains = baseName.contains(".");
     if (!contains)
@@ -280,7 +280,7 @@ std::expected<void, StarException> ModsMenu::open_workshop_() {
         auto config = (*assets)->json("/interface/modsmenu/modsmenu.config:workshopLink");
         if (!config)
             return std::unexpected(std::move(config.error()));
-        auto link = config->to_string();
+        auto link = config->as<String>();
         if (!link)
             return std::unexpected(std::move(link.error()));
         desktopService->open_url(*link);

@@ -195,7 +195,7 @@ const GameTestRegistration TEAM_POLL_CADENCE(
             auto requests = take_requests(**context);
             ASSERT_TRUE(requests);
             for (auto const& request : *requests) {
-                auto method = request.get_string("handler");
+                auto method = request.get<String>("handler");
                 auto args = request.get("arguments");
                 ASSERT_TRUE(method && args);
                 if (*method == "team.fetchTeamStatus")
@@ -220,7 +220,7 @@ const GameTestRegistration TEAM_POLL_CADENCE(
             auto requests = take_requests(**context);
             ASSERT_TRUE(requests);
             for (auto const& request : *requests) {
-                if (request.get_string("handler") == "team.pollInvitation")
+                if (request.get<String>("handler") == "team.pollInvitation")
                     delayed.push_back(request);
             }
         }
@@ -236,7 +236,7 @@ const GameTestRegistration TEAM_POLL_CADENCE(
         auto next = take_requests(**context);
         ASSERT_TRUE(next);
         ASSERT_EQ(next->size(), 1u);
-        EXPECT_EQ(next->front().get_string("handler"), "team.pollInvitation");
+        EXPECT_EQ(next->front().get<String>("handler"), "team.pollInvitation");
     });
 
 const GameTestRegistration TEAM_RPC_RETIREMENT(
@@ -262,7 +262,7 @@ const GameTestRegistration TEAM_RPC_RETIREMENT(
         auto remaining = take_requests(**context);
         ASSERT_TRUE(remaining);
         ASSERT_EQ(remaining->size(), 1u);
-        EXPECT_EQ(remaining->front().get_string("handler"), "team.fetchTeamStatus");
+        EXPECT_EQ(remaining->front().get<String>("handler"), "team.fetchTeamStatus");
         ASSERT_TRUE(reply_to(*rpc, sent, JsonObject{{"invalid", true}}));
         ASSERT_TRUE(active.pull_full_update());
         ASSERT_FALSE(rpc->has_pending());
@@ -364,7 +364,7 @@ const GameTestRegistration TEAM_STATUS_SYNCHRONIZATION(
             List<Json> messages;
             ASSERT_TRUE(stream.read_container(messages));
             ASSERT_EQ(messages.size(), 1u);
-            EXPECT_EQ(messages.front().get_string("handler"), "team.updateStatus");
+            EXPECT_EQ(messages.front().get<String>("handler"), "team.updateStatus");
             auto args = messages.front().get("arguments");
             ASSERT_TRUE(args);
             EXPECT_EQ(args->contains("name"), full);
@@ -457,7 +457,7 @@ const GameTestRegistration TEAM_STATUS_SYNCHRONIZATION(
         auto roster = invoke_team(ownHandlers, "team.fetchTeamStatus",
                                   JsonObject{{"playerUuid", uuid->hex()}});
         ASSERT_TRUE(roster);
-        auto entries = roster->get_array("members");
+        auto entries = roster->get<JsonArray>("members");
         ASSERT_TRUE(entries);
         ASSERT_EQ(entries->size(), 2u);
         entries->back() = JsonObject{};
@@ -602,11 +602,11 @@ const GameTestRegistration TEAM_STATUS_ATOMICITY(
         expect_team_reply(subject.call("team.updateStatus", original), {});
         auto before = subject.fetch();
         ASSERT_TRUE(before) << before.error().what();
-        auto beforeMembers = before->get_array("members");
+        auto beforeMembers = before->get<JsonArray>("members");
         ASSERT_TRUE(beforeMembers);
         ASSERT_TRUE(std::ranges::any_of(*beforeMembers, [&](Json const& member) {
-            return member.get_string("uuid") == subject.uuid.hex() &&
-                   member.get_string("world") == "CustomWorld:original";
+            return member.get<String>("uuid") == subject.uuid.hex() &&
+                   member.get<String>("world") == "CustomWorld:original";
         }));
 
         Json updated = JsonObject{{"playerUuid", subject.uuid.hex()},
@@ -636,10 +636,10 @@ const GameTestRegistration TEAM_STATUS_ATOMICITY(
         expect_team_reply(subject.call("team.updateStatus", updated), {});
         auto after = subject.fetch();
         ASSERT_TRUE(after) << after.error().what();
-        auto members = after->get_array("members");
+        auto members = after->get<JsonArray>("members");
         ASSERT_TRUE(members);
         auto status = std::ranges::find_if(*members, [&](Json const& member) {
-            return member.get_string("uuid") == subject.uuid.hex();
+            return member.get<String>("uuid") == subject.uuid.hex();
         });
         ASSERT_NE(status, members->end());
         for (auto key : {"name", "entity", "health", "energy", "x", "y", "warpMode"}) {
@@ -648,11 +648,11 @@ const GameTestRegistration TEAM_STATUS_ATOMICITY(
             ASSERT_TRUE(value);
             EXPECT_EQ(status->get(field), *value) << key;
         }
-        EXPECT_EQ(status->get_string("world"), "InstanceWorld:testarena");
-        auto portrait = status->get_array("portrait");
+        EXPECT_EQ(status->get<String>("world"), "InstanceWorld:testarena");
+        auto portrait = status->get<JsonArray>("portrait");
         ASSERT_TRUE(portrait);
         ASSERT_EQ(portrait->size(), 1u);
-        EXPECT_EQ(portrait->front().get_float("width"), 4.0f);
+        EXPECT_EQ(portrait->front().get<float>("width"), 4.0f);
     });
 
 const GameTestRegistration TEAM_AUTHENTICATED_REPLIES(

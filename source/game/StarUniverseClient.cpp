@@ -1,4 +1,5 @@
 import star.json;
+import star.json_codec;
 import star.optional;
 import star.xx_hash;
 import star.json_extra;
@@ -309,7 +310,7 @@ UniverseClient::connect(UniverseConnection connection, bool allowAssetsMismatch,
         if (!timeoutJsonResult)
             return std::unexpected(std::move(timeoutJsonResult.error()));
         auto timeoutJson = std::move(*timeoutJsonResult);
-        auto timeoutResult = timeoutJson.to_uint();
+        auto timeoutResult = timeoutJson.as<std::uint64_t>();
         if (!timeoutResult)
             return std::unexpected(std::move(timeoutResult.error()));
         auto timeout = std::move(*timeoutResult);
@@ -366,21 +367,21 @@ UniverseClient::connect(UniverseConnection connection, bool allowAssetsMismatch,
                     return std::unexpected(std::move(version.error()));
                 peerVersion = *version;
                 auto capability =
-                    protocolResponse->info.get_bool(STATUS_EFFECT_NAMES_CAPABILITY, false);
+                    protocolResponse->info.get<bool>(STATUS_EFFECT_NAMES_CAPABILITY, false);
                 if (!capability)
                     return std::unexpected(std::move(capability.error()));
                 statusEffectNames = *capability;
                 auto retirement =
-                    protocolResponse->info.get_bool(SUB_WORLD_RETIREMENT_CAPABILITY, false);
+                    protocolResponse->info.get<bool>(SUB_WORLD_RETIREMENT_CAPABILITY, false);
                 if (!retirement)
                     return std::unexpected(std::move(retirement.error()));
                 subWorldRetirement = *retirement;
-                auto batch = protocolResponse->info.get_bool(MAIN_WORLD_BATCH_CAPABILITY, false);
+                auto batch = protocolResponse->info.get<bool>(MAIN_WORLD_BATCH_CAPABILITY, false);
                 if (!batch)
                     return std::unexpected(std::move(batch.error()));
                 mainWorldBatch = *batch && peerVersion >= 16;
                 auto compressionNameResult =
-                    protocolResponse->info.get_string("compression", "None");
+                    protocolResponse->info.get<String>("compression", "None");
                 if (!compressionNameResult)
                     return std::unexpected(std::move(compressionNameResult.error()));
                 auto compressionName = std::move(*compressionNameResult);
@@ -576,7 +577,7 @@ std::expected<void, StarException> UniverseClient::disconnect() {
         if (!timeoutJsonResult)
             return std::unexpected(std::move(timeoutJsonResult.error()));
         auto timeoutJson = std::move(*timeoutJsonResult);
-        auto timeoutResult = timeoutJson.to_int();
+        auto timeoutResult = timeoutJson.as<std::int64_t>();
         if (!timeoutResult)
             return std::unexpected(std::move(timeoutResult.error()));
         auto timeout = std::move(*timeoutResult);
@@ -702,7 +703,7 @@ std::expected<void, StarException> UniverseClient::update(float dt) {
             if (!minimumJsonResult)
                 return std::unexpected(std::move(minimumJsonResult.error()));
             auto minimumJson = std::move(*minimumJsonResult);
-            auto minimumResult = minimumJson.to_float();
+            auto minimumResult = minimumJson.as<float>();
             if (!minimumResult)
                 return std::unexpected(std::move(minimumResult.error()));
             auto minimum = std::move(*minimumResult);
@@ -714,7 +715,7 @@ std::expected<void, StarException> UniverseClient::update(float dt) {
             if (!cinematicPathJsonResult)
                 return std::unexpected(std::move(cinematicPathJsonResult.error()));
             auto cinematicPathJson = std::move(*cinematicPathJsonResult);
-            auto cinematicPathResult = cinematicPathJson.to_string();
+            auto cinematicPathResult = cinematicPathJson.as<String>();
             if (!cinematicPathResult)
                 return std::unexpected(std::move(cinematicPathResult.error()));
             auto cinematicPath = std::move(*cinematicPathResult);
@@ -946,7 +947,7 @@ std::expected<void, StarException> UniverseClient::update(float dt) {
         if (!intervalJsonResult)
             return std::unexpected(std::move(intervalJsonResult.error()));
         auto intervalJson = std::move(*intervalJsonResult);
-        auto intervalResult = intervalJson.to_uint();
+        auto intervalResult = intervalJson.as<std::uint64_t>();
         if (!intervalResult)
             return std::unexpected(std::move(intervalResult.error()));
         auto interval = std::move(*intervalResult);
@@ -968,8 +969,7 @@ std::expected<void, StarException> UniverseClient::update(float dt) {
             } else if (!ownShip && !respawnWarped_) {
                 if (respawnTimer_.duration > 0.f) {
                     auto cinematic =
-                        assets->json("/client.config:respawnCinematic")
-                            .and_then([](Json const& value) { return value.to_string(); });
+                        assets->json("/client.config:respawnCinematic").and_then(&Json::as<String>);
                     if (!cinematic)
                         return std::unexpected(std::move(cinematic.error()));
                     auto mode = enum_name<PLAYER_MODE_NAMES>(mainPlayer_->mode_type());
@@ -1240,11 +1240,11 @@ std::expected<void, StarException> UniverseClient::restart_lua() {
     if (!configResult)
         return std::unexpected(std::move(configResult.error()));
     auto config = std::move(*configResult);
-    auto pauseResult = config.get_float("luaGcPause");
+    auto pauseResult = config.get<float>("luaGcPause");
     if (!pauseResult)
         return std::unexpected(std::move(pauseResult.error()));
     auto pause = std::move(*pauseResult);
-    auto stepResult = config.get_float("luaGcStepMultiplier");
+    auto stepResult = config.get<float>("luaGcStepMultiplier");
     if (!stepResult)
         return std::unexpected(std::move(stepResult.error()));
     auto step = std::move(*stepResult);
@@ -1258,7 +1258,7 @@ std::expected<void, StarException> UniverseClient::restart_lua() {
         return std::unexpected(std::move(enableResult.error()));
     auto enable = std::move(*enableResult);
     if (enable) {
-        auto enabledResult = enable.to_bool();
+        auto enabledResult = enable.as<bool>();
         if (!enabledResult)
             return std::unexpected(std::move(enabledResult.error()));
         auto enabled = std::move(*enabledResult);
@@ -1278,21 +1278,15 @@ std::expected<void, StarException> UniverseClient::start_lua_scripts() {
         auto contextsJsonResult = assets->json("/client.config:universeScriptContexts");
         if (!contextsJsonResult)
             return std::unexpected(std::move(contextsJsonResult.error()));
-        auto contextsJson = std::move(*contextsJsonResult);
-        auto contextsResult = contextsJson.to_object();
-        if (!contextsResult)
-            return std::unexpected(std::move(contextsResult.error()));
-        auto contexts = std::move(*contextsResult);
-        for (auto&& p : contexts) {
+        auto contexts = contextsJsonResult->iterate_object();
+        if (!contexts)
+            return std::unexpected(std::move(contexts.error()));
+        for (auto const& p : *contexts) {
             auto script = std::make_shared<ScriptComponent>(root_);
             auto operation25 = script->set_lua_root(luaRoot_);
             if (!operation25)
                 return std::unexpected(std::move(operation25.error()));
-            auto scriptsJsonResult = p.second.to_array();
-            if (!scriptsJsonResult)
-                return std::unexpected(std::move(scriptsJsonResult.error()));
-            auto scriptsJson = std::move(*scriptsJsonResult);
-            auto scriptsResult = json_to_string_list(scriptsJson);
+            auto scriptsResult = p.second.as<StringList>();
             if (!scriptsResult)
                 return std::unexpected(std::move(scriptsResult.error()));
             auto scripts = std::move(*scriptsResult);
@@ -1441,10 +1435,10 @@ std::expected<JsonArray, StarException> UniverseClient::characters() const {
         auto identity = saved.get("identity");
         if (!identity)
             return std::unexpected(std::move(identity.error()));
-        auto name = identity->get_string("name", "Humanoid");
+        auto name = identity->get<String>("name", "Humanoid");
         if (!name)
             return std::unexpected(std::move(name.error()));
-        auto species = identity->get_string("species", "human");
+        auto species = identity->get<String>("species", "human");
         if (!species)
             return std::unexpected(std::move(species.error()));
         result.emplace_back(JsonObject{{"uuid", id.hex()},
@@ -1841,7 +1835,7 @@ std::expected<bool, StarException> UniverseClient::reload_player(Json const& dat
     if (*active && *active != player)
         return std::unexpected(
             StarException("Cannot replace the controlled character with a loaded secondary"));
-    auto savedUuid = data.get_string("uuid").and_then(
+    auto savedUuid = data.get<String>("uuid").and_then(
         [](String const& value) { return Uuid::from_hex(value.utf8()); });
     if (!savedUuid)
         return std::unexpected(std::move(savedUuid.error()));
@@ -1990,7 +1984,7 @@ std::expected<bool, StarException> UniverseClient::switch_player(Uuid const& uui
             if (!configResult)
                 return std::unexpected(std::move(configResult.error()));
             auto config = std::move(*configResult);
-            auto danceResult = config.opt_string("swapDance");
+            auto danceResult = config.opt<String>("swapDance");
             if (!danceResult)
                 return std::unexpected(std::move(danceResult.error()));
             auto dance = std::move(*danceResult);
@@ -2438,7 +2432,7 @@ UniverseClient::handle_packets_(ContentSnapshot const& content,
                             return std::unexpected(std::move(speciesJsonResult.error()));
                         auto speciesJson = std::move(*speciesJsonResult);
                         if (speciesJson.is_type(Json::Type::String)) {
-                            auto speciesResult = speciesJson.to_string();
+                            auto speciesResult = speciesJson.as<String>();
                             if (!speciesResult)
                                 return std::unexpected(std::move(speciesResult.error()));
                             auto species = std::move(*speciesResult);
@@ -2815,7 +2809,7 @@ std::expected<void, StarException> UniverseClient::reset_(ContentSnapshot const&
         if (!delayJsonResult)
             return std::unexpected(std::move(delayJsonResult.error()));
         auto delayJson = std::move(*delayJsonResult);
-        auto delayResult = delayJson.to_float();
+        auto delayResult = delayJson.as<float>();
         if (!delayResult)
             return std::unexpected(std::move(delayResult.error()));
         auto delay = std::move(*delayResult);
@@ -2824,7 +2818,7 @@ std::expected<void, StarException> UniverseClient::reset_(ContentSnapshot const&
         if (!reviveJsonResult)
             return std::unexpected(std::move(reviveJsonResult.error()));
         auto reviveJson = std::move(*reviveJsonResult);
-        auto reviveResult = reviveJson.to_float();
+        auto reviveResult = reviveJson.as<float>();
         if (!reviveResult)
             return std::unexpected(std::move(reviveResult.error()));
         auto revive = std::move(*reviveResult);

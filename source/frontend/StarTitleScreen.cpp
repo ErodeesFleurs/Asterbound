@@ -3,6 +3,7 @@ import star.memory;
 import star.format;
 import star.output_proxy;
 import star.json;
+import star.json_codec;
 import star.xx_hash;
 import star.json_extra;
 import star.id_map;
@@ -382,9 +383,7 @@ TitleScreen::initialize_(std::shared_ptr<UniverseClient> client) {
     auto configuration = guiContext_.root().configuration();
     if (!configuration)
         return std::unexpected(std::move(configuration.error()));
-    auto automatic = (*configuration)->get("checkForUpdates", true).and_then([](Json const& value) {
-        return value.to_bool();
-    });
+    auto automatic = (*configuration)->get("checkForUpdates", true).and_then(&Json::as<bool>);
     if (!automatic)
         EmergencyLog::warn("Not checking for updates automatically: invalid checkForUpdates: {}",
                            automatic.error().what());
@@ -680,7 +679,7 @@ std::expected<void, StarException> TitleScreen::init_main_menu_() {
     if (!config)
         return std::unexpected(std::move(config.error()));
     auto darken = config->get("skyBackdropDarken").and_then([](Json const& value) {
-        return json_to_color(value);
+        return value.as<Color>();
     });
     if (darken)
         skyBackdropDarken_ = darken->to_rgba();
@@ -704,29 +703,26 @@ std::expected<void, StarException> TitleScreen::init_main_menu_() {
     buttonCallbacks["quit"] = [this](Widget&) { return switch_state_(TitleState::Quit); };
     buttonCallbacks["back"] = [this](Widget&) { return back_(); };
     buttonCallbacks["mods"] = [this](Widget&) { return switch_state_(TitleState::Mods); };
-    auto buttons = config->get_array("mainMenuButtons");
+    auto buttons = config->get<JsonArray>("mainMenuButtons");
     if (!buttons)
         return std::unexpected(std::move(buttons.error()));
     for (auto const& buttonConfig : *buttons) {
-        auto key = buttonConfig.get_string("key");
+        auto key = buttonConfig.get<String>("key");
         if (!key)
             return std::unexpected(std::move(key.error()));
-        auto image = buttonConfig.get_string("button");
+        auto image = buttonConfig.get<String>("button");
         if (!image)
             return std::unexpected(std::move(image.error()));
-        auto hover = buttonConfig.get_string("hover");
+        auto hover = buttonConfig.get<String>("hover");
         if (!hover)
             return std::unexpected(std::move(hover.error()));
-        auto offsetConfig = buttonConfig.get("offset");
-        if (!offsetConfig)
-            return std::unexpected(std::move(offsetConfig.error()));
-        auto offset = json_to_vec2i(*offsetConfig);
+        auto offset = buttonConfig.get<Vec2I>("offset");
         if (!offset)
             return std::unexpected(std::move(offset.error()));
         auto callback = buttonCallbacks.get(*key);
         if (!callback)
             return std::unexpected(std::move(callback.error()));
-        auto rightAnchored = buttonConfig.get_bool("rightAnchored", false);
+        auto rightAnchored = buttonConfig.get<bool>("rightAnchored", false);
         if (!rightAnchored)
             return std::unexpected(std::move(rightAnchored.error()));
         auto button = ButtonWidget::create(guiContext_, callback->get(), *image, *hover, "", "");
@@ -822,10 +818,7 @@ std::expected<void, StarException> TitleScreen::init_main_menu_() {
         return std::unexpected(std::move(widgetCallbacks.error()));
     if (auto r = scriptComponent_->add_callbacks("widget", std::move(*widgetCallbacks)); !r)
         return std::unexpected(std::move(r.error()));
-    auto scriptConfig = config->get_array("scripts", JsonArray());
-    if (!scriptConfig)
-        return std::unexpected(std::move(scriptConfig.error()));
-    auto scripts = json_to_string_list(*scriptConfig);
+    auto scripts = config->get<StringList>("scripts", StringList{});
     if (!scripts)
         return std::unexpected(std::move(scripts.error()));
     if (auto r = scriptComponent_->set_scripts(std::move(*scripts)); !r)
@@ -898,7 +891,7 @@ void TitleScreen::refresh_update_button_(bool openFailed) {
             key = "failed";
             break;
     }
-    auto caption = updateButton_->data().get_string(key);
+    auto caption = updateButton_->data().get<String>(key);
     if (!caption)
         return discard_update_button_(caption.error());
     if (state == ReleaseCheck::State::Available && !openFailed) {
@@ -1092,7 +1085,7 @@ std::expected<void, StarException> TitleScreen::populate_server_list_(ListWidget
         auto addressLabel = (*item)->require_child<LabelWidget>("address");
         if (!addressLabel)
             return std::unexpected(std::move(addressLabel.error()));
-        auto address = server.get_string("address");
+        auto address = server.get<String>("address");
         if (!address)
             return std::unexpected(std::move(address.error()));
         if (auto r = (*addressLabel)->set_text(*address); !r)
@@ -1103,7 +1096,7 @@ std::expected<void, StarException> TitleScreen::populate_server_list_(ListWidget
         auto accountConfig = server.get("account", "");
         if (!accountConfig)
             return std::unexpected(std::move(accountConfig.error()));
-        auto account = accountConfig->to_string();
+        auto account = accountConfig->as<String>();
         if (!account)
             return std::unexpected(std::move(account.error()));
         if (auto r = (*accountLabel)->set_text(*account); !r)
@@ -1136,27 +1129,27 @@ std::expected<void, StarException> TitleScreen::select_server_(ListWidget& list)
     if (*deleteButton && (*deleteButton)->is_hovered())
         return {};
     auto const& data = selected->data();
-    auto address = data.get_string("address", "");
+    auto address = data.get<String>("address", "");
     if (!address)
         return std::unexpected(std::move(address.error()));
     if (auto r = set_multi_player_address(std::move(*address)); !r)
         return std::unexpected(std::move(r.error()));
-    auto port = data.get_string("port", "");
+    auto port = data.get<String>("port", "");
     if (!port)
         return std::unexpected(std::move(port.error()));
     if (auto r = set_multi_player_port(std::move(*port)); !r)
         return std::unexpected(std::move(r.error()));
-    auto account = data.get_string("account", "");
+    auto account = data.get<String>("account", "");
     if (!account)
         return std::unexpected(std::move(account.error()));
     if (auto r = set_multi_player_account(std::move(*account)); !r)
         return std::unexpected(std::move(r.error()));
-    auto password = data.get_string("password", "");
+    auto password = data.get<String>("password", "");
     if (!password)
         return std::unexpected(std::move(password.error()));
     if (auto r = set_multi_player_password(std::move(*password)); !r)
         return std::unexpected(std::move(r.error()));
-    auto legacy = data.get_bool("forceLegacy", false);
+    auto legacy = data.get<bool>("forceLegacy", false);
     if (!legacy)
         return std::unexpected(std::move(legacy.error()));
     if (auto r = set_multi_player_force_legacy(*legacy); !r)

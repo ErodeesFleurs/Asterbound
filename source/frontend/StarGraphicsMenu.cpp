@@ -1,6 +1,7 @@
 import std;
 import star.math_common;
 import star.json;
+import star.json_fields;
 import star.xx_hash;
 import star.json_extra;
 import star.vector;
@@ -382,7 +383,7 @@ std::expected<void, StarException> GraphicsMenu::init_(std::shared_ptr<UniverseC
             auto quality = localChanges_.get("terrainShadowQuality");
             if (!quality)
                 return std::unexpected(std::move(quality.error()));
-            auto level = quality->get().to_int();
+            auto level = quality->get().as<std::int64_t>();
             if (!level)
                 return std::unexpected(std::move(level.error()));
             localChanges_.set("terrainShadowQuality", (*level + step + 3) % 3);
@@ -412,47 +413,27 @@ std::expected<void, StarException> GraphicsMenu::init_(std::shared_ptr<UniverseC
     auto assets = context().root().assets();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
-    auto config = (*assets)->json("/interface/windowconfig/graphicsmenu.config");
+    using json_fields::required;
+    Json layout, renderFpsJson;
+    auto config = (*assets)->read_json(
+        "/interface/windowconfig/graphicsmenu.config",
+        [&](Json const& document) -> std::expected<Json, StarException> {
+            auto fields = json_fields::read_fields(
+                document, required("paneLayout", layout),
+                required("interfaceScaleList", interfaceScaleList_),
+                required("resolutionList", resList_), required("zoomList", zoomList_),
+                required("cameraSpeedList", cameraSpeedList_),
+                required("renderFpsList", renderFpsJson));
+            if (!fields)
+                return std::unexpected(std::move(fields.error()));
+            return document;
+        });
     if (!config)
         return std::unexpected(std::move(config.error()));
-    auto layout = config->get("paneLayout");
-    if (!layout)
-        return std::unexpected(std::move(layout.error()));
-    auto interfaceScalesJson =
-        (*assets)->json("/interface/windowconfig/graphicsmenu.config:interfaceScaleList");
-    if (!interfaceScalesJson)
-        return std::unexpected(std::move(interfaceScalesJson.error()));
-    auto interfaceScales = json_to_float_list(*interfaceScalesJson);
-    if (!interfaceScales)
-        return std::unexpected(std::move(interfaceScales.error()));
-    interfaceScaleList_ = std::move(*interfaceScales);
-    auto resolutionsJson =
-        (*assets)->json("/interface/windowconfig/graphicsmenu.config:resolutionList");
-    if (!resolutionsJson)
-        return std::unexpected(std::move(resolutionsJson.error()));
-    auto resolutions = json_to_vec2u_list(*resolutionsJson);
-    if (!resolutions)
-        return std::unexpected(std::move(resolutions.error()));
-    resList_ = std::move(*resolutions);
-    auto zoomsJson = (*assets)->json("/interface/windowconfig/graphicsmenu.config:zoomList");
-    if (!zoomsJson)
-        return std::unexpected(std::move(zoomsJson.error()));
-    auto zooms = json_to_float_list(*zoomsJson);
-    if (!zooms)
-        return std::unexpected(std::move(zooms.error()));
-    zoomList_ = std::move(*zooms);
-    auto speedsJson =
-        (*assets)->json("/interface/windowconfig/graphicsmenu.config:cameraSpeedList");
-    if (!speedsJson)
-        return std::unexpected(std::move(speedsJson.error()));
-    auto speeds = json_to_float_list(*speedsJson);
-    if (!speeds)
-        return std::unexpected(std::move(speeds.error()));
-    cameraSpeedList_ = std::move(*speeds);
-    auto renderFpsJson = config->get_array("renderFpsList");
-    if (!renderFpsJson)
-        return std::unexpected(std::move(renderFpsJson.error()));
-    for (auto const& value : *renderFpsJson) {
+    auto renderFps = renderFpsJson.array_ref();
+    if (!renderFps)
+        return std::unexpected(std::move(renderFps.error()));
+    for (auto const& value : renderFps->get()) {
         auto rate = validated_render_fps_limit(value);
         if (!rate)
             return std::unexpected(std::move(rate.error()));
@@ -465,7 +446,7 @@ std::expected<void, StarException> GraphicsMenu::init_(std::shared_ptr<UniverseC
     if (interfaceScaleList_.empty() || resList_.empty() || zoomList_.empty() ||
         cameraSpeedList_.empty())
         return std::unexpected(GuiException("Graphics menu slider value lists must not be empty"));
-    if (auto result = reader.construct(*layout, *this); !result)
+    if (auto result = reader.construct(layout, *this); !result)
         return std::unexpected(std::move(result.error()));
     for (auto const& [name, count] :
          {std::pair{std::string_view("interfaceScaleSlider"), interfaceScaleList_.size()},
@@ -483,7 +464,7 @@ std::expected<void, StarException> GraphicsMenu::init_(std::shared_ptr<UniverseC
     if (auto result = sync_gui_(); !result)
         return std::unexpected(std::move(result.error()));
     auto shadersPath =
-        config->get_string("shadersPanePath", "/interface/asterbound/shaders/shaders.config");
+        config->get<String>("shadersPanePath", "/interface/asterbound/shaders/shaders.config");
     if (!shadersPath)
         return std::unexpected(std::move(shadersPath.error()));
     auto shadersConfig = (*assets)->json(*shadersPath);
@@ -512,13 +493,13 @@ std::expected<void, StarException> GraphicsMenu::toggle_fullscreen() {
     auto fullscreenSetting = localChanges_.get("fullscreen");
     if (!fullscreenSetting)
         return std::unexpected(std::move(fullscreenSetting.error()));
-    auto fullscreen = fullscreenSetting->get().to_bool();
+    auto fullscreen = fullscreenSetting->get().as<bool>();
     if (!fullscreen)
         return std::unexpected(std::move(fullscreen.error()));
     auto borderlessSetting = localChanges_.get("borderless");
     if (!borderlessSetting)
         return std::unexpected(std::move(borderlessSetting.error()));
-    auto borderless = borderlessSetting->get().to_bool();
+    auto borderless = borderlessSetting->get().as<bool>();
     if (!borderless)
         return std::unexpected(std::move(borderless.error()));
     auto config = context().root().configuration();
@@ -590,12 +571,12 @@ std::expected<void, StarException> GraphicsMenu::init_config_() {
     localChanges_.set("hdrPeakLuminance", preferences.output.peakNits);
     // Older configurations enabled every material effect with the master switch.
     for (auto const& toggle : SURFACE_TOGGLES) {
-        auto value = settings.get_bool(toggle.key, toggle.requiresOptics);
+        auto value = settings.get<bool>(toggle.key, toggle.requiresOptics);
         if (!value)
             return std::unexpected(std::move(value.error()));
         localChanges_.set(toggle.key, *value);
     }
-    auto quality = settings.get_int("terrainShadowQuality", 1);
+    auto quality = settings.get<std::int64_t>("terrainShadowQuality", 1);
     if (!quality)
         return std::unexpected(std::move(quality.error()));
     localChanges_.set("terrainShadowQuality", std::clamp<std::int64_t>(*quality, 0, 2));
@@ -626,7 +607,7 @@ std::expected<void, StarException> GraphicsMenu::init_config_() {
                      std::ref(hdrPaperWhiteList_)},
           std::tuple{std::string_view("hdrPeakSlider"), std::string_view("hdrPeakLuminance"),
                      std::ref(hdrPeakList_)}}) {
-        auto value = localConfig.get_double(key);
+        auto value = localConfig.get<double>(key);
         if (!value)
             return std::unexpected(std::move(value.error()));
         auto& list = values.get();
@@ -669,7 +650,7 @@ std::expected<void, StarException> GraphicsMenu::sync_gui_() {
     auto resolutionSetting = localChanges_.get("fullscreenResolution");
     if (!resolutionSetting)
         return std::unexpected(std::move(resolutionSetting.error()));
-    auto resolution = json_to_vec2u(resolutionSetting->get());
+    auto resolution = json_decode<Vec2U>(resolutionSetting->get());
     if (!resolution)
         return std::unexpected(std::move(resolution.error()));
     auto resSlider = require_child<SliderBarWidget>("resSlider");
@@ -693,7 +674,7 @@ std::expected<void, StarException> GraphicsMenu::sync_gui_() {
     auto scaleSetting = localChanges_.get("interfaceScale");
     if (!scaleSetting)
         return std::unexpected(std::move(scaleSetting.error()));
-    auto scale = scaleSetting->get().opt_float();
+    auto scale = scaleSetting->get().opt<float>();
     if (!scale)
         return std::unexpected(std::move(scale.error()));
     float interfaceScale = scale->value_or(0.0f);
@@ -720,7 +701,7 @@ std::expected<void, StarException> GraphicsMenu::sync_gui_() {
     auto zoomSetting = localChanges_.get("zoomLevel");
     if (!zoomSetting)
         return std::unexpected(std::move(zoomSetting.error()));
-    auto zoom = zoomSetting->get().to_float();
+    auto zoom = zoomSetting->get().as<float>();
     if (!zoom)
         return std::unexpected(std::move(zoom.error()));
     if (auto result = updateFloatSlider("zoomSlider", zoomList_, *zoom); !result)
@@ -730,7 +711,7 @@ std::expected<void, StarException> GraphicsMenu::sync_gui_() {
     auto speedSetting = localChanges_.get("cameraSpeedFactor");
     if (!speedSetting)
         return std::unexpected(std::move(speedSetting.error()));
-    auto speed = speedSetting->get().to_float();
+    auto speed = speedSetting->get().as<float>();
     if (!speed)
         return std::unexpected(std::move(speed.error()));
     if (auto result = updateFloatSlider("cameraSpeedSlider", cameraSpeedList_, *speed); !result)
@@ -754,7 +735,7 @@ std::expected<void, StarException> GraphicsMenu::sync_gui_() {
                                        *fps == 0 ? "UNLIMITED" : Star::to_string(*fps));
         !result)
         return std::unexpected(std::move(result.error()));
-    auto modeName = localConfig.get_string("renderOutput");
+    auto modeName = localConfig.get<String>("renderOutput");
     if (!modeName)
         return std::unexpected(std::move(modeName.error()));
     auto mode = enum_value<RENDER_OUTPUT_MODE_NAMES>(*modeName);
@@ -777,7 +758,7 @@ std::expected<void, StarException> GraphicsMenu::sync_gui_() {
                      std::cref(hdrPaperWhiteList_), std::string_view(" nits")},
           std::tuple{std::string_view("hdrPeak"), std::string_view("hdrPeakLuminance"),
                      std::cref(hdrPeakList_), std::string_view(" nits")}}) {
-        auto value = localConfig.get_double(key);
+        auto value = localConfig.get<double>(key);
         if (!value)
             return std::unexpected(std::move(value.error()));
         auto const& list = values.get();
@@ -811,35 +792,35 @@ std::expected<void, StarException> GraphicsMenu::sync_gui_() {
         auto setting = localChanges_.get(key);
         if (!setting)
             return std::unexpected(std::move(setting.error()));
-        auto checked = setting->get().to_bool();
+        auto checked = setting->get().as<bool>();
         if (!checked)
             return std::unexpected(std::move(checked.error()));
         (*button)->set_checked(*checked);
     }
-    auto optics = localConfig.get_bool("enhancedLighting");
+    auto optics = localConfig.get<bool>("enhancedLighting");
     if (!optics)
         return std::unexpected(std::move(optics.error()));
+    bool shadows = false;
     for (auto const& toggle : SURFACE_TOGGLES) {
         auto button = require_child<ButtonWidget>(toggle.checkbox);
         if (!button)
             return std::unexpected(std::move(button.error()));
-        auto checked = localConfig.get_bool(toggle.key);
+        auto checked = toggle.key == "enhancedLighting" ? optics : localConfig.get<bool>(toggle.key);
         if (!checked)
             return std::unexpected(std::move(checked.error()));
+        if (toggle.key == "terrainShadows")
+            shadows = *checked;
         (*button)->set_checked(*checked);
         if (toggle.requiresOptics)
             (*button)->set_enabled(*optics);
     }
-    auto shadows = localConfig.get_bool("terrainShadows");
-    if (!shadows)
-        return std::unexpected(std::move(shadows.error()));
     for (std::string_view name : {"terrainShadowQuality.down", "terrainShadowQuality.up"}) {
         auto button = require_child<ButtonWidget>(String(name));
         if (!button)
             return std::unexpected(std::move(button.error()));
-        (*button)->set_enabled(*optics && *shadows);
+        (*button)->set_enabled(*optics && shadows);
     }
-    auto quality = localConfig.get_int("terrainShadowQuality");
+    auto quality = localConfig.get<std::int64_t>("terrainShadowQuality");
     if (!quality)
         return std::unexpected(std::move(quality.error()));
     constexpr std::array<std::string_view, 3> LABELS{"SHADOW: LOW", "SHADOW: MED", "SHADOW: HIGH"};
@@ -857,7 +838,7 @@ std::expected<void, StarException> GraphicsMenu::sync_gui_() {
         auto setting = localChanges_.get(key);
         if (!setting)
             return std::unexpected(std::move(setting.error()));
-        auto checked = setting->get().opt_bool();
+        auto checked = setting->get().opt<bool>();
         if (!checked)
             return std::unexpected(std::move(checked.error()));
         (*button)->set_checked(checked->value_or(true));
@@ -878,7 +859,7 @@ std::expected<void, StarException> GraphicsMenu::apply_() {
     auto vsyncSetting = localChanges_.get("vsync");
     if (!vsyncSetting)
         return std::unexpected(std::move(vsyncSetting.error()));
-    auto vsync = vsyncSetting->get().to_bool();
+    auto vsync = vsyncSetting->get().as<bool>();
     if (!vsync)
         return std::unexpected(std::move(vsync.error()));
     auto output = render_output_settings_from_json(Json(localChanges_));
@@ -919,7 +900,7 @@ std::expected<void, StarException> GraphicsMenu::apply_window_settings_() {
         auto value = settings.get(key, {});
         if (!value)
             return std::unexpected(std::move(value.error()));
-        return value->to_bool();
+        return value->as<bool>();
     };
     auto appController = context().application_controller();
     auto fullscreen = getBool("fullscreen");
@@ -929,7 +910,7 @@ std::expected<void, StarException> GraphicsMenu::apply_window_settings_() {
         auto value = settings.get("fullscreenResolution", {});
         if (!value)
             return std::unexpected(std::move(value.error()));
-        auto resolution = json_to_vec2u(*value);
+        auto resolution = value->as<Vec2U>();
         if (!resolution)
             return std::unexpected(std::move(resolution.error()));
         return appController->set_fullscreen_window(*resolution);
@@ -948,7 +929,7 @@ std::expected<void, StarException> GraphicsMenu::apply_window_settings_() {
         auto value = settings.get("windowedResolution", {});
         if (!value)
             return std::unexpected(std::move(value.error()));
-        auto resolution = json_to_vec2u(*value);
+        auto resolution = value->as<Vec2U>();
         if (!resolution)
             return std::unexpected(std::move(resolution.error()));
         return appController->set_normal_window(*resolution);

@@ -1,6 +1,7 @@
 #include <cstdio>
 import star.io_device;
 import star.json;
+import star.json_codec;
 import star.asset_source;
 import star.string;
 import star.directory_asset_source;
@@ -102,7 +103,7 @@ static std::expected<int, StarException> pack_assets(std::span<String const> arg
             auto globalIgnore = configFileJson->get("globalIgnore", JsonArray());
             if (!globalIgnore)
                 return std::unexpected(std::move(globalIgnore.error()));
-            auto globalPatterns = json_to_string_list(*globalIgnore);
+            auto globalPatterns = globalIgnore->as<StringList>();
             if (!globalPatterns)
                 return std::unexpected(std::move(globalPatterns.error()));
             ignoreFiles = std::move(*globalPatterns);
@@ -110,7 +111,7 @@ static std::expected<int, StarException> pack_assets(std::span<String const> arg
                 auto serverIgnore = configFileJson->get("serverIgnore", JsonArray());
                 if (!serverIgnore)
                     return std::unexpected(std::move(serverIgnore.error()));
-                auto serverPatterns = json_to_string_list(*serverIgnore);
+                auto serverPatterns = serverIgnore->as<StringList>();
                 if (!serverPatterns)
                     return std::unexpected(std::move(serverPatterns.error()));
                 ignoreFiles.append_range(std::move(*serverPatterns));
@@ -118,7 +119,7 @@ static std::expected<int, StarException> pack_assets(std::span<String const> arg
             auto ordering = configFileJson->get("extensionOrdering", JsonArray());
             if (!ordering)
                 return std::unexpected(std::move(ordering.error()));
-            auto extensions = json_to_string_list(*ordering);
+            auto extensions = ordering->as<StringList>();
             if (!extensions)
                 return std::unexpected(std::move(extensions.error()));
             extensionOrdering = std::move(*extensions);

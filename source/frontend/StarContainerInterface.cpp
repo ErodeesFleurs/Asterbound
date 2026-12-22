@@ -1,6 +1,7 @@
 import star.json_extra;
 import std;
 import star.json;
+import star.json_codec;
 import star.xx_hash;
 import star.id_map;
 import star.ordered_map;
@@ -240,7 +241,7 @@ ContainerPane::initialize_(std::shared_ptr<WorldClient> worldClient, std::shared
         return std::unexpected(std::move(optResult227.error()));
     auto scriptsJson = std::move(*optResult227);
     if (scriptsJson) {
-        auto jsonToStringListResult228 = json_to_string_list(*scriptsJson);
+        auto jsonToStringListResult228 = scriptsJson->as<StringList>();
         if (!jsonToStringListResult228)
             return std::unexpected(std::move(jsonToStringListResult228.error()));
         auto scripts = std::move(*jsonToStringListResult228);
@@ -312,7 +313,7 @@ ContainerPane::initialize_(std::shared_ptr<WorldClient> worldClient, std::shared
         if (!addCallbacksResult242)
             return std::unexpected(std::move(addCallbacksResult242.error()));
 
-        auto getUIntResult243 = guiConfig.get_uint("scriptDelta", 1);
+        auto getUIntResult243 = guiConfig.get<std::uint64_t>("scriptDelta", 1);
         if (!getUIntResult243)
             return std::unexpected(std::move(getUIntResult243.error()));
         script_->set_update_delta(std::move(*getUIntResult243));
@@ -480,7 +481,7 @@ ContainerPane::initialize_(std::shared_ptr<WorldClient> worldClient, std::shared
         auto getResult258 = guiConfig.get("scriptWidgetCallbacks", JsonArray{});
         if (!getResult258)
             return std::unexpected(std::move(getResult258.error()));
-        auto jsonToStringListResult259 = json_to_string_list(std::move(*getResult258));
+        auto jsonToStringListResult259 = getResult258->as<StringList>();
         if (!jsonToStringListResult259)
             return std::unexpected(std::move(jsonToStringListResult259.error()));
         for (auto const& callbackName : std::move(*jsonToStringListResult259)) {

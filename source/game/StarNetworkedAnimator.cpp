@@ -1,4 +1,5 @@
 import star.json;
+import star.json_codec;
 import star.json_extra;
 import star.interpolation;
 import star.random;
@@ -73,77 +74,66 @@ Mat3F sample_affine(float alpha, Mat3F const& previous, Mat3F const& current) {
 }
 auto gProcessTransforms = [](Mat3F mat, Json const& transforms,
                              JsonObject const& properties) -> std::expected<Mat3F, StarException> {
+    auto transformCenter = [&](Json const& action,
+                               String const& key) -> std::expected<Vec2F, StarException> {
+        auto configured = properties.maybe(key);
+        if (!configured)
+            return action.get<Vec2F>(2, Vec2F{});
+        // The property must be an array even when the action supplies its own center.
+        if (auto array = configured->array_ref(); !array)
+            return std::unexpected(std::move(array.error()));
+        auto center = action.get(2, *configured);
+        if (!center)
+            return std::unexpected(std::move(center.error()));
+        return center->as<Vec2F>();
+    };
     auto entries = transforms.iterate_array();
     if (!entries)
         return std::unexpected(std::move(entries.error()));
     for (auto const& v : *entries) {
-        auto action = v.get_string(0);
+        auto action = v.get<String>(0);
         if (!action)
             return std::unexpected(std::move(action.error()));
         if (*action == "reset") {
             mat = Mat3F::identity();
         } else if (*action == "translate") {
-            auto offsetJson = v.get_array(1);
-            if (!offsetJson)
-                return std::unexpected(std::move(offsetJson.error()));
-            auto offset = json_to_vec2f(*offsetJson);
+            auto offset = v.get<Vec2F>(1);
             if (!offset)
                 return std::unexpected(std::move(offset.error()));
             mat.translate(*offset);
         } else if (*action == "rotate" || *action == "rotateDegrees") {
-            auto angle = v.get_float(1);
+            auto angle = v.get<float>(1);
             if (!angle)
                 return std::unexpected(std::move(angle.error()));
-            auto configuredCenter = properties.maybe("rotationCenter");
-            auto defaultCenter = configuredCenter
-                                     ? configuredCenter->to_array()
-                                     : std::expected<JsonArray, StarException>(JsonArray{0, 0});
-            if (!defaultCenter)
-                return std::unexpected(std::move(defaultCenter.error()));
-            auto centerJson = v.get_array(2, *defaultCenter);
-            if (!centerJson)
-                return std::unexpected(std::move(centerJson.error()));
-            auto center = json_to_vec2f(*centerJson);
+            auto center = transformCenter(v, "rotationCenter");
             if (!center)
                 return std::unexpected(std::move(center.error()));
             mat.rotate(*action == "rotate" ? *angle : *angle * std::numbers::pi / 180, *center);
         } else if (*action == "scale") {
-            auto scaleJson = v.get_array(1);
-            if (!scaleJson)
-                return std::unexpected(std::move(scaleJson.error()));
-            auto scale = json_to_vec2f(*scaleJson);
+            auto scale = v.get<Vec2F>(1);
             if (!scale)
                 return std::unexpected(std::move(scale.error()));
-            auto configuredCenter = properties.maybe("scalingCenter");
-            auto defaultCenter = configuredCenter
-                                     ? configuredCenter->to_array()
-                                     : std::expected<JsonArray, StarException>(JsonArray{0, 0});
-            if (!defaultCenter)
-                return std::unexpected(std::move(defaultCenter.error()));
-            auto centerJson = v.get_array(2, *defaultCenter);
-            if (!centerJson)
-                return std::unexpected(std::move(centerJson.error()));
-            auto center = json_to_vec2f(*centerJson);
+            auto center = transformCenter(v, "scalingCenter");
             if (!center)
                 return std::unexpected(std::move(center.error()));
             mat.scale(*scale, *center);
         } else if (*action == "transform") {
-            auto v1 = v.get_float(1);
+            auto v1 = v.get<float>(1);
             if (!v1)
                 return std::unexpected(std::move(v1.error()));
-            auto v2 = v.get_float(2);
+            auto v2 = v.get<float>(2);
             if (!v2)
                 return std::unexpected(std::move(v2.error()));
-            auto v3 = v.get_float(3);
+            auto v3 = v.get<float>(3);
             if (!v3)
                 return std::unexpected(std::move(v3.error()));
-            auto v4 = v.get_float(4);
+            auto v4 = v.get<float>(4);
             if (!v4)
                 return std::unexpected(std::move(v4.error()));
-            auto v5 = v.get_float(5);
+            auto v5 = v.get<float>(5);
             if (!v5)
                 return std::unexpected(std::move(v5.error()));
-            auto v6 = v.get_float(6);
+            auto v6 = v.get<float>(6);
             if (!v6)
                 return std::unexpected(std::move(v6.error()));
             mat = Mat3F(*v1, *v2, *v3, *v4, *v5, *v6, 0, 0, 1) * mat;
@@ -156,10 +146,10 @@ auto gProcessTransforms = [](Mat3F mat, Json const& transforms,
 Mat3F& NetworkedAnimator::Presentation::Group::local_transform(TransformationGroup const& group,
                                                                float interpolation) {
     if (!localTransform) {
-        localTransform = group.presentationHistory
-                             ? sample_affine(interpolation, group.previousLocalTransform,
-                                             group.localTransform)
-                             : group.localTransform;
+        localTransform =
+            group.presentationHistory
+                ? sample_affine(interpolation, group.previousLocalTransform, group.localTransform)
+                : group.localTransform;
     }
     return *localTransform;
 }
@@ -518,8 +508,9 @@ NetworkedAnimator::Sample::rotate_local_transformation_group(String const& name,
     auto group = animator_.transformationGroups_.get(name);
     if (!group)
         return std::unexpected(std::move(group.error()));
-    auto& matrix = presentation_.get().groups[group->get().presentationIndex].local_transform(
-        group->get(), interpolation_);
+    auto& matrix =
+        presentation_.get().groups[group->get().presentationIndex].local_transform(group->get(),
+                                                                                   interpolation_);
     matrix = Mat3F::rotation(rotation, center) * matrix;
     presentation_.get().invalidate_part_transforms();
     return {};
@@ -531,8 +522,9 @@ NetworkedAnimator::Sample::translate_local_transformation_group(String const& na
     auto group = animator_.transformationGroups_.get(name);
     if (!group)
         return std::unexpected(std::move(group.error()));
-    auto& matrix = presentation_.get().groups[group->get().presentationIndex].local_transform(
-        group->get(), interpolation_);
+    auto& matrix =
+        presentation_.get().groups[group->get().presentationIndex].local_transform(group->get(),
+                                                                                   interpolation_);
     matrix = Mat3F::translation(translation) * matrix;
     presentation_.get().invalidate_part_transforms();
     return {};
@@ -543,8 +535,9 @@ NetworkedAnimator::Sample::get_local_transformation_group(String const& name) co
     auto group = animator_.transformationGroups_.get(name);
     if (!group)
         return std::unexpected(std::move(group.error()));
-    return presentation_.get().groups[group->get().presentationIndex].local_transform(
-        group->get(), interpolation_);
+    return presentation_.get()
+        .groups[group->get().presentationIndex]
+        .local_transform(group->get(), interpolation_);
 }
 
 NetworkedAnimator::DynamicTarget::~DynamicTarget() {
@@ -630,7 +623,7 @@ std::expected<void, StarException> NetworkedAnimator::load_config_(Json config,
         return setup_net_states_();
     String animationAssetPath;
     if (config.type() == Json::Type::String) {
-        auto path = config.to_string();
+        auto path = config.as<String>();
         if (!path)
             return std::unexpected(std::move(path.error()));
         if (relativePath.empty())
@@ -646,7 +639,7 @@ std::expected<void, StarException> NetworkedAnimator::load_config_(Json config,
     } else if (relativePath.empty()) {
         relativePath = "/";
     }
-    auto versionValue = config.get_uint("version", 0);
+    auto versionValue = config.get<std::uint64_t>("version", 0);
     if (!versionValue)
         return std::unexpected(std::move(versionValue.error()));
     animatorVersion_ = *versionValue;
@@ -688,7 +681,7 @@ std::expected<void, StarException> NetworkedAnimator::load_config_(Json config,
     if (!globalTagDefaultsEntries)
         return std::unexpected(std::move(globalTagDefaultsEntries.error()));
     for (auto const& pair : *globalTagDefaultsEntries) {
-        auto value = pair.second.to_string();
+        auto value = pair.second.as<String>();
         if (!value)
             return std::unexpected(std::move(value.error()));
         set_global_tag(pair.first, *value);
@@ -704,7 +697,7 @@ std::expected<void, StarException> NetworkedAnimator::load_config_(Json config,
         if (!tags)
             return std::unexpected(std::move(tags.error()));
         for (auto const& tag : *tags) {
-            auto value = tag.second.to_string();
+            auto value = tag.second.as<String>();
             if (!value)
                 return std::unexpected(std::move(value.error()));
             set_part_tag(pair.first, tag.first, *value);
@@ -720,7 +713,7 @@ std::expected<void, StarException> NetworkedAnimator::load_config_(Json config,
     for (auto const& pair : *transformationGroupsEntries) {
         auto& tg = transformationGroups_[pair.first];
         tg.presentationIndex = groupIndex++;
-        auto interpolated = pair.second.get_bool("interpolated", false);
+        auto interpolated = pair.second.get<bool>("interpolated", false);
         if (!interpolated)
             return std::unexpected(std::move(interpolated.error()));
         tg.interpolated = *interpolated;
@@ -736,14 +729,14 @@ std::expected<void, StarException> NetworkedAnimator::load_config_(Json config,
         return std::unexpected(std::move(rotationGroupsEntries.error()));
     for (auto const& pair : *rotationGroupsEntries) {
         auto& rotationGroup = rotationGroups_[pair.first];
-        auto velocity = pair.second.get_float("angularVelocity", 0.0f);
+        auto velocity = pair.second.get<float>("angularVelocity", 0.0f);
         if (!velocity)
             return std::unexpected(std::move(velocity.error()));
         rotationGroup.angularVelocity = std::move(*velocity);
         auto centerJson = pair.second.get("rotationCenter", JsonArray{0, 0});
         if (!centerJson)
             return std::unexpected(std::move(centerJson.error()));
-        auto center = json_to_vec2f(*centerJson);
+        auto center = centerJson->as<Vec2F>();
         if (!center)
             return std::unexpected(std::move(center.error()));
         rotationGroup.rotationCenter = std::move(*center);
@@ -757,11 +750,11 @@ std::expected<void, StarException> NetworkedAnimator::load_config_(Json config,
     for (auto const& pair : *particleEmittersEntries) {
         auto& emitter = particleEmitters_[pair.first];
         auto const& particleEmitterConfig = pair.second;
-        auto rate = particleEmitterConfig.get_float("emissionRate", 1.0f);
+        auto rate = particleEmitterConfig.get<float>("emissionRate", 1.0f);
         if (!rate)
             return std::unexpected(std::move(rate.error()));
         emitter.emissionRate.set(*rate);
-        auto variance = particleEmitterConfig.get_float("emissionRateVariance", 0.0f);
+        auto variance = particleEmitterConfig.get<float>("emissionRateVariance", 0.0f);
         if (!variance)
             return std::unexpected(std::move(variance.error()));
         emitter.emissionRateVariance = std::move(*variance);
@@ -770,24 +763,24 @@ std::expected<void, StarException> NetworkedAnimator::load_config_(Json config,
         if (!region)
             return std::unexpected(std::move(region.error()));
         if (*region) {
-            auto regionValue = json_to_rectf(**region);
+            auto regionValue = json_decode<RectF>(**region);
             if (!regionValue)
                 return std::unexpected(std::move(regionValue.error()));
             offsetRegion = *regionValue;
         }
         emitter.offsetRegion.set(offsetRegion);
-        auto anchor = particleEmitterConfig.opt_string("anchorPart");
+        auto anchor = particleEmitterConfig.opt<String>("anchorPart");
         if (!anchor)
             return std::unexpected(std::move(anchor.error()));
         emitter.anchorPart = std::move(*anchor);
         auto groupsJson = particleEmitterConfig.get("transformationGroups", JsonArray());
         if (!groupsJson)
             return std::unexpected(std::move(groupsJson.error()));
-        auto groups = json_to_string_list(*groupsJson);
+        auto groups = groupsJson->as<StringList>();
         if (!groups)
             return std::unexpected(std::move(groups.error()));
         emitter.transformationGroups = std::move(*groups);
-        auto rotation = particleEmitterConfig.opt_string("rotationGroup");
+        auto rotation = particleEmitterConfig.opt<String>("rotationGroup");
         if (!rotation)
             return std::unexpected(std::move(rotation.error()));
         emitter.rotationGroup = std::move(*rotation);
@@ -795,7 +788,7 @@ std::expected<void, StarException> NetworkedAnimator::load_config_(Json config,
         if (!center)
             return std::unexpected(std::move(center.error()));
         if (*center) {
-            auto centerValue = json_to_vec2f(**center);
+            auto centerValue = json_decode<Vec2F>(**center);
             if (!centerValue)
                 return std::unexpected(std::move(centerValue.error()));
             emitter.rotationCenter = *centerValue;
@@ -816,31 +809,31 @@ std::expected<void, StarException> NetworkedAnimator::load_config_(Json config,
             auto creator = (*database)->particle_creator(*particle, relativePath);
             if (!creator)
                 return std::unexpected(std::move(creator.error()));
-            auto count = particleConfig.get_uint("count", 1);
+            auto count = particleConfig.get<std::uint64_t>("count", 1);
             if (!count)
                 return std::unexpected(std::move(count.error()));
             auto offsetJson = particleConfig.get("offset", JsonArray{0, 0});
             if (!offsetJson)
                 return std::unexpected(std::move(offsetJson.error()));
-            auto offset = json_to_vec2f(*offsetJson);
+            auto offset = offsetJson->as<Vec2F>();
             if (!offset)
                 return std::unexpected(std::move(offset.error()));
-            auto flip = particleConfig.get_bool("flip", false);
+            auto flip = particleConfig.get<bool>("flip", false);
             if (!flip)
                 return std::unexpected(std::move(flip.error()));
             emitter.particleList.push_back(
                 {std::move(*creator), static_cast<unsigned>(*count), *offset, *flip});
         }
-        auto burstCount = particleEmitterConfig.get_uint("burstCount", 1);
+        auto burstCount = particleEmitterConfig.get<std::uint64_t>("burstCount", 1);
         if (!burstCount)
             return std::unexpected(std::move(burstCount.error()));
         emitter.burstCount.set(*burstCount);
-        auto randomCount =
-            particleEmitterConfig.get_uint("randomSelectCount", emitter.particleList.size());
+        auto randomCount = particleEmitterConfig.get<std::uint64_t>("randomSelectCount",
+                                                                    emitter.particleList.size());
         if (!randomCount)
             return std::unexpected(std::move(randomCount.error()));
         emitter.randomSelectCount.set(*randomCount);
-        auto active = particleEmitterConfig.get_bool("active", false);
+        auto active = particleEmitterConfig.get<bool>("active", false);
         if (!active)
             return std::unexpected(std::move(active.error()));
         emitter.active.set(*active);
@@ -854,7 +847,7 @@ std::expected<void, StarException> NetworkedAnimator::load_config_(Json config,
     for (auto const& pair : *lightsEntries) {
         auto& light = lights_[pair.first];
         auto const& lightConfig = pair.second;
-        auto active = lightConfig.get_bool("active", true);
+        auto active = lightConfig.get<bool>("active", true);
         if (!active)
             return std::unexpected(std::move(active.error()));
         light.active.set(*active);
@@ -863,7 +856,7 @@ std::expected<void, StarException> NetworkedAnimator::load_config_(Json config,
         if (!position)
             return std::unexpected(std::move(position.error()));
         if (*position) {
-            auto positionValue = json_to_vec2f(**position);
+            auto positionValue = json_decode<Vec2F>(**position);
             if (!positionValue)
                 return std::unexpected(std::move(positionValue.error()));
             lightPosition = *positionValue;
@@ -875,24 +868,24 @@ std::expected<void, StarException> NetworkedAnimator::load_config_(Json config,
         if (!colorConfig)
             return std::unexpected(std::move(colorConfig.error()));
         if (*colorConfig) {
-            auto colorConfigValue = json_to_color(**colorConfig);
+            auto colorConfigValue = json_decode<Color>(**colorConfig);
             if (!colorConfigValue)
                 return std::unexpected(std::move(colorConfigValue.error()));
             color = *colorConfigValue;
         }
         light.color.set(color);
-        auto anchor = lightConfig.opt_string("anchorPart");
+        auto anchor = lightConfig.opt<String>("anchorPart");
         if (!anchor)
             return std::unexpected(std::move(anchor.error()));
         light.anchorPart = std::move(*anchor);
         auto groupsJson = lightConfig.get("transformationGroups", JsonArray());
         if (!groupsJson)
             return std::unexpected(std::move(groupsJson.error()));
-        auto groups = json_to_string_list(*groupsJson);
+        auto groups = groupsJson->as<StringList>();
         if (!groups)
             return std::unexpected(std::move(groups.error()));
         light.transformationGroups = std::move(*groups);
-        auto rotation = lightConfig.opt_string("rotationGroup");
+        auto rotation = lightConfig.opt<String>("rotationGroup");
         if (!rotation)
             return std::unexpected(std::move(rotation.error()));
         light.rotationGroup = std::move(*rotation);
@@ -900,7 +893,7 @@ std::expected<void, StarException> NetworkedAnimator::load_config_(Json config,
         if (!center)
             return std::unexpected(std::move(center.error()));
         if (*center) {
-            auto centerValue = json_to_vec2f(**center);
+            auto centerValue = json_decode<Vec2F>(**center);
             if (!centerValue)
                 return std::unexpected(std::move(centerValue.error()));
             light.rotationCenter = *centerValue;
@@ -909,19 +902,19 @@ std::expected<void, StarException> NetworkedAnimator::load_config_(Json config,
         if (!hasFlicker)
             return std::unexpected(std::move(hasFlicker.error()));
         if (*hasFlicker) {
-            auto period = lightConfig.get_float("flickerPeriod");
+            auto period = lightConfig.get<float>("flickerPeriod");
             if (!period)
                 return std::unexpected(std::move(period.error()));
-            auto minimum = lightConfig.get_float("flickerMinIntensity", 0.0);
+            auto minimum = lightConfig.get<float>("flickerMinIntensity", 0.0);
             if (!minimum)
                 return std::unexpected(std::move(minimum.error()));
-            auto maximum = lightConfig.get_float("flickerMaxIntensity", 0.0);
+            auto maximum = lightConfig.get<float>("flickerMaxIntensity", 0.0);
             if (!maximum)
                 return std::unexpected(std::move(maximum.error()));
-            auto periodVariance = lightConfig.get_float("flickerPeriodVariance", 0.0);
+            auto periodVariance = lightConfig.get<float>("flickerPeriodVariance", 0.0);
             if (!periodVariance)
                 return std::unexpected(std::move(periodVariance.error()));
-            auto intensityVariance = lightConfig.get_float("flickerIntensityVariance", 0.0);
+            auto intensityVariance = lightConfig.get<float>("flickerIntensityVariance", 0.0);
             if (!intensityVariance)
                 return std::unexpected(std::move(intensityVariance.error()));
             auto flicker =
@@ -935,19 +928,19 @@ std::expected<void, StarException> NetworkedAnimator::load_config_(Json config,
                                                std::move(flicker.error())));
             light.flicker = std::move(*flicker);
         }
-        auto angle = lightConfig.get_float("pointAngle", 0.0f);
+        auto angle = lightConfig.get<float>("pointAngle", 0.0f);
         if (!angle)
             return std::unexpected(std::move(angle.error()));
         light.pointAngle.set(*angle * constants::DEGREES_TO_RADIANS);
-        auto point = lightConfig.get_bool("pointLight", false);
+        auto point = lightConfig.get<bool>("pointLight", false);
         if (!point)
             return std::unexpected(std::move(point.error()));
         light.pointLight = std::move(*point);
-        auto beam = lightConfig.get_float("pointBeam", 0.0f);
+        auto beam = lightConfig.get<float>("pointBeam", 0.0f);
         if (!beam)
             return std::unexpected(std::move(beam.error()));
         light.pointBeam = std::move(*beam);
-        auto ambience = lightConfig.get_float("beamAmbience", 0.0f);
+        auto ambience = lightConfig.get<float>("beamAmbience", 0.0f);
         if (!ambience)
             return std::unexpected(std::move(ambience.error()));
         light.beamAmbience = std::move(*ambience);
@@ -963,7 +956,7 @@ std::expected<void, StarException> NetworkedAnimator::load_config_(Json config,
         auto const& soundConfig = pair.second;
         if (soundConfig.is_type(Json::Type::Array)) {
             sound.rangeMultiplier = 1.0f;
-            auto pool = json_to_string_list(soundConfig);
+            auto pool = soundConfig.as<StringList>();
             if (!pool)
                 return std::unexpected(std::move(pool.error()));
             sound.soundPool.set(
@@ -975,7 +968,7 @@ std::expected<void, StarException> NetworkedAnimator::load_config_(Json config,
             sound.pitchMultiplierTarget.set(1.0f);
             sound.pitchMultiplierRampTime.set(0.0f);
         } else {
-            auto range = soundConfig.get_float("rangeMultiplier", 1.0f);
+            auto range = soundConfig.get<float>("rangeMultiplier", 1.0f);
             if (!range)
                 return std::unexpected(std::move(range.error()));
             sound.rangeMultiplier = std::move(*range);
@@ -984,33 +977,33 @@ std::expected<void, StarException> NetworkedAnimator::load_config_(Json config,
             if (!position)
                 return std::unexpected(std::move(position.error()));
             if (*position) {
-                auto positionValue = json_to_vec2f(**position);
+                auto positionValue = json_decode<Vec2F>(**position);
                 if (!positionValue)
                     return std::unexpected(std::move(positionValue.error()));
                 soundPosition = *positionValue;
             }
             sound.xPosition.set(soundPosition[0]);
             sound.yPosition.set(soundPosition[1]);
-            auto volume = soundConfig.get_float("volume", 1.0f);
+            auto volume = soundConfig.get<float>("volume", 1.0f);
             if (!volume)
                 return std::unexpected(std::move(volume.error()));
             sound.volumeTarget.set(*volume);
-            auto volumeRamp = soundConfig.get_float("volumeRampTime", 0.0f);
+            auto volumeRamp = soundConfig.get<float>("volumeRampTime", 0.0f);
             if (!volumeRamp)
                 return std::unexpected(std::move(volumeRamp.error()));
             sound.volumeRampTime.set(*volumeRamp);
-            auto pitch = soundConfig.get_float("pitchMultiplier", 1.0f);
+            auto pitch = soundConfig.get<float>("pitchMultiplier", 1.0f);
             if (!pitch)
                 return std::unexpected(std::move(pitch.error()));
             sound.pitchMultiplierTarget.set(*pitch);
-            auto pitchRamp = soundConfig.get_float("pitchMultiplierRampTime", 0.0f);
+            auto pitchRamp = soundConfig.get<float>("pitchMultiplierRampTime", 0.0f);
             if (!pitchRamp)
                 return std::unexpected(std::move(pitchRamp.error()));
             sound.pitchMultiplierRampTime.set(*pitchRamp);
             auto poolJson = soundConfig.get("pool", JsonArray());
             if (!poolJson)
                 return std::unexpected(std::move(poolJson.error()));
-            auto pool = json_to_string_list(*poolJson);
+            auto pool = poolJson->as<StringList>();
             if (!pool)
                 return std::unexpected(std::move(pool.error()));
             sound.soundPool.set(
@@ -1027,15 +1020,15 @@ std::expected<void, StarException> NetworkedAnimator::load_config_(Json config,
         return std::unexpected(std::move(effectsEntries.error()));
     for (auto const& pair : *effectsEntries) {
         auto& effect = effects_[pair.first];
-        auto type = pair.second.get_string("type");
+        auto type = pair.second.get<String>("type");
         if (!type)
             return std::unexpected(std::move(type.error()));
         effect.type = std::move(*type);
-        auto time = pair.second.get_float("time", 0.0f);
+        auto time = pair.second.get<float>("time", 0.0f);
         if (!time)
             return std::unexpected(std::move(time.error()));
         effect.time = std::move(*time);
-        auto directives = pair.second.get_string("directives");
+        auto directives = pair.second.get<String>("directives");
         if (!directives)
             return std::unexpected(std::move(directives.error()));
         effect.directives = *directives;
@@ -1307,8 +1300,8 @@ std::expected<Mat3F, StarException>
 NetworkedAnimator::animation_group_transformation_(String const& name,
                                                    TransformationGroup const& group,
                                                    Mat3F const& base, SampleView sample) const {
-    auto parts = sample.transform(
-        [](auto view) { return std::ref(view.get().presentation_.get().parts); });
+    auto parts =
+        sample.transform([](auto view) { return std::ref(view.get().presentation_.get().parts); });
     for (auto const& [stateType, type] : animatedParts_.stateTypes_) {
         auto state = animatedParts_.resolve_state_(type, parts);
         if (!state)
@@ -1364,8 +1357,8 @@ NetworkedAnimator::query_group_transformation_(Groups const& groups, SampleView 
                                       ? sample_affine(alpha, value.previousTransform, current)
                                       : current;
             }
-            mat = *cache.transform * cache.local_transform(value, alpha) * cache.animationTransform *
-                  mat;
+            mat = *cache.transform * cache.local_transform(value, alpha) *
+                  cache.animationTransform * mat;
         } else {
             mat = value.affine_transform() * value.local_affine_transform() *
                   value.animation_affine_transform() * mat;
@@ -1412,7 +1405,7 @@ std::expected<Mat3F, StarException> NetworkedAnimator::query_part_transformation
     Mat3F transformation = Mat3F::identity();
     if (auto offsetJson = part.properties.find_ref("offset");
         offsetJson && !offsetJson->get().is_null()) {
-        auto offset = json_to_vec2f(offsetJson->get());
+        auto offset = json_decode<Vec2F>(offsetJson->get());
         if (!offset)
             return std::unexpected(std::move(offset.error()));
         transformation = Mat3F::translation(*offset) * transformation;
@@ -1451,7 +1444,7 @@ std::expected<Mat3F, StarException> NetworkedAnimator::query_part_transformation
         auto center = value.rotationCenter;
         if (auto centerJson = part.properties.find_ref("rotationCenter");
             centerJson && !centerJson->get().is_null()) {
-            auto configuredCenter = json_to_vec2f(centerJson->get());
+            auto configuredCenter = json_decode<Vec2F>(centerJson->get());
             if (!configuredCenter)
                 return std::unexpected(std::move(configuredCenter.error()));
             center = *configuredCenter;
@@ -1500,7 +1493,7 @@ NetworkedAnimator::query_part_point_(String const& partName, String const& prope
     auto property = active->get().properties.value(propertyName);
     if (!property)
         return std::optional<Vec2F>{};
-    auto value = json_to_vec2f(property);
+    auto value = property.as<Vec2F>();
     if (!value)
         return std::unexpected(std::move(value.error()));
     auto transform = query_final_part_transformation_(partName, sample);
@@ -1520,7 +1513,7 @@ NetworkedAnimator::query_part_poly_(String const& partName, String const& proper
     auto property = active->get().properties.value(propertyName);
     if (!property)
         return std::optional<PolyF>{};
-    auto value = json_to_polyf(property);
+    auto value = property.as<PolyF>();
     if (!value)
         return std::unexpected(std::move(value.error()));
     auto transform = query_final_part_transformation_(partName, sample);
@@ -1598,7 +1591,7 @@ NetworkedAnimator::animation_tags_(SampleView sample) const {
                     return std::unexpected(std::move(authored.error()));
                 for (auto const& [tag, entry] : *authored) {
                     if (!tags.contains(tag)) {
-                        auto value = entry.to_string();
+                        auto value = entry.as<String>();
                         if (!value)
                             return std::unexpected(std::move(value.error()));
                         tags.set(tag, std::move(*value));
@@ -2150,13 +2143,13 @@ NetworkedAnimator::collect_drawables_(Vec2F const& position, SampleView sample) 
         -> std::expected<void, StarException> {
         std::optional<float> z;
         if (flipped) {
-            auto flippedZ = active.properties.value("flippedZLevel").opt_float();
+            auto flippedZ = active.properties.value("flippedZLevel").opt<float>();
             if (!flippedZ)
                 return std::unexpected(std::move(flippedZ.error()));
             z = *flippedZ;
         }
         if (!z) {
-            auto normalZ = active.properties.value("zLevel").opt_float();
+            auto normalZ = active.properties.value("zLevel").opt<float>();
             if (!normalZ)
                 return std::unexpected(std::move(normalZ.error()));
             z = *normalZ;
@@ -2210,10 +2203,10 @@ NetworkedAnimator::collect_drawables_(Vec2F const& position, SampleView sample) 
                 return std::unexpected(std::move(checked.error()));
             image = *checked;
         }
-        auto centeredValue = active.properties.value("centered").opt_bool();
+        auto centeredValue = active.properties.value("centered").template opt<bool>();
         if (!centeredValue)
             return std::unexpected(std::move(centeredValue.error()));
-        auto fullbright = active.properties.value("fullbright").opt_bool();
+        auto fullbright = active.properties.value("fullbright").template opt<bool>();
         if (!fullbright)
             return std::unexpected(std::move(fullbright.error()));
         bool const centered = centeredValue->value_or(true);
@@ -2443,10 +2436,10 @@ std::expected<void, StarException> NetworkedAnimator::update_state_sounds_(
     if (!active || !persistent || active->get().sound != persistent->get() ||
         !active->get().audio) {
         if (*persistentFile && !(*persistentFile)->empty()) {
-            auto range = state.properties.value("persistentSoundRangeMultiplier", 1.f).to_float();
+            auto range = state.properties.value("persistentSoundRangeMultiplier", 1.f).as<float>();
             if (!range)
                 return std::unexpected(std::move(range.error()));
-            auto stopTime = state.properties.value("persistentSoundStopTime", 0.f).to_float();
+            auto stopTime = state.properties.value("persistentSoundStopTime", 0.f).as<float>();
             if (!stopTime)
                 return std::unexpected(std::move(stopTime.error()));
             auto next = load_sound_(AssetPath::relative_to(relativePath_, **persistentFile));
@@ -2478,7 +2471,7 @@ std::expected<void, StarException> NetworkedAnimator::update_state_sounds_(
     if (auto last = target.stateImmediateSounds_.find_ref(name);
         !last || last->get() != immediate->get()) {
         if (*immediateFile && !(*immediateFile)->empty()) {
-            auto range = state.properties.value("immediateSoundRangeMultiplier", 1.f).to_float();
+            auto range = state.properties.value("immediateSoundRangeMultiplier", 1.f).as<float>();
             if (!range)
                 return std::unexpected(std::move(range.error()));
             auto next = load_sound_(AssetPath::relative_to(relativePath_, **immediateFile));
@@ -2585,7 +2578,7 @@ std::expected<void, StarException> apply_state_switches(JsonObject const& proper
         if (!entries)
             return std::unexpected(std::move(entries.error()));
         for (auto const& nameJson : *entries) {
-            auto name = nameJson.to_string();
+            auto name = nameJson.as<String>();
             if (!name)
                 return std::unexpected(std::move(name.error()));
             auto entry = targets.get(*name);
@@ -3113,7 +3106,7 @@ NetworkedAnimator::merge_includes_(Root& root, Json const& config, Json const& i
     if (!paths)
         return std::unexpected(std::move(paths.error()));
     for (auto const& path : *paths) {
-        auto name = path.to_string();
+        auto name = path.as<String>();
         if (!name)
             return std::unexpected(std::move(name.error()));
         auto assets = root.assets();

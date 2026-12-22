@@ -4,6 +4,7 @@ import star.format;
 import star.string;
 import star.string_view;
 import star.json;
+import star.json_codec;
 import star.json_extra;
 
 import star.bi_map;
@@ -83,7 +84,7 @@ std::expected<std::shared_ptr<RotateSelector>, StarException>
 RotateSelector::create(Json const& config, TerrainSelectorParameters const& parameters,
                        TerrainDatabase const& database) {
     auto result = std::make_shared<RotateSelector>(ConstructionKey{}, config, parameters);
-    auto rotation = config.get_float("rotation");
+    auto rotation = config.get<float>("rotation");
     if (!rotation)
         return std::unexpected(std::move(rotation.error()));
     result->rotation = *rotation;
@@ -91,7 +92,7 @@ RotateSelector::create(Json const& config, TerrainSelectorParameters const& para
     auto sourceConfig = config.get("source");
     if (!sourceConfig)
         return std::unexpected(std::move(sourceConfig.error()));
-    auto sourceType = sourceConfig->get_string("type");
+    auto sourceType = sourceConfig->get<String>("type");
     if (!sourceType)
         return std::unexpected(std::move(sourceType.error()));
     auto source = database.create_selector_type(*sourceType, *sourceConfig, parameters);
@@ -115,28 +116,28 @@ DisplacementSelector::create(Json const& config, TerrainSelectorParameters const
     RandomSource random(parameters.seed);
     auto readFunction = [&](char axis) -> std::expected<PerlinF, StarException> {
         auto key = [axis](std::string_view suffix) { return Star::format("{}{}", axis, suffix); };
-        auto name = config.get_string(key("Type"));
+        auto name = config.get<String>(key("Type"));
         if (!name)
             return std::unexpected(std::move(name.error()));
         auto type = enum_value<PERLIN_TYPE_NAMES>(StringView(*name));
         if (!type)
             return std::unexpected(std::move(type.error()));
-        auto octaves = config.get_double(key("Octaves"));
+        auto octaves = config.get<double>(key("Octaves"));
         if (!octaves)
             return std::unexpected(std::move(octaves.error()));
-        auto freq = config.get_double(key("Freq"));
+        auto freq = config.get<double>(key("Freq"));
         if (!freq)
             return std::unexpected(std::move(freq.error()));
-        auto amp = config.get_double(key("Amp"));
+        auto amp = config.get<double>(key("Amp"));
         if (!amp)
             return std::unexpected(std::move(amp.error()));
-        auto bias = config.get_double(key("Bias"), 0.0);
+        auto bias = config.get<double>(key("Bias"), 0.0);
         if (!bias)
             return std::unexpected(std::move(bias.error()));
-        auto alpha = config.get_double(key("Alpha"), 2.0);
+        auto alpha = config.get<double>(key("Alpha"), 2.0);
         if (!alpha)
             return std::unexpected(std::move(alpha.error()));
-        auto beta = config.get_double(key("Beta"), 2.0);
+        auto beta = config.get<double>(key("Beta"), 2.0);
         if (!beta)
             return std::unexpected(std::move(beta.error()));
         return PerlinF::create(*type, *octaves, *freq, *amp, *bias, *alpha, *beta,
@@ -150,19 +151,19 @@ DisplacementSelector::create(Json const& config, TerrainSelectorParameters const
     if (!yFunction)
         return std::unexpected(std::move(yFunction.error()));
     result->yDisplacementFunction = std::move(*yFunction);
-    auto xXInfluence = config.get_float("xXInfluence", 1.0f);
+    auto xXInfluence = config.get<float>("xXInfluence", 1.0f);
     if (!xXInfluence)
         return std::unexpected(std::move(xXInfluence.error()));
     result->xXInfluence = *xXInfluence;
-    auto xYInfluence = config.get_float("xYInfluence", 1.0f);
+    auto xYInfluence = config.get<float>("xYInfluence", 1.0f);
     if (!xYInfluence)
         return std::unexpected(std::move(xYInfluence.error()));
     result->xYInfluence = *xYInfluence;
-    auto yXInfluence = config.get_float("yXInfluence", 1.0f);
+    auto yXInfluence = config.get<float>("yXInfluence", 1.0f);
     if (!yXInfluence)
         return std::unexpected(std::move(yXInfluence.error()));
     result->yXInfluence = *yXInfluence;
-    auto yYInfluence = config.get_float("yYInfluence", 1.0f);
+    auto yYInfluence = config.get<float>("yYInfluence", 1.0f);
     if (!yYInfluence)
         return std::unexpected(std::move(yYInfluence.error()));
     result->yYInfluence = *yYInfluence;
@@ -171,14 +172,11 @@ DisplacementSelector::create(Json const& config, TerrainSelectorParameters const
         return std::unexpected(std::move(yClamp.error()));
     result->yClamp = *yClamp;
     if (*yClamp) {
-        auto rangeConfig = config.get("yClamp");
-        if (!rangeConfig)
-            return std::unexpected(std::move(rangeConfig.error()));
-        auto range = json_to_vec2f(*rangeConfig);
+        auto range = config.get<Vec2F>("yClamp");
         if (!range)
             return std::unexpected(std::move(range.error()));
         result->yClampRange = *range;
-        auto smoothing = config.get_float("yClampSmoothing", 0);
+        auto smoothing = config.get<float>("yClampSmoothing", 0);
         if (!smoothing)
             return std::unexpected(std::move(smoothing.error()));
         result->yClampSmoothing = *smoothing;
@@ -186,7 +184,7 @@ DisplacementSelector::create(Json const& config, TerrainSelectorParameters const
     auto sourceConfig = config.get("source");
     if (!sourceConfig)
         return std::unexpected(std::move(sourceConfig.error()));
-    auto sourceType = sourceConfig->get_string("type");
+    auto sourceType = sourceConfig->get<String>("type");
     if (!sourceType)
         return std::unexpected(std::move(sourceType.error()));
     auto source = database.create_selector_type(*sourceType, *sourceConfig, parameters);

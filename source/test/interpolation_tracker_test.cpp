@@ -163,7 +163,7 @@ const GameTestRegistration
         for (auto bits : {0x7ff8000000000001ull, 0x7ff0000000000000ull, 0xfff0000000000000ull}) {
             volatile std::uint64_t input = bits;
             Json invalid(std::bit_cast<double>(static_cast<std::uint64_t>(input)));
-            auto stored = invalid.to_double();
+            auto stored = invalid.as<double>();
             if (!check(stored && std::bit_cast<std::uint64_t>(*stored) == bits,
                        "nonfinite fixture bits"))
                 return;

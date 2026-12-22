@@ -43,12 +43,12 @@ wired_object_name(ObjectDatabase const& database, WorldServer const& world, Vec2
         auto config = database.get_config(name);
         if (!config)
             return std::unexpected(std::move(config.error()));
-        auto inputs = (*config)->config.get_array("inputNodes", {});
+        auto inputs = (*config)->config.get<JsonArray>("inputNodes", {});
         if (!inputs)
             return std::unexpected(std::move(inputs.error()));
         if (inputs->empty())
             continue;
-        auto outputs = (*config)->config.get_array("outputNodes", {});
+        auto outputs = (*config)->config.get<JsonArray>("outputNodes", {});
         if (!outputs)
             return std::unexpected(std::move(outputs.error()));
         if (outputs->empty())

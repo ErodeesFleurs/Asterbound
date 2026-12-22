@@ -581,7 +581,7 @@ lua_bindings::make_chat_callbacks(MainInterface& mainInterface, UniverseClient& 
                                             auto parsed = Json::parse_sequence(args);
                                             if (!parsed)
                                                 return std::unexpected(std::move(parsed.error()));
-                                            auto values = parsed->to_array();
+                                            auto values = parsed->as<JsonArray>();
                                             if (!values)
                                                 return std::unexpected(std::move(values.error()));
                                             return LuaVariadic<Json>(std::move(*values));
@@ -615,7 +615,7 @@ lua_bindings::make_chat_callbacks(MainInterface& mainInterface, UniverseClient& 
                                                    text};
                                        bool showPane = true;
                                        if (config) {
-                                           auto mode = config->opt_string("mode");
+                                           auto mode = config->opt<String>("mode");
                                            if (!mode)
                                                return std::unexpected(std::move(mode.error()));
                                            if (*mode) {
@@ -626,17 +626,17 @@ lua_bindings::make_chat_callbacks(MainInterface& mainInterface, UniverseClient& 
                                                        std::move(parsed.error()));
                                                message.context.mode = *parsed;
                                            }
-                                           auto channel = config->opt_string("channelName");
+                                           auto channel = config->opt<String>("channelName");
                                            if (!channel)
                                                return std::unexpected(std::move(channel.error()));
                                            if (*channel)
                                                message.context.channelName = std::move(**channel);
-                                           auto portrait = config->opt_string("portrait");
+                                           auto portrait = config->opt<String>("portrait");
                                            if (!portrait)
                                                return std::unexpected(std::move(portrait.error()));
                                            if (*portrait)
                                                message.portrait = std::move(**portrait);
-                                           auto nickname = config->opt_string("fromNick");
+                                           auto nickname = config->opt<String>("fromNick");
                                            if (!nickname)
                                                return std::unexpected(std::move(nickname.error()));
                                            if (*nickname)
@@ -647,7 +647,7 @@ lua_bindings::make_chat_callbacks(MainInterface& mainInterface, UniverseClient& 
                                                return std::unexpected(
                                                    std::move(fromConnection.error()));
                                            message.fromConnection = *fromConnection;
-                                           auto show = config->get_bool("showPane", true);
+                                           auto show = config->get<bool>("showPane", true);
                                            if (!show)
                                                return std::unexpected(std::move(show.error()));
                                            showPane = *show;
@@ -671,7 +671,7 @@ lua_bindings::make_chat_callbacks(MainInterface& mainInterface, UniverseClient& 
                                             if (!*value)
                                                 return std::unexpected(GuiException(
                                                     "Chat pane does not export currentChat"));
-                                            return (**value).to_string();
+                                            return (**value).as<String>();
                                         });
         !r)
         return std::unexpected(std::move(r.error()));
@@ -692,7 +692,7 @@ lua_bindings::make_chat_callbacks(MainInterface& mainInterface, UniverseClient& 
                                             if (!*value)
                                                 return std::unexpected(GuiException(
                                                     "Chat pane does not export setCurrentChat"));
-                                            return (**value).to_bool();
+                                            return (**value).as<bool>();
                                         });
         !r)
         return std::unexpected(std::move(r.error()));

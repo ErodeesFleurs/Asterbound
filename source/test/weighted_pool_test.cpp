@@ -4,6 +4,7 @@ import star.weighted_pool;
 import star.random;
 import star.static_random;
 import star.json;
+import star.json_codec;
 import star.json_extra;
 import star.memory;
 
@@ -278,7 +279,7 @@ TEST(WeightedPoolTest, RangeTransferAndExplicitCopyConstructionRetainCapabilitie
 
 TEST(WeightedPoolTest, JsonRoundTripPreservesWeightsOrderAndFirstConversionError) {
     Json input(JsonArray{JsonArray{2.0, 17}, JsonObject{{"weight", 3.0}, {"item", 23}}});
-    auto pool = json_to_weighted_pool<int>(input);
+    auto pool = input.as<WeightedPool<int>>();
     ASSERT_TRUE(pool);
     auto encoded = json_from_weighted_pool(*pool);
     ASSERT_TRUE(encoded);
@@ -297,7 +298,7 @@ TEST(WeightedPoolTest, JsonRoundTripPreservesWeightsOrderAndFirstConversionError
             JsonArray{JsonArray{1.0, 17}, JsonArray{weight, "not an integer"}, JsonArray{1.0, 23}});
         auto rejected = json_to_weighted_pool<int>(invalid, [&converted](Json const& value) {
             ++converted;
-            return value.to_int();
+            return value.as<std::int64_t>();
         });
         ASSERT_FALSE(rejected);
         EXPECT_TRUE(rejected.error().is<JsonException>());
@@ -323,16 +324,16 @@ TEST(WeightedPoolTest, JsonValidatesWeightBeforeItemAndRequiresItemAtZeroWeight)
     Json badWeight(JsonArray{"invalid weight"});
     Json shortPair(JsonArray{0.0});
     Json missingItem(JsonObject{{"weight", 0.0}});
-    auto weightError = badWeight.get_double(0);
+    auto weightError = badWeight.get<double>(0);
     auto indexError = shortPair.get(1);
     auto fieldError = missingItem.get("item");
     ASSERT_FALSE(weightError);
     ASSERT_FALSE(indexError);
     ASSERT_FALSE(fieldError);
 
-    auto badWeightPool = json_to_weighted_pool<int>(JsonArray{badWeight});
-    auto shortPairPool = json_to_weighted_pool<int>(JsonArray{shortPair});
-    auto missingItemPool = json_to_weighted_pool<int>(JsonArray{missingItem});
+    auto badWeightPool = json_decode<WeightedPool<int>>(JsonArray{badWeight});
+    auto shortPairPool = json_decode<WeightedPool<int>>(JsonArray{shortPair});
+    auto missingItemPool = json_decode<WeightedPool<int>>(JsonArray{missingItem});
     ASSERT_FALSE(badWeightPool);
     ASSERT_FALSE(shortPairPool);
     ASSERT_FALSE(missingItemPool);

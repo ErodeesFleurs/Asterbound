@@ -59,7 +59,7 @@ std::expected<void, StarException> QuestManager::disk_load(Json const& quests) {
     auto loaded = read_quests_(root_, *json);
     if (!loaded)
         return std::unexpected(std::move(loaded.error()));
-    auto current = quests.opt_string("currentQuest");
+    auto current = quests.opt<String>("currentQuest");
     if (!current)
         return std::unexpected(std::move(current.error()));
     quests_ = std::move(*loaded);
@@ -713,7 +713,7 @@ QuestManager::get_quest_indicator(std::shared_ptr<Entity> const& entity) const {
         auto indicator = indicators->get(*type);
         if (!indicator)
             return std::unexpected(std::move(indicator.error()));
-        auto image = indicator->get_string("image");
+        auto image = indicator->get<String>("image");
         if (!image)
             return std::unexpected(std::move(image.error()));
         if (giver) {
@@ -762,7 +762,7 @@ std::expected<StringSet, StarException> QuestManager::interesting_objects() {
         if (!entries)
             return std::unexpected(std::move(entries.error()));
         for (auto const& entry : *entries) {
-            auto name = entry.to_string();
+            auto name = entry.as<String>();
             if (!name)
                 return std::unexpected(std::move(name.error()));
             result.add(std::move(*name));

@@ -1,5 +1,6 @@
 import std;
 import star.json;
+import star.json_codec;
 import star.format;
 import star.json_extra;
 import star.color;
@@ -656,7 +657,7 @@ std::expected<void, StarException> EnvironmentPainter::append_ray_() {
 std::expected<void, StarException>
 EnvironmentPainter::prepare_ray_style_(SkyRenderData const& sky) {
     auto const& definition = *sky.definition;
-    auto dynamicImage = definition.settings.query_bool("sun.dynamicImage.enabled", false);
+    auto dynamicImage = definition.settings.query<bool>("sun.dynamicImage.enabled", false);
     if (!dynamicImage)
         return std::unexpected(std::move(dynamicImage.error()));
     auto rayColorJson =
@@ -672,10 +673,10 @@ EnvironmentPainter::prepare_ray_style_(SkyRenderData const& sky) {
             return std::unexpected(std::move(dynamicColor.error()));
         rayColorJson = std::move(dynamicColor);
     }
-    auto color = json_to_vec3b(*rayColorJson);
+    auto color = rayColorJson->as<Vec3B>();
     if (!color)
         return std::unexpected(std::move(color.error()));
-    auto scale = definition.settings.query_float("sun.scale", 1.0f);
+    auto scale = definition.settings.query<float>("sun.scale", 1.0f);
     if (!scale)
         return std::unexpected(std::move(scale.error()));
     rayStyle_.emplace(sky.definition, *color, *scale);
@@ -830,22 +831,22 @@ EnvironmentPainter::prepare_star_field_(SkyRenderData const& sky) {
     if (typeCount > textures.max_size() / definition.starFrames)
         return std::unexpected(SkyException("Star texture count exceeds the addressable range"));
 
-    auto cellSize = settings.query_int("stars.cellSize");
+    auto cellSize = settings.query<std::int64_t>("stars.cellSize");
     if (!cellSize)
         return std::unexpected(std::move(cellSize.error()));
     auto countJson = settings.query("stars.cellCount");
     if (!countJson)
         return std::unexpected(std::move(countJson.error()));
-    auto count = json_to_vec2i(*countJson);
+    auto count = countJson->as<Vec2I>();
     if (!count)
         return std::unexpected(std::move(count.error()));
-    auto screenBuffer = settings.query_float("stars.screenBuffer");
+    auto screenBuffer = settings.query<float>("stars.screenBuffer");
     if (!screenBuffer)
         return std::unexpected(std::move(screenBuffer.error()));
-    auto twinkleMin = settings.query_int("stars.twinkleMin");
+    auto twinkleMin = settings.query<std::int64_t>("stars.twinkleMin");
     if (!twinkleMin)
         return std::unexpected(std::move(twinkleMin.error()));
-    auto twinkleMax = settings.query_int("stars.twinkleMax");
+    auto twinkleMax = settings.query<std::int64_t>("stars.twinkleMax");
     if (!twinkleMax)
         return std::unexpected(std::move(twinkleMax.error()));
     textures.resize(typeCount * definition.starFrames);
@@ -863,18 +864,18 @@ EnvironmentPainter::prepare_star_field_(SkyRenderData const& sky) {
 std::expected<void, StarException>
 EnvironmentPainter::prepare_debris_cache_(SkyRenderData const& sky) {
     auto const& settings = sky.definition->settings;
-    auto fieldConfigs = settings.query_array("spaceDebrisFields");
+    auto fieldConfigs = settings.query<JsonArray>("spaceDebrisFields");
     if (!fieldConfigs)
         return std::unexpected(std::move(fieldConfigs.error()));
     std::optional<SkyTypeMask> allowedTypes;
     if (!fieldConfigs->empty()) {
-        auto names = settings.opt_array("debrisSkyTypes");
+        auto names = settings.opt<JsonArray>("debrisSkyTypes");
         if (!names)
             return std::unexpected(std::move(names.error()));
         if (*names) {
             allowedTypes.emplace();
             for (auto const& entry : **names) {
-                auto name = entry.to_string();
+                auto name = entry.as<String>();
                 if (!name)
                     return std::unexpected(std::move(name.error()));
                 // Unlike the enum map's name lookup, this list historically used exact matches.
@@ -898,19 +899,19 @@ std::expected<void, StarException> EnvironmentPainter::prepare_debris_fields_(De
     fields.reserve(cache.unparsedFields.size());
     for (std::size_t i = 0; i < cache.unparsedFields.size(); ++i) {
         auto const& config = cache.unparsedFields[i];
-        auto cellSize = config.get_int("cellSize");
+        auto cellSize = config.get<std::int64_t>("cellSize");
         if (!cellSize)
             return std::unexpected(std::move(cellSize.error()));
         auto countJson = config.get("cellCountRange");
         if (!countJson)
             return std::unexpected(std::move(countJson.error()));
-        auto count = json_to_vec2i(*countJson);
+        auto count = countJson->as<Vec2I>();
         if (!count)
             return std::unexpected(std::move(count.error()));
         auto velocityJson = config.query("velocityRange");
         if (!velocityJson)
             return std::unexpected(std::move(velocityJson.error()));
-        auto velocityRange = json_to_vec2f(*velocityJson);
+        auto velocityRange = velocityJson->as<Vec2F>();
         if (!velocityRange)
             return std::unexpected(std::move(velocityRange.error()));
         auto velocityX = static_random_float_range((*velocityRange)[0], (*velocityRange)[1], seed,
@@ -924,16 +925,16 @@ std::expected<void, StarException> EnvironmentPainter::prepare_debris_fields_(De
         auto angularJson = config.query("angularVelocityRange");
         if (!angularJson)
             return std::unexpected(std::move(angularJson.error()));
-        auto angularRange = json_to_vec2f(*angularJson);
+        auto angularRange = angularJson->as<Vec2F>();
         if (!angularRange)
             return std::unexpected(std::move(angularRange.error()));
-        auto images = config.query_array("list");
+        auto images = config.query<JsonArray>("list");
         if (!images)
             return std::unexpected(std::move(images.error()));
         List<DebrisOption> options;
         options.reserve(images->size());
         for (auto const& image : *images) {
-            auto path = image.to_string();
+            auto path = image.as<String>();
             if (!path)
                 return std::unexpected(std::move(path.error()));
             options.emplace_back(DebrisOption{AssetPath(*path), {}});

@@ -1,5 +1,7 @@
 import star.memory;
 import star.json;
+import star.array;
+import star.json_fields;
 import star.json_extra;
 import star.data_stream;
 import star.game_types;
@@ -98,78 +100,49 @@ import star.math_common;
 import star.algorithm;
 namespace Star {
 
+namespace {
+template <auto const& names>
+auto read_humanoid_enum(Json const& value) {
+    return value.string_ref().and_then([](auto text) { return enum_value<names>(text.get()); });
+}
+}  // namespace
+
 std::expected<Personality, StarException> parse_personality_array(Json const& config) {
-    {
-        auto checked1 = config.get_string(0);
-        if (!checked1)
-            return std::unexpected(std::move(checked1.error()));
-        auto checked2 = config.get_string(1);
-        if (!checked2)
-            return std::unexpected(std::move(checked2.error()));
-        auto checked3 = config.get(2);
-        if (!checked3)
-            return std::unexpected(std::move(checked3.error()));
-        auto checked4 = json_to_vec2f(std::move(*checked3));
-        if (!checked4)
-            return std::unexpected(std::move(checked4.error()));
-        auto checked5 = config.get(3);
-        if (!checked5)
-            return std::unexpected(std::move(checked5.error()));
-        auto checked6 = json_to_vec2f(std::move(*checked5));
-        if (!checked6)
-            return std::unexpected(std::move(checked6.error()));
-        return Personality{std::move(*checked1), std::move(*checked2), std::move(*checked4),
-                           std::move(*checked6)};
-    }
+    auto idle = config.get<String>(0);
+    if (!idle)
+        return std::unexpected(std::move(idle.error()));
+    auto armIdle = config.get<String>(1);
+    if (!armIdle)
+        return std::unexpected(std::move(armIdle.error()));
+    auto headOffset = config.get<Vec2F>(2);
+    if (!headOffset)
+        return std::unexpected(std::move(headOffset.error()));
+    auto armOffset = config.get<Vec2F>(3);
+    if (!armOffset)
+        return std::unexpected(std::move(armOffset.error()));
+    return Personality{std::move(*idle), std::move(*armIdle), *headOffset, *armOffset};
 }
 
 std::expected<std::reference_wrapper<Personality>, StarException>
 parse_personality(Personality& personality, Json const& config) {
-    {
-        auto checked7 = config.opt("idle");
-        if (!checked7)
-            return std::unexpected(std::move(checked7.error()));
-        if (auto idle = std::move(*checked7)) {
-            auto idleValue = idle->to_string();
-            if (!idleValue)
-                return std::unexpected(std::move(idleValue.error()));
-            personality.idle = std::move(*idleValue);
-        }
-    }
-    {
-        auto checked8 = config.opt("armIdle");
-        if (!checked8)
-            return std::unexpected(std::move(checked8.error()));
-        if (auto armIdle = std::move(*checked8)) {
-            auto armIdleValue = armIdle->to_string();
-            if (!armIdleValue)
-                return std::unexpected(std::move(armIdleValue.error()));
-            personality.armIdle = std::move(*armIdleValue);
-        }
-    }
-    {
-        auto checked9 = config.opt("headOffset");
-        if (!checked9)
-            return std::unexpected(std::move(checked9.error()));
-        if (auto headOffset = std::move(*checked9)) {
-            auto checked10 = json_to_vec2f(*headOffset);
-            if (!checked10)
-                return std::unexpected(std::move(checked10.error()));
-            personality.headOffset = std::move(*checked10);
-        }
-    }
-    {
-        auto checked11 = config.opt("armOffset");
-        if (!checked11)
-            return std::unexpected(std::move(checked11.error()));
-        if (auto armOffset = std::move(*checked11)) {
-            auto checked12 = json_to_vec2f(*armOffset);
-            if (!checked12)
-                return std::unexpected(std::move(checked12.error()));
-            personality.armOffset = std::move(*checked12);
-        }
-    }
+    // Both null and missing fields retain the previous personality.
+    auto idle = config.opt<String>("idle");
+    if (!idle)
+        return std::unexpected(std::move(idle.error()));
+    if (*idle)
+        personality.idle = std::move(**idle);
+    auto armIdle = config.opt<String>("armIdle");
+    if (!armIdle)
+        return std::unexpected(std::move(armIdle.error()));
+    if (*armIdle)
+        personality.armIdle = std::move(**armIdle);
 
+    using namespace json_fields;
+    auto offsets =
+        read_fields(config, defaulted("headOffset", personality.headOffset, personality.headOffset),
+                    defaulted("armOffset", personality.armOffset, personality.armOffset));
+    if (!offsets)
+        return std::unexpected(std::move(offsets.error()));
     return std::ref(personality);
 }
 
@@ -197,155 +170,50 @@ HumanoidIdentity::HumanoidIdentity()
       color(51, 117, 237, 255) {}
 
 std::expected<HumanoidIdentity, StarException> HumanoidIdentity::create(Json config) {
+    using namespace json_fields;
     HumanoidIdentity identity;
     if (config.is_null())
-        config = JsonObject();
+        return identity;
 
-    {
-        auto checked13 = config.get_string("name", "Humanoid");
-        if (!checked13)
-            return std::unexpected(std::move(checked13.error()));
-        identity.name = std::move(*checked13);
-    }
-    {
-        auto checked14 = config.get_string("species", "human");
-        if (!checked14)
-            return std::unexpected(std::move(checked14.error()));
-        identity.species = std::move(*checked14);
-    }
-    {
-        auto checked15 = config.get_string("gender", "male");
-        if (!checked15)
-            return std::unexpected(std::move(checked15.error()));
-        auto checked16 = enum_value<GENDER_NAMES>(*checked15);
-        if (!checked16)
-            return std::unexpected(std::move(checked16.error()));
-        identity.gender = *checked16;
-    }
-    {
-        auto checked17 = config.get_string("hairGroup", "hair");
-        if (!checked17)
-            return std::unexpected(std::move(checked17.error()));
-        identity.hairGroup = std::move(*checked17);
-    }
-    {
-        auto checked18 = config.get_string("hairType", "male1");
-        if (!checked18)
-            return std::unexpected(std::move(checked18.error()));
-        identity.hairType = std::move(*checked18);
-    }
-    {
-        auto checked19 = config.get_string("hairDirectives", "");
-        if (!checked19)
-            return std::unexpected(std::move(checked19.error()));
-        identity.hairDirectives = std::move(*checked19);
-    }
-    {
-        auto checked20 = config.get_string("bodyDirectives", "");
-        if (!checked20)
-            return std::unexpected(std::move(checked20.error()));
-        identity.bodyDirectives = std::move(*checked20);
-    }
-    {
-        auto checked21 = config.opt_string("emoteDirectives");
-        if (!checked21)
-            return std::unexpected(std::move(checked21.error()));
-        if (auto jEmoteDirectives =
-                std::move(*checked21))  // Passing Directives as a default arg would be inefficient
-        {
-            auto checked22 = take_optional(jEmoteDirectives);
-            if (!checked22)
-                return std::unexpected(std::move(checked22.error()));
-            identity.emoteDirectives = std::move(*checked22);
-        } else
-            identity.emoteDirectives = identity.bodyDirectives;
-    }
+    std::optional<String> emoteDirectives;
+    auto appearance =
+        read_fields(config, defaulted("name", identity.name, "Humanoid"),
+                    defaulted("species", identity.species, "human"),
+                    defaulted("gender", identity.gender, Gender::Male,
+                              read_humanoid_enum<GENDER_NAMES>),
+                    defaulted("hairGroup", identity.hairGroup, "hair"),
+                    defaulted("hairType", identity.hairType, "male1"),
+                    defaulted("hairDirectives", identity.hairDirectives, {}, json_decode<String>),
+                    defaulted("bodyDirectives", identity.bodyDirectives, {}, json_decode<String>),
+                    optional("emoteDirectives", emoteDirectives));
+    if (!appearance)
+        return std::unexpected(std::move(appearance.error()));
+    if (emoteDirectives)
+        identity.emoteDirectives = std::move(*emoteDirectives);
+    else
+        identity.emoteDirectives = identity.bodyDirectives;
 
-    {
-        auto checked23 = config.get_string("facialHairGroup", "");
-        if (!checked23)
-            return std::unexpected(std::move(checked23.error()));
-        identity.facialHairGroup = std::move(*checked23);
-    }
-    {
-        auto checked24 = config.get_string("facialHairType", "");
-        if (!checked24)
-            return std::unexpected(std::move(checked24.error()));
-        identity.facialHairType = std::move(*checked24);
-    }
-    {
-        auto checked25 = config.get_string("facialHairDirectives", "");
-        if (!checked25)
-            return std::unexpected(std::move(checked25.error()));
-        identity.facialHairDirectives = std::move(*checked25);
-    }
-    {
-        auto checked26 = config.get_string("facialMaskGroup", "");
-        if (!checked26)
-            return std::unexpected(std::move(checked26.error()));
-        identity.facialMaskGroup = std::move(*checked26);
-    }
-    {
-        auto checked27 = config.get_string("facialMaskType", "");
-        if (!checked27)
-            return std::unexpected(std::move(checked27.error()));
-        identity.facialMaskType = std::move(*checked27);
-    }
-    {
-        auto checked28 = config.get_string("facialMaskDirectives", "");
-        if (!checked28)
-            return std::unexpected(std::move(checked28.error()));
-        identity.facialMaskDirectives = std::move(*checked28);
-    }
-
-    {
-        auto checked29 = config.get_string("personalityIdle", "idle.1");
-        if (!checked29)
-            return std::unexpected(std::move(checked29.error()));
-        identity.personality.idle = std::move(*checked29);
-    }
-    {
-        auto checked30 = config.get_string("personalityArmIdle", "idle.1");
-        if (!checked30)
-            return std::unexpected(std::move(checked30.error()));
-        identity.personality.armIdle = std::move(*checked30);
-    }
-    {
-        auto checked31 = config.get("personalityHeadOffset", JsonArray{0, 0});
-        if (!checked31)
-            return std::unexpected(std::move(checked31.error()));
-        auto checked32 = json_to_vec2f(std::move(*checked31));
-        if (!checked32)
-            return std::unexpected(std::move(checked32.error()));
-        identity.personality.headOffset = std::move(*checked32);
-    }
-    {
-        auto checked33 = config.get("personalityArmOffset", JsonArray{0, 0});
-        if (!checked33)
-            return std::unexpected(std::move(checked33.error()));
-        auto checked34 = json_to_vec2f(std::move(*checked33));
-        if (!checked34)
-            return std::unexpected(std::move(checked34.error()));
-        identity.personality.armOffset = std::move(*checked34);
-    }
-
-    {
-        auto checked35 = config.get("color", JsonArray({51, 117, 237, 255}));
-        if (!checked35)
-            return std::unexpected(std::move(checked35.error()));
-        auto checked36 = json_to_color(std::move(*checked35));
-        if (!checked36)
-            return std::unexpected(std::move(checked36.error()));
-        identity.color = checked36->to_rgba();
-    }
-
-    {
-        auto checked38 = config.opt_string("imagePath");
-        if (!checked38)
-            return std::unexpected(std::move(checked38.error()));
-        identity.imagePath = std::move(*checked38);
-    }
-
+    auto details =
+        read_fields(std::move(config), defaulted("facialHairGroup", identity.facialHairGroup, ""),
+                    defaulted("facialHairType", identity.facialHairType, ""),
+                    defaulted("facialHairDirectives", identity.facialHairDirectives, {},
+                              json_decode<String>),
+                    defaulted("facialMaskGroup", identity.facialMaskGroup, ""),
+                    defaulted("facialMaskType", identity.facialMaskType, ""),
+                    defaulted("facialMaskDirectives", identity.facialMaskDirectives, {},
+                              json_decode<String>),
+                    defaulted("personalityIdle", identity.personality.idle, "idle.1"),
+                    defaulted("personalityArmIdle", identity.personality.armIdle, "idle.1"),
+                    if_present("personalityHeadOffset", identity.personality.headOffset),
+                    if_present("personalityArmOffset", identity.personality.armOffset),
+                    if_present("color", identity.color,
+                               [](Json const& value) {
+                                   return value.as<Color>().transform(
+                                       [](Color const& color) { return color.to_rgba(); });
+                               }),
+                    optional("imagePath", identity.imagePath));
+    if (!details)
+        return std::unexpected(std::move(details.error()));
     return identity;
 }
 
@@ -605,45 +473,19 @@ Humanoid::HumanoidTiming::create(Root& root, Json config) {
         config = std::move(*configResult);
     }
 
-    {
-        auto checked81 = config.contains("stateCycle");
-        if (!checked81)
-            return std::unexpected(std::move(checked81.error()));
-        if (std::move(*checked81)) {
-            auto checked82 = config.get("stateCycle");
-            if (!checked82)
-                return std::unexpected(std::move(checked82.error()));
-            auto checked83 = json_to_array_f<state_size>(std::move(*checked82));
-            if (!checked83)
-                return std::unexpected(std::move(checked83.error()));
-            timing.stateCycle = std::move(*checked83);
-        }
-    }
-    {
-        auto checked84 = config.contains("stateFrames");
-        if (!checked84)
-            return std::unexpected(std::move(checked84.error()));
-        if (std::move(*checked84)) {
-            auto checked85 = config.get("stateFrames");
-            if (!checked85)
-                return std::unexpected(std::move(checked85.error()));
-            auto checked86 = json_to_array_u<state_size>(std::move(*checked85));
-            if (!checked86)
-                return std::unexpected(std::move(checked86.error()));
-            timing.stateFrames = std::move(*checked86);
-        }
-    }
-
-    auto cycles = config.get("emoteCycle");
-    if (!cycles)
-        return std::unexpected(std::move(cycles.error()));
-    auto frames = config.get("emoteFrames");
-    if (!frames)
-        return std::unexpected(std::move(frames.error()));
-    auto cycleValues = json_to_array_d<EMOTE_SIZE>(*cycles);
+    using namespace json_fields;
+    // Require both emote tables before decoding either one.
+    Json cycles;
+    Json frames;
+    auto fields = read_fields(std::move(config), if_present("stateCycle", timing.stateCycle),
+                              if_present("stateFrames", timing.stateFrames),
+                              required("emoteCycle", cycles), required("emoteFrames", frames));
+    if (!fields)
+        return std::unexpected(std::move(fields.error()));
+    auto cycleValues = cycles.as<Array<double, EMOTE_SIZE>>();
     if (!cycleValues)
         return std::unexpected(std::move(cycleValues.error()));
-    auto frameValues = json_to_array_d<EMOTE_SIZE>(*frames);
+    auto frameValues = frames.as<Array<double, EMOTE_SIZE>>();
     if (!frameValues)
         return std::unexpected(std::move(frameValues.error()));
     for (std::size_t i = 0; i < EMOTE_SIZE; ++i) {
@@ -927,99 +769,65 @@ std::expected<bool, StarException> Humanoid::load_config(Json merger,
 }
 
 std::expected<bool, StarException> Humanoid::apply_config_(Json const& config) {
-    auto timingConfig = config.get("humanoidTiming");
-    if (!timingConfig)
-        return std::unexpected(std::move(timingConfig.error()));
-    // Reject non-objects here instead of letting HumanoidTiming fall back to root assets.
-    if (auto object = timingConfig->object_ptr(); !object)
-        return std::unexpected(std::move(object.error()));
-    auto timing = HumanoidTiming::create(root_, std::move(*timingConfig));
-    if (!timing)
-        return std::unexpected(std::move(timing.error()));
-
-    auto pixelVector = [](Json const& value) {
-        return json_to_vec2f(value).transform([](Vec2F offset) { return offset / TILE_PIXELS; });
+    using namespace json_fields;
+    auto timing = [this](Json const& value) -> std::expected<HumanoidTiming, StarException> {
+        // Reject non-objects here instead of falling back to root assets.
+        if (auto object = value.object_ref(); !object)
+            return std::unexpected(std::move(object.error()));
+        return HumanoidTiming::create(root_, value);
     };
-    auto offset = [&](String const& key) { return config.get(key).and_then(pixelVector); };
-    auto scalar = [&](String const& key) {
-        return config.get_double(key).transform(
+    auto pixelVector = [](Json const& value) {
+        return value.as<Vec2F>().transform([](Vec2F offset) { return offset / TILE_PIXELS; });
+    };
+    auto scalar = [](Json const& value) {
+        return value.as<double>().transform(
             [](double pixels) { return static_cast<float>(pixels / TILE_PIXELS); });
     };
-    auto pixelsList = [&](String const& key) -> std::expected<List<float>, StarException> {
-        auto array = config.get(key).and_then(&Json::array_ptr);
-        if (!array)
-            return std::unexpected(std::move(array.error()));
-        List<float> values;
-        values.reserve((*array)->size());
-        for (auto const& element : **array) {
-            auto pixels = element.to_double();
-            if (!pixels)
-                return std::unexpected(std::move(pixels.error()));
-            values.push_back(static_cast<float>(*pixels / TILE_PIXELS));
-        }
-        return values;
-    };
+    auto pixelsList = [&](Json const& value) { return json_to_list<float>(value, scalar); };
 
     Config next;
-    next.timing = std::move(*timing);
-    std::optional<StarException> error;
-    auto read = [&error]<typename T, typename U>(T& field, std::expected<U, StarException> value)
-    requires std::assignable_from<T&, U>
-    {
-        if (!value) {
-            error.emplace(std::move(value.error()));
-            return false;
-        }
-        field = std::move(*value);
-        return true;
-    };
-    if (!read(next.globalOffset, offset("globalOffset")) ||
-        !read(next.headRunOffset, offset("headRunOffset")) ||
-        !read(next.headSwimOffset, offset("headSwimOffset")) ||
-        !read(next.runFallOffset, scalar("runFallOffset")) ||
-        !read(next.duckOffset, scalar("duckOffset")) ||
-        !read(next.headDuckOffset, offset("headDuckOffset")) ||
-        !read(next.sitOffset, scalar("sitOffset")) || !read(next.layOffset, scalar("layOffset")) ||
-        !read(next.headSitOffset, offset("headSitOffset")) ||
-        !read(next.headLayOffset, offset("headLayOffset")) ||
-        !read(next.recoilOffset, offset("recoilOffset")) ||
-        !read(next.mouthOffset, offset("mouthOffset")) ||
-        !read(next.feetOffset, offset("feetOffset")) ||
-        !read(next.bodyFullbright, config.get_bool("bodyFullbright", false)) ||
-        !read(next.useBodyMask, config.get_bool("useBodyMask", false)) ||
-        !read(next.useBodyHeadMask, config.get_bool("useBodyHeadMask", false)) ||
-        !read(next.headArmorOffset, offset("headArmorOffset")) ||
-        !read(next.chestArmorOffset, offset("chestArmorOffset")) ||
-        !read(next.legsArmorOffset, offset("legsArmorOffset")) ||
-        !read(next.backArmorOffset, offset("backArmorOffset")) ||
-        !read(next.bodyHidden, config.get_bool("bodyHidden", false)) ||
-        !read(next.armWalkSeq, config.get("armWalkSeq").and_then(json_to_int_list)) ||
-        !read(next.armRunSeq, config.get("armRunSeq").and_then(json_to_int_list)) ||
-        !read(next.walkBob, pixelsList("walkBob")) || !read(next.runBob, pixelsList("runBob")) ||
-        !read(next.swimBob, pixelsList("swimBob")) || !read(next.jumpBob, scalar("jumpBob")) ||
-        !read(next.frontArmRotationCenter, offset("frontArmRotationCenter")) ||
-        !read(next.backArmRotationCenter, offset("backArmRotationCenter")) ||
-        !read(next.frontHandPosition, offset("frontHandPosition")) ||
-        !read(next.backArmOffset, offset("backArmOffset")) ||
-        !read(next.vaporTrailFrames, config.get_int("vaporTrailFrames")) ||
-        !read(next.vaporTrailCycle, config.get_float("vaporTrailCycle")) ||
-        !read(next.defaultDeathParticles, config.get_string("deathParticles")) ||
-        !read(next.particleEmitters, config.get("particleEmitters")) ||
-        !read(next.defaultMovementParameters, config.get("movementParameters")) ||
-        !read(next.playerMovementParameters, config.opt("playerMovementParameters")))
-        return std::unexpected(std::move(*error));
-
-    auto center = config.opt("headRotationCenter");
-    if (!center)
-        return std::unexpected(std::move(center.error()));
-    if (*center) {
-        auto parsed = pixelVector(**center);
-        if (!parsed)
-            return std::unexpected(std::move(parsed.error()));
-        next.headRotationCenter = *parsed;
-    } else {
-        next.headRotationCenter = Vec2F(0, -2) / TILE_PIXELS;
-    }
+    auto fields =
+        read_fields(config, required("humanoidTiming", next.timing, timing),
+                    required("globalOffset", next.globalOffset, pixelVector),
+                    required("headRunOffset", next.headRunOffset, pixelVector),
+                    required("headSwimOffset", next.headSwimOffset, pixelVector),
+                    required("runFallOffset", next.runFallOffset, scalar),
+                    required("duckOffset", next.duckOffset, scalar),
+                    required("headDuckOffset", next.headDuckOffset, pixelVector),
+                    required("sitOffset", next.sitOffset, scalar),
+                    required("layOffset", next.layOffset, scalar),
+                    required("headSitOffset", next.headSitOffset, pixelVector),
+                    required("headLayOffset", next.headLayOffset, pixelVector),
+                    required("recoilOffset", next.recoilOffset, pixelVector),
+                    required("mouthOffset", next.mouthOffset, pixelVector),
+                    required("feetOffset", next.feetOffset, pixelVector),
+                    defaulted("bodyFullbright", next.bodyFullbright, false),
+                    defaulted("useBodyMask", next.useBodyMask, false),
+                    defaulted("useBodyHeadMask", next.useBodyHeadMask, false),
+                    required("headArmorOffset", next.headArmorOffset, pixelVector),
+                    required("chestArmorOffset", next.chestArmorOffset, pixelVector),
+                    required("legsArmorOffset", next.legsArmorOffset, pixelVector),
+                    required("backArmorOffset", next.backArmorOffset, pixelVector),
+                    defaulted("bodyHidden", next.bodyHidden, false),
+                    required("armWalkSeq", next.armWalkSeq), required("armRunSeq", next.armRunSeq),
+                    required("walkBob", next.walkBob, pixelsList),
+                    required("runBob", next.runBob, pixelsList),
+                    required("swimBob", next.swimBob, pixelsList),
+                    required("jumpBob", next.jumpBob, scalar),
+                    required("frontArmRotationCenter", next.frontArmRotationCenter, pixelVector),
+                    required("backArmRotationCenter", next.backArmRotationCenter, pixelVector),
+                    required("frontHandPosition", next.frontHandPosition, pixelVector),
+                    required("backArmOffset", next.backArmOffset, pixelVector),
+                    required("vaporTrailFrames", next.vaporTrailFrames, json_decode<std::int64_t>),
+                    required("vaporTrailCycle", next.vaporTrailCycle),
+                    required("deathParticles", next.defaultDeathParticles),
+                    required("particleEmitters", next.particleEmitters),
+                    required("movementParameters", next.defaultMovementParameters),
+                    optional("playerMovementParameters", next.playerMovementParameters),
+                    defaulted("headRotationCenter", next.headRotationCenter,
+                              Vec2F(0, -2) / TILE_PIXELS, pixelVector));
+    if (!fields)
+        return std::unexpected(std::move(fields.error()));
 
     bool movementChanged = next.defaultMovementParameters != config_.defaultMovementParameters ||
                            next.playerMovementParameters != config_.playerMovementParameters;
@@ -1028,314 +836,132 @@ std::expected<bool, StarException> Humanoid::apply_config_(Json const& config) {
 }
 
 std::expected<void, StarException> Humanoid::load_animation() {
-    auto checked174 = baseConfig_.opt("animation");
-    if (!checked174)
-        return std::unexpected(std::move(checked174.error()));
-    auto animationConfig = std::move(*checked174);
-    useAnimation_ = animationConfig.has_value();
+    using namespace json_fields;
+    auto animation = baseConfig_.opt("animation");
+    if (!animation)
+        return std::unexpected(std::move(animation.error()));
+    useAnimation_ = animation->has_value();
 
-    auto checked175 = baseConfig_.get_array("animationScripts", JsonArray());
-    if (!checked175)
-        return std::unexpected(std::move(checked175.error()));
-    auto checked176 = json_to_string_list(std::move(*checked175));
-    if (!checked176)
-        return std::unexpected(std::move(checked176.error()));
-    animationScripts_ = std::move(*checked176);
+    auto scripts = baseConfig_.get<List<String>>("animationScripts", List<String>{});
+    if (!scripts)
+        return std::unexpected(std::move(scripts.error()));
+    animationScripts_ = std::move(*scripts);
 
     animationStates_.clear();
     animationStatesBackwards_.clear();
     emoteAnimationStates_.clear();
     portraitAnimationStates_.clear();
 
-    String animationPath = ("/humanoid/" + identity_.imagePath.value_or(identity_.species) + "/");
-    if (useAnimation_) {
-        auto checked177 = NetworkedAnimator::create(root_, *animationConfig, animationPath);
-        if (!checked177)
-            return std::unexpected(
-                std::move(checked177.error())
-                    .with_related(StarException(
-                                      Star::format("Humanoid species '{}'", identity_.species)),
-                                  "Loading humanoid animation"));
-        networkedAnimator_ = std::move(*checked177);
-    } else {
-        auto checked178 = NetworkedAnimator::create(root_);
-        if (!checked178)
-            return std::unexpected(std::move(checked178.error()));
-        networkedAnimator_ = std::move(*checked178);
+    if (!useAnimation_) {
+        auto animator = NetworkedAnimator::create(root_);
+        if (!animator)
+            return std::unexpected(std::move(animator.error()));
+        networkedAnimator_ = std::move(*animator);
+        return {};
     }
 
-    if (useAnimation_) {
-        auto checked179 = baseConfig_.get_string("frontHandItemPart", "frontHandItem");
-        if (!checked179)
-            return std::unexpected(std::move(checked179.error()));
-        frontItemPart_ = std::move(*checked179);
-        auto checked180 = baseConfig_.get_string("backHandItemPart", "backHandItem");
-        if (!checked180)
-            return std::unexpected(std::move(checked180.error()));
-        backItemPart_ = std::move(*checked180);
+    auto animationPath = "/humanoid/" + identity_.imagePath.value_or(identity_.species) + "/";
+    auto animator = NetworkedAnimator::create(root_, **animation, animationPath);
+    if (!animator)
+        return std::unexpected(std::move(animator.error())
+                                   .with_related(StarException(Star::format("Humanoid species '{}'",
+                                                                            identity_.species)),
+                                                 "Loading humanoid animation"));
+    networkedAnimator_ = std::move(*animator);
 
-        auto checked181 = baseConfig_.get_string("headRotationPart", "head");
-        if (!checked181)
-            return std::unexpected(std::move(checked181.error()));
-        auto checked182 = baseConfig_.get_string("headRotationPartPoint", "rotationCenter");
-        if (!checked182)
-            return std::unexpected(std::move(checked182.error()));
-        headRotationPoint_ = {std::move(*checked181), std::move(*checked182)};
-        auto checked183 = baseConfig_.get_string("frontArmRotationPart", "frontArm");
-        if (!checked183)
-            return std::unexpected(std::move(checked183.error()));
-        auto checked184 = baseConfig_.get_string("frontArmRotationPartPoint", "rotationCenter");
-        if (!checked184)
-            return std::unexpected(std::move(checked184.error()));
-        frontArmRotationPoint_ = {std::move(*checked183), std::move(*checked184)};
-        auto checked185 = baseConfig_.get_string("backArmRotationPart", "backArm");
-        if (!checked185)
-            return std::unexpected(std::move(checked185.error()));
-        auto checked186 = baseConfig_.get_string("backArmRotationPartPoint", "rotationCenter");
-        if (!checked186)
-            return std::unexpected(std::move(checked186.error()));
-        backArmRotationPoint_ = {std::move(*checked185), std::move(*checked186)};
+    auto hands =
+        read_fields(baseConfig_, defaulted("frontHandItemPart", frontItemPart_, "frontHandItem"),
+                    defaulted("backHandItemPart", backItemPart_, "backHandItem"));
+    if (!hands)
+        return std::unexpected(std::move(hands.error()));
 
-        auto checked187 = baseConfig_.get_string("mouthOffsetPart", "head");
-        if (!checked187)
-            return std::unexpected(std::move(checked187.error()));
-        auto checked188 = baseConfig_.get_string("mouthOffsetPartPoint", "mouthOffset");
-        if (!checked188)
-            return std::unexpected(std::move(checked188.error()));
-        mouthOffsetPoint_ = {std::move(*checked187), std::move(*checked188)};
-        auto checked189 = baseConfig_.get_string("headArmorOffsetPart", "headCosmetic");
-        if (!checked189)
-            return std::unexpected(std::move(checked189.error()));
-        auto checked190 = baseConfig_.get_string("headArmorOffsetPartPoint", "armorOffset");
-        if (!checked190)
-            return std::unexpected(std::move(checked190.error()));
-        headArmorOffsetPoint_ = {std::move(*checked189), std::move(*checked190)};
-        auto checked191 = baseConfig_.get_string("chestArmorOffsetPart", "chestCosmetic");
-        if (!checked191)
-            return std::unexpected(std::move(checked191.error()));
-        auto checked192 = baseConfig_.get_string("chestArmorOffsetPartPoint", "armorOffset");
-        if (!checked192)
-            return std::unexpected(std::move(checked192.error()));
-        chestArmorOffsetPoint_ = {std::move(*checked191), std::move(*checked192)};
-        auto checked193 = baseConfig_.get_string("legsArmorOffsetPart", "legsCosmetic");
-        if (!checked193)
-            return std::unexpected(std::move(checked193.error()));
-        auto checked194 = baseConfig_.get_string("legsArmorOffsetPartPoint", "armorOffset");
-        if (!checked194)
-            return std::unexpected(std::move(checked194.error()));
-        legsArmorOffsetPoint_ = {std::move(*checked193), std::move(*checked194)};
-        auto checked195 = baseConfig_.get_string("backArmorOffsetPart", "backCosmetic");
-        if (!checked195)
-            return std::unexpected(std::move(checked195.error()));
-        auto checked196 = baseConfig_.get_string("backArmorOffsetPartPoint", "armorOffset");
-        if (!checked196)
-            return std::unexpected(std::move(checked196.error()));
-        backArmorOffsetPoint_ = {std::move(*checked195), std::move(*checked196)};
-        auto checked197 = baseConfig_.get_string("feetOffsetPart", "body");
-        if (!checked197)
-            return std::unexpected(std::move(checked197.error()));
-        auto checked198 = baseConfig_.get_string("feetOffsetPartPoint", "feetOffset");
-        if (!checked198)
-            return std::unexpected(std::move(checked198.error()));
-        feetOffsetPoint_ = {std::move(*checked197), std::move(*checked198)};
-        auto checked199 = baseConfig_.get_string("throwPart", "head");
-        if (!checked199)
-            return std::unexpected(std::move(checked199.error()));
-        auto checked200 = baseConfig_.get_string("throwPartPoint", "mouthOffset");
-        if (!checked200)
-            return std::unexpected(std::move(checked200.error()));
-        throwPoint_ = {std::move(*checked199), std::move(*checked200)};
-        auto checked201 = baseConfig_.get_string("interactPart", "body");
-        if (!checked201)
-            return std::unexpected(std::move(checked201.error()));
-        auto checked202 = baseConfig_.get_string("interactPartPoint", "interact");
-        if (!checked202)
-            return std::unexpected(std::move(checked202.error()));
-        interactPoint_ = {std::move(*checked201), std::move(*checked202)};
-
-        auto checked203 = baseConfig_.get_object("identityFramesetTags", JsonObject());
-        if (!checked203)
-            return std::unexpected(std::move(checked203.error()));
-        auto checked204 =
-            json_to_map_v<StringMap<String>>(std::move(*checked203), std::mem_fn(&Json::to_string));
-        if (!checked204)
-            return std::unexpected(std::move(checked204.error()));
-        identityFramesetTags_ = std::move(*checked204);
-
-        {
-            auto checked205 = baseConfig_.get_object("stateAnimations", JsonObject());
-            if (!checked205)
-                return std::unexpected(std::move(checked205.error()));
-            for (auto const& pair : std::move(*checked205)) {
-                HashMap<String, AnimationStateArgs> animations;
-                {
-                    auto checked206 = pair.second.iterate_object();
-                    if (!checked206)
-                        return std::unexpected(std::move(checked206.error()));
-                    for (auto const& anim : std::move(*checked206)) {
-                        auto checked207 = anim.second.to_array();
-                        if (!checked207)
-                            return std::unexpected(std::move(checked207.error()));
-                        auto args = std::move(*checked207);
-                        auto checked208 = args.at(0);
-                        if (!checked208)
-                            return std::unexpected(std::move(checked208.error()));
-                        auto checked209 = checked208->get().to_string();
-                        if (!checked209)
-                            return std::unexpected(std::move(checked209.error()));
-                        auto checked210 = args.at(1);
-                        if (!checked210)
-                            return std::unexpected(std::move(checked210.error()));
-                        auto checked211 = checked210->get().to_bool();
-                        if (!checked211)
-                            return std::unexpected(std::move(checked211.error()));
-                        auto checked212 = args.at(2);
-                        if (!checked212)
-                            return std::unexpected(std::move(checked212.error()));
-                        auto checked213 = checked212->get().to_bool();
-                        if (!checked213)
-                            return std::unexpected(std::move(checked213.error()));
-                        animations.set(anim.first, {std::move(*checked209), std::move(*checked211),
-                                                    std::move(*checked213)});
-                    }
-                }
-                auto state = enum_value<STATE_NAMES>(pair.first);
-                if (!state)
-                    return std::unexpected(std::move(state.error()));
-                animationStates_.set(*state, std::move(animations));
-            }
-        }
-        {
-            auto checked215 = baseConfig_.get_object("stateAnimationsBackwards", JsonObject());
-            if (!checked215)
-                return std::unexpected(std::move(checked215.error()));
-            for (auto const& pair : std::move(*checked215)) {
-                HashMap<String, AnimationStateArgs> animations;
-                {
-                    auto checked216 = pair.second.iterate_object();
-                    if (!checked216)
-                        return std::unexpected(std::move(checked216.error()));
-                    for (auto const& anim : std::move(*checked216)) {
-                        auto checked217 = anim.second.to_array();
-                        if (!checked217)
-                            return std::unexpected(std::move(checked217.error()));
-                        auto args = std::move(*checked217);
-                        auto checked218 = args.at(0);
-                        if (!checked218)
-                            return std::unexpected(std::move(checked218.error()));
-                        auto checked219 = checked218->get().to_string();
-                        if (!checked219)
-                            return std::unexpected(std::move(checked219.error()));
-                        auto checked220 = args.at(1);
-                        if (!checked220)
-                            return std::unexpected(std::move(checked220.error()));
-                        auto checked221 = checked220->get().to_bool();
-                        if (!checked221)
-                            return std::unexpected(std::move(checked221.error()));
-                        auto checked222 = args.at(2);
-                        if (!checked222)
-                            return std::unexpected(std::move(checked222.error()));
-                        auto checked223 = checked222->get().to_bool();
-                        if (!checked223)
-                            return std::unexpected(std::move(checked223.error()));
-                        animations.set(anim.first, {std::move(*checked219), std::move(*checked221),
-                                                    std::move(*checked223)});
-                    }
-                }
-                auto state = enum_value<STATE_NAMES>(pair.first);
-                if (!state)
-                    return std::unexpected(std::move(state.error()));
-                animationStatesBackwards_.set(*state, std::move(animations));
-            }
-        }
-        {
-            auto checked225 = baseConfig_.get_object("emoteAnimations", JsonObject());
-            if (!checked225)
-                return std::unexpected(std::move(checked225.error()));
-            for (auto const& pair : std::move(*checked225)) {
-                HashMap<String, AnimationStateArgs> animations;
-                {
-                    auto checked226 = pair.second.iterate_object();
-                    if (!checked226)
-                        return std::unexpected(std::move(checked226.error()));
-                    for (auto const& anim : std::move(*checked226)) {
-                        auto checked227 = anim.second.to_array();
-                        if (!checked227)
-                            return std::unexpected(std::move(checked227.error()));
-                        auto args = std::move(*checked227);
-                        auto checked228 = args.at(0);
-                        if (!checked228)
-                            return std::unexpected(std::move(checked228.error()));
-                        auto checked229 = checked228->get().to_string();
-                        if (!checked229)
-                            return std::unexpected(std::move(checked229.error()));
-                        auto checked230 = args.at(1);
-                        if (!checked230)
-                            return std::unexpected(std::move(checked230.error()));
-                        auto checked231 = checked230->get().to_bool();
-                        if (!checked231)
-                            return std::unexpected(std::move(checked231.error()));
-                        auto checked232 = args.at(2);
-                        if (!checked232)
-                            return std::unexpected(std::move(checked232.error()));
-                        auto checked233 = checked232->get().to_bool();
-                        if (!checked233)
-                            return std::unexpected(std::move(checked233.error()));
-                        animations.set(anim.first, {std::move(*checked229), std::move(*checked231),
-                                                    std::move(*checked233)});
-                    }
-                }
-                auto emote = enum_value<EMOTE_FRAME_NAMES>(pair.first);
-                if (!emote)
-                    return std::unexpected(std::move(emote.error()));
-                emoteAnimationStates_.set(*emote, std::move(animations));
-            }
-        }
-        {
-            auto checked235 = baseConfig_.get_object("portraitAnimations", JsonObject());
-            if (!checked235)
-                return std::unexpected(std::move(checked235.error()));
-            for (auto const& pair : std::move(*checked235)) {
-                HashMap<String, AnimationStateArgs> animations;
-                {
-                    auto checked236 = pair.second.iterate_object();
-                    if (!checked236)
-                        return std::unexpected(std::move(checked236.error()));
-                    for (auto const& anim : std::move(*checked236)) {
-                        auto checked237 = anim.second.to_array();
-                        if (!checked237)
-                            return std::unexpected(std::move(checked237.error()));
-                        auto args = std::move(*checked237);
-                        auto checked238 = args.at(0);
-                        if (!checked238)
-                            return std::unexpected(std::move(checked238.error()));
-                        auto checked239 = checked238->get().to_string();
-                        if (!checked239)
-                            return std::unexpected(std::move(checked239.error()));
-                        auto checked240 = args.at(1);
-                        if (!checked240)
-                            return std::unexpected(std::move(checked240.error()));
-                        auto checked241 = checked240->get().to_bool();
-                        if (!checked241)
-                            return std::unexpected(std::move(checked241.error()));
-                        auto checked242 = args.at(2);
-                        if (!checked242)
-                            return std::unexpected(std::move(checked242.error()));
-                        auto checked243 = checked242->get().to_bool();
-                        if (!checked243)
-                            return std::unexpected(std::move(checked243.error()));
-                        animations.set(anim.first, {std::move(*checked239), std::move(*checked241),
-                                                    std::move(*checked243)});
-                    }
-                }
-                auto checked244 = enum_value<PORTRAIT_MODE_NAMES>(pair.first);
-                if (!checked244)
-                    return std::unexpected(std::move(checked244.error()));
-                portraitAnimationStates_.set(*checked244, animations);
-            }
-        }
+    struct PointBinding {
+        std::pair<String, String>& target;
+        std::string_view key;
+        std::string_view part;
+        std::string_view point;
+    };
+    for (auto const& [target, key, part, point] : std::initializer_list<
+             PointBinding>{{headRotationPoint_, "headRotationPart", "head", "rotationCenter"},
+                           {frontArmRotationPoint_, "frontArmRotationPart", "frontArm",
+                            "rotationCenter"},
+                           {backArmRotationPoint_, "backArmRotationPart", "backArm",
+                            "rotationCenter"},
+                           {mouthOffsetPoint_, "mouthOffsetPart", "head", "mouthOffset"},
+                           {headArmorOffsetPoint_, "headArmorOffsetPart", "headCosmetic",
+                            "armorOffset"},
+                           {chestArmorOffsetPoint_, "chestArmorOffsetPart", "chestCosmetic",
+                            "armorOffset"},
+                           {legsArmorOffsetPoint_, "legsArmorOffsetPart", "legsCosmetic",
+                            "armorOffset"},
+                           {backArmorOffsetPoint_, "backArmorOffsetPart", "backCosmetic",
+                            "armorOffset"},
+                           {feetOffsetPoint_, "feetOffsetPart", "body", "feetOffset"},
+                           {throwPoint_, "throwPart", "head", "mouthOffset"},
+                           {interactPoint_, "interactPart", "body", "interact"}}) {
+        // A failed point lookup must not install half a binding.
+        std::pair<String, String> binding;
+        auto fields = read_fields(baseConfig_, defaulted(key, binding.first, part),
+                                  defaulted(String(key) + "Point", binding.second, point));
+        if (!fields)
+            return std::unexpected(std::move(fields.error()));
+        target = std::move(binding);
     }
-    return {};
+
+    auto tags = baseConfig_.get<StringMap<String>>("identityFramesetTags", StringMap<String>{});
+    if (!tags)
+        return std::unexpected(std::move(tags.error()));
+    identityFramesetTags_ = std::move(*tags);
+
+    auto readArgs = [](Json const& value) -> std::expected<AnimationStateArgs, StarException> {
+        auto args = value.array_ref();
+        if (!args)
+            return std::unexpected(std::move(args.error()));
+        auto state = args->get().at(0).and_then(json_decode<String>);
+        if (!state)
+            return std::unexpected(std::move(state.error()));
+        auto startNew = args->get().at(1).and_then(json_decode<bool>);
+        if (!startNew)
+            return std::unexpected(std::move(startNew.error()));
+        auto reverse = args->get().at(2).and_then(json_decode<bool>);
+        if (!reverse)
+            return std::unexpected(std::move(reverse.error()));
+        return AnimationStateArgs{std::move(*state), *startNew, *reverse};
+    };
+    auto readStates = [&](String const& key, auto& states,
+                          auto decodeState) -> std::expected<void, StarException> {
+        auto groups = baseConfig_.opt(key);
+        if (!groups)
+            return std::unexpected(std::move(groups.error()));
+        if (!*groups)
+            return {};
+        auto entries = (**groups).object_ref();
+        if (!entries)
+            return std::unexpected(std::move(entries.error()));
+        for (auto const& [name, group] : entries->get()) {
+            auto animations = json_to_map_v<AnimationGroup>(group, readArgs);
+            if (!animations)
+                return std::unexpected(std::move(animations.error()));
+            auto state = decodeState(name);
+            if (!state)
+                return std::unexpected(std::move(state.error()));
+            states.set(*state, std::move(*animations));
+        }
+        return {};
+    };
+    if (auto result = readStates("stateAnimations", animationStates_, enum_value<STATE_NAMES>);
+        !result)
+        return result;
+    if (auto result = readStates("stateAnimationsBackwards", animationStatesBackwards_,
+                                 enum_value<STATE_NAMES>);
+        !result)
+        return result;
+    if (auto result =
+            readStates("emoteAnimations", emoteAnimationStates_, enum_value<EMOTE_FRAME_NAMES>);
+        !result)
+        return result;
+    return readStates("portraitAnimations", portraitAnimationStates_,
+                      enum_value<PORTRAIT_MODE_NAMES>);
 }
 
 void Humanoid::wearable_removed_(Wearable const& wearable) {
@@ -1377,6 +1003,39 @@ std::expected<void, StarException> Humanoid::remove_wearable(std::uint8_t slot) 
     return {};
 }
 
+namespace {
+std::expected<void, StarException> load_wearable_tags(Humanoid::WornAny& worn,
+                                                      ArmorItem const& armor, std::uint8_t slot,
+                                                      NetworkedAnimator const& animator,
+                                                      String const& part) {
+    auto tags = armor.instance_value("humanoidAnimationTags", JsonObject());
+    if (!tags)
+        return std::unexpected(std::move(tags.error()));
+    auto entries = tags->object_ref();
+    if (!entries)
+        return std::unexpected(std::move(entries.error()));
+    if (entries->get().empty())
+        return {};
+    auto slotName = Star::to_string(slot + 1);
+    for (auto const& [key, value] : entries->get()) {
+        auto name = key.replace("<slot>", slotName);
+        if (!name)
+            return std::unexpected(std::move(name.error()));
+        auto resolvedName = animator.apply_part_tags(part, std::move(*name));
+        if (!resolvedName)
+            return std::unexpected(std::move(resolvedName.error()));
+        auto text = value.as<String>();
+        if (!text)
+            return std::unexpected(std::move(text.error()));
+        auto resolvedValue = animator.apply_part_tags(part, std::move(*text));
+        if (!resolvedValue)
+            return std::unexpected(std::move(resolvedValue.error()));
+        worn.animationTags.set(std::move(*resolvedName), std::move(*resolvedValue));
+    }
+    return {};
+}
+}  // namespace
+
 std::expected<void, StarException>
 Humanoid::set_wearable_from_head(std::uint8_t slot, HeadArmor const& head, Gender gender) {
     auto& fashion = *fashion_;
@@ -1401,32 +1060,8 @@ Humanoid::set_wearable_from_head(std::uint8_t slot, HeadArmor const& head, Gende
     wornHead.animationTags.set(Star::format("headCosmetic{}Frameset", slot + 1), wornHead.frameset);
     wornHead.animationTags.set(Star::format("headCosmetic{}Directives", slot + 1),
                                wornHead.directives.string());
-    {
-        auto checked247 = head.instance_value("humanoidAnimationTags", JsonObject());
-        if (!checked247)
-            return std::unexpected(std::move(checked247.error()));
-        auto checked248 = std::move(*checked247).iterate_object();
-        if (!checked248)
-            return std::unexpected(std::move(checked248.error()));
-        for (auto const& tag : std::move(*checked248)) {
-            auto checked249 = tag.first.replace("<slot>", Star::to_string(slot + 1));
-            if (!checked249)
-                return std::unexpected(std::move(checked249.error()));
-            auto checked250 = networkedAnimator_->apply_part_tags(headArmorOffsetPoint_.first,
-                                                                  std::move(*checked249));
-            if (!checked250)
-                return std::unexpected(std::move(checked250.error()));
-            auto checked251 = tag.second.to_string();
-            if (!checked251)
-                return std::unexpected(std::move(checked251.error()));
-            auto checked252 = networkedAnimator_->apply_part_tags(headArmorOffsetPoint_.first,
-                                                                  std::move(*checked251));
-            if (!checked252)
-                return std::unexpected(std::move(checked252.error()));
-            wornHead.animationTags.set(std::move(*checked250), std::move(*checked252));
-        }
-    }
-    return {};
+    return load_wearable_tags(wornHead, head, slot, *networkedAnimator_,
+                              headArmorOffsetPoint_.first);
 }
 
 std::expected<void, StarException>
@@ -1456,32 +1091,8 @@ Humanoid::set_wearable_from_chest(std::uint8_t slot, ChestArmor const& chest, Ge
                                 wornChest.backSleeveFrameset);
     wornChest.animationTags.set(Star::format("chestCosmetic{}Directives", slot + 1),
                                 wornChest.directives.string());
-    {
-        auto checked254 = chest.instance_value("humanoidAnimationTags", JsonObject());
-        if (!checked254)
-            return std::unexpected(std::move(checked254.error()));
-        auto checked255 = std::move(*checked254).iterate_object();
-        if (!checked255)
-            return std::unexpected(std::move(checked255.error()));
-        for (auto const& tag : std::move(*checked255)) {
-            auto checked256 = tag.first.replace("<slot>", Star::to_string(slot + 1));
-            if (!checked256)
-                return std::unexpected(std::move(checked256.error()));
-            auto checked257 = networkedAnimator_->apply_part_tags(chestArmorOffsetPoint_.first,
-                                                                  std::move(*checked256));
-            if (!checked257)
-                return std::unexpected(std::move(checked257.error()));
-            auto checked258 = tag.second.to_string();
-            if (!checked258)
-                return std::unexpected(std::move(checked258.error()));
-            auto checked259 = networkedAnimator_->apply_part_tags(chestArmorOffsetPoint_.first,
-                                                                  std::move(*checked258));
-            if (!checked259)
-                return std::unexpected(std::move(checked259.error()));
-            wornChest.animationTags.set(std::move(*checked257), std::move(*checked259));
-        }
-    }
-    return {};
+    return load_wearable_tags(wornChest, chest, slot, *networkedAnimator_,
+                              chestArmorOffsetPoint_.first);
 }
 
 std::expected<void, StarException>
@@ -1504,32 +1115,8 @@ Humanoid::set_wearable_from_legs(std::uint8_t slot, LegsArmor const& legs, Gende
     wornLegs.animationTags.set(Star::format("legsCosmetic{}Frameset", slot + 1), wornLegs.frameset);
     wornLegs.animationTags.set(Star::format("legsCosmetic{}Directives", slot + 1),
                                wornLegs.directives.string());
-    {
-        auto checked261 = legs.instance_value("humanoidAnimationTags", JsonObject());
-        if (!checked261)
-            return std::unexpected(std::move(checked261.error()));
-        auto checked262 = std::move(*checked261).iterate_object();
-        if (!checked262)
-            return std::unexpected(std::move(checked262.error()));
-        for (auto const& tag : std::move(*checked262)) {
-            auto checked263 = tag.first.replace("<slot>", Star::to_string(slot + 1));
-            if (!checked263)
-                return std::unexpected(std::move(checked263.error()));
-            auto checked264 = networkedAnimator_->apply_part_tags(legsArmorOffsetPoint_.first,
-                                                                  std::move(*checked263));
-            if (!checked264)
-                return std::unexpected(std::move(checked264.error()));
-            auto checked265 = tag.second.to_string();
-            if (!checked265)
-                return std::unexpected(std::move(checked265.error()));
-            auto checked266 = networkedAnimator_->apply_part_tags(legsArmorOffsetPoint_.first,
-                                                                  std::move(*checked265));
-            if (!checked266)
-                return std::unexpected(std::move(checked266.error()));
-            wornLegs.animationTags.set(std::move(*checked264), std::move(*checked266));
-        }
-    }
-    return {};
+    return load_wearable_tags(wornLegs, legs, slot, *networkedAnimator_,
+                              legsArmorOffsetPoint_.first);
 }
 
 std::expected<void, StarException>
@@ -1551,7 +1138,7 @@ Humanoid::set_wearable_from_back(std::uint8_t slot, BackArmor const& back, Gende
     auto checked268 = back.instance_value("rotateWithHead", false);
     if (!checked268)
         return std::unexpected(std::move(checked268.error()));
-    auto checked269 = std::move(*checked268).opt_bool();
+    auto checked269 = std::move(*checked268).opt<bool>();
     if (!checked269)
         return std::unexpected(std::move(checked269.error()));
     wornBack.rotateWithHead = std::move(*checked269).value_or(false);
@@ -1559,32 +1146,8 @@ Humanoid::set_wearable_from_back(std::uint8_t slot, BackArmor const& back, Gende
     wornBack.animationTags.set(Star::format("backCosmetic{}Frameset", slot + 1), wornBack.frameset);
     wornBack.animationTags.set(Star::format("backCosmetic{}Directives", slot + 1),
                                wornBack.directives.string());
-    {
-        auto checked270 = back.instance_value("humanoidAnimationTags", JsonObject());
-        if (!checked270)
-            return std::unexpected(std::move(checked270.error()));
-        auto checked271 = std::move(*checked270).iterate_object();
-        if (!checked271)
-            return std::unexpected(std::move(checked271.error()));
-        for (auto const& tag : std::move(*checked271)) {
-            auto checked272 = tag.first.replace("<slot>", Star::to_string(slot + 1));
-            if (!checked272)
-                return std::unexpected(std::move(checked272.error()));
-            auto checked273 = networkedAnimator_->apply_part_tags(backArmorOffsetPoint_.first,
-                                                                  std::move(*checked272));
-            if (!checked273)
-                return std::unexpected(std::move(checked273.error()));
-            auto checked274 = tag.second.to_string();
-            if (!checked274)
-                return std::unexpected(std::move(checked274.error()));
-            auto checked275 = networkedAnimator_->apply_part_tags(backArmorOffsetPoint_.first,
-                                                                  std::move(*checked274));
-            if (!checked275)
-                return std::unexpected(std::move(checked275.error()));
-            wornBack.animationTags.set(std::move(*checked273), std::move(*checked275));
-        }
-    }
-    return {};
+    return load_wearable_tags(wornBack, back, slot, *networkedAnimator_,
+                              backArmorOffsetPoint_.first);
 }
 
 static constexpr std::array<std::uint8_t, 21> CHEST_LEGS_SORT_ORDER{255, 14, 8,  2,  0,  15, 9,
@@ -2045,7 +1608,7 @@ std::expected<void, StarException> Humanoid::apply_animator_pose_(
         auto point = animator.part_property(headRotationPoint_.first, headRotationPoint_.second);
         if (!point)
             return std::unexpected(std::move(point.error()));
-        auto center = json_to_vec2f(*point);
+        auto center = point->template as<Vec2F>();
         if (!center)
             return std::unexpected(std::move(center.error()));
         auto transform = animator.part_transformation(headRotationPoint_.first);
@@ -2151,7 +1714,7 @@ std::expected<void, StarException> Humanoid::apply_animator_pose_(
         auto property = animator.part_property(pivot.first, pivot.second);
         if (!property)
             return std::unexpected(std::move(property.error()));
-        auto center = json_to_vec2f(*property);
+        auto center = property->template as<Vec2F>();
         if (!center)
             return std::unexpected(std::move(center.error()));
         auto group = front ? String("frontArmRotation") : String("backArmRotation");
@@ -2916,57 +2479,28 @@ std::expected<List<Drawable>, StarException> Humanoid::render_skull() const {
 }
 
 std::expected<std::shared_ptr<Humanoid>, StarException> Humanoid::make_dummy(Root& root, Gender) {
-    auto checked545 = root.assets();
-    if (!checked545)
-        return std::unexpected(std::move(checked545.error()));
-    auto assets = std::move(*checked545);
-    auto checked562 = assets->json("/humanoid.config");
-    if (!checked562)
-        return std::unexpected(std::move(checked562.error()));
-    auto checked546 = Humanoid::create(root, std::move(*checked562));
-    if (!checked546)
-        return std::unexpected(std::move(checked546.error()));
-    std::shared_ptr<Humanoid> humanoid = std::move(*checked546);
+    auto assets = root.assets();
+    if (!assets)
+        return std::unexpected(std::move(assets.error()));
+    auto config = (*assets)->json("/humanoid.config");
+    if (!config)
+        return std::unexpected(std::move(config.error()));
+    auto humanoid = Humanoid::create(root, *config);
+    if (!humanoid)
+        return std::unexpected(std::move(humanoid.error()));
 
-    auto checked563 = assets->json("/humanoid/any/dummy.config:head");
-    if (!checked563)
-        return std::unexpected(std::move(checked563.error()));
-    auto checked547 = std::move(*checked563).to_string();
-    if (!checked547)
-        return std::unexpected(std::move(checked547.error()));
-    humanoid->headFrameset_ = std::move(*checked547);
-    auto checked564 = assets->json("/humanoid/any/dummy.config:body");
-    if (!checked564)
-        return std::unexpected(std::move(checked564.error()));
-    auto checked548 = std::move(*checked564).to_string();
-    if (!checked548)
-        return std::unexpected(std::move(checked548.error()));
-    humanoid->bodyFrameset_ = std::move(*checked548);
-    auto checked565 = assets->json("/humanoid/any/dummy.config:frontArm");
-    if (!checked565)
-        return std::unexpected(std::move(checked565.error()));
-    auto checked549 = std::move(*checked565).to_string();
-    if (!checked549)
-        return std::unexpected(std::move(checked549.error()));
-    humanoid->frontArmFrameset_ = std::move(*checked549);
-    auto checked566 = assets->json("/humanoid/any/dummy.config:backArm");
-    if (!checked566)
-        return std::unexpected(std::move(checked566.error()));
-    auto checked550 = std::move(*checked566).to_string();
-    if (!checked550)
-        return std::unexpected(std::move(checked550.error()));
-    humanoid->backArmFrameset_ = std::move(*checked550);
-    auto checked567 = assets->json("/humanoid/any/dummy.config:direction");
-    if (!checked567)
-        return std::unexpected(std::move(checked567.error()));
-    auto checked551 = std::move(*checked567).to_string();
-    if (!checked551)
-        return std::unexpected(std::move(checked551.error()));
-    auto checked552 = enum_value<DIRECTION_NAMES>(*checked551);
-    if (!checked552)
-        return std::unexpected(std::move(checked552.error()));
-    humanoid->set_facing_direction(*checked552);
-
+    Direction direction;
+    auto fields = (*assets)->read_json("/humanoid/any/dummy.config", [&](Json const& dummy) {
+        using namespace json_fields;
+        return read_fields(dummy, required("head", (*humanoid)->headFrameset_),
+                           required("body", (*humanoid)->bodyFrameset_),
+                           required("frontArm", (*humanoid)->frontArmFrameset_),
+                           required("backArm", (*humanoid)->backArmFrameset_),
+                           required("direction", direction, read_humanoid_enum<DIRECTION_NAMES>));
+    });
+    if (!fields)
+        return std::unexpected(std::move(fields.error()));
+    (*humanoid)->set_facing_direction(direction);
     return humanoid;
 }
 
@@ -3049,19 +2583,19 @@ std::expected<Vec2F, StarException> Humanoid::arm_position(ToolHand hand, Direct
         auto centerJson = property(rotationPoint.second);
         if (!centerJson)
             return std::unexpected(std::move(centerJson.error()));
-        auto center = json_to_vec2f(*centerJson);
+        auto center = centerJson->as<Vec2F>();
         if (!center)
             return std::unexpected(std::move(center.error()));
         auto anchorJson = property("anchorPart");
         if (!anchorJson)
             return std::unexpected(std::move(anchorJson.error()));
-        auto anchor = anchorJson->to_string();
+        auto anchor = anchorJson->as<String>();
         if (!anchor)
             return std::unexpected(std::move(anchor.error()));
         auto groupsJson = property("transformationGroups");
         if (!groupsJson)
             return std::unexpected(std::move(groupsJson.error()));
-        auto groupNames = json_to_string_list(*groupsJson);
+        auto groupNames = groupsJson->as<StringList>();
         if (!groupNames)
             return std::unexpected(std::move(groupNames.error()));
 
@@ -3115,13 +2649,13 @@ std::expected<Vec2F, StarException> Humanoid::hand_offset(ToolHand hand,
     auto item = networkedAnimator_->part_property(front ? frontItemPart_ : backItemPart_, "offset");
     if (!item)
         return std::unexpected(std::move(item.error()));
-    auto position = json_to_vec2f(*item);
+    auto position = item->as<Vec2F>();
     if (!position)
         return std::unexpected(std::move(position.error()));
     auto property = networkedAnimator_->part_property(pivot.first, pivot.second);
     if (!property)
         return std::unexpected(std::move(property.error()));
-    auto center = json_to_vec2f(*property);
+    auto center = property->as<Vec2F>();
     if (!center)
         return std::unexpected(std::move(center.error()));
     return *position - *center;
@@ -3438,35 +2972,20 @@ String Humanoid::default_death_particles() const {
 }
 
 std::expected<List<Particle>, StarException> Humanoid::particles(String const& name) const {
-    auto checked650 = root_.content().get<ParticleDatabase>();
-    if (!checked650)
-        return std::unexpected(std::move(checked650.error()));
-    auto particleDatabase = std::move(*checked650);
-    List<Particle> res;
-    auto checked651 = config_.particleEmitters.get(name);
-    if (!checked651)
-        return std::unexpected(std::move(checked651.error()));
-    auto checked652 = std::move(*checked651).get("particles", {});
-    if (!checked652)
-        return std::unexpected(std::move(checked652.error()));
-    Json particles = std::move(*checked652);
-    {
-        auto checked653 = particles.to_array();
-        if (!checked653)
-            return std::unexpected(std::move(checked653.error()));
-        for (auto& particle : std::move(*checked653)) {
-            auto checked654 = particle.get("particle", {});
-            if (!checked654)
-                return std::unexpected(std::move(checked654.error()));
-            auto particleSpec = std::move(*checked654);
-            auto checked655 = particleDatabase->particle(particleSpec);
-            if (!checked655)
-                return std::unexpected(std::move(checked655.error()));
-            res.push_back(std::move(*checked655));
-        }
-    }
-
-    return res;
+    auto database = root_.content().get<ParticleDatabase>();
+    if (!database)
+        return std::unexpected(std::move(database.error()));
+    auto emitter = config_.particleEmitters.get(name);
+    if (!emitter)
+        return std::unexpected(std::move(emitter.error()));
+    auto particles = emitter->get("particles", {});
+    if (!particles)
+        return std::unexpected(std::move(particles.error()));
+    return json_to_list<Particle>(*particles, [&](Json const& particle) {
+        return particle.get("particle", {}).and_then([&](Json const& spec) {
+            return (*database)->particle(spec);
+        });
+    });
 }
 
 Json const& Humanoid::default_movement_parameters() const {

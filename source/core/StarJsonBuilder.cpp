@@ -230,14 +230,14 @@ std::expected<void, StarException> stream_borrowed(Json const& val, JsonStream& 
             return stream.put_null();
         case Json::Type::Bool:
             {
-                auto value = val.to_bool();
+                auto value = val.as<bool>();
                 if (!value)
                     return std::unexpected(std::move(value.error()));
                 return stream.put_boolean(*value);
             }
         case Json::Type::Float:
             {
-                auto value = val.to_double();
+                auto value = val.as<double>();
                 if (!value)
                     return std::unexpected(std::move(value.error()));
                 // Binary64's shortest default form needs at most 17 significant digits,
@@ -255,7 +255,7 @@ std::expected<void, StarException> stream_borrowed(Json const& val, JsonStream& 
             }
         case Json::Type::Int:
             {
-                auto value = val.to_int();
+                auto value = val.as<std::int64_t>();
                 if (!value)
                     return std::unexpected(std::move(value.error()));
                 // digits10 excludes the final decimal digit; reserve that digit and a sign.

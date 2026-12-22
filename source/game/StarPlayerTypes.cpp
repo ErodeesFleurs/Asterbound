@@ -25,15 +25,15 @@ std::expected<PlayerModeConfig, StarException> PlayerModeConfig::create(Json con
     if (config.is_null())
         return PlayerModeConfig{};
     PlayerModeConfig result;
-    auto hunger = config.get_bool("hunger", true);
+    auto hunger = config.get<bool>("hunger", true);
     if (!hunger)
         return std::unexpected(std::move(hunger.error()));
     result.hunger = *hunger;
-    auto beam = config.get_bool("allowBeamUpUnderground", false);
+    auto beam = config.get<bool>("allowBeamUpUnderground", false);
     if (!beam)
         return std::unexpected(std::move(beam.error()));
     result.allowBeamUpUnderground = *beam;
-    auto cost = config.get_float("reviveCostPercentile", 0.0f);
+    auto cost = config.get<float>("reviveCostPercentile", 0.0f);
     if (!cost)
         return std::unexpected(std::move(cost.error()));
     result.reviveCostPercentile = *cost;
@@ -74,7 +74,7 @@ std::expected<PlayerModeConfig, StarException> PlayerModeConfig::create(Json con
                 result.deathDropPolicy.selection_ = DeathDropPolicy::All{};
         }
     }
-    auto permadeath = config.get_bool("permadeath", false);
+    auto permadeath = config.get<bool>("permadeath", false);
     if (!permadeath)
         return std::unexpected(std::move(permadeath.error()));
     result.permadeath = *permadeath;
@@ -137,11 +137,11 @@ std::expected<ShipUpgrades, StarException> ShipUpgrades::create(Json const& conf
     if (!crew)
         return std::unexpected(std::move(crew.error()));
     result.crewSize = crew->value_or(result.crewSize);
-    auto efficiency = config.get_float("fuelEfficiency", 1.0f);
+    auto efficiency = config.get<float>("fuelEfficiency", 1.0f);
     if (!efficiency)
         return std::unexpected(std::move(efficiency.error()));
     result.fuelEfficiency = *efficiency;
-    auto speed = config.get_float("shipSpeed", 0.0f);
+    auto speed = config.get<float>("shipSpeed", 0.0f);
     if (!speed)
         return std::unexpected(std::move(speed.error()));
     result.shipSpeed = *speed;
@@ -170,10 +170,10 @@ std::expected<bool, StarException> ShipUpgrades::apply(Json const& upgrades) {
     auto crew = opt_ship_unsigned(upgrades, "crewSize");
     if (!crew)
         return std::unexpected(std::move(crew.error()));
-    auto efficiency = upgrades.opt_float("fuelEfficiency");
+    auto efficiency = upgrades.opt<float>("fuelEfficiency");
     if (!efficiency)
         return std::unexpected(std::move(efficiency.error()));
-    auto speed = upgrades.opt_float("shipSpeed");
+    auto speed = upgrades.opt<float>("shipSpeed");
     if (!speed)
         return std::unexpected(std::move(speed.error()));
     auto added = add_ship_capabilities(capabilities, upgrades);

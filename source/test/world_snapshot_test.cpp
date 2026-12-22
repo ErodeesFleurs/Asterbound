@@ -2,6 +2,7 @@
 import star.buffer;
 import star.json_extra;
 import star.json;
+import star.json_codec;
 import star.xx_hash;
 import star.data_stream_extra;
 import star.compression;
@@ -1469,7 +1470,7 @@ const GameTestRegistration SHARED_WEIGHTING_SAMPLES(
         ASSERT_TRUE(assets) << assets.error().what();
         auto config = (*assets)->json("/world_template.config");
         ASSERT_TRUE(config) << config.error().what();
-        auto threshold = config->get_float("biomeTransitionThreshold", 0);
+        auto threshold = config->get<float>("biomeTransitionThreshold", 0);
         ASSERT_TRUE(threshold) << threshold.error().what();
         auto world = WorldTemplate::create(root, size);
         ASSERT_TRUE(world) << world.error().what();
@@ -2087,7 +2088,7 @@ const GameTestRegistration
         ASSERT_TRUE(speciesShips) << speciesShips.error().what();
         auto humanShips = speciesShips->get("human");
         ASSERT_TRUE(humanShips) << humanShips.error().what();
-        auto shipPaths = json_to_string_list(*humanShips);
+        auto shipPaths = humanShips->as<StringList>();
         ASSERT_TRUE(shipPaths) << shipPaths.error().what();
         ASSERT_FALSE(shipPaths->empty());
         auto shipStructure = WorldStructure::create(fixture.root(), (*shipPaths)[0]);
@@ -2096,7 +2097,7 @@ const GameTestRegistration
         auto jWorldSize = shipStructure->config_value("worldSize");
         ASSERT_TRUE(jWorldSize) << jWorldSize.error().what();
         if (*jWorldSize) {
-            auto size = json_to_vec2u(*jWorldSize);
+            auto size = jWorldSize->as<Vec2U>();
             ASSERT_TRUE(size) << size.error().what();
             worldSize = *size;
         }
@@ -2226,7 +2227,7 @@ const GameTestRegistration STOPPED_WORLD_RETAINS_CLIENTS_AND_EXPORTS_RECOVERABLE
         ASSERT_TRUE(speciesShips) << speciesShips.error().what();
         auto humanShips = speciesShips->get("human");
         ASSERT_TRUE(humanShips) << humanShips.error().what();
-        auto shipPaths = json_to_string_list(*humanShips);
+        auto shipPaths = humanShips->as<StringList>();
         ASSERT_TRUE(shipPaths) << shipPaths.error().what();
         ASSERT_FALSE(shipPaths->empty());
         auto structure = WorldStructure::create(fixture.root(), (*shipPaths)[0]);
@@ -2724,7 +2725,7 @@ const GameTestRegistration PROJECTILE_COLLISION_ACTION_CURSOR(
             for (auto id : world.entity_ids()) {
                 if (auto candidate = world.get<Projectile>(id)) {
                     auto marker = candidate->config_value("dispatchMarker", 0)
-                                      .and_then([](Json const& value) { return value.to_int(); });
+                                      .and_then(&Json::as<std::int64_t>);
                     if (fixture.check(marker.has_value(), "read child dispatch marker") &&
                         *marker > 0 && *marker <= 6)
                         ++counts[*marker - 1];

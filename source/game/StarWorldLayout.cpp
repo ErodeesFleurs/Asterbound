@@ -1,6 +1,7 @@
 import star.memory;
 import star.json_extra;
 import star.json;
+import star.json_codec;
 import star.list;
 import star.rect;
 import star.image_processing;
@@ -141,7 +142,7 @@ std::expected<WorldRegion, StarException> read_world_region(Json const& store, B
     auto& liquids = result.regionLiquids;
     if (auto read = readInteger("caveLiquid", liquids.caveLiquid); !read)
         return std::unexpected(std::move(read.error()));
-    auto caveDensity = store.get_float("caveLiquidSeedDensity");
+    auto caveDensity = store.get<float>("caveLiquidSeedDensity");
     if (!caveDensity)
         return std::unexpected(std::move(caveDensity.error()));
     liquids.caveLiquidSeedDensity = *caveDensity;
@@ -149,11 +150,11 @@ std::expected<WorldRegion, StarException> read_world_region(Json const& store, B
         return std::unexpected(std::move(read.error()));
     if (auto read = readInteger("oceanLiquidLevel", liquids.oceanLiquidLevel); !read)
         return std::unexpected(std::move(read.error()));
-    auto encloseLiquids = store.get_bool("encloseLiquids");
+    auto encloseLiquids = store.get<bool>("encloseLiquids");
     if (!encloseLiquids)
         return std::unexpected(std::move(encloseLiquids.error()));
     liquids.encloseLiquids = *encloseLiquids;
-    auto fillMicrodungeons = store.get_bool("fillMicrodungeons");
+    auto fillMicrodungeons = store.get<bool>("fillMicrodungeons");
     if (!fillMicrodungeons)
         return std::unexpected(std::move(fillMicrodungeons.error()));
     liquids.fillMicrodungeons = *fillMicrodungeons;
@@ -399,19 +400,19 @@ WorldLayout::build_asteroids_layout(Root& root, AsteroidsWorldParameters const& 
     layout.worldSize_ = asteroidParameters.worldSize;
 
     auto readRegion = [&](Json const& terrain) -> std::expected<RegionParams, StarException> {
-        auto terrainSelector = terrain.get_string("terrainSelector");
+        auto terrainSelector = terrain.get<String>("terrainSelector");
         if (!terrainSelector)
             return std::unexpected(std::move(terrainSelector.error()));
-        auto fgCaveSelector = terrain.get_string("caveSelector");
+        auto fgCaveSelector = terrain.get<String>("caveSelector");
         if (!fgCaveSelector)
             return std::unexpected(std::move(fgCaveSelector.error()));
-        auto bgCaveSelector = terrain.get_string("bgCaveSelector");
+        auto bgCaveSelector = terrain.get<String>("bgCaveSelector");
         if (!bgCaveSelector)
             return std::unexpected(std::move(bgCaveSelector.error()));
-        auto oreSelector = terrain.get_string("oreSelector");
+        auto oreSelector = terrain.get<String>("oreSelector");
         if (!oreSelector)
             return std::unexpected(std::move(oreSelector.error()));
-        auto subBlockSelector = terrain.get_string("subBlockSelector");
+        auto subBlockSelector = terrain.get<String>("subBlockSelector");
         if (!subBlockSelector)
             return std::unexpected(std::move(subBlockSelector.error()));
         return RegionParams{.baseHeight = static_cast<int>(asteroidParameters.worldSize[1]) / 2,
@@ -592,7 +593,7 @@ std::expected<std::shared_ptr<WorldLayout>, StarException> WorldLayout::create(R
         if (!marker)
             return std::unexpected(std::move(marker.error()));
         if (*marker) {
-            auto share = (*marker)->get().to_bool();
+            auto share = (*marker)->get().as<bool>();
             if (!share)
                 return std::unexpected(std::move(share.error()));
             shareWrap = *share;
@@ -615,7 +616,7 @@ std::expected<std::shared_ptr<WorldLayout>, StarException> WorldLayout::create(R
             layer.cells.push_back(layer.cells[0]);
         result->layers_.push_back(std::move(layer));
     }
-    auto storedRegionBlending = store.get_float("regionBlending");
+    auto storedRegionBlending = store.get<float>("regionBlending");
     if (!storedRegionBlending)
         return std::unexpected(std::move(storedRegionBlending.error()));
     result->regionBlending_ = std::move((*storedRegionBlending));
@@ -642,7 +643,7 @@ std::expected<std::shared_ptr<WorldLayout>, StarException> WorldLayout::create(R
         return std::unexpected(std::move(searchRegions.error()));
     result->playerStartSearchRegions_.reserve(searchRegions->get().size());
     for (auto const& region : searchRegions->get()) {
-        auto rect = json_to_recti(region);
+        auto rect = region.as<RectI>();
         if (!rect)
             return std::unexpected(std::move(rect.error()));
         result->playerStartSearchRegions_.push_back(*rect);
@@ -1315,7 +1316,7 @@ WorldLayout::add_layer_(std::uint64_t seed, TerrestrialWorldParameters const& pa
         if (!settings.useSecondaryEnvironmentBiomeIndex) {
             auto useSecondary =
                 settings.assets.json("/terrestrial_worlds.config:useSecondaryEnvironmentBiomeIndex")
-                    .and_then([](Json const& value) { return value.to_bool(); });
+                    .and_then(&Json::as<bool>);
             if (!useSecondary)
                 return std::unexpected(std::move(useSecondary.error()));
             settings.useSecondaryEnvironmentBiomeIndex = *useSecondary;
@@ -1407,7 +1408,7 @@ WorldLayout::add_layer_(std::uint64_t seed, TerrestrialWorldParameters const& pa
     layer.cells.push_front(lastCell->get());
     if (!settings.playerStartSearchYRange) {
         auto range = settings.assets.json("/world_template.config:playerStartSearchYRange")
-                         .and_then([](Json const& value) { return value.to_int(); });
+                         .and_then(&Json::as<std::int64_t>);
         if (!range)
             return std::unexpected(std::move(range.error()));
         settings.playerStartSearchYRange = static_cast<int>(*range);

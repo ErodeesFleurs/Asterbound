@@ -9,6 +9,7 @@ import star.game_types;
 import star.image_metadata_database;
 import star.item_descriptor;
 import star.json;
+import star.json_codec;
 import star.json_extra;
 import star.liquid_types;
 import star.list;
@@ -46,7 +47,7 @@ checked_unsigned(std::expected<std::int64_t, StarException> value, std::string_v
 }
 
 std::expected<float, StarException> read_consume_liquid(Json const& entry) {
-    auto amount = entry.get_double("consumeLiquid", 0.0);
+    auto amount = entry.get<double>("consumeLiquid", 0.0);
     if (!amount)
         return std::unexpected(std::move(amount.error()));
     if (!is_finite(*amount) || *amount < 0.0 || *amount > std::numeric_limits<float>::max())
@@ -72,17 +73,18 @@ load_liquid_interactions(Json const& config, Id id, String const& transformKey, 
     if (!entries)
         return std::unexpected(std::move(entries.error()));
     for (auto const& entry : *entries) {
-        auto liquid = checked_unsigned<LiquidId>(entry.get_int("liquidId"), "liquidId");
+        auto liquid = checked_unsigned<LiquidId>(entry.get<std::int64_t>("liquidId"), "liquidId");
         if (!liquid)
             return std::unexpected(std::move(liquid.error()));
         auto consume = read_consume_liquid(entry);
         if (!consume)
             return std::unexpected(std::move(consume.error()));
-        auto transform = checked_unsigned<Id>(entry.get_int(transformKey, transformDefault),
-                                              transformKey.utf8());
+        auto transform =
+            checked_unsigned<Id>(entry.get<std::int64_t>(transformKey, transformDefault),
+                                 transformKey.utf8());
         if (!transform)
             return std::unexpected(std::move(transform.error()));
-        auto topOnly = entry.get_bool("topOnly", false);
+        auto topOnly = entry.get<bool>("topOnly", false);
         if (!topOnly)
             return std::unexpected(std::move(topOnly.error()));
 
@@ -106,15 +108,15 @@ TileDamageParameters const& default_damage_parameters() {
 }  // namespace
 
 std::expected<void, StarException> MaterialDatabase::AssetInfo::load_descriptions() {
-    auto drop = asset.config.get_string("itemDrop", "");
+    auto drop = asset.config.get<String>("itemDrop", "");
     if (!drop)
         return std::unexpected(std::move(drop.error()));
     itemDrop = std::move(*drop);
-    auto text = asset.config.get_string("description", "");
+    auto text = asset.config.get<String>("description", "");
     if (!text)
         return std::unexpected(std::move(text.error()));
     description = std::move(*text);
-    auto shortText = asset.config.get_string("shortdescription", "");
+    auto shortText = asset.config.get<String>("shortdescription", "");
     if (!shortText)
         return std::unexpected(std::move(shortText.error()));
     shortDescription = std::move(*shortText);
@@ -123,7 +125,7 @@ std::expected<void, StarException> MaterialDatabase::AssetInfo::load_description
 
 std::expected<String, StarException>
 MaterialDatabase::AssetInfo::description_for(String const& species) const {
-    auto text = asset.config.opt_string(Star::format("{}Description", species));
+    auto text = asset.config.opt<String>(Star::format("{}Description", species));
     if (!text)
         return std::unexpected(std::move(text.error()));
     if (*text)
@@ -136,11 +138,11 @@ MaterialDatabase::AssetInfo::load_media(ParticleDatabase const& particles) {
     auto colorConfig = asset.config.get("particleColor", JsonArray{0, 0, 0, 255});
     if (!colorConfig)
         return std::unexpected(std::move(colorConfig.error()));
-    auto color = json_to_color(*colorConfig);
+    auto color = colorConfig->as<Color>();
     if (!color)
         return std::unexpected(std::move(color.error()));
 
-    auto particle = asset.config.opt_string("miningParticle");
+    auto particle = asset.config.opt<String>("miningParticle");
     if (!particle)
         return std::unexpected(std::move(particle.error()));
     if (*particle) {
@@ -154,7 +156,7 @@ MaterialDatabase::AssetInfo::load_media(ParticleDatabase const& particles) {
     if (!sounds)
         return std::unexpected(std::move(sounds.error()));
     if (*sounds && !(*sounds)->get().is_null()) {
-        auto names = json_to_string_list((*sounds)->get());
+        auto names = json_decode<StringList>((*sounds)->get());
         if (!names)
             return std::unexpected(std::move(names.error()));
         for (auto& name : *names)
@@ -162,7 +164,7 @@ MaterialDatabase::AssetInfo::load_media(ParticleDatabase const& particles) {
         miningSounds = std::move(*names);
     }
 
-    auto footstep = asset.config.opt_string("footstepSound");
+    auto footstep = asset.config.opt<String>("footstepSound");
     if (!footstep)
         return std::unexpected(std::move(footstep.error()));
     if (*footstep)
@@ -197,10 +199,10 @@ std::expected<void, StarException> MaterialDatabase::AssetInfo::load_render_and_
     auto damage = assets.fetch_json(*damageConfig);
     if (!damage)
         return std::unexpected(std::move(damage.error()));
-    auto health = asset.config.opt_float("health");
+    auto health = asset.config.opt<float>("health");
     if (!health)
         return std::unexpected(std::move(health.error()));
-    auto harvest = asset.config.opt_int(harvestKey);
+    auto harvest = asset.config.opt<std::int64_t>(harvestKey);
     if (!harvest)
         return std::unexpected(std::move(harvest.error()));
     std::optional<unsigned> harvestLevel;
@@ -256,7 +258,7 @@ std::expected<void, StarException> MaterialDatabase::load_meta_materials_(Assets
     std::size_t sourceEntry = 0;
     for (auto const& meta : *metas) {
         ++sourceEntry;
-        auto name = meta.get_string("name");
+        auto name = meta.get<String>("name");
         if (!name)
             return std::unexpected(std::move(name.error()));
         auto materialName = "metamaterial:" + *name;
@@ -270,7 +272,7 @@ std::expected<void, StarException> MaterialDatabase::load_meta_materials_(Assets
                 return std::unexpected(std::move(logged.error()));
             continue;
         }
-        auto rawId = meta.get_double("materialId");
+        auto rawId = meta.get<double>("materialId");
         if (!rawId)
             return std::unexpected(std::move(rawId.error()));
         if (!is_finite(*rawId) || *rawId < FIRST_META_MATERIAL_ID ||
@@ -293,13 +295,13 @@ std::expected<void, StarException> MaterialDatabase::load_meta_materials_(Assets
                 return std::unexpected(std::move(logged.error()));
             continue;
         }
-        auto collisionName = meta.get_string("collisionKind");
+        auto collisionName = meta.get<String>("collisionKind");
         if (!collisionName)
             return std::unexpected(std::move(collisionName.error()));
         auto collision = enum_value<COLLISION_KIND_NAMES>(*collisionName);
         if (!collision)
             return std::unexpected(std::move(collision.error()));
-        auto blocks = meta.get_bool("blocksLiquidFlow", is_solid_colliding(*collision));
+        auto blocks = meta.get<bool>("blocksLiquidFlow", is_solid_colliding(*collision));
         if (!blocks)
             return std::unexpected(std::move(blocks.error()));
         set_meta_material_(id, {std::move(materialName), *collision, *blocks, sourceEntry});
@@ -342,10 +344,11 @@ MaterialDatabase::load_(Assets const& assets, ParticleDatabase const& particles,
             auto node = assets.json(file);
             if (!node)
                 return std::unexpected(std::move(node.error()));
-            auto id = checked_unsigned<MaterialId>(node->get_int("materialId"), "materialId");
+            auto id =
+                checked_unsigned<MaterialId>(node->get<std::int64_t>("materialId"), "materialId");
             if (!id)
                 return std::unexpected(std::move(id.error()));
-            auto name = node->get_string("materialName");
+            auto name = node->get<String>("materialName");
             if (!name)
                 return std::unexpected(std::move(name.error()));
 
@@ -357,7 +360,7 @@ MaterialDatabase::load_(Assets const& assets, ParticleDatabase const& particles,
             auto descriptions = material->load_descriptions();
             if (!descriptions)
                 return std::unexpected(std::move(descriptions.error()));
-            auto category = config.get_string("category");
+            auto category = config.get<String>("category");
             if (!category)
                 return std::unexpected(std::move(category.error()));
             material->category = std::move(*category);
@@ -367,18 +370,19 @@ MaterialDatabase::load_(Assets const& assets, ParticleDatabase const& particles,
             material->particleColor = *color;
 
             auto tillableMod =
-                checked_unsigned<ModId>(config.get_int("tillableMod", NO_MOD_ID), "tillableMod");
+                checked_unsigned<ModId>(config.get<std::int64_t>("tillableMod", NO_MOD_ID),
+                                        "tillableMod");
             if (!tillableMod)
                 return std::unexpected(std::move(tillableMod.error()));
             material->tillableMod = *tillableMod;
-            auto soil = config.get_bool("soil", false);
+            auto soil = config.get<bool>("soil", false);
             if (!soil)
                 return std::unexpected(std::move(soil.error()));
             material->soil = *soil;
-            auto falling = config.get_bool("falling", false);
+            auto falling = config.get<bool>("falling", false);
             if (!falling)
                 return std::unexpected(std::move(falling.error()));
-            auto cascading = config.get_bool("cascading", false);
+            auto cascading = config.get<bool>("cascading", false);
             if (!cascading)
                 return std::unexpected(std::move(cascading.error()));
             if (*cascading)
@@ -391,25 +395,25 @@ MaterialDatabase::load_(Assets const& assets, ParticleDatabase const& particles,
                                                                     "requiredHarvestLevel");
             if (!renderAndDamage)
                 return std::unexpected(std::move(renderAndDamage.error()));
-            auto collisionName = config.get_string("collisionKind", "block");
+            auto collisionName = config.get<String>("collisionKind", "block");
             if (!collisionName)
                 return std::unexpected(std::move(collisionName.error()));
             auto collision = enum_value<COLLISION_KIND_NAMES>(*collisionName);
             if (!collision)
                 return std::unexpected(std::move(collision.error()));
             material->collisionKind = *collision;
-            auto foregroundOnly = config.get_bool("foregroundOnly", false);
+            auto foregroundOnly = config.get<bool>("foregroundOnly", false);
             if (!foregroundOnly)
                 return std::unexpected(std::move(foregroundOnly.error()));
             material->foregroundOnly = *foregroundOnly;
             auto supportsMods =
-                config.get_bool("supportsMods",
-                                material->fallingBehavior == FallingBehavior::Stationary &&
-                                    *collision == CollisionKind::Block);
+                config.get<bool>("supportsMods",
+                                 material->fallingBehavior == FallingBehavior::Stationary &&
+                                     *collision == CollisionKind::Block);
             if (!supportsMods)
                 return std::unexpected(std::move(supportsMods.error()));
             material->supportsMods = *supportsMods;
-            auto blocks = config.get_bool("blocksLiquidFlow", is_solid_colliding(*collision));
+            auto blocks = config.get<bool>("blocksLiquidFlow", is_solid_colliding(*collision));
             if (!blocks)
                 return std::unexpected(std::move(blocks.error()));
             material->blocksLiquidFlow = *blocks;
@@ -436,10 +440,10 @@ MaterialDatabase::load_(Assets const& assets, ParticleDatabase const& particles,
             auto node = assets.json(file);
             if (!node)
                 return std::unexpected(std::move(node.error()));
-            auto id = checked_unsigned<ModId>(node->get_int("modId"), "modId");
+            auto id = checked_unsigned<ModId>(node->get<std::int64_t>("modId"), "modId");
             if (!id)
                 return std::unexpected(std::move(id.error()));
-            auto name = node->get_string("modName");
+            auto name = node->get<String>("modName");
             if (!name)
                 return std::unexpected(std::move(name.error()));
 
@@ -454,11 +458,11 @@ MaterialDatabase::load_(Assets const& assets, ParticleDatabase const& particles,
             auto color = mod->load_media(particles);
             if (!color)
                 return std::unexpected(std::move(color.error()));
-            auto tilled = config.get_bool("tilled", false);
+            auto tilled = config.get<bool>("tilled", false);
             if (!tilled)
                 return std::unexpected(std::move(tilled.error()));
             mod->tilled = *tilled;
-            auto breaksWithTile = config.get_bool("breaksWithTile", false);
+            auto breaksWithTile = config.get<bool>("breaksWithTile", false);
             if (!breaksWithTile)
                 return std::unexpected(std::move(breaksWithTile.error()));
             mod->breaksWithTile = *breaksWithTile;
@@ -490,7 +494,7 @@ MaterialDatabase::load_(Assets const& assets, ParticleDatabase const& particles,
         return std::unexpected(assets.with_asset_context(std::move(footstepConfig.error()),
                                                          footstepPath,
                                                          "Loading default footstep sound"));
-    auto footstep = footstepConfig->to_string();
+    auto footstep = footstepConfig->as<String>();
     if (!footstep)
         return std::unexpected(assets.with_asset_context(std::move(footstep.error()), footstepPath,
                                                          "Loading default footstep sound"));

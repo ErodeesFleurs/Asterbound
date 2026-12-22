@@ -513,7 +513,7 @@ const GameTestRegistration TILED_BRUSH_INTEGERS(
                 if (!check_result(tile, "accept the numeric spawn seed") ||
                     !paint(**tile, TileLayer::Foreground, dungeon::Phase::NpcPhase))
                     return;
-                check(capture.spawn && capture.spawn->get_uint("seed") == seed,
+                check(capture.spawn && capture.spawn->get<std::uint64_t>("seed") == seed,
                       "write the exact numeric spawn seed to the facade");
             }
             for (auto const& seed :
@@ -543,7 +543,7 @@ const GameTestRegistration TILED_BRUSH_INTEGERS(
                      {{TileLayer::Background, backSeed}, {TileLayer::Foreground, frontSeed}}}) {
                 if (!paint(**stable, layer, dungeon::Phase::NpcPhase))
                     return;
-                check(capture.spawn && capture.spawn->get_uint("seed") == seed,
+                check(capture.spawn && capture.spawn->get<std::uint64_t>("seed") == seed,
                       "paint each layer with its own stable seed");
             }
         }

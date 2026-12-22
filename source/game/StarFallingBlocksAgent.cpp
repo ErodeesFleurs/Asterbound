@@ -40,7 +40,7 @@ FallingBlocksAgent::create(Root& root, std::shared_ptr<FallingBlocksFacade> faca
         (*assets)->json("/worldserver.config:fallingBlocksImmediateUpwardPropogateProbability");
     if (!config)
         return std::unexpected(std::move(config.error()));
-    auto probability = config->to_double();
+    auto probability = config->as<double>();
     if (!probability)
         return std::unexpected(std::move(probability.error()));
     return create(std::move(facade), seed, *probability);

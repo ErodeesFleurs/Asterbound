@@ -61,7 +61,7 @@ SteamStatisticsService::set_stat(String const& name, String const& type, Json co
         return false;
 
     if (type == "int") {
-        auto converted = value.to_int();
+        auto converted = value.as<std::int64_t>();
         if (!converted)
             return std::unexpected(std::move(converted.error()));
         if (!std::in_range<std::int32_t>(*converted))
@@ -70,7 +70,7 @@ SteamStatisticsService::set_stat(String const& name, String const& type, Json co
                                                      static_cast<std::int32_t>(*converted));
     }
     if (type == "float") {
-        auto converted = value.to_double();
+        auto converted = value.as<double>();
         if (!converted)
             return std::unexpected(std::move(converted.error()));
         constexpr double MAX = std::numeric_limits<float>::max();

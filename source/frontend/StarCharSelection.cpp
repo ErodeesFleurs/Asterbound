@@ -310,11 +310,8 @@ std::expected<void, StarException> CharSelectionPane::select_character_(std::siz
             auto sounds = soundsConfig->array_ptr();
             if (!sounds)
                 return std::unexpected(std::move(sounds.error()));
-            auto sound = context()
-                             .root()
-                             .random()
-                             .sample_value(**sounds, "")
-                             .and_then([](Json const& value) { return value.to_string(); });
+            auto sound =
+                context().root().random().sample_value(**sounds, "").and_then(&Json::as<String>);
             if (!sound)
                 return std::unexpected(std::move(sound.error()));
             if (!sound->empty())

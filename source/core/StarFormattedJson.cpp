@@ -231,7 +231,7 @@ std::expected<FormattedJson, StarException> FormattedJson::create(Json const& js
                     return std::unexpected(std::move(valid.error()));
             }
             if (nested && value.is_type(Json::Type::Float)) {
-                auto number = value.to_double();
+                auto number = value.as<double>();
                 if (!number)
                     return std::unexpected(std::move(number.error()));
                 if (!std::isfinite(*number)) {

@@ -74,7 +74,7 @@ std::expected<std::int64_t, StarException> AssetTextureGroup::texture_timeout() 
         auto config = (*assets)->json("/rendering.config:textureTimeout");
         if (!config)
             return std::unexpected(std::move(config.error()));
-        auto timeout = config->to_int();
+        auto timeout = config->as<std::int64_t>();
         if (!timeout)
             return std::unexpected(std::move(timeout.error()));
         textureTimeout_ = *timeout;

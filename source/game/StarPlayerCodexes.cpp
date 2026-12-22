@@ -35,7 +35,7 @@ PlayerCodexes::create(Root& root, Json const& json) {
     if (!database)
         return std::unexpected(std::move(database.error()));
     for (auto const& [id, state] : **entries) {
-        auto read = state.to_bool();
+        auto read = state.as<bool>();
         if (!read)
             return std::unexpected(std::move(read.error()));
         if (auto codex = (*database)->find(id)) {
@@ -154,7 +154,7 @@ std::expected<void, StarException> PlayerCodexes::learn_initial(String const& sp
     // Validate the complete list before modifying this domain.
     for (auto const& value : **defaults) {
         if (!value.is_type(Json::Type::String))
-            return std::unexpected(value.to_string().error());
+            return std::unexpected(value.as<String>().error());
     }
     std::shared_ptr<CodexDatabase const> database;
     for (auto const& value : **defaults) {

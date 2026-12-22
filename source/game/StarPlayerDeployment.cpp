@@ -29,7 +29,7 @@ PlayerDeployment::PlayerDeployment(Root& root, DeploymentConfig const& config)
       scriptComponent_(root) {}
 
 std::expected<void, StarException> PlayerDeployment::disk_load(Json const& diskStore) {
-    auto storage = diskStore.get_object("scriptStorage", JsonObject{});
+    auto storage = diskStore.get<JsonObject>("scriptStorage", JsonObject{});
     if (!storage)
         return std::unexpected(std::move(storage.error()));
     return scriptComponent_.set_script_storage(std::move(*storage));

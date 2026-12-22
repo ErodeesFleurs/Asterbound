@@ -2,6 +2,7 @@ import std;
 import star.assets;
 import star.format;
 import star.json;
+import star.json_codec;
 import star.json_extra;
 import star.list;
 import star.logging;
@@ -20,7 +21,7 @@ std::expected<StringList, StarException> read_triggers(Json const& config) {
         return std::unexpected(std::move(triggers.error()));
     if (triggers->is_null())
         return StringList{};
-    return json_to_string_list(*triggers);
+    return triggers->as<StringList>();
 }
 }  // namespace
 
@@ -72,7 +73,7 @@ std::expected<void, StarException> StatisticsDatabase::register_file_(Kind kind,
     auto config = assets_->json(path);
     if (!config)
         return report(std::move(config.error()));
-    auto name = isEvent ? config->get_string("eventName") : config->get_string("name");
+    auto name = isEvent ? config->get<String>("eventName") : config->get<String>("name");
     if (!name)
         return report(std::move(name.error()));
     if (isEvent) {
@@ -108,7 +109,7 @@ StatisticsDatabase::resolve_(String const& name, StringMap<Slot> const& entries,
             return slot.definition;
     }
 
-    auto scripts = slot.config.get("scripts").and_then(json_to_string_list);
+    auto scripts = slot.config.get<StringList>("scripts");
     if (!scripts)
         return std::unexpected(
             assets_->with_asset_context(std::move(scripts.error()), slot.path, operation));

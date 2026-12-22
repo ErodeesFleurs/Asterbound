@@ -52,8 +52,8 @@ ReleaseCheck::State classify(HttpResponse const& response, String& latest) {
     if (response.statusCode != 200 || response.body.utf8().size() > 1024 * 1024)
         return ReleaseCheck::State::Failed;
     auto release = Json::parse(response.body);
-    if (!release || release->get_bool("draft").value_or(true) ||
-        release->get_bool("prerelease").value_or(true))
+    if (!release || release->get<bool>("draft").value_or(true) ||
+        release->get<bool>("prerelease").value_or(true))
         return ReleaseCheck::State::Failed;
     auto tag =
         release->get("tag_name").and_then([](Json const& value) { return value.string_ptr(); });

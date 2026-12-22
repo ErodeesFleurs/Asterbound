@@ -1,5 +1,6 @@
 import std;
 import star.json;
+import star.json_codec;
 import star.json_extra;
 import star.vector;
 import star.rect;
@@ -33,7 +34,7 @@ LargeCharPlateWidget::LargeCharPlateWidget(ConstructionKey, GuiContext& context)
 namespace {
 auto offset_field(Json const& config, String const& key) {
     return json_detail::require_field(config, key).and_then([](auto field) {
-        return json_to_vec2i(field.get());
+        return json_decode<Vec2I>(field.get());
     });
 }
 
@@ -62,7 +63,7 @@ LargeCharPlateWidget::create(GuiContext& context, WidgetCallbackFunc mainCallbac
           std::pair{"playerHover", &LargeCharPlateWidget::playerPlateHover_},
           std::pair{"noPlayer", &LargeCharPlateWidget::noPlayerPlate_},
           std::pair{"noPlayerHover", &LargeCharPlateWidget::noPlayerPlateHover_}}) {
-        auto image = config->get_string(String(std::string_view(key)));
+        auto image = config->get<String>(String(std::string_view(key)));
         if (!image)
             return std::unexpected(std::move(image.error()));
         (*widget).*target = std::move(*image);
@@ -71,7 +72,7 @@ LargeCharPlateWidget::create(GuiContext& context, WidgetCallbackFunc mainCallbac
     if (!portraitOffset)
         return std::unexpected(std::move(portraitOffset.error()));
     widget->portraitOffset_ = *portraitOffset;
-    auto scale = config->get_float("portraitScale");
+    auto scale = config->get<float>("portraitScale");
     if (!scale)
         return std::unexpected(std::move(scale.error()));
     auto portrait = PortraitWidget::create(context, {}, {.scale = *scale, .renderHumanoid = true});
@@ -83,7 +84,7 @@ LargeCharPlateWidget::create(GuiContext& context, WidgetCallbackFunc mainCallbac
     if (!portraitChild)
         return std::unexpected(std::move(portraitChild.error()));
 
-    auto createText = config->get_string("noPlayerText");
+    auto createText = config->get<String>("noPlayerText");
     if (!createText)
         return std::unexpected(std::move(createText.error()));
     widget->createCharText_ = std::move(*createText);
@@ -92,7 +93,7 @@ LargeCharPlateWidget::create(GuiContext& context, WidgetCallbackFunc mainCallbac
           std::pair{"textColorDisabled", &LargeCharPlateWidget::disabledTextColor_},
           std::pair{"noPlayerTextColor", &LargeCharPlateWidget::createCharTextColor_}}) {
         auto color = json_detail::require_field(*config, String(std::string_view(key)))
-                         .and_then([](auto field) { return json_to_vec3b(field.get()); });
+                         .and_then([](auto field) { return json_decode<Vec3B>(field.get()); });
         if (!color)
             return std::unexpected(std::move(color.error()));
         (*widget).*target = Color::rgb(*color);
@@ -119,7 +120,7 @@ LargeCharPlateWidget::create(GuiContext& context, WidgetCallbackFunc mainCallbac
             return std::unexpected(std::move(child.error()));
         return std::move(*label);
     };
-    auto modeText = config->get_string("modeText");
+    auto modeText = config->get<String>("modeText");
     if (!modeText)
         return std::unexpected(std::move(modeText.error()));
     auto modeName =
@@ -254,11 +255,12 @@ std::expected<void, StarException> LargeCharPlateWidget::refresh_mode_(unsigned 
                        .and_then([](auto value) { return value.get().array_ref(); });
         if (!row)
             return std::unexpected(std::move(row.error()));
-        auto text = row->get().at(0).and_then([](auto value) { return value.get().to_string(); });
+        auto text =
+            row->get().at(0).and_then([](auto value) { return value.get().template as<String>(); });
         if (!text)
             return std::unexpected(std::move(text.error()));
         auto color =
-            row->get().at(1).and_then([](auto value) { return json_to_vec3b(value.get()); });
+            row->get().at(1).and_then([](auto value) { return json_decode<Vec3B>(value.get()); });
         if (!color)
             return std::unexpected(std::move(color.error()));
         mode.emplace(Mode{std::move(*text), Color::rgb(*color)});
@@ -279,7 +281,7 @@ std::expected<void, StarException> LargeCharPlateWidget::load_trash_() {
          {std::pair{"baseImage", &Images::base}, std::pair{"hoverImage", &Images::hover},
           std::pair{"pressedImage", &Images::pressed},
           std::pair{"disabledImage", &Images::disabled}}) {
-        auto image = config->get_string(String(std::string_view(key)));
+        auto image = config->get<String>(String(std::string_view(key)));
         if (!image)
             return std::unexpected(std::move(image.error()));
         trash->images.*target = std::move(*image);
@@ -356,7 +358,7 @@ std::expected<void, StarException> LargeCharPlateWidget::update(float dt) {
     if (!player_ || !bound_)
         return {};
     if (!animatePortrait_) {
-        auto animate = config_.get_bool("animatePortrait", true);
+        auto animate = config_.get<bool>("animatePortrait", true);
         if (!animate)
             return std::unexpected(std::move(animate.error()));
         animatePortrait_ = *animate;

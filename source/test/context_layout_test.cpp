@@ -640,11 +640,11 @@ const GameTestRegistration PROJECTILE_TEMPLATE_CONTRACTS(
         }
         auto duplicate = catalog.projectile_config("templateDuplicate");
         GameTest::check(!firstDuplicate.empty() && duplicate &&
-                            duplicate->get_string("description") == firstDuplicate,
+                            duplicate->get<String>("description") == firstDuplicate,
                         "a duplicate does not replace the first asset in scan order");
         auto raw = catalog.projectile_config("templateFixture");
         GameTest::
-            check(raw && raw->get_string("damageKindImage") == String("fixture-damage.png") &&
+            check(raw && raw->get<String>("damageKindImage") == String("fixture-damage.png") &&
                       catalog.damage_kind_image("templateFixture") ==
                           String("/projectiles/fixture-damage.png"),
                   "catalog returns unmodified asset JSON and the separately resolved damage image");

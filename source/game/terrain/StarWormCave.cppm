@@ -3,6 +3,7 @@ import std;
 import star.format;
 import star.list;
 import star.json;
+import star.json_codec;
 import star.string;
 import star.json_extra;
 
@@ -87,7 +88,7 @@ std::expected<WormCaveSector, StarException> WormCaveSector::create(int sectorSi
         auto value = config.get(name);
         if (!value)
             return std::unexpected(std::move(value.error()));
-        return json_to_vec2f(*value);
+        return value->as<Vec2F>();
     };
     auto countRange = readRange("numberOfWormsPerSectorRange");
     if (!countRange)
@@ -101,7 +102,7 @@ std::expected<WormCaveSector, StarException> WormCaveSector::create(int sectorSi
     if (!lengthRange)
         return std::unexpected(std::move(lengthRange.error()));
     Vec2F wormLengthRange = *lengthRange;
-    auto taperDistance = config.get_float("wormTaperDistance");
+    auto taperDistance = config.get<float>("wormTaperDistance");
     if (!taperDistance)
         return std::unexpected(std::move(taperDistance.error()));
     float wormTaperDistance = *taperDistance;
@@ -109,15 +110,15 @@ std::expected<WormCaveSector, StarException> WormCaveSector::create(int sectorSi
     if (!angleRange)
         return std::unexpected(std::move(angleRange.error()));
     Vec2F wormAngleRange = *angleRange;
-    auto turnChance = config.get_float("wormTurnChance");
+    auto turnChance = config.get<float>("wormTurnChance");
     if (!turnChance)
         return std::unexpected(std::move(turnChance.error()));
     float wormTurnChance = *turnChance;
-    auto turnRate = config.get_float("wormTurnRate");
+    auto turnRate = config.get<float>("wormTurnRate");
     if (!turnRate)
         return std::unexpected(std::move(turnRate.error()));
     float wormTurnRate = *turnRate;
-    auto speed = config.get_float("wormSpeed", 1);
+    auto speed = config.get<float>("wormSpeed", 1);
     if (!speed)
         return std::unexpected(std::move(speed.error()));
     float wormSpeed = *speed;
@@ -127,7 +128,7 @@ std::expected<WormCaveSector, StarException> WormCaveSector::create(int sectorSi
     result.maxValue_ = wormSizeRange[1] / 2;
 
     // determine worms for the neighbouring sectors
-    auto configuredRadius = config.get_int("sectorRadius");
+    auto configuredRadius = config.get<std::int64_t>("sectorRadius");
     if (!configuredRadius)
         return std::unexpected(std::move(configuredRadius.error()));
     int sectorRadius = sectorSize * *configuredRadius;
@@ -269,12 +270,12 @@ void WormCaveSector::set_(int x, int y, float value) {
 
 std::expected<std::shared_ptr<WormCaveSelector>, StarException>
 WormCaveSelector::create(Json const& config, TerrainSelectorParameters const& parameters) {
-    auto sectorSize = config.get_uint("sectorSize", 64);
+    auto sectorSize = config.get<std::uint64_t>("sectorSize", 64);
     if (!sectorSize)
         return std::unexpected(std::move(sectorSize.error()));
     auto result =
         std::make_shared<WormCaveSelector>(ConstructionKey{}, config, parameters, *sectorSize);
-    auto cacheSize = config.get_uint("lruCacheSize", 16);
+    auto cacheSize = config.get<std::uint64_t>("lruCacheSize", 16);
     if (!cacheSize)
         return std::unexpected(std::move(cacheSize.error()));
     result->cache_.set_capacity(*cacheSize);

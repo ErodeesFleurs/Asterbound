@@ -191,21 +191,21 @@ std::expected<Tile, StarException> read_tile(Root& root, JsonObject const& tile,
         result.rules = std::move(*rules);
     }
     if (auto connectorDef = tile.find_ref("connector")) {
-        auto enabled = connectorDef->get().to_bool();
+        auto enabled = connectorDef->get().as<bool>();
         if (!enabled)
             return std::unexpected(std::move(enabled.error()));
         if (*enabled) {
             TileConnector connector;
             connector.forwardOnly = false;
             if (auto forward = tile.find_ref("connectForwardOnly")) {
-                auto value = forward->get().to_bool();
+                auto value = forward->get().as<bool>();
                 if (!value)
                     return std::unexpected(std::move(value.error()));
                 connector.forwardOnly = *value;
             }
             if (auto custom = tile.find_ref("connector-value")) {
                 if (custom->get().is_type(Json::Type::String)) {
-                    auto text = custom->get().to_string();
+                    auto text = custom->get().as<String>();
                     if (!text)
                         return std::unexpected(std::move(text.error()));
                     connector.value = std::move(*text);

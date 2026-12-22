@@ -90,7 +90,7 @@ std::expected<std::optional<Json>, StarException> read_tmx_properties(Json const
         return std::nullopt;
     JsonObject converted;
     for (auto const& entry : array->get()) {
-        auto name = entry.get_string("name");
+        auto name = entry.get<String>("name");
         if (!name)
             return std::unexpected(std::move(name.error()));
         auto value = entry.get("value");
@@ -278,16 +278,16 @@ std::expected<bool, StarException> TmxObject::for_each_tile_at(Vec2I pos, TmxMap
 
 std::expected<TmxTileLayer, StarException> TmxTileLayer::create(Json const& layer) {
     TmxTileLayer result;
-    auto width = layer.get_int("width");
+    auto width = layer.get<std::int64_t>("width");
     if (!width)
         return std::unexpected(std::move(width.error()));
-    auto height = layer.get_int("height");
+    auto height = layer.get<std::int64_t>("height");
     if (!height)
         return std::unexpected(std::move(height.error()));
-    auto x = layer.get_int("x", 0);
+    auto x = layer.get<std::int64_t>("x", 0);
     if (!x)
         return std::unexpected(std::move(x.error()));
-    auto y = layer.get_int("y", 0);
+    auto y = layer.get<std::int64_t>("y", 0);
     if (!y)
         return std::unexpected(std::move(y.error()));
     // Finite tile layers have a nonempty inclusive RectI. Validate before
@@ -301,7 +301,7 @@ std::expected<TmxTileLayer, StarException> TmxTileLayer::create(Json const& laye
         return std::unexpected(StarException("TMX tile layer byte size is not representable"));
     auto byteCount = static_cast<std::size_t>(area) * sizeof(std::uint32_t);
     result.rect_ = RectI(Vec2I(*x, *y), Vec2I(*x + *width - 1, *y + *height - 1));
-    auto name = layer.get_string("name");
+    auto name = layer.get<String>("name");
     if (!name)
         return std::unexpected(std::move(name.error()));
     result.name_ = std::move(*name);
@@ -324,7 +324,7 @@ std::expected<TmxTileLayer, StarException> TmxTileLayer::create(Json const& laye
                 StarException("TMX tile layer GID count does not match its dimensions"));
         result.tileData_.reserve(static_cast<std::size_t>(area));
         for (Json const& index : data->get()) {
-            auto gid = index.to_uint();
+            auto gid = index.as<std::uint64_t>();
             if (!gid)
                 return std::unexpected(std::move(gid.error()));
             if (!std::in_range<std::uint32_t>(*gid))
@@ -332,7 +332,7 @@ std::expected<TmxTileLayer, StarException> TmxTileLayer::create(Json const& laye
             result.tileData_.push_back(static_cast<std::uint32_t>(*gid) & ~TileFlip::AllBits);
         }
     } else {
-        auto compression = layer.get_string("compression");
+        auto compression = layer.get<String>("compression");
         if (!compression)
             return std::unexpected(std::move(compression.error()));
         auto json = layer.get("data");
@@ -379,22 +379,22 @@ std::expected<TmxTileLayer, StarException> TmxTileLayer::create(Json const& laye
 }
 
 std::expected<TmxMap, StarException> TmxMap::create(Root& root, Json const& tmx) {
-    auto tileHeight = tmx.get_uint("tileheight");
+    auto tileHeight = tmx.get<std::uint64_t>("tileheight");
     if (!tileHeight)
         return std::unexpected(std::move(tileHeight.error()));
     if (*tileHeight != 8)
         return std::unexpected(StarException("Invalid tile size"));
-    auto tileWidth = tmx.get_uint("tilewidth");
+    auto tileWidth = tmx.get<std::uint64_t>("tilewidth");
     if (!tileWidth)
         return std::unexpected(std::move(tileWidth.error()));
     if (*tileWidth != 8)
         return std::unexpected(StarException("Invalid tile size"));
-    auto width = tmx.get_uint("width");
+    auto width = tmx.get<std::uint64_t>("width");
     if (!width)
         return std::unexpected(std::move(width.error()));
     if (!std::in_range<int>(*width))
         return std::unexpected(StarException("Invalid TMX map width"));
-    auto height = tmx.get_uint("height");
+    auto height = tmx.get<std::uint64_t>("height");
     if (!height)
         return std::unexpected(std::move(height.error()));
     if (!std::in_range<int>(*height))
@@ -414,7 +414,7 @@ std::expected<TmxMap, StarException> TmxMap::create(Root& root, Json const& tmx)
     if (!layers)
         return std::unexpected(std::move(layers.error()));
     for (Json const& tmxLayer : layers->get()) {
-        auto type = tmxLayer.get_string("type");
+        auto type = tmxLayer.get<String>("type");
         if (!type)
             return std::unexpected(std::move(type.error()));
         if (*type == "tilelayer") {
@@ -477,7 +477,7 @@ std::expected<TmxTilesets, StarException> TmxTilesets::create(Root& root, Json c
         if (!source)
             return std::unexpected(std::move(source.error()));
         if (!*source) {
-            auto name = definition.opt_string("name");
+            auto name = definition.opt<String>("name");
             if (!name)
                 return std::unexpected(std::move(name.error()));
             return std::unexpected(StarException::format("Tiled map has embedded tileset {}",
@@ -498,7 +498,7 @@ std::expected<TmxTilesets, StarException> TmxTilesets::create(Root& root, Json c
         auto tileset = database->get(*path);
         if (!tileset)
             return std::unexpected(std::move(tileset.error()));
-        auto firstGid = definition.get_uint("firstgid");
+        auto firstGid = definition.get<std::uint64_t>("firstgid");
         if (!firstGid)
             return std::unexpected(std::move(firstGid.error()));
         constexpr std::uint32_t MAX_GID = ~TileFlip::AllBits;
@@ -621,7 +621,7 @@ std::expected<TmxObject, StarException>
 TmxObject::create(Root& root, std::optional<Json> const& groupProperties, Json const& tmx,
                   TmxTilesets const& tilesets) {
     TmxObject result;
-    auto id = tmx.get_uint("id");
+    auto id = tmx.get<std::uint64_t>("id");
     if (!id)
         return std::unexpected(std::move(id.error()));
     auto objectProperties = read_tmx_properties(tmx);
@@ -678,7 +678,7 @@ TmxObject::create(Root& root, std::optional<Json> const& groupProperties, Json c
             return std::unexpected(std::move(area.error()));
         computedProperties["broadcastArea"] = std::move(*area);
     }
-    auto rotation = tmx.opt_float("rotation");
+    auto rotation = tmx.opt<float>("rotation");
     if (!rotation)
         return std::unexpected(std::move(rotation.error()));
     if (*rotation && **rotation != 0.0f)
@@ -719,10 +719,10 @@ std::expected<Vec2I, StarException> TmxObject::read_size_(Json const& tmx) {
         if (!height)
             return std::unexpected(std::move(height.error()));
         if (*height) {
-            auto w = tmx.get_uint("width");
+            auto w = tmx.get<std::uint64_t>("width");
             if (!w)
                 return std::unexpected(std::move(w.error()));
-            auto h = tmx.get_uint("height");
+            auto h = tmx.get<std::uint64_t>("height");
             if (!h)
                 return std::unexpected(std::move(h.error()));
             auto const x = *w / TILE_PIXELS;
@@ -791,7 +791,7 @@ TmxObject::get_object_kind_(Json const& tmx, std::optional<Json> const& objectPr
 
 std::expected<std::optional<TmxObject::TileObjectInfo>, StarException>
 TmxObject::get_tile_object_info_(Json const& tmx, TmxTilesets const& tilesets, TileLayer layer) {
-    auto gidValue = tmx.opt_uint("gid");
+    auto gidValue = tmx.opt<std::uint64_t>("gid");
     if (!gidValue)
         return std::unexpected(std::move(gidValue.error()));
     if (!*gidValue)
@@ -839,10 +839,10 @@ TmxObject::get_layer_(std::optional<Json> const& groupProperties,
 }
 
 std::expected<Vec2I, StarException> TmxObject::read_position_(Json const& tmx) {
-    auto x = tmx.get_int("x");
+    auto x = tmx.get<std::int64_t>("x");
     if (!x)
         return std::unexpected(std::move(x.error()));
-    auto y = tmx.get_int("y");
+    auto y = tmx.get<std::int64_t>("y");
     if (!y)
         return std::unexpected(std::move(y.error()));
     WideTmxPosition const position{*x / static_cast<std::int64_t>(TILE_PIXELS),
@@ -859,7 +859,7 @@ StarException TmxObject::tmx_object_error_(Vec2I pos, String const& msg) {
 std::expected<TmxObjectGroup, StarException> TmxObjectGroup::create(Root& root, Json const& tmx,
                                                                     TmxTilesets const& tilesets) {
     TmxObjectGroup result;
-    auto name = tmx.get_string("name");
+    auto name = tmx.get<String>("name");
     if (!name)
         return std::unexpected(std::move(name.error()));
     result.name_ = std::move(*name);

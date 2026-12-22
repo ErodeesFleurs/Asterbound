@@ -36,7 +36,7 @@ StagehandDatabase::create(ResourceInputs<StagehandDatabase> const& inputs, Root&
 }
 
 std::expected<void, StarException> StagehandDatabase::register_type_(Json&& config) {
-    auto type = config.get_string("type");
+    auto type = config.get<String>("type");
     if (!type)
         return std::unexpected(std::move(type.error()));
     auto [entry, inserted] = stagehandTypes_.try_emplace(std::move(*type), std::move(config));

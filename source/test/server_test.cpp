@@ -1,4 +1,5 @@
 import star.json;
+import star.json_codec;
 import star.xx_hash;
 import star.id_map;
 import star.string;
@@ -2871,7 +2872,7 @@ const GameTestRegistration STORAGE_QUEUE_LIFECYCLE(
         ASSERT_TRUE(assets) << assets.error().what();
         auto config = (*assets)->json("/worldstorage.config");
         ASSERT_TRUE(config) << config.error().what();
-        auto queueLifetime = config->get_float("generationQueueTimeToLive");
+        auto queueLifetime = config->get<float>("generationQueueTimeToLive");
         ASSERT_TRUE(queueLifetime) << queueLifetime.error().what();
 
         // Re-signalling a queued sector must coalesce without adding a fresh
@@ -4390,9 +4391,9 @@ const GameTestRegistration MALFORMED_UNIVERSE_SETTINGS_RECOVER(
         ASSERT_TRUE(closed) << closed.error().what();
         auto saved = VersionedJson::read_file(path);
         ASSERT_TRUE(saved) << saved.error().what();
-        EXPECT_EQ(saved->content.get_string("uuid"), settings->uuid().hex());
-        EXPECT_EQ(saved->content.get_array("flags"), JsonArray{});
-        auto savedTime = saved->content.get_double("time");
+        EXPECT_EQ(saved->content.get<String>("uuid"), settings->uuid().hex());
+        EXPECT_EQ(saved->content.get<JsonArray>("flags"), JsonArray{});
+        auto savedTime = saved->content.get<double>("time");
         ASSERT_TRUE(savedTime) << savedTime.error().what();
         EXPECT_GE(*savedTime, 0.0);
         EXPECT_LT(*savedTime, 60.0);
@@ -4610,7 +4611,7 @@ const GameTestRegistration FIDELITY_SCHEDULE_FIRST_ERROR_ORDER(
         WorldServerTestAccess::set_configuration(*world, JsonObject{{"medium", medium}});
         ASSERT_TRUE(world->set_fidelity(WorldServerFidelity::Medium));
         auto missingWiring = world->update(0.025f);
-        auto expectedWiring = Json(medium).get("wiringUpdate");
+        auto expectedWiring = Json(medium).get<Vec2U>("wiringUpdate");
         ASSERT_FALSE(missingWiring);
         ASSERT_FALSE(expectedWiring);
         EXPECT_EQ(missingWiring.error().what(), expectedWiring.error().what());
@@ -4621,7 +4622,7 @@ const GameTestRegistration FIDELITY_SCHEDULE_FIRST_ERROR_ORDER(
         WorldServerTestAccess::set_configuration(*world, JsonObject{{"medium", medium}});
         ASSERT_TRUE(world->set_fidelity(WorldServerFidelity::Medium));
         auto malformedLiquid = world->update(0.025f);
-        auto expectedLiquid = json_to_vec2u(Json("bad timing"));
+        auto expectedLiquid = Json(medium).get<Vec2U>("liquidUpdate");
         ASSERT_FALSE(malformedLiquid);
         ASSERT_FALSE(expectedLiquid);
         EXPECT_EQ(malformedLiquid.error().what(), expectedLiquid.error().what());
@@ -4632,10 +4633,12 @@ const GameTestRegistration FIDELITY_SCHEDULE_FIRST_ERROR_ORDER(
         WorldServerTestAccess::set_configuration(*world, JsonObject{{"medium", medium}});
         ASSERT_TRUE(world->set_fidelity(WorldServerFidelity::Medium));
         auto malformedLimit = world->update(0.025f);
-        auto expectedLimit = Json(false).opt_uint();
         ASSERT_FALSE(malformedLimit);
-        ASSERT_FALSE(expectedLimit);
-        EXPECT_EQ(malformedLimit.error().what(), expectedLimit.error().what());
+        auto detail = malformedLimit.error().diagnostic_summary()->json;
+        ASSERT_TRUE(detail);
+        EXPECT_EQ(detail->path(), "liquidEngineBackgroundProcessingLimit");
+        EXPECT_EQ(detail->expected, "unsigned int");
+        EXPECT_EQ(detail->actual, "bool");
         EXPECT_EQ(world->current_step(), 3u);
 
         // On step 4 this liquid interval does not run: its invalid limit must not
@@ -4644,7 +4647,7 @@ const GameTestRegistration FIDELITY_SCHEDULE_FIRST_ERROR_ORDER(
         WorldServerTestAccess::set_configuration(*world, JsonObject{{"medium", medium}});
         ASSERT_TRUE(world->set_fidelity(WorldServerFidelity::Medium));
         auto missingFalling = world->update(0.025f);
-        auto expectedFalling = Json(medium).get("fallingBlocksUpdate");
+        auto expectedFalling = Json(medium).get<Vec2U>("fallingBlocksUpdate");
         ASSERT_FALSE(missingFalling);
         ASSERT_FALSE(expectedFalling);
         EXPECT_EQ(missingFalling.error().what(), expectedFalling.error().what());
@@ -4788,10 +4791,10 @@ const GameTestRegistration PLANT_ITEM_DELIVERY(
             EXPECT_EQ(dirtItem.count(), 7u);
             EXPECT_EQ(saplingItem.name(), String("sapling"));
             EXPECT_EQ(saplingItem.count(), 2u);
-            EXPECT_EQ(saplingItem.parameters().get_string("stemName"), String("pineytree"));
-            EXPECT_EQ(saplingItem.parameters().get_string("foliageName"), String("pinefoliage"));
-            EXPECT_EQ(saplingItem.parameters().get_int("stemHueShift"), 12);
-            EXPECT_EQ(saplingItem.parameters().get_int("foliageHueShift"), 31);
+            EXPECT_EQ(saplingItem.parameters().get<String>("stemName"), String("pineytree"));
+            EXPECT_EQ(saplingItem.parameters().get<String>("foliageName"), String("pinefoliage"));
+            EXPECT_EQ(saplingItem.parameters().get<std::int64_t>("stemHueShift"), 12);
+            EXPECT_EQ(saplingItem.parameters().get<std::int64_t>("foliageHueShift"), 31);
             std::array positions{dirt->position(), sapling->position()};
             auto nextRng = (*root)->random().next_u64();
             if (rejectSecond) {
@@ -5068,10 +5071,10 @@ const GameTestRegistration LAYOUT_ADD_REGION(
             ASSERT_TRUE(applied) << applied.error().what();
             auto stored = regions.to_json();
             ASSERT_TRUE(stored) << stored.error().what();
-            auto layers = stored->get_array("layers");
+            auto layers = stored->get<JsonArray>("layers");
             ASSERT_TRUE(layers);
-            EXPECT_EQ((*layers)[0].get_array("boundaries").value(), JsonArray{});
-            EXPECT_EQ((*layers)[1].get_array("boundaries").value(),
+            EXPECT_EQ((*layers)[0].get<JsonArray>("boundaries").value(), JsonArray{});
+            EXPECT_EQ((*layers)[1].get<JsonArray>("boundaries").value(),
                       (JsonArray{5, 32, 32, 80, 124}));
             for (int sample : {2, 126}) {
                 auto weighting = regions.get_weighting(sample, 64);
@@ -5172,9 +5175,9 @@ const GameTestRegistration LAYOUT_INDEPENDENT_ENDS(
         ASSERT_TRUE((*legacy)->expand_biome_region({5 - 128, 64}, 40));
         auto grown = (*legacy)->to_json();
         ASSERT_TRUE(grown);
-        auto grownLayers = grown->get_array("layers");
+        auto grownLayers = grown->get<JsonArray>("layers");
         ASSERT_TRUE(grownLayers);
-        EXPECT_EQ((*grownLayers)[1].get_array("boundaries").value(), (JsonArray{30, 90, 118}));
+        EXPECT_EQ((*grownLayers)[1].get<JsonArray>("boundaries").value(), (JsonArray{30, 90, 118}));
 
         auto full = (*reloaded)->preview_expand_biome_region({50, 64}, 150);
         ASSERT_TRUE(full);
@@ -5182,10 +5185,10 @@ const GameTestRegistration LAYOUT_INDEPENDENT_ENDS(
         ASSERT_TRUE((*reloaded)->expand_biome_region({50, 64}, 150));
         auto fullLayout = (*reloaded)->to_json();
         ASSERT_TRUE(fullLayout);
-        auto layers = fullLayout->get_array("layers");
+        auto layers = fullLayout->get<JsonArray>("layers");
         ASSERT_TRUE(layers);
-        EXPECT_EQ((*layers)[1].get_array("boundaries").value(), JsonArray{});
-        EXPECT_EQ((*layers)[1].get_array("cells").value().size(), 1);
+        EXPECT_EQ((*layers)[1].get<JsonArray>("boundaries").value(), JsonArray{});
+        EXPECT_EQ((*layers)[1].get<JsonArray>("cells").value().size(), 1);
         for (int x : {0, 50, 127}) {
             auto weighting = (*reloaded)->get_weighting(x, 64);
             ASSERT_FALSE(weighting.empty());
@@ -5207,7 +5210,7 @@ const GameTestRegistration LAYOUT_SHARED_SEAM_RELOAD(
         ASSERT_TRUE(original) << original.error().what();
         auto stored = original->to_json();
         ASSERT_TRUE(stored) << stored.error().what();
-        auto layers = stored->get_array("layers");
+        auto layers = stored->get<JsonArray>("layers");
         ASSERT_TRUE(layers);
 
         int worldWidth = static_cast<int>((*parameters)->worldSize[0]);
@@ -5219,15 +5222,16 @@ const GameTestRegistration LAYOUT_SHARED_SEAM_RELOAD(
         constexpr int GROWTH = 8;
         for (; index < layers->size(); ++index) {
             auto const& layer = (*layers)[index];
-            auto boundaries = layer.get_array("boundaries");
+            auto boundaries = layer.get<JsonArray>("boundaries");
             ASSERT_TRUE(boundaries);
             if (boundaries->empty())
                 continue;
-            first = boundaries->front().to_int().value();
-            last = boundaries->back().to_int().value();
-            y = layer.get_int("yStart").value();
-            top = index + 1 < layers->size() ? (*layers)[index + 1].get_int("yStart").value()
-                                             : static_cast<int>((*parameters)->worldSize[1]);
+            first = boundaries->front().as<std::int64_t>().value();
+            last = boundaries->back().as<std::int64_t>().value();
+            y = layer.get<std::int64_t>("yStart").value();
+            top = index + 1 < layers->size()
+                      ? (*layers)[index + 1].get<std::int64_t>("yStart").value()
+                      : static_cast<int>((*parameters)->worldSize[1]);
             if (first > 0 && last < worldWidth - 1 && last - first > GROWTH && top > y + 1)
                 break;
         }
@@ -5261,12 +5265,12 @@ const GameTestRegistration LAYOUT_SHARED_SEAM_RELOAD(
             ASSERT_TRUE(expectedGenerated && expectedReloaded);
             EXPECT_EQ(*generatedStore, *expectedGenerated);
             EXPECT_EQ(*loadedStore, *expectedReloaded);
-            auto expandedLayers = loadedStore->get_array("layers");
+            auto expandedLayers = loadedStore->get<JsonArray>("layers");
             ASSERT_TRUE(expandedLayers);
-            auto expanded = (*expandedLayers)[index].get_array("boundaries");
+            auto expanded = (*expandedLayers)[index].get<JsonArray>("boundaries");
             ASSERT_TRUE(expanded && !expanded->empty());
-            EXPECT_EQ(expanded->front().to_int().value(), first + GROWTH / 2);
-            EXPECT_EQ(expanded->back().to_int().value(), last - GROWTH / 2);
+            EXPECT_EQ(expanded->front().as<std::int64_t>().value(), first + GROWTH / 2);
+            EXPECT_EQ(expanded->back().as<std::int64_t>().value(), last - GROWTH / 2);
             EXPECT_EQ((*loaded)->find_layer_and_cell(first + 1, y).second, 0);
             EXPECT_EQ((*loaded)->find_layer_and_cell(last - 1, y).second, expanded->size());
         }

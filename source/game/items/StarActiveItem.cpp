@@ -1,4 +1,5 @@
 import star.json;
+import star.json_codec;
 import star.json_extra;
 import star.id_map;
 import star.casting;
@@ -155,12 +156,12 @@ ActiveItem::create(Root& root, Json const& config, String const& directory,
     if (!parts)
         return std::unexpected(std::move(parts.error()));
     for (auto const& pair : *parts) {
-        auto part = pair.second.to_string();
+        auto part = pair.second.as<String>();
         if (!part)
             return std::unexpected(std::move(part.error()));
         item->itemAnimator_->set_part_tag(pair.first, "partImage", *part);
     }
-    auto animationParameters = config.get_object("scriptedAnimationParameters", {});
+    auto animationParameters = config.get<JsonObject>("scriptedAnimationParameters", {});
     if (!animationParameters)
         return std::unexpected(std::move(animationParameters.error()));
     item->scriptedAnimationParameters_.reset(std::move(*animationParameters));
@@ -198,7 +199,7 @@ std::expected<void, StarException> ActiveItem::init(ToolUserEntity& owner, ToolH
     if (!mode)
         return std::unexpected(std::move(mode.error()));
     if (*mode == EntityMode::Master) {
-        auto scripts = instance_value("scripts").and_then(json_to_string_list);
+        auto scripts = instance_value("scripts").and_then(json_decode<StringList>);
         if (!scripts)
             return std::unexpected(std::move(scripts.error()));
         auto configured = script_.set_scripts(
@@ -207,9 +208,7 @@ std::expected<void, StarException> ActiveItem::init(ToolUserEntity& owner, ToolH
             }));
         if (!configured)
             return std::unexpected(std::move(configured.error()));
-        auto delta = instance_value("scriptDelta", 1).and_then([](Json const& value) {
-            return value.to_uint();
-        });
+        auto delta = instance_value("scriptDelta", 1).and_then(&Json::as<std::uint64_t>);
         if (!delta)
             return std::unexpected(std::move(delta.error()));
         script_.set_update_delta(*delta);
@@ -218,7 +217,7 @@ std::expected<void, StarException> ActiveItem::init(ToolUserEntity& owner, ToolH
         if (!previousStorage)
             return std::unexpected(std::move(previousStorage.error()));
         if (*previousStorage) {
-            auto stored = previousStorage->to_object().and_then(
+            auto stored = previousStorage->as<JsonObject>().and_then(
                 [&](JsonObject storage) { return script_.set_script_storage(std::move(storage)); });
             if (!stored)
                 return std::unexpected(std::move(stored.error()));
@@ -291,7 +290,7 @@ std::expected<void, StarException> ActiveItem::init(ToolUserEntity& owner, ToolH
         if (!animationScripts)
             return std::unexpected(std::move(animationScripts.error()));
         if (*animationScripts) {
-            auto scripts = json_to_string_list(*animationScripts);
+            auto scripts = animationScripts->as<StringList>();
             if (!scripts)
                 return std::unexpected(std::move(scripts.error()));
             auto configured = scriptedAnimator_.set_scripts(
@@ -300,9 +299,7 @@ std::expected<void, StarException> ActiveItem::init(ToolUserEntity& owner, ToolH
                 }));
             if (!configured)
                 return std::unexpected(std::move(configured.error()));
-            auto delta = instance_value("animationDelta", 1).and_then([](Json const& value) {
-                return value.to_uint();
-            });
+            auto delta = instance_value("animationDelta", 1).and_then(&Json::as<std::uint64_t>);
             if (!delta)
                 return std::unexpected(std::move(delta.error()));
             scriptedAnimator_.set_update_delta(*delta);
@@ -421,10 +418,7 @@ std::expected<void, StarException> ActiveItem::update(float dt, FireMode fireMod
             script_.update(script_.update_dt(dt), *fireModeName, shifting, moveMap));
         if (!updated)
             return std::unexpected(std::move(updated.error()));
-        auto retain =
-            instance_value("retainScriptStorageInItem", false).and_then([](Json const& value) {
-                return value.to_bool();
-            });
+        auto retain = instance_value("retainScriptStorageInItem", false).and_then(&Json::as<bool>);
         if (!retain)
             return std::unexpected(std::move(retain.error()));
         if (*retain) {
@@ -741,12 +735,12 @@ MessageResponseResult ActiveItem::receive_message(String const& message, bool lo
 
 std::expected<float, StarException> ActiveItem::durability_status() {
     auto durability =
-        instance_value("durability").and_then([](Json const& value) { return value.opt_float(); });
+        instance_value("durability").and_then([](Json const& value) { return value.opt<float>(); });
     if (!durability)
         return std::unexpected(std::move(durability.error()));
     if (*durability) {
         auto durabilityHit = instance_value("durabilityHit").and_then([](Json const& value) {
-            return value.opt_float();
+            return value.opt<float>();
         });
         if (!durabilityHit)
             return std::unexpected(std::move(durabilityHit.error()));
@@ -1080,11 +1074,11 @@ std::expected<LuaCallbacks, StarException> ActiveItem::make_active_item_callback
     auto loadIcon = [this](Json const& icon) -> std::expected<List<Drawable>, StarException> {
         List<Drawable> drawables;
         if (icon.type() == Json::Type::Array) {
-            auto configs = icon.to_array();
+            auto configs = icon.as<JsonArray>();
             if (!configs)
                 return std::unexpected(std::move(configs.error()));
             for (auto config : *configs) {
-                auto image = config.opt_string("image");
+                auto image = config.opt<String>("image");
                 if (!image)
                     return std::unexpected(std::move(image.error()));
                 auto metadata = root().content().get<ImageMetadataDatabase>();
@@ -1103,7 +1097,7 @@ std::expected<LuaCallbacks, StarException> ActiveItem::make_active_item_callback
                 drawables.push_back(std::move(*drawable));
             }
         } else {
-            auto image = icon.to_string();
+            auto image = icon.as<String>();
             if (!image)
                 return std::unexpected(std::move(image.error()));
             auto metadata = root().content().get<ImageMetadataDatabase>();

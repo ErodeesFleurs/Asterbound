@@ -1,4 +1,5 @@
 import star.json;
+import star.json_codec;
 import star.xx_hash;
 import star.json_extra;
 import star.ordered_map;
@@ -100,6 +101,19 @@ import star.byte_array;
 import star.static_random;
 import star.algorithm;
 namespace Star {
+namespace {
+// The general pool codec permits null, but generation requires both arrays.
+template <typename T>
+std::expected<WeightedPool<T>, StarException> required_object_pool(Json const& source,
+                                                                   auto const& key) {
+    auto value = source.get(key);
+    if (!value)
+        return std::unexpected(std::move(value.error()));
+    if (auto array = value->array_ref(); !array)
+        return std::unexpected(std::move(array.error()));
+    return value->template as<WeightedPool<T>>();
+}
+}  // namespace
 
 SystemWorldServer::SystemWorldServer(Root& root, std::shared_ptr<Clock const> universeClock,
                                      std::shared_ptr<CelestialDatabase> celestialDatabase)
@@ -142,14 +156,11 @@ SystemWorldServer::create(Root& root, Json const& diskStore,
     auto initialized = server->initialize();
     if (!initialized)
         return std::unexpected(std::move(initialized.error()));
-    auto locationData = diskStore.get("location");
-    if (!locationData)
-        return std::unexpected(std::move(locationData.error()));
-    auto location = json_to_vec3i(*locationData);
+    auto location = diskStore.get<Vec3I>("location");
     if (!location)
         return std::unexpected(std::move(location.error()));
     server->systemLocation = *location;
-    auto objects = diskStore.get_array("objects");
+    auto objects = diskStore.get<JsonArray>("objects");
     if (!objects)
         return std::unexpected(std::move(objects.error()));
     for (auto const& store : *objects) {
@@ -159,11 +170,11 @@ SystemWorldServer::create(Root& root, Json const& diskStore,
         auto uuid = (*object)->uuid();
         server->objects_.set(uuid, std::move(*object));
     }
-    auto lastSpawn = diskStore.get_double("lastSpawn");
+    auto lastSpawn = diskStore.get<double>("lastSpawn");
     if (!lastSpawn)
         return std::unexpected(std::move(lastSpawn.error()));
     server->lastSpawn_ = *lastSpawn;
-    auto interval = diskStore.get_double("objectSpawnTime");
+    auto interval = diskStore.get<double>("objectSpawnTime");
     if (!interval)
         return std::unexpected(std::move(interval.error()));
     server->objectSpawnTime_ = *interval;
@@ -588,21 +599,15 @@ SystemWorldServer::place_initial_objects_(ContentSnapshot const& content) {
         return std::unexpected(std::move(config.error()));
     RandomSource random(
         static_random_u64("SystemWorldGeneration", Star::to_string(systemLocation)));
-    auto poolData = config->get_array("initialObjectPools");
-    if (!poolData)
-        return std::unexpected(std::move(poolData.error()));
-    auto pools = json_to_weighted_pool<JsonArray>(*poolData);
+    auto pools = required_object_pool<JsonArray>(*config, "initialObjectPools");
     if (!pools)
         return std::unexpected(std::move(pools.error()));
     Json spawn(pools->select(random));
-    auto count = spawn.get_int(0);
+    auto count = spawn.get<std::int64_t>(0);
     if (!count)
         return std::unexpected(std::move(count.error()));
     if (*count > 0) {
-        auto objectPoolData = spawn.get_array(1);
-        if (!objectPoolData)
-            return std::unexpected(std::move(objectPoolData.error()));
-        auto pool = json_to_weighted_pool<String>(*objectPoolData);
+        auto pool = required_object_pool<String>(spawn, 1);
         if (!pool)
             return std::unexpected(std::move(pool.error()));
         for (int i = 0; i < static_cast<int>(*count); ++i) {
@@ -649,7 +654,7 @@ SystemWorldServer::spawn_objects_(ContentSnapshot const& content) {
         // Keep the asset lookup (and its errors) on each iteration. A reload replaces the
         // immutable array; a weak identity also lets normal asset cache cleanup proceed.
         if (poolSource.owner_before(*poolArray) || poolArray->owner_before(poolSource)) {
-            auto parsed = json_to_weighted_pool<String>(*poolJson);
+            auto parsed = poolJson->as<WeightedPool<String>>();
             if (!parsed)
                 return std::unexpected(std::move(parsed.error()));
             pool = std::move(*parsed);

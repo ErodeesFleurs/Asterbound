@@ -6,6 +6,7 @@ import star.either;
 import star.format;
 import star.item_descriptor;
 import star.json;
+import star.json_codec;
 import star.json_extra;
 import star.liquid_types;
 import star.liquids_database;
@@ -43,10 +44,11 @@ std::expected<void, StarException> load_interactions(Json const& config,
 
     // Targets and results may refer to liquids registered later. Each target's last result wins.
     for (auto const& interaction : *interactions) {
-        auto otherId = checked_unsigned<LiquidId>(interaction.get_uint("liquid"), "liquid");
+        auto otherId =
+            checked_unsigned<LiquidId>(interaction.get<std::uint64_t>("liquid"), "liquid");
         if (!otherId)
             return std::unexpected(std::move(otherId.error()));
-        auto materialResult = interaction.opt_string("materialResult");
+        auto materialResult = interaction.opt<String>("materialResult");
         if (!materialResult)
             return std::unexpected(std::move(materialResult.error()));
         if (*materialResult) {
@@ -55,7 +57,7 @@ std::expected<void, StarException> load_interactions(Json const& config,
                 return std::unexpected(std::move(material.error()));
             settings.interactions.insert_or_assign(*otherId, make_left(*material));
         } else {
-            auto liquidResult = interaction.opt_uint("liquidResult");
+            auto liquidResult = interaction.opt<std::uint64_t>("liquidResult");
             if (!liquidResult)
                 return std::unexpected(std::move(liquidResult.error()));
             if (!*liquidResult)
@@ -79,7 +81,7 @@ std::expected<float, StarException> load_liquid_bucket_size(Assets const& assets
     auto config = assets.json(path);
     if (!config)
         return std::unexpected(std::move(config.error()));
-    auto size = config->to_double();
+    auto size = config->as<double>();
     if (!size)
         return std::unexpected(
             assets.with_asset_context(std::move(size.error()), path, "Loading liquid bucket size"));
@@ -119,12 +121,12 @@ LiquidsDatabase::create(Assets const& assets, MaterialDatabase const& materialDa
              {"minimumLiquidLevel", parameters.minimumLiquidLevel},
              {"interactTransformationLevel", parameters.interactTransformationLevel}};
         for (auto const& [name, member] : fields) {
-            auto value = engine->get_float(name);
+            auto value = engine->get<float>(name);
             if (!value)
                 return std::unexpected(std::move(value.error()));
             member.get() = *value;
         }
-        auto backgroundDrain = config->get_float("backgroundDrain");
+        auto backgroundDrain = config->get<float>("backgroundDrain");
         if (!backgroundDrain)
             return std::unexpected(std::move(backgroundDrain.error()));
         result->backgroundDrain_ = *backgroundDrain;
@@ -150,20 +152,22 @@ LiquidsDatabase::create(Assets const& assets, MaterialDatabase const& materialDa
             auto config = assets.json(file);
             if (!config)
                 return std::unexpected(std::move(config.error()));
-            auto id = checked_unsigned<LiquidId>(config->get_uint("liquidId"), "liquidId");
+            auto id =
+                checked_unsigned<LiquidId>(config->get<std::uint64_t>("liquidId"), "liquidId");
             if (!id)
                 return std::unexpected(std::move(id.error()));
-            auto name = config->get_string("name");
+            auto name = config->get<String>("name");
             if (!name)
                 return std::unexpected(std::move(name.error()));
-            auto description = config->get_string("description", "");
+            auto description = config->get<String>("description", "");
             if (!description)
                 return std::unexpected(std::move(description.error()));
-            auto tickDelta = checked_unsigned<unsigned>(config->get_uint("tickDelta"), "tickDelta");
+            auto tickDelta =
+                checked_unsigned<unsigned>(config->get<std::uint64_t>("tickDelta"), "tickDelta");
             if (!tickDelta)
                 return std::unexpected(std::move(tickDelta.error()));
 
-            auto color = config->get("color").and_then(json_to_vec4b);
+            auto color = config->get<Vec4B>("color");
             if (!color)
                 return std::unexpected(std::move(color.error()));
             Vec3F radiantLightLevel;
@@ -171,7 +175,7 @@ LiquidsDatabase::create(Assets const& assets, MaterialDatabase const& materialDa
             if (!lightConfig)
                 return std::unexpected(std::move(lightConfig.error()));
             if (*lightConfig) {
-                auto light = json_to_vec3b(**lightConfig);
+                auto light = json_decode<Vec3B>(**lightConfig);
                 if (!light)
                     return std::unexpected(std::move(light.error()));
                 radiantLightLevel = Color::rgb(*light).to_rgb_f();
@@ -181,7 +185,7 @@ LiquidsDatabase::create(Assets const& assets, MaterialDatabase const& materialDa
             });
             if (!itemDrop)
                 return std::unexpected(std::move(itemDrop.error()));
-            auto statusEffects = config->get_array("statusEffects", {});
+            auto statusEffects = config->get<JsonArray>("statusEffects", {});
             if (!statusEffects)
                 return std::unexpected(std::move(statusEffects.error()));
 
@@ -278,7 +282,7 @@ LiquidsDatabase::liquid_description(LiquidId liquidId, String const& species) co
         return String();
     if (auto settings = liquid_settings(liquidId)) {
         auto const& entry = settings->get();
-        auto description = entry.config.opt_string(Star::format("{}Description", species));
+        auto description = entry.config.opt<String>(Star::format("{}Description", species));
         if (!description)
             return std::unexpected(std::move(description.error()));
         if (*description)

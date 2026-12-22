@@ -173,13 +173,13 @@ std::expected<void, StarException> ServerWeather::update(double dt) {
             auto cooldownConfig = (*assets)->json("/weather.config:weatherCooldownTime");
             if (!cooldownConfig)
                 return std::unexpected(std::move(cooldownConfig.error()));
-            auto cooldown = cooldownConfig->to_double();
+            auto cooldown = cooldownConfig->as<double>();
             if (!cooldown)
                 return std::unexpected(std::move(cooldown.error()));
             auto warmupConfig = (*assets)->json("/weather.config:weatherWarmupTime");
             if (!warmupConfig)
                 return std::unexpected(std::move(warmupConfig.error()));
-            auto warmup = warmupConfig->to_double();
+            auto warmup = warmupConfig->as<double>();
             if (!warmup)
                 return std::unexpected(std::move(warmup.error()));
             timing_.emplace(*assets, epoch, *cooldown, *warmup);

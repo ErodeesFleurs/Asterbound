@@ -160,12 +160,12 @@ TileDamageParameters::parse_config_(Json const& config, std::optional<float> hea
         auto type = enum_value<TILE_DAMAGE_TYPE_NAMES>(pair.first);
         if (!type)
             return std::unexpected(std::move(type.error()));
-        auto amount = pair.second.to_float();
+        auto amount = pair.second.as<float>();
         if (!amount)
             return std::unexpected(std::move(amount.error()));
         result.damages_.insert({*type, *amount}).first->second = *amount;
     }
-    auto recovery = config.get_float("damageRecovery");
+    auto recovery = config.get<float>("damageRecovery");
     if (!recovery)
         return std::unexpected(std::move(recovery.error()));
     result.damageRecoveryPerSecond_ = *recovery;
@@ -173,16 +173,16 @@ TileDamageParameters::parse_config_(Json const& config, std::optional<float> hea
     auto configKey = config.contains("harvestLevel");
     if (!configKey)
         return std::unexpected(std::move(configKey.error()));
-    auto harvest = *configKey ? config.get_uint("harvestLevel", 1)
-                              : config.get_uint("requiredHarvestLevel", 1);
+    auto harvest = *configKey ? config.get<std::uint64_t>("harvestLevel", 1)
+                              : config.get<std::uint64_t>("requiredHarvestLevel", 1);
     if (!harvest)
         return std::unexpected(std::move(harvest.error()));
     result.requiredHarvestLevel_ = *harvest;
-    auto maximum = config.get_float("maximumEffectTime", 1.5);
+    auto maximum = config.get<float>("maximumEffectTime", 1.5);
     if (!maximum)
         return std::unexpected(std::move(maximum.error()));
     result.maximumEffectTime_ = *maximum;
-    auto health = config.get_float("totalHealth", 1.0f);
+    auto health = config.get<float>("totalHealth", 1.0f);
     if (!health)
         return std::unexpected(std::move(health.error()));
     result.totalHealth_ = healthOverride.value_or(*health);

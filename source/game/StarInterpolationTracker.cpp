@@ -35,12 +35,12 @@ InterpolationTracker::from_config(Json const& config) {
     if (config.is_null())
         return tracker;
 
-    auto enabled = config.get_bool("interpolationEnabled", false);
+    auto enabled = config.get<bool>("interpolationEnabled", false);
     if (!enabled)
         return std::unexpected(std::move(enabled.error()));
     tracker.interpolationEnabled_ = *enabled;
 
-    auto interval = config.get_double("entityUpdateDelta", 3);
+    auto interval = config.get<double>("entityUpdateDelta", 3);
     if (!interval)
         return std::unexpected(std::move(interval.error()));
     if (!is_finite(*interval) || *interval < 0 ||
@@ -52,14 +52,14 @@ InterpolationTracker::from_config(Json const& config) {
         return std::unexpected(
             JsonException("entityUpdateDelta underflows to a zero-second interval"));
 
-    auto lead = config.get_double("stepLead", 0);
+    auto lead = config.get<double>("stepLead", 0);
     if (!lead)
         return std::unexpected(std::move(lead.error()));
     if (!is_finite(*lead))
         return std::unexpected(JsonException("stepLead must be finite"));
     tracker.timeLead_ = *lead / VANILLA_STEPS_PER_SECOND;
 
-    auto hint = config.get_double("extrapolationHint", 0);
+    auto hint = config.get<double>("extrapolationHint", 0);
     if (!hint)
         return std::unexpected(std::move(hint.error()));
     // Like Json::to_uint, truncate fractional values towards zero. Check the
@@ -70,14 +70,14 @@ InterpolationTracker::from_config(Json const& config) {
     if (*enabled)
         tracker.extrapolationHint_ = static_cast<unsigned>(*hint);
 
-    auto factor = config.get_double("stepTrackFactor", 1);
+    auto factor = config.get<double>("stepTrackFactor", 1);
     if (!factor)
         return std::unexpected(std::move(factor.error()));
     if (!is_finite(*factor))
         return std::unexpected(JsonException("stepTrackFactor must be finite"));
     tracker.timeTrackFactor_ = *factor;
 
-    auto distance = config.get_double("stepMaxDistance", 0);
+    auto distance = config.get<double>("stepMaxDistance", 0);
     if (!distance)
         return std::unexpected(std::move(distance.error()));
     if (!is_finite(*distance) || *distance < 0)

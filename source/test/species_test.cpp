@@ -157,7 +157,7 @@ const GameTestRegistration SPECIES_CANONICAL_KEYS(
             ASSERT_TRUE(human) << human.error().what();
             EXPECT_EQ((*human)->kind(), "HuMaN");
             EXPECT_EQ((*human)->options().species, "HuMaN");
-            EXPECT_EQ((*human)->config().get_string("kind"), String("HuMaN"));
+            EXPECT_EQ((*human)->config().get<String>("kind"), String("HuMaN"));
             auto other = (*database)->species("Étoile");
             ASSERT_TRUE(other) << other.error().what();
             EXPECT_EQ((*other)->kind(), "ÉToiLe");
@@ -282,9 +282,9 @@ const GameTestRegistration SPECIES_NATIVE_GENDERS(
                     EXPECT_EQ(generated->identity.hairGroup,
                               maleSelected ? String("speciesHair") : String("optionHair"));
                     auto const armor = Json(generated->armor);
-                    EXPECT_EQ(armor.query_string("chest.name"),
+                    EXPECT_EQ(armor.query<String>("chest.name"),
                               maleSelected ? String("maleShirt") : String("femaleShirt"));
-                    EXPECT_EQ(armor.query_string("legs.name"),
+                    EXPECT_EQ(armor.query<String>("legs.name"),
                               maleSelected ? String("malePants") : String("femalePants"));
                     EXPECT_EQ(armor.query("chest.parameters.colorIndex"), choices[6]);
                     EXPECT_EQ(armor.query("legs.parameters.colorIndex"), choices[8]);
@@ -465,13 +465,13 @@ const GameTestRegistration SPECIES_HUMANOID_RELOAD(
             ASSERT_TRUE(root.reload());
             auto newBase = (*definition)->humanoid_config();
             ASSERT_TRUE(newBase) << newBase.error().what();
-            EXPECT_EQ(newBase->get_string("marker"), String("new"));
+            EXPECT_EQ(newBase->get<String>("marker"), String("new"));
             EXPECT_EQ(personalities[0].idle, "idle.1");
             EXPECT_EQ((*database)->humanoid_config(identity), *newBase);
             auto merged =
                 (*database)->humanoid_config(identity, {{"marker", "parameter"}, {"token", 27}});
             ASSERT_TRUE(merged) << merged.error().what();
-            EXPECT_EQ(merged->get_string("marker"), String("parameter"));
+            EXPECT_EQ(merged->get<String>("marker"), String("parameter"));
             EXPECT_EQ(merged->get("token"), Json(27));
             auto expectedPersonalities = newBase->get("personalities");
             ASSERT_TRUE(expectedPersonalities) << expectedPersonalities.error().what();

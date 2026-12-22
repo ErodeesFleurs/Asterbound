@@ -1,5 +1,6 @@
 import star.json_extra;
 import star.json;
+import star.json_codec;
 import star.random;
 import star.casting;
 import star.game_types;
@@ -63,14 +64,14 @@ ItemDrop::create_randomized_drop(Root& rootContext, std::shared_ptr<Item> const&
     auto drop = create(rootContext, item);
     if (!drop)
         return std::unexpected(std::move(drop.error()));
-    auto distance = (*drop)->config_.get_float("randomizedDistance");
+    auto distance = (*drop)->config_.get<float>("randomizedDistance");
     if (!distance)
         return std::unexpected(std::move(distance.error()));
     auto offset =
         Vec2F(*distance, 0).rotate(std::numbers::pi * 2.0 * rootContext.random().uniform_float());
     offset[1] = std::fabs(offset[1]);
     (*drop)->set_position(position + offset / TILE_PIXELS);
-    auto speed = (*drop)->config_.get_float("randomizedSpeed");
+    auto speed = (*drop)->config_.get<float>("randomizedSpeed");
     if (!speed)
         return std::unexpected(std::move(speed.error()));
     (*drop)->set_velocity(offset * *speed);
@@ -102,13 +103,13 @@ ItemDrop::throw_drop(Root& rootContext, std::shared_ptr<Item> const& item, Vec2F
         return std::unexpected(std::move(drop.error()));
     (*drop)->set_position(position);
     if (direction != Vec2F()) {
-        auto speed = (*drop)->config_.get_float("throwSpeed");
+        auto speed = (*drop)->config_.get<float>("throwSpeed");
         if (!speed)
             return std::unexpected(std::move(speed.error()));
         (*drop)->set_velocity(velocity + vnorm(direction) * *speed);
     }
     (*drop)->set_eternal(eternal);
-    auto intangibleTime = (*drop)->config_.get_float("throwIntangibleTime");
+    auto intangibleTime = (*drop)->config_.get<float>("throwIntangibleTime");
     if (!intangibleTime)
         return std::unexpected(std::move(intangibleTime.error()));
     (*drop)->set_intangible_time(*intangibleTime);
@@ -138,10 +139,7 @@ std::expected<void, StarException> ItemDrop::initialize_item_(std::shared_ptr<It
     item_ = std::move(item);
     parameters_ = std::move(*parameters);
     itemDescriptor_.set(item_->descriptor());
-    auto modeName =
-        config_value("clientEntityMode", "ClientSlaveOnly").and_then([](Json const& value) {
-            return value.to_string();
-        });
+    auto modeName = config_value("clientEntityMode", "ClientSlaveOnly").and_then(&Json::as<String>);
     if (!modeName)
         return std::unexpected(std::move(modeName.error()));
     auto mode = enum_value<CLIENT_ENTITY_MODE_NAMES>(*modeName);
@@ -180,18 +178,18 @@ std::expected<std::shared_ptr<ItemDrop>, StarException> ItemDrop::create(Root& r
     if (auto initialized = drop->initialize_item_(std::move(*item)); !initialized)
         return std::unexpected(std::move(initialized.error()));
     auto position =
-        store.get("position").and_then([](Json const& value) { return json_to_vec2f(value); });
+        store.get("position").and_then([](Json const& value) { return value.as<Vec2F>(); });
     if (!position)
         return std::unexpected(std::move(position.error()));
     drop->movementController_->set_position(*position);
-    auto modeName = store.get_string("mode");
+    auto modeName = store.get<String>("mode");
     if (!modeName)
         return std::unexpected(std::move(modeName.error()));
     auto mode = enum_value<MODE_NAMES>(*modeName);
     if (!mode)
         return std::unexpected(std::move(mode.error()));
     drop->mode_.set(*mode);
-    auto eternal = store.get_bool("eternal");
+    auto eternal = store.get<bool>("eternal");
     if (!eternal)
         return std::unexpected(std::move(eternal.error()));
     drop->eternal_ = *eternal;
@@ -282,22 +280,20 @@ std::expected<void, StarException> ItemDrop::init(World& world, EntityId entityI
     auto setup = [&]() -> std::expected<void, StarException> {
         if (!is_master())
             return {};
-        auto scripts =
-            config_value("scripts").and_then([](Json const& value) { return value.opt_array(); });
+        auto scripts = config_value("scripts").and_then(
+            [](Json const& value) { return value.opt<JsonArray>(); });
         if (!scripts)
             return std::unexpected(std::move(scripts.error()));
         if (!*scripts)
             return {};
-        auto scriptPaths = json_to_string_list(Json(**scripts));
+        auto scriptPaths = json_decode<StringList>(Json(**scripts));
         if (!scriptPaths)
             return std::unexpected(std::move(scriptPaths.error()));
         if (scriptPaths->empty())
             return {};
         if (auto set = scriptComponent_.set_scripts(std::move(*scriptPaths)); !set)
             return std::unexpected(std::move(set.error()));
-        auto delta = config_value("scriptDelta", 1).and_then([](Json const& value) {
-            return value.to_uint();
-        });
+        auto delta = config_value("scriptDelta", 1).and_then(&Json::as<std::uint64_t>);
         if (!delta)
             return std::unexpected(std::move(delta.error()));
         scriptComponent_.set_update_delta(*delta);
@@ -645,7 +641,7 @@ std::expected<void, StarException> ItemDrop::render(RenderCallback& renderCallba
                 return std::unexpected(std::move(drawables.error()));
             generated = std::move(*drawables);
         }
-        auto directives = config_.get_string("directives", "");
+        auto directives = config_.get<String>("directives", "");
         if (!directives)
             return std::unexpected(std::move(directives.error()));
         if (Directives dropDirectives = *directives) {
@@ -813,7 +809,7 @@ std::expected<void, StarException> ItemDrop::initialize_() {
     if (auto added = netGroup_.add_net_element(itemDescriptor_); !added)
         return std::unexpected(std::move(added.error()));
     auto loadFloat = [&](String const& key, float& target) -> std::expected<void, StarException> {
-        auto value = config_.get_float(key);
+        auto value = config_.get<float>(key);
         if (!value)
             return std::unexpected(std::move(value.error()));
         target = *value;
@@ -831,7 +827,7 @@ std::expected<void, StarException> ItemDrop::initialize_() {
         return std::unexpected(std::move(loaded.error()));
     if (auto loaded = loadFloat("overheadApproach", overheadApproach_); !loaded)
         return std::unexpected(std::move(loaded.error()));
-    auto overheadDistance = config_.get_float("overheadRandomizedDistance");
+    auto overheadDistance = config_.get<float>("overheadRandomizedDistance");
     if (!overheadDistance)
         return std::unexpected(std::move(overheadDistance.error()));
     overheadOffset_ = Vec2F(*overheadDistance, 0)
@@ -840,11 +836,11 @@ std::expected<void, StarException> ItemDrop::initialize_() {
         return std::unexpected(std::move(loaded.error()));
     if (auto loaded = loadFloat("combineRadius", combineRadius_); !loaded)
         return std::unexpected(std::move(loaded.error()));
-    auto ageEvery = config_.get_double("ageItemsEvery", 10);
+    auto ageEvery = config_.get<double>("ageItemsEvery", 10);
     if (!ageEvery)
         return std::unexpected(std::move(ageEvery.error()));
     ageItemsEvery_ = *ageEvery;
-    auto rarityBeam = config_.get_bool("drawRarityBeam", false);
+    auto rarityBeam = config_.get<bool>("drawRarityBeam", false);
     if (!rarityBeam)
         return std::unexpected(std::move(rarityBeam.error()));
     drawRarityBeam_ = *rarityBeam;

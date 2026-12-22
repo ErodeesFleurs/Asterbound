@@ -608,7 +608,7 @@ protected:
     void bundled_effect(String const& name, Json const& config) {
         auto shaders = checked(config.get("effectShadersVulkan"));
         auto readStage = [&](String const& stage) {
-            auto name = checked(shaders.get_string(stage));
+            auto name = checked(shaders.get<String>(stage));
             auto text = bundled_shader(name);
             if (stage == "fragment" && text.utf8().contains("#include \"surface_receiver.glsl\""))
                 text = checked(text.replace("#include \"surface_receiver.glsl\"",
@@ -647,7 +647,7 @@ protected:
 
     void load_water_effect() {
         auto water = bundled_effect_config("water");
-        auto inputs = checked(water.get_array("frameBufferTextures"));
+        auto inputs = checked(water.get<JsonArray>("frameBufferTextures"));
         inputs.push_back(JsonObject{{"framebuffer", "terrainShadow"}, {"texture", "shadowMap"}});
         bundled_effect("water", checked(water.set("frameBufferTextures", std::move(inputs))));
     }
@@ -5985,7 +5985,8 @@ TEST_F(VulkanRendererRegression, WorldWaterSurfacePreservesForegroundAndNonOpted
             auto const mismatch = std::ranges::mismatch(fresh, moved);
             auto index = static_cast<unsigned>(mismatch.in1 - fresh.begin());
             auto size = painter->camera().screen_size();
-            auto quality = checked(checked(configuration->get("terrainShadowQuality", 1)).to_int());
+            auto quality =
+                checked(checked(configuration->get("terrainShadowQuality", 1)).as<std::int64_t>());
             ADD_FAILURE() << "pan " << offset.x() << "," << offset.y() << " at " << size.x() << "x"
                           << size.y() << ", divisor " << (4u >> quality) << ", first pixel "
                           << index % size.x() << "," << index / size.x();

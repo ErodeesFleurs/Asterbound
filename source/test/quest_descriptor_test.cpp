@@ -420,7 +420,7 @@ const GameTestRegistration
         test.check(diskArc->identifier == "QuestArcDescriptor" &&
                        diskQuest->identifier == "QuestDescriptor" &&
                        diskItem->identifier == "Item" && diskListItem->identifier == "Item" &&
-                       diskListItem->content.get_uint("count") == std::uint64_t{3},
+                       diskListItem->content.get<std::uint64_t>("count") == std::uint64_t{3},
                    "disk preserves all versioned layers and list count");
 
         root.random().seed(RANDOM_SEED);
@@ -570,7 +570,7 @@ const GameTestRegistration RUNTIME("QuestDescriptorTest", "LiveLuaAndPublisherIn
         return;
     auto image = (*assets)
                      ->json("/quests/quests.config:indicators.questgiver.image")
-                     .and_then([](Json const& value) { return value.to_string(); });
+                     .and_then(&Json::as<String>);
     if (!check_result(test, image, "read questgiver image"))
         return;
     auto const& [offeredImage, offeredPosition] = **afterGrant;
@@ -609,7 +609,7 @@ const GameTestRegistration RUNTIME("QuestDescriptorTest", "LiveLuaAndPublisherIn
             ? runtimeParam->get().to_json()
             : std::expected<Json, StarException>(std::unexpected(StarException("missing payload")));
     test.check(original && *original == *initial && changed &&
-                   changed->get_string("value") == String("runtime changed"),
+                   changed->get<String>("value") == String("runtime changed"),
                "disk stores authoritative arc and current parameters independently");
 
     auto items = root.content().get<ItemDatabase>();
@@ -694,7 +694,7 @@ const GameTestRegistration RUNTIME("QuestDescriptorTest", "LiveLuaAndPublisherIn
     if (!test.check(sample && giver && previewPlayer && sample->get().portrait,
                     "preview fills the example and both actors"))
         return;
-    auto layers = sample->get().portrait->to_array();
+    auto layers = sample->get().portrait->as<JsonArray>();
     if (!check_result(test, layers, "decode preview portrait layers"))
         return;
     test.check(!layers->empty() && sample->get().portrait == giver->get().portrait &&
@@ -706,10 +706,10 @@ const GameTestRegistration RUNTIME("QuestDescriptorTest", "LiveLuaAndPublisherIn
     auto previewView = manager->pending_dialog("preview");
     if (!check_result(test, previewView, "export the preview dialog"))
         return;
-    test.check(previewView->get_array("portrait") == JsonArray{} &&
-                   previewView->get_array("objectivePortrait") == JsonArray{},
+    test.check(previewView->get<JsonArray>("portrait") == JsonArray{} &&
+                   previewView->get<JsonArray>("objectivePortrait") == JsonArray{},
                "preview dialog keeps both absent layers as empty arrays");
-    auto previewToken = previewView->get_uint("token");
+    auto previewToken = previewView->get<std::uint64_t>("token");
     if (!check_result(test, previewToken, "read absent-portrait preview token") ||
         !check_result(test, manager->finish_dialog(*previewToken, "close"),
                       "close the first preview") ||
@@ -719,9 +719,9 @@ const GameTestRegistration RUNTIME("QuestDescriptorTest", "LiveLuaAndPublisherIn
     auto emptyView = manager->pending_dialog("preview");
     if (!check_result(test, emptyView, "export explicitly empty preview layers"))
         return;
-    test.check(emptyView->get_string("id") == String("runtime-0") &&
-                   emptyView->get_array("portrait") == JsonArray{} &&
-                   emptyView->get_array("objectivePortrait") == JsonArray{},
+    test.check(emptyView->get<String>("id") == String("runtime-0") &&
+                   emptyView->get<JsonArray>("portrait") == JsonArray{} &&
+                   emptyView->get<JsonArray>("objectivePortrait") == JsonArray{},
                "preview dialog keeps explicitly empty layers as arrays too");
 
     auto replacement = File::write_file(
@@ -855,7 +855,7 @@ const GameTestRegistration
         auto record = (*quest)->disk_store().and_then(VersionedJson::from_json);
         if (!check_result(test, record, "read saved active quest payload"))
             return;
-        auto savedRewards = record->content.get_array("rewards");
+        auto savedRewards = record->content.get<JsonArray>("rewards");
         if (!check_result(test, savedRewards, "read saved reward slots") ||
             !test.check(savedRewards->size() == 2, "disk store contains both reward slots"))
             return;
@@ -985,7 +985,7 @@ const GameTestRegistration
                         "provide independent live parameters for both advances of a shared arc"))
             return;
         auto firstValue = firstParam->get().to_json().and_then(
-            [](Json const& param) { return param.get_string("value"); });
+            [](Json const& param) { return param.get<String>("value"); });
         auto nextValue = nextParam->get().to_json();
         auto expectedValue = probe.to_json();
         if (!check_result(test, nextValue, "encode the live successor parameter") ||
@@ -1176,13 +1176,13 @@ const GameTestRegistration MANAGER_DISK(
         auto preview = manager->pending_dialog("preview");
         if (!check_result(test, preview, "read the pending preview"))
             return;
-        auto token = preview->get_uint("token");
+        auto token = preview->get<std::uint64_t>("token");
         if (!check_result(test, token, "read preview lease token"))
             return;
         auto before = manager->disk_store();
         if (!check_result(test, before, "save the starting manager state"))
             return;
-        test.check(before->get_string("currentQuest") == String("tracked"),
+        test.check(before->get<String>("currentQuest") == String("tracked"),
                    "preserve the currentQuest disk field");
         root.random().seed(SEED);
         expected.seed(SEED);
@@ -1270,7 +1270,7 @@ const GameTestRegistration MANAGER_DISK(
                         "restore nested Item parameter"))
             return;
         test.check(std::get<QuestItem>(probe->get().detail)
-                           .parameters.get_string("questDiskProof") == secondUuid,
+                           .parameters.get<String>("questDiskProof") == secondUuid,
                    "restore the result of the second nested Item migration");
         test.check(!manager->tracked_quest_id() && !manager->dialog_valid(*token) &&
                        !manager->find_quest("tracked"),

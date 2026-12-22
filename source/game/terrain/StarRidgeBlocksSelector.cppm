@@ -47,20 +47,20 @@ std::expected<std::shared_ptr<RidgeBlocksSelector>, StarException>
 RidgeBlocksSelector::create(Json const& config, TerrainSelectorParameters const& parameters) {
     auto result = std::make_shared<RidgeBlocksSelector>(ConstructionKey{}, config, parameters);
     result->commonality = parameters.commonality;
-    auto amplitude = config.get_double("amplitude");
+    auto amplitude = config.get<double>("amplitude");
     if (!amplitude)
         return std::unexpected(std::move(amplitude.error()));
-    auto frequency = config.get_double("frequency");
+    auto frequency = config.get<double>("frequency");
     if (!frequency)
         return std::unexpected(std::move(frequency.error()));
-    auto bias = config.get_float("bias");
+    auto bias = config.get<float>("bias");
     if (!bias)
         return std::unexpected(std::move(bias.error()));
     result->bias = *bias;
-    auto noiseAmplitude = config.get_double("noiseAmplitude");
+    auto noiseAmplitude = config.get<double>("noiseAmplitude");
     if (!noiseAmplitude)
         return std::unexpected(std::move(noiseAmplitude.error()));
-    auto noiseFrequency = config.get_double("noiseFrequency");
+    auto noiseFrequency = config.get<double>("noiseFrequency");
     if (!noiseFrequency)
         return std::unexpected(std::move(noiseFrequency.error()));
     RandomSource random(parameters.seed);

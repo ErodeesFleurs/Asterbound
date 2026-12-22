@@ -88,7 +88,7 @@ AmbientNoisesDescription::create(Json const& config, String const& directory) {
             return std::unexpected(std::move(sounds.error()));
         result.nightSounds = std::move(*sounds);
     }
-    auto loops = config.opt_int("loops");
+    auto loops = config.opt<std::int64_t>("loops");
     if (!loops)
         return std::unexpected(std::move(loops.error()));
     if (*loops)

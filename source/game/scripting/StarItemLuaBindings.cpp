@@ -307,7 +307,7 @@ std::expected<unsigned, StarException> lua_bindings::item_callbacks::fuel_amount
     auto value = item.instance_value("fuelAmount", 0);
     if (!value)
         return std::unexpected(std::move(value.error()));
-    auto amount = value->to_uint();
+    auto amount = value->as<std::uint64_t>();
     if (!amount)
         return std::unexpected(std::move(amount.error()));
     return *amount;

@@ -824,7 +824,7 @@ const GameTestRegistration REGISTERED_SHIP_SPEED(
         ASSERT_TRUE(assets) << assets.error().what();
         auto delayValue = (*assets)->json("/systemworld.config:clientShip.spaceDepartTime");
         ASSERT_TRUE(delayValue) << delayValue.error().what();
-        auto delay = delayValue->to_float();
+        auto delay = delayValue->as<float>();
         ASSERT_TRUE(delay) << delay.error().what();
         float const departureStep = std::max(1.0f, *delay);
 
@@ -1259,7 +1259,7 @@ const GameTestRegistration ASTEROID_SPACE_PRESENTATION(
         ASSERT_TRUE(assets) << assets.error().what();
         auto size = (*assets)->json("/asteroids_worlds.config:worldSize");
         ASSERT_TRUE(size) << size.error().what();
-        auto width = size->get_int(0);
+        auto width = size->get<std::int64_t>(0);
         ASSERT_TRUE(width) << width.error().what();
 
         SystemWorldServerThread thread{world->location(), world, {}};
@@ -1346,7 +1346,7 @@ const GameTestRegistration TIMED_SPAWN_CATCH_UP(
             ASSERT_TRUE(newest);
             auto type = SystemWorld::system_object_type_config(root, newest->name());
             ASSERT_TRUE(type) << type.error().what();
-            auto moving = type->get_bool("moving");
+            auto moving = type->get<bool>("moving");
             ASSERT_TRUE(moving) << moving.error().what();
             auto target = newest->orbit_target();
             bool const hasLaterSpawn = index + 2 < packets.size();
@@ -1358,7 +1358,7 @@ const GameTestRegistration TIMED_SPAWN_CATCH_UP(
             }
             auto disk = newest->disk_store();
             ASSERT_TRUE(disk) << disk.error().what();
-            auto spawn = disk->get_double("spawnTime");
+            auto spawn = disk->get<double>("spawnTime");
             ASSERT_TRUE(spawn) << spawn.error().what();
             if (index == 0) {
                 EXPECT_DOUBLE_EQ(*spawn, lastSpawn + FIRST_INTERVAL);
@@ -1375,8 +1375,8 @@ const GameTestRegistration TIMED_SPAWN_CATCH_UP(
         EXPECT_EQ((*replica)->object_keys().size(), packets.size() - 1);
         auto saved = world->disk_store();
         ASSERT_TRUE(saved) << saved.error().what();
-        auto savedLast = saved->get_double("lastSpawn");
-        auto nextInterval = saved->get_double("objectSpawnTime");
+        auto savedLast = saved->get<double>("lastSpawn");
+        auto nextInterval = saved->get<double>("objectSpawnTime");
         ASSERT_TRUE(savedLast && nextInterval);
         EXPECT_DOUBLE_EQ(*savedLast, lastSpawn);
         EXPECT_LE(clock->time() - *savedLast, *nextInterval);

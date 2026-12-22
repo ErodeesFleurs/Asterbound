@@ -26,7 +26,7 @@ operator<<(DataStream& ds, MessageContext const& context) {
 
 std::expected<ConnectionId, StarException> chat_connection_id(Json const& json,
                                                               ConnectionId fallback) {
-    auto value = json.get_double("fromConnection", fallback);
+    auto value = json.get<double>("fromConnection", fallback);
     if (!value)
         return std::unexpected(std::move(value.error()));
 
@@ -52,13 +52,13 @@ std::expected<ChatReceivedMessage, StarException> ChatReceivedMessage::create(Js
     auto context = json.get("context");
     if (!context)
         return std::unexpected(std::move(context.error()));
-    auto modeName = context->get_string("mode");
+    auto modeName = context->get<String>("mode");
     if (!modeName)
         return std::unexpected(std::move(modeName.error()));
     auto mode = enum_value<MESSAGE_CONTEXT_MODE_NAMES>(*modeName);
     if (!mode)
         return std::unexpected(std::move(mode.error()));
-    auto channel = context->get_string("channelName", "");
+    auto channel = context->get<String>("channelName", "");
     if (!channel)
         return std::unexpected(std::move(channel.error()));
     message.context = {*mode, std::move(*channel)};
@@ -66,19 +66,19 @@ std::expected<ChatReceivedMessage, StarException> ChatReceivedMessage::create(Js
     if (!from)
         return std::unexpected(std::move(from.error()));
     message.fromConnection = *from;
-    auto nick = json.get_string("fromNick", "");
+    auto nick = json.get<String>("fromNick", "");
     if (!nick)
         return std::unexpected(std::move(nick.error()));
     message.fromNick = std::move(*nick);
-    auto portrait = json.get_string("portrait", "");
+    auto portrait = json.get<String>("portrait", "");
     if (!portrait)
         return std::unexpected(std::move(portrait.error()));
     message.portrait = std::move(*portrait);
-    auto text = json.get_string("text", "");
+    auto text = json.get<String>("text", "");
     if (!text)
         return std::unexpected(std::move(text.error()));
     message.text = std::move(*text);
-    auto data = json.get_object("data", JsonObject());
+    auto data = json.get<JsonObject>("data", JsonObject());
     if (!data)
         return std::unexpected(std::move(data.error()));
     message.data = std::move(*data);

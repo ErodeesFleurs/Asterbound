@@ -1,5 +1,6 @@
 import star.json_extra;
 import star.json;
+import star.json_codec;
 import star.data_stream_extra;
 import star.id_map;
 import star.list;
@@ -119,7 +120,7 @@ optional_tree_object(Json const& settings, String const& key) {
 
 std::expected<double, StarException> tree_attachment_number(Json const& attachment,
                                                             String const& key) {
-    auto value = attachment.get_double(key);
+    auto value = attachment.get<double>(key);
     if (!value)
         return std::unexpected(std::move(value.error()));
     if (!is_finite(*value))
@@ -265,7 +266,7 @@ std::expected<void, StarException> Plant::initialize_(TreeVariant const& config,
     };
 
     auto stemFile = [&](Json const& part) -> std::expected<String, StarException> {
-        auto name = part.get_string("image");
+        auto name = part.get<String>("image");
         if (!name)
             return std::unexpected(std::move(name.error()));
         return AssetPath::relative_to(config.stemDirectory, *name);
@@ -322,10 +323,10 @@ std::expected<void, StarException> Plant::initialize_(TreeVariant const& config,
         auto middles = middleSettings->object_ptr();
         if (!middles)
             return std::unexpected(std::move(middles.error()));
-        auto minHeight = config.stemSettings.get_int("middleMinSize", 1);
+        auto minHeight = config.stemSettings.get<std::int64_t>("middleMinSize", 1);
         if (!minHeight)
             return std::unexpected(std::move(minHeight.error()));
-        auto maxHeight = config.stemSettings.get_int("middleMaxSize", 6);
+        auto maxHeight = config.stemSettings.get<std::int64_t>("middleMaxSize", 6);
         if (!maxHeight)
             return std::unexpected(std::move(maxHeight.error()));
         if (*minHeight < 0 || *minHeight > *maxHeight ||
@@ -400,7 +401,7 @@ std::expected<void, StarException> Plant::initialize_(TreeVariant const& config,
                 if (!branchPosition)
                     return std::unexpected(std::move(branchPosition.error()));
                 if (!alwaysBranch) {
-                    auto value = config.stemSettings.get_bool("alwaysBranch", false);
+                    auto value = config.stemSettings.get<bool>("alwaysBranch", false);
                     if (!value)
                         return std::unexpected(std::move(value.error()));
                     alwaysBranch = *value;
@@ -624,11 +625,11 @@ std::expected<void, StarException> Plant::initialize_(Json const& diskStore) {
     auto position = diskStore.get("tilePosition");
     if (!position)
         return std::unexpected(std::move(position.error()));
-    auto tilePosition = json_to_vec2i(*position);
+    auto tilePosition = position->as<Vec2I>();
     if (!tilePosition)
         return std::unexpected(std::move(tilePosition.error()));
     tilePosition_ = *tilePosition;
-    auto ceiling = diskStore.get_bool("ceiling");
+    auto ceiling = diskStore.get<bool>("ceiling");
     if (!ceiling)
         return std::unexpected(std::move(ceiling.error()));
     ceiling_ = *ceiling;
@@ -648,7 +649,7 @@ std::expected<void, StarException> Plant::initialize_(Json const& diskStore) {
     if (!descriptions)
         return std::unexpected(std::move(descriptions.error()));
     descriptions_ = std::move(*descriptions);
-    auto ephemeral = diskStore.get_bool("ephemeral");
+    auto ephemeral = diskStore.get<bool>("ephemeral");
     if (!ephemeral)
         return std::unexpected(std::move(ephemeral.error()));
     ephemeral_ = *ephemeral;
@@ -662,7 +663,7 @@ std::expected<void, StarException> Plant::initialize_(Json const& diskStore) {
     if (!damage)
         return std::unexpected(std::move(damage.error()));
     tileDamageParameters_ = std::move(*damage);
-    auto falls = diskStore.get_bool("fallsWhenDead");
+    auto falls = diskStore.get<bool>("fallsWhenDead");
     if (!falls)
         return std::unexpected(std::move(falls.error()));
     fallsWhenDead_ = *falls;
@@ -748,7 +749,7 @@ std::expected<void, StarException> Plant::disable_interpolation() {
 }
 
 std::expected<String, StarException> Plant::description() const {
-    return descriptions_.get_string("description");
+    return descriptions_.get<String>("description");
 }
 
 Vec2F Plant::position() const {
@@ -959,13 +960,13 @@ std::expected<bool, StarException> Plant::submit_damage_effect_(RenderCallback& 
         auto options = config->find("options");
         if (!options)
             return std::unexpected(std::move(options.error()));
-        auto hue = stemDropConfig_.get_float("hueshift", 0);
+        auto hue = stemDropConfig_.get<float>("hueshift", 0);
         if (!hue)
             return std::unexpected(std::move(hue.error()));
         if (!is_finite(*hue))
             return std::unexpected(
                 PlantException("Plant damage particle hue shift must be finite"));
-        auto density = config->get_float("density", 1);
+        auto density = config->get<float>("density", 1);
         if (!density)
             return std::unexpected(std::move(density.error()));
         double roundedCount = std::ceil(static_cast<double>(*density));
@@ -1058,10 +1059,10 @@ std::expected<bool, StarException> Plant::submit_damage_effect_(RenderCallback& 
                 effect.origin + Vec2F(effect.offset.x() + random.uniform_float(),
                                       effect.offset.y() + random.uniform_float());
         }
-        auto file = effect.selectedSound->get_string("file");
+        auto file = effect.selectedSound->get<String>("file");
         if (!file)
             return std::unexpected(std::move(file.error()));
-        auto volume = effect.selectedSound->get_float("volume", 1.0f);
+        auto volume = effect.selectedSound->get<float>("volume", 1.0f);
         if (!volume)
             return std::unexpected(std::move(volume.error()));
         auto assets = root().assets();
@@ -1241,18 +1242,18 @@ std::expected<void, StarException> Plant::read_pieces_from_json_(Json const& pie
         json_to_list<PlantPiece>(pieces,
                                  [](Json const& value) -> std::expected<PlantPiece, StarException> {
                                      PlantPiece piece;
-                                     auto image = value.get_string("image");
+                                     auto image = value.get<String>("image");
                                      if (!image)
                                          return std::unexpected(std::move(image.error()));
                                      piece.image = std::move(*image);
                                      auto offset = value.get("offset");
                                      if (!offset)
                                          return std::unexpected(std::move(offset.error()));
-                                     auto position = json_to_vec2f(*offset);
+                                     auto position = offset->as<Vec2F>();
                                      if (!position)
                                          return std::unexpected(std::move(position.error()));
                                      piece.offset = *position;
-                                     auto rotationName = value.get_string("rotationType");
+                                     auto rotationName = value.get<String>("rotationType");
                                      if (!rotationName)
                                          return std::unexpected(std::move(rotationName.error()));
                                      auto rotationType =
@@ -1260,24 +1261,24 @@ std::expected<void, StarException> Plant::read_pieces_from_json_(Json const& pie
                                      if (!rotationType)
                                          return std::unexpected(std::move(rotationType.error()));
                                      piece.rotationType = *rotationType;
-                                     auto rotationOffset = value.get_float("rotationOffset");
+                                     auto rotationOffset = value.get<float>("rotationOffset");
                                      if (!rotationOffset)
                                          return std::unexpected(std::move(rotationOffset.error()));
                                      piece.rotationOffset = *rotationOffset;
-                                     auto structuralSegment = value.get_bool("structuralSegment");
+                                     auto structuralSegment = value.get<bool>("structuralSegment");
                                      if (!structuralSegment)
                                          return std::unexpected(
                                              std::move(structuralSegment.error()));
                                      piece.structuralSegment = *structuralSegment;
-                                     auto kind = value.get_int("kind");
+                                     auto kind = value.get<std::int64_t>("kind");
                                      if (!kind)
                                          return std::unexpected(std::move(kind.error()));
                                      piece.kind = static_cast<PlantPieceKind>(*kind);
-                                     auto segmentIdx = value.get_int("segmentIdx");
+                                     auto segmentIdx = value.get<std::int64_t>("segmentIdx");
                                      if (!segmentIdx)
                                          return std::unexpected(std::move(segmentIdx.error()));
                                      piece.segmentIdx = *segmentIdx;
-                                     auto flip = value.get_bool("flip");
+                                     auto flip = value.get<bool>("flip");
                                      if (!flip)
                                          return std::unexpected(std::move(flip.error()));
                                      piece.flip = *flip;

@@ -306,14 +306,14 @@ std::expected<LuaCallbacks, StarException> ScriptPane::make_pane_callbacks() {
 }
 
 std::expected<bool, StarException> ScriptPane::open_with_inventory() const {
-    return resolvedConfig.get_bool("openWithInventory", false);
+    return resolvedConfig.get<bool>("openWithInventory", false);
 }
 
 std::expected<bool, StarException> ScriptPane::close_with_inventory() const {
     auto open = open_with_inventory();
     if (!open)
         return std::unexpected(std::move(open.error()));
-    return resolvedConfig.get_bool("closeWithInventory", *open);
+    return resolvedConfig.get<bool>("closeWithInventory", *open);
 }
 
 EntityId ScriptPane::source_entity_id() const {

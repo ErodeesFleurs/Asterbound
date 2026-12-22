@@ -79,7 +79,7 @@ template <material_storage_value T>
                                                                      std::string_view field) {
     // Every representable stored value is exact in double. Check before casting
     // so fractional inputs cannot become valid IDs, even immediately below zero.
-    auto number = value.to_double();
+    auto number = value.as<double>();
     if (!number)
         return std::unexpected(std::move(number.error()));
     if (!is_finite(*number) || *number < 0 || *number > std::numeric_limits<T>::max() ||

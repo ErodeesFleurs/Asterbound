@@ -1,6 +1,7 @@
 import std;
 import star.format;
 import star.json;
+import star.json_codec;
 import star.json_extra;
 import star.vector;
 import star.input_event;
@@ -67,10 +68,7 @@ std::expected<void, StarException> ButtonWidget::Defaults::load_(GuiContext& con
     auto config = (*assets)->json("/interface.config");
     if (!config)
         return std::unexpected(std::move(config.error()));
-    auto offsetJson = config->get("buttonPressedOffset");
-    if (!offsetJson)
-        return std::unexpected(std::move(offsetJson.error()));
-    auto offset = json_to_vec2i(*offsetJson);
+    auto offset = config->get<Vec2I>("buttonPressedOffset");
     if (!offset)
         return std::unexpected(std::move(offset.error()));
     pressedOffset_ = *offset;
@@ -91,7 +89,7 @@ std::expected<void, StarException> ButtonWidget::Defaults::load_(GuiContext& con
             return std::unexpected(std::move(value.error()));
         if (!*value)
             continue;
-        auto list = json_to_string_list((*value)->get());
+        auto list = json_decode<StringList>((*value)->get());
         if (!list) {
             auto logged =
                 context.root().logger().warn("Ignoring malformed {}: {}", key, list.error().what());
@@ -424,7 +422,7 @@ static std::expected<String, StarException> disabled_image(GuiContext& context, 
         auto json = (*assets)->json("/interface.config:disabledButton");
         if (!json)
             return std::unexpected(std::move(json.error()));
-        auto value = json->to_string();
+        auto value = json->as<String>();
         if (!value)
             return std::unexpected(std::move(value.error()));
         suffix = std::move(*value);

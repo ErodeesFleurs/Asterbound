@@ -1,6 +1,7 @@
 import std;
 import star.format;
 import star.json;
+import star.json_codec;
 import star.json_extra;
 import star.vector;
 import star.casting;
@@ -117,16 +118,10 @@ std::expected<void, StarException> TextBoxWidget::initialize_() {
         return std::unexpected(GuiException("Invalid text box font size"));
     textStyle_ = std::move(*style);
     set_size({maxWidth_ + 6, textStyle_.fontSize + 2});
-    auto horizontalJson = config->get("textboxCursorHorizontal");
-    if (!horizontalJson)
-        return std::unexpected(std::move(horizontalJson.error()));
-    auto horizontal = json_to_vec2i(*horizontalJson);
+    auto horizontal = config->get<Vec2I>("textboxCursorHorizontal");
     if (!horizontal)
         return std::unexpected(std::move(horizontal.error()));
-    auto verticalJson = config->get("textboxCursorVertical");
-    if (!verticalJson)
-        return std::unexpected(std::move(verticalJson.error()));
-    auto vertical = json_to_vec2i(*verticalJson);
+    auto vertical = config->get<Vec2I>("textboxCursorVertical");
     if (!vertical)
         return std::unexpected(std::move(vertical.error()));
     cursorHoriz_ = *horizontal;

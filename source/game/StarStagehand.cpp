@@ -11,6 +11,7 @@ import star.entity_lua_bindings;
 import star.format;
 import star.game_types;
 import star.json;
+import star.json_codec;
 import star.json_extra;
 import star.logging;
 import star.lua;
@@ -56,7 +57,7 @@ Stagehand::create_from_config_(Root& root, Json&& config, ConfigSource source) {
 
     // For a network replica the ID comes from that state, not the creation config.
     if (source == ConfigSource::Local) {
-        auto uniqueId = config.opt_string("uniqueId");
+        auto uniqueId = config.opt<String>("uniqueId");
         if (!uniqueId)
             return std::unexpected(std::move(uniqueId.error()));
         stagehand->set_unique_id(std::move(*uniqueId));
@@ -68,7 +69,7 @@ Stagehand::create_from_config_(Root& root, Json&& config, ConfigSource source) {
 }
 
 std::expected<Json, StarException> Stagehand::disk_store() const {
-    auto saveData = config_.to_object();
+    auto saveData = config_.as<JsonObject>();
     if (!saveData)
         return std::unexpected(std::move(saveData.error()));
     (*saveData)["position"] = json_from_vec2f(position());
@@ -308,7 +309,7 @@ std::expected<void, StarException> Stagehand::read_config_() {
     if (!positionJson)
         return std::unexpected(std::move(positionJson.error()));
     if (*positionJson && !(**positionJson).get().is_null()) {
-        auto position = json_to_vec2f((**positionJson).get());
+        auto position = json_decode<Vec2F>((**positionJson).get());
         if (!position)
             return std::unexpected(std::move(position.error()));
         set_position(*position);
@@ -319,7 +320,7 @@ std::expected<void, StarException> Stagehand::read_config_() {
     if (!areaJson)
         return std::unexpected(std::move(areaJson.error()));
     if (*areaJson && !(**areaJson).get().is_null()) {
-        auto broadcastArea = json_to_rectf((**areaJson).get());
+        auto broadcastArea = json_decode<RectF>((**areaJson).get());
         if (!broadcastArea)
             return std::unexpected(std::move(broadcastArea.error()));
         auto size = broadcastArea->size();
@@ -329,13 +330,13 @@ std::expected<void, StarException> Stagehand::read_config_() {
 
     if (scripted_) {
         if (!(**scriptsJson).get().is_null()) {
-            auto scripts = json_to_string_list((**scriptsJson).get());
+            auto scripts = json_decode<StringList>((**scriptsJson).get());
             if (!scripts)
                 return std::unexpected(std::move(scripts.error()));
             scripts_ = std::move(*scripts);
         }
 
-        auto scriptDelta = config_.get_int("scriptDelta", 5);
+        auto scriptDelta = config_.get<std::int64_t>("scriptDelta", 5);
         if (!scriptDelta)
             return std::unexpected(std::move(scriptDelta.error()));
         if (!std::in_range<unsigned>(*scriptDelta))
@@ -343,12 +344,12 @@ std::expected<void, StarException> Stagehand::read_config_() {
                                                          std::numeric_limits<unsigned>::max()));
         scriptDelta_ = static_cast<unsigned>(*scriptDelta);
 
-        auto scriptStorage = config_.opt_object("scriptStorage");
+        auto scriptStorage = config_.opt<JsonObject>("scriptStorage");
         if (!scriptStorage)
             return std::unexpected(std::move(scriptStorage.error()));
         scriptStorage_ = std::move(*scriptStorage);
     }
-    auto keepAlive = config_.get_bool("keepAlive", false);
+    auto keepAlive = config_.get<bool>("keepAlive", false);
     if (!keepAlive)
         return std::unexpected(std::move(keepAlive.error()));
     set_keep_alive(*keepAlive);
@@ -392,7 +393,7 @@ ClientEntityMode Stagehand::client_entity_mode() const {
 }
 
 std::expected<String, StarException> Stagehand::type_name() const {
-    return config_.get_string("type");
+    return config_.get<String>("type");
 }
 
 MessageResponseResult Stagehand::receive_message(ConnectionId sendingConnection,

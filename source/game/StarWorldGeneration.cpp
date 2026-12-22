@@ -991,7 +991,7 @@ std::expected<void, StarException> DungeonGeneratorWorld::add_drop(Vec2F const& 
 std::expected<void, StarException> DungeonGeneratorWorld::spawn_npc(Vec2F const& position,
                                                                     Json const& parameters) {
     auto const& services = worldServer_.services();
-    auto kindResult = parameters.get_string("kind");
+    auto kindResult = parameters.get<String>("kind");
     if (!kindResult)
         return std::unexpected(std::move(kindResult.error()));
     auto kind = std::move((*kindResult));
@@ -1010,19 +1010,19 @@ std::expected<void, StarException> DungeonGeneratorWorld::spawn_npc(Vec2F const&
         if (!npcDatabaseResult)
             return std::unexpected(std::move(npcDatabaseResult.error()));
         auto npcDatabase = std::move((*npcDatabaseResult));
-        auto seedResult = parameters.get_uint("seed", services.random.next_u64());
+        auto seedResult = parameters.get<std::uint64_t>("seed", services.random.next_u64());
         if (!seedResult)
             return std::unexpected(std::move(seedResult.error()));
         std::uint64_t seed = std::move((*seedResult));
-        auto speciesResult = parameters.get_string("species");
+        auto speciesResult = parameters.get<String>("species");
         if (!speciesResult)
             return std::unexpected(std::move(speciesResult.error()));
         String species = std::move((*speciesResult));
-        auto typeNameResult = parameters.get_string("typeName", "default");
+        auto typeNameResult = parameters.get<String>("typeName", "default");
         if (!typeNameResult)
             return std::unexpected(std::move(typeNameResult.error()));
         String typeName = std::move((*typeNameResult));
-        auto uniqueParametersResult = parameters.get_object("parameters", {});
+        auto uniqueParametersResult = parameters.get<JsonObject>("parameters", {});
         if (!uniqueParametersResult)
             return std::unexpected(std::move(uniqueParametersResult.error()));
         JsonObject uniqueParameters = std::move((*uniqueParametersResult));
@@ -1063,13 +1063,13 @@ std::expected<void, StarException> DungeonGeneratorWorld::spawn_npc(Vec2F const&
         auto database = binding.snapshot().get<MonsterDatabase>();
         if (!database)
             return std::unexpected(std::move(database.error()));
-        auto seed = parameters.get_uint("seed", services.random.next_u64());
+        auto seed = parameters.get<std::uint64_t>("seed", services.random.next_u64());
         if (!seed)
             return std::unexpected(std::move(seed.error()));
-        auto typeName = parameters.get_string("typeName");
+        auto typeName = parameters.get<String>("typeName");
         if (!typeName)
             return std::unexpected(std::move(typeName.error()));
-        auto uniqueParameters = parameters.get_object("parameters", {});
+        auto uniqueParameters = parameters.get<JsonObject>("parameters", {});
         if (!uniqueParameters)
             return std::unexpected(std::move(uniqueParameters.error()));
         if (!uniqueParameters->contains("persistent"))
@@ -1099,7 +1099,7 @@ std::expected<void, StarException> DungeonGeneratorWorld::spawn_stagehand(Vec2F 
     auto database = binding.snapshot().get<StagehandDatabase>();
     if (!database)
         return std::unexpected(std::move(database.error()));
-    auto type = definition.get_string("type");
+    auto type = definition.get<String>("type");
     if (!type)
         return std::unexpected(std::move(type.error()));
     auto parameters = definition.get("parameters", Json());
