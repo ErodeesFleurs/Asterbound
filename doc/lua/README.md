@@ -6,7 +6,9 @@ Start with the API for the script's host, then follow its related tables. A tabl
 
 Asterbound uses Lua 5.5.1 with additional operators and helpers; see the [Lua migration notes](../modding.md#lua-551-migration) before porting older scripts. The reference is organized into base API pages and OpenStarbound-compatible extensions. This organization is not a guarantee that every documented call works in retail Starbound: some base pages also describe extended behavior.
 
-The `openstarbound/` documentation paths and existing public API identifiers remain compatibility contracts, not the current product name. Owned resource paths have moved from `opensb` to `asterbound`; external Mod imports and patches must migrate without old-path aliases. Script-context names and the `opensb` input group remain unchanged; see [the migration boundary](../modding.md#bundled-mod-compatibility).
+The `openstarbound/` documentation paths and public API identifiers remain
+stable. See [resource path migration](../modding.md#bundled-mod-compatibility)
+for affected imports and patches.
 
 ## Base API
 
@@ -113,4 +115,4 @@ These pages document additional or changed APIs available in Asterbound. When a 
 - [Editor setup and LuaLS stubs](stubs/README.md): annotations for completion and diagnostics, not runtime implementations.
 - [JSON resource reference](../json/README.md): resource fields used with these APIs.
 - [Mod compatibility and diagnostics](../modding.md): Lua migration, bundled repairs, real dependencies, provider attribution and script failure isolation.
-- [Independent simulation and rendering](../engine-notes.md#independent-simulation-and-rendering): update/render timing considerations.
+- [Independent simulation and rendering](../architecture.md#independent-simulation-and-rendering): update/render timing considerations.

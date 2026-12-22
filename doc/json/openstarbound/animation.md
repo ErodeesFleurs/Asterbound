@@ -17,6 +17,17 @@ In the root of the config, one can define an array `includes` which will contain
 
 This allows `animationCustom` parameters on weapons or objects to include large modifications without bloating the parameter data stored in the item. It also allows modular animations to be reused without copying them.
 
+Shared includes are valid across branches, but repeating a file on the active
+include chain is a cycle. Likewise, multiple parts can share an `anchorPart`
+but the active pose cannot contain an anchor cycle.
+
+## State timing
+
+`stateTypes.<type>.states.<state>.frames` must be a positive integer that fits
+an `int`. Use `1`, not `0`, for a single frame. A finite non-positive `cycle`
+holds frame zero; a `transition` with that duration advances to its target on
+the next update. Values outside the finite `float` range are invalid.
+
 ## animation transform properties
 
 The `properties` or `frameProperties` of a stateType's state can define transformations that are added onto a transform group's transformation.

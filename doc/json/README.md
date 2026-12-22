@@ -4,7 +4,9 @@
 
 This directory documents selected resource formats and fields, not a complete schema for every Starbound asset. Base pages describe shared formats; the `openstarbound/` pages describe extensions available in Asterbound. Those existing directory names remain stable for links and compatibility.
 
-Resource paths such as `/humanoid/asterbound/build.lua` are virtual asset paths. Repository paths such as `assets/asterbound/humanoid/asterbound/build.lua` refer to files on disk. Owned virtual `opensb` path segments have moved to `asterbound`; external Mod imports and patches must migrate, and no old-path aliases are shipped. Entity IDs and public API reference paths remain unchanged; see [the migration boundary](../modding.md#bundled-mod-compatibility).
+`/humanoid/asterbound/build.lua` is a virtual asset path;
+`assets/asterbound/humanoid/asterbound/build.lua` is its repository path.
+See [resource path migration](../modding.md#bundled-mod-compatibility).
 
 ## Base formats
 
@@ -24,7 +26,21 @@ These fields are not a promise of retail Starbound support. Consult each page's 
 | Humanoid configuration | [humanoidConfig](openstarbound/humanoidConfig.md) | Animator setup, states, attachment points and animation scripts |
 | Armor items | [Armor item parameters](openstarbound/armorItem.md) | Cosmetic status effects, animation tags and appearance controls |
 | Shared item fields | [Shared item parameters](openstarbound/items.md) | Rarity border and tooltip label |
-| Objects | [object](openstarbound/object.md) | Retaining object parameters in dropped items |
+| Objects | [object](openstarbound/object.md) | Animation timing and retained parameters in dropped items |
+| Materials and liquids | [Optical properties](material-optical-properties.md) | Field placement, defaults, ranges and patch examples |
+
+## Cursors
+
+In `.cursor` files, `pixelDensity` (positive integer, default `1`) divides
+the interface scale; `offset` remains in source-image pixels. An explicit
+nonzero `scale` stays absolute.
+
+## Projectile animation
+
+A finite non-positive `animationCycle` in a `.projectile` or spawn parameters
+holds frame zero with no timed windup or winddown. Set `timeToLive` explicitly
+for a static non-looping projectile: the default is its animation duration,
+which is zero in this case.
 
 ## Weather projectiles
 

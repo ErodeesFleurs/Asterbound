@@ -2,81 +2,63 @@
 
 [![Discord](https://img.shields.io/badge/Discord-%235865F2.svg?&logo=discord&logoColor=white)](https://discord.gg/9QJkWVV2s2) ![C++](https://img.shields.io/badge/C++-%2300599C.svg?logo=c%2B%2B&logoColor=white)
 
-Asterbound is an independently maintained fork of OpenStarbound, derived from [Starbound 1.4.4](https://archive.org/details/starbound_source_code). It adds engine fixes, Lua-driven interfaces and rendering improvements while retaining OpenStarbound's protocol and mod compatibility contracts.
-
-Upstream OpenStarbound repository: <https://github.com/OpenStarbound/OpenStarbound>.
+Asterbound is an independently maintained fork of [OpenStarbound](https://github.com/OpenStarbound/OpenStarbound),
+derived from [Starbound 1.4.4](https://archive.org/details/starbound_source_code).
+It adds engine fixes, Lua-driven interfaces and Vulkan rendering.
 
 **You must own Starbound.** Commercial game assets are not included.
 
 ## Installation
 
-1. Obtain an available [release](https://github.com/ErodeesFleurs/Asterbound/releases), a [development build](https://github.com/ErodeesFleurs/Asterbound/actions), or [build from source](doc/building.md). Install separately from Starbound and OpenStarbound.
-2. Copy `assets/packed.pak` from your owned Starbound installation into the new installation's `assets/` directory. Nix users instead set `ASTERBOUND_ASSETS` as shown below.
-3. Import saves and local mods explicitly; never let two running installations write the same storage. See [runtime paths and data import](doc/building.md#runtime-paths-and-data-import). Keep Steam running to load subscribed Workshop mods when Steam integration is enabled.
+1. Check the [Vulkan 1.3 requirements](doc/building.md#graphics-requirements). Download a
+   [stable release](https://github.com/ErodeesFleurs/Asterbound/releases/latest) and install
+   separately from Starbound and OpenStarbound. [Development builds](https://github.com/ErodeesFleurs/Asterbound/actions)
+   are not stable releases. [Nix installations](doc/building.md#nix-on-linux) use `ASTERBOUND_ASSETS` instead of copying the pack.
+2. For a standalone installation, copy `assets/packed.pak` from your Starbound installation into Asterbound's `assets/` directory.
+3. Back up and [import saves and local mods](doc/building.md#runtime-paths-and-data-import).
+   Never share writable storage between running installations. Keep Steam running for Workshop subscriptions on Steam-enabled builds.
 
-Development artifacts are not stable releases. Keep backups before importing saves.
+## Updates and recovery
 
-The title screen checks GitHub for stable releases. On a standalone installation with the signed-update helper, click the update button next to **Mods** to download, verify, install and restart. Nothing is installed without the click. Saves, mods, your boot configuration and `assets/packed.pak` are not update targets. Close other instances sharing the installation first.
+The title screen checks GitHub for stable releases. On standalone installations
+with the signed updater, click the button beside **Mods** to download, verify,
+install and restart. Close other instances first. Nothing installs without a
+click. Saves, mods, boot configuration and `assets/packed.pak` are not update targets.
 
-Nix, development builds and older distributions without the helper keep the release-page button; update those through their usual installation method. To disable automatic checks, set `"checkForUpdates": false` in `storage/starbound.config`. Manual checks still work. See [publishing signed updates](doc/building.md#publishing-signed-client-updates).
+Nix, development builds and installations without the helper open the release
+page instead. Update through your usual installation method. To disable automatic
+checks, set `"checkForUpdates": false` in `storage/starbound.config`. Manual checks still work.
+
+**Interrupted update:** If `.asterbound-update` remains, stop all clients, servers
+and updaters using that installation. Do not delete it or retry blindly. Inspect
+`plan.json` and `old/`; keep the backup until runtime files match one release.
+If unsure, install a verified distribution in a fresh directory and import user data separately.
 
 ## Features
 
-- Multithreaded lighting, extended colors and additive point lights.
-- Lua-managed interfaces, asset/image patches and status HUDs. **Options → Keybindings** edits both game actions and installed mods' `.binds` actions without migrating existing settings.
-- Lua entity snapshots with explicit authority/completeness metadata, suitable for persistence through existing mod storage.
+- Independent simulation and rendering, configurable FPS limits, legacy color, linear SDR and HDR10.
+- Multithreaded lighting, extended colors, [material optics and water effects](doc/enhanced-lighting-shader.md).
+- Lua interfaces, status HUDs and **Options → Keybindings** for both game and mod actions.
 - Positional Opus voice chat, character swapping, multiple fonts and instrument volume control.
-- Lua-only multi-character sessions over one connection, with no additional UI, keybinds or commands. See the [client character API](doc/lua/openstarbound/client.md).
-- Inventory recovery, mod compatibility fixes and client-side tile prediction. Custom tile collision requires Asterbound or a compatible OpenStarbound server.
-- Independent simulation and rendering, configurable FPS limits and interpolated world presentation.
-- Vulkan rendering with legacy-color, linear SDR and HDR10 output. See [graphics requirements](doc/building.md#graphics-requirements) for drivers and shader-mod compatibility.
+- Inventory recovery and tile prediction. Custom tile collision requires Asterbound or a compatible OpenStarbound server.
+- Mod repairs, entity snapshots and [scripted multi-character sessions](doc/lua/openstarbound/client.md) over one connection.
 
 Use `/help` in game or read the [command reference](assets/asterbound/help.config.patch).
-
-## Building
-
-### General Linux distributions
-
-Use the native xclang + vcpkg workflow on Ubuntu and other conventional Linux
-distributions; Nix is not required. See [Linux without Nix](doc/building.md#linux-without-nix)
-for system dependencies, vcpkg setup and configure/build/test commands.
-
-### NixOS / Linux with Nix
-
-Run from the repository root with Nix commands and flakes enabled:
-
-```sh
-nix build
-ASTERBOUND_ASSETS=/path/to/Starbound/assets ./result/bin/asterbound
-```
-
-See [NixOS setup](doc/building.md#nixos) for feature configuration and development shells.
-Native builds on other platforms default to C++26 with CMake, Ninja and the pinned xclang
-toolchain; see [platform instructions](doc/building.md#native-cmake-presets).
-GCC, Apple Clang and MSVC builds are unsupported.
 
 ## Documentation
 
 | Task | Guide |
-|---|---|
-| Install, build, configure SDKs or import saves | [Build and runtime guide](doc/building.md) |
-| Run tests, sanitizers or benchmarks | [Testing guide](doc/testing.md) |
-| Work on C++, Lua embedding or brand artwork | [Development guide](doc/development.md) |
-| Understand networking and simulation/render ownership | [Engine notes](doc/engine-notes.md) |
-| Migrate or diagnose mods | [Mod compatibility and diagnostics](doc/modding.md) |
-| Find script APIs and their available contexts | [Lua API index](doc/lua/README.md) |
-| Find asset configuration extensions | [JSON reference index](doc/json/README.md) |
+| --- | --- |
+| Build or configure the game | [Native and Nix builds](doc/building.md) |
+| Port mods or investigate an error | [Compatibility, dependencies and diagnostics](doc/modding.md) |
+| Look up a script or asset field | [Lua API](doc/lua/README.md) · [JSON reference](doc/json/README.md) |
+| Change the engine | [Development guide](doc/development.md) · [Architecture](doc/architecture.md) |
+| Run tests or measure performance | [Tests and benchmarks](doc/testing.md) |
+| Package and publish a version | [Release guide](doc/releasing.md) |
 
-## Compatibility and provenance
+## Community and credits
 
-The wire baseline is Starbound protocol **747**, OpenStarbound extension protocol **18**, and stream version **18**. Physical asset directories, packages and owned resource paths use Asterbound names; existing entity IDs, the `opensb` input group, public Lua names and save-format identifiers remain compatibility contracts. External Mod imports and patches targeting old owned resource paths must migrate; no old-path aliases are shipped. See [compatibility scope and verified boundaries](doc/modding.md#asterbound-compatibility-identity); this is not a guarantee for every older or future OpenStarbound release.
-
-[`version.json`](version.json) records product, bundled-asset and base-game versions separately. Bundled assets must match the engine's asset version.
-
-**Artwork:** yLinKis drew the Asterbound main-menu title, the project icon, and the artwork for the Keybindings screen.
-
-Original attribution and copyright notices are retained. [Third-party notices](doc/OPENSOURCE.md) are not a blanket license for the game source or assets; renaming does not grant redistribution rights.
-
-## Community
-
-Join the [Discord server](https://discord.gg/9QJkWVV2s2) and read the [issues and contributions](https://github.com/ErodeesFleurs/Asterbound/issues) guide.
+Join [Discord](https://discord.gg/9QJkWVV2s2) or [report an issue](https://github.com/ErodeesFleurs/Asterbound/issues).
+yLinKis drew the main-menu title, project icon and Keybindings artwork.
+Original attribution and copyright notices are retained. [Third-party notices](doc/OPENSOURCE.md)
+are not a blanket license for the game source or assets; renaming does not grant redistribution rights.

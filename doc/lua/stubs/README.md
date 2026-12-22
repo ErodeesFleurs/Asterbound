@@ -27,7 +27,7 @@ Add the entire stub directory, including `openstarbound/`, to that workspace's `
 ```json
 {
   "runtime.version": "Lua 5.5",
-  "workspace.library": ["/path/to/OpenStarbound/doc/lua/stubs"]
+  "workspace.library": ["/path/to/Asterbound/doc/lua/stubs"]
 }
 ```
 

@@ -1,5 +1,7 @@
 # Surface lighting and water effects
 
+[Project overview](../README.md) · [Graphics requirements](building.md#graphics-requirements) · [Material and liquid fields](json/material-optical-properties.md) · [Lua renderer API](lua/openstarbound/renderer.md)
+
 ## Enable
 
 In **Options → Graphics**, enable **MATERIAL OPTICS** and/or **WATER EFFECTS**,
@@ -41,71 +43,37 @@ busy cities before turning off shadows or **INDIRECT LIGHT**.
 disable ordinary world lighting or water effects. Shadows are filtered at terrain
 boundaries and may look softer on fine details.
 
-With `/debug` and the debug HUD visible, `gpu_surface_ms` shows time spent on
-indirect light, terrain shadows and sprite coverage. `gpu_frame_ms` shows the
-frame total and remaining groups (world, reflection, water, post-processing
-and other). Times
-come from a completed frame and can lag the display. Unsupported devices or
-pending frames have no GPU reading. Compare the same camera and zoom with
-one option changed at a time; do not add these times to CPU submission times.
-Unchanged shadows and indirect light can be reused. A zero time for a pass
-does not necessarily mean the effect is disabled. Compare both a stationary
-view and a moving camera.
+With `/debug` and the debug HUD visible, `gpu_surface_ms` reports indirect
+light, shadows and sprite coverage; `gpu_frame_ms` reports the frame and other
+groups. Compare the same camera and zoom with one setting changed, both still
+and moving. Results can lag or be unavailable; a cached pass can cost zero.
+Do not add GPU times to CPU submission times.
 
-The normal `world` effect reads per-tile optical data from the visible world
-snapshot, separately for background and foreground terrain. Only materials with
-`renderParameters.opticalProperties` apply the optical tint and sheen. Entity,
-particle and liquid draws do not inherit the terrain's optical attributes.
-
-With **MATERIAL OPTICS**, nearby local lights can also illuminate cave terrain
-indirectly: light reaching an exposed wall contributes one diffuse reflection
-to nearby terrain. The spatial filter is tied to world coordinates and respects
-solid boundaries; it does not accumulate past frames. See [material fields](material-optical-properties.md).
-This is a rendering effect, not a change to the CPU light solver or gameplay.
-
-With **DYNAMIC SHADOWS**, foreground terrain and background walls receive shadows from the same sun and
-local lights as optical water. For example, moving a torch to the opposite side
-of a character moves its shadow across a bank and onto the water. A wall seen
-through optically clear water receives that shadow once, not once per layer.
-`waterShadowStrength` controls these shadows on dry terrain too; set it to zero
-to keep material sheen and indirect light without the extra shadows.
+Only opted-in materials receive tint and sheen. Foreground and background
+terrain are separate; sprites and particles do not inherit terrain properties.
+Indirect light adds a local diffuse bounce from exposed walls without changing
+gameplay light queries. Nearby lights and the sun can cast shadows across
+both banks and water. Setting `waterShadowStrength` to zero disables those
+shadows **on dry terrain too**.
 
 ## Water
 
-Water shading runs at the liquid layer, before foreground terrain, foreground
-effects, overhead bars and UI. It uses liquid fill/type and solid-tile data,
-not color-based water detection.
+All vanilla liquids ship with [optical patches](json/material-optical-properties.md#liquids).
+Modded liquids keep legacy rendering until they opt in. The shader uses liquid
+type, fill, open surface height and depth, not pixel color.
 
-- The daylight shadow traces five fixed directions through the foreground grid
-  toward a finite-width light. Visibility fades near the four-tile trace limit;
-  a straight bank casts a penumbra instead of a rectangular strip. At night the
-  daylight term drops out. Set `waterShadowStrength` to zero to compare without
-  shadows while leaving reflections and refraction on.
-- Up to four local emitters supply position, color, range and effective size.
-  The water shader traces toward each emitter rather than treating torchlight as
-  sunlight. Only its estimated share of the already-lit scene can be shadowed.
-- Players, NPCs, monsters and vegetation can cast shadows into water. The mask
-  comes from the alpha of their drawn sprites, not their bounding rectangles;
-  particles, interface elements and entity overlays are not shadow casters.
-- World-anchored, periodic wave normals drive refraction and surface highlights.
-- Refraction samples the scene captured before liquid drawing, while retaining
-  the original liquid texture and tint.
-- Planar reflections use a separate world-layer capture that includes foreground
-  terrain but excludes UI and later overlays.
-  A thin layer of rainwater on another liquid shifts the reflected image with
-  the waterline instead of cutting a dark stripe through the pool.
-- Water darkens with depth, including under overhangs connected to open water.
-  An enclosed pool with no visible connection uses the highest water level in
-  its snapshot for absorption, without creating reflections on the ceiling.
+- Refraction samples the scene before liquid drawing and keeps the liquid's
+  texture and tint. Reflections use a separate capture including foreground
+  terrain but excluding UI and later overlays.
+- Daylight shadows soften near the four-tile trace limit. Up to four local
+  emitters contribute. Players, NPCs, monsters and vegetation cast shadows
+  from visible sprite pixels; particles and UI do not.
+- Water darkens with depth. Enclosed pools without a visible surface use the
+  highest water level in the snapshot for absorption, not a ceiling reflection.
+  Waves affect shading, not collision or simulation.
 
-Only explicitly opted-in liquids use this path. All vanilla liquids ship a
-per-liquid optical patch; modded liquids retain legacy rendering unless they
-add their own top-level `opticalProperties` object. See
-`liquids/water.liquid.patch` for the format.
-
-The client allocates the scene-copy targets only when water effects are enabled.
-Disabling the setting releases those targets. The fullscreen atmosphere/bloom
-Mod can still run afterward; it does not supply the liquid or occlusion data.
+Turning off water effects releases their scene-copy targets. Fullscreen
+post-processing can still run independently.
 
 ## Source-aware bloom for post-processing mods
 
@@ -148,16 +116,11 @@ denotes open terrain. This is tile occupancy, not sprite coverage or depth.
 
 ## Limits
 
-These are screen-space effects for a two-dimensional world, not ReShade depth
-reconstruction, three-dimensional ray tracing or global illumination.
-Reflections cannot reveal offscreen objects and fade at capture boundaries.
-Unknown, offscreen or sealed liquid surfaces suppress planar reflections rather
-than inventing a waterline. Sprite masks only cover the captured viewport.
-Water geometry and simulation are unchanged; waves alter shading rather than the
-collision surface. Caustics and recursive multi-bounce transport are not included.
+Reflections fade at capture boundaries and cannot reveal offscreen objects.
+Unknown, offscreen or sealed surfaces suppress reflections. Sprite masks cover
+only the viewport. There are no caustics or recursive light bounces.
 
-For comparison, use the same camera, liquid and lighting while toggling each
-setting independently. Include a shallow bank, deep pool, enclosed pool,
-mixed liquids, a foreground obstacle and an object above the waterline.
-Do not infer performance or physical HDR display support from shader compilation.
+Compare a shallow bank, deep and enclosed pools, mixed liquids, a foreground
+obstacle and an object above the waterline under identical lighting. See
+[runtime measurements](testing.md#runtime-performance-evidence) for timing limits.
 
