@@ -56,6 +56,7 @@ import star.player;
 import star.player_log;
 import star.entity;
 import star.entity_rendering;
+import star.tile_entity;
 import star.rect;
 import star.net_packets;
 import star.world_client;
@@ -703,6 +704,128 @@ public:
 };
 
 }  // namespace
+
+const GameTestRegistration PRESENTATION_HISTORY(
+    "WorldClientTest", "StationaryTileClosesMotionAndKeepsIndependentDisplayChannels",
+    [](GameTest& fixture) {
+        struct Tile final : TileEntity {
+            Tile(Root& root, Vec2I origin, List<EntityId>& draws)
+                : Entity(root),
+                  origin(origin),
+                  draws(draws) {
+                track_footprint();
+            }
+            EntityType entity_type() const override {
+                return EntityType::Object;
+            }
+            TickActivity tick_activity() const noexcept override {
+                return {.damage = false, .hitTarget = false, .lights = false};
+            }
+            ClientEntityMode client_entity_mode() const override {
+                return ClientEntityMode::ClientMasterAllowed;
+            }
+            std::expected<void, StarException> init(World& world, EntityId id,
+                                                    EntityMode) override {
+                return Entity::init(world, id, EntityMode::Slave);
+            }
+            Vec2I tile_position() const override {
+                return origin;
+            }
+            std::expected<void, StarException> set_tile_position(Vec2I const& next) override {
+                origin = next;
+                footprint_changed();
+                return {};
+            }
+            RectF meta_bound_box() const override {
+                return {0, 0, 1, 1};
+            }
+            std::expected<bool, StarException> check_broken() override {
+                return false;
+            }
+            std::expected<void, StarException> collect_render_events(RenderCallback&) override {
+                ++collections;
+                if (shift)
+                    return set_tile_position(origin + Vec2I(std::exchange(shift, 0), 0));
+                return {};
+            }
+            std::expected<void, StarException> render_light_sources(RenderCallback&) override {
+                return std::unexpected(StarException("tile opted out of lighting"));
+            }
+            std::expected<void, StarException> render(RenderCallback& sink) override {
+                draws.push_back(entity_id());
+                Drawable marker;
+                marker.position = position();
+                return sink.add_drawable(std::move(marker),
+                                         PresentationLifecycleEntity::FIXTURE_LAYER);
+            }
+            Vec2I origin;
+            List<EntityId>& draws;
+            int shift = 0;
+            unsigned collections = 0;
+        };
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto root = Root::create(private_root_settings(fixture.root_settings(), *directory));
+        ASSERT_TRUE(root);
+        List<EntityId> draws;
+        TestClientWorld scene(**root);
+        auto started = scene.start();
+        ASSERT_TRUE(started) << started.error().what();
+        auto& world = *scene.world();
+        world.set_full_bright(false);
+        world.set_async_lighting(false);
+        world.set_client_window(RectI(60, 60, 68, 68));
+        auto width = int(world.geometry().width());
+        auto first = std::make_shared<Tile>(**root, Vec2I(width - 1, 12), draws);
+        auto second = std::make_shared<Tile>(**root, Vec2I(3, 12), draws);
+        ASSERT_TRUE(world.add_entity(first, 302));
+        ASSERT_TRUE(world.add_entity(second, 301));
+        auto id = first->entity_id();
+        ASSERT_GT(id, second->entity_id());
+        constexpr float DT = 1.f / 60;
+        ASSERT_TRUE(world.update(DT));
+        first->shift = 2 - width;
+        ASSERT_TRUE(world.update(DT));
+        WorldRenderData display;
+        for (auto alpha : {0.25f, 1.f, 0.f, 0.5f}) {
+            draws.clear();
+            auto rendered = world.render(display, 0, std::nullopt, PresentationContext(alpha));
+            ASSERT_TRUE(rendered) << rendered.error().what();
+            EXPECT_EQ(draws, (List<EntityId>{second->entity_id(), id}));
+            List<Vec2F> positions;
+            for (auto const& item : display.entityDrawables)
+                for (auto const& [layer, values] : item.layers)
+                    if (layer == PresentationLifecycleEntity::FIXTURE_LAYER)
+                        for (auto const& d : values)
+                            positions.push_back(d.position);
+            EXPECT_EQ(positions, (List<Vec2F>{{3, 12}, {2 * alpha - 1, 12}}));
+        }
+        EXPECT_EQ(first->collections, 2u);
+        ASSERT_TRUE(world.update(DT));
+        auto idle = world.sample_entity(*first, PresentationContext(0.25f));
+        EXPECT_EQ(idle.offset, Vec2F());
+        EXPECT_FLOAT_EQ(idle.context.interpolation(), 0.25f);
+        // A correction between ticks is relative to the last completed pose.
+        ASSERT_TRUE(first->set_tile_position({5, 12}));
+        EXPECT_EQ(world.sample_entity(*first, PresentationContext(0.5f)).offset, Vec2F(-4, 0));
+        ASSERT_TRUE(world.update(DT));
+        EXPECT_EQ(world.sample_entity(*first, PresentationContext(0.5f)).offset, Vec2F(-2, 0));
+        ASSERT_TRUE(first->set_tile_position({15, 12}));
+        ASSERT_TRUE(world.update(DT));
+        EXPECT_FLOAT_EQ(world.sample_entity(*first, PresentationContext(0.5f))
+                            .context.interpolation(),
+                        1);
+        ASSERT_TRUE(world.remove_entity(id, false));
+        auto replacement = std::make_shared<Tile>(**root, Vec2I(4, 12), draws);
+        ASSERT_TRUE(world.add_entity(replacement, id));
+        EXPECT_FLOAT_EQ(world.sample_entity(*replacement, PresentationContext(0.5f))
+                            .context.interpolation(),
+                        1);
+        draws.clear();
+        ASSERT_TRUE(world.render(display, 0, std::nullopt, PresentationContext(0.5f)));
+        EXPECT_EQ(draws, (List<EntityId>{second->entity_id(), id}));
+        EXPECT_EQ(replacement->collections, 0u);
+    });
 
 const GameTestRegistration CLIENT_ENTITY_FAILURES(
     "EntityDiagnostic", "ClientLogsReplicaErrorsAndPropagatesMasterRenderFailure",

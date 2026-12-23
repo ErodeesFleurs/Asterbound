@@ -37,6 +37,7 @@ import star.world_parameters;
 import star.item_descriptor;
 import star.light_source;
 import star.entity;
+import star.entity_registry;
 import star.interaction_types;
 import star.interactive_entity;
 import star.world_geometry;
@@ -522,10 +523,21 @@ private:
 
     struct EntityPresentation {
         bool continues(Entity const& entity);
+        bool unchanged() const {
+            return geometry && !geometry->get().pending(sampled);
+        }
+        void acknowledge();
+        EntityRenderSample sample(WorldGeometry const& world, Entity const& entity,
+                                  PresentationContext context) const;
+
+        // Borrowed from the pinned entity, never from another movable pool.
+        std::optional<std::reference_wrapper<EntityChanges const>> geometry;
+        EntityChanges::Cursor sampled;
         std::optional<std::uint64_t> epoch;
-        float speed = 0;
         PresentationPosition position;
+        float speed = 0;
         bool continuous = false;
+        bool hidden = false;
     };
 
     struct HiddenEntityAudio {
@@ -654,8 +666,9 @@ private:
         finish_update(EntityMap& entities, WorldGeometry const& geometry, float dt,
                       SimulationBatches batches);
         void reset(std::shared_ptr<Sky> const& sky);
-        EntityRenderSample sample(WorldGeometry const& geometry, EntityMap const& entities,
-                                  Entity const& entity, PresentationContext context) const;
+        static std::optional<EntityRenderSample>
+        visible_sample(WorldGeometry const& geometry, EntityRegistry const& registry,
+                       EntityHandle handle, Entity const& entity, PresentationContext context);
         void publish_events(ClientRenderCallback& events,
                             std::optional<std::reference_wrapper<Directives const>> directive);
         [[nodiscard]] std::expected<void, StarException>
@@ -721,8 +734,6 @@ private:
 
         std::map<DamageNumberKey, DamageNumber, std::less<>> damageNumbers;
         std::chrono::duration<float> damageNotificationBatchDuration;
-
-        HashSet<EntityId> hidden;
     private:
         void play_alt_music_(StringList tracks, float fadeTime, int loops);
         [[nodiscard]] std::expected<void, StarException>
@@ -772,7 +783,7 @@ private:
         void receive_pong(std::int64_t timestamp);
         [[nodiscard]] std::expected<void, StarException>
         request_drops(ClientScene const& scene, Json const& config,
-                      std::shared_ptr<Player> const& player, HashSet<EntityId>& hidden);
+                      std::shared_ptr<Player> const& player);
         [[nodiscard]] std::expected<void, StarException>
         publish_broadcast_key(std::shared_ptr<Player> const& player) const;
         bool verify_signature(std::shared_ptr<Player> const& player, bool legacy,

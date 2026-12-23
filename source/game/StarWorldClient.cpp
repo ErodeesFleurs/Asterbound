@@ -1279,8 +1279,7 @@ std::expected<void, StarException> WorldClient::update_effects_(
     bool const weatherInDomain = weatherDomain->get() == weatherDomain_;
     presentation_.windTime.update(parallaxEpoch, weatherInDomain ? weather_->wind() : 0.0f);
 
-    if (auto requested = replication_.request_drops(worldState_, clientConfig_, mainPlayer_,
-                                                    presentation_.hidden);
+    if (auto requested = replication_.request_drops(worldState_, clientConfig_, mainPlayer_);
         !requested)
         return requested;
     if (auto sparked = spark_damaged_blocks_(content); !sparked)
@@ -1828,7 +1827,6 @@ std::expected<void, StarException> WorldClient::init_world_(ContentSnapshot cons
 std::expected<void, StarException> WorldClient::clear_world_() {
     presentation_.lighting.reset();
     reset_presentation();
-    presentation_.hidden.clear();
     presentation_.detachedPlantEffects.clear();
     entityExceptionsLogged_.clear();
     replication_.broadcastVerifiers.clear();

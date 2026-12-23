@@ -39,6 +39,7 @@ import star.game_timers;
 import star.entity;
 import star.entity_map;
 import star.entity_registry;
+import star.tile_entity;
 import star.world_parameters;
 import star.world_template;
 import star.world_structure;
@@ -225,12 +226,21 @@ WorldClient::WorldPresentation::configure_effects(Root& root, Assets const& asse
     return {};
 }
 
+void WorldClient::EntityPresentation::acknowledge() {
+    if (geometry)
+        (void)geometry->get().acknowledge(sampled, geometry->get().version());
+}
+
 bool WorldClient::EntityPresentation::continues(Entity const& entity) {
     auto const currentEpoch = entity.presentation_epoch();
     if (epoch == currentEpoch)
         return true;
+    if (!epoch)
+        if (auto tile = as_ref<TileEntity>(entity))
+            geometry = tile->get().tracked_geometry();
     epoch = currentEpoch;
     position.reset(entity.position());
+    acknowledge();
     continuous = false;
     return false;
 }
@@ -245,7 +255,11 @@ std::expected<void, StarException> WorldClient::WorldPresentation::begin_update(
     return entities.registry().each_registered<EntityPresentation>(
         [](Entity& entity, EntityPresentation& state) {
             if (state.continues(entity)) {
-                state.position.advance(entity.position());
+                // Even a stationary tick must close the previous moving interval.
+                if (state.unchanged())
+                    state.position.previous = state.position.current;
+                else
+                    state.position.advance(entity.position());
                 state.continuous = true;
             }
         });
@@ -258,7 +272,7 @@ WorldClient::WorldPresentation::finish_update(EntityMap& entities, WorldGeometry
     registry.refresh_speeds<EntityPresentation, &EntityPresentation::speed>(batches);
     return registry.each_registered<EntityPresentation>(
         [&](Entity& entity, EntityPresentation& state) {
-            if (state.continues(entity)) {
+            if (state.continues(entity) && !state.unchanged()) {
                 // Script-authored setPosition/translate may be continuous movement.
                 // Only unusually large unmarked corrections snap; high-speed entities
                 // retain an allowance derived from their actual velocity.
@@ -269,25 +283,33 @@ WorldClient::WorldPresentation::finish_update(EntityMap& entities, WorldGeometry
                     state.epoch = entity.presentation_epoch();
                     state.continuous = false;
                 }
+                state.acknowledge();
             }
         });
 }
 
 WorldClient::EntityRenderSample
-WorldClient::WorldPresentation::sample(WorldGeometry const& geometry, EntityMap const& entities,
-                                       Entity const& entity,
-                                       PresentationContext presentation) const {
-    auto handle = entities.handle(entity.entity_id());
-    if (auto entry = entities.registry().get<EntityPresentation>(handle)) {
-        auto const& state = entry->get();
-        if (state.continuous && entities.matches(handle, entity) &&
-            state.epoch == entity.presentation_epoch())
-            return {presentation,
-                    geometry.diff(state.position.sample(geometry, presentation.interpolation()),
-                                  entity.position())};
-    }
-    // A replacement, teleport, or explicit reset has no previous display pose.
-    return {presentation.current(), {}};
+WorldClient::EntityPresentation::sample(WorldGeometry const& world, Entity const& entity,
+                                        PresentationContext context) const {
+    if (!continuous || epoch != entity.presentation_epoch())
+        return {context.current(), {}};
+    bool const stable = unchanged();
+    if (stable && position.previous == position.current)
+        return {context, {}};
+    return {context, world.diff(position.sample(world, context.interpolation()),
+                                stable ? position.current : entity.position())};
+}
+
+std::optional<WorldClient::EntityRenderSample>
+WorldClient::WorldPresentation::visible_sample(WorldGeometry const& geometry,
+                                               EntityRegistry const& registry, EntityHandle handle,
+                                               Entity const& entity, PresentationContext context) {
+    auto state = registry.get<EntityPresentation>(handle);
+    if (!state)
+        return EntityRenderSample{context.current(), {}};
+    if (state->get().hidden)
+        return {};
+    return state->get().sample(geometry, entity, context);
 }
 
 void WorldClient::WorldPresentation::reset(std::shared_ptr<Sky> const& sky) {
@@ -300,10 +322,13 @@ void WorldClient::WorldPresentation::reset(std::shared_ptr<Sky> const& sky) {
 
 WorldClient::EntityRenderSample WorldClient::sample_entity(Entity const& entity,
                                                            PresentationContext presentation) const {
-    if (!worldState_.entities)
-        return {presentation.current(), {}};
-    return presentation_.sample(worldState_.geometry(), *worldState_.entities, entity,
-                                presentation);
+    if (auto const& entities = worldState_.entities) {
+        auto handle = entities->handle(entity.entity_id());
+        if (entities->matches(handle, entity))
+            if (auto state = entities->registry().get<EntityPresentation>(handle))
+                return state->get().sample(worldState_.geometry(), entity, presentation);
+    }
+    return {presentation.current(), {}};
 }
 
 void WorldClient::reset_presentation() {
@@ -335,7 +360,8 @@ std::expected<void, StarException> WorldClient::retire_entity_(EntityId entityId
         EntityTraceScope trace(*entity, "destroy");
         ClientRenderCallback renderCallback(std::nullopt);
         NullRenderCallback hiddenEvents;
-        bool hidden = presentation_.hidden.contains(entityId);
+        auto state = worldState_.entities->registry().get<EntityPresentation>(handle);
+        bool hidden = state && state->get().hidden;
         RenderCallback& events = hidden ? static_cast<RenderCallback&>(hiddenEvents)
                                         : static_cast<RenderCallback&>(renderCallback);
         bool projectile = entity->entity_type() == EntityType::Projectile;
@@ -393,7 +419,6 @@ std::expected<void, StarException> WorldClient::retire_entity_(EntityId entityId
 
     if (!worldState_.entities->remove_entity(handle))
         return {};
-    presentation_.hidden.remove(entityId);
     if (detachedProjectile) {
         presentation_.detachedProjectileEffects.push_back(std::move(*detachedProjectile));
         return report_entity_failure_(*projectileFailure, true);
@@ -408,11 +433,14 @@ std::expected<void, StarException> WorldClient::retire_entity_(EntityId entityId
 void WorldClient::WorldPresentation::publish_events(
     ClientRenderCallback& events,
     std::optional<std::reference_wrapper<Directives const>> directive) {
-    if (directive)
-        for (auto& particle : events.particles)
-            particle.directives.append(directive->get());
-    particles->add_particles(std::move(events.particles));
-    samples.append_range(std::move(events.audios));
+    if (!events.particles.empty()) {
+        if (directive)
+            for (auto& particle : events.particles)
+                particle.directives.append(directive->get());
+        particles->add_particles(std::move(events.particles));
+    }
+    if (!events.audios.empty())
+        samples.append_range(std::move(events.audios));
 }
 
 std::expected<void, StarException> WorldClient::report_entity_failure_(StarException const& error,
@@ -516,7 +544,9 @@ std::expected<void, StarException> WorldClient::collect_entity_events_(
             }
             // Offscreen entities still emit once per tick. Startup-hidden entities
             // consume their queues without exposing effects before their spawn.
-            bool hidden = presentation_.hidden.contains(entity->entity_id());
+            auto& registry = worldState_.entities->registry();
+            auto state = registry.get<EntityPresentation>(handle);
+            bool const hidden = state && state->get().hidden;
             // Collection can re-enter the world. Never lend a movable dense row to a callback.
             List<std::shared_ptr<AudioInstance>> loops;
             NullRenderCallback hiddenEvents(std::ref(loops));
@@ -524,7 +554,6 @@ std::expected<void, StarException> WorldClient::collect_entity_events_(
             auto collected = entity->collect_render_events(
                 hidden ? static_cast<RenderCallback&>(hiddenEvents)
                        : static_cast<RenderCallback&>(presentation_.eventSink));
-            auto& registry = worldState_.entities->registry();
             if (hidden && !loops.empty() && registry.contains(handle)) {
                 auto pending = registry.ensure<HiddenEntityAudio>(handle);
                 if (!pending)
@@ -546,8 +575,12 @@ std::expected<void, StarException> WorldClient::collect_entity_events_(
                 for (auto& audio : loops)
                     if (!audio->finished())
                         presentation_.samples.push_back(std::move(audio));
-                presentation_.publish_events(presentation_.eventSink,
-                                             select_directive(directives, entity->entity_id()));
+                auto& output = presentation_.eventSink;
+                if (!output.particles.empty() || !output.audios.empty())
+                    presentation_.publish_events(output,
+                                                 output.particles.empty()
+                                                     ? std::nullopt
+                                                     : select_directive(directives, handle.id));
                 return {};
             };
             if (!collected) {
@@ -1238,12 +1271,14 @@ WorldClient::render(WorldRenderData& renderData, unsigned bufferTiles,
         return {};
     };
     std::size_t drawableIndex = 0;
-    auto result72 = worldState_.entities->for_all_entities(
-        [&, &self = *this](
-            std::shared_ptr<Entity> const& entity) -> std::expected<void, StarException> {
-            if (self.presentation_.hidden.contains(entity->entity_id())) {
+    auto result72 = worldState_.entities->for_each_checked(
+        [&, &self = *this](EntityHandle handle, std::shared_ptr<Entity> const& entity)
+            -> std::expected<void, StarException> {
+            auto sample = WorldPresentation::visible_sample(renderData.geometry,
+                                                            self.worldState_.entities->registry(),
+                                                            handle, *entity, presentation);
+            if (!sample)
                 return {};
-            }
 
             if (drawableIndex == renderData.entityDrawables.size())
                 renderData.entityDrawables.push_back({});
@@ -1252,9 +1287,8 @@ WorldClient::render(WorldRenderData& renderData, unsigned bufferTiles,
             ed.castsWaterSpriteShadow = type == EntityType::Player || type == EntityType::Npc ||
                                         type == EntityType::Monster || type == EntityType::Plant ||
                                         type == EntityType::PlantDrop;
-            auto sample = self.sample_entity(*entity, presentation);
-            ClientRenderCallback renderCallback(tileDrawer, sample.context,
-                                                self.presentation_.timestep, sample.offset);
+            ClientRenderCallback renderCallback(tileDrawer, sample->context,
+                                                self.presentation_.timestep, sample->offset);
             renderCallback.drawableTarget = ed.layers;
 
             auto rendered = entity->render(renderCallback);
@@ -1339,9 +1373,7 @@ WorldClient::render(WorldRenderData& renderData, unsigned bufferTiles,
             renderData.overheadBars.append_range(std::move(renderCallback.overheadBars));
             return {};
         },
-        [](std::shared_ptr<Entity> const& a, std::shared_ptr<Entity> const& b) {
-            return a->entity_id() < b->entity_id();
-        });
+        EntityMap::Capability::Drawables);
     if (!result72)
         return std::unexpected(std::move(result72.error()));
     renderData.entityDrawables.resize(drawableIndex);
@@ -1725,19 +1757,21 @@ std::expected<void, StarException> WorldClient::WorldPresentation::prepare_light
     ClientRenderCallback lightingCallback(tileDrawer, presentation, timestep);
     lightingCallback.lightSources = std::move(gatherLights_);
     lightingCallback.lightSources.clear();
-    auto gather = [&](std::shared_ptr<Entity> const& entity) -> std::expected<void, StarException> {
-        if (hidden.contains(entity->entity_id()))
+    auto gather = [&](EntityHandle handle,
+                      std::shared_ptr<Entity> const& entity) -> std::expected<void, StarException> {
+        auto sampled = visible_sample(scene.geometry(), scene.entities->registry(), handle, *entity,
+                                      presentation);
+        if (!sampled)
             return {};
-        auto sampled = sample(scene.geometry(), *scene.entities, *entity, presentation);
-        lightingCallback.positionOffset = sampled.offset;
-        lightingCallback.sampleContext = sampled.context;
+        lightingCallback.positionOffset = sampled->offset;
+        lightingCallback.sampleContext = sampled->context;
         auto rendered = entity->render_light_sources(lightingCallback);
         if (!rendered)
             return std::unexpected(
                 with_entity_context(std::move(rendered.error()), *entity, "renderLightSources"));
         return {};
     };
-    auto lights = scene.entities->for_all_entities(std::ref(gather));
+    auto lights = scene.entities->for_each_checked(std::ref(gather), EntityMap::Capability::Lights);
     if (lights) {
         // Particle lights are spread lights in sampled order, after all entity lights.
         for (auto const& particle : renderData.particles)

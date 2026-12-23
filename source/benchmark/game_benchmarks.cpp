@@ -84,6 +84,9 @@ import star.rect;
 import star.tile_modification;
 import star.vector;
 import star.world_server;
+import star.world_client;
+import star.world_geometry;
+import star.entity_rendering_types;
 import star.world_lua_bindings;
 import star.world_tiles;
 import star.collection_database;
@@ -98,6 +101,10 @@ import star.player_lua_bindings;
 using namespace Star;
 
 namespace Star {
+struct WorldClientTestAccess {
+    using Presentation = WorldClient::WorldPresentation;
+};
+
 struct WorldServerTestAccess {
     static WorldStorage& world_storage(WorldServer& world) {
         return *world.persistence_.storage;
@@ -699,6 +706,111 @@ void benchmark_lua_positions(benchmark::State& state, BenchmarkSession& session,
             return session.fail(state, "Lua position checksum mismatch");
     }
     state.SetItemsProcessed(state.iterations() * count);
+}
+
+// Two pose passes and two fractional frames on the same client history.
+void benchmark_presentation_idle(benchmark::State& state, BenchmarkSession& session, bool tracked) {
+    struct Tile final : TileEntity {
+        Tile(Root& root, bool tracked, std::int64_t& reads) : Entity(root), reads(reads) {
+            if (tracked)
+                track_footprint();
+        }
+        EntityType entity_type() const override {
+            return EntityType::Object;
+        }
+        Vec2I tile_position() const override {
+            ++reads;
+            return origin;
+        }
+        std::expected<void, StarException> set_tile_position(Vec2I const& next) override {
+            origin = next;
+            footprint_changed();
+            return {};
+        }
+        RectF meta_bound_box() const override {
+            return {0, 0, 1, 1};
+        }
+        std::expected<bool, StarException> check_broken() override {
+            return false;
+        }
+        std::int64_t& reads;
+        Vec2I origin{100, 100};
+    };
+    auto file = File::ephemeral_file(session.root.random());
+    if (!file)
+        return session.fail(state, file.error());
+    auto world = WorldServer::create(session.root, {2048, 2048}, std::move(*file));
+    if (!world)
+        return session.fail(state, world.error());
+    constexpr EntityId COUNT = 1000;
+    EntityMap map({2048, 2048}, 1, COUNT);
+    auto cleanup = make_scope_exit([&] {
+        for (auto id : map.entity_ids())
+            if (auto result = map.remove_entity(id)->uninit(); !result)
+                session.fail(state, result.error());
+        if (auto result = (*world)->close(); !result)
+            session.fail(state, result.error());
+    });
+    WorldClientTestAccess::Presentation display(session.root);
+    if (auto ready =
+            display.configure_timers(JsonObject{{"worldDimTime", 1}, {"parallaxFadeTime", 1}});
+        !ready)
+        return session.fail(state, ready.error());
+    auto const& geometry = (*world)->geometry();
+    auto moving = state.range(0) * COUNT / 100;
+    std::int64_t reads = 0;
+    std::vector<std::reference_wrapper<Tile>> movers;
+    for (EntityId id = 1; id <= COUNT; ++id) {
+        auto tile = std::make_shared<Tile>(session.root, tracked, reads);
+        if (auto init = tile->init(**world, id, EntityMode::Slave); !init)
+            return session.fail(state, init.error());
+        if (auto added = map.add_entity(tile); !added)
+            return session.fail(state, added.error());
+        if (id <= moving)
+            movers.push_back(*tile);
+    }
+    constexpr float DT = 1.f / 60;
+    if (auto ready = display.begin_update(map, DT); !ready)
+        return session.fail(state, ready.error());
+    if (auto ready = display.finish_update(map, geometry, DT, {}); !ready)
+        return session.fail(state, ready.error());
+    reads = 0;
+    bool shifted = false;
+    double travel = 0;
+    std::int64_t samples = 0;
+    for (auto _ : state) {
+        if (auto started = display.begin_update(map, DT); !started)
+            return session.fail(state, started.error());
+        shifted = !shifted;
+        for (auto tile : movers)
+            if (auto result = tile.get().set_tile_position({shifted ? 102 : 100, 100}); !result)
+                return session.fail(state, result.error());
+        if (auto done = display.finish_update(map, geometry, DT, {}); !done)
+            return session.fail(state, done.error());
+        for (float alpha : {0.25f, 0.75f}) {
+            EntityId previous = 0;
+            auto sample = [&](EntityHandle h,
+                              auto const& owner) -> std::expected<void, StarException> {
+                auto pose = display.visible_sample(geometry, map.registry(), h, *owner,
+                                                   PresentationContext(alpha));
+                if (!pose || h.id <= previous || pose->context.interpolation() != alpha)
+                    return std::unexpected(StarException("Invalid presentation order or interval"));
+                previous = h.id;
+                travel += std::abs(pose->offset.x());
+                ++samples;
+                return {};
+            };
+            if (auto frame =
+                    map.for_each_checked(std::ref(sample), EntityMap::Capability::Drawables);
+                !frame)
+                return session.fail(state, frame.error());
+        }
+    }
+    if (travel != double(2 * moving * state.iterations()) ||
+        samples != 2 * COUNT * state.iterations())
+        return session.fail(state, "Presentation sample mismatch");
+    state.counters["position_reads"] = double(reads) / state.iterations();
+    state.counters["travel"] = travel / state.iterations();
 }
 
 // Time the client speed join without including simulation or rendering.
@@ -2527,6 +2639,16 @@ int main(int argc, char** argv) {
             ->Arg(100)
             ->Arg(1000)
             ->Arg(10000);
+    for (bool tracked : {false, true})
+        benchmark::RegisterBenchmark(tracked ? "Game/PresentationIdle/Tracked"
+                                             : "Game/PresentationIdle/Untracked",
+                                     [&, tracked](benchmark::State& state) {
+                                         benchmark_presentation_idle(state, session, tracked);
+                                     })
+            ->Arg(0)
+            ->Arg(1)
+            ->Arg(100)
+            ->Iterations(128);
     for (bool filtered : {false, true})
         benchmark::RegisterBenchmark(filtered ? "Game/DamageDensity/Filtered"
                                               : "Game/DamageDensity/Exhaustive",

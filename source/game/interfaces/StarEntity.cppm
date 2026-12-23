@@ -111,6 +111,8 @@ public:
         bool damage = true;  // Includes self_damage_notifications, not hit eligibility.
         bool renderEvents = true;
         bool hitTarget = true;  // query_hit and hit_poly, independent of damage emission.
+        bool lights = true;
+        bool drawables = true;
     };
     virtual TickActivity tick_activity() const noexcept {
         return {};

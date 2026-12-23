@@ -61,7 +61,9 @@ public:
         Interactive = 4,
         Damage = 8,
         RenderEvents = 16,
-        DamageReceiver = 32
+        DamageReceiver = 32,
+        Lights = 64,
+        Drawables = 128
     };
 
     // begin_id_space and end_id_space is the *inclusive* range for new entity IDs.
@@ -87,9 +89,14 @@ public:
     [[nodiscard]] bool matches(EntityHandle handle, Entity const& entity) const noexcept;
     // Acquire ownership only when the object must escape the current borrow.
     [[nodiscard]] std::shared_ptr<Entity> resolve(EntityHandle handle) const;
+    // Drawables use entity-ID order. All other views retain primary map order
+    // unless explicitly sorted. Checked visits add the for_all_entities diagnostic.
     [[nodiscard]] std::expected<void, StarException>
     for_each_live(LiveCallback const& callback, SortOrder const& sortOrder = {},
                   Capability required = Capability::Any) const;
+    [[nodiscard]] std::expected<void, StarException>
+    for_each_checked(LiveCallback const& callback, Capability required,
+                     SortOrder const& sortOrder = {}) const;
 
     // Membership only. Cached registrations must be discarded after a revision
     // change; neither this stamp nor a live handle validates current geometry.
@@ -301,7 +308,7 @@ private:
     };
     // Index zero is the exhaustive view. Only queried capabilities allocate rows.
     static constexpr auto VIEW_COUNT =
-        1 + std::bit_width(std::to_underlying(Capability::DamageReceiver));
+        1 + std::bit_width(std::to_underlying(Capability::Drawables));
     mutable std::array<LiveView, VIEW_COUNT> liveViews_;
 };
 

@@ -34,6 +34,7 @@ import star.tile_damage;
 import star.game_timers;
 import star.entity;
 import star.entity_map;
+import star.entity_registry;
 import star.world_parameters;
 import star.world_template;
 import star.world_structure;
@@ -202,8 +203,7 @@ WorldClient::ClientReplication::publish_broadcast_key(std::shared_ptr<Player> co
 
 std::expected<void, StarException>
 WorldClient::ClientReplication::request_drops(ClientScene const& scene, Json const& config,
-                                              std::shared_ptr<Player> const& player,
-                                              HashSet<EntityId>& hidden) {
+                                              std::shared_ptr<Player> const& player) {
     constexpr float DROP_DIST = 6.0f;
     // Drop requests and item grants are connection-scoped; the server picks
     // up on behalf of its current main player. Publish a focus change first.
@@ -246,7 +246,9 @@ WorldClient::ClientReplication::request_drops(ClientScene const& scene, Json con
             if (!*taken)
                 continue;
             requestedDrops.add(id);
-            hidden.erase(id);
+            if (auto state =
+                    scene.entities->registry().get<EntityPresentation>(scene.entities->handle(id)))
+                state->get().hidden = false;
             packets.push_back(std::make_shared<RequestDropPacket>(id));
             ++requestSequence;
         }
@@ -952,17 +954,21 @@ WorldClient::handle_incoming_packets(std::span<std::shared_ptr<Packet> const> pa
                                                                *entity, "enableInterpolation"));
 
                 // Reveal the same replica whose interpolation delay started here.
-                presentation_.hidden.add(entityId);
+                auto handle = worldState_.entities->handle(entityId);
+                auto state = worldState_.entities->registry().ensure<EntityPresentation>(handle);
+                if (!state)
+                    return std::unexpected(std::move(state.error()));
+                state->get().hidden = true;
                 if (auto projectile = as<Projectile>(entity))
                     projectile->set_startup_hidden(true);
                 timer(replication_.interpolation.interpolation_lead_time(),
-                      [&self = *this, id = entityId,
-                       weak = std::weak_ptr(entity)](World&) -> std::expected<void, StarException> {
-                          auto spawning = weak.lock();
-                          if (!spawning || self.entity(id) != spawning)
+                      [&self = *this, handle](World&) -> std::expected<void, StarException> {
+                          auto& entities = *self.worldState_.entities;
+                          auto current = entities.registry().get<EntityPresentation>(handle);
+                          if (!current)
                               return {};
-                          self.presentation_.hidden.remove(id);
-                          if (auto projectile = as<Projectile>(spawning))
+                          current->get().hidden = false;
+                          if (auto projectile = as<Projectile>(entities.resolve(handle)))
                               projectile->set_startup_hidden(false);
                           return {};
                       });

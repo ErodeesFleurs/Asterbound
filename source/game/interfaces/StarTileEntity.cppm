@@ -77,6 +77,13 @@ public:
 
     TileEntity();
 
+    // The display history observes geometry independently of server publication.
+    std::optional<std::reference_wrapper<EntityChanges const>> tracked_geometry() const& {
+        if (tracked_)
+            return std::cref(geometry_);
+        return {};
+    }
+
     // position() here is simply the tilePosition (but Vec2F)
     Vec2F position() const override;
 

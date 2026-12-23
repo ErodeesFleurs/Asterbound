@@ -337,6 +337,10 @@ std::expected<void, StarException> EntityMap::add_entity(std::shared_ptr<Entity>
         mask |= std::to_underlying(Capability::RenderEvents);
     if (activity.hitTarget)
         mask |= std::to_underlying(Capability::DamageReceiver);
+    if (activity.lights)
+        mask |= std::to_underlying(Capability::Lights);
+    if (activity.drawables)
+        mask |= std::to_underlying(Capability::Drawables);
     auto slot = registry_.insert_(entityId, std::move(entity));
     if (!slot)
         return std::unexpected(std::move(slot.error()));
@@ -1099,9 +1103,18 @@ std::expected<void, StarException> EntityMap::for_all_entities(
     const {
     if (!callback)
         return std::unexpected(EntityMapException("Missing EntityMap::for_all_entities callback"));
+    return for_each_checked([&](EntityHandle, auto const& entity) { return callback(entity); },
+                            Capability::Any, sortOrder);
+}
+
+std::expected<void, StarException> EntityMap::for_each_checked(LiveCallback const& callback,
+                                                               Capability required,
+                                                               SortOrder const& sortOrder) const {
+    if (!callback)
+        return std::unexpected(EntityMapException("Missing EntityMap::for_each_checked callback"));
     return for_each_live(
-        [&](EntityHandle, auto const& entity) -> std::expected<void, StarException> {
-            auto result = callback(entity);
+        [&](EntityHandle handle, auto const& entity) -> std::expected<void, StarException> {
+            auto result = callback(handle, entity);
             if (!result) {
                 auto type = enum_name<ENTITY_TYPE_NAMES>(entity->entity_type());
                 if (!type)
@@ -1125,7 +1138,7 @@ std::expected<void, StarException> EntityMap::for_all_entities(
             }
             return {};
         },
-        sortOrder);
+        sortOrder, required);
 }
 
 std::expected<void, StarException> EntityMap::for_each_live(LiveCallback const& callback,
@@ -1158,6 +1171,9 @@ std::expected<void, StarException> EntityMap::for_each_live(LiveCallback const& 
         for (auto const& [id, entry] : spatialMap_.entries())
             if (matches_capability(entry.value.get().capabilities, required))
                 entries.push_back(entry.value);
+        if (required == Capability::Drawables && !sortOrder)
+            entries.sort(
+                [](SlotRef a, SlotRef b) { return a.get().handle.id < b.get().handle.id; });
     }
     if (Performance::enabled &&
         (required == Capability::Damage || required == Capability::RenderEvents)) {

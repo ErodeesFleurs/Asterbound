@@ -71,7 +71,7 @@ public:
         return Star::type_name<Plant>();
     }
     TickActivity tick_activity() const noexcept override {
-        return {.damage = false, .hitTarget = false};
+        return {.damage = false, .hitTarget = false, .lights = false};
     }
 
     static constexpr float PLANT_SCAN_THRESHOLD = 0.1f;
