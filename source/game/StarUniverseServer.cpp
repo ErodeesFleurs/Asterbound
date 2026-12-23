@@ -4486,7 +4486,12 @@ UniverseServer::accept_connection_(ContentSnapshot const& content, UniverseConne
             auto version = read_open_protocol_version(connect->info, *latest ? LEGACY_VERSION : 1);
             if (!version)
                 return std::unexpected(std::move(version.error()));
-            peerVersion = *version;
+            peerVersion = NetCompatibilityRules::select_version(*version);
+            auto legacy = connect->info.get<bool>("legacy", false);
+            if (!legacy)
+                return std::unexpected(std::move(legacy.error()));
+            if (*legacy)
+                peerVersion = LEGACY_VERSION;
         }
         if (*latest && peerVersion < OPEN_PROTOCOL_VERSION)
             return fail(Star::format("OpenStarbound protocol {} or later is required.\nAsterbound "
@@ -4594,13 +4599,9 @@ UniverseServer::accept_connection_(ContentSnapshot const& content, UniverseConne
                     return std::unexpected(std::move(text.error()));
                 connectionLog += Star::format(" ({} client)", *text);
             }
-            auto legacy = connect->info.get<bool>("legacy", false);
-            if (!legacy)
-                return std::unexpected(std::move(legacy.error()));
-            if (*legacy)
-                peerVersion = LEGACY_VERSION;
         }
         NetCompatibilityRules rules(peerVersion, administrator);
+        connectionLog += Star::format(" (Open protocol {})", rules.version());
         bool mainWorldBatch = false;
         if (!legacyClient && !rules.is_legacy() && connect->info) {
             auto capability = connect->info.get<bool>(STATUS_EFFECT_NAMES_CAPABILITY, false);

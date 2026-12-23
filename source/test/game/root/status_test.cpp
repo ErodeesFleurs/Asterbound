@@ -35,6 +35,7 @@ import star.world_parameters;
 import star.world_template;
 import star.net_compatibility;
 import star.net_element;
+import star.networked_animator;
 import star.actor_movement_controller;
 import star.damage;
 import star.stat_set;
@@ -1212,6 +1213,91 @@ const GameTestRegistration STATUS_DURATION_LIMITS(
                                  });
     });
 
+const GameTestRegistration STATUS_ANIMATOR_WIRE(
+    "StatusControllerTest", "ForwardsAnimatorBackFlagsByRecipientVersion", [](GameTest& fixture) {
+        with_status_catalog_root(
+            fixture,
+            {
+                {"effects/primary.animation", "{}"},
+                {"effects/added.animation", "{}"},
+                {"effects/default.animation", "{}"},
+                {"effects/added.statuseffect",
+                 R"({"name":"added","animationConfig":"added.animation","includeBack":true})"},
+                {"effects/default.statuseffect",
+                 R"({"name":"default","animationConfig":"default.animation"})"},
+            },
+            [&](Root& root, String const&) {
+                Json config = JsonObject{{"minimumLiquidStatusEffectPercentage", 1},
+                                         {"appliesEnvironmentStatusEffects", false},
+                                         {"appliesWeatherStatusEffects", false},
+                                         {"primaryAnimationConfig", "/effects/primary.animation"},
+                                         {"primaryAnimationIncludeBack", true}};
+                // Match the complete length-prefixed child, not just a round trip between
+                // two controllers which could agree on the wrong field order or padding.
+                auto reference = NetworkedAnimator::create(root, JsonObject{});
+                ASSERT_TRUE(reference) << reference.error().what();
+                auto checkRecord = [&](DataStreamBuffer const& packet, NetCompatibilityRules rules,
+                                       String const& path, bool includeBack) {
+                    DataStreamBuffer child;
+                    child.set_stream_compatibility_version(rules);
+                    ASSERT_TRUE(child.write(std::optional<String>(path)));
+                    if (rules.version() >= 19)
+                        ASSERT_TRUE(child.write(includeBack));
+                    ASSERT_TRUE((*reference)->net_store(child, rules));
+                    DataStreamBuffer framed;
+                    ASSERT_TRUE(framed.write(child.data()));
+                    EXPECT_FALSE(std::ranges::search(packet.span(), framed.span()).empty())
+                        << path.utf8() << " protocol " << rules.version();
+                };
+
+                for (auto incoming : {NetCompatibilityRules(18u).with_status_effect_names(true),
+                                      NetCompatibilityRules(19u)}) {
+                    NetElementVersion clock;
+                    auto sender = StatusController::create(root, config);
+                    auto relay = StatusController::create(root, config);
+                    ASSERT_TRUE(sender && relay);
+                    (*sender)->init_net_version(std::cref(clock));
+                    (*relay)->init_net_version(std::cref(clock));
+                    clock.increment();
+                    DataStreamBuffer full;
+                    full.set_stream_compatibility_version(incoming);
+                    ASSERT_TRUE((*sender)->net_store(full, incoming));
+                    checkRecord(full, incoming, "/effects/primary.animation", true);
+                    ASSERT_TRUE(full.seek(0));
+                    ASSERT_TRUE((*relay)->net_load(full, incoming));
+                    ASSERT_EQ(full.at_end(), true);
+
+                    auto since = clock.increment();
+                    ASSERT_TRUE((*sender)->add_ephemeral_effect({"added", 5.0f}));
+                    ASSERT_TRUE((*sender)->add_ephemeral_effect({"default", 5.0f}));
+                    DataStreamBuffer delta;
+                    delta.set_stream_compatibility_version(incoming);
+                    ASSERT_EQ((*sender)->write_net_delta(delta, since, incoming), true);
+                    checkRecord(delta, incoming, "/effects/added.animation", true);
+                    checkRecord(delta, incoming, "/effects/default.animation", false);
+                    ASSERT_TRUE(delta.seek(0));
+                    ASSERT_TRUE((*relay)->read_net_delta(delta, 0.0f, incoming));
+                    ASSERT_EQ(delta.at_end(), true);
+
+                    bool receivedBack = incoming.version() >= 19;
+                    for (auto outgoing : {NetCompatibilityRules(LEGACY_VERSION),
+                                          NetCompatibilityRules(18u), NetCompatibilityRules(21u)}) {
+                        DataStreamBuffer forwarded;
+                        forwarded.set_stream_compatibility_version(outgoing);
+                        ASSERT_TRUE((*relay)->net_store(forwarded, outgoing));
+                        checkRecord(forwarded, outgoing, "/effects/primary.animation",
+                                    receivedBack);
+                        checkRecord(forwarded, outgoing, "/effects/added.animation", receivedBack);
+                        checkRecord(forwarded, outgoing, "/effects/default.animation", false);
+                        forwarded.clear();
+                        ASSERT_EQ((*relay)->write_net_delta(forwarded, since, outgoing), true);
+                        checkRecord(forwarded, outgoing, "/effects/added.animation", receivedBack);
+                        checkRecord(forwarded, outgoing, "/effects/default.animation", false);
+                    }
+                }
+            });
+    });
+
 const GameTestRegistration STATUS_METADATA_WIRE(
     "StatusControllerTest", "ReplicatesNamesOnlyForNegotiatedPeers", [](GameTest& fixture) {
         TestDirectory directory(fixture.root().random());
@@ -1240,9 +1326,11 @@ const GameTestRegistration STATUS_METADATA_WIRE(
         auto const negotiated = existing.with_status_effect_names(true);
         fixture.check(negotiated != existing && negotiated.version() == existing.version(),
                       "same-version transport rules distinguish recipients which negotiated names");
-        for (auto rules : {negotiated, existing, NetCompatibilityRules(21u),
+        auto const previous = NetCompatibilityRules(18u);
+        auto const previousNegotiated = previous.with_status_effect_names(true);
+        for (auto rules : {negotiated, existing, previousNegotiated, previous,
                            NetCompatibilityRules(LEGACY_VERSION).with_status_effect_names(true)}) {
-            bool named = rules == negotiated;
+            bool named = rules == negotiated || rules == previousNegotiated;
             NetElementVersion clock;
             auto sender = StatusController::create(**root, config);
             auto receiver = StatusController::create(**root, config);

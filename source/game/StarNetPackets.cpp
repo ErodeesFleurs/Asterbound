@@ -264,15 +264,16 @@ constexpr auto PACKET_REGISTRATIONS = std::to_array<PacketRegistration>(
      register_packet<LogMapUpdate>("LogMapUpdate"),
      register_packet<UniverseMessage, [](UniverseMessage& packet) -> Uuid& { return packet.uuid; }>(
          "UniverseMessage"),
-     register_packet<UniverseMessageResponse, [](UniverseMessageResponse& packet) -> Uuid& {
-         return packet.uuid;
-     }>("UniverseMessageResponse")});
+     register_packet<UniverseMessageResponse,
+                     [](UniverseMessageResponse& packet) -> Uuid& { return packet.uuid; }>(
+         "UniverseMessageResponse"),
+     register_packet<WorldPermissionsUpdate>("WorldPermissionsUpdate")});
 
 static_assert(std::to_underlying(PacketType::EntityUpdateSet) == 51);
 static_assert(
     [] {
         if (PACKET_REGISTRATIONS.size() !=
-            std::to_underlying(PacketType::UniverseMessageResponse) + 1u)
+            std::to_underlying(PacketType::WorldPermissionsUpdate) + 1u)
             return false;
         for (std::size_t i = 0; i < PACKET_REGISTRATIONS.size(); ++i) {
             if (std::to_underlying(PACKET_REGISTRATIONS[i].first) != i)
@@ -795,17 +796,36 @@ std::expected<void, StarException> ClientContextUpdatePacket::write(DataStream& 
 WorldStartPacket::WorldStartPacket() : clientId(), localInterpolationMode() {}
 
 std::expected<void, StarException> WorldStartPacket::read(DataStream& ds) {
-    return read_packet_fields(ds, templateData, skyData, weatherData, playerStart, playerRespawn,
-                              respawnInWorld, worldProperties, dungeonIdGravity,
-                              dungeonIdBreathable, protectedDungeonIds, clientId,
-                              localInterpolationMode);
+    if (auto result = read_packet_fields(ds, templateData, skyData, weatherData, playerStart,
+                                         playerRespawn, respawnInWorld, worldProperties,
+                                         dungeonIdGravity, dungeonIdBreathable, protectedDungeonIds,
+                                         clientId, localInterpolationMode);
+        !result)
+        return result;
+    if (ds.stream_compatibility_version() >= 20) {
+        std::uint8_t build, interact, containers;
+        if (auto result = read_packet_fields(ds, build, interact, containers); !result)
+            return result;
+        if (build > 1 || interact > 1 || containers > 1)
+            return std::unexpected(StarPacketException("Invalid WorldStart permission flag"));
+        permissions = {build != 0, interact != 0, containers != 0};
+    } else {
+        permissions = {};
+    }
+    return {};
 }
 
 std::expected<void, StarException> WorldStartPacket::write(DataStream& ds) const {
-    return write_packet_fields(ds, templateData, skyData, weatherData, playerStart, playerRespawn,
-                               respawnInWorld, worldProperties, dungeonIdGravity,
-                               dungeonIdBreathable, protectedDungeonIds, clientId,
-                               localInterpolationMode);
+    if (auto result = write_packet_fields(ds, templateData, skyData, weatherData, playerStart,
+                                          playerRespawn, respawnInWorld, worldProperties,
+                                          dungeonIdGravity, dungeonIdBreathable,
+                                          protectedDungeonIds, clientId, localInterpolationMode);
+        !result)
+        return result;
+    if (ds.stream_compatibility_version() >= 20)
+        return write_packet_fields(ds, permissions.build, permissions.interact,
+                                   permissions.containers);
+    return {};
 }
 
 WorldStopPacket::WorldStopPacket() = default;
@@ -2092,6 +2112,32 @@ std::expected<void, StarException> UniverseMessageResponse::write(DataStream& ds
     if (auto encoded = write_message_response(ds, response); !encoded)
         return std::unexpected(std::move(encoded.error()));
     return ds.write(uuid);
+}
+
+WorldPermissionsUpdate::WorldPermissionsUpdate(WorldPermissionType permission, bool hasPermission)
+    : permission(permission),
+      hasPermission(hasPermission) {}
+
+std::expected<void, StarException> WorldPermissionsUpdate::read(DataStream& ds) {
+    if (ds.stream_compatibility_version() < 20)
+        return std::unexpected(StarPacketException("WorldPermissionsUpdate requires protocol 20"));
+    WorldPermissionType decoded;
+    std::uint8_t granted;
+    if (auto result = read_packet_fields(ds, decoded, granted); !result)
+        return result;
+    if (decoded > WorldPermissionType::Interact || granted > 1)
+        return std::unexpected(StarPacketException("Invalid WorldPermissionsUpdate payload"));
+    permission = decoded;
+    hasPermission = granted != 0;
+    return {};
+}
+
+std::expected<void, StarException> WorldPermissionsUpdate::write(DataStream& ds) const {
+    if (ds.stream_compatibility_version() < 20)
+        return std::unexpected(StarPacketException("WorldPermissionsUpdate requires protocol 20"));
+    if (permission > WorldPermissionType::Interact)
+        return std::unexpected(StarPacketException("Invalid WorldPermissionsUpdate permission"));
+    return write_packet_fields(ds, permission, hasPermission);
 }
 
 }  // namespace Star

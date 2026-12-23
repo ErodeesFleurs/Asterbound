@@ -5,7 +5,7 @@ import star.version;
 
 namespace Star {
 
-inline constexpr VersionNumber OPEN_PROTOCOL_VERSION = 18;
+inline constexpr VersionNumber OPEN_PROTOCOL_VERSION = 21;
 inline constexpr char STATUS_EFFECT_NAMES_CAPABILITY[] = "asterboundStatusEffectNames";
 inline constexpr char SUB_WORLD_RETIREMENT_CAPABILITY[] = "asterboundSubWorldRetirement";
 // Inbound framing only; it must not partition the world's replicated entity cache.
@@ -22,6 +22,11 @@ public:
         : version_(version),
           admin_(admin) {}
 
+    // Clamp only handshake offers. Explicit codec rules (including ANY_VERSION)
+    // and versioned recordings must retain their original version.
+    static constexpr VersionNumber select_version(VersionNumber offered) {
+        return std::min(offered, OPEN_PROTOCOL_VERSION);
+    }
     constexpr VersionNumber version() const {
         return version_;
     }
@@ -36,6 +41,12 @@ public:
     }
     constexpr bool supports_tile_replacement_damage() const {
         return version_ >= 7;
+    }
+    constexpr bool supports_effect_animator_back() const {
+        return version_ >= 19;
+    }
+    constexpr bool supports_world_permissions() const {
+        return version_ >= 20;
     }
     constexpr bool supports_status_effect_names() const {
         return statusEffectNames_;

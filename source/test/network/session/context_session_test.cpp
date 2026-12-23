@@ -157,7 +157,8 @@ struct LocalContextPeer {
 
 std::expected<LocalContextPeer, StarException>
 connect_local_peer(UniverseServer& server, Uuid const& uuid, String playerName = "Persistence Test",
-                   bool echoMainWorldBatch = false) {
+                   bool echoMainWorldBatch = false,
+                   JsonObject info = {{"openProtocolVersion", OPEN_PROTOCOL_VERSION}}) {
     auto [serverSocket, clientSocket] = LocalPacketSocket::open_pair();
     UniverseConnection wire(std::move(clientSocket));
     auto accepted =
@@ -192,7 +193,6 @@ connect_local_peer(UniverseServer& server, Uuid const& uuid, String playerName =
     auto allowed = as<ProtocolResponsePacket>(*response);
     if (!allowed || !allowed->allowed)
         return std::unexpected(StarException("Local context protocol rejected"));
-    JsonObject info{{"openProtocolVersion", OPEN_PROTOCOL_VERSION}};
     if (echoMainWorldBatch) {
         auto offered = allowed->info.get<bool>(MAIN_WORLD_BATCH_CAPABILITY, false);
         if (!offered)
@@ -208,11 +208,63 @@ connect_local_peer(UniverseServer& server, Uuid const& uuid, String playerName =
         return std::unexpected(std::move(response.error()));
     if (auto registered = accepted.get(); !registered)
         return std::unexpected(std::move(registered.error()));
+    if (auto failure = as<ConnectFailurePacket>(*response))
+        return std::unexpected(StarException(failure->reason.utf8()));
     auto success = as<ConnectSuccessPacket>(*response);
     if (!success)
         return std::unexpected(StarException("Local context login rejected"));
     return LocalContextPeer{std::move(wire), success->clientId};
 }
+
+const GameTestRegistration OPEN_PROTOCOL_NEGOTIATION(
+    "UniverseConnections", "SelectsPeerLayoutBeforeCapabilitiesAndStrictAdmission",
+    [](GameTest& fixture) {
+        auto& root = fixture.root();
+        TestDirectory directory(root.random());
+        ASSERT_TRUE(directory);
+        auto universe = UniverseServer::create(root, *directory);
+        ASSERT_TRUE(universe) << universe.error().what();
+        auto close = make_scope_exit([&] { EXPECT_TRUE((*universe)->close()); });
+        auto& server = **universe;
+        auto login = [&](JsonObject info) {
+            return connect_local_peer(server, Uuid(root.random()), "Protocol peer", false,
+                                      std::move(info));
+        };
+        for (auto offered : {18u, 19u, 20u, 21u, OPEN_PROTOCOL_VERSION + 1}) {
+            SCOPED_TRACE(offered);
+            auto peer = login({{"openProtocolVersion", offered}});
+            ASSERT_TRUE(peer) << peer.error().what();
+            auto context = UniverseServerPersistenceTestAccess::context(server, peer->id);
+            ASSERT_TRUE(context);
+            auto rules = context->net_rules();
+            EXPECT_EQ(rules.version(), std::min(offered, OPEN_PROTOCOL_VERSION));
+            EXPECT_EQ(rules.supports_effect_animator_back(), offered >= 19);
+            EXPECT_EQ(rules.supports_world_permissions(), offered >= 20);
+            EXPECT_FALSE(rules.supports_status_effect_names());
+            EXPECT_FALSE(rules.supports_sub_world_retirement());
+            ASSERT_TRUE(UniverseServerPersistenceTestAccess::disconnect(server, peer->id));
+        }
+
+        auto config = root.configuration();
+        ASSERT_TRUE(config);
+        auto settings = (*config)->get("connectionSettings");
+        ASSERT_TRUE(settings);
+        auto strict = settings->set("requireLatestVersion", true);
+        ASSERT_TRUE(strict);
+        ASSERT_TRUE((*config)->set("connectionSettings", *strict));
+        auto restore =
+            make_scope_exit([&] { EXPECT_TRUE((*config)->set("connectionSettings", *settings)); });
+        // Login failures are queued until the server loop drains closing connections.
+        ASSERT_TRUE(server.start());
+        for (auto info :
+             {JsonObject{}, JsonObject{{"openProtocolVersion", OPEN_PROTOCOL_VERSION - 1}},
+              JsonObject{{"openProtocolVersion", OPEN_PROTOCOL_VERSION}, {"legacy", true}}}) {
+            auto rejected = login(std::move(info));
+            ASSERT_FALSE(rejected);
+            EXPECT_TRUE(std::string_view(rejected.error().what()).contains("or later is required"))
+                << rejected.error().what();
+        }
+    });
 
 const GameTestRegistration MAIN_WORLD_BATCH(
     "UniverseConnections", "MainWorldBatchRequiresEchoAndOwnedFlatUpdates", [](GameTest& fixture) {

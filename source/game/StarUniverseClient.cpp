@@ -365,7 +365,7 @@ UniverseClient::connect(UniverseConnection connection, bool allowAssetsMismatch,
                 auto version = read_open_protocol_version(protocolResponse->info, 1);
                 if (!version)
                     return std::unexpected(std::move(version.error()));
-                peerVersion = *version;
+                peerVersion = NetCompatibilityRules::select_version(*version);
                 auto capability =
                     protocolResponse->info.get<bool>(STATUS_EFFECT_NAMES_CAPABILITY, false);
                 if (!capability)
@@ -440,8 +440,8 @@ UniverseClient::connect(UniverseConnection connection, bool allowAssetsMismatch,
                                                   mainPlayer_->ship_upgrades(),
                                                   mainPlayer_->log().intro_complete(), account);
         if (!legacyServer) {
-            JsonObject info{{"brand", "Asterbound"},
-                            {"openProtocolVersion", OPEN_PROTOCOL_VERSION}};
+            // Older servers use this value directly as their outbound layout.
+            JsonObject info{{"brand", "Asterbound"}, {"openProtocolVersion", rules.version()}};
             // Echo only a capability this server offered; numeric versions are not mutual feature flags.
             if (rules.supports_status_effect_names())
                 info.try_emplace(STATUS_EFFECT_NAMES_CAPABILITY, true);
@@ -524,9 +524,10 @@ UniverseClient::connect(UniverseConnection connection, bool allowAssetsMismatch,
             connection_ = std::move(connection);
             mainWorldBatch_ = mainWorldBatch;
             auto operation15 =
-                root_.logger().info("UniverseClient: Joined {} server as client {}",
-                                    legacyServer ? "Starbound" : "OpenStarbound-compatible",
-                                    success->clientId);
+                root_.logger()
+                    .info("UniverseClient: Joined {} server as client {} (Open protocol {})",
+                          legacyServer ? "Starbound" : "OpenStarbound-compatible",
+                          success->clientId, rules.version());
             if (!operation15)
                 return std::unexpected(std::move(operation15.error()));
             return {};

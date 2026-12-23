@@ -1579,10 +1579,19 @@ std::expected<bool, StarException> WorldClient::collect_liquid(List<Vec2I> const
     return true;
 }
 
-bool WorldClient::is_tile_protected(Vec2I const& pos) const {
-    if (!in_world()) {
+bool WorldClient::has_world_permission(WorldPermissionType permission) const {
+    if (!in_world())
+        return false;
+    if (permissions_.build || (!headless_ && mainPlayer_->is_admin()))
         return true;
-    }
+    return permissions_.interact &&
+           (permission == WorldPermissionType::Interact ||
+            (permission == WorldPermissionType::Containers && permissions_.containers));
+}
+
+bool WorldClient::is_tile_protected(Vec2I const& pos) const {
+    if (!has_world_permission(WorldPermissionType::Build))
+        return true;
 
     auto const& tile = worldState_.tiles->tile(pos);
     return protectedDungeonIds_.contains(tile.dungeonId);
@@ -1668,6 +1677,8 @@ WorldClient::initialize_world_(ContentSnapshot const& content,
     dungeonIdGravity_ = startPacket.dungeonIdGravity;
     dungeonIdBreathable_ = startPacket.dungeonIdBreathable;
     protectedDungeonIds_ = startPacket.protectedDungeonIds;
+    permissions_ = net_compatibility_rules().supports_world_permissions() ? startPacket.permissions
+                                                                          : WorldPermissions{};
 
     worldState_.set_geometry(WorldGeometry(worldState_.worldTemplate->size()));
 

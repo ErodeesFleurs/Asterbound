@@ -76,6 +76,8 @@ import star.collision_block;
 import star.damage_types;
 import star.world_geometry;
 import star.status_types;
+import star.status_controller;
+import star.networked_animator;
 import star.damage;
 import star.light_source;
 import star.entity;
@@ -138,6 +140,8 @@ import star.world_template;
 import star.terrain_database;
 import star.terrain_cache;
 import star.entity_factory;
+import star.npc;
+import star.npc_database;
 import star.player;
 import star.player_factory;
 import star.test_client_world;
@@ -3140,6 +3144,130 @@ const GameTestRegistration CLIENT_SNAPSHOTS_RETAIN_PRESENCE_ACROSS_CAMERA_TRANSI
                 EXPECT_EQ(wire.data(), retained.wire);
             }
         }
+    });
+
+const GameTestRegistration MIXED_PROTOCOL_STATUS_ANIMATORS(
+    "WorldSnapshot", "MixedProtocolsPartitionStatusAnimatorCreatesAndDeltas",
+    [](GameTest& fixture) {
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto overlay = File::relative_to(*directory, "assets");
+        ASSERT_TRUE(File::create_directory(overlay));
+        ASSERT_TRUE(write_test_assets(
+            overlay,
+            {{"snapshot.animation", R"({"lights":{"lamp":{}}})"},
+             {"snapshot-back.statuseffect",
+              R"({"name":"snapshot-back","animationConfig":"/snapshot.animation","includeBack":true})"},
+             {"snapshot-front.statuseffect",
+              R"({"name":"snapshot-front","animationConfig":"/snapshot.animation","includeBack":false})"}}));
+        auto root = create_private_overlay_root(fixture.root_settings(), *directory, overlay);
+        ASSERT_TRUE(root) << root.error().what();
+        auto created = create_scheduling_world(**root);
+        ASSERT_TRUE(created) << created.error().what();
+        auto& world = **created;
+        auto close = make_scope_exit([&] { EXPECT_TRUE(world.close()); });
+        Vec2F const center(1024, 1024);
+        constexpr ConnectionId A = MIN_CLIENT_CONNECTION_ID;
+        std::initializer_list<ConnectionId> const observers{A, A + 1, A + 2, A + 3, A + 4, A + 5};
+        constexpr std::array protocols{NetCompatibilityRules(18u),
+                                       NetCompatibilityRules(19u),
+                                       NetCompatibilityRules(20u),
+                                       NetCompatibilityRules(21u),
+                                       NetCompatibilityRules(21u).with_status_effect_names(true),
+                                       NetCompatibilityRules(21u).with_sub_world_retirement(true)};
+        for (auto id : observers) {
+            auto joined =
+                world.add_client(id, SpawnTargetPosition(center), true, false, protocols[id - A]);
+            ASSERT_TRUE(joined && *joined);
+            ASSERT_TRUE(
+                world.handle_incoming_packets(id,
+                                              {std::make_shared<WorldStartAcknowledgePacket>()}));
+            ASSERT_TRUE(world.get_outgoing_packets(id));
+        }
+
+        auto npcs = (*root)->content().get<NpcDatabase>();
+        auto factory = (*root)->content().get<EntityFactory>();
+        ASSERT_TRUE(npcs && factory);
+        auto variant = (*npcs)->generate_npc_variant("human", "villager", 1.0f, 1234, JsonObject{});
+        ASSERT_TRUE(variant) << variant.error().what();
+        auto npc = (*npcs)->create_npc(std::move(*variant));
+        ASSERT_TRUE(npc) << npc.error().what();
+        (*npc)->set_position(center);
+        ASSERT_TRUE(world.add_entity(*npc));
+        auto const entityId = (*npc)->entity_id();
+        auto& status = (*npc)->status_controller();
+        String const config = "/snapshot.animation";
+        auto animator = NetworkedAnimator::create(**root, config);
+        ASSERT_TRUE(animator) << animator.error().what();
+        std::array<std::shared_ptr<Npc>, protocols.size()> replicas;
+        auto publish = [&](String const& effect, bool full, bool includeBack) {
+            SCOPED_TRACE(effect.utf8());
+            ASSERT_TRUE(status.add_ephemeral_effect({effect, 60}));
+            auto count = status.active_unique_status_effect_summary().size();
+            auto sent = WorldServerTestAccess::snapshot_region(world, observers, center);
+            ASSERT_TRUE(sent) << sent.error().what();
+            std::array<std::shared_ptr<Packet>, protocols.size()> deliveries;
+            for (auto id : observers) {
+                SCOPED_TRACE(id);
+                std::size_t const i = id - A;
+                auto rules = protocols[i];
+                auto packets = world.get_outgoing_packets(id);
+                ASSERT_TRUE(packets) << packets.error().what();
+                std::optional<std::reference_wrapper<ByteArray const>> state;
+                for (auto const& packet : *packets) {
+                    if (auto create = as<EntityCreatePacket>(packet);
+                        create && create->entityId == entityId) {
+                        ASSERT_TRUE(full);
+                        auto entity = (*factory)->net_load_entity(create->entityType,
+                                                                  create->storeData, rules);
+                        ASSERT_TRUE(entity) << entity.error().what();
+                        replicas[i] = as<Npc>(*entity);
+                        state = std::cref(create->firstNetState);
+                    } else if (auto update = as<EntityUpdateSetPacket>(packet)) {
+                        auto delta = update->deltas.find_ref(entityId);
+                        if (!delta)
+                            continue;
+                        ASSERT_FALSE(full);
+                        state = std::cref(delta->get());
+                    } else {
+                        continue;
+                    }
+                    ASSERT_FALSE(deliveries[i]);
+                    deliveries[i] = packet;
+                }
+                ASSERT_TRUE(state && replicas[i]);
+                for (std::size_t j = 0; j < i; ++j) {
+                    // Retirement is universe-only. Status names change the entity wire.
+                    bool compatible = rules.version() == protocols[j].version() &&
+                                      rules.supports_status_effect_names() ==
+                                          protocols[j].supports_status_effect_names();
+                    EXPECT_EQ(deliveries[i] == deliveries[j], compatible);
+                }
+
+                // Both a full group and an incremental Add frame each child separately.
+                // Build that frame independently of the status codec, including its length.
+                DataStreamBuffer child;
+                child.set_stream_compatibility_version(rules);
+                ASSERT_TRUE(child.write(std::optional<String>(config)));
+                if (rules.version() >= 19)
+                    ASSERT_TRUE(child.write(includeBack));
+                ASSERT_TRUE((*animator)->net_store(child, rules));
+                DataStreamBuffer frame;
+                ASSERT_TRUE(frame.write(child.data()));
+                auto const& bytes = state->get();
+                ASSERT_FALSE(bytes.empty());
+                EXPECT_EQ(bytes.span().front(), static_cast<char>(full));
+                EXPECT_FALSE(std::ranges::search(bytes.span(), frame.span()).empty());
+                auto loaded = replicas[i]->read_net_state(bytes, 0, rules);
+                ASSERT_TRUE(loaded) << loaded.error().what();
+                auto& received = replicas[i]->status_controller();
+                EXPECT_EQ(received.active_unique_status_effect_summary().size(), count);
+                EXPECT_EQ(received.unique_status_effect_active(effect),
+                          rules.supports_status_effect_names());
+            }
+        };
+        ASSERT_NO_FATAL_FAILURE(publish("snapshot-back", true, true));
+        ASSERT_NO_FATAL_FAILURE(publish("snapshot-front", false, false));
     });
 
 const GameTestRegistration WINDOW_SUBSCRIPTIONS(

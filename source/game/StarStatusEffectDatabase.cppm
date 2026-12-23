@@ -27,6 +27,7 @@ struct UniqueStatusEffectConfig {
     float defaultDuration;
     StringList scripts;
     unsigned scriptDelta;
+    bool includeBack = false;
     std::optional<String> animationConfig;
 
     String label;

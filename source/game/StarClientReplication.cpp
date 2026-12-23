@@ -1275,6 +1275,23 @@ WorldClient::handle_incoming_packets(std::span<std::shared_ptr<Packet> const> pa
         } else if (auto updateTileProtection = as<UpdateTileProtectionPacket>(packet)) {
             set_tile_protection_(updateTileProtection->dungeonId,
                                  updateTileProtection->isProtected);
+        } else if (auto update = as<WorldPermissionsUpdate>(packet)) {
+            if (!net_compatibility_rules().supports_world_permissions())
+                return std::unexpected(
+                    WorldClientException("WorldPermissionsUpdate requires protocol 20"));
+            switch (update->permission) {
+                case WorldPermissionType::Build:
+                    permissions_.build = update->hasPermission;
+                    break;
+                case WorldPermissionType::Containers:
+                    permissions_.containers = update->hasPermission;
+                    break;
+                case WorldPermissionType::Interact:
+                    permissions_.interact = update->hasPermission;
+                    break;
+                default:
+                    return std::unexpected(WorldClientException("Invalid world permission"));
+            }
         } else if (auto setDungeonGravity = as<SetDungeonGravityPacket>(packet)) {
             if (setDungeonGravity->gravity) {
                 dungeonIdGravity_[setDungeonGravity->dungeonId] = *setDungeonGravity->gravity;

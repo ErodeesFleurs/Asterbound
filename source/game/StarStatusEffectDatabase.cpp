@@ -88,6 +88,10 @@ std::expected<UniqueStatusEffectConfig, StarException> parse_unique_effect(Json 
     if (!icon)
         return std::unexpected(std::move(icon.error()));
     effect.icon = std::move(*icon);
+    auto includeBack = config.get<bool>("includeBack", false);
+    if (!includeBack)
+        return std::unexpected(std::move(includeBack.error()));
+    effect.includeBack = *includeBack;
     return effect;
 }
 

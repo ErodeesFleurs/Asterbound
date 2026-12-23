@@ -245,7 +245,7 @@ private:
     struct EffectAnimator : public NetElement {
         explicit EffectAnimator(Root& root);
         [[nodiscard]] static std::expected<std::shared_ptr<EffectAnimator>, StarException>
-        create(Root& root, std::optional<String> animationConfig = {});
+        create(Root& root, String animationConfig, bool includeBack);
 
         void init_net_version(std::optional<std::reference_wrapper<NetElementVersion const>>
                                   version = std::nullopt) override;
@@ -271,6 +271,7 @@ private:
 
         Root& root;
         std::optional<String> animationConfig;
+        bool includeBack = false;
         std::shared_ptr<NetworkedAnimator> animator;
         NetworkedAnimator::DynamicTarget dynamicTarget;
     };
@@ -427,7 +428,6 @@ private:
     bool appliesWeatherStatusEffects_;
     GameTimer environmentStatusEffectUpdateTimer_;
 
-    std::optional<String> primaryAnimationConfig_;
     StatScript primaryScript_;
     Directives primaryDirectives_;
     EffectAnimatorGroup::ElementId primaryAnimatorId_;

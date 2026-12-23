@@ -136,7 +136,7 @@ std::expected<void, StarException> StatusPropertyMap::read_net_delta(DataStream&
 StatusController::StatusController(ConstructionKey, Root& root)
     : root_(root),
       uniqueEffectMetadata_([] { return UniqueEffectMetadata::create(); }),
-      effectAnimators_([&root] { return EffectAnimator::create(root); }),
+      effectAnimators_([&root] { return std::make_shared<EffectAnimator>(root); }),
       primaryScript_(root),
       primaryAnimatorId_(EffectAnimatorGroup::NULL_ELEMENT_ID) {}
 
@@ -177,7 +177,6 @@ std::expected<void, StarException> StatusController::configure_(Json const& conf
     auto animation = config.opt<String>("primaryAnimationConfig");
     if (!animation)
         return std::unexpected(std::move(animation.error()));
-    primaryAnimationConfig_ = std::move(*animation);
     auto scriptsJson = config.get("primaryScriptSources", JsonArray());
     if (!scriptsJson)
         return std::unexpected(std::move(scriptsJson.error()));
@@ -209,8 +208,11 @@ std::expected<void, StarException> StatusController::configure_(Json const& conf
     toolUsageSuppressed_.set_compatibility_version(12);
     if (auto result = netGroup_.add_net_element(toolUsageSuppressed_); !result)
         return std::unexpected(std::move(result.error()));
-    if (primaryAnimationConfig_) {
-        auto animator = EffectAnimator::create(root_, primaryAnimationConfig_);
+    if (*animation) {
+        auto includeBack = config.get<bool>("primaryAnimationIncludeBack", false);
+        if (!includeBack)
+            return std::unexpected(std::move(includeBack.error()));
+        auto animator = EffectAnimator::create(root_, std::move(**animation), *includeBack);
         if (!animator)
             return std::unexpected(std::move(animator.error()));
         auto id = effectAnimators_.add_net_element(std::move(*animator));
@@ -1268,20 +1270,14 @@ MessageResponseResult StatusController::receive_message(String const& message, b
 StatusController::EffectAnimator::EffectAnimator(Root& root) : root(root) {}
 
 std::expected<std::shared_ptr<StatusController::EffectAnimator>, StarException>
-StatusController::EffectAnimator::create(Root& root, std::optional<String> config) {
+StatusController::EffectAnimator::create(Root& root, String config, bool includeBack) {
+    auto animator = NetworkedAnimator::create(root, config);
+    if (!animator)
+        return std::unexpected(std::move(animator.error()));
     auto result = std::make_shared<EffectAnimator>(root);
     result->animationConfig = std::move(config);
-    if (result->animationConfig) {
-        auto animator = NetworkedAnimator::create(root, *result->animationConfig);
-        if (!animator)
-            return std::unexpected(std::move(animator.error()));
-        result->animator = std::move(*animator);
-    } else {
-        auto animator = NetworkedAnimator::create(root);
-        if (!animator)
-            return std::unexpected(std::move(animator.error()));
-        result->animator = std::move(*animator);
-    }
+    result->includeBack = includeBack;
+    result->animator = std::move(*animator);
     return result;
 }
 
@@ -1296,6 +1292,10 @@ StatusController::EffectAnimator::net_store(DataStream& ds, NetCompatibilityRule
         return {};
     if (auto result = ds.write(animationConfig); !result)
         return std::unexpected(std::move(result.error()));
+    if (rules.supports_effect_animator_back()) {
+        if (auto result = ds.write(includeBack); !result)
+            return std::unexpected(std::move(result.error()));
+    }
     return animator->net_store(ds, rules);
 }
 
@@ -1305,17 +1305,17 @@ StatusController::EffectAnimator::net_load(DataStream& ds, NetCompatibilityRules
         return {};
     if (auto result = ds.read(animationConfig); !result)
         return std::unexpected(std::move(result.error()));
-    if (animationConfig) {
-        auto created = NetworkedAnimator::create(root, *animationConfig);
-        if (!created)
-            return std::unexpected(std::move(created.error()));
-        animator = std::move(*created);
+    if (rules.supports_effect_animator_back()) {
+        if (auto result = ds.read(includeBack); !result)
+            return std::unexpected(std::move(result.error()));
     } else {
-        auto created = NetworkedAnimator::create(root);
-        if (!created)
-            return std::unexpected(std::move(created.error()));
-        animator = std::move(*created);
+        includeBack = false;
     }
+    auto created = animationConfig ? NetworkedAnimator::create(root, *animationConfig)
+                                   : NetworkedAnimator::create(root);
+    if (!created)
+        return std::unexpected(std::move(created.error()));
+    animator = std::move(*created);
     return animator->net_load(ds, rules);
 }
 
@@ -1604,7 +1604,8 @@ StatusController::add_unique_effect_(UniqueStatusEffect const& effect, bool ephe
         script.set_update_delta(definition.scriptDelta);
     }
     if (definition.animationConfig) {
-        auto animator = EffectAnimator::create(root_, definition.animationConfig);
+        auto animator =
+            EffectAnimator::create(root_, *definition.animationConfig, definition.includeBack);
         if (!animator)
             return failed(std::move(animator.error()));
         instance->animator = std::move(*animator);

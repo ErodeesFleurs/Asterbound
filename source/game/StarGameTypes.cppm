@@ -98,6 +98,15 @@ inline constexpr auto RARITY_NAMES =
         {Rarity::Essential, "essential"},
     }));
 
+// Update IDs differ from the field order in WorldStart.
+enum class WorldPermissionType : std::uint8_t { Build = 0, Containers = 1, Interact = 2 };
+
+struct WorldPermissions {
+    bool build = true;
+    bool interact = true;
+    bool containers = true;
+};
+
 // Transformation from tile space to pixel space.  Number of pixels in 1.0
 // distance (one tile).
 inline constexpr unsigned TILE_PIXELS = 8;
@@ -285,6 +294,8 @@ using ::Star::PortraitMode;
 using ::Star::PORTRAIT_MODE_NAMES;
 using ::Star::Rarity;
 using ::Star::RARITY_NAMES;
+using ::Star::WorldPermissionType;
+using ::Star::WorldPermissions;
 using ::Star::TILE_PIXELS;
 using ::Star::GameTiming;
 using ::Star::SYSTEM_WORLD_TIME_STEP;

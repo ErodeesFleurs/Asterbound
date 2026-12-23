@@ -47,7 +47,9 @@ export module star.world_replay;
 
 export namespace Star {
 
-inline constexpr std::uint32_t WORLD_REPLAY_FORMAT_VERSION = 1;
+// Packet blobs use the current stream layout. Version 1 predates the
+// WorldStart permission suffix and cannot be decoded with that layout.
+inline constexpr std::uint32_t WORLD_REPLAY_FORMAT_VERSION = 2;
 
 struct WorldReplayRandomState {
     std::array<std::uint32_t, 256> data{};

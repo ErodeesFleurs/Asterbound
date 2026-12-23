@@ -206,7 +206,7 @@ TEST(UniverseConnections, HandshakeVersionRange) {
 }
 
 TEST(UniverseConnections, PacketNamesPreserveWireAndLuaSpelling) {
-    for (unsigned wire = 0; wire <= std::to_underlying(PacketType::UniverseMessageResponse);
+    for (unsigned wire = 0; wire <= std::to_underlying(PacketType::WorldPermissionsUpdate);
          ++wire) {
         auto type = static_cast<PacketType>(wire);
         auto name = packet_type_name(type);
@@ -251,7 +251,7 @@ TEST(UniverseConnections, PacketNamesPreserveWireAndLuaSpelling) {
     test_check(!invalid && invalid.error().is<UnicodeException>(), "reject malformed UTF-8 names");
     RandomService random(473);
     RandomService reference(473);
-    for (unsigned wire : {std::to_underlying(PacketType::UniverseMessageResponse) + 1u, 255u}) {
+    for (unsigned wire : {std::to_underlying(PacketType::WorldPermissionsUpdate) + 1u, 255u}) {
         auto type = static_cast<PacketType>(wire);
         auto unnamed = packet_type_name(type);
         test_check(!unnamed && unnamed.error().is<MapException>(), "invalid wire ID has no name");
@@ -335,6 +335,115 @@ TEST(UniverseConnections, PacketFactoryPreservesOutgoingIdentityDraws) {
     static_cast<void>(Uuid(reference));
     test_check(random.next_u64() == reference.next_u64(),
                "invalid JSON still consumes the historical draw");
+}
+
+TEST(PacketWire, WorldStartAppendsPermissionsOnlyFromProtocol20) {
+    WorldStartPacket start;
+    start.respawnInWorld = true;
+    start.clientId = 0x1234;
+    start.localInterpolationMode = true;
+    DataStreamBuffer legacy;
+    legacy.set_stream_compatibility_version(LEGACY_VERSION);
+    ASSERT_TRUE(start.write(legacy));
+    ASSERT_GE(legacy.size(), 3u);
+    auto legacySuffix = hex_decode("123401");
+    EXPECT_TRUE(std::ranges::equal(legacy.span().last(3), legacySuffix.span()));
+
+    WorldStartPacket decoded;
+    for (VersionNumber version : {20u, 18u, 21u, 19u, 0u}) {
+        SCOPED_TRACE(version);
+        start.permissions = {false, version == 20, true};
+        DataStreamBuffer wire;
+        wire.set_stream_compatibility_version(version);
+        ASSERT_TRUE(start.write(wire));
+        auto prefixSize = legacy.size();
+        ASSERT_EQ(wire.size(), prefixSize + (version >= 20 ? 3u : 0u));
+        EXPECT_TRUE(std::ranges::equal(wire.span().first(prefixSize), legacy.span()));
+        if (version >= 20) {
+            auto suffix = hex_decode(version == 20 ? "000101" : "000001");
+            EXPECT_TRUE(std::ranges::equal(wire.span().last(3), suffix.span()));
+            for (std::size_t count = 0; count < 3; ++count) {
+                DataStreamReader truncated(wire.span().first(prefixSize + count));
+                truncated.set_stream_compatibility_version(version);
+                EXPECT_FALSE(decoded.read(truncated));
+            }
+        }
+        DataStreamReader input(wire.span());
+        input.set_stream_compatibility_version(version);
+        ASSERT_TRUE(decoded.read(input));
+        EXPECT_EQ(input.remaining(), 0u);
+        EXPECT_EQ(decoded.clientId, 0x1234);
+        EXPECT_TRUE(decoded.localInterpolationMode);
+        EXPECT_EQ(decoded.permissions.build, version < 20);
+        EXPECT_EQ(decoded.permissions.interact, version != 21);
+        EXPECT_TRUE(decoded.permissions.containers);
+    }
+
+    legacy.set_stream_compatibility_version(20);
+    ASSERT_TRUE(legacy.write<std::uint8_t>(1));
+    ASSERT_TRUE(legacy.write<std::uint8_t>(2));
+    ASSERT_TRUE(legacy.write<std::uint8_t>(0));
+    ASSERT_TRUE(legacy.seek(0));
+    EXPECT_FALSE(decoded.read(legacy));
+}
+
+TEST(PacketWire, WorldPermissionsUpdateUsesOrderedByteIdsInSubworlds) {
+    auto build = std::make_shared<WorldPermissionsUpdate>(WorldPermissionType::Build, false);
+    auto containers =
+        std::make_shared<WorldPermissionsUpdate>(WorldPermissionType::Containers, true);
+    auto interact = std::make_shared<WorldPermissionsUpdate>(WorldPermissionType::Interact, false);
+    ClientSubWorldPackets group(7, {build, containers, interact});
+    auto bytes = hex_decode("000700000003510000510101510200");
+    for (VersionNumber version : {20u, 21u}) {
+        SCOPED_TRACE(version);
+        DataStreamBuffer wire;
+        wire.set_stream_compatibility_version(version);
+        ASSERT_TRUE(group.write(wire));
+        EXPECT_EQ(wire.data(), bytes);
+        DataStreamReader input(bytes.span());
+        input.set_stream_compatibility_version(version);
+        ClientSubWorldPackets decoded;
+        ASSERT_TRUE(decoded.read(input));
+        EXPECT_EQ(input.remaining(), 0u);
+        EXPECT_EQ(decoded.subWorldId, 7u);
+        ASSERT_EQ(decoded.packets.size(), group.packets.size());
+        for (std::size_t i = 0; i < decoded.packets.size(); ++i) {
+            auto update = as<WorldPermissionsUpdate>(decoded.packets[i]);
+            ASSERT_TRUE(update);
+            auto original = as<WorldPermissionsUpdate>(group.packets[i]);
+            EXPECT_EQ(update->permission, original->permission);
+            EXPECT_EQ(update->hasPermission, original->hasPermission);
+        }
+    }
+    for (VersionNumber version : {0u, 18u, 19u}) {
+        SCOPED_TRACE(version);
+        DataStreamReader input(bytes.span());
+        input.set_stream_compatibility_version(version);
+        ClientSubWorldPackets decoded;
+        EXPECT_FALSE(decoded.read(input));
+        DataStreamBuffer wire;
+        wire.set_stream_compatibility_version(version);
+        EXPECT_FALSE(build->write(wire));
+        EXPECT_TRUE(wire.empty());
+    }
+}
+
+TEST(PacketWire, WorldPermissionsUpdateRejectsInvalidFieldsBeforePublishing) {
+    WorldPermissionsUpdate update(WorldPermissionType::Interact, true);
+    for (auto hex : {"", "00", "0301", "ff00", "0002"}) {
+        SCOPED_TRACE(hex);
+        auto bytes = hex_decode(hex);
+        DataStreamReader input(bytes.span());
+        input.set_stream_compatibility_version(20);
+        EXPECT_FALSE(update.read(input));
+        EXPECT_EQ(update.permission, WorldPermissionType::Interact);
+        EXPECT_TRUE(update.hasPermission);
+    }
+    update.permission = static_cast<WorldPermissionType>(3);
+    DataStreamBuffer wire;
+    wire.set_stream_compatibility_version(21);
+    EXPECT_FALSE(update.write(wire));
+    EXPECT_TRUE(wire.empty());
 }
 
 TEST(UniverseConnections, SubworldPacketReadReplacesOnlyCompleteGroup) {

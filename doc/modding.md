@@ -17,16 +17,28 @@ Asterbound is the current product; OpenStarbound is the upstream and compatibili
 
 | Boundary | Current contract |
 | --- | --- |
-| Network versions | Starbound protocol `747`, OpenStarbound extension protocol `18`, stream version `18` |
-| Handshake | `brand = "Asterbound"`; existing `openProtocolVersion`, compression negotiation and packet IDs; optional status-effect name capability |
+| Network versions | Starbound protocol `747`, OpenStarbound extension and stream version up to `21` |
+| Handshake | `brand = "Asterbound"`; `openProtocolVersion`, compression negotiation and optional capabilities |
 | Mod/resource identity | `asterbound_base`, `asterbound_compat`; owned virtual paths use `asterbound`, while entity IDs remain unchanged |
 | Script/input identity | Existing `OpenStarbound` script-context names and the `opensb` input group |
 | Public protocol APIs | `clientOpenProtocolVersion` / `serverOpenProtocolVersion` |
 | Save identifiers | `SBVJ01` save header and `World4` world identifier |
 
-The handshake does not negotiate a common minimum version. A matching version
-does not guarantee identical assets, save compatibility or support for future
-implementations. The `openstarbound/` reference paths remain stable.
+The server advertises its maximum extension version. The client replies with
+the lower of the two versions. Neither endpoint selects layouts above its own
+maximum. Forced vanilla connections use version `0`; `requireLatestVersion`
+rejects downgraded sessions, including explicit legacy requests. A matching
+version does not guarantee identical assets or save compatibility.
+
+| Extension | Wire changes since 18 |
+| --- | --- |
+| 19 | Status effect animators carry `includeBack` after the animation config. |
+| 20 | `WorldStart` carries build, interaction and container permissions. `WorldPermissionsUpdate` changes one permission for that world. |
+| 21 | Same field layout as 20 in OpenStarbound v0.1.16; no string transcoding. |
+
+Asterbound-only features such as status-effect names, subworld retirement and
+main-world batching still require separate capability agreement. Changing the
+extension number alone does not enable them.
 
 Save migration versions (including mod sub-versions) are unsigned 32-bit
 integers, from `0` through `4294967295`. Out-of-range script filename components

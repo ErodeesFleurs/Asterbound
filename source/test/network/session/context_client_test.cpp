@@ -38,6 +38,7 @@ import star.uuid;
 import star.vehicle;
 import star.warping;
 import star.world_client;
+import star.world_client_state;
 import star.world_storage;
 import star.world_template;
 #include "gtest/gtest.h"
@@ -414,6 +415,49 @@ std::expected<std::shared_ptr<WorldStartPacket>, StarException> world_start_pack
     start->templateData = std::move(*data);
     return start;
 }
+
+const GameTestRegistration SUB_WORLD_PERMISSIONS(
+    "WorldClientTest", "WorldPermissionsFollowSubworldStartAndOrderedUpdates",
+    [](GameTest& fixture) {
+        auto& root = fixture.root();
+        TestDirectory directory(root.random());
+        ASSERT_TRUE(directory);
+        auto universe = UniverseClient::create(root, {}, {}, *directory);
+        ASSERT_TRUE(universe) << universe.error().what();
+        auto client = WorldClient::create(root, MIN_CLIENT_SUB_WORLD_ID, **universe);
+        ASSERT_TRUE(client) << client.error().what();
+        auto& world = **client;
+        auto close = make_scope_exit([&] { EXPECT_TRUE(world.close()); });
+        auto start = world_start_packet(root);
+        ASSERT_TRUE(start) << start.error().what();
+        (*start)->permissions = {false, false, true};
+        world.client_state().set_net_compatibility_rules(NetCompatibilityRules(20u));
+        ASSERT_TRUE(world.handle_incoming_packets({*start}));
+        EXPECT_TRUE(world.is_tile_protected({1, 1}));
+        EXPECT_FALSE(world.has_world_permission(WorldPermissionType::Containers));
+        auto grantInteract =
+            std::make_shared<WorldPermissionsUpdate>(WorldPermissionType::Interact, true);
+        ASSERT_TRUE(world.handle_incoming_packets({grantInteract}));
+        EXPECT_TRUE(world.has_world_permission(WorldPermissionType::Containers));
+        EXPECT_TRUE(world.is_tile_protected({1, 1}));
+        auto denyContainers =
+            std::make_shared<WorldPermissionsUpdate>(WorldPermissionType::Containers, false);
+        ASSERT_TRUE(world.handle_incoming_packets({denyContainers}));
+        EXPECT_TRUE(world.has_world_permission(WorldPermissionType::Interact));
+        EXPECT_FALSE(world.has_world_permission(WorldPermissionType::Containers));
+        auto grantBuild =
+            std::make_shared<WorldPermissionsUpdate>(WorldPermissionType::Build, true);
+        ASSERT_TRUE(world.handle_incoming_packets({grantBuild}));
+        EXPECT_FALSE(world.is_tile_protected({1, 1}));
+        EXPECT_TRUE(world.has_world_permission(WorldPermissionType::Containers));
+
+        world.client_state().set_net_compatibility_rules(NetCompatibilityRules(19u));
+        ASSERT_TRUE(world.handle_incoming_packets({*start}));
+        EXPECT_FALSE(world.is_tile_protected({1, 1}));
+        EXPECT_FALSE(world.handle_incoming_packets(
+            {std::make_shared<WorldPermissionsUpdate>(WorldPermissionType::Build, false)}));
+        EXPECT_FALSE(world.is_tile_protected({1, 1}));
+    });
 
 const GameTestRegistration WORLD_CLIENT_STATE_UPDATE_PERIOD(
     "WorldClientTest", "ChecksStatePeriodAtFirstUpdateAndSendsEmptyHeartbeats",

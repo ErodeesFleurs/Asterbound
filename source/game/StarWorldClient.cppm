@@ -336,6 +336,7 @@ public:
     [[nodiscard]] std::expected<RpcPromise<Json>, StarException>
     send_entity_message(std::variant<EntityId, String> const& entity, String const& message,
                         JsonArray const& args = {}) override;
+    bool has_world_permission(WorldPermissionType permission) const;
     bool is_tile_protected(Vec2I const& pos) const override;
     [[nodiscard]] std::expected<StringMap<LuaCallbacks>, StarException>
     lua_thread_callbacks() const override;
@@ -996,6 +997,7 @@ private:
     HashMap<DungeonId, float> dungeonIdGravity_;
     HashMap<DungeonId, bool> dungeonIdBreathable_;
     StableHashSet<DungeonId> protectedDungeonIds_;
+    WorldPermissions permissions_;
 
     List<PhysicsForceRegion> forceRegions_;
 

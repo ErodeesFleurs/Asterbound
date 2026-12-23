@@ -714,6 +714,25 @@ const GameTestRegistration HIGHLIGHT_SETTINGS_ASSET_INVALIDATION(
         ASSERT_TRUE(tick());
     });
 
+const GameTestRegistration WORLD_BUILD_PERMISSION(
+    "WorldClientTest", "WorldPermissionsAdminBypassesBuildButNotDungeonProtection",
+    [](GameTest& fixture) {
+        TestClientWorld scene(fixture.root());
+        auto started = scene.start();
+        ASSERT_TRUE(started) << started.error().what();
+        auto& world = *scene.world();
+        Vec2I const target{64, 64};
+        auto deny = std::make_shared<WorldPermissionsUpdate>(WorldPermissionType::Build, false);
+        ASSERT_TRUE(world.handle_incoming_packets({deny}));
+        EXPECT_FALSE(world.is_tile_protected(target));
+        scene.player().set_admin(false);
+        EXPECT_TRUE(world.is_tile_protected(target));
+        scene.player().set_admin(true);
+        auto protect = std::make_shared<UpdateTileProtectionPacket>(world.dungeon_id(target), true);
+        ASSERT_TRUE(world.handle_incoming_packets({protect}));
+        EXPECT_TRUE(world.is_tile_protected(target));
+    });
+
 const GameTestRegistration TILE_ARRAY_PATCH_AND_RESEND(
     "WorldClientTest", "TileArrayPatchesPreserveOtherCellsAndFullResendResetsDamage",
     [](GameTest& fixture) {

@@ -201,7 +201,8 @@ enum class PacketType : std::uint8_t {
     LogMapUpdate,
 
     UniverseMessage,
-    UniverseMessageResponse
+    UniverseMessageResponse,
+    WorldPermissionsUpdate
 };
 [[nodiscard]] std::expected<std::string_view, StarException> packet_type_name(PacketType type);
 [[nodiscard]] std::expected<PacketType, StarException> packet_type_from_name(StringView name);
@@ -551,6 +552,7 @@ struct WorldStartPacket : TypedPacket<WorldStartPacket, PacketType::WorldStart> 
     Json worldProperties;
     ConnectionId clientId;
     bool localInterpolationMode;
+    WorldPermissions permissions;
 };
 
 // Sent when a client is leaving a world
@@ -1278,6 +1280,18 @@ struct UniverseMessageResponse
     std::expected<Json, String> response;
     Uuid uuid;
 };
+
+struct WorldPermissionsUpdate
+    : TypedPacket<WorldPermissionsUpdate, PacketType::WorldPermissionsUpdate> {
+    WorldPermissionsUpdate() = default;
+    WorldPermissionsUpdate(WorldPermissionType permission, bool hasPermission);
+
+    [[nodiscard]] std::expected<void, StarException> read(DataStream& ds) override;
+    [[nodiscard]] std::expected<void, StarException> write(DataStream& ds) const override;
+
+    WorldPermissionType permission = WorldPermissionType::Build;
+    bool hasPermission = true;
+};
 }  // namespace Star
 
 export module star.net_packets;
@@ -1377,4 +1391,5 @@ using ::Star::NotifyWorldLoad;
 using ::Star::LogMapUpdate;
 using ::Star::UniverseMessage;
 using ::Star::UniverseMessageResponse;
+using ::Star::WorldPermissionsUpdate;
 }  // namespace Star
