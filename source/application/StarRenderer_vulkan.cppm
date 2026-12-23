@@ -81,6 +81,7 @@ public:
     std::expected<void, StarException> start_frame() override;
     std::expected<void, StarException> finish_frame() override;
 private:
+    std::expected<void, StarException> publish_texture(String const&, ImageView const&) override;
     struct State;
     struct FrameCapture;
     std::expected<bool, StarException>

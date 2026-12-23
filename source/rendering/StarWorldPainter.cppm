@@ -117,15 +117,17 @@ private:
     [[nodiscard]] std::expected<void, StarException>
     refresh_resources_(ContentSnapshot const& content);
     [[nodiscard]] std::expected<void, StarException> initialize_(Assets const& assets);
-    struct LightTextureState {
+    struct LightPublication {
         std::optional<LightmapRevision> revision;
         List<LightmapPreview> previews;
         std::uint64_t liquidRevision = 0;
+        bool neutralBound = false;
+    };
+    struct LightTextureState {
         std::optional<bool> lightEnabled;
         std::optional<float> multiplier;
         std::optional<Vec2F> scale;
         std::optional<Vec2F> offset;
-        bool neutralBound = false;
         std::optional<bool> enhancedLighting;
         std::optional<bool> terrainShadows;
         std::optional<bool> terrainBounce;
@@ -240,6 +242,7 @@ private:
     std::shared_ptr<EnvironmentPainter> environmentPainter_;
     std::shared_ptr<TilePainter> tilePainter_;
     std::uint64_t surfaceEffectRevision_ = 0;
+    LightPublication lightPublication_;
     LightTextureState worldLight_;
     LightTextureState reflectionLight_;
     LightTextureState waterLight_;

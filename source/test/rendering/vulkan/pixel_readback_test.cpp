@@ -591,6 +591,159 @@ TEST_F(VulkanRendererRegression, ThreadedEffectTextureSnapshotsSlotLayoutChanges
     verifyUpload(Image::filled({1, 1}, {255, 0, 0, 255}, PixelFormat::BGRA32), {0, 0, 255, 255});
 }
 
+TEST_F(VulkanRendererRegression, ThreadedSharedTextureSnapshotsOneUploadForTwoEffects) {
+    MainThreadDispatcher dispatcher;
+    ThreadedRenderer threaded(renderer, dispatcher);
+    checked(threaded.load_config(json(R"({"textures":{"mod.mask":{
+        "textureAddressing":"wrap","scriptable":true}}})")));
+    EXPECT_TRUE(threaded.shared_texture_scriptable("mod.mask"));
+    EXPECT_FALSE(threaded.shared_texture_scriptable("lightMap"));
+    effect(threaded, "first", json(R"({"effectTextures":{"mod.mask":{
+        "textureUniform":"maskA","textureSizeUniform":"sizeA"}}})"),
+           "outColor = sizeA.x == 2 ? texture(maskA, vec2(1.25, 0.5)) : vec4(0);");
+    effect(threaded, "second", json(R"({"effectTextures":{"mod.mask":{
+        "textureUniform":"maskB","textureSizeUniform":"sizeB"}}})"),
+           "outColor = texelFetch(maskB, ivec2(sizeB) - 1, 0);");
+
+    auto& copies = vk.lightMapUploads.emplace();
+    checked(threaded.start_frame());
+    auto source = Image::filled({2, 1}, {255, 0, 0, 255});
+    source.set32(1, 0, {0, 255, 0, 255});
+    checked(threaded.set_shared_texture("mod.mask", source));
+    source = Image();
+    auto stripe = [&](unsigned i) {
+        threaded.render(
+            RenderQuad(RectF(i * WIDTH / 3, 0, (i + 1) * WIDTH / 3, HEIGHT), Vec4B::filled(255)));
+    };
+    ASSERT_TRUE(checked(threaded.switch_effect_config("first")));
+    stripe(0);
+    ASSERT_TRUE(checked(threaded.switch_effect_config("second")));
+    stripe(1);
+    auto blue = float_image({1, 2}, std::array<RgbF, 2>{{{1, 1, 1}, {0, 0, 1}}});
+    ImageView invalid(blue);
+    invalid.data = invalid.data.first(1);
+    EXPECT_FALSE(threaded.set_shared_texture("mod.mask", invalid));
+    EXPECT_FALSE(threaded.set_shared_texture("mod.Mask", blue));
+    checked(threaded.set_shared_texture("mod.mask", blue));
+    stripe(2);
+    checked(threaded.finish_frame());
+    auto ticket = threaded.frame_ticket();
+    checked(threaded.consume_frame(ticket));
+    auto frame = present_pixels();
+    checked(threaded.retire(ticket));
+    expect_pixel(frame, WIDTH, WIDTH / 6, 4, {255, 0, 0, 255});
+    expect_pixel(frame, WIDTH, WIDTH / 2, 4, {0, 255, 0, 255});
+    expect_pixel(frame, WIDTH, 5 * WIDTH / 6, 4, {0, 0, 255, 255});
+    EXPECT_EQ(std::ranges::count_if(copies,
+                                    [](auto const& copy) {
+                                        return copy.region.imageExtent.width == 2 &&
+                                               copy.region.imageExtent.height == 1;
+                                    }),
+              1);
+    EXPECT_EQ(std::ranges::count_if(copies,
+                                    [](auto const& copy) {
+                                        return copy.region.imageExtent.width == 1 &&
+                                               copy.region.imageExtent.height == 2;
+                                    }),
+              1);
+}
+
+TEST_F(VulkanRendererRegression, SharedTextureLazyInitializationReloadAndRemoval) {
+    auto ledger = std::make_shared<ResourceLedger>();
+    checked(renderer->set_resource_budget(ResourceBudget{}, ledger));
+    auto config = json(R"({"textures":{
+        "unused":{"initialSize":[1024,1024]},"mask":{"initialSize":[3,2],"scriptable":true}}})");
+    auto install = [&](Json const& settings) {
+        checked(renderer->load_config(settings));
+        effect("probe", json(R"({"effectTextures":{"mask":{
+            "textureUniform":"maskImage","textureSizeUniform":"maskSize"}}})"),
+               "vec4 s = texelFetch(maskImage, ivec2(0), 0);"
+               "outColor = vec4(s.r, s.a, maskSize.x / 3.0, 1);");
+    };
+    auto draw = [&](Pixel expected) {
+        checked(renderer->start_frame());
+        select("probe");
+        quad(WIDTH, HEIGHT);
+        expect_pixel(pixels(), WIDTH, 8, 8, expected);
+    };
+    install(config);
+    EXPECT_EQ(ledger->usage().textureBytes, 0u);
+    draw({0, 0, 255, 255});
+    EXPECT_EQ(ledger->usage().textureBytes, 3 * 2 * 4u);
+    auto red = Image::filled({1, 1}, {255, 0, 0, 255});
+    checked(renderer->set_shared_texture("mask", red));
+    for (auto invalid :
+         {R"({"":{"initialSize":[1,1]}})", R"({"bad key":{}})", R"({"bad":{"initialSize":[0,2]}})",
+          R"({"bad":{"initialSize":[-1,2]}})", R"({"bad":{"initialSize":[1.5,2]}})",
+          R"({"bad":{"initialSize":[1]}})", R"({"bad":{"initialSize":[4294967296,1]}})",
+          R"({"bad":{"textureFiltering":"bad"}})", R"({"liquidMap":{}})",
+          R"({"lightMap":{"scriptable":true}})"}) {
+        SCOPED_TRACE(invalid);
+        EXPECT_FALSE(renderer->load_config(checked(config.set("textures", json(invalid)))));
+    }
+    draw({255, 255, 85, 255});
+    auto retained = checked(config.set("retainScriptableValues", true));
+    install(retained);
+    draw({255, 255, 85, 255});
+    install(checked(retained.set_path("textures.mask.scriptable", false)));
+    EXPECT_FALSE(renderer->shared_texture_scriptable("mask"));
+    draw({0, 0, 255, 255});
+    checked(renderer->set_shared_texture("mask", red));
+    install(config);
+    draw({0, 0, 255, 255});
+    checked(renderer->load_config(json("{}")));
+    EXPECT_FALSE(renderer->shared_texture_scriptable("mask"));
+    EXPECT_FALSE(renderer->set_shared_texture("mask", red));
+    for (int i = 0; i < 2; ++i) {
+        checked(renderer->start_frame());
+        pixels();
+    }
+    EXPECT_EQ(ledger->usage().textureBytes, 0u);
+}
+
+TEST_F(VulkanRendererRegression, SharedTextureRotationHonorsFencesAndBudget) {
+    auto ledger = std::make_shared<ResourceLedger>();
+    ResourceBudget budget;
+    checked(renderer->set_resource_budget(budget, ledger));
+    checked(renderer->load_config(json(R"({"textures":{"mask":{}}})")));
+    for (auto name : {"a", "b"})
+        effect(name, json(R"({"effectTextures":{"mask":{"textureUniform":"maskImage"}}})"),
+               "outColor = texture(maskImage, uv);");
+    auto& copies = vk.lightMapUploads.emplace();
+    auto draw = [&](unsigned char red) {
+        checked(renderer->start_frame());
+        copies.clear();
+        checked(renderer->set_shared_texture("mask", Image::filled({8, 4}, {red, 0, 0, 255})));
+        select("a");
+        quad(WIDTH / 2, HEIGHT);
+        select("b");
+        renderer->render(RenderQuad(RectF(WIDTH / 2, 0, WIDTH, HEIGHT), Vec4B::filled(255)));
+        auto image = pixels();
+        expect_pixel(image, WIDTH, 4, 4, {red, 0, 0, 255});
+        expect_pixel(image, WIDTH, WIDTH - 4, 4, {red, 0, 0, 255});
+        auto count = std::ranges::count_if(copies, [](auto const& copy) {
+            return copy.region.imageExtent.width == 8 && copy.region.imageExtent.height == 4;
+        });
+        EXPECT_EQ(count, 1);
+        return copies.empty() ? VkImage{} : copies.front().image;
+    };
+    constexpr unsigned BYTES = 8 * 4 * 4;
+    auto first = draw(31);
+    EXPECT_EQ(ledger->usage().textureBytes, BYTES);
+    auto second = draw(63);
+    EXPECT_NE(first, second);
+    EXPECT_EQ(draw(95), first);
+    EXPECT_EQ(draw(127), second);
+    EXPECT_EQ(ledger->usage().textureBytes, 2 * BYTES);
+    budget.textureBytes = BYTES;
+    checked(renderer->set_resource_budget(budget, ledger));
+    checked(renderer->start_frame());
+    select("a");
+    quad(WIDTH, HEIGHT);
+    expect_pixel(pixels(), WIDTH, 4, 4, {127, 0, 0, 255});
+    EXPECT_EQ(ledger->usage().textureBytes, BYTES);
+}
+
 TEST_F(VulkanRendererRegression, EffectTextureReplacementPreservesTheEarlierBatch) {
     effect("replacement", json(R"({"effectTextures":{"map":{"textureUniform":"sampleMap"}}})"),
            "outColor = texture(sampleMap, uv);");
@@ -1058,7 +1211,8 @@ TEST_F(VulkanRendererRegression, WorldInputsTrackPrimaryLightAndWaterWithoutStal
         "liquidOptics":{"textureUniform":"liquidOptics"},
         "occlusionMap":{"textureUniform":"occlusionMap"}},
         "effectParameters":{"surfaceMapScale":{"type":"vec2","uniform":"surfaceMapScale"}}
-    })"), "outColor = color;");
+    })"),
+           "outColor = color;");
     effect("probe", json(R"({"postProcess":true,"worldEnvironmentInput":true,
         "worldLightInput":true,"worldLiquidInput":true,
         "worldOcclusionInput":true,"worldShadowInput":true})"),
@@ -1488,7 +1642,9 @@ TEST_F(VulkanRendererRegression, BlitsScaleBothDirectionsAndRetainMsaaHdr) {
 }
 
 TEST_F(VulkanRendererRegression, FramebufferSamplerSizeRefreshesAfterResizeAndSameEffectReselect) {
-    checked(renderer->load_config(json(R"({"frameBuffers":{"scene":{"sizeDiv":2}}})")));
+    checked(renderer->load_config(json(R"({"frameBuffers":{"scene":{"sizeDiv":2}},
+        "textures":{"input":{"initialSize":[3,2]}}})")));
+    checked(renderer->set_shared_texture("input", Image::filled({1, 1}, Vec4B::filled(255))));
     solid("seed", R"({"includeVBTextures":false,"frameBuffer":"scene"})");
     auto input = json(
         R"({"includeVBTextures":false,"frameBufferTextures":[{"framebuffer":"scene","texture":"input"}],"effectTextures":{"input":{"textureUniform":"inputTexture","textureSizeUniform":"inputSize"}}})");

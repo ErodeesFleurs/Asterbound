@@ -106,6 +106,7 @@ public:
     [[nodiscard]] std::expected<void, StarException>
     flush(Mat3F const& transform = Mat3F::identity()) override;
 private:
+    std::expected<void, StarException> publish_texture(String const&, ImageView const&) override;
     std::shared_ptr<ThreadedRendererState> state_;
 };
 }  // namespace Star

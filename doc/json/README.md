@@ -61,6 +61,43 @@ speed, including each star's phase offset. The default is `1`; use `0.5` for
 half speed or `2` for double speed. Zero or a negative rate holds frame zero
 without stopping sky motion. The rate must fit a finite float.
 
+## Shared Vulkan textures
+
+Declare a case-sensitive name in `/rendering/vulkan.config` and use that same
+key in each effect's `effectTextures`. For example:
+
+```json
+{
+  "textures": {
+    "myMod.mask": { "initialSize": [64, 32], "textureFiltering": "linear" }
+  }
+}
+```
+
+```json
+{
+  "effectTextures": {
+    "myMod.mask": { "textureUniform": "maskImage", "textureSizeUniform": "maskSize" }
+  }
+}
+```
+
+Each effect can choose its own GLSL identifiers. The shared declaration controls
+`textureAddressing` (`clamp` or `wrap`) and `textureFiltering` (`nearest` or
+`linear`); the first value in each pair is the default. `initialSize` is two
+positive integers in pixels, allocated transparent black on first use. Omit it
+or use `[0, 0]` for a white 1×1 fallback until the first upload. An upload replaces
+the pixels and dimensions for subsequent draws, including the size uniform.
+
+Use a mod prefix and no whitespace. Undeclared slots stay private. Explicit
+`frameBufferTextures` and the `worldSurfaceInput` terrain slot take precedence.
+`lightMap` is the engine's shared lighting input; material, liquid, occlusion and
+water emitter maps are reserved. `scriptable` defaults to `false` and cannot
+be enabled for `lightMap`. This flag does not itself supply pixels or a Lua API.
+
+Graphics setting changes preserve compatible bindings. Reloading assets resets
+them, so producers must republish their data.
+
 ## Cursors
 
 In `.cursor` files, `pixelDensity` (positive integer, default `1`) divides

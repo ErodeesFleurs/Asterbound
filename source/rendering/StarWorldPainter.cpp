@@ -375,13 +375,13 @@ struct WorldPainter::LightingPass {
         float time;
     };
 
-    TilePainter::LightmapUploads& uploads;
+    WorldRenderData const& renderData;
     LightTextureState& state;
     Environment const& environment;
     Vec2F offset;
     bool active;
     bool enabled;
-    bool previewsChanged;
+    bool tintChanged;
     bool upload;
 };
 
@@ -665,15 +665,15 @@ WorldPainter::render_(WorldRenderData const& renderData,
     // Match SkyRenderData::visit_orbiters: from screen center toward the sun,
     // with +Y up. Airless worlds still have a sun even when skyAlpha is zero.
     auto const& sky = renderData.skyRenderData;
-    bool const tracking = sunFollowsSky_ && (sky.type == SkyType::Atmospheric ||
-                                             sky.type == SkyType::Atmosphereless);
-    LightingPass::Sunlight const sun{
-        tracking ? Vec2F::with_angle(sky.orbitAngle) : waterShadowDirection_,
-        std::clamp(sky.dayLevel, 0.0f, 1.0f)};
+    bool const tracking =
+        sunFollowsSky_ && (sky.type == SkyType::Atmospheric || sky.type == SkyType::Atmosphereless);
+    LightingPass::Sunlight const sun{tracking ? Vec2F::with_angle(sky.orbitAngle)
+                                              : waterShadowDirection_,
+                                     std::clamp(sky.dayLevel, 0.0f, 1.0f)};
     // The water harmonics and world-anchored post effects share presentation
     // time, which freezes while paused and does not advance the simulation.
     LightingPass::Environment environment{sun, sun,
-                                           static_cast<float>(std::fmod(sky.epochTime, 64.0))};
+                                          static_cast<float>(std::fmod(sky.epochTime, 64.0))};
     bool const shadowSource = !cullPasses || sun.daylight > 0.0f ||
                               (lightingEnabled && renderData.surfaceLightEmitterCount != 0);
     shadowReady_ = terrainReceives && terrainShadows_ && waterShadowStrength_ > 0.0f &&
@@ -690,15 +690,16 @@ WorldPainter::render_(WorldRenderData const& renderData,
         auto& shadow = environment.shadow;
         shadow.daylight = std::round(sun.daylight * 255.0f) / 255.0f;
         if (tracking)
-            shadow.direction = shadow.daylight > 0.0f
-                                   ? Vec2F::with_angle(std::round(sky.orbitAngle / ANGLE_STEP) *
-                                                       ANGLE_STEP)
-                                   : waterShadowDirection_;
+            shadow.direction =
+                shadow.daylight > 0.0f
+                    ? Vec2F::with_angle(std::round(sky.orbitAngle / ANGLE_STEP) * ANGLE_STEP)
+                    : waterShadowDirection_;
     }
     // With unified terrain receivers, water reads visibility from the shadow
     // target. Only its daylight specular term still traces independent rays.
-    bool const waterMask = surfaceWater && waterShadowStrength_ > 0.0f && shadowSource &&
-                           (!cacheShadows || (waterSpecularStrength_ > 0.0f && sun.daylight > 0.0f));
+    bool const waterMask =
+        surfaceWater && waterShadowStrength_ > 0.0f && shadowSource &&
+        (!cacheShadows || (waterSpecularStrength_ > 0.0f && sun.daylight > 0.0f));
     auto const size = camera_.screen_size();
     auto const screenMin = camera_.world_screen_rect().min();
     auto const width = renderData.geometry.width();
@@ -734,30 +735,42 @@ WorldPainter::render_(WorldRenderData const& renderData,
     }
     if (!reuseShadows)
         cache.scroll = {};
-    // Each effect owns its binding. Plan all active uploads against the same publication,
-    // but only commit a binding's revision after its own texture upload succeeds.
-    auto prepared = tilePainter_->prepare_lighting(renderData, lightingEnabled);
-    if (!prepared)
-        return std::unexpected(std::move(prepared.error()));
-    auto& uploads = *prepared;
+    // Publish the pixels once, before any consumer. Each pass still owns its uniforms.
+    auto& light = lightPublication_;
+    bool tintChanged = false, upload = false;
     Vec2F lightOffset{};
     if (lightingEnabled) {
+        auto revision = tilePainter_->prepare_lighting(renderData);
+        if (!revision)
+            return std::unexpected(std::move(revision.error()));
+        bool previewsChanged = !std::ranges::equal(light.previews, renderData.lightPreviews);
+        tintChanged = light.liquidRevision != *revision || previewsChanged;
+        upload = light.revision != renderData.lightMapRevision || tintChanged;
+        if (upload) {
+            if (auto result = tilePainter_->upload_lighting(renderData); !result)
+                return result;
+            light.revision = renderData.lightMapRevision;
+            light.liquidRevision = *revision;
+            if (previewsChanged)
+                light.previews = renderData.lightPreviews;
+            light.neutralBound = false;
+        }
         // Wrap the published window as a unit, not its left edge. The asynchronous
         // lightmap can still be centered on the other side of the camera seam.
         auto const halfSize = Vec2F(renderData.lightMap.size()) * 0.5f;
         auto const center = camera_.world_to_screen(Vec2F(renderData.lightMinPosition) + halfSize);
         lightOffset = center - halfSize * worldScale_;
+    } else if (!light.neutralBound) {
+        static Image const neutral = Image::filled({1, 1}, Vec4B::filled(255), PixelFormat::RGB24);
+        if (auto result = renderer_->set_shared_texture("lightMap", neutral); !result)
+            return result;
+        light.neutralBound = true;
+        light.revision.reset();
     }
     auto plan = [&](LightTextureState& state, bool active) {
-        bool const enabled = active && lightingEnabled;
-        bool const previewsChanged =
-            enabled && !std::ranges::equal(state.previews, renderData.lightPreviews);
-        bool const upload =
-            enabled && (state.revision != renderData.lightMapRevision ||
-                        state.liquidRevision != uploads.liquidRevision || previewsChanged);
-        uploads.count += upload;
-        return LightingPass{uploads, state, environment, lightOffset, active, enabled,
-                            previewsChanged, upload};
+        return LightingPass{renderData,  state,  environment,
+                            lightOffset, active, active && lightingEnabled,
+                            tintChanged, upload};
     };
     auto const world = plan(worldLight_, true);
     auto const reflection = plan(reflectionLight_, reflectWater);
@@ -819,7 +832,8 @@ WorldPainter::render_(WorldRenderData const& renderData,
             if (auto result = renderer_->set_effect_parameter("postSun", postSun); !result)
                 return result;
             auto const skyColor = (sky.topRectColor.to_linear().to_rgb_f() +
-                                   sky.bottomRectColor.to_linear().to_rgb_f()) * 0.5f;
+                                   sky.bottomRectColor.to_linear().to_rgb_f()) *
+                                  0.5f;
             if (auto result = renderer_->set_effect_parameter("postSky", Vec4F(skyColor, 1.0f));
                 !result)
                 return result;
@@ -1033,6 +1047,7 @@ WorldPainter::render_layers_(WorldRenderData const& renderData, LightingPass con
 }
 
 void WorldPainter::invalidate_lighting_texture() {
+    lightPublication_ = {};
     worldLight_ = {};
     reflectionLight_ = {};
     waterLight_ = {};
@@ -1060,28 +1075,8 @@ std::expected<void, StarException> WorldPainter::setup_lighting_(LightingPass co
     auto& state = pass.state;
     if (auto result = set_parameter_("lightMapEnabled", pass.enabled, state.lightEnabled); !result)
         return result;
-    if (!pass.enabled) {
-        if (!state.neutralBound) {
-            static Image const neutral =
-                Image::filled({1, 1}, Vec4B::filled(255), PixelFormat::RGB24);
-            if (auto result = renderer_->set_effect_texture("lightMap", neutral); !result)
-                return result;
-            state.neutralBound = true;
-            state.revision.reset();
-        }
+    if (!pass.enabled)
         return set_parameter_("lightMapMultiplier", 1.0f, state.multiplier);
-    }
-
-    auto const& renderData = pass.uploads.renderData;
-    if (pass.upload) {
-        if (auto result = tilePainter_->upload_lighting(pass.uploads); !result)
-            return result;
-        state.revision = renderData.lightMapRevision;
-        state.liquidRevision = pass.uploads.liquidRevision;
-        if (pass.previewsChanged)
-            state.previews = renderData.lightPreviews;
-        state.neutralBound = false;
-    }
     if (!lightMapMultiplier_) {
         auto multiplier =
             assets_->json("/rendering.config:lightMapMultiplier").and_then(&Json::as<float>);
@@ -1238,7 +1233,7 @@ WorldPainter::setup_receiver_visibility_(LightingPass const& pass, bool spriteMa
 
 RectF WorldPainter::light_changes_(LightingPass const& world, bool reuse) {
     auto& cache = terrainCache_;
-    auto const& frame = world.uploads.renderData;
+    auto const& frame = world.renderData;
     auto const size = frame.lightMap.size();
     if (!shadowReady_ || !frame.surfaceLightEmitterCount) {
         cache.lightSize = {};
@@ -1250,14 +1245,13 @@ RectF WorldPainter::light_changes_(LightingPass const& world, bool reuse) {
         cache.lightSize = size;
         return viewport_;
     }
-    bool const remapped =
-        !world.state.offset || world.offset != *world.state.offset + cache.shift ||
-        world.previewsChanged || world.state.liquidRevision != world.uploads.liquidRevision;
+    bool const remapped = !world.state.offset ||
+                          world.offset != *world.state.offset + cache.shift || world.tintChanged;
     if (!world.upload)
         return remapped ? viewport_ : RectF::null();
 
     // A new async publication need not have changed any lighting. Compare
-    // only on publication, before the world binding adopts its new revision.
+    // only on publication, retaining the shadow cache's own previous pixels.
     RectI changed = RectI::null();
     for (std::size_t i = 0; i < pixels.size(); i += 3) {
         auto old = cache.lightPixels.data() + i;
@@ -1288,7 +1282,7 @@ RectF WorldPainter::light_changes_(LightingPass const& world, bool reuse) {
 WorldPainter::TerrainDamage WorldPainter::terrain_damage_(LightingPass const& world,
                                                           bool reuseShadows, bool reuseBounce) {
     auto& cache = terrainCache_;
-    auto const& frame = world.uploads.renderData;
+    auto const& frame = world.renderData;
     TerrainDamage damage(camera_.screen_size(), shadowDivisor_);
     if (!shadowReady_ && !bounceReady_)
         return damage;
@@ -1490,8 +1484,8 @@ WorldPainter::render_liquid_surface_(LightingPass const& reflection, LightingPas
                 return result;
             if (auto result = tilePainter_->bind_surface_lights(); !result)
                 return result;
-            if (auto result = set_parameter_("waterTime", water.environment.time,
-                                             waterParameters_.time);
+            if (auto result =
+                    set_parameter_("waterTime", water.environment.time, waterParameters_.time);
                 !result)
                 return result;
             if (auto result = set_parameter_("waterReflectionStrength", waterReflectionStrength_,
@@ -1502,9 +1496,10 @@ WorldPainter::render_liquid_surface_(LightingPass const& reflection, LightingPas
                                              waterParameters_.refractionStrength);
                 !result)
                 return result;
-            if (auto result = set_parameter_("waterSpecularStrength",
-                                             waterSpecularStrength_ * water.environment.sun.daylight,
-                                             waterParameters_.specularStrength);
+            if (auto result =
+                    set_parameter_("waterSpecularStrength",
+                                   waterSpecularStrength_ * water.environment.sun.daylight,
+                                   waterParameters_.specularStrength);
                 !result)
                 return result;
             renderer_->render(render_flat_rect(viewport_, Vec4B::filled(255)));

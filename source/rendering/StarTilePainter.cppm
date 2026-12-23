@@ -160,17 +160,11 @@ public:
     [[nodiscard]] static std::expected<std::shared_ptr<TilePainter>, StarException>
     create(Root& root, std::shared_ptr<Renderer> renderer);
 
-    // One render only: count the effects needing a new map before the first upload.
-    // The view borrows either the pristine base or this painter's scratch storage.
-    struct LightmapUploads {
-        WorldRenderData const& renderData;
-        std::uint64_t liquidRevision;
-        unsigned count = 0;
-        std::optional<ImageView> composed{};
-    };
-    [[nodiscard]] std::expected<LightmapUploads, StarException>
-    prepare_lighting(WorldRenderData const& renderData, bool enabled);
-    [[nodiscard]] std::expected<void, StarException> upload_lighting(LightmapUploads& uploads);
+    // Compare liquid tint edits independently of the asynchronous lightmap generation.
+    [[nodiscard]] std::expected<std::uint64_t, StarException>
+    prepare_lighting(WorldRenderData const& renderData);
+    [[nodiscard]] std::expected<void, StarException>
+    upload_lighting(WorldRenderData const& renderData);
 
     // Retain CPU semantic maps for the padded visible region. Materials only
     // describe terrain tiles with explicit optical metadata; water only

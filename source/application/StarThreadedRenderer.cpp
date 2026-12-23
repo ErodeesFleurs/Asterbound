@@ -22,10 +22,10 @@ enum class Operation {
     Begin,
     End,
     Resize,
-    Config,
     Parameter,
     Scriptable,
     EffectTexture,
+    SharedTexture,
     Switch,
     Scissor,
     Texture,
@@ -116,7 +116,6 @@ struct CommandSlot {
     std::vector<EmberPose> embers;
     std::vector<NamedValue> namedValues;
     std::size_t namedCount = 0;
-    std::vector<Json> configs;
     std::vector<RenderOutputSettings> outputSettings;
     // Creation uploads are released after consumption. Only recurring effect
     // uploads retain pixel storage, independently of the command high-water mark.
@@ -154,7 +153,6 @@ struct CommandSlot {
         embers.clear();
         namedCount = 0;
         effectImageCount = 0;
-        configs.clear();
         outputSettings.clear();
         creationImages.clear();
     }
@@ -501,8 +499,6 @@ std::expected<void, StarException> ThreadedRendererState::execute(CommandSlot& s
                     return backend->finish_frame();
                 case Operation::Resize:
                     return backend->set_screen_size(command.size);
-                case Operation::Config:
-                    return backend->load_config(slot.configs[command.payload]);
                 case Operation::Parameter:
                     {
                         auto const& payload = slot.namedValues[command.payload];
@@ -515,9 +511,12 @@ std::expected<void, StarException> ThreadedRendererState::execute(CommandSlot& s
                                                                         payload.name,
                                                                         payload.parameter);
                     }
+                case Operation::SharedTexture:
                 case Operation::EffectTexture:
                     {
                         auto const& payload = slot.effectImages[command.payload];
+                        if (command.operation == Operation::SharedTexture)
+                            return backend->set_shared_texture(payload.name, payload.view());
                         return backend->set_effect_texture(payload.name, payload.view());
                     }
                 case Operation::Switch:
@@ -637,7 +636,9 @@ std::expected<void, StarException> ThreadedRendererState::execute(CommandSlot& s
 
 ThreadedRenderer::ThreadedRenderer(std::shared_ptr<NativeRenderer> backend,
                                    MainThreadDispatcher& dispatcher)
-    : state_(std::make_shared<ThreadedRendererState>(std::move(backend), dispatcher)) {}
+    : state_(std::make_shared<ThreadedRendererState>(std::move(backend), dispatcher)) {
+    inherit_texture_registry(*state_->backend);
+}
 ThreadedRenderer::~ThreadedRenderer() = default;
 Vec2U ThreadedRenderer::screen_size() const {
     return state_->screen;
@@ -780,13 +781,18 @@ ThreadedRenderer::set_resource_budget(ResourceBudget const& budget,
     });
 }
 std::expected<void, StarException> ThreadedRenderer::load_config(Json const& config) {
-    auto command = state_->append(Operation::Config);
-    if (!command)
-        return std::unexpected(std::move(command.error()));
-    command->get().payload = state_->writing().configs.size();
-    state_->writing().configs.push_back(config);
-    command->get().synchronous = true;
-    auto result = state_->barrier();
+    if (auto ready = state_->status(); !ready)
+        return ready;
+    if (auto captured = state_->capture_immediate(); !captured)
+        return captured;
+    auto result = state_->dispatcher.invoke([&] {
+        if (auto ordered = state_->synchronize(); !ordered)
+            return ordered;
+        auto loaded = state_->backend->load_config(config);
+        if (loaded)
+            inherit_texture_registry(*state_->backend);
+        return loaded;
+    });
     // Config reload is an ordered, quiescent boundary for stale effect-upload
     // caches. Do not shrink streaming storage during ordinary frames.
     if (result) {
@@ -868,6 +874,16 @@ std::expected<void, StarException> ThreadedRenderer::set_effect_texture(String c
         return std::unexpected(std::move(captured.error()));
     auto& slot = state_->writing();
     auto& payload = slot.effect_image(slot.append(Operation::EffectTexture));
+    payload.name = name;
+    payload.capture(image);
+    return {};
+}
+std::expected<void, StarException> ThreadedRenderer::publish_texture(String const& name,
+                                                                     ImageView const& image) {
+    auto command = state_->append(Operation::SharedTexture);
+    if (!command)
+        return std::unexpected(std::move(command.error()));
+    auto& payload = state_->writing().effect_image(command->get());
     payload.name = name;
     payload.capture(image);
     return {};

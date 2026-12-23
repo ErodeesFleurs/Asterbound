@@ -360,10 +360,8 @@ parse_surface_liquid_optics(Json const& config) {
     return std::optional<SurfaceLiquidOptics>{std::move(optics)};
 }
 
-std::expected<TilePainter::LightmapUploads, StarException>
-TilePainter::prepare_lighting(WorldRenderData const& renderData, bool enabled) {
-    if (!enabled)
-        return LightmapUploads{renderData, lightTintRevision_};
+std::expected<std::uint64_t, StarException>
+TilePainter::prepare_lighting(WorldRenderData const& renderData) {
     if (auto ready = refresh_unprepared_(); !ready)
         return std::unexpected(std::move(ready.error()));
 
@@ -397,15 +395,10 @@ TilePainter::prepare_lighting(WorldRenderData const& renderData, bool enabled) {
         lightTints_.resize(count);
         ++lightTintRevision_;
     }
-    return LightmapUploads{renderData, lightTintRevision_};
+    return lightTintRevision_;
 }
 
-std::expected<void, StarException> TilePainter::upload_lighting(LightmapUploads& uploads) {
-    if (uploads.composed)
-        return renderer_->set_effect_texture("lightMap", *uploads.composed);
-
-    auto& renderData = uploads.renderData;
-    bool const share = uploads.count > 1;
+std::expected<void, StarException> TilePainter::upload_lighting(WorldRenderData const& renderData) {
     bool copied = false;
     auto const& origin = renderData.lightMinPosition;
     auto const size = renderData.lightMap.size();
@@ -458,10 +451,7 @@ std::expected<void, StarException> TilePainter::upload_lighting(LightmapUploads&
         } while (tint != end && tint->id == id);
     }
     ImageView const image = copied ? composedLight_ : renderData.lightMap;
-    auto uploaded = renderer_->set_effect_texture("lightMap", image);
-    if (uploaded && share)
-        uploads.composed = image;
-    return uploaded;
+    return renderer_->set_shared_texture("lightMap", image);
 }
 
 std::expected<void, StarException>

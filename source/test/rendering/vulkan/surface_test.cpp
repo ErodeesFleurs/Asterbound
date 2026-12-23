@@ -978,8 +978,7 @@ TEST_F(VulkanRendererRegression, WorldWaterSurfacePreservesForegroundAndNonOpted
     load_water_surface_effects();
     EXPECT_EQ(paint(), enabled);
 
-    // A real light-map generation exercises the independent world, reflection
-    // and water light states. Constant white light keeps the overlay exact.
+    // World, reflection and water consume one publication, with independent uniforms.
     frame.isFullbright = false;
     frame.lightMap = Lightmap(4, 4);
     for (unsigned y = 0; y != 4; ++y)
@@ -987,7 +986,15 @@ TEST_F(VulkanRendererRegression, WorldWaterSurfacePreservesForegroundAndNonOpted
             checked(frame.lightMap.set(x, y, Vec3F::filled(1.0f)));
     frame.lightMinPosition = {0, 0};
     frame.lightMapRevision = LightmapRevision{1, 1};
+    auto& uploads = vk.lightMapUploads.emplace();
     auto litEnabled = paint();
+    EXPECT_EQ(std::ranges::count_if(uploads,
+                                    [](auto const& upload) {
+                                        return upload.region.imageExtent.width == 4 &&
+                                               upload.region.imageExtent.height == 4;
+                                    }),
+              1);
+    vk.lightMapUploads.reset();
     expect_pixel(litEnabled, WIDTH, overlayPixel.x(), overlayPixel.y(), {255, 0, 255, 255}, 2);
     checked(configuration->set("waterEffects", false));
     auto litDisabled = paint();

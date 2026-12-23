@@ -1155,13 +1155,28 @@ struct Parameter {
     std::optional<RenderEffectParameter> value;
     bool scriptable = false;
 };
-struct EffectTexture {
-    std::uint32_t binding = 0, sizeOffset = 0;
-    String uniform, sizeUniform;
+struct TextureStorage {
     TextureAddressing addressing = TextureAddressing::Clamp;
     TextureFiltering filtering = TextureFiltering::Nearest;
     std::shared_ptr<GpuImage> image;
     std::vector<std::shared_ptr<GpuImage>> reusable;
+};
+struct SharedTexture : TextureStorage {
+    Vec2U initialSize{};
+};
+struct EffectTexture {
+    std::uint32_t binding = 0, sizeOffset = 0;
+    String uniform, sizeUniform;
+    // Share the logical binding, never an extra reference to its current physical image.
+    TextureStorage local;
+    std::shared_ptr<SharedTexture> shared;
+
+    TextureStorage& storage() {
+        return shared ? *shared : local;
+    }
+    auto const& image() const {
+        return shared ? shared->image : local.image;
+    }
 };
 struct PipelineKey {
     VkFormat format;
@@ -1772,6 +1787,7 @@ struct VulkanRenderer::State {
     bool transforming = false;
     Vec2U size{0, 0};
     Json config = JsonObject();
+    std::map<String, std::shared_ptr<SharedTexture>> sharedTextures;
     std::map<String, std::shared_ptr<Effect>> effects;
     std::map<String, std::map<String, RenderEffectParameter>> retainedValues;
     std::map<String, Framebuffer> framebuffers;
@@ -1820,6 +1836,8 @@ struct VulkanRenderer::State {
     Result<void> initialize_gui(VkFormat = VK_FORMAT_UNDEFINED, bool hdrOutput = false);
     Result<void> load_effect(String const&, Json const&, StringMap<String> const&);
     Result<void> upload(std::shared_ptr<GpuImage> const&);
+    Result<void> initialize_texture(SharedTexture&);
+    Result<void> set_pixels(TextureStorage&, ImageView const&, bool lightMap);
     Result<void> replace_pixels(std::shared_ptr<GpuImage> const&, ImageView const&, bool lightMap);
     void barrier(GpuImage&, ImageUse);
     void end_rendering();
@@ -1865,6 +1883,7 @@ VulkanRenderer::State::~State() {
     if (emberLayout.descriptors)
         device->destroy(emberLayout);
     effects.clear();
+    sharedTextures.clear();
     framebuffers.clear();
     screen = {};
     immediate.geometry.reset();
@@ -2660,6 +2679,17 @@ Result<void> prepare_bounce_compute(Effect& effect, String const& source) {
     auto name = (expression);                                                                      \
     if (!name)                                                                                     \
     return std::unexpected(std::move(name.error()))
+
+static Result<void> read_sampler(TextureStorage& texture, Json const& value) {
+    JSON_REQUIRE(addressingName, value.get<String>("textureAddressing", "clamp"));
+    JSON_REQUIRE(filteringName, value.get<String>("textureFiltering", "nearest"));
+    JSON_REQUIRE(addressing, enum_value<TEXTURE_ADDRESSING_NAMES>(*addressingName));
+    JSON_REQUIRE(filtering, enum_value<TEXTURE_FILTERING_NAMES>(*filteringName));
+    texture.addressing = *addressing;
+    texture.filtering = *filtering;
+    return {};
+}
+
 Result<void> VulkanRenderer::State::load_effect(String const& name, Json const& definition,
                                                 StringMap<String> const& shaders) {
     auto vertexSource = shaders.find_ref("vertex"), fragmentSource = shaders.find_ref("fragment");
@@ -2776,18 +2806,20 @@ Result<void> VulkanRenderer::State::load_effect(String const& name, Json const& 
         auto const& value = textures->find_ref(textureName)->get();
         JSON_REQUIRE(uniform, value.get<String>("textureUniform"));
         JSON_REQUIRE(sizeUniform, value.opt<String>("textureSizeUniform"));
-        JSON_REQUIRE(addressingName, value.get<String>("textureAddressing", "clamp"));
-        JSON_REQUIRE(filteringName, value.get<String>("textureFiltering", "nearest"));
-        JSON_REQUIRE(addressing, enum_value<TEXTURE_ADDRESSING_NAMES>(*addressingName));
-        JSON_REQUIRE(filtering, enum_value<TEXTURE_FILTERING_NAMES>(*filteringName));
+        auto shared = sharedTextures.find(textureName);
+        if (shared != sharedTextures.end() &&
+            !(*postProcess && *surfaceInput && textureName == "terrain") &&
+            std::ranges::none_of(effect->inputs,
+                                 [&](auto const& input) { return input.first == textureName; }))
+            texture.shared = shared->second;
+        else
+            RENDER_REQUIRE(read_sampler(texture.local, value));
         if (!shader_identifier(*uniform) || !uniformNames.insert(*uniform).second)
             return std::unexpected(
                 ShaderIncompatible::format("Invalid or duplicate Vulkan texture uniform '{}'",
                                            *uniform));
         texture.uniform = *uniform;
         texture.binding = binding++;
-        texture.addressing = *addressing;
-        texture.filtering = *filtering;
         if (*sizeUniform) {
             if (!shader_identifier(**sizeUniform) || !uniformNames.insert(**sizeUniform).second)
                 return std::unexpected(
@@ -2823,17 +2855,17 @@ Result<void> VulkanRenderer::State::load_effect(String const& name, Json const& 
         JSON_REQUIRE(occlusion, definition.get<bool>("worldOcclusionInput", false));
         JSON_REQUIRE(shadow, definition.get<bool>("worldShadowInput", false));
         if (*environment || *light || *liquid || *occlusion || *shadow) {
-            effect->worldInputs = Effect::WorldInputs{effect->uniformSize, *light, *liquid,
-                                                       *occlusion, *shadow};
+            effect->worldInputs =
+                Effect::WorldInputs{effect->uniformSize, *light, *liquid, *occlusion, *shadow};
             static_assert(sizeof(WorldUniforms) == 7 * 16);
             declarations += "#define STAR_WORLD_ENVIRONMENT 1\n";
             for (auto field : {"starSun", "starSky", "starView", "starLightTransform",
                                "starLiquidTransform", "starWorldInputs", "starShadowScroll"}) {
                 if (!uniformNames.emplace(std::string_view(field)).second)
-                    return std::unexpected(ShaderIncompatible::format(
-                        "Duplicate Vulkan world uniform '{}'", field));
-                declarations += std::format("layout(offset={}) vec4 {};\n", effect->uniformSize,
-                                            field);
+                    return std::unexpected(
+                        ShaderIncompatible::format("Duplicate Vulkan world uniform '{}'", field));
+                declarations +=
+                    std::format("layout(offset={}) vec4 {};\n", effect->uniformSize, field);
                 effect->uniformSize += 16;
             }
         }
@@ -2871,17 +2903,19 @@ vec4 starVertexColor(vec4 c) { return vec4(starColorState.x!=0.0?starSrgbToLinea
     if (auto const& inputs = effect->worldInputs) {
         // Keep in descriptor order with bind_world_inputs. Optional maps do not
         // require framebuffer declarations (or force a surface pass to run).
-        for (auto [enabled, sampler] :
-             {std::pair{inputs->light, "starLightMap"}, {inputs->liquid, "starLiquidMap"},
-              {inputs->liquid, "starLiquidOptics"}, {inputs->liquid, "starLiquidGeometry"},
-              {inputs->occlusion, "starOcclusionMap"}, {inputs->shadow, "starShadowMap"}}) {
+        for (auto [enabled, sampler] : {std::pair{inputs->light, "starLightMap"},
+                                        {inputs->liquid, "starLiquidMap"},
+                                        {inputs->liquid, "starLiquidOptics"},
+                                        {inputs->liquid, "starLiquidGeometry"},
+                                        {inputs->occlusion, "starOcclusionMap"},
+                                        {inputs->shadow, "starShadowMap"}}) {
             if (!enabled)
                 continue;
             if (!uniformNames.emplace(std::string_view(sampler)).second)
-                return std::unexpected(ShaderIncompatible::format(
-                    "Duplicate Vulkan world sampler '{}'", sampler));
-            declarations += std::format("layout(set=0,binding={}) uniform sampler2D {};\n",
-                                        binding++, sampler);
+                return std::unexpected(
+                    ShaderIncompatible::format("Duplicate Vulkan world sampler '{}'", sampler));
+            declarations +=
+                std::format("layout(set=0,binding={}) uniform sampler2D {};\n", binding++, sampler);
         }
     }
     if (effect->uniformSize > device->properties.limits.maxUniformBufferRange ||
@@ -3111,7 +3145,7 @@ void VulkanRenderer::State::reset_framebuffer_inputs() {
     // the pins protecting already submitted descriptor sets.
     for (auto& [name, effect] : effects)
         for (auto const& [texture, framebuffer] : effect->inputs)
-            effect->textures.at(texture).image.reset();
+            effect->textures.at(texture).local.image.reset();
 }
 
 void VulkanRenderer::State::retire_transients() {
@@ -3167,6 +3201,23 @@ void VulkanRenderer::State::barrier(GpuImage& image, ImageUse next) {
     end_rendering();
     transition(active->get().command, image.handle, image.use, next);
     image.use = next;
+}
+
+Result<void> VulkanRenderer::State::initialize_texture(SharedTexture& texture) {
+    auto image = make_image(device, texture.initialSize, VK_FORMAT_R8G8B8A8_UNORM,
+                            VK_SAMPLE_COUNT_1_BIT, texture.addressing, texture.filtering);
+    if (!image)
+        return std::unexpected(std::move(image.error()));
+    device->charge(**image, (*image)->payload_bytes(), 0);
+    texture.image = std::move(*image);
+    auto& frame = active->get();
+    frame.imagePins.push_back(texture.image);
+    barrier(*texture.image, TRANSFER_WRITE);
+    VkClearColorValue clear{};
+    VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    vkCmdClearColorImage(frame.command, texture.image->handle, TRANSFER_WRITE.layout, &clear, 1,
+                         &range);
+    return {};
 }
 
 Result<void> VulkanRenderer::State::upload(std::shared_ptr<GpuImage> const& image) {
@@ -3466,7 +3517,7 @@ Result<VkPipeline> VulkanRenderer::State::pipeline(Effect& effect, PipelineKey k
 
 VulkanRenderer::State::WorldUniforms
 VulkanRenderer::State::bind_world_inputs(Effect::WorldInputs const& inputs,
-                                          std::shared_ptr<GpuImage> const& whiteImage) {
+                                         std::shared_ptr<GpuImage> const& whiteImage) {
     WorldUniforms data{worldFrame.sun, worldFrame.sky, worldFrame.view, {}, {}, {}, {}};
     if (!inputs.light && !inputs.liquid && !inputs.occlusion && !inputs.shadow)
         return data;
@@ -3492,8 +3543,8 @@ VulkanRenderer::State::bind_world_inputs(Effect::WorldInputs const& inputs,
     auto bind = [&](Effect const* pass, String const& name) {
         if (pass) {
             auto it = pass->textures.find(name);
-            if (it != pass->textures.end() && it->second.image) {
-                sampledImages.push_back(it->second.image);
+            if (it != pass->textures.end() && it->second.image()) {
+                sampledImages.push_back(it->second.image());
                 return true;
             }
         }
@@ -3516,7 +3567,8 @@ VulkanRenderer::State::bind_world_inputs(Effect::WorldInputs const& inputs,
         bool liquid = bind(water, "liquidMap");
         bool optics = bind(water, "liquidOptics");
         bool shape = bind(water, "occlusionMap");
-        if (liquid && optics && shape && data.liquidTransform.z() > 0 && data.liquidTransform.w() > 0)
+        if (liquid && optics && shape && data.liquidTransform.z() > 0 &&
+            data.liquidTransform.w() > 0)
             data.availability[1] = 1;
     }
     if (inputs.occlusion) {
@@ -3618,8 +3670,12 @@ Result<void> VulkanRenderer::State::draw(std::shared_ptr<Geometry> const& geomet
         if (effect->includeTextures)
             for (std::size_t i = 0; i < batch.textureCount; ++i)
                 images[i] = batch.images[i];
-        for (auto const& [name, texture] : effect->textures)
-            images.push_back(texture.image ? texture.image : whiteImage);
+        for (auto const& [name, texture] : effect->textures) {
+            if (texture.shared && !texture.shared->image && texture.shared->initialSize != Vec2U{})
+                RENDER_REQUIRE(initialize_texture(*texture.shared));
+            auto const& image = texture.image();
+            images.push_back(image ? image : whiteImage);
+        }
         if (effect->surfaceInput)
             images[effect->surfaceInput->textureIndex] =
                 readSurface ? worldSurface.foreground : whiteImage;
@@ -3887,7 +3943,7 @@ Result<void> VulkanRenderer::State::choose_effect(String const& name) {
         auto& input = framebuffer.targets[inputIndex];
         if (active)
             materialize_clear(input);
-        effect->textures.at(texture).image = input.stale ? nullptr : input.resolve;
+        effect->textures.at(texture).local.image = input.stale ? nullptr : input.resolve;
     }
     currentEffect = name;
     output = effect->output;
@@ -4031,8 +4087,65 @@ Result<void> VulkanRenderer::load_config(Json const& config) {
     auto retain = config.get<bool>("retainScriptableValues", false);
     if (!retain)
         return std::unexpected(std::move(retain.error()));
+
+    // Validate the complete generation before replacing targets or live bindings.
+    JSON_REQUIRE(definitions, config.get<JsonObject>("textures", {}));
+    if (!definitions->contains("lightMap"))
+        (*definitions)["lightMap"] = JsonObject{{"textureFiltering", "linear"}};
+    auto registry = std::make_shared<TextureRegistry>();
+    registry->dimensionLimit = state_->device->properties.limits.maxImageDimension2D;
+    decltype(state_->sharedTextures) textures;
+    for (auto const& [name, value] : *definitions) {
+        constexpr std::string_view privateMaps[] = {"materialBackground", "materialForeground",
+                                                    "materialResponse",   "liquidMap",
+                                                    "liquidOptics",       "occlusionMap",
+                                                    "waterEmitters"};
+        if (name.empty() ||
+            std::ranges::any_of(name.utf8(), [](unsigned char c) { return c <= 32 || c == 127; }) ||
+            std::ranges::contains(privateMaps, name.utf8()))
+            return std::unexpected(
+                RendererException::format("Invalid shared texture name '{}'", name));
+
+        JSON_REQUIRE(scriptable, value.get<bool>("scriptable", false));
+        if (name == "lightMap" && *scriptable)
+            return std::unexpected(RendererException("The world lightMap is engine-owned"));
+        registry->scriptable.emplace(name, *scriptable);
+        SharedTexture texture;
+        RENDER_REQUIRE(read_sampler(texture, value));
+        JSON_REQUIRE(size, value.opt<JsonArray>("initialSize"));
+        if (*size) {
+            auto const& dimensions = **size;
+            if (dimensions.size() != 2)
+                return std::unexpected(
+                    RendererException::format("Invalid initialSize for '{}'", name));
+            for (unsigned axis = 0; axis < 2; ++axis) {
+                auto n = dimensions[axis].exact_int();
+                if (!n || *n < 0 || *n > registry->dimensionLimit)
+                    return std::unexpected(
+                        RendererException::format("Invalid initialSize for '{}'", name));
+                texture.initialSize[axis] = static_cast<unsigned>(*n);
+            }
+            if (!texture.initialSize.x() != !texture.initialSize.y())
+                return std::unexpected(
+                    RendererException::format("Invalid initialSize for '{}'", name));
+        }
+        if (*retain) {
+            auto old = state_->sharedTextures.find(name);
+            if (old != state_->sharedTextures.end() &&
+                old->second->addressing == texture.addressing &&
+                old->second->filtering == texture.filtering &&
+                old->second->initialSize == texture.initialSize &&
+                shared_texture_scriptable(name) == *scriptable) {
+                textures.emplace(name, old->second);
+                continue;
+            }
+        }
+        textures.emplace(name, std::make_shared<SharedTexture>(std::move(texture)));
+    }
     RENDER_REQUIRE(state_->flush());
     RENDER_REQUIRE(state_->rebuild_targets(config));
+    state_->sharedTextures = std::move(textures);
+    textureRegistry = std::move(registry);
     state_->retainedValues.clear();
     if (*retain) {
         // Keep values, never descriptor bindings or references to old targets.
@@ -4261,13 +4374,9 @@ VulkanRenderer::get_effect_scriptable_parameter(String const& effectName, String
         return {};
     return found->second.value;
 }
-Result<void> VulkanRenderer::set_effect_texture(String const& name, ImageView const& pixels) {
-    auto effect = state_->effects.at(state_->currentEffect);
-    auto found = effect->textures.find(name);
-    if (found == effect->textures.end())
-        return {};
-    RENDER_REQUIRE(state_->flush());
-    auto& texture = found->second;
+Result<void> VulkanRenderer::State::set_pixels(TextureStorage& texture, ImageView const& pixels,
+                                               bool lightMap) {
+    RENDER_REQUIRE(flush());
     Vec2U dimensions = pixels.empty() ? Vec2U(1, 1) : pixels.size;
     auto format = pixels.format == PixelFormat::RGB_F || pixels.format == PixelFormat::RGBA_F
                       ? VK_FORMAT_R32G32B32A32_SFLOAT
@@ -4276,14 +4385,14 @@ Result<void> VulkanRenderer::set_effect_texture(String const& name, ImageView co
         return image && image->size == dimensions && image->format == format &&
                image->samples == VK_SAMPLE_COUNT_1_BIT && !image->opaque;
     };
-    bool lightMap = name == "lightMap" && pixels.format == PixelFormat::RGB_F && !pixels.empty();
+    lightMap = lightMap && pixels.format == PixelFormat::RGB_F && !pixels.empty();
     if (lightMap) {
         auto bytes = Image::size_bytes(dimensions, pixels.format);
         if (!bytes || pixels.data.size() != *bytes)
             return std::unexpected(RendererException("Invalid Vulkan texture image byte count"));
         // An exact repeat can keep even a pinned binding: no write or layout change.
         if (matches(texture.image) && texture.image->lightMap &&
-            (!state_->active || texture.image.use_count() != 1) &&
+            (!active || texture.image.use_count() != 1) &&
             std::memcmp(texture.image->lightMap.get(), pixels.data.data(), *bytes) == 0)
             return {};
     }
@@ -4300,21 +4409,36 @@ Result<void> VulkanRenderer::set_effect_texture(String const& name, ImageView co
         }
     }
     if (!selected) {
-        auto image = make_image(state_->device, dimensions, format, VK_SAMPLE_COUNT_1_BIT,
+        auto image = make_image(device, dimensions, format, VK_SAMPLE_COUNT_1_BIT,
                                 texture.addressing, texture.filtering);
         if (!image)
             return std::unexpected(std::move(image.error()));
-        state_->device->charge(**image, (*image)->payload_bytes(), 0);
+        device->charge(**image, (*image)->payload_bytes(), 0);
         selected = std::move(*image);
     }
-    RENDER_REQUIRE(state_->replace_pixels(selected, pixels, lightMap));
-    if (state_->device->budget.textureBytes && texture.image != selected && matches(texture.image))
+    RENDER_REQUIRE(replace_pixels(selected, pixels, lightMap));
+    if (device->budget.textureBytes && texture.image != selected && matches(texture.image) &&
+        texture.reusable.size() < frames.size())
         texture.reusable.push_back(std::move(texture.image));
     texture.image = std::move(selected);
+    return {};
+}
+
+Result<void> VulkanRenderer::publish_texture(String const& name, ImageView const& pixels) {
+    return state_->set_pixels(*state_->sharedTextures.at(name), pixels, name == "lightMap");
+}
+
+Result<void> VulkanRenderer::set_effect_texture(String const& name, ImageView const& pixels) {
+    auto effect = state_->effects.at(state_->currentEffect);
+    auto found = effect->textures.find(name);
+    if (found == effect->textures.end())
+        return {};
+    auto& texture = found->second.storage();
+    RENDER_REQUIRE(state_->set_pixels(texture, pixels, name == "lightMap"));
     if (name == "materialForeground" && state_->currentEffect == "world") {
         // TilePainter binds a 1x1 empty map in the absence of material data.
         auto enabled = effect->parameters.find("enhancedLightingEnabled");
-        bool valid = pixels.format == PixelFormat::RGBA_F && dimensions != Vec2U(1, 1) &&
+        bool valid = pixels.format == PixelFormat::RGBA_F && texture.image->size != Vec2U(1, 1) &&
                      (enabled == effect->parameters.end() ||
                       enabled->second.value == RenderEffectParameter(true));
         state_->worldSurface.foreground = valid ? texture.image : nullptr;
@@ -4649,7 +4773,7 @@ Result<void> VulkanRenderer::render_terrain_bounce(unsigned dirtyMask) {
     unsigned index = 0;
     for (auto const& [name, texture] : effect->textures) {
         auto const& image =
-            texture.image ? texture.image : as_ref<VkTexture>(*state_->white)->get().image;
+            texture.image() ? texture.image() : as_ref<VkTexture>(*state_->white)->get().image;
         RENDER_REQUIRE(state_->upload(image));
         inputs[index++] = {image->sampler, image->sampledView ? image->sampledView : image->view,
                            SAMPLE_TEXTURE.layout};
@@ -4722,17 +4846,22 @@ Result<void> VulkanRenderer::start_frame() {
                 (!device.budget.textureBytes || usage.imageBytes > device.budget.imageBytes))
                 usage.imageBytes -= image->forget_light_map();
         };
+        auto trimStorage = [&](TextureStorage& texture) {
+            trim(texture.image);
+            std::erase_if(texture.reusable, [&](auto const& image) {
+                trim(image);
+                if (usage.textureBytes <= device.budget.textureBytes || image.use_count() != 1)
+                    return false;
+                usage.textureBytes -= image->textureBytes;
+                return true;
+            });
+        };
+        for (auto& [name, texture] : state.sharedTextures)
+            trimStorage(*texture);
         for (auto& [name, effect] : state.effects)
-            for (auto& [slot, texture] : effect->textures) {
-                trim(texture.image);
-                std::erase_if(texture.reusable, [&](auto const& image) {
-                    trim(image);
-                    if (usage.textureBytes <= device.budget.textureBytes || image.use_count() != 1)
-                        return false;
-                    usage.textureBytes -= image->textureBytes;
-                    return true;
-                });
-            }
+            for (auto& [slot, texture] : effect->textures)
+                if (!texture.shared)
+                    trimStorage(texture.local);
     }
     device.collect(device.budget.retirePerFrame);
     if (!state.size[0] || !state.size[1] ||

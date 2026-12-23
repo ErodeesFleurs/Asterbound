@@ -344,6 +344,10 @@ public:
     get_effect_scriptable_parameter(String const& effectName, String const& parameterName) = 0;
     [[nodiscard]] virtual std::expected<void, StarException>
     set_effect_texture(String const& textureName, ImageView const& image) = 0;
+    // Native producers can publish independently of the selected effect.
+    [[nodiscard]] std::expected<void, StarException> set_shared_texture(String const& name,
+                                                                        ImageView const& image);
+    [[nodiscard]] bool shared_texture_scriptable(String const& name) const;
     [[nodiscard]] virtual std::expected<bool, StarException>
     switch_effect_config(String const& name) = 0;
 
@@ -394,6 +398,17 @@ public:
     [[nodiscard]] virtual std::expected<void, StarException>
     flush(Mat3F const& transformation = Mat3F::identity()) = 0;
 protected:
+    // Only immutable permissions and limits cross the producer boundary, never GPU owners.
+    struct TextureRegistry {
+        unsigned dimensionLimit = 0;
+        std::map<String, bool> scriptable;
+    };
+    std::shared_ptr<TextureRegistry const> textureRegistry;
+    void inherit_texture_registry(Renderer const& backend) {
+        textureRegistry = backend.textureRegistry;
+    }
+    virtual std::expected<void, StarException> publish_texture(String const& name,
+                                                               ImageView const& image) = 0;
     struct SurfaceCulling {
         bool world = false;
         bool reflection = false;

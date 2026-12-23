@@ -15,6 +15,26 @@ import star.vector;
 import star.rect;
 namespace Star {
 
+bool Renderer::shared_texture_scriptable(String const& name) const {
+    if (!textureRegistry)
+        return false;
+    auto it = textureRegistry->scriptable.find(name);
+    return it != textureRegistry->scriptable.end() && it->second;
+}
+
+std::expected<void, StarException> Renderer::set_shared_texture(String const& name,
+                                                                ImageView const& image) {
+    if (!textureRegistry || !textureRegistry->scriptable.contains(name))
+        return std::unexpected(RendererException::format("Unknown shared texture '{}'", name));
+    auto limit = textureRegistry->dimensionLimit;
+    auto bytes = Image::size_bytes(image.size, image.format);
+    if (image.empty() || image.size.x() > limit || image.size.y() > limit || !bytes ||
+        image.data.size() != *bytes)
+        return std::unexpected(
+            RendererException::format("Invalid shared texture '{}' image", name));
+    return publish_texture(name, image);
+}
+
 TextureCacheUsage::TextureCacheUsage(std::shared_ptr<ResourceLedger> ledger, Kind kind)
     : ledger_(std::move(ledger)),
       kind_(kind) {}
