@@ -1,27 +1,63 @@
 --- a/ports/sdl3/portfile.cmake
 +++ b/ports/sdl3/portfile.cmake
-@@ -6,4 +6,6 @@
+@@ -6,6 +6,8 @@
      HEAD_REF main
      PATCHES
          fix-freebsd.patch
 +        "${ASTERBOUND_SDL_IMPLIB_PATCH}"
 +        "${ASTERBOUND_SDL_WAYLAND_WITHOUT_EGL_PATCH}"
  )
-@@ -36,5 +38,5 @@
+ 
+ string(COMPARE EQUAL "${VCPKG_LIBRARY_LINKAGE}" "static" SDL_STATIC)
+@@ -42,7 +44,7 @@
+     message(WARNING "You will need to install Xorg dependencies to use feature x11:\nsudo apt install libx11-dev libxft-dev libxext-dev\n")
  endif()
  if ("wayland" IN_LIST FEATURES)
 -    message(WARNING "You will need to install Wayland dependencies to use feature wayland:\nsudo apt install libwayland-dev libxkbcommon-dev libegl1-mesa-dev\n")
 +    message(WARNING "You will need to install Wayland dependencies to use feature wayland:\nsudo apt install libwayland-dev libxkbcommon-dev\n")
  endif()
  if ("ibus" IN_LIST FEATURES)
-@@ -49,8 +51,8 @@
+     message(WARNING "You will need to install ibus dependencies to use feature ibus:\nsudo apt install libibus-1.0-dev\n")
+@@ -56,8 +58,8 @@
      endif()
  endif()
  
 -# option for not need to show windows
 -list(APPEND FEATURE_OPTIONS -DSDL_UNIX_CONSOLE_BUILD=ON)
-+# Asterbound uses Vulkan WSI; SDL's KMSDRM backend requires EGL.
-+list(APPEND FEATURE_OPTIONS -DSDL_OPENGL=OFF -DSDL_OPENGLES=OFF -DSDL_KMSDRM=OFF)
++# Vulkan WSI needs a window system, not OpenGL or EGL.
++list(APPEND FEATURE_OPTIONS -DSDL_OPENGL=OFF -DSDL_OPENGLES=OFF)
  if (VCPKG_TARGET_IS_LINUX AND NOT "x11" IN_LIST FEATURES AND NOT "wayland" IN_LIST FEATURES)
      message(WARNING "The selected features don't allow sdl3 to create windows, which is usually unintentional. You can get windowing support by installing the x11 and/or wayland features.")
  endif()
+@@ -70,30 +72,15 @@
+         -DSDL_SHARED=${SDL_SHARED}
+         -DSDL_FORCE_STATIC_VCRT=${FORCE_STATIC_VCRT}
+         -DSDL_LIBC=ON
+-        # Prevent host-installed Unix libraries from silently changing SDL's capabilities.
++        # Keep the audio, input and window backends provided by the Linux SDK.
+         -DSDL_FRIBIDI=OFF
+-        -DSDL_JACK=OFF
+         -DSDL_KMSDRM=OFF
+         -DSDL_LIBTHAI=OFF
+-        -DSDL_LIBUDEV=OFF
+-        -DSDL_LIBURING=OFF
+-        -DSDL_PIPEWIRE=OFF
+-        -DSDL_PULSEAUDIO=OFF
+         -DSDL_ROCKCHIP=OFF
+         -DSDL_RPI=OFF
+-        -DSDL_SNDIO=OFF
+-        -DSDL_WAYLAND_LIBDECOR=OFF
+         -DSDL_TEST_LIBRARY=OFF
+         -DSDL_TESTS=OFF
+-        -DSDL_X11_XCURSOR=OFF
+-        -DSDL_X11_XDBE=OFF
+-        -DSDL_X11_XFIXES=OFF
+-        -DSDL_X11_XINPUT=OFF
+-        -DSDL_X11_XRANDR=OFF
+-        -DSDL_X11_XSHAPE=OFF
+         -DSDL_X11_XSCRNSAVER=OFF
+-        -DSDL_X11_XSYNC=OFF
+-        -DSDL_X11_XTEST=OFF
+         -DSDL_INSTALL_CMAKEDIR_ROOT=share/${PORT}
+         # Specifying the revision skips the need to use git to determine a version
+         -DSDL_REVISION=vcpkg

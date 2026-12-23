@@ -1,13 +1,13 @@
 # Use the pinned recipe with Vulkan windowing and corrected MinGW metadata.
 string(
   CONCAT registry_sha512
-  "7304d9591cb925a71e92bf9c783fefd75b78c1aa31f4eb409f4a2d2169e2983f"
-  "04af0e919cb444832044408c4e77bfb79836d5107c284e78b7dcec5271eadacb"
+  "4880d3ba45ba526f1d4f116019bf1f533ef63e0aee8fc2ee4a27275446c15d6e"
+  "6dc8ed1a5fb6b4a60bad4230e3693542fe0c37a1b236725f141a120d6b3c0c4d"
 )
 vcpkg_from_github(
   OUT_SOURCE_PATH upstream
   REPO microsoft/vcpkg
-  REF d015e31e90838a4c9dfa3eed45979bc70d9357fc
+  REF 9eec002df1cd109f8f104cd966a763daf9751489
   SHA512 "${registry_sha512}"
   PATCHES configure-vulkan-platform.patch
 )

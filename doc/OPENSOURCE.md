@@ -95,7 +95,7 @@ redistributions that include those executables.
 [SDL - Simple DirectMedia Layer](https://www.libsdl.org/)
 --------------------------------------------
 > Simple DirectMedia Layer
-> Copyright (C) 1997-2016 Sam Lantinga <slouken@libsdl.org>
+> Copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>
 >
 > This software is provided 'as-is', without any express or implied
 > warranty.  In no event will the authors be held liable for any damages
@@ -112,6 +112,35 @@ redistributions that include those executables.
 > 2. Altered source versions must be plainly marked as such, and must not be
 > 	 misrepresented as being the original software.
 > 3. This notice may not be removed or altered from any source distribution.
+
+[HIDAPI in SDL](https://github.com/libsdl-org/SDL/blob/release-3.4.18/src/hidapi/LICENSE-bsd.txt)
+--------------------------------------------------------------------------------
+> Copyright (c) 2010, Alan Ott, Signal 11 Software
+> All rights reserved.
+>
+> Redistribution and use in source and binary forms, with or without
+> modification, are permitted provided that the following conditions are met:
+>
+>     * Redistributions of source code must retain the above copyright notice,
+>       this list of conditions and the following disclaimer.
+>     * Redistributions in binary form must reproduce the above copyright
+>       notice, this list of conditions and the following disclaimer in the
+>       documentation and/or other materials provided with the distribution.
+>     * Neither the name of Signal 11 Software nor the names of its
+>       contributors may be used to endorse or promote products derived from
+>       this software without specific prior written permission.
+>
+> THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+> AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+> IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+> ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+> LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+> CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+> SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+> INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+> CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+> ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+> POSSIBILITY OF SUCH DAMAGE.
 
 [libspng](https://libspng.org/)
 ------------------------------
@@ -608,7 +637,7 @@ These build-system changes do not change the upstream licenses.
 
 Vulkan loader, shaderc and SPIRV-Tools (Apache-2.0)
 ---------------------------------------------------
-Source: https://raw.githubusercontent.com/KhronosGroup/Vulkan-Loader/vulkan-sdk-1.4.350.0/LICENSE.txt
+Source: https://raw.githubusercontent.com/KhronosGroup/Vulkan-Loader/vulkan-sdk-1.4.357.0/LICENSE.txt
 
 > The majority of files in this project use the Apache 2.0 License.
 > There are a few exceptions and their license can be found in the source.
@@ -1836,9 +1865,9 @@ Source: https://raw.githubusercontent.com/KhronosGroup/glslang/16.4.0/LICENSE.tx
 > ** IN THE MATERIALS.
 > */
 
-ImGui 1.92.8, including the Vulkan backend
+ImGui, including the Vulkan backend
 ------------------------------------------
-Source: https://raw.githubusercontent.com/ocornut/imgui/v1.92.8/LICENSE.txt
+Source: https://raw.githubusercontent.com/ocornut/imgui/v1.92.9b/LICENSE.txt
 
 > The MIT License (MIT)
 >
