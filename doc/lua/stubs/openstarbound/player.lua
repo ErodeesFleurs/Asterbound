@@ -73,6 +73,11 @@ function player.controlMovementState(state) end
 --- Refreshes the active humanoid parameters by re-building the current humanoid instance. This must be called when certain values in the humanoid config would be changed by a parameter, such as the animationConfig and movementParameters. This is implicitly called whenever the current humanoid identity's species or imagePath changes. This has to network the humanoid identity and humanoid parameters as intialization arguments for the new instance, so only use it when necessary. ---
 function player.refreshHumanoidParameters() end
 
+--- Selects a humanoid particle emitter for death. Omit or pass nil to disable it.
+--- Reloading the player or refreshing humanoid parameters restores the default.
+---@param emitter? string
+function player.setDeathParticleBurst(emitter) end
+
 --- Sets a parameter that overwrites a value in the humanoid config. ---
 ---@param key string
 ---@param value? Json

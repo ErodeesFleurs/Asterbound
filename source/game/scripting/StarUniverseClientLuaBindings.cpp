@@ -130,6 +130,7 @@ import star.world_template;
 module star.universe_client_lua_bindings;
 import star.client_context;
 import star.root;
+import star.time;
 
 namespace Star {
 
@@ -394,44 +395,49 @@ lua_bindings::make_universe_client_thread_callbacks(Root& root, UniverseClient& 
         !registration)
         return std::unexpected(std::move(registration.error()));
 
-    if (auto registration =
-            callbacks.register_callback("connectionId",
-                                        [&universe]()
-                                            -> std::expected<ConnectionId, StarException> {
-                                            if (!universe.is_connected())
-                                                return std::unexpected(
-                                                    StarException("Universe is not connected"));
-                                            return universe.client_context()->connection_id();
-                                        });
-        !registration)
-        return std::unexpected(std::move(registration.error()));
-
-    if (auto registration =
-            callbacks.register_callback("clientUuid",
-                                        [&universe]() -> std::expected<String, StarException> {
-                                            if (!universe.is_connected())
-                                                return std::unexpected(
-                                                    StarException("Universe is not connected"));
-                                            return universe.client_context()->player_uuid().hex();
-                                        });
-        !registration)
-        return std::unexpected(std::move(registration.error()));
-
-    if (auto registration =
-            callbacks.register_callback("serverOpenProtocolVersion",
-                                        [&universe]() { return universe.connection_version(); });
-        !registration)
-        return std::unexpected(std::move(registration.error()));
-
-    if (auto registration = callbacks.register_callback("playerCount",
-                                                        [&universe]() -> Vec2U {
-                                                            if (!universe.is_connected())
-                                                                return Vec2U();
-                                                            return Vec2U(universe.players(),
-                                                                         universe.max_players());
-                                                        });
-        !registration)
-        return std::unexpected(std::move(registration.error()));
+    // The main table is installed before login. Session workers are joined before
+    // reset_ releases the context and clock; never read the controlled Player here.
+    auto query = [&]<typename F>(String name, F read) {
+        using Result = std::expected<std::invoke_result_t<F, ClientContext const&>, StarException>;
+        return callbacks.register_callback(std::move(name), [&universe, read]() -> Result {
+            auto context = universe.client_context();
+            if (!context || !universe.is_connected())
+                return std::unexpected(StarException("Universe is not connected"));
+            return read(*context);
+        });
+    };
+    if (auto result = query("connectionId",
+                            [](ClientContext const& context) { return context.connection_id(); });
+        !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result =
+            query("time",
+                  [&universe](ClientContext const&) { return universe.universe_clock()->time(); });
+        !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result =
+            query("serverUuid",
+                  [](ClientContext const& context) { return context.server_uuid().hex(); });
+        !result)
+        return std::unexpected(std::move(result.error()));
+    auto loginUuid = [](ClientContext const& context) { return context.player_uuid().hex(); };
+    if (auto result = query("originalPlayerUuid", loginUuid); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = query("clientUuid", loginUuid); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = query("serverOpenProtocolVersion",
+                            [](ClientContext const& context) {
+                                return context.net_compatibility_rules().version();
+                            });
+        !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = query("playerCount",
+                            [](ClientContext const& context) {
+                                auto count = context.player_count();
+                                return Vec2U(count.players, count.maxPlayers);
+                            });
+        !result)
+        return std::unexpected(std::move(result.error()));
 
     return callbacks;
 }

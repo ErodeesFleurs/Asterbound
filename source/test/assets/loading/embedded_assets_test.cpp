@@ -7,6 +7,7 @@ import star.buffer;
 import star.byte_array;
 import star.data_stream_devices;
 import star.data_stream_extra;
+import star.encode;
 import star.file;
 import star.font;
 import star.format;
@@ -230,6 +231,28 @@ const GameTestRegistration EMBEDDED_ENCODERS(
         ASSERT_TRUE(recoveredBytes);
         EXPECT_EQ(**recoveredBytes, ByteArray::from_string(arbitrary));
         EXPECT_FALSE(AssetPath::is_embedded("/OPENSB_DATA;text;x"));
+    });
+
+const GameTestRegistration IMAGE_DATA_URI(
+    "EmbeddedAssetsTest", "ImageDataUriPreservesRgbaPixels", [](GameTest& fixture) {
+        EmbeddedFixture setup;
+        auto initialized = setup.init(fixture);
+        ASSERT_TRUE(initialized) << initialized.error().what();
+        auto image = embedded_pixels();
+        ASSERT_TRUE(image);
+        ASSERT_TRUE(setup.lua->set_path("image", *image));
+        auto uri = setup.lua->eval<String>("return image:toDataURI()");
+        ASSERT_TRUE(uri) << uri.error().what();
+        constexpr std::string_view PREFIX = "data:image/png;base64,";
+        std::string_view payload = uri->utf8();
+        ASSERT_TRUE(payload.starts_with(PREFIX));
+        payload.remove_prefix(PREFIX.size());
+        auto png = base64_decode(payload);
+        EXPECT_EQ(base64_encode(png).utf8(), payload);
+        ExternalBuffer source(png.span());
+        auto decoded = Image::read_png(setup.logger, source);
+        ASSERT_TRUE(decoded) << decoded.error().what();
+        expect_pixels(*decoded, *image);
     });
 
 const GameTestRegistration

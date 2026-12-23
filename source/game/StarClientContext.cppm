@@ -34,6 +34,18 @@ public:
     ConnectionId connection_id() const;
     NetCompatibilityRules net_compatibility_rules() const;
 
+    // Workers must see both counts from the same server update.
+    struct PlayerCount {
+        std::uint16_t players = 1;
+        std::uint16_t maxPlayers = 1;
+    };
+    PlayerCount player_count() const {
+        return playerCount_.load(std::memory_order_relaxed);
+    }
+    void set_player_count(PlayerCount count) {
+        playerCount_.store(count, std::memory_order_relaxed);
+    }
+
     CelestialCoordinate ship_coordinate() const;
     std::optional<std::pair<WarpAction, WarpMode>> orbit_warp_action() const;
     WorldId player_world_id() const;
@@ -57,6 +69,7 @@ private:
     Uuid playerUuid_;
     ConnectionId connectionId_;
     NetCompatibilityRules netCompatibilityRules_;
+    std::atomic<PlayerCount> playerCount_{PlayerCount{}};
     std::shared_ptr<JsonRpc> rpc_;
     bool dispatchingRpc_ = false;
     ContextNetState netState_;

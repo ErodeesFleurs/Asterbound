@@ -9,6 +9,7 @@ import star.celestial_lua_bindings;
 import star.chat_processor;
 import star.chat_types;
 import star.client_context;
+import star.configuration;
 import star.data_stream;
 import star.data_stream_devices;
 import star.damage_types;
@@ -21,6 +22,7 @@ import star.json;
 import star.json_rpc;
 import star.list;
 import star.lua;
+import star.lua_components;
 import star.lua_game_converters;
 import star.lua_root;
 import star.map;
@@ -575,6 +577,79 @@ const GameTestRegistration REMOTE_DEFERRED_REPLIES(
         EXPECT_EQ(*success, std::optional<Json>(Json()));
     });
 
+const GameTestRegistration CLIENT_WORKER_QUERIES(
+    "UniverseQueries", "WorkerReadsLoginAndLiveClockAndJoinsOnDisconnect", [](GameTest& fixture) {
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto overlay = File::relative_to(*directory, "assets");
+        ASSERT_TRUE(File::create_directory(overlay));
+        ASSERT_TRUE(File::write_file(String(R"([
+            {"op":"add","path":"/universeScriptContexts","value":{"probe":["/parent.lua"]}}
+        ])"),
+                                     File::relative_to(overlay, "client.config.patch")));
+        ASSERT_TRUE(File::write_file(String(R"lua(
+            function init()
+              threads.create{ name = "session", logMapped = false,
+                              scripts = { probe = {"/worker.lua"} } }
+            end
+            function sample()
+              return threads.sendMessage("session", "read")
+            end
+        )lua"),
+                                     File::relative_to(overlay, "parent.lua")));
+        ASSERT_TRUE(File::write_file(String(R"lua(
+            function init()
+              message.setHandler("read", function()
+                return {time = universe.time(), server = universe.serverUuid(),
+                        login = universe.originalPlayerUuid(), client = universe.clientUuid(),
+                        connection = universe.connectionId(), version = universe.serverOpenProtocolVersion(),
+                        counts = universe.playerCount()}
+              end)
+            end
+            function uninit()
+              root.setConfiguration("sessionWorkerStopped", true)
+            end
+        )lua"),
+                                     File::relative_to(overlay, "worker.lua")));
+        auto root = create_private_overlay_root(fixture.root_settings(), *directory, overlay);
+        ASSERT_TRUE(root) << root.error().what();
+        auto universe = TestUniverse::create(**root, {100, 100});
+        ASSERT_TRUE(universe) << universe.error().what();
+        auto close = make_scope_exit([&] { EXPECT_TRUE((*universe)->close()); });
+        auto client = (*universe)->client();
+        ASSERT_TRUE(client->start_lua_scripts());
+        auto script = client->script_context("probe");
+        ASSERT_TRUE(script);
+        auto context = client->client_context();
+        auto clock = client->universe_clock();
+        // Do not pump network time corrections between the two bounds.
+        auto before = clock->time();
+        auto response = script->invoke<RpcPromise<Json>>("sample");
+        ASSERT_TRUE(response && *response);
+        auto& promise = **response;
+        auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (promise.finished() == false && std::chrono::steady_clock::now() < deadline)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        auto after = clock->time();
+        auto value = promise.result();
+        ASSERT_TRUE(value && *value);
+        auto const& sample = **value;
+        auto time = sample.get<double>("time");
+        ASSERT_TRUE(time);
+        EXPECT_GE(*time, before);
+        EXPECT_LE(*time, after);
+        EXPECT_EQ(sample.get<String>("server"), context->server_uuid().hex());
+        EXPECT_EQ(sample.get<String>("login"), context->player_uuid().hex());
+        EXPECT_EQ(sample.get<String>("client"), context->player_uuid().hex());
+        EXPECT_EQ(sample.get<unsigned>("connection"), context->connection_id());
+        EXPECT_EQ(sample.get<unsigned>("version"), context->net_compatibility_rules().version());
+        EXPECT_EQ(sample.get("counts"), Json(JsonArray{client->players(), client->max_players()}));
+        ASSERT_TRUE(client->disconnect());
+        auto config = (*root)->configuration();
+        ASSERT_TRUE(config);
+        EXPECT_EQ((*config)->get("sessionWorkerStopped"), Json(true));
+    });
+
 const GameTestRegistration MAIN_WORLD_CELESTIAL_CALLBACKS(
     "CelestialLua", "MainWorldWorkerUsesConnectedStarMap", [](GameTest& fixture) {
         auto universe = TestUniverse::create(fixture.root(), {100, 100});
@@ -897,56 +972,57 @@ const GameTestRegistration FAILED_WORLD_LOAD(
         EXPECT_TRUE(closed) << closed.error().what();
     });
 
-const GameTestRegistration PERIODIC_STORAGE_FAILURE(
-    "ContextSession", "PeriodicIndexFailureSurvivesSuccessfulFinalSave", [](GameTest& fixture) {
-        using Access = UniverseServerPersistenceTestAccess;
-        TestDirectory directory(fixture.root().random());
-        ASSERT_TRUE(directory);
-        auto universe = UniverseServer::create(fixture.root(), *directory);
-        ASSERT_TRUE(universe) << universe.error().what();
-        auto& server = **universe;
-        auto settings = File::relative_to(*directory, "universe.dat");
-        auto index = File::relative_to(*directory, "tempworlds.index");
-        // The next tick reports a failed batch even before the normal deadline,
-        // and a fresh snapshot may be scheduled on the following tick.
-        ASSERT_TRUE(File::create_directory(settings));
-        ASSERT_TRUE(Access::periodic(server));
-        auto first = Access::pending_save(server);
-        ASSERT_TRUE(first);
-        auto blocked = first->get();
-        ASSERT_FALSE(blocked);
-        ASSERT_TRUE(File::remove_all(settings));
-        auto reported = Access::periodic(server);
-        ASSERT_FALSE(reported);
-        EXPECT_EQ(reported.error().what(), blocked.error().what());
+const GameTestRegistration
+    PERIODIC_STORAGE_FAILURE("ContextSession", "PeriodicIndexFailureSurvivesSuccessfulFinalSave",
+                             [](GameTest& fixture) {
+                                 using Access = UniverseServerPersistenceTestAccess;
+                                 TestDirectory directory(fixture.root().random());
+                                 ASSERT_TRUE(directory);
+                                 auto universe = UniverseServer::create(fixture.root(), *directory);
+                                 ASSERT_TRUE(universe) << universe.error().what();
+                                 auto& server = **universe;
+                                 auto settings = File::relative_to(*directory, "universe.dat");
+                                 auto index = File::relative_to(*directory, "tempworlds.index");
+                                 // The next tick reports a failed batch even before the normal deadline,
+                                 // and a fresh snapshot may be scheduled on the following tick.
+                                 ASSERT_TRUE(File::create_directory(settings));
+                                 ASSERT_TRUE(Access::periodic(server));
+                                 auto first = Access::pending_save(server);
+                                 ASSERT_TRUE(first);
+                                 auto blocked = first->get();
+                                 ASSERT_FALSE(blocked);
+                                 ASSERT_TRUE(File::remove_all(settings));
+                                 auto reported = Access::periodic(server);
+                                 ASSERT_FALSE(reported);
+                                 EXPECT_EQ(reported.error().what(), blocked.error().what());
 
-        ASSERT_TRUE(File::create_directory(index));
-        auto clock = server.universe_clock();
-        clock->stop();
-        clock->set_time(10);
-        auto started = Access::periodic(server);
-        ASSERT_TRUE(started) << started.error().what();
-        clock->set_time(20);
-        // Wait without consuming the universe loop's outstanding diagnostic.
-        auto write = Access::pending_save(server);
-        ASSERT_TRUE(write);
-        auto failure = write->get();
-        ASSERT_FALSE(failure);
-        auto periodic = VersionedJson::read_file(settings);
-        ASSERT_TRUE(periodic) << periodic.error().what();
-        EXPECT_EQ(periodic->content.get<double>("time"), 10.0);
+                                 ASSERT_TRUE(File::create_directory(index));
+                                 auto clock = server.universe_clock();
+                                 clock->stop();
+                                 clock->set_time(10);
+                                 auto started = Access::periodic(server);
+                                 ASSERT_TRUE(started) << started.error().what();
+                                 clock->set_time(20);
+                                 // Wait without consuming the universe loop's outstanding diagnostic.
+                                 auto write = Access::pending_save(server);
+                                 ASSERT_TRUE(write);
+                                 auto failure = write->get();
+                                 ASSERT_FALSE(failure);
+                                 auto periodic = VersionedJson::read_file(settings);
+                                 ASSERT_TRUE(periodic) << periodic.error().what();
+                                 EXPECT_EQ(periodic->content.get<double>("time"), 10.0);
 
-        ASSERT_TRUE(File::remove_all(index));
-        auto closed = server.close();
-        ASSERT_FALSE(closed);
-        EXPECT_EQ(closed.error().what(), failure.error().what());
-        auto finalSettings = VersionedJson::read_file(settings);
-        ASSERT_TRUE(finalSettings) << finalSettings.error().what();
-        EXPECT_EQ(finalSettings->content.get<double>("time"), 20.0);
-        auto finalIndex = VersionedJson::read_file(index);
-        ASSERT_TRUE(finalIndex) << finalIndex.error().what();
-        EXPECT_EQ(finalIndex->content, Json(JsonObject{}));
-    });
+                                 ASSERT_TRUE(File::remove_all(index));
+                                 auto closed = server.close();
+                                 ASSERT_FALSE(closed);
+                                 EXPECT_EQ(closed.error().what(), failure.error().what());
+                                 auto finalSettings = VersionedJson::read_file(settings);
+                                 ASSERT_TRUE(finalSettings) << finalSettings.error().what();
+                                 EXPECT_EQ(finalSettings->content.get<double>("time"), 20.0);
+                                 auto finalIndex = VersionedJson::read_file(index);
+                                 ASSERT_TRUE(finalIndex) << finalIndex.error().what();
+                                 EXPECT_EQ(finalIndex->content, Json(JsonObject{}));
+                             });
 
 const GameTestRegistration STALE_CONTEXT_STORAGE(
     "ContextSession", "SameUuidReplacementFencesOldSavesAndStoppedShip", [](GameTest& fixture) {

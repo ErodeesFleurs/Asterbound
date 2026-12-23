@@ -291,11 +291,6 @@ public:
 private:
     explicit UniverseClient(Root& root);
 
-    struct ServerInfo {
-        std::uint16_t players;
-        std::uint16_t maxPlayers;
-    };
-
     void set_pause_(bool pause);
 
     [[nodiscard]] std::expected<void, StarException>
@@ -375,7 +370,6 @@ private:
     std::shared_ptr<SystemWorldClient> systemWorldClient_;
     std::optional<UniverseConnection> connection_;
     bool mainWorldBatch_ = false;
-    std::optional<ServerInfo> serverInfo_;
 
     std::shared_ptr<CelestialSlaveDatabase> celestialDatabase_;
     std::shared_ptr<ClientContext> clientContext_;

@@ -102,6 +102,12 @@ Returns the metadata of an asset source.
 
 Returns an image.
 
+##### `String` Image:toDataURI()
+
+Returns the current pixels as a `data:image/png;base64,` URI using standard
+Base64 with `=` padding as needed. This does not modify the image. Use
+`Image:embed` instead for an in-game asset path.
+
 ##### `String` Image:embed(`String` compression, [`String|Json` frames], [`String` framesCompression])
 
 Encodes this Image's current pixels as PNG without changing the Image.

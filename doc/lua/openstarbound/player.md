@@ -166,6 +166,15 @@ This has to network the humanoid identity and humanoid parameters as intializati
 
 ---
 
+#### `void` player.setDeathParticleBurst([`String` emitter])
+
+Selects an emitter from the humanoid's `particleEmitters` to play when the player
+dies. Pass `nil` or omit the argument to disable the burst. This choice is not
+saved. Reloading the player or calling `player.refreshHumanoidParameters()`
+restores the humanoid's `deathParticles` default.
+
+---
+
 #### `void` player.setHumanoidParameter(`String` key `Json` value)
 
 Sets a parameter that overwrites a value in the humanoid config.

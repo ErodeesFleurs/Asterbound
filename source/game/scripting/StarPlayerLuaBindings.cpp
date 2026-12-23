@@ -438,6 +438,13 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
                                         });
         !registered)
         return std::unexpected(std::move(registered.error()));
+    if (auto registered =
+            callbacks.register_callback("setDeathParticleBurst",
+                                        [&player](std::optional<String> const& emitter) {
+                                            player.set_death_particle_burst(emitter);
+                                        });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
     if (auto registered = callbacks.register_callback("humanoidConfig",
                                                       [&player](bool withOverrides)
                                                           -> std::expected<Json, StarException> {

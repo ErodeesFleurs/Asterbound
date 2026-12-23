@@ -502,6 +502,7 @@ public:
     [[nodiscard]] std::expected<void, StarException> set_humanoid_parameters(JsonObject parameters);
     JsonObject get_humanoid_parameters();
     [[nodiscard]] std::expected<void, StarException> refresh_humanoid_parameters();
+    void set_death_particle_burst(std::optional<String> const& emitter);
 
     [[nodiscard]] std::expected<void, StarException> set_body_directives(String const& directives);
     [[nodiscard]] std::expected<void, StarException> set_emote_directives(String const& directives);

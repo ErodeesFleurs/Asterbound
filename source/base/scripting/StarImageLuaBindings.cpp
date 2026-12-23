@@ -8,6 +8,7 @@ import star.json_parser;
 import star.lua;
 import star.lua_converters;
 import star.image;
+import star.encode;
 import star.color;
 import star.ordered_map;
 import star.bi_map;
@@ -31,6 +32,33 @@ import star.image_lua_bindings;
 
 import star.vector;
 namespace Star {
+namespace {
+
+std::expected<void, StarException> encode_png(Image const& image, Buffer& buffer) {
+    Logger logger;
+    return image.write_png(logger, buffer);
+}
+
+constexpr auto IMAGE_DATA_URI = [](Image const& image) -> std::expected<String, StarException> {
+    Buffer buffer;
+    if (auto written = encode_png(image, buffer); !written)
+        return std::unexpected(std::move(written.error()));
+    constexpr std::string_view PREFIX = "data:image/png;base64,";
+    auto bytes = buffer.span();
+    auto groups = bytes.size() / 3 + (bytes.size() % 3 != 0);
+    std::string uri;
+    if (groups > (uri.max_size() - PREFIX.size()) / 4)
+        return std::unexpected(StarException("PNG data URI exceeds String max_size"));
+    uri.resize_and_overwrite(
+        PREFIX.size() + groups * 4, [bytes, PREFIX](char* output, std::size_t size) noexcept {
+            std::ranges::copy(PREFIX, output);
+            auto payload = std::span(output, size).subspan(PREFIX.size());
+            return PREFIX.size() + base64_encode(bytes, payload);
+        });
+    return String(std::move(uri));
+};
+
+}  // namespace
 
 std::expected<LuaMethods<Image>, StarException> LuaUserDataMethods<Image>::make() {
     LuaMethods<Image> methods;
@@ -108,6 +136,9 @@ std::expected<LuaMethods<Image>, StarException> LuaUserDataMethods<Image>::make(
         !result)
         return std::unexpected(std::move(result.error()));
 
+    if (auto result = methods.register_method("toDataURI", IMAGE_DATA_URI); !result)
+        return std::unexpected(std::move(result.error()));
+
     if (auto result =
             methods
                 .register_method("embed",
@@ -119,8 +150,7 @@ std::expected<LuaMethods<Image>, StarException> LuaUserDataMethods<Image>::make(
                                      if (!method)
                                          return std::unexpected(std::move(method.error()));
                                      Buffer buffer;
-                                     Logger logger;
-                                     if (auto written = image.write_png(logger, buffer); !written)
+                                     if (auto written = encode_png(image, buffer); !written)
                                          return std::unexpected(std::move(written.error()));
                                      std::string output =
                                          frames ? "/opensb_data;image;" : "/opensb_data;bin;";

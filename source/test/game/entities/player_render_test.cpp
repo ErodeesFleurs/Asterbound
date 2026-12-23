@@ -681,6 +681,50 @@ const GameTestRegistration PLAYER_TECH_DRAWABLE_LAYERS(
         EXPECT_TRUE(sink.frames.empty());
     });
 
+const GameTestRegistration PLAYER_DEATH_PARTICLE_BURST(
+    "HumanoidRenderTest", "PlayerLuaSelectsAndClearsDeathParticles", [](GameTest& fixture) {
+        PlayerWorldContext setup;
+        ASSERT_TRUE(setup.init(fixture.root()));
+        auto& player = *setup.player;
+        auto lua = LuaRoot::create(fixture.root());
+        ASSERT_TRUE(lua);
+        auto context = (*lua)->create_context(StringList{});
+        ASSERT_TRUE(context);
+        auto callbacks = lua_bindings::make_player_callbacks(fixture.root(), player);
+        ASSERT_TRUE(callbacks);
+        ASSERT_TRUE(context->set_callbacks("player", *callbacks));
+
+        struct Sink final : NullRenderCallback {
+            StringList particles;
+            std::expected<void, StarException> add_particle(Particle&& particle) override {
+                particles.push_back(std::move(particle.string));
+                return {};
+            }
+        };
+        auto checkBurst = [&](String const& script, StringList const& expected) {
+            auto result = context->eval<void>(script);
+            ASSERT_TRUE(result) << result.error().what();
+            Sink sink;
+            ASSERT_TRUE(player.destroy(sink));
+            EXPECT_EQ(sink.particles, expected);
+        };
+        checkBurst(R"LUA(
+          local function emitter(text)
+            return {particles = {{particle = {type = "text", text = text}}}}
+          end
+          player.setHumanoidParameters({
+            deathParticles = "normal",
+            particleEmitters = {normal = emitter("default"), custom = emitter("override")}
+          })
+          player.refreshHumanoidParameters()
+          player.setDeathParticleBurst("custom")
+          assert(not pcall(player.setDeathParticleBurst, {}))
+        )LUA", {"override"});
+        checkBurst("player.setDeathParticleBurst(nil)", {});
+        checkBurst("player.refreshHumanoidParameters()", {"default"});
+        checkBurst("player.setDeathParticleBurst()", {});
+    });
+
 const GameTestRegistration TRANSIENT_MOVEMENT_ANIMATION(
     "HumanoidRenderTest", "PlayerMovementRequestIsTransientRotatedAndNetworked",
     [](GameTest& fixture) {

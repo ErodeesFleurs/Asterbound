@@ -20,6 +20,7 @@ import star.liquids_database;
 import star.logging;
 import star.lua;
 import star.lua_root;
+import star.map;
 import star.material_database;
 import star.player;
 import star.player_factory;
@@ -321,6 +322,15 @@ const GameTestRegistration CONTROL_TEMPORARY(
         auto client = universe.client();
         auto original = client->main_player();
         auto originalUuid = client->client_context()->player_uuid();
+        auto lua = LuaRoot::create(fixture.root());
+        ASSERT_TRUE(lua) << lua.error().what();
+        auto script = (*lua)->create_context(StringList{});
+        ASSERT_TRUE(script) << script.error().what();
+        auto callbacks = lua_bindings::make_universe_client_callbacks(fixture.root(), *client);
+        ASSERT_TRUE(callbacks) << callbacks.error().what();
+        ASSERT_TRUE(script->set_callbacks("universe", *callbacks));
+        auto login = [&] { return script->eval<String>("return universe.originalPlayerUuid()"); };
+        ASSERT_EQ(login(), originalUuid.hex());
         auto storage = client->player_storage();
         auto savedCount = storage->player_count();
         auto order = storage->get_metadata("order");
@@ -346,6 +356,8 @@ const GameTestRegistration CONTROL_TEMPORARY(
         EXPECT_EQ(controlled->get<bool>("temporary"), true);
         EXPECT_EQ(client->main_player(), temporary);
         EXPECT_EQ(client->client_context()->player_uuid(), originalUuid);
+        EXPECT_EQ(login(), originalUuid.hex());
+        EXPECT_EQ(script->eval<String>("return universe.clientUuid()"), originalUuid.hex());
         EXPECT_EQ(client->switch_player(originalUuid), true);
         EXPECT_EQ(client->main_player(), original);
         EXPECT_EQ(secondary(*client, *id), temporary);
@@ -363,6 +375,9 @@ const GameTestRegistration CONTROL_TEMPORARY(
         ASSERT_TRUE(arrival) << arrival.error().what();
         EXPECT_EQ(client->main_player(), temporary);
         EXPECT_TRUE(temporary->is_temporary());
+        EXPECT_EQ(login(), originalUuid.hex());
+        EXPECT_EQ(script->eval<String>("return universe.serverUuid()"),
+                  client->client_context()->server_uuid().hex());
         expect_no_saved_character(universe, *id);
         original->set_generic_property("characterSessionMarker", "persistent while secondary");
         auto closedWorld = universe.world_client();
@@ -370,6 +385,15 @@ const GameTestRegistration CONTROL_TEMPORARY(
         auto disconnected = client->disconnect();
         ASSERT_TRUE(disconnected) << disconnected.error().what();
         EXPECT_EQ(cancelled.status(), RpcPromiseStatus::Cancelled);
+        EXPECT_EQ(script->eval<bool>(R"lua(
+            for _, query in ipairs({"time", "serverUuid", "originalPlayerUuid", "clientUuid",
+                                    "connectionId", "playerCount", "serverOpenProtocolVersion"}) do
+                local ok, err = pcall(universe[query])
+                assert(not ok and string.find(err, "not connected", 1, true), query)
+            end
+            return true
+        )lua"),
+                  true);
         EXPECT_FALSE(client->main_player());
         EXPECT_TRUE(client->secondary_players().empty());
         EXPECT_FALSE(temporary->in_world());
@@ -466,6 +490,14 @@ const GameTestRegistration ADD_CONTROL_REMOVE(
 
         EXPECT_EQ(saved_marker(universe, originalUuid), String("original edit after control"));
         EXPECT_EQ(saved_marker(universe, *alternateUuid), String("alternate edit"));
+        auto lua = LuaRoot::create(fixture.root());
+        ASSERT_TRUE(lua) << lua.error().what();
+        auto script = (*lua)->create_context(StringList{});
+        ASSERT_TRUE(script) << script.error().what();
+        auto callbacks = universe.world_client()->lua_thread_callbacks();
+        ASSERT_TRUE(callbacks && callbacks->get("universe"));
+        ASSERT_TRUE(script->set_callbacks("universe", callbacks->get("universe")->get()));
+        EXPECT_EQ(script->eval<String>("return universe.originalPlayerUuid()"), originalUuid.hex());
     });
 
 const GameTestRegistration ORDERED_CHARACTER_ROSTER(
@@ -619,8 +651,8 @@ function uninit()
 end
 )LUA"),
                                      File::relative_to(overlay, "teardownProbe.lua")));
-        auto settings = private_root_settings(
-            fixture.root_settings(), *directory, overlay, "character-session.config");
+        auto settings = private_root_settings(fixture.root_settings(), *directory, overlay,
+                                              "character-session.config");
         auto root = Root::create(settings);
         ASSERT_TRUE(root) << root.error().what();
         CharacterSession session;

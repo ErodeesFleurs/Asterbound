@@ -79,8 +79,8 @@ They include:
  - `thread`
 
 They may include additional bindings depending on what script context created them.
-- `universe` on server universe/world scripts
-- `celestial` on server universe/world scripts
+- `universe` on server and client universe/world scripts. Client workers can query [`universe.time()`, `serverUuid()`, `originalPlayerUuid()` and `clientUuid()`](universe.md#double-universetime) without accessing a player or its save.
+- `celestial` on server universe/world scripts and client world scripts
  
 ---
 

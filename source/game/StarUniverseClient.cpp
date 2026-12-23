@@ -1214,11 +1214,11 @@ List<ChatReceivedMessage> UniverseClient::pull_chat_messages() {
 }
 
 std::uint16_t UniverseClient::players() {
-    return serverInfo_.transform([](auto const& info) { return info.players; }).value_or(1);
+    return clientContext_ ? clientContext_->player_count().players : 1;
 }
 
 std::uint16_t UniverseClient::max_players() {
-    return serverInfo_.transform([](auto const& info) { return info.maxPlayers; }).value_or(1);
+    return clientContext_ ? clientContext_->player_count().maxPlayers : 1;
 }
 
 std::expected<void, StarException>
@@ -2492,7 +2492,7 @@ UniverseClient::handle_packets_(ContentSnapshot const& content,
                 set_pause_(pause->pause);
                 root_.timing().set_time_scale(std::clamp(pause->timescale, 0.0f, 1024.f));
             } else if (auto info = as<ServerInfoPacket>(packet)) {
-                serverInfo_ = ServerInfo{info->players, info->maxPlayers};
+                clientContext_->set_player_count({info->players, info->maxPlayers});
             } else if (auto request = as<ClientCustomWorldRequest>(packet)) {
                 auto operation80 =
                     root_.logger()

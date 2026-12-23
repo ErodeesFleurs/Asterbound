@@ -4490,6 +4490,10 @@ JsonObject Player::get_humanoid_parameters() {
     return humanoidParameters_;
 }
 
+void Player::set_death_particle_burst(std::optional<String> const& emitter) {
+    deathParticleBurst_.set(emitter);
+}
+
 std::expected<void, StarException> Player::set_body_directives(String const& directives) {
     identity_.bodyDirectives = directives;
     return update_identity();

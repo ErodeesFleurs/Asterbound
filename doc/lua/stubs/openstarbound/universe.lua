@@ -154,7 +154,19 @@ function universe.clientOpenProtocolVersion(clientId) end
 ---@return unsigned
 function universe.serverOpenProtocolVersion() end
 
---- Returns the client's player UUID in hex form. ---
+--- Client and client workers: synchronized universe time in seconds. Requires a connection.
+---@return number
+function universe.time() end
+
+--- Client and client workers: connected server UUID in hex. Requires a connection.
+---@return string
+function universe.serverUuid() end
+
+--- Client and client workers: login character UUID in hex, unchanged by character switches. Requires a connection.
+---@return string
+function universe.originalPlayerUuid() end
+
+--- Client and client workers: shipworld and custom-world identity, currently the login UUID. Requires a connection.
 ---@return string
 function universe.clientUuid() end
 

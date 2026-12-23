@@ -213,9 +213,29 @@ Otherwise, functionally similar to `universe.createClientCustomWorld`.
 
 ---
 
+#### `double` universe.time()
+
+Returns the server-synchronized universe clock in seconds. It follows universe pauses and time corrections, not the current world's day cycle.
+
+---
+
+#### `String` universe.serverUuid()
+
+Returns the connected server's UUID in hex, as used for bookmarks.
+
+---
+
+#### `String` universe.originalPlayerUuid()
+
+Returns the login character's UUID in hex. Switching control to a saved or temporary character, or removing the login character from the world, does not change it. For the controlled character, use the `controlled` row of [`client.characters()`](client.md#clientcharacters) on the main thread.
+
+---
+
 #### `String` universe.clientUuid()
 
-Returns the client's player UUID in hex form. This is the UUID of the player the client joined with, which is present in client custom world IDs and the client's shipworld ID.
+Returns the client identity used for client custom worlds and the shipworld. In Asterbound this is the login character's UUID, the same as `universe.originalPlayerUuid()`.
+
+These identity and time queries require a connected client and raise a Lua error when disconnected.
 
 ---
 
