@@ -145,7 +145,10 @@ std::expected<void, StarException> EnvironmentPainter::render_stars(float pixelR
             return {};
     }
     auto& stars = *starField_;
-    std::size_t frameCount = sky.definition->starFrames;
+    auto const frameCount = stars.frameCount;
+    if (frameCount > 1 && stars.animationRate > 1 &&
+        !is_finite(sky.epochTime * stars.animationRate))
+        return std::unexpected(SkyException("Star animation phase overflow"));
     if (!stars.texturesReady) {
         bool ready = true;
         std::size_t index = 0;
@@ -204,7 +207,7 @@ std::expected<void, StarException> EnvironmentPainter::render_stars(float pixelR
         if (frameCount == 1)
             return 0;
         constexpr double FRAME_LIMIT = double(std::numeric_limits<std::size_t>::max() / 2 + 1) * 2;
-        double phase = sky.epochTime + offset;
+        double phase = (sky.epochTime + offset) * stars.animationRate;
         // Keep legacy truncation followed by integer modulo in its defined domain.
         if (phase > -1.0 && phase < FRAME_LIMIT)
             return static_cast<std::size_t>(phase) % frameCount;
@@ -827,8 +830,15 @@ EnvironmentPainter::prepare_star_field_(SkyRenderData const& sky) {
     if (!typeCount)
         return {};
     auto const& settings = definition.settings;
+    auto rate = settings.query<double>("stars.animationRate", 1.0);
+    if (!rate)
+        return std::unexpected(std::move(rate.error()));
+    if (!is_finite(*rate) || std::abs(*rate) > std::numeric_limits<float>::max())
+        return std::unexpected(SkyException("stars.animationRate must be a finite float"));
+    // A stopped atlas uses only frame zero, including the per-star random offset.
+    auto frameCount = *rate > 0 ? definition.starFrames : std::size_t{1};
     List<StarTexture> textures;
-    if (typeCount > textures.max_size() / definition.starFrames)
+    if (typeCount > textures.max_size() / frameCount)
         return std::unexpected(SkyException("Star texture count exceeds the addressable range"));
 
     auto cellSize = settings.query<std::int64_t>("stars.cellSize");
@@ -849,10 +859,12 @@ EnvironmentPainter::prepare_star_field_(SkyRenderData const& sky) {
     auto twinkleMax = settings.query<std::int64_t>("stars.twinkleMax");
     if (!twinkleMax)
         return std::unexpected(std::move(twinkleMax.error()));
-    textures.resize(typeCount * definition.starFrames);
+    textures.resize(typeCount * frameCount);
     starField_.emplace(StarField{sky.definition,
                                  sky.type == SkyType::Warp,
                                  typeCount,
+                                 frameCount,
+                                 *rate,
                                  *screenBuffer,
                                  float(*twinkleMin),
                                  float(*twinkleMax),

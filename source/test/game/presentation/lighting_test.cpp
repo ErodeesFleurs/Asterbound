@@ -154,8 +154,8 @@ void check_wide_lighting_snapshots(GameTest& fixture) {
 
     Vec3F environment{0.13f, 0.23f, 0.37f};
     auto check = [&](RectI const& query, bool monochrome) {
-        SCOPED_TRACE(std::format("origin=({}, {}) monochrome={}", query.x_min(), query.y_min(),
-                                 monochrome));
+        SCOPED_TRACE(
+            std::format("origin=({}, {}) monochrome={}", query.x_min(), query.y_min(), monochrome));
         CellularLightingCalculator oracle(monochrome);
         ASSERT_TRUE(oracle.set_parameters(*parameters));
         ASSERT_TRUE(oracle.begin(query));
@@ -182,8 +182,8 @@ void check_wide_lighting_snapshots(GameTest& fixture) {
                       0);
         }
     };
-    for (auto const& query : {RectI(-19, -5, 45, 47), RectI(-173, 11, 97, 67),
-                              RectI(139, 31, 299, 91)}) {
+    for (auto const& query :
+         {RectI(-19, -5, 45, 47), RectI(-173, 11, 97, 67), RectI(139, 31, 299, 91)}) {
         for (bool monochrome : {false, true})
             check(query, monochrome);
     }
@@ -247,6 +247,8 @@ const GameTestRegistration CLIENT_LIGHTING_INCREMENTAL(
                                  {"brightnessLimit", 2.5}};
         auto dim = config.set("brightnessLimit", 0.375);
         ASSERT_TRUE(dim);
+        auto extended = config.set("pointMaxValue", 2);
+        ASSERT_TRUE(extended);
         WorldGeometry geometry(1024, 512);
         RectI query(960, 32, 1093, 125);
         auto const pixels = std::size_t(query.width()) * query.height();
@@ -273,7 +275,7 @@ const GameTestRegistration CLIENT_LIGHTING_INCREMENTAL(
                 lights[2].color = {0.125f, 0.7f, 0.3f};
                 lights.back().type = LightType::PointAsSpread;
                 Lightmap prior;
-                for (int step = 0; step < 9; ++step) {
+                for (int step = 0; step < 10; ++step) {
                     SCOPED_TRACE(
                         std::format("mono={} additive={} step={}", monochrome, additive, step));
                     if (step == 2)
@@ -284,13 +286,15 @@ const GameTestRegistration CLIENT_LIGHTING_INCREMENTAL(
                         std::swap(lights[0], lights[1]);
                     if (step == 5)
                         lights[0].position = {48.5f, 119.5f};
+                    if (step == 9)
+                        lights[0].color = {4, 2, 1};
                     auto& frame = frames[step % frames.size()];
                     auto& output = outputs[step % outputs.size()];
                     CellularLightingCalculator reference;
                     for (CellularLightingCalculator& calculator :
                          {std::ref(frame), std::ref(reference)}) {
-                        ASSERT_TRUE(calculator.begin(query, monochrome, step == 8 ? *dim : config,
-                                                     additive));
+                        auto const& settings = step == 9 ? *extended : step == 8 ? *dim : config;
+                        ASSERT_TRUE(calculator.begin(query, monochrome, settings, additive));
                         auto seed = [&](Vec2I pos, Vec3F value, bool solid) {
                             calculator.set_cell_index(calculator.base_index_for(pos), value, solid);
                         };
@@ -490,9 +494,10 @@ const GameTestRegistration CLIENT_LIGHTING_BEGIN_CLEARS_PREVIOUS_SNAPSHOT(
         }
     });
 
-const GameTestRegistration CLIENT_LIGHTING_WIDE_SNAPSHOTS(
-    "ClientLightingWideSnapshot", "AcrossSeamAndMultipleWrapsFromEitherOrigin",
-    check_wide_lighting_snapshots);
+const GameTestRegistration
+    CLIENT_LIGHTING_WIDE_SNAPSHOTS("ClientLightingWideSnapshot",
+                                   "AcrossSeamAndMultipleWrapsFromEitherOrigin",
+                                   check_wide_lighting_snapshots);
 
 const GameTestRegistration WORLD_SCALAR_SKY_LIGHT(
     "WorldScalarLighting", "SkyUsesEachLoadedRowAboveUnderground", [](GameTest& fixture) {

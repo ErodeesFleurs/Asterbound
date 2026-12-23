@@ -113,6 +113,16 @@ std::expected<float, StarException> light_float(Json const& config, String const
     return static_cast<float>(*value);
 }
 
+std::expected<std::optional<float>, StarException> optional_light_float(Json const& config,
+                                                                        String const& key) {
+    auto present = config.contains(key);
+    if (!present)
+        return std::unexpected(std::move(present.error()));
+    if (!*present)
+        return std::nullopt;
+    return light_float(config, key);
+}
+
 std::expected<LightParameters, StarException> parse_light_parameters(Json const& config) {
     auto passes = config.get<double>("spreadPasses");
     if (!passes)
@@ -139,8 +149,15 @@ std::expected<LightParameters, StarException> parse_light_parameters(Json const&
     auto additive = config.get<bool>("pointAdditive", false);
     if (!additive)
         return std::unexpected(std::move(additive.error()));
+    auto pointMaxValue = optional_light_float(config, "pointMaxValue");
+    if (!pointMaxValue)
+        return std::unexpected(std::move(pointMaxValue.error()));
+    auto spreadMaxValue = optional_light_float(config, "spreadMaxValue");
+    if (!spreadMaxValue)
+        return std::unexpected(std::move(spreadMaxValue.error()));
     return LightParameters::create(static_cast<std::int64_t>(*passes), *spreadAir, *spreadObstacle,
-                                   *pointAir, *pointObstacle, *boost, *additive);
+                                   *pointAir, *pointObstacle, *boost, *additive, *pointMaxValue,
+                                   *spreadMaxValue);
 }
 
 std::expected<RectI, StarException> begin_region(lighting_array auto& array, RectI const& query) {
@@ -194,18 +211,11 @@ std::expected<void, StarException> CellularLightingCalculator::set_parameters(Js
     auto parameters = parse_light_parameters(config);
     if (!parameters)
         return std::unexpected(std::move(parameters.error()));
-    auto hasLimit = config.contains("brightnessLimit");
-    if (!hasLimit)
-        return std::unexpected(std::move(hasLimit.error()));
-    std::optional<float> limit;
-    if (*hasLimit) {
-        auto value = light_float(config, "brightnessLimit");
-        if (!value)
-            return std::unexpected(std::move(value.error()));
-        limit = *value;
-    }
+    auto limit = optional_light_float(config, "brightnessLimit");
+    if (!limit)
+        return std::unexpected(std::move(limit.error()));
     std::visit([&](lighting_array auto& array) { array.set_parameters(*parameters); }, lightArray_);
-    brightnessLimit_ = limit;
+    brightnessLimit_ = *limit;
     configuration_.reset();
     return {};
 }
@@ -304,12 +314,7 @@ void write_pixels(Array const& array, Lightmap& output, float limit, Vec2I const
                 light = std::min(light, limit);
                 channels[index] = channels[index + 1] = channels[index + 2] = light;
             } else {
-                float intensity = ColoredLightTraits::max_intensity(light);
-                if (intensity > limit) {
-                    double scale = static_cast<double>(limit) / intensity;
-                    for (auto& channel : light)
-                        channel = static_cast<float>(channel * scale);
-                }
+                ColoredLightTraits::limit(light, ColoredLightTraits::max_intensity(light), limit);
                 channels[index] = light.x();
                 channels[index + 1] = light.y();
                 channels[index + 2] = light.z();

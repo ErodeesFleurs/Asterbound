@@ -20,5 +20,8 @@
       }
     }
   },
-  "debrisSkyTypes": ["orbital", "warp"]
+  "debrisSkyTypes": ["orbital", "warp"],
+  "stars" : {
+    "animationRate" : 1.0
+  }
 }

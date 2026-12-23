@@ -147,6 +147,12 @@ public:
 
     [[nodiscard]] std::expected<void, StarException> set_parameters(Json const& config);
 
+    LightParameters const& parameters() const {
+        return std::visit([](auto const& array)
+                              -> LightParameters const& { return array.parameters_; },
+                          lightArray_);
+    }
+
     // Begin calculation with previously configured parameters and mode.
     [[nodiscard]] std::expected<void, StarException> begin(RectI const& queryRegion);
 
@@ -206,8 +212,8 @@ public:
         std::size_t pointCandidates = 0;
         std::size_t partitions = 0;
     };
-    [[nodiscard]] std::expected<Work, StarException>
-    calculate(Lightmap& output, Cache& cache, SimulationBatches batches);
+    [[nodiscard]] std::expected<Work, StarException> calculate(Lightmap& output, Cache& cache,
+                                                               SimulationBatches batches);
 private:
     struct CachedConfiguration {
         bool monochrome;

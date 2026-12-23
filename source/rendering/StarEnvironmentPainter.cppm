@@ -123,6 +123,8 @@ private:
         std::shared_ptr<SkyRenderDefinition const> definition;
         bool hyper;
         std::size_t typeCount;
+        std::size_t frameCount;
+        double animationRate;
         float screenBuffer;
         float twinkleMin;
         float twinkleMax;

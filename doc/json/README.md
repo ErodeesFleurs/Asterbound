@@ -29,6 +29,38 @@ These fields are not a promise of retail Starbound support. Consult each page's 
 | Objects | [object](openstarbound/object.md) | Animation timing and retained parameters in dropped items |
 | Materials and liquids | [Optical properties](material-optical-properties.md) | Field placement, defaults, ranges and patch examples |
 
+## Lighting and stars
+
+In `/lighting.config`, set `pointMaxValue` and `spreadMaxValue` independently
+under `lighting` (display) and `intensity` (world light queries). For example,
+this `lighting.config.patch` increases the maximum reach of both kinds of light:
+
+```json
+{
+  "lighting":  { "pointMaxValue": 2.0, "spreadMaxValue": 1.5 },
+  "intensity": { "pointMaxValue": 2.0, "spreadMaxValue": 1.5 }
+}
+```
+
+Each limit caps individual sources, not their sum. RGB channels scale together.
+`0` disables that kind of source; `1` caps it at normal brightness. Higher limits
+let bright lights reach farther without boosting dim ones. Omitting a limit
+preserves Asterbound's uncapped source colors and original calculation distances.
+`brightnessLimit` still limits the final lightmap. Tile and sky light are not
+individual sources.
+
+Use finite nonnegative numbers. The calculation border grows with the larger
+of `pointMaxAir × pointMaxValue` and `spreadMaxAir × spreadMaxValue`. With
+additive lighting the point component of `PointAsSpread` also uses
+`spreadMaxAir × pointMaxValue`. Keep these distances small: a larger border
+costs memory and CPU even for offscreen light. Configured reach above 1024
+tiles is rejected.
+
+In `/sky.config`, `stars.animationRate` multiplies the star atlas animation
+speed, including each star's phase offset. The default is `1`; use `0.5` for
+half speed or `2` for double speed. Zero or a negative rate holds frame zero
+without stopping sky motion. The rate must fit a finite float.
+
 ## Cursors
 
 In `.cursor` files, `pixelDensity` (positive integer, default `1`) divides

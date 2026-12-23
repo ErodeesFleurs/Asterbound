@@ -28,6 +28,13 @@ struct ColoredLightTraits {
     using Value = Vec3F;
 
     static Vec3F subtract(Vec3F value, float drop);
+    static void limit(Vec3F& color, float peak, float maximum) {
+        if (peak > maximum) {
+            double scale = static_cast<double>(maximum) / peak;
+            for (auto& channel : color)
+                channel = static_cast<float>(channel * scale);
+        }
+    }
     static float max_intensity(Vec3F const& value) {
         return value.max();
     }
@@ -44,18 +51,30 @@ concept light_traits =
 // JSON calculators consequently share the same range and conversion rules.
 class LightParameters {
 public:
+    struct Source {
+        float air = 1.0f;
+        // Absent preserves uncapped source colors and the legacy unit reach.
+        std::optional<float> maxValue;
+
+        bool operator==(Source const&) const = default;
+    };
+    Source const& source(bool spread) const {
+        return spread ? spread_ : point_;
+    }
+
     [[nodiscard]] static std::expected<LightParameters, StarException>
     create(std::int64_t passes, float spreadAir, float spreadObstacle, float pointAir,
-           float pointObstacle, float boost, bool additive);
+           float pointObstacle, float boost, bool additive, std::optional<float> pointMaxValue = {},
+           std::optional<float> spreadMaxValue = {});
     bool operator==(LightParameters const&) const = default;
 private:
     template <light_traits>
     friend class CellularLightArray;
     LightParameters() = default;
     unsigned spreadPasses_ = 0;
-    float spreadMaxAir_ = 1.0f;
+    Source spread_;
     float spreadMaxObstacle_ = 1.0f;
-    float pointMaxAir_ = 1.0f;
+    Source point_;
     float pointMaxObstacle_ = 1.0f;
     float spreadDropAir_ = 1.0f;
     float spreadDropObstacle_ = 1.0f;
@@ -111,8 +130,8 @@ public:
     // Position is in index space, spread lights will have no effect if they are
     // outside of the array.  Integer points are assumed to be on the corners of
     // the grid (not the center)
-    void add_spread_light(SpreadLight const& spreadLight);
-    void add_point_light(PointLight const& pointLight);
+    void add_spread_light(SpreadLight spreadLight);
+    void add_point_light(PointLight pointLight);
 
     // Directly set the lighting values for this position.
     void set_light(std::size_t x, std::size_t y, LightValue const& light);
@@ -135,6 +154,22 @@ public:
     // initial light and obstacle data for its ambient border as well.
     void calculate(std::size_t xMin, std::size_t yMin, std::size_t xMax, std::size_t yMax);
 private:
+    static bool limit_source_(LightValue& value, float maximum) {
+        if (maximum == 0)
+            return false;
+        if constexpr (std::same_as<LightTraits, ScalarLightTraits>) {
+            if (!is_finite(value))
+                return false;
+            value = std::min(value, maximum);
+        } else {
+            if (!std::ranges::all_of(classify_finite(value[0], value[1], value[2]),
+                                     std::identity{}))
+                return false;
+            ColoredLightTraits::limit(value, value.max(), maximum);
+        }
+        return true;
+    }
+
     // Set 4 points based on interpolated light position and free space
     // attenuation.
     void set_spread_lighting_points_();
@@ -192,7 +227,8 @@ inline Vec3F ColoredLightTraits::subtract(Vec3F c, float drop) {
 
 inline std::expected<LightParameters, StarException>
 LightParameters::create(std::int64_t passes, float spreadAir, float spreadObstacle, float pointAir,
-                        float pointObstacle, float boost, bool additive) {
+                        float pointObstacle, float boost, bool additive,
+                        std::optional<float> pointMaxValue, std::optional<float> spreadMaxValue) {
     if (!std::in_range<unsigned>(passes))
         return std::unexpected(
             StarException("Light spread passes must be representable as unsigned"));
@@ -202,15 +238,30 @@ LightParameters::create(std::int64_t passes, float spreadAir, float spreadObstac
         return std::unexpected(StarException(
             "Lighting requires finite positive distances and a finite nonnegative obstacle boost"));
 
-    double border = std::ceil(static_cast<double>(std::max(spreadAir, pointAir)));
+    float point = pointMaxValue.value_or(1.0f);
+    float spread = spreadMaxValue.value_or(1.0f);
+    if (!is_finite(point) || !is_finite(spread) || point < 0 || spread < 0)
+        return std::unexpected(StarException("Light source limits must be finite and nonnegative"));
+
+    double spreadReach = double(spreadAir) * spread;
+    double pointReach = double(pointAir) * point;
+    // The ray component of PointAsSpread attenuates over spread air distance.
+    if (additive)
+        pointReach = std::max(pointReach, double(spreadAir) * point);
+    // A coordinate-sized but unbounded halo would allocate a quadratic grid.
+    constexpr double MAX_SOURCE_REACH = 1024;
+    if ((pointMaxValue && pointReach > MAX_SOURCE_REACH) ||
+        (spreadMaxValue && spreadReach > MAX_SOURCE_REACH))
+        return std::unexpected(StarException("Configured light source reach exceeds 1024 tiles"));
+    double border = std::ceil(std::max(spreadReach, pointReach));
     if (border > std::numeric_limits<int>::max())
         return std::unexpected(StarException("Light border exceeds the coordinate range"));
 
     LightParameters result;
     result.spreadPasses_ = static_cast<unsigned>(passes);
-    result.spreadMaxAir_ = spreadAir;
+    result.spread_ = {spreadAir, spreadMaxValue};
     result.spreadMaxObstacle_ = spreadObstacle;
-    result.pointMaxAir_ = pointAir;
+    result.point_ = {pointAir, pointMaxValue};
     result.pointMaxObstacle_ = pointObstacle;
     result.spreadDropAir_ = 1.0f / spreadAir;
     result.spreadDropObstacle_ = 1.0f / spreadObstacle;
@@ -225,7 +276,7 @@ LightParameters::create(std::int64_t passes, float spreadAir, float spreadObstac
         return std::unexpected(StarException("Light attenuation exceeds the floating-point range"));
     result.pointObstacleBoost_ = boost;
     result.pointAdditive_ = additive;
-    result.spreadBorder_ = static_cast<std::size_t>(std::ceil(spreadAir));
+    result.spreadBorder_ = static_cast<std::size_t>(std::ceil(spreadReach));
     result.border_ = static_cast<std::size_t>(border);
     return result;
 }
@@ -246,12 +297,16 @@ std::expected<void, StarException> CellularLightArray<LightTraits>::begin(std::s
 }
 
 template <light_traits LightTraits>
-void CellularLightArray<LightTraits>::add_spread_light(SpreadLight const& spreadLight) {
+void CellularLightArray<LightTraits>::add_spread_light(SpreadLight spreadLight) {
+    if (auto cap = parameters_.spread_.maxValue; cap && !limit_source_(spreadLight.value, *cap))
+        return;
     spreadLights_.push_back(spreadLight);
 }
 
 template <light_traits LightTraits>
-void CellularLightArray<LightTraits>::add_point_light(PointLight const& pointLight) {
+void CellularLightArray<LightTraits>::add_point_light(PointLight pointLight) {
+    if (auto cap = parameters_.point_.maxValue; cap && !limit_source_(pointLight.value, *cap))
+        return;
     pointLights_.push_back(pointLight);
 }
 

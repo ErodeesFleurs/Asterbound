@@ -423,6 +423,69 @@ TEST(CellularLightArray, ColoredSpreadRetainsChannelRatiosDestinationMaximaAndNe
     }
 }
 
+TEST(CellularLightingParameters, SourceLimitsKeepHueAndExtendPointAndSpreadReach) {
+    Json config =
+        JsonObject{{"spreadPasses", 2},    {"spreadMaxAir", 4},     {"spreadMaxObstacle", 2},
+                   {"pointMaxAir", 4},     {"pointMaxObstacle", 2}, {"pointObstacleBoost", 0},
+                   {"brightnessLimit", 8}, {"pointMaxValue", 2},    {"spreadMaxValue", 1.5}};
+    Vec3F const source(4, 2, 1);
+    RectI const query(0, 0, 1, 1);
+    for (bool spread : {false, true}) {
+        float const cap = spread ? 1.5f : 2.0f;
+        auto only = config.set(spread ? String("pointMaxValue") : String("spreadMaxValue"), 0);
+        ASSERT_TRUE(only);
+        CellularLightIntensityCalculator intensity;
+        ASSERT_TRUE(intensity.set_parameters(*only));
+        for (int distance : {0, 5}) {
+            Vec2F const position(0.5f - distance, 0.5f);
+            float const expected = cap - distance * 0.25f;
+            ASSERT_TRUE(intensity.begin({0.5f, 0.5f}));
+            intensity.add_spread_light(position, 4);
+            intensity.add_point_light(position, 4, 0, 0, 0);
+            EXPECT_FLOAT_EQ(intensity.calculate(), expected);
+            for (bool mono : {false, true}) {
+                CellularLightingCalculator frame;
+                ASSERT_TRUE(frame.begin(query, mono, *only, false));
+                EXPECT_EQ(frame.calculation_region(), query.padded(int(cap * 4)));
+                frame.add_spread_light(position, source);
+                frame.add_point_light(position, source, 0, 0, 0);
+                Lightmap output;
+                ASSERT_TRUE(frame.calculate(output));
+                auto pixel = output.get(0, 0);
+                ASSERT_TRUE(pixel);
+                EXPECT_EQ(*pixel, mono ? Vec3F::filled(expected) : source * (expected / 4));
+            }
+        }
+    }
+}
+
+TEST(CellularLightingParameters, LegacyCutoffAndCappedBeamUseDifferentRayBudgets) {
+    Json config =
+        JsonObject{{"spreadPasses", 0},   {"spreadMaxAir", 8},     {"spreadMaxObstacle", 2},
+                   {"pointMaxAir", 4},    {"pointMaxObstacle", 2}, {"pointObstacleBoost", 0},
+                   {"brightnessLimit", 8}};
+    auto bright = config.set("pointMaxValue", 2);
+    ASSERT_TRUE(bright);
+    CellularLightingCalculator frame;
+    CellularLightingCalculator::Cache cache;
+    Lightmap output;
+    // The spread halo already covers both ranges. Changing only the limit must
+    // invalidate cached tiles even if the submitted light and regions are identical.
+    for (bool extended : {false, true, false}) {
+        ASSERT_TRUE(frame.begin(RectI(0, 0, 11, 1), false, extended ? *bright : config, false));
+        frame.add_point_light({5.5f, 0.5f}, {2, 1, 0}, 2, 0, 0);
+        ASSERT_TRUE(frame.calculate(output, cache, SimulationBatches{}));
+        EXPECT_EQ(output.get(5, 0), Vec3F(2, 1, 0));
+        EXPECT_EQ(output.get(4, 0), Vec3F{});
+        EXPECT_EQ(output.get(10, 0), extended ? Vec3F(0.75f, 0.375f, 0) : Vec3F{});
+    }
+    ASSERT_TRUE(frame.begin(RectI(0, 0, 1, 1), false, *bright, true));
+    EXPECT_EQ(frame.calculation_region(), RectI(-16, -16, 17, 17));
+    frame.add_point_light({-11.5f, 0.5f}, {4, 2, 0}, 0, 0, 0, true);
+    ASSERT_TRUE(frame.calculate(output));
+    EXPECT_EQ(output.get(0, 0), Vec3F(0.075f, 0.0375f, 0));
+}
+
 TEST(CellularLightingParameters, InvalidConfigurationAndBoundsPreservePreviousState) {
     Json valid =
         JsonObject{{"spreadPasses", 0},   {"spreadMaxAir", 4},     {"spreadMaxObstacle", 1},
@@ -457,6 +520,13 @@ TEST(CellularLightingParameters, InvalidConfigurationAndBoundsPreservePreviousSt
     auto payload = nan.as<double>();
     ASSERT_TRUE(payload);
     ASSERT_EQ(std::bit_cast<std::uint64_t>(*payload), std::uint64_t(nanBits));
+    for (auto const& key : StringList{"pointMaxValue", "spreadMaxValue"}) {
+        reject(key, nan);
+        reject(key, -1);
+        reject(key, "invalid");
+        reject(key, 300);  // Padded reach would exceed the allocation bound.
+        reject(key, std::numeric_limits<double>::max());
+    }
     reject("pointObstacleBoost", std::move(nan));
     auto badLimit = valid.set("brightnessLimit", -1);
     ASSERT_TRUE(badLimit);

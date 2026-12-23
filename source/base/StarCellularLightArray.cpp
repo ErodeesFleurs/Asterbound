@@ -144,7 +144,7 @@ auto CellularLightArray<LightTraits>::plan_point_(PointLight const& light, RectI
         return {};
 
     float maxIntensity = LightTraits::max_intensity(light.value);
-    float airRange = light.asSpread ? params.spreadMaxAir_ : params.pointMaxAir_;
+    float airRange = params.source(light.asSpread).air;
     float obstacleRange = light.asSpread ? params.spreadMaxObstacle_ : params.pointMaxObstacle_;
 
     // Clip before conversion even for finite HDR sources whose product overflows float.
@@ -164,8 +164,7 @@ auto CellularLightArray<LightTraits>::plan_point_(PointLight const& light, RectI
         return {};
 
     if (!hasObstacles) {
-        // Ray distance is capped by the unit air-attenuation cutoff, even for HDR.
-        float reach = std::min(range, airRange);
+        float reach = params.point_.maxValue ? range : std::min(range, airRange);
         if (reach >= 8.0f) {
             double footprint = std::min<double>(lastX - firstX, 2.0 * reach) *
                                std::min<double>(lastY - firstY, 2.0 * reach);
@@ -183,9 +182,14 @@ auto CellularLightArray<LightTraits>::plan_point_(PointLight const& light, RectI
     bool interior = std::max(width_, height_) <= 65536 &&
                     inside(light.position[0], firstX, lastX, width_) &&
                     inside(light.position[1], firstY, lastY, height_);
-    return PointPlan{light, RectI(firstX, firstY, lastX, lastY),
+    return PointPlan{light,
+                     RectI(firstX, firstY, lastX, lastY),
                      beamed ? Vec2F(1, 0).rotate(light.beamAngle) : Vec2F{},
-                     maxIntensity, 1.0f / airRange, obstacleRange, beamed, interior,
+                     maxIntensity,
+                     1.0f / airRange,
+                     obstacleRange,
+                     beamed,
+                     interior,
                      hasObstacles.value_or(true)};
 }
 
@@ -194,6 +198,7 @@ void CellularLightArray<LightTraits>::apply_point_(PointPlan const& plan, RectI 
                                                    std::span<std::uint8_t const> obstacles) {
     auto const& light = plan.source;
     auto const& params = parameters_;
+    float const cutoff = params.point_.maxValue ? std::max(1.0f, plan.maxIntensity) : 1.0f;
     auto illuminate = [&]<bool traceObstacles, typename T>(std::span<T const> grid) {
         for (std::size_t x = bounds.x_min(); x < std::size_t(bounds.x_max()); ++x) {
             auto column = std::span(cells_).subspan(x * height_, height_);
@@ -209,16 +214,16 @@ void CellularLightArray<LightTraits>::apply_point_(PointPlan const& plan, RectI 
                 }
 
                 float attenuation = distance * plan.perBlockAir;
-                if (attenuation >= 1.0f)
+                if (attenuation >= cutoff)
                     continue;
                 Vec2F direction;
                 if (traceObstacles || plan.beamed)
                     direction = relativePosition / distance;
                 if (plan.beamed) {
-                    attenuation +=
-                        (1.0f - light.beamAmbience) *
-                        std::clamp(light.beam * (1.0f - direction * plan.beamDirection), 0.0f, 1.0f);
-                    if (attenuation >= 1.0f)
+                    attenuation += (1.0f - light.beamAmbience) *
+                                   std::clamp(light.beam * (1.0f - direction * plan.beamDirection),
+                                              0.0f, cutoff);
+                    if (attenuation >= cutoff)
                         continue;
                 }
 
@@ -226,22 +231,21 @@ void CellularLightArray<LightTraits>::apply_point_(PointPlan const& plan, RectI 
                 if (remaining <= 0.0f)
                     continue;
                 if constexpr (traceObstacles) {
-                    float circularized =
-                        (1.0f / plan.obstacleRange) /
-                        std::max(std::fabs(direction[0]), std::fabs(direction[1]));
+                    float circularized = (1.0f / plan.obstacleRange) /
+                                         std::max(std::fabs(direction[0]), std::fabs(direction[1]));
                     float obstacle =
-                        plan.interior ? line_attenuation<false>(grid, width_, height_, blockPos,
-                                                                light.position, circularized,
-                                                                remaining)
-                                      : line_attenuation<true>(grid, width_, height_, blockPos,
-                                                               light.position, circularized,
-                                                               remaining);
+                        plan.interior
+                            ? line_attenuation<false>(grid, width_, height_, blockPos,
+                                                      light.position, circularized, remaining)
+                            : line_attenuation<true>(grid, width_, height_, blockPos,
+                                                     light.position, circularized, remaining);
                     attenuation += obstacle;
                     if (!light.asSpread)
-                        attenuation += std::min(obstacle, circularized) * params.pointObstacleBoost_;
+                        attenuation +=
+                            std::min(obstacle, circularized) * params.pointObstacleBoost_;
                 }
 
-                if (attenuation < 1.0f) {
+                if (attenuation < cutoff) {
                     auto contribution = LightTraits::subtract(light.value, attenuation);
                     if (params.pointAdditive_) {
                         if (LightTraits::max_intensity(contribution) > 0.0001f)
@@ -262,15 +266,15 @@ void CellularLightArray<LightTraits>::apply_point_(PointPlan const& plan, RectI 
 }
 
 template auto ScalarCellularLightArray::plan_point_(PointLight const&, RectI const&,
-                                                      std::optional<bool>&) const
+                                                    std::optional<bool>&) const
     -> std::optional<PointPlan>;
 template auto ColoredCellularLightArray::plan_point_(PointLight const&, RectI const&,
-                                                       std::optional<bool>&) const
+                                                     std::optional<bool>&) const
     -> std::optional<PointPlan>;
 template void ScalarCellularLightArray::apply_point_(PointPlan const&, RectI const&,
-                                                      std::span<std::uint8_t const>);
+                                                     std::span<std::uint8_t const>);
 template void ColoredCellularLightArray::apply_point_(PointPlan const&, RectI const&,
-                                                       std::span<std::uint8_t const>);
+                                                      std::span<std::uint8_t const>);
 template void CellularLightArray<ScalarLightTraits>::calculate_point_lighting_(std::size_t,
                                                                                std::size_t,
                                                                                std::size_t,

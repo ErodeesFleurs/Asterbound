@@ -86,6 +86,7 @@ import star.parallax;
 import star.sky_render_data;
 import star.stored_functions;
 import star.light_source;
+import star.cellular_light_array;
 import star.cellular_lighting;
 import star.world_render_data;
 import star.world_client;
@@ -94,11 +95,11 @@ namespace Star {
 
 namespace {
 enum class DisplayJob { Speeds, Intervals, Count };
-constexpr SystemGraph<DisplayJob> DISPLAY_GRAPH{
-    {DisplayJob::Speeds, 0, resources<TickResource::Motion>, resources<TickResource::DisplaySpeeds>,
-     SystemThread::Worker},
-    {DisplayJob::Intervals, 0, resources<TickResource::Presentation>,
-     resources<TickResource::DisplayIntervals>, SystemThread::Worker}};
+constexpr SystemGraph<DisplayJob>
+    DISPLAY_GRAPH{{DisplayJob::Speeds, 0, resources<TickResource::Motion>,
+                   resources<TickResource::DisplaySpeeds>, SystemThread::Worker},
+                  {DisplayJob::Intervals, 0, resources<TickResource::Presentation>,
+                   resources<TickResource::DisplayIntervals>, SystemThread::Worker}};
 
 std::optional<std::reference_wrapper<Directives const>>
 select_directive(std::shared_ptr<VisitableWorldParameters const> const& parameters,
@@ -319,12 +320,11 @@ WorldClient::WorldPresentation::finish_update(EntityMap& entities, WorldGeometry
     auto rows = registry.motion().handles().size();
     if (rows > intervals.capacity())
         intervals.reserve(std::max(rows, 2 * intervals.capacity()));
-    registry.each_attached<EntityPresentation>(
-        [&](EntityHandle handle, Entity const& entity, EntityPresentation const& state) {
-            if (!state.geometry && state.epoch && *state.epoch == entity.presentation_epoch())
-                intervals.push_back(
-                    {handle, *state.epoch, state.position.previous, entity.position()});
-        });
+    registry.each_attached<EntityPresentation>([&](EntityHandle handle, Entity const& entity,
+                                                   EntityPresentation const& state) {
+        if (!state.geometry && state.epoch && *state.epoch == entity.presentation_epoch())
+            intervals.push_back({handle, *state.epoch, state.position.previous, entity.position()});
+    });
 
     auto prepare = [&](std::size_t words, auto& project) {
         auto compute = [&project, words, &geometry, samples = std::span(intervals)](
@@ -345,8 +345,8 @@ WorldClient::WorldPresentation::finish_update(EntityMap& entities, WorldGeometry
         }
         return DISPLAY_GRAPH.run(batches.shared_world(), compute);
     };
-    if (auto result = registry.project_speeds<EntityPresentation, &EntityPresentation::speed>(
-            prepare);
+    if (auto result =
+            registry.project_speeds<EntityPresentation, &EntityPresentation::speed>(prepare);
         !result)
         return result;
     return publish(intervals);
@@ -1723,7 +1723,7 @@ void log_lighting_time(LogMap& log, String const& key, LightingClock::duration e
 
 void collect_surface_lights(WorldRenderData& frame, RectI const& visible,
                             std::span<LightSource const> lights, bool monochrome, bool newLighting,
-                            float spreadReach, float pointReach) {
+                            LightParameters const& parameters) {
     // Bound both the ray length and number of sources independently of the
     // number of lamps, held items and emissive particles in the world.
     constexpr float MAX_REACH = 12.0f;
@@ -1737,13 +1737,15 @@ void collect_surface_lights(WorldRenderData& frame, RectI const& visible,
                                                  light.pointBeam),
                                  std::identity{}))
             continue;
-        float const peak = light.color.max();
+        bool const spread = light.type != LightType::Point;
+        auto const& source = parameters.source(spread);
+        float const rawPeak = light.color.max();
+        float const peak = std::min(rawPeak, source.maxValue.value_or(rawPeak));
         if (peak <= 0.0f)
             continue;
 
-        bool const spread = light.type != LightType::Point;
         float const range =
-            std::min(MAX_REACH, (spread ? spreadReach : pointReach) * std::min(peak, 1.0f));
+            std::min(MAX_REACH, source.air * (source.maxValue ? peak : std::min(peak, 1.0f)));
         if (range <= 0.0f)
             continue;
         // Distance to the view, not its center: a light near the outer edge
@@ -1771,12 +1773,12 @@ void collect_surface_lights(WorldRenderData& frame, RectI const& visible,
         // point lights and a wider source for spread lights, not a tile box.
         float const radius = spread ? std::clamp(range * 0.10f, 0.35f, 0.85f)
                                     : std::clamp(range * 0.06f, 0.18f, 0.45f);
+        Vec3F color = monochrome ? Vec3F::filled(peak) : vmax(light.color, Vec3F{});
+        if (!monochrome)
+            ColoredLightTraits::limit(color, rawPeak, peak);
         frame.surfaceLightEmitters[slot] =
             {.position = light.position,
-             .color = monochrome
-                          ? Vec3F::filled(peak)
-                          : Vec3F(std::max(light.color[0], 0.0f), std::max(light.color[1], 0.0f),
-                                  std::max(light.color[2], 0.0f)),
+             .color = color,
              .range = range,
              .radius = radius,
              .beamDirection = beamed ? Vec2F(1.0f, 0.0f).rotate(light.beamAngle) : Vec2F{},
@@ -1890,16 +1892,9 @@ std::expected<void, StarException> WorldClient::WorldPresentation::prepare_light
                 return std::unexpected(std::move(bounce.error()));
             collect = *shadows || *bounce;
         }
-        if (collect) {
-            auto spreadReach = rawConfig->get<float>("spreadMaxAir");
-            if (!spreadReach)
-                return std::unexpected(std::move(spreadReach.error()));
-            auto pointReach = rawConfig->get<float>("pointMaxAir");
-            if (!pointReach)
-                return std::unexpected(std::move(pointReach.error()));
+        if (collect)
             collect_surface_lights(renderData, lightRange, gatherLights_, *monochrome, newLighting,
-                                   *spreadReach, *pointReach);
-        }
+                                   calculator.parameters());
     }
     if (auto gathered = gather_tiles_(services, content, scene); !gathered)
         return gathered;

@@ -809,6 +809,47 @@ class SkyFieldRegression : public VulkanRendererRegression {
                 "negative phase wraps to frame one");  // Finite phase below zero wraps safely.
         changed.epochTime = 0.0;
 
+        auto rated = [&](Json rate, double time) {
+            auto config = checked(
+                changed.definition->settings.set_path("stars.animationRate", std::move(rate)));
+            auto sky = makeSky(std::move(config), "/new_stars.png", 2);
+            sky.epochTime = time;
+            return sky;
+        };
+        auto frameZero = night;
+        std::ranges::replace(frameZero, blue, green);
+        auto frameOne = night;
+        std::ranges::replace(frameOne, green, blue);
+        for (double rate : {0.0, -1.0}) {
+            auto stopped = rated(rate, 0.0);
+            expect_(draw(stopped, false) == frameZero, "disabled animation holds frame zero");
+            stopped.epochTime = 123.75;
+            expect_(draw(stopped, false) == frameZero, "disabled stars keep their positions");
+        }
+        expect_(draw(rated(1, 1), false) == nextFrame, "explicit unit rate matches the default");
+        auto fast = rated(2, 0.0);
+        expect_(draw(fast, false) == frameZero, "rate scales each random phase offset");
+        fast.epochTime = 0.5;
+        expect_(draw(fast, false) == frameOne, "double speed advances in half a second");
+        auto slow = rated(0.5, 1.0);
+        expect_(draw(slow, false) == night, "half speed includes the starting frame offset");
+        slow.epochTime = 2.0;
+        expect_(draw(slow, false) == frameOne, "half speed advances after two seconds");
+
+        auto rejectedRate = [&](SkyRenderData const& sky) {
+            checked(renderer->start_frame());
+            select("internal");
+            checked(painter->begin_frame());
+            auto result = painter->render_stars(1.0f, Vec2F(WIDTH, HEIGHT), sky);
+            expect_(!result, "invalid star rate or overflowing phase must be rejected");
+            pixels(WIDTH, HEIGHT);
+        };
+        volatile std::uint64_t invalid = 0x7ff8000000000001ull;
+        rejectedRate(rated(std::bit_cast<double>(std::uint64_t(invalid)), 1));
+        rejectedRate(rated(std::numeric_limits<double>::max(), 1));
+        rejectedRate(rated(2, std::numeric_limits<double>::max()));
+        expect_(draw(changed, false) == night, "a valid star field recovers after rejection");
+
         constexpr Vec2U SMALLER{80, 48};
         constexpr unsigned MARGIN_X = (WIDTH - SMALLER[0]) / 2,
                            MARGIN_Y = (HEIGHT - SMALLER[1]) / 2;
