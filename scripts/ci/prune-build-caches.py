@@ -20,7 +20,7 @@ from datetime import datetime
 
 HEX = r"[0-9a-f]{64}"
 SNAPSHOT = re.compile(
-    rf"(?P<namespace>(?:sccache0\.17-(?:v1|win-clang-rsp-{HEX})|thinlto-v1)-"
+    rf"(?P<namespace>(?:sccache0\.22-(?:v1|win-clang-rsp-{HEX})|thinlto-v1)-"
     r"(?P<os>Windows|Linux|macOS)-(?P<arch>X64|ARM64)-"
     r"(?P<preset>windows-release|linux-release|linux-arm-release|macos-arm-release)-"
     rf"xclang[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+-{HEX})-{HEX}"
@@ -145,7 +145,7 @@ def plan(caches, ref, since, until, keep):
             not match
             or (match["os"], match["arch"], match["preset"]) not in NATIVE_TARGETS
             or (
-                key.startswith("sccache0.17-win-clang-rsp-")
+                key.startswith("sccache0.22-win-clang-rsp-")
                 and match["os"] != "Windows"
             )
         ):

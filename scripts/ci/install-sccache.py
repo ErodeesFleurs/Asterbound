@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build pinned disk-cache-only Windows sccache with feature and Clang spawn fixes."""
+"""Build pinned disk-cache-only Windows sccache with the Clang spawn fix."""
 
 import argparse
 import hashlib
@@ -11,9 +11,10 @@ import tempfile
 import urllib.request
 from pathlib import Path
 
-SOURCE_URL = "https://codeload.github.com/mozilla/sccache/tar.gz/refs/tags/v0.17.0"
-SOURCE_SHA256 = "49949ad1cf175c49da126dbb0c2e6a56bd9d1f626e8cc0be17b9668b914145c6"
-RUST_TOOLCHAIN = "1.90.0-x86_64-pc-windows-msvc"
+VERSION = "0.22.0"
+SOURCE_URL = f"https://codeload.github.com/mozilla/sccache/tar.gz/refs/tags/v{VERSION}"
+SOURCE_SHA256 = "0ae6beb0d06d5816b2057edbb16febc497c55109859a8642b8549e2422a26d6c"
+RUST_TOOLCHAIN = "1.91.0-x86_64-pc-windows-msvc"
 TARGET = "x86_64-pc-windows-msvc"
 
 
@@ -23,13 +24,7 @@ def main():
     args = parser.parse_args()
     if os.name != "nt":
         parser.error("this installer is only for native Windows x64 CI")
-    patches = [
-        Path(__file__).with_name(name).resolve()
-        for name in (
-            "sccache-windows-clang-response.patch",
-            "sccache-local-features.patch",
-        )
-    ]
+    patch = Path(__file__).with_name("sccache-windows-clang-response.patch").resolve()
     destination = args.install_dir.resolve()
     environment = os.environ.copy()
     # Build the cache itself directly, never through an inherited compiler wrapper.
@@ -48,9 +43,9 @@ def main():
             raise RuntimeError(f"sccache source SHA-256 mismatch: {digest}")
         with tarfile.open(archive) as source:
             source.extractall(work, filter="data")
-        source = work / "sccache-0.17.0"
+        source = work / f"sccache-{VERSION}"
         subprocess.run(
-            ["git", "apply", "--whitespace=error-all"] + [str(p) for p in patches],
+            ["git", "apply", "--whitespace=error-all", str(patch)],
             cwd=source,
             env=environment,
             check=True,

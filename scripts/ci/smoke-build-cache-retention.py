@@ -17,10 +17,10 @@ UNTIL = "2026-11-16T11:00:00Z"
 OLD = "2026-11-16T09:00:00Z"
 AFTER = "2026-11-16T12:00:00Z"
 SDK = "a" * 64
-COMPILER = f"sccache0.17-v1-Linux-X64-linux-release-xclang23.1.7.1-{SDK}"
+COMPILER = f"sccache0.22-v1-Linux-X64-linux-release-xclang23.1.7.1-{SDK}"
 LINK = f"thinlto-v1-Linux-ARM64-linux-arm-release-xclang23.1.7.1-{SDK}"
 WINDOWS = (
-    f"sccache0.17-win-clang-rsp-{'b' * 64}-Windows-X64-"
+    f"sccache0.22-win-clang-rsp-{'b' * 64}-Windows-X64-"
     f"windows-release-xclang23.1.7.1-{SDK}"
 )
 
@@ -73,11 +73,11 @@ def fixtures():
     for number, namespace in enumerate(
         [
             "vcpkg-v2-Linux-X64-linux-release-xclang23.1.7.1-" + SDK,
-            "sccache0.17.0-win-clang-rsp-X64-image-version-" + SDK,
+            "sccache0.22.0-win-clang-rsp-X64-image-version-" + SDK,
             "nix-nightly-store",
             COMPILER + "-lookup",
             COMPILER + "-extra",
-            f"sccache0.17-v1-Linux-X64-windows-cross-xclang23.1.7.1-{SDK}",
+            f"sccache0.22-v1-Linux-X64-windows-cross-xclang23.1.7.1-{SDK}",
         ],
         80,
     ):

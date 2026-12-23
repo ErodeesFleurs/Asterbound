@@ -1,6 +1,6 @@
 --- a/src/compiler/clang.rs
 +++ b/src/compiler/clang.rs
-@@ -174,11 +174,113 @@
+@@ -187,11 +187,113 @@
              language_to_clang_arg,
          )
          .map(|(command, dist_command, cacheable)| {
@@ -45,7 +45,9 @@
 +            &command.executable,
 +            &command.env_vars,
 +        );
-+        let mut cmd = creator.clone().new_command_sync(&executable);
++        let mut cmd = creator.clone().new_command_with_env(
++            &executable, command.env_vars.iter().cloned(),
++        );
 +        let response_file = windows_response_file(
 +            &executable,
 +            command.arguments.iter().map(OsString::as_os_str),
@@ -57,9 +59,7 @@
 +        } else {
 +            cmd.args(&command.arguments);
 +        }
-+        cmd.env_clear()
-+            .envs(command.env_vars.clone())
-+            .current_dir(&command.cwd);
++        cmd.current_dir(&command.cwd);
 +        let result = run_input_output(cmd, None).await;
 +        drop(response_file);
 +        result
@@ -116,15 +116,15 @@
  }
 --- a/src/compiler/gcc.rs
 +++ b/src/compiler/gcc.rs
-@@ -811,6 +811,7 @@
+@@ -868,6 +868,7 @@
  #[allow(clippy::too_many_arguments)]
  fn preprocess_cmd<F, T>(
      cmd: &mut T,
 +    executable: &Path,
      parsed_args: &ParsedArguments,
+     arch_args: &[OsString],
      cwd: &Path,
-     env_vars: &[(OsString, OsString)],
-@@ -819,7 +820,8 @@
+@@ -876,7 +877,8 @@
      rewrite_includes_only: bool,
      ignorable_whitespace_flags: Vec<String>,
      language_to_arg: F,
@@ -134,14 +134,14 @@
      F: Fn(Language) -> Option<&'static str>,
      T: RunCommand,
  {
-@@ -878,17 +880,45 @@
-         debug!("-arch args after rewrite:  {:?}", arch_args_to_use);
+@@ -910,14 +912,43 @@
+         }
      }
  
 -    cmd.args(&parsed_args.preprocessor_args)
 -        .args(&parsed_args.dependency_args)
 -        .args(&parsed_args.common_args)
--        .args(arch_args_to_use);
+-        .args(arch_args);
 -    if parsed_args.double_dash_input {
 -        cmd.arg("--");
 +    // Only the unbounded tail needs spilling; the language/-E/rewrite prefix
@@ -152,7 +152,7 @@
 +        let arguments = parsed_args.preprocessor_args.iter()
 +            .chain(&parsed_args.dependency_args)
 +            .chain(&parsed_args.common_args)
-+            .chain(arch_args_to_use)
++            .chain(arch_args)
 +            .map(OsString::as_os_str)
 +            .chain(double_dash)
 +            .chain(std::iter::once(parsed_args.input.as_os_str()));
@@ -173,91 +173,50 @@
 +        cmd.args(&parsed_args.preprocessor_args)
 +            .args(&parsed_args.dependency_args)
 +            .args(&parsed_args.common_args)
-+            .args(arch_args_to_use);
++            .args(arch_args);
 +        if parsed_args.double_dash_input {
 +            cmd.arg("--");
 +        }
 +        cmd.arg(&parsed_args.input);
      }
--    cmd.arg(&parsed_args.input)
--        .env_clear()
-+    cmd.env_clear()
-         .envs(env_vars.to_vec())
-         .current_dir(cwd);
+-    cmd.arg(&parsed_args.input).current_dir(cwd);
++    cmd.current_dir(cwd);
 +    Ok(response_file)
  }
  
  #[allow(clippy::too_many_arguments)]
-@@ -910,8 +940,9 @@
- {
-     trace!("preprocess");
-     let mut cmd = creator.clone().new_command_sync(executable);
--    preprocess_cmd(
-+    let response_file = preprocess_cmd(
-         &mut cmd,
-+        executable,
-         parsed_args,
-         cwd,
-         env_vars,
-@@ -920,11 +951,13 @@
-         rewrite_includes_only,
-         ignorable_whitespace_flags,
-         language_to_arg,
--    );
-+    )?;
-     if log_enabled!(Trace) {
-         trace!("preprocess: {:?}", cmd);
-     }
--    run_input_output(cmd, None).await
-+    let result = run_input_output(cmd, None).await;
-+    drop(response_file);
-+    result
- }
- 
- #[allow(clippy::too_many_arguments)]
-@@ -2009,6 +2042,7 @@
-             };
-             preprocess_cmd(
-                 &mut cmd,
-+                Path::new(""),
-                 &parsed_args,
-                 Path::new(""),
-                 &[],
-@@ -2017,7 +2051,7 @@
-                 true,
-                 vec![],
-                 language_to_gcc_arg,
--            );
-+            ).unwrap();
-             // make sure the architectures were rewritten to prepocessor defines
-             let expected_args = ovec![
-                 "-x",
-@@ -2045,6 +2079,7 @@
-         };
+@@ -942,8 +973,9 @@
+         let mut cmd = creator
+             .clone()
+             .new_command_with_env(executable, env_vars.iter().cloned());
+-        preprocess_cmd(
++        let response_file = preprocess_cmd(
+             &mut cmd,
++            executable,
+             parsed_args,
+             arch_args,
+             cwd,
+@@ -956,7 +988,10 @@
+         if log_enabled!(Trace) {
+             trace!("preprocess: {:?}", cmd);
+         }
+-        run_input_output(cmd, None)
++        async move {
++            let _response_file = response_file?;
++            run_input_output(cmd, None).await
++        }
+     };
+     if !parsed_args.is_multiarch() {
+         return run_pass(parsed_args, &parsed_args.arch_args, may_dist).await;
+@@ -2533,6 +2568,7 @@
+         let mut cmd = MockCommand::default();
          preprocess_cmd(
              &mut cmd,
 +            Path::new(""),
              &parsed_args,
-             Path::new(""),
-             &[],
-@@ -2053,7 +2088,7 @@
-             true,
-             vec![],
-             language_to_gcc_arg,
--        );
-+        ).unwrap();
-         // make sure the architectures were rewritten to prepocessor defines
-         let expected_args = ovec![
-             "-x",
-@@ -2080,6 +2115,7 @@
-         };
-         preprocess_cmd(
-             &mut cmd,
-+            Path::new(""),
-             &parsed_args,
-             Path::new(""),
-             &[],
-@@ -2088,7 +2124,7 @@
+             &parsed_args.arch_args,
+             Path::new("/build"),
+@@ -2541,7 +2577,7 @@
              true,
              vec![],
              language_to_gcc_arg,
@@ -265,16 +224,16 @@
 +        ).unwrap();
          let expected_args = ovec!["-x", "c", "-E", "-frewrite-includes", "--", "foo.c"];
          assert_eq!(cmd.args, expected_args);
-     }
-@@ -2106,6 +2142,7 @@
-         };
+         assert_eq!(cmd.cwd.as_deref(), Some(Path::new("/build")));
+@@ -2557,6 +2593,7 @@
+         let mut cmd = MockCommand::default();
          preprocess_cmd(
              &mut cmd,
 +            Path::new(""),
              &parsed_args,
+             &parsed_args.arch_args,
              Path::new(""),
-             &[],
-@@ -2114,7 +2151,7 @@
+@@ -2565,7 +2602,7 @@
              true,
              vec![],
              language_to_gcc_arg,
@@ -283,15 +242,15 @@
          // disable with extensions enabled
          assert!(!cmd.args.contains(&"-fdirectives-only".into()));
      }
-@@ -2132,6 +2169,7 @@
-         };
+@@ -2580,6 +2617,7 @@
+         let mut cmd = MockCommand::default();
          preprocess_cmd(
              &mut cmd,
 +            Path::new(""),
              &parsed_args,
+             &parsed_args.arch_args,
              Path::new(""),
-             &[],
-@@ -2140,7 +2178,7 @@
+@@ -2588,7 +2626,7 @@
              true,
              vec![],
              language_to_gcc_arg,
@@ -300,15 +259,15 @@
          // no reason to disable it with no extensions enabled
          assert!(cmd.args.contains(&"-fdirectives-only".into()));
      }
-@@ -2158,6 +2196,7 @@
-         };
+@@ -2603,6 +2641,7 @@
+         let mut cmd = MockCommand::default();
          preprocess_cmd(
              &mut cmd,
 +            Path::new(""),
              &parsed_args,
+             &parsed_args.arch_args,
              Path::new(""),
-             &[],
-@@ -2166,7 +2205,7 @@
+@@ -2611,7 +2650,7 @@
              true,
              vec![],
              language_to_gcc_arg,
@@ -317,15 +276,15 @@
          // disable with extensions enabled
          assert!(!cmd.args.contains(&"-fdirectives-only".into()));
      }
-@@ -2832,6 +2871,7 @@
-         };
+@@ -3504,6 +3543,7 @@
+         let mut cmd = MockCommand::default();
          preprocess_cmd(
              &mut cmd,
 +            Path::new(""),
              &parsed_args,
+             &parsed_args.arch_args,
              Path::new(""),
-             &[],
-@@ -2840,7 +2880,7 @@
+@@ -3512,7 +3552,7 @@
              true,
              vec![],
              language_to_gcc_arg,
@@ -334,15 +293,15 @@
          assert!(cmd.args.contains(&"-x".into()) && cmd.args.contains(&"c++-header".into()));
      }
  
-@@ -2857,6 +2897,7 @@
-         };
+@@ -3526,6 +3566,7 @@
+         let mut cmd = MockCommand::default();
          preprocess_cmd(
              &mut cmd,
 +            Path::new(""),
              &parsed_args,
+             &parsed_args.arch_args,
              Path::new(""),
-             &[],
-@@ -2865,7 +2906,7 @@
+@@ -3534,7 +3575,7 @@
              true,
              vec![],
              language_to_gcc_arg,
@@ -351,15 +310,15 @@
          assert!(cmd.args.contains(&"-x".into()) && cmd.args.contains(&"c++-header".into()));
      }
  
-@@ -2882,6 +2923,7 @@
-         };
+@@ -3548,6 +3589,7 @@
+         let mut cmd = MockCommand::default();
          preprocess_cmd(
              &mut cmd,
 +            Path::new(""),
              &parsed_args,
+             &parsed_args.arch_args,
              Path::new(""),
-             &[],
-@@ -2890,7 +2932,7 @@
+@@ -3556,7 +3598,7 @@
              true,
              vec![],
              language_to_gcc_arg,

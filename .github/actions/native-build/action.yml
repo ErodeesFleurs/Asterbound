@@ -49,7 +49,7 @@ runs:
         echo "lto=thinlto-v1-$CACHE_SCOPE" >> "$GITHUB_OUTPUT"
         # Clang PCMs retain source paths even when the module contents are unchanged.
         module_paths=$(git ls-files -z -- 'source/*.cppm' | git hash-object --stdin)
-        echo "compiler=sccache0.17-$COMPILER_CACHE_REVISION-$CACHE_SCOPE" >> "$GITHUB_OUTPUT"
+        echo "compiler=sccache0.22-$COMPILER_CACHE_REVISION-$CACHE_SCOPE" >> "$GITHUB_OUTPUT"
         echo "module-paths=$module_paths" >> "$GITHUB_OUTPUT"
         echo "compiler-size=$COMPILER_CACHE_SIZE" >> "$GITHUB_OUTPUT"
         echo "link-size=$LINK_CACHE_SIZE" >> "$GITHUB_OUTPUT"
@@ -71,12 +71,12 @@ runs:
         PYTHON: ${{ runner.os == 'Windows' && 'python' || 'python3' }}
       run: $PYTHON scripts/ci/cache-state.py snapshot --directory .cache/vcpkg --output build/ci/vcpkg-before.json
 
-    - name: Install sccache 0.17.0
+    - name: Install sccache 0.22.0
       id: compiler-cache
       if: ${{ runner.os != 'Windows' }}
       uses: Mozilla-Actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba
       with:
-        version: v0.17.0
+        version: v0.22.0
         disable_annotations: 'true'
 
     - name: Restore patched Windows sccache executable
@@ -85,7 +85,7 @@ runs:
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ runner.temp }}/patched-sccache/bin
-        key: sccache0.17.0-win-clang-rsp-${{ runner.arch }}-${{ env.ImageOS }}-${{ env.ImageVersion }}-${{ hashFiles('scripts/ci/install-sccache.py', 'scripts/ci/sccache-*.patch') }}
+        key: sccache0.22.0-win-clang-rsp-${{ runner.arch }}-${{ env.ImageOS }}-${{ env.ImageVersion }}-${{ hashFiles('scripts/ci/install-sccache.py', 'scripts/ci/sccache-*.patch') }}
 
     - name: Build patched Windows sccache
       if: ${{ runner.os == 'Windows' && steps.windows-sccache.outputs.cache-hit != 'true' }}

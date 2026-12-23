@@ -365,7 +365,7 @@ def sccache_build(command, output_dir):
         else:
             address = str(Path(temporary) / "server.sock")
             env["SCCACHE_SERVER_UDS"] = address
-        # v0.17.0 cmdline.rs selects InternalStartServer with START_SERVER=1
+        # cmdline.rs selects InternalStartServer with START_SERVER=1
         # and no arguments. util.rs skips daemonization only for NO_DAEMON=1.
         env.update(SCCACHE_NO_DAEMON="1", SCCACHE_IDLE_TIMEOUT="0")
         server_env = {**env, "SCCACHE_START_SERVER": "1"}
