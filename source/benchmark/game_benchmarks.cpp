@@ -8,6 +8,7 @@ import star.performance;
 import star.entity_map;
 import star.entity_registry;
 import star.simulation_batches;
+import star.simulation_graph;
 import star.motion_storage;
 import star.projectile;
 import star.movement_controller;
@@ -118,7 +119,12 @@ struct BenchmarkSession {
 
 class ComponentEntity final : public Entity {
 public:
-    explicit ComponentEntity(Root& root) : Entity(root) {}
+    explicit ComponentEntity(Root& root, TickActivity activity = {})
+        : Entity(root),
+          activity_(activity) {}
+    TickActivity tick_activity() const noexcept override {
+        return activity_;
+    }
     EntityType entity_type() const override {
         return EntityType::Stagehand;
     }
@@ -128,7 +134,89 @@ public:
     RectF meta_bound_box() const override {
         return {-1, -1, 1, 1};
     }
+private:
+    TickActivity activity_;
 };
+
+// Compare identical ordered work, not the cost of executing scripts or drawing.
+// Every fourth registration emits damage, every other one emits events.
+void benchmark_activity(benchmark::State& state, BenchmarkSession& session, bool indexed) {
+    auto storage = File::ephemeral_file(session.root.random());
+    if (!storage)
+        return session.fail(state, storage.error());
+    auto world = WorldServer::create(session.root, Vec2U(2048, 2048), std::move(*storage));
+    if (!world)
+        return session.fail(state, world.error());
+    auto count = static_cast<EntityId>(state.range(0));
+    EntityMap map({2048, 2048}, 1, count);
+    auto cleanup = make_scope_exit([&] {
+        for (auto id : map.entity_ids())
+            if (auto result = map.remove_entity(id)->uninit(); !result)
+                session.fail(state, result.error());
+        if (auto result = (*world)->close(); !result)
+            session.fail(state, result.error());
+    });
+    std::pmr::vector<EntityHandle> deaths;
+    for (EntityId id = 1; id <= count; ++id) {
+        Entity::TickActivity activity{id % 4 == 0, id % 2 == 0};
+        auto entity = std::make_shared<ComponentEntity>(session.root, activity);
+        if (auto init = entity->init(**world, id, EntityMode::Master); !init)
+            return session.fail(state, init.error());
+        if (auto added = map.add_entity(entity); !added)
+            return session.fail(state, added.error());
+        if (id <= state.range(1))
+            deaths.push_back(map.handle(id));
+    }
+    using C = EntityMap::Capability;
+    struct Result {
+        std::uint64_t digest = 0;
+        std::size_t damage = 0, events = 0;
+        bool operator==(Result const&) const = default;
+    };
+    auto scan = [&]<bool Indexed>() {
+        Result result;
+        auto damage = map.for_each_live(
+            [&](EntityHandle handle, auto const& entity) -> std::expected<void, StarException> {
+                if (Indexed || entity->tick_activity().damage) {
+                    ++result.damage;
+                    result.digest = result.digest * 31 + handle.id;
+                }
+                return {};
+            },
+            {}, Indexed ? C::Damage : C::Any);
+        if (!damage)
+            session.fail(state, damage.error());
+        std::optional<TickEntitySet> retiring;
+        if constexpr (Indexed)
+            retiring.emplace(deaths);
+        auto events = map.for_each_live(
+            [&](EntityHandle handle, auto const& entity) -> std::expected<void, StarException> {
+                bool removed =
+                    Indexed ? retiring->contains(handle) : std::ranges::contains(deaths, handle);
+                if (!removed && (Indexed || entity->tick_activity().renderEvents)) {
+                    ++result.events;
+                    result.digest = result.digest * 31 + handle.id;
+                }
+                return {};
+            },
+            {}, Indexed ? C::RenderEvents : C::Any);
+        if (!events)
+            session.fail(state, events.error());
+        return result;
+    };
+    auto reference = scan.template operator()<false>();
+    if (scan.template operator()<true>() != reference)
+        return session.fail(state, "Activity views changed ordered work");
+    for (auto _ : state) {
+        auto result =
+            indexed ? scan.template operator()<true>() : scan.template operator()<false>();
+        benchmark::DoNotOptimize(result);
+    }
+    state.counters["damage"] = double(reference.damage);
+    state.counters["events"] = double(reference.events);
+    state.counters["candidates"] = indexed ? count / 4 + count / 2 : 2 * count;
+    state.SetLabel(std::format("digest={}", reference.digest));
+}
 
 enum class ComponentAccess {
     TreeScan,
@@ -2254,6 +2342,14 @@ int main(int argc, char** argv) {
             ->Arg(100)
             ->Arg(1000)
             ->Arg(10000);
+    for (bool indexed : {false, true})
+        benchmark::RegisterBenchmark(indexed ? "Game/Activity/Indexed" : "Game/Activity/Exhaustive",
+                                     [&, indexed](benchmark::State& state) {
+                                         benchmark_activity(state, session, indexed);
+                                     })
+            ->Args({1024, 0})
+            ->Args({1024, 8})
+            ->Args({1024, 256});
     for (auto [name, access] : {std::pair{"TreeScan", ComponentAccess::TreeScan},
                                 {"DenseScan", ComponentAccess::DenseScan},
                                 {"TreeLookup", ComponentAccess::TreeLookup},

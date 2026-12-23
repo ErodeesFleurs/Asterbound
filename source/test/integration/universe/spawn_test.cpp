@@ -892,6 +892,23 @@ const GameTestRegistration PRESENTATION_REMOVAL_LIFECYCLE(
         EXPECT_EQ(dying->destructions, 1u);
         EXPECT_EQ(dying->uninitializations, 1u);
         EXPECT_FALSE(world->entity(dyingId));
+        // Exercise the indexed queue with simultaneous deaths and one survivor.
+        std::array<std::shared_ptr<PresentationLifecycleEntity>, 17> batch;
+        for (auto& entity : batch) {
+            entity = std::make_shared<PresentationLifecycleEntity>(root);
+            ASSERT_TRUE(world->add_entity(entity));
+            if (entity != batch.back()) {
+                ASSERT_TRUE(entity->promote(*world));
+                entity->dying = true;
+            }
+        }
+        ASSERT_TRUE(world->update(DT));
+        for (auto& entity : batch) {
+            EXPECT_EQ(entity->collections, 1u);
+            EXPECT_EQ(entity->destructions, entity == batch.back() ? 0u : 1u);
+            EXPECT_EQ(entity->uninitializations, entity == batch.back() ? 0u : 1u);
+        }
+        ASSERT_TRUE(world->remove_entity(batch.back()->entity_id(), false));
         auto emitter = std::make_shared<BatchPresentationEntity>(root);
         emitter->currentPosition[0] = static_cast<float>(world->geometry().width()) - 1;
         ASSERT_TRUE(world->add_entity(emitter));

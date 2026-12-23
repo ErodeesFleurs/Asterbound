@@ -1267,10 +1267,9 @@ WorldClient::update_entities_(float dt, std::pmr::vector<EntityHandle>& toRemove
     return {};
 }
 
-std::expected<void, StarException>
-WorldClient::update_effects_(ContentSnapshot const& content,
-                             std::shared_ptr<Assets const> const& assets, float dt,
-                             RectI const& particleRegion, std::span<EntityHandle const> toRemove) {
+std::expected<void, StarException> WorldClient::update_effects_(
+    ContentSnapshot const& content, std::shared_ptr<Assets const> const& assets, float dt,
+    RectI const& particleRegion, std::pmr::vector<EntityHandle> const& toRemove) {
     if (auto updated = presentation_.update_flicker(assets, services().random); !updated)
         return updated;
     double parallaxEpoch = worldState_.sky->epoch_time();

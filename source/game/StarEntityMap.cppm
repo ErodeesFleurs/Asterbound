@@ -54,7 +54,14 @@ using EntityMapException = StarError<EntityMapExceptionTag, StarException>;
 class EntityMap {
 public:
     static int const MAXIMUM_ENTITY_BOUND_BOX;
-    enum class Capability : std::uint8_t { Any = 0, Physics = 1, Tile = 2, Interactive = 4 };
+    enum class Capability : std::uint8_t {
+        Any = 0,
+        Physics = 1,
+        Tile = 2,
+        Interactive = 4,
+        Damage = 8,
+        RenderEvents = 16
+    };
 
     // begin_id_space and end_id_space is the *inclusive* range for new entity IDs.
     EntityMap(Vec2U const& worldSize, EntityId beginIdSpace, EntityId endIdSpace);
@@ -79,7 +86,8 @@ public:
     // Acquire ownership only when the object must escape the current borrow.
     [[nodiscard]] std::shared_ptr<Entity> resolve(EntityHandle handle) const;
     [[nodiscard]] std::expected<void, StarException>
-    for_each_live(LiveCallback const& callback, SortOrder const& sortOrder = {}) const;
+    for_each_live(LiveCallback const& callback, SortOrder const& sortOrder = {},
+                  Capability required = Capability::Any) const;
 
     // Membership only. Cached registrations must be discarded after a revision
     // change; neither this stamp nor a live handle validates current geometry.
@@ -281,11 +289,17 @@ private:
     [[nodiscard]] std::expected<void, StarException>
     update_entries_(LiveCallback const& callback, SortOrder const& sortOrder, bool byType,
                     std::optional<MotionUpdate> const& motion = {});
-    std::uint64_t membershipRevision_ = 0;
-    std::optional<std::uint64_t> sortedRevision_;
+    EntityChanges membership_;
+    EntityChanges::Cursor sortedRevision_;
     List<UpdateEntry> entrySortBuffer_;
-    mutable std::optional<std::uint64_t> liveRevision_;
-    mutable List<SlotRef> liveBuffer_;
+    struct LiveView {
+        EntityChanges::Cursor revision;
+        List<SlotRef> entries;
+    };
+    // Index zero is the exhaustive view. Only queried capabilities allocate rows.
+    static constexpr auto VIEW_COUNT =
+        1 + std::bit_width(std::to_underlying(Capability::RenderEvents));
+    mutable std::array<LiveView, VIEW_COUNT> liveViews_;
 };
 
 template <entity_query_target EntityT>

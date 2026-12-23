@@ -22,6 +22,38 @@ template <typename T>
 concept entity_component =
     std::movable<T> && std::same_as<T, std::remove_cvref_t<T>> && (!std::same_as<T, bool>);
 
+// Owner-thread version shared by any number of independent readers. Keep a
+// cursor with its derived data, in the same registration as the producer for
+// per-entity components. Resolve the full handle again after a callback.
+class EntityChanges {
+    std::uint64_t version_ = 1;
+public:
+    class Cursor {
+        friend class EntityChanges;
+        std::uint64_t seen_ = 0;
+    public:
+        void invalidate() noexcept {
+            seen_ = 0;
+        }
+    };
+
+    void mark() noexcept {
+        ++version_;
+    }
+    std::uint64_t version() const noexcept {
+        return version_;
+    }
+    bool pending(Cursor const& cursor) const noexcept {
+        return cursor.seen_ != version_;
+    }
+    [[nodiscard]] bool acknowledge(Cursor& cursor, std::uint64_t observed) const noexcept {
+        if (observed != version_)
+            return false;
+        cursor.seen_ = observed;
+        return true;
+    }
+};
+
 class EntityRegistry {
     friend class EntityMap;
     friend class EntityCommands;
@@ -443,6 +475,7 @@ public:
 
 export module star.entity_registry;
 export namespace Star {
+using ::Star::EntityChanges;
 using ::Star::EntityRegistry;
 using ::Star::EntityCommands;
 using ::Star::entity_component;

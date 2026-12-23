@@ -36,6 +36,9 @@ public:
     std::string_view dynamic_type_name() const noexcept override {
         return Star::type_name<PlantDrop>();
     }
+    TickActivity tick_activity() const noexcept override {
+        return {.damage = false};
+    }
 
     [[nodiscard]] static std::expected<std::shared_ptr<PlantDrop>, StarException>
     create(Root& root, List<Plant::PlantPiece> pieces, Vec2F const& position,

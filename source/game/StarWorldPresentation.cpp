@@ -52,6 +52,7 @@ import star.world_services;
 import star.world_simulation;
 import star.simulation_batches;
 import star.simulation_graph;
+import star.performance;
 import star.assets;
 import star.asset_source;
 import star.configuration;
@@ -78,6 +79,7 @@ import star.mixer;
 import star.drawable;
 import star.image_metadata_database;
 import star.entity_rendering_types;
+import star.algorithm;
 import star.entity_rendering;
 import star.parallax;
 import star.sky_render_data;
@@ -496,16 +498,22 @@ std::expected<void, StarException> WorldClient::collect_detached_plant_effects_(
 }
 
 std::expected<void, StarException> WorldClient::collect_entity_events_(
-    std::span<EntityHandle const> toRemove,
+    std::pmr::vector<EntityHandle> const& toRemove,
     std::shared_ptr<VisitableWorldParameters const> const& directives) {
+    TickEntitySet retiring(toRemove);
+    std::size_t deferred = 0;
+    auto report = make_scope_exit(
+        [&] { Performance::counter(Performance::Metric::EventDeferred, deferred); });
     // Entity events are born at this completed tick's state. Unlike weather,
     // they must not integrate/age for the timestep that produced their birth.
     return worldState_.entities->for_each_live(
         [&](EntityHandle handle, auto const& entity) -> std::expected<void, StarException> {
             // The removal path performs the final live-event drain before destroy().
             // Collectors may synthesize effects, so a queued death must not run both.
-            if (std::ranges::contains(toRemove, handle))
+            if (retiring.contains(handle)) {
+                ++deferred;
                 return {};
+            }
             // Offscreen entities still emit once per tick. Startup-hidden entities
             // consume their queues without exposing effects before their spawn.
             bool hidden = presentation_.hidden.contains(entity->entity_id());
@@ -556,7 +564,8 @@ std::expected<void, StarException> WorldClient::collect_entity_events_(
                     return logged;
             }
             return publish();
-        });
+        },
+        {}, EntityMap::Capability::RenderEvents);
 }
 
 std::expected<void, StarException>

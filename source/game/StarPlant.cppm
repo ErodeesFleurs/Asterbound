@@ -70,6 +70,9 @@ public:
     std::string_view dynamic_type_name() const noexcept override {
         return Star::type_name<Plant>();
     }
+    TickActivity tick_activity() const noexcept override {
+        return {.damage = false};
+    }
 
     static constexpr float PLANT_SCAN_THRESHOLD = 0.1f;
 

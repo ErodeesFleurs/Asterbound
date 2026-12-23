@@ -213,6 +213,7 @@ stress_benchmarks -bootconfig "$BOOT" \
 | Question | Measure | Do not infer |
 | --- | --- | --- |
 | Storage or simulation? | `Game/Components/`, `Game/Motion/` vs `Stress/World/LongEntityTick/10000/` | Projection cost is not server tick or rendered frame time. |
+| Entity activity filtering? | `Game/Activity/Exhaustive` vs `Indexed` at the same entity and queued death counts. Compare ordered digests, damage and event counts first. | Synthetic mixed capabilities, including index construction; not a full world tick. |
 | Entity diagnostics overhead? | `Game/EntityDiagnostic/` on the same projectile; compare median CPU time for `Receive` and `Dispatch` | `Snapshot` times a retained trigger chain, not an ordinary update. |
 | Network under contention? | `Stress/Network/` with active background worlds; check delivery and slowest-world progress | A final drain outside timing is not sustained throughput. |
 | Save latency? | `Stress/Save/Autosave/` with unchanged and sparse edits; reopen the committed file | Request time is not disk completion or durability. |
@@ -223,6 +224,11 @@ when changing scheduling. Validate ordering and cancellation before timing.
 For a real session, use [runtime measurements](#runtime-performance-evidence).
 
 ### Simulation traces and offline replay
+
+`damage.candidates` and `events.candidates` count eligible registrations at
+the start of each pass. The corresponding `.skipped` counters count exclusions
+by capability. `events.deferred` counts queued deaths left for the final event
+drain. A candidate can retire before its turn or be skipped after an error.
 
 Set `ASTERBOUND_TRACE` to a fresh writable JSON path for one process. On normal
 exit, open the trace in Perfetto. The `summary` object reports nearest-rank

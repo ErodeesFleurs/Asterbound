@@ -3,6 +3,8 @@ import star.format;
 import star.execution;
 import star.simulation_batches;
 import star.simulation_graph;
+import star.simulation_boundary;
+import star.game_types;
 import star.collision_block;
 import star.collision_generator;
 import star.cellular_liquid;
@@ -58,6 +60,28 @@ static_assert(PREPARE.waves == 3 && PREPARE.offsets[1] == 2 && !PREPARE.worker_w
 static_assert(!Graph::valid({Stage::Plan, 0, 0, resources<Resource::World>, WORKER}));
 static_assert(!Graph::valid({Stage::Plan, 0, 0, resources<Resource::FlightState>, WORKER}));
 static_assert(!Graph::valid({Stage::Gather, 0, 0, resources<Resource::Entries>, WORKER, true}));
+
+TEST(SimulationDifferential, RemovalMembershipMatchesOrderedQueueAcrossSlotAndIdReuse) {
+    for (unsigned count : {0u, 1u, 8u, 9u, 256u}) {
+        SCOPED_TRACE(count);
+        TickContext tick(1, 1, 1.f / 60);
+        auto& queue = tick.scratch.removals;
+        for (unsigned i = 0; i < count; ++i)
+            queue.push_back({static_cast<EntityId>(i % 7 + 1), i % 13, i + 1});
+        auto order = queue;
+        TickEntitySet retiring(queue);
+        for (auto handle : order) {
+            EXPECT_TRUE(retiring.contains(handle));
+            auto replacement = handle;
+            replacement.generation += 1000;
+            EXPECT_FALSE(retiring.contains(replacement));
+            ++handle.id;
+            EXPECT_FALSE(retiring.contains(handle));
+        }
+        EXPECT_FALSE(retiring.contains({1, 0, 1001}));
+        EXPECT_EQ(queue, order);
+    }
+}
 
 TEST(SimulationDifferential, JoinedWavesPublishOnOwnerAndRecoverAfterFailureAndStop) {
     for_each_parallel_runtime([](unsigned, SimulationBatches pool) {

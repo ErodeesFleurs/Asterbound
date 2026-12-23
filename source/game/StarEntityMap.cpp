@@ -329,6 +329,11 @@ std::expected<void, StarException> EntityMap::add_entity(std::shared_ptr<Entity>
         mask |= std::to_underlying(Capability::Tile);
     if (as_ref<InteractiveEntity>(*entity))
         mask |= std::to_underlying(Capability::Interactive);
+    auto activity = entity->tick_activity();
+    if (activity.damage)
+        mask |= std::to_underlying(Capability::Damage);
+    if (activity.renderEvents)
+        mask |= std::to_underlying(Capability::RenderEvents);
     auto slot = registry_.insert_(entityId, std::move(entity));
     if (!slot)
         return std::unexpected(std::move(slot.error()));
@@ -345,7 +350,7 @@ std::expected<void, StarException> EntityMap::add_entity(std::shared_ptr<Entity>
             return std::unexpected(std::move(added.error()));
         }
     }
-    ++membershipRevision_;
+    membership_.mark();
     ++spatialRevision_;
     auto index = slot->get().handle.slot;
     if (index >= rawBounds_.size())
@@ -399,7 +404,7 @@ std::shared_ptr<Entity> EntityMap::remove_entity(EntityId entityId) {
     if (!removed)
         return {};
     uniqueMap_.erase_right(entityId);
-    ++membershipRevision_;
+    membership_.mark();
     ++spatialRevision_;
     // The node is gone; erase its registration from every cached window before reuse.
     change_neighborhoods_(*removed, (1u << neighborhoods_.size()) - 1, 0);
@@ -509,18 +514,16 @@ EntityMap::update_entries_(LiveCallback const& callback, SortOrder const& sortOr
     // must not reorder or reallocate the outer traversal's borrowed entries.
     auto borrow = registry_.borrow_();
     auto entries = std::move(entrySortBuffer_);
-    auto const revision = membershipRevision_;
-    auto const cached = std::exchange(sortedRevision_, std::nullopt);
-    bool sorted = byType && cached == revision;
+    auto const revision = membership_.version();
+    bool sorted = byType && !membership_.pending(sortedRevision_);
+    sortedRevision_.invalidate();
     if (byType)
         Performance::counter(Performance::Metric::SnapshotHit, sorted);
     auto recycle = make_scope_exit([&] {
         // Nested calls may have published their own snapshot. Never pair
         // its stamp with our older entries after a removal or slot reuse.
-        sortedRevision_.reset();
-        if (sorted && revision == membershipRevision_)
-            sortedRevision_ = revision;
-        else
+        sortedRevision_.invalidate();
+        if (!sorted || !membership_.acknowledge(sortedRevision_, revision))
             entries.clear();
         entrySortBuffer_ = std::move(entries);
     });
@@ -1106,31 +1109,45 @@ std::expected<void, StarException> EntityMap::for_all_entities(
 }
 
 std::expected<void, StarException> EntityMap::for_each_live(LiveCallback const& callback,
-                                                            SortOrder const& sortOrder) const {
+                                                            SortOrder const& sortOrder,
+                                                            Capability required) const {
     if (!callback)
         return std::unexpected(EntityMapException("Missing EntityMap::for_each_live callback"));
+    auto mask = std::to_underlying(required);
+    auto index = std::bit_width(mask);
+    if (index >= VIEW_COUNT || (mask && !std::has_single_bit(mask)))
+        return std::unexpected(EntityMapException("Expected one live entity capability"));
     auto borrow = registry_.borrow_();
-    // Bounds changes do not reorder the stable entry map. Detach the stamp
-    // with the buffer so nested scans cannot read or reorder this snapshot.
-    auto entries = std::move(liveBuffer_);
-    auto const revision = membershipRevision_;
-    auto const cached = std::exchange(liveRevision_, std::nullopt);
-    bool const unsorted = !sortOrder;
+    auto& view = liveViews_[index];
+    // Rehash can reorder even unrelated capabilities. Filter in primary map
+    // order on a membership change, never on movement or a callback result.
+    auto entries = std::move(view.entries);
+    auto const revision = membership_.version();
+    bool const rebuild = membership_.pending(view.revision);
+    view.revision.invalidate();
     auto release = make_scope_exit([&] {
-        liveRevision_.reset();
-        if (unsorted && revision == membershipRevision_)
-            liveRevision_ = revision;
-        else
+        // A nested traversal may have acknowledged a newer buffer.
+        view.revision.invalidate();
+        if (sortOrder || !membership_.acknowledge(view.revision, revision))
             entries.clear();
-        liveBuffer_ = std::move(entries);
+        view.entries = std::move(entries);
     });
-    if (cached != revision) {
+    if (rebuild) {
         entries.clear();
         entries.reserve(spatialMap_.size());
         for (auto const& [id, entry] : spatialMap_.entries())
-            entries.push_back(entry.value);
+            if (matches_capability(entry.value.get().capabilities, required))
+                entries.push_back(entry.value);
     }
-    if (!unsorted)
+    if (Performance::enabled &&
+        (required == Capability::Damage || required == Capability::RenderEvents)) {
+        using enum Performance::Metric;
+        bool damage = required == Capability::Damage;
+        Performance::counter(damage ? DamageCandidates : EventCandidates, entries.size());
+        Performance::counter(damage ? DamageSkipped : EventSkipped,
+                             spatialMap_.size() - entries.size());
+    }
+    if (sortOrder)
         entries.sort([&](SlotRef a, SlotRef b) { return sortOrder(a.get().owner, b.get().owner); });
     for (auto entry : entries) {
         auto const& slot = entry.get();

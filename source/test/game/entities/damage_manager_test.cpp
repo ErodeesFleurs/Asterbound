@@ -145,7 +145,8 @@ const GameTestRegistration SERVER_ENTITY_FAILURES(
         enum class Fault { Init, Update, ShouldDestroy, None };
         struct FailingEntity final : TickEntity {
             FailingEntity(Root& root, Trace& trace, EntityType type)
-                : TickEntity(root, trace, TeamType::Friendly), type_(type) {}
+                : TickEntity(root, trace, TeamType::Friendly),
+                  type_(type) {}
             EntityType entity_type() const override {
                 return type_;
             }
@@ -218,8 +219,9 @@ const GameTestRegistration SERVER_ENTITY_FAILURES(
             // Fail after binding but before publication. Cleanup must not replace
             // the map error or make its snapshot follow the retried entity.
             entity->fault = Fault::Update;
-            auto validBounds = std::exchange(
-                entity->bounds, RectF(0, 0, EntityMap::MAXIMUM_ENTITY_BOUND_BOX + 1.0f, 1));
+            auto validBounds =
+                std::exchange(entity->bounds,
+                              RectF(0, 0, EntityMap::MAXIMUM_ENTITY_BOUND_BOX + 1.0f, 1));
             auto invalid = (*world)->add_entity(entity, 101);
             ASSERT_FALSE(invalid);
             EXPECT_FALSE((*world)->entity(101));
@@ -562,6 +564,138 @@ const GameTestRegistration ENTITY_NESTED_BORROW(
         EXPECT_EQ(map.size(), 0u);
         ASSERT_TRUE(insert(1));
         EXPECT_TRUE(map.update_all_entities());
+    });
+
+const GameTestRegistration ACTIVITY_VIEWS(
+    "EntityMap", "ActivityKeepsMapOrderAndIndependentViewsAcrossNestedReuse",
+    [](GameTest& fixture) {
+        auto world = damage_world(fixture.root());
+        ASSERT_TRUE(world) << world.error().what();
+        auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
+        Trace trace;
+        struct Participant final : TickEntity {
+            Participant(Root& root, Trace& trace, TickActivity activity)
+                : TickEntity(root, trace, TeamType::Friendly),
+                  activity(activity) {}
+            TickActivity tick_activity() const noexcept override {
+                return activity;
+            }
+            TickActivity activity;
+        };
+        EntityMap map({2048, 2048}, 1, 64);
+        auto cleanup = make_scope_exit([&] {
+            for (auto id : map.entity_ids())
+                EXPECT_TRUE(map.remove_entity(id)->uninit());
+        });
+        auto insert = [&](EntityId id,
+                          Entity::TickActivity activity) -> std::expected<void, StarException> {
+            auto owner = std::make_shared<Participant>(fixture.root(), trace, activity);
+            if (auto init = owner->init(**world, id, EntityMode::Master); !init)
+                return init;
+            return map.add_entity(owner);
+        };
+        for (EntityId id = 1; id <= 32; ++id)
+            ASSERT_TRUE(insert(id, {id % 2 == 0, id % 3 == 0}));
+        using C = EntityMap::Capability;
+        auto expected = [&](C capability) {
+            std::vector<EntityHandle> handles;
+            for (auto id : map.entity_ids()) {
+                auto active = map.entity(id)->tick_activity();
+                if (capability == C::Damage ? active.damage : active.renderEvents)
+                    handles.push_back(map.handle(id));
+            }
+            return handles;
+        };
+        auto check = [&](C capability) {
+            std::vector<EntityHandle> observed;
+            EXPECT_TRUE(map.for_each_live(
+                [&](EntityHandle handle, auto const&) -> std::expected<void, StarException> {
+                    observed.push_back(handle);
+                    return {};
+                },
+                {}, capability));
+            EXPECT_EQ(observed, expected(capability));
+        };
+        check(C::Damage);
+        check(C::RenderEvents);
+        auto before = expected(C::Damage);
+        ASSERT_GE(before.size(), 3u);
+        auto retired = before.back();
+        auto events = map.entity(retired.id)->tick_activity().renderEvents;
+        std::vector<EntityHandle> outer;
+        auto result = map.for_each_live(
+            [&](EntityHandle handle, auto const&) -> std::expected<void, StarException> {
+                outer.push_back(handle);
+                if (outer.size() == 1) {
+                    auto removed = map.remove_entity(retired);
+                    if (auto uninit = removed->uninit(); !uninit)
+                        return uninit;
+                    if (auto added = insert(retired.id, {true, !events}); !added)
+                        return added;
+                    check(C::Damage);
+                    check(C::RenderEvents);
+                }
+                return {};
+            },
+            {}, C::Damage);
+        ASSERT_TRUE(result);
+        before.pop_back();
+        EXPECT_EQ(outer, before);
+        EXPECT_NE(map.handle(retired.id), retired);
+        check(C::RenderEvents);
+        check(C::Damage);
+        auto ordered = expected(C::Damage);
+        outer.clear();
+        auto failed = map.for_each_live(
+            [&](EntityHandle handle, auto const&) -> std::expected<void, StarException> {
+                outer.push_back(handle);
+                if (outer.size() == 2)
+                    return std::unexpected(StarException("stop"));
+                return {};
+            },
+            {}, C::Damage);
+        EXPECT_FALSE(failed);
+        EXPECT_TRUE(std::ranges::equal(outer, ordered | std::views::take(2)));
+        check(C::Damage);
+    });
+
+const GameTestRegistration COMPONENT_READERS(
+    "EntityRegistry", "LateAcknowledgementCannotHideChangesFromIndependentReaders",
+    [](GameTest& fixture) {
+        auto world = damage_world(fixture.root());
+        ASSERT_TRUE(world);
+        auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
+        Trace trace;
+        EntityMap map({2048, 2048}, 1, 1);
+        auto owner = std::make_shared<TickEntity>(fixture.root(), trace, TeamType::Friendly);
+        ASSERT_TRUE(owner->init(**world, 1, EntityMode::Master));
+        ASSERT_TRUE(map.add_entity(owner));
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(map.remove_entity(1)->uninit()); });
+        struct State {
+            EntityChanges changes;
+            EntityChanges::Cursor physics, display;
+        };
+        auto& registry = map.registry();
+        auto handle = map.handle(1);
+        auto state = registry.ensure<State>(handle);
+        ASSERT_TRUE(state);
+        auto& row = state->get();
+        auto prior = row.changes.version();
+        ASSERT_TRUE(row.changes.acknowledge(row.physics, prior));
+        EXPECT_FALSE(row.changes.pending(row.physics));
+        EXPECT_TRUE(row.changes.pending(row.display));
+        row.changes.mark();
+        EXPECT_FALSE(row.changes.acknowledge(row.display, prior));
+        EXPECT_TRUE(row.changes.pending(row.display));
+        ASSERT_TRUE(row.changes.acknowledge(row.display, row.changes.version()));
+        EXPECT_TRUE(row.changes.pending(row.physics));
+        EXPECT_FALSE(row.changes.pending(row.display));
+        ASSERT_EQ(map.remove_entity(handle), owner);
+        ASSERT_TRUE(map.add_entity(owner));
+        EXPECT_FALSE(registry.get<State>(handle));
+        auto next = registry.ensure<State>(map.handle(1));
+        ASSERT_TRUE(next);
+        EXPECT_TRUE(next->get().changes.pending(next->get().display));
     });
 
 const GameTestRegistration LIVE_SCAN_ORDER(
@@ -1142,8 +1276,13 @@ const GameTestRegistration DAMAGE_DIAGNOSTICS(
         auto source = damage_source(100);
         source.damageType = DamageType::IgnoresDef;
         causing->sources.push_back(source);
-        DamageRequest request{HitType::StrongHit, source.damageType, source.damage, {}, 100,
-                              source.damageSourceKind, {}};
+        DamageRequest request{HitType::StrongHit,
+                              source.damageType,
+                              source.damage,
+                              {},
+                              100,
+                              source.damageSourceKind,
+                              {}};
 
         auto check = [](auto const& result, EntityId id, std::string_view stage,
                         std::string_view origin) {
@@ -1206,9 +1345,11 @@ const GameTestRegistration DAMAGE_DIAGNOSTICS(
               "remoteDamage");
         target->reject = false;
         check(manager.update(1), 100, "damagedOther", "damageSource");
-        DamageNotification notification{100, 102, {}, 3.5f, 3.5f, HitType::StrongHit,
-                                        source.damageSourceKind, "flesh"};
-        check(manager.push_remote_damage_notification({100, notification}), 100, "damagedOther", "");
+        DamageNotification
+            notification{100,    102, {}, 3.5f, 3.5f, HitType::StrongHit, source.damageSourceKind,
+                         "flesh"};
+        check(manager.push_remote_damage_notification({100, notification}), 100, "damagedOther",
+              "");
         EXPECT_FALSE(manager.has_pending_notifications());
     });
 

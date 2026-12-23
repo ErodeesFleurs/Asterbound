@@ -876,9 +876,10 @@ private:
     update_entities_(float dt, std::pmr::vector<EntityHandle>& toRemove, RectI& particleRegion);
     [[nodiscard]] std::expected<void, StarException>
     update_effects_(ContentSnapshot const& content, std::shared_ptr<Assets const> const& assets,
-                    float dt, RectI const& particleRegion, std::span<EntityHandle const> toRemove);
+                    float dt, RectI const& particleRegion,
+                    std::pmr::vector<EntityHandle> const& toRemove);
     [[nodiscard]] std::expected<void, StarException>
-    collect_entity_events_(std::span<EntityHandle const> toRemove,
+    collect_entity_events_(std::pmr::vector<EntityHandle> const& toRemove,
                            std::shared_ptr<VisitableWorldParameters const> const& directives);
     [[nodiscard]] std::expected<void, StarException> finish_sectors_();
 

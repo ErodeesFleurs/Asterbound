@@ -46,6 +46,9 @@ public:
     std::string_view dynamic_type_name() const noexcept override {
         return Star::type_name<ItemDrop>();
     }
+    TickActivity tick_activity() const noexcept override {
+        return {.damage = false, .renderEvents = false};
+    }
 
     // Randomizes the creation position and initial velocity using itemdrop.config.
     [[nodiscard]]

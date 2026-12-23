@@ -105,6 +105,15 @@ public:
     Root& root() const;
 
     virtual EntityType entity_type() const = 0;
+    // Fixed for a registration. Opt out only if the callbacks are always empty;
+    // a temporarily idle script or an empty event queue is not an opt-out.
+    struct TickActivity {
+        bool damage = true;  // Includes self_damage_notifications, not hit eligibility.
+        bool renderEvents = true;
+    };
+    virtual TickActivity tick_activity() const noexcept {
+        return {};
+    }
     // Error path only. Read live identity, never serialize state or run scripts.
     virtual void describe_entity(ExceptionSummary::EntityDetail&) const {}
     // Only definition identifiers, never player display names or serialized state.

@@ -39,6 +39,9 @@ public:
     std::string_view dynamic_type_name() const noexcept override {
         return Star::type_name<Stagehand>();
     }
+    TickActivity tick_activity() const noexcept override {
+        return {.damage = false, .renderEvents = false};
+    }
 
     [[nodiscard]] static std::expected<std::shared_ptr<Stagehand>, StarException>
     create(Root& root, Json config);

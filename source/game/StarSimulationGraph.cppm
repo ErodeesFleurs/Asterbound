@@ -5,6 +5,7 @@ import star.game_types;
 import star.simulation_boundary;
 import star.simulation_batches;
 import star.performance;
+import star.flat_hash_set;
 
 namespace Star {
 
@@ -283,6 +284,32 @@ public:
     }
 };
 
+// Read-only membership view over a completed tick queue. Leave the original
+// sequence intact for ordered playback. Short queues need no extra storage.
+class TickEntitySet {
+    struct Hash {
+        std::size_t operator()(EntityHandle h) const noexcept {
+            return std::hash<std::uint64_t>{}(h.generation);
+        }
+    };
+    using Index = FlatHashSet<EntityHandle, Hash, std::equal_to<EntityHandle>,
+                              std::pmr::polymorphic_allocator<EntityHandle>>;
+    std::span<EntityHandle const> small_;
+    std::optional<Index> index_;
+public:
+    explicit TickEntitySet(std::pmr::vector<EntityHandle> const& queue) {
+        if (queue.size() <= 8)
+            small_ = queue;
+        else
+            index_.emplace(queue.begin(), queue.end(), 0, Hash{}, std::equal_to<EntityHandle>{},
+                           queue.get_allocator());
+    }
+    TickEntitySet(std::pmr::vector<EntityHandle>&&) = delete;
+    bool contains(EntityHandle handle) const {
+        return index_ ? index_->contains(handle) : std::ranges::contains(small_, handle);
+    }
+};
+
 struct TickContext {
     TickTrace trace;
     TickArena scratch;
@@ -360,6 +387,7 @@ using ::Star::TickResource;
 using ::Star::resources;
 using ::Star::world_graph;
 using ::Star::TickTrace;
+using ::Star::TickEntitySet;
 using ::Star::TickContext;
 using ::Star::SimulationExecutor;
 }  // namespace Star
