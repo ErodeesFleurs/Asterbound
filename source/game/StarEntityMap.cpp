@@ -694,16 +694,13 @@ EntityMap::update_entries_(LiveCallback const& callback, SortOrder const& sortOr
                     if (!slot.handle.generation)
                         continue;
                     auto& shot = entry.flight->get();
-                    if (auto result = shot.Projectile::update(motion->dt, motion->step); !result)
+                    auto expired = shot.tick_native_(motion->dt);
+                    if (!expired)
                         return std::unexpected(
-                            with_entity_context(std::move(result.error()), shot, "update"));
+                            with_entity_context(std::move(expired.error()), shot, "update"));
                     if (!slot.handle.generation)
                         continue;
-                    auto dead = shot.Projectile::should_destroy();
-                    if (!dead)
-                        return std::unexpected(
-                            with_entity_context(std::move(dead.error()), shot, "shouldDestroy"));
-                    if (*dead && shot.is_master())
+                    if (*expired)
                         motion->removals->get().push_back(slot.handle);
                     mark(native);
                     if (auto result = updateEntityInfo(entry, shot); !result)

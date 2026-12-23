@@ -41,6 +41,7 @@ import star.world_services;
 import star.damage_manager;
 
 import star.entity_map;
+import star.projectile;
 import star.simulation_batches;
 
 import star.line;
@@ -220,10 +221,26 @@ std::expected<void, StarException>
 DamageManager::update_entity_(EntityHandle causing, Entity& causingEntity, QueryBuffer& buffer) {
     auto& world = world_.get();
     auto const causingId = causing.id;
+    // Keep the entire source snapshot alive through hit callbacks. A nested
+    // damage pass owns a separate QueryBuffer, including its projectile list.
+    List<DamageSource> owned;
+    auto collect = [&]() -> std::expected<std::span<DamageSource>, StarException> {
+        if (auto shot = as_ref<Projectile>(causingEntity)) {
+            if (auto emitted = shot->get().append_damage_sources_(buffer.projectileSources);
+                !emitted)
+                return std::unexpected(std::move(emitted.error()));
+            return buffer.projectileSources;
+        }
+        auto emitted = causingEntity.damage_sources();
+        if (!emitted)
+            return std::unexpected(std::move(emitted.error()));
+        owned = std::move(*emitted);
+        return owned;
+    };
     auto sources = causingEntity.damage_state().emitter
-                       ? damage_callback(causingEntity, "damageSources",
-                                         [&] { return causingEntity.damage_sources(); })
-                       : std::expected<List<DamageSource>, StarException>{};
+                       ? damage_callback(causingEntity, "damageSources", collect)
+                       : std::expected<std::span<DamageSource>, StarException>{};
+    auto release = make_scope_exit([&] { buffer.projectileSources.clear(); });
     if (!sources)
         return std::unexpected(std::move(sources.error()));
     for (auto& source : *sources) {

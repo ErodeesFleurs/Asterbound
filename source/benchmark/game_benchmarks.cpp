@@ -595,6 +595,76 @@ struct MotionFixture {
     }
 };
 
+// Same registered projectiles, owner ordering, motion preparation and spatial
+// publication. Stop at removal selection, before damage or destroy playback.
+void benchmark_flight(benchmark::State& state, BenchmarkSession& session, bool native) {
+    auto file = File::ephemeral_file(session.root.random());
+    if (!file)
+        return session.fail(state, file.error());
+    auto world = WorldServer::create(session.root, Vec2U(2048, 2048), std::move(*file));
+    if (!world)
+        return session.fail(state, world.error());
+    auto close = make_scope_exit([&] {
+        if (auto result = (*world)->close(); !result)
+            session.fail(state, result.error());
+    });
+    auto database = session.root.content().get<ProjectileDatabase>();
+    if (!database)
+        return session.fail(state, database.error());
+    auto& map = *WorldServerTestAccess::world_storage(**world).entity_map();
+    constexpr unsigned COUNT = 512;
+    constexpr float DT = 1.0f / 64;
+    Json options = JsonObject{{"scripts", JsonArray{}},
+                              {"timeToLive", 1},
+                              {"periodicActions", JsonArray{}},
+                              {"acceleration", 4},
+                              {"movementSettings", JsonObject{{"collisionEnabled", false},
+                                                              {"gravityEnabled", false},
+                                                              {"frictionEnabled", false}}}};
+    std::shared_ptr<Projectile> first;
+    for (unsigned i = 0; i < COUNT; ++i) {
+        auto shot = (*database)->create_projectile("grenade", options);
+        if (!shot)
+            return session.fail(state, shot.error());
+        (*shot)->set_initial_position({500.f + i % 32, 500.f + i / 32});
+        (*shot)->set_initial_velocity({float(state.range(0)), 0});
+        if (auto result = (*world)->add_entity(*shot); !result)
+            return session.fail(state, result.error());
+        if (!i)
+            first = *shot;
+    }
+    auto geometry = (*world)->geometry();
+    EntityMap::MotionUpdate motion{DT, {}, geometry};
+    std::pmr::vector<EntityHandle> removals;
+    removals.reserve(COUNT);
+    if (native)
+        motion.removals = std::ref(removals);
+    unsigned tick = 0;
+    auto update = [&](EntityHandle handle,
+                      auto const& entity) -> std::expected<void, StarException> {
+        if (auto result = entity->update(DT, tick); !result)
+            return result;
+        if (!map.contains(handle))
+            return {};
+        auto dead = entity->should_destroy();
+        if (!dead)
+            return std::unexpected(std::move(dead.error()));
+        if (*dead && entity->is_master())
+            removals.push_back(handle);
+        return {};
+    };
+    for (auto _ : state) {
+        auto result = map.update_by_type(update, motion);
+        if (!result)
+            return session.fail(state, result.error());
+        if (removals.size() != (++tick == 64 ? COUNT : 0u))
+            return session.fail(state, "Unexpected flight expiry");
+    }
+    if (state.range(0) && first->position()[0] <= 508.0f)
+        return session.fail(state, "Flight acceleration not applied");
+    state.SetItemsProcessed(state.iterations() * COUNT);
+}
+
 enum class DiagnosticWork { Receive, Dispatch, Snapshot };
 
 template <DiagnosticWork work>
@@ -2595,6 +2665,16 @@ int main(int argc, char** argv) {
     MotionFixture motionFixture;
     MotionFixture presentationFixture;
     MotionFixture largePresentationFixture;
+    for (bool native : {false, true})
+        benchmark::RegisterBenchmark(native ? "Game/ProjectileTick/Native"
+                                            : "Game/ProjectileTick/Callback",
+                                     [&, native](benchmark::State& state) {
+                                         benchmark_flight(state, session, native);
+                                     })
+            ->Arg(0)
+            ->Arg(8)
+            ->Iterations(64);
+
     MotionFixture luaFixture;
     benchmark::RegisterBenchmark("Game/EntityDiagnostic/Receive", [&](benchmark::State& state) {
         benchmark_entity_diagnostic<DiagnosticWork::Receive>(state, session, motionFixture);

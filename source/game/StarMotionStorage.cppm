@@ -4,6 +4,7 @@ import star.simulation_boundary;
 import star.simulation_batches;
 import star.format;
 import star.poly;
+import star.line;
 import star.rect;
 import star.vector;
 import star.world_geometry;
@@ -75,12 +76,55 @@ class MotionStorage;
 class ProjectileRow {
     friend class MotionStorage;
 public:
+    enum class Phase : std::uint8_t {
+        Live,
+        Collisions,
+        Reap,
+        Hit,
+        Timeout,
+        Render,
+        Script,
+        Complete
+    };
+    enum class Effects : std::uint8_t { Pending, Published, Collecting };
+
     struct State {
         float lifetime = 0;
         float elapsed = 0;
         float power = 0;
         float multiplier = 1;
         float acceleration = 0;
+        int bounces = 0;
+        Phase phase = Phase::Live;
+        Effects effects = Effects::Pending;
+        bool touching = false;
+        bool collided = false;
+        Line2F travel;
+
+        // Commit only at the owner's turn. Earlier actions can kill a flight
+        // between motion preparation and publication.
+        void advance_lifetime(float dt) {
+            lifetime = std::max(lifetime - dt, 0.0f);
+        }
+        void publish_motion(Vec2F position, float dt) {
+            travel.min() = travel.max();
+            travel.max() = position;
+            elapsed += dt;
+        }
+        bool contact_edge(bool solid) {
+            return !std::exchange(touching, solid) && solid;
+        }
+        void impact() {
+            collided = true;
+            lifetime = 0;
+        }
+        void invalidate_effects() {
+            if (effects == Effects::Published)
+                effects = Effects::Pending;
+        }
+        bool expired() const {
+            return phase != Phase::Live || lifetime <= 0;
+        }
     };
 
     ProjectileRow() = default;
@@ -88,7 +132,6 @@ public:
     ProjectileRow& operator=(ProjectileRow const&) = delete;
     template <typename Self>
     auto& get(this Self& self);
-    void advance_lifetime(float dt);
 private:
     struct Bound {
         MotionStorage& storage;

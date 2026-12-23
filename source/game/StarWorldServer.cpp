@@ -1674,7 +1674,7 @@ WorldServer::update_entities_(float dt, std::pmr::vector<EntityHandle>& toRemove
                                         lastSample = value;
                                     return value;
                                 },
-                                std::ref(toRemove), worldState_.current_step()});
+                                std::ref(toRemove)});
     if (!result162)
         return std::unexpected(std::move(result162.error()));
 

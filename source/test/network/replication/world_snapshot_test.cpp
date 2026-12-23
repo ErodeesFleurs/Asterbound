@@ -2328,6 +2328,129 @@ Json projectile_dispatch_child(int marker) {
                                                                   {"gravityEnabled", false}}}}}};
 }
 
+const GameTestRegistration NATIVE_FLIGHT_EXPIRY(
+    "ProjectileLifecycle", "NativeFlightPublishesMotionBeforeReapAndKeepsLuaAuthority",
+    [](GameTest& fixture) {
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto overlay = File::relative_to(*directory, "overlay");
+        ASSERT_TRUE(File::create_directory(overlay));
+        auto write = [&](String const& name, String const& contents) {
+            return File::write_file(contents, File::relative_to(overlay, name));
+        };
+        ASSERT_TRUE(write("_metadata", R"({"name":"native_flight"})"));
+        ASSERT_TRUE(write("flight.projectile", R"({
+          "projectileName":"flightFixture", "image":"unused.png",
+          "emitters":["flightPulse"], "damagePoly":[[0,0],[8,0],[0,8]]
+        })"));
+        ASSERT_TRUE(
+            write("flight.effectsource", R"({"kind":"flightPulse","definition":{"duration":1}})"));
+        ASSERT_TRUE(write("authority.lua", R"(
+            local ticks = 0
+            function update(dt)
+              ticks = ticks + 1
+              projectile.setPower(ticks + 40)
+            end
+            function shouldDestroy() return ticks >= 2 end
+        )"));
+        auto root = Root::create(projectile_dispatch_settings(fixture, *directory, overlay));
+        ASSERT_TRUE(root) << root.error().what();
+        auto file = File::ephemeral_file((*root)->random());
+        ASSERT_TRUE(file);
+        auto created = WorldServer::create(**root, Vec2U(2048, 2048), std::move(*file));
+        ASSERT_TRUE(created) << created.error().what();
+        auto& world = **created;
+        auto close = make_scope_exit([&] { EXPECT_TRUE(world.close()); });
+        world.set_spawning_enabled(false);
+        auto catalog = (*root)->content().get<ProjectileDatabase>();
+        ASSERT_TRUE(catalog);
+        constexpr float DT = 1.0f / 32;
+        auto pulse = projectile_dispatch_child(1).as<JsonObject>();
+        ASSERT_TRUE(pulse);
+        (*pulse)["time"] = 0;
+        (*pulse)["repeat"] = false;
+        JsonObject params{{"timeToLive", DT * 2},
+                          {"referenceVelocity", JsonArray{2, 0}},
+                          {"acceleration", 8},
+                          {"power", 7},
+                          {"scripts", JsonArray{}},
+                          {"movementSettings", JsonObject{{"mass", 1},
+                                                          {"collisionEnabled", false},
+                                                          {"frictionEnabled", false},
+                                                          {"gravityEnabled", false}}},
+                          {"periodicActions", JsonArray{std::move(*pulse)}},
+                          {"actionOnReap", JsonArray{projectile_dispatch_child(2)}},
+                          {"actionOnTimeout", JsonArray{projectile_dispatch_child(3)}},
+                          {"actionOnHit", JsonArray{projectile_dispatch_child(4)}}};
+        auto native = (*catalog)->create_projectile("flightFixture", params);
+        ASSERT_TRUE(native);
+        params["timeToLive"] = DT;
+        params["scripts"] = JsonArray{"/authority.lua"};
+        params["periodicActions"] = JsonArray{};
+        params["actionOnTimeout"] = JsonArray{};
+        params["actionOnReap"] = JsonArray{};
+        auto scripted = (*catalog)->create_projectile("flightFixture", params);
+        ASSERT_TRUE(scripted);
+        for (auto const& shot : {*native, *scripted}) {
+            shot->set_initial_position({1024, 1024});
+            shot->set_initial_velocity({10, 0});
+            ASSERT_TRUE(world.add_entity(shot));
+        }
+        auto first = (*native)->entity_id();
+        auto second = (*scripted)->entity_id();
+        auto unpublished = (*native)->snapshot_net_state();
+        ASSERT_TRUE(unpublished);
+        auto markers = [&] {
+            std::array<int, 4> counts{};
+            for (auto id : world.entity_ids()) {
+                if (auto shot = world.get<Projectile>(id)) {
+                    auto tag =
+                        shot->config_value("dispatchMarker", 0).and_then(&Json::as<std::int64_t>);
+                    if (tag && *tag >= 1 && *tag <= 4)
+                        ++counts[*tag - 1];
+                }
+            }
+            return counts;
+        };
+        auto step = world.update(DT);
+        ASSERT_TRUE(step) << step.error().what();
+        ASSERT_TRUE(world.entity(first));
+        ASSERT_TRUE(world.entity(second));  // Lua vetoes expiry despite its shorter TTL.
+        EXPECT_EQ(markers(), (std::array{1, 0, 0, 0}));
+        EXPECT_GT((*native)->movement_controller().velocity()[0], 10.0f);
+        EXPECT_GT((*native)->position()[0], 1024.0f);
+        EXPECT_EQ((*native)->position(), (*scripted)->position());
+        EXPECT_EQ((*native)->movement_controller().velocity(),
+                  (*scripted)->movement_controller().velocity());
+        auto sources = (*native)->damage_sources();
+        auto scriptedSources = (*scripted)->damage_sources();
+        ASSERT_TRUE(sources && scriptedSources && !sources->empty() && !scriptedSources->empty());
+        ASSERT_EQ(sources->size(), 2u);
+        for (auto const& source : *sources)
+            EXPECT_EQ(source.damage, 7);
+        EXPECT_EQ(scriptedSources->front().damage, 41);
+        auto state = (*native)->snapshot_net_state();
+        auto other = (*scripted)->snapshot_net_state();
+        ASSERT_TRUE(state && other);
+        EXPECT_EQ(state->first, other->first);
+        // Restore a pre-publication full state, including an empty emitter
+        // set. Native publication must resume even on the final live turn.
+        ASSERT_TRUE((*native)->read_net_state(unpublished->first));
+        ASSERT_TRUE((*scripted)->read_net_state(unpublished->first));
+
+        step = world.update(DT);
+        ASSERT_TRUE(step) << step.error().what();
+        EXPECT_FALSE(world.entity(first));
+        EXPECT_FALSE(world.entity(second));
+        auto terminal = (*native)->snapshot_net_state();
+        auto scriptedTerminal = (*scripted)->snapshot_net_state();
+        ASSERT_TRUE(terminal && scriptedTerminal);
+        EXPECT_EQ(terminal->first, scriptedTerminal->first);
+        EXPECT_EQ(markers(), (std::array{1, 1, 1, 0}));
+        ASSERT_TRUE(world.update(DT));
+        EXPECT_EQ(markers(), (std::array{1, 1, 1, 0}));
+    });
+
 Json projectile_dispatch_reference(String const& file) {
     return JsonObject{{"action", "config"}, {"file", file}};
 }

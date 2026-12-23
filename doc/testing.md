@@ -213,6 +213,7 @@ stress_benchmarks -bootconfig "$BOOT" \
 | Question | Measure | Do not infer |
 | --- | --- | --- |
 | Storage or simulation? | `Game/Components/`, `Game/Motion/` vs `Stress/World/LongEntityTick/10000/` | Projection cost is not server tick or rendered frame time. |
+| Native projectile execution? | `Game/ProjectileTick/{Callback,Native}/{0,8}` | 512 scriptless masters at initial speed 0 or 8, 64 ordered updates through expiry selection. Includes movement and spatial publication, not damage resolution, destruction or rendering. |
 | Entity activity filtering? | `Game/Activity/Exhaustive` vs `Indexed` at the same entity and queued death counts. Compare ordered digests, damage and event counts first. | Synthetic mixed capabilities, including index construction; not a full world tick. |
 | Damage density? | `Game/DamageDensity/Exhaustive` vs `Filtered` at 0, 1, 10 and 50 percent active emitters among 1,000 registrations. Compare source calls, queries and accepted hits. | Same damage manager and shared cooldowns in both runs. Synthetic polygon sources, no scripts, networking or world update. |
 | Static object collision? | `Game/TileFootprint/Rescan` vs `Tracked`, with 0 or 1 of 100 objects moving. Both check final collision at both positions. | Only footprint reconciliation, not object scripts, neighbor checks, or a whole tick. |

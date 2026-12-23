@@ -13,13 +13,6 @@ import star.world_geometry;
 
 namespace Star {
 
-void ProjectileRow::advance_lifetime(float dt) {
-    // Lifetime can change between staging and the owner's turn. One subtract
-    // here is cheaper than staging and validating a second copy of each life.
-    auto& state = get();
-    state.lifetime = std::max(state.lifetime - dt, 0.0f);
-}
-
 // Stage values only. The owner commits at the original turn, after earlier
 // scripts, hits and removals have had their chance to invalidate a result.
 std::expected<void, StarException> MotionStorage::prepare(float dt, SimulationBatches batches,

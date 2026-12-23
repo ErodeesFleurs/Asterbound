@@ -150,7 +150,6 @@ public:
         // Server only: native projectile runs own their update and enqueue
         // destruction in traversal order. Other callers retain every callback.
         std::optional<std::reference_wrapper<std::pmr::vector<EntityHandle>>> removals{};
-        std::uint64_t step = 0;
     };
     [[nodiscard]] std::expected<void, StarException>
     update_by_type(LiveCallback const& callback, std::optional<MotionUpdate> motion = {});

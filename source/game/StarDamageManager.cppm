@@ -175,6 +175,8 @@ private:
         DamageInbox inbox;
         SmallList<std::uint32_t, 8> intersections;
         std::vector<HitShape> tests;
+        // A shot can emit a swept line and an impact polygon in the same turn.
+        List<DamageSource> projectileSources;
     };
 
     [[nodiscard]] std::expected<void, StarException>

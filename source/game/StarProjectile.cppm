@@ -54,6 +54,7 @@ class Projectile : public virtual MobileEntity,
                    public virtual PhysicsEntity,
                    public virtual StatusEffectEntity {
     friend class EntityMap;
+    friend class DamageManager;
     struct ConstructionKey {
         explicit ConstructionKey() = default;
     };
@@ -195,8 +196,17 @@ private:
     int frame_at_(float animationTime, float timeToLive) const;
     AssetPath const& drawable_frame_path_(int frame);
 
-    template <bool Trace = false>
+    // Only EntityMap's ordered, scriptless server runs use this entry.
+    [[nodiscard]] std::expected<bool, StarException> tick_native_(float dt);
+    template <bool Native>
+    [[nodiscard]] std::expected<void, StarException> tick_master_(float dt);
+    template <bool Native, bool Trace = false>
     [[nodiscard]] std::expected<void, StarException> tick_shared_(float dt);
+    [[nodiscard]] std::expected<void, StarException> tick_effects_(float dt);
+    [[nodiscard]] std::expected<void, StarException> tick_contacts_();
+    [[nodiscard]] std::expected<void, StarException> tick_periodic_(float dt);
+    [[nodiscard]] std::expected<void, StarException>
+    append_damage_sources_(List<DamageSource>& sources) const;
 
     [[nodiscard]] std::expected<void, StarException> setup_();
     void resolve_source_();
@@ -241,15 +251,12 @@ private:
     std::shared_ptr<MovementController> movementController_;
     std::shared_ptr<EffectEmitter> effectEmitter_;
 
-    Line2F travelLine_;
     EntityId sourceEntity_;
     bool trackSourceEntity_;
     bool inheritedSource_ = false;
     std::weak_ptr<Entity> trackedSource_;
     EntityTrace spawnerTrace_;
     Vec2F lastEntityPosition_;
-
-    int bounces_;
 
     PresentationRotation presentationRotation_;
     int previousFrame_ = 0;
@@ -264,11 +271,8 @@ private:
     Directives imageDirectives_;
     String imageSuffix_;
 
-    // not quite the same thing as collision_, used for triggering actionOnCollide
-    bool wasColliding_ = false;
+    // Network elements must not move with the dense contact state.
     NetElementEvent collisionEvent_;
-
-    bool collision_;
     Vec2I collisionTile_;
     Vec2I lastNonCollidingTile_;
 
@@ -314,7 +318,7 @@ private:
         ActionProgress progress;
     };
 
-    enum class DestroyPhase { Live, Collisions, Reap, Impact, Render, Script, Complete };
+    using DestroyPhase = ProjectileRow::Phase;
 
     [[nodiscard]] std::expected<void, StarException> process_action_(Json const& action);
     [[nodiscard]] std::expected<void, StarException>
@@ -332,8 +336,6 @@ private:
     std::unique_ptr<ActionProgress> collisionProgress_;
     std::unique_ptr<ActionProgress> destroyProgress_;
     std::unique_ptr<PeriodicActionRetry> periodicRetry_;
-    DestroyPhase destroyPhase_ = DestroyPhase::Live;
-    bool destroyOnHit_ = false;
 };
 
 }  // namespace Star

@@ -224,7 +224,8 @@ std::expected<void, StarException> Projectile::init(World& world, EntityId entit
     collisionProgress_.reset();
     destroyProgress_.reset();
     periodicRetry_.reset();
-    destroyPhase_ = DestroyPhase::Live;
+    flight_.get().phase = DestroyPhase::Live;
+    flight_.get().invalidate_effects();
     presentation_.reset();
     movementController_->init(world);
     movementController_->set_ignore_physics_entities({entityId});
@@ -305,7 +306,7 @@ std::expected<void, StarException> Projectile::init(World& world, EntityId entit
                 return result;
         }
     }
-    travelLine_ = Line2F(position(), position());
+    flight_.get().travel = Line2F(position(), position());
 
     auto result971 = parameters_.get("referenceVelocity", Json());
     if (!result971)
@@ -385,19 +386,22 @@ Projectile::snapshot_net_state(NetCompatibilityRules rules) const {
 std::expected<void, StarException> Projectile::read_net_state(ByteArray const& data,
                                                               float interpolationTime,
                                                               NetCompatibilityRules rules) {
+    flight_.get().invalidate_effects();
     return netGroup_.read_net_state(data, interpolationTime, rules);
 }
 
 std::expected<void, StarException> Projectile::enable_interpolation(float extrapolationHint) {
+    flight_.get().invalidate_effects();
     return netGroup_.enable_net_interpolation(extrapolationHint);
 }
 
 std::expected<void, StarException> Projectile::disable_interpolation() {
+    flight_.get().invalidate_effects();
     return netGroup_.disable_net_interpolation();
 }
 
 std::expected<bool, StarException> Projectile::should_destroy() const {
-    if (destroyPhase_ != DestroyPhase::Live)
+    if (flight_.get().phase != DestroyPhase::Live)
         return true;
     if (scriptComponent_) {
         auto decision = recover_lua_script_error(scriptComponent_->invoke<bool>("shouldDestroy"));
@@ -411,8 +415,9 @@ std::expected<bool, StarException> Projectile::should_destroy() const {
 
 std::expected<void, StarException>
 Projectile::destroy(std::optional<std::reference_wrapper<RenderCallback>> renderCallback) {
-    if (destroyPhase_ == DestroyPhase::Live)
-        destroyPhase_ = DestroyPhase::Collisions;
+    // Reacquire after every action: spawning a child can grow or repack the pool.
+    if (flight_.get().phase == DestroyPhase::Live)
+        flight_.get().phase = DestroyPhase::Collisions;
     auto drainPrefix =
         [&](std::expected<void, StarException> failed) -> std::expected<void, StarException> {
         if (renderCallback) {
@@ -424,41 +429,42 @@ Projectile::destroy(std::optional<std::reference_wrapper<RenderCallback>> render
         }
         return failed;
     };
-    if (destroyPhase_ == DestroyPhase::Collisions) {
+    if (flight_.get().phase == DestroyPhase::Collisions) {
         // A fresh collision edge still belongs to the next tick, if the
         // projectile lives. Only resume an already dispatched occurrence here.
         if (auto result = process_pending_collisions_(); !result)
             return drainPrefix(std::move(result));
-        destroyPhase_ = DestroyPhase::Reap;
+        flight_.get().phase = DestroyPhase::Reap;
     }
-    if (destroyPhase_ == DestroyPhase::Reap) {
+    if (flight_.get().phase == DestroyPhase::Reap) {
         if (auto result =
                 process_action_parameter_("actionOnReap", config_->actionOnReap, destroyProgress_);
             !result)
             return drainPrefix(std::move(result));
-        destroyOnHit_ = collision_;
-        destroyPhase_ = DestroyPhase::Impact;
+        auto& state = flight_.get();
+        state.phase = state.collided ? DestroyPhase::Hit : DestroyPhase::Timeout;
     }
-    if (destroyPhase_ == DestroyPhase::Impact) {
+    auto phase = flight_.get().phase;
+    if (phase == DestroyPhase::Hit || phase == DestroyPhase::Timeout) {
         auto result =
-            destroyOnHit_
+            phase == DestroyPhase::Hit
                 ? process_action_parameter_("actionOnHit", config_->actionOnHit, destroyProgress_)
                 : process_action_parameter_("actionOnTimeout", config_->actionOnTimeout,
                                             destroyProgress_);
         if (!result)
             return drainPrefix(std::move(result));
-        destroyPhase_ = DestroyPhase::Render;
+        flight_.get().phase = DestroyPhase::Render;
     }
-    if (destroyPhase_ == DestroyPhase::Render) {
+    if (flight_.get().phase == DestroyPhase::Render) {
         if (renderCallback) {
             if (auto result = collect_pending_render_events_(renderCallback->get()); !result)
                 return result;
         }
-        destroyPhase_ = DestroyPhase::Script;
+        flight_.get().phase = DestroyPhase::Script;
     }
-    if (destroyPhase_ == DestroyPhase::Script) {
+    if (flight_.get().phase == DestroyPhase::Script) {
         // Lua can perform side effects before failing. Do not replay its destroy hook.
-        destroyPhase_ = DestroyPhase::Complete;
+        flight_.get().phase = DestroyPhase::Complete;
         if (scriptComponent_) {
             auto result = recover_lua_script_error(scriptComponent_->invoke("destroy"));
             if (!result)
@@ -469,11 +475,20 @@ Projectile::destroy(std::optional<std::reference_wrapper<RenderCallback>> render
 }
 
 std::expected<List<DamageSource>, StarException> Projectile::damage_sources() const {
+    List<DamageSource> sources;
+    if (auto result = append_damage_sources_(sources); !result)
+        return std::unexpected(std::move(result.error()));
+    return sources;
+}
+
+std::expected<void, StarException>
+Projectile::append_damage_sources_(List<DamageSource>& sources) const {
     if (onlyHitTerrain_)
         return {};
 
-    if ((config_->intangibleWindup && flight_.get().elapsed < windupDuration_) ||
-        (config_->intangibleWinddown && flight_.get().lifetime < winddownDuration_))
+    auto const& state = flight_.get();
+    if ((config_->intangibleWindup && state.elapsed < windupDuration_) ||
+        (config_->intangibleWinddown && state.lifetime < winddownDuration_))
         return {};
 
     if (!damageParameters_)
@@ -492,13 +507,14 @@ std::expected<List<DamageSource>, StarException> Projectile::damage_sources() co
         knockback = Vec2F::with_angle(rotation) * damageParameters.knockback;
 
     auto sourceTeam = get_team();
-    float power = flight_.get().power * flight_.get().multiplier;
+    float power = state.power * state.multiplier;
     constexpr float MINIMUM_DAMAGE_LINE_DELTA = 0.1f;
-    Vec2F positionDelta = worldResult->get().geometry().diff(travelLine_.min(), travelLine_.max());
+    auto geometry = worldResult->get().geometry();
+    auto const& travel = flight_.get().travel;
+    Vec2F positionDelta = geometry.diff(travel.min(), travel.max());
     bool useDamageLine = positionDelta.magnitude_squared() >= square(MINIMUM_DAMAGE_LINE_DELTA);
     bool useDamagePoly = !config_->damagePoly.empty();
 
-    List<DamageSource> sources;
     sources.reserve(1 + (useDamageLine && useDamagePoly));
     auto addSource = [&](DamageSource::DamageArea area) {
         sources.emplace_back(damageType_, std::move(area), power, true, sourceEntity_, sourceTeam,
@@ -523,7 +539,7 @@ std::expected<List<DamageSource>, StarException> Projectile::damage_sources() co
         addSource(PolyF(RectF::with_center(Vec2F(), Vec2F::filled(MINIMUM_DAMAGE_LINE_DELTA))));
     }
 
-    return sources;
+    return {};
 }
 
 std::expected<void, StarException> Projectile::hit_other(EntityId entity, DamageRequest const&) {
@@ -554,8 +570,7 @@ std::expected<void, StarException> Projectile::hit_other(EntityId entity, Damage
                 }
             }
             movementController_->set_velocity({0, 0});
-            collision_ = true;
-            flight_.get().lifetime = 0.0f;
+            flight_.get().impact();
         }
     }
     if (scriptComponent_) {
@@ -566,153 +581,168 @@ std::expected<void, StarException> Projectile::hit_other(EntityId entity, Damage
     return {};
 }
 
-std::expected<void, StarException> Projectile::update(float dt, std::uint64_t) {
-    if (destroyPhase_ != DestroyPhase::Live)
-        return {};
-    auto const tickEpoch = presentation_epoch();
-    auto const initialRotation = movementController_->rotation();
-    auto const initialFrame = frame_;
-    auto const initialTime = flight_.get().elapsed;
-    auto const initialLifetime = flight_.get().lifetime;
+std::expected<bool, StarException> Projectile::tick_native_(float dt) {
+    if (flight_.get().phase != DestroyPhase::Live)
+        return true;
+    if (auto result = tick_master_<true>(dt); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto current = world(); !current)
+        return std::unexpected(std::move(current.error()));
+    return flight_.get().expired();
+}
+
+template <bool Native>
+std::expected<void, StarException> Projectile::tick_master_(float dt) {
     movementController_->set_timestep(dt);
+    flight_.get().advance_lifetime(dt);
+    if (hasEmitters_ && (!Native || flight_.get().effects != ProjectileRow::Effects::Published))
+        effectEmitter_->add_effect_sources("normal", config_->emitters);
 
-    if (is_master()) {
-        flight_.advance_lifetime(dt);
-        if (hasEmitters_)
-            effectEmitter_->add_effect_sources("normal", config_->emitters);
+    if (referenceVelocity_)
+        movementController_->set_velocity(movementController_->velocity() - *referenceVelocity_);
 
-        if (referenceVelocity_)
-            movementController_->set_velocity(movementController_->velocity() -
-                                              *referenceVelocity_);
-
+    if constexpr (!Native) {
         if (scriptComponent_) {
             auto result =
                 recover_lua_script_error(scriptComponent_->update(scriptComponent_->update_dt(dt)));
             if (!result)
                 return std::unexpected(std::move(result.error()));
         }
-        float acceleration = flight_.get().acceleration;
-        if (referenceVelocity_) {
-            movementController_->accelerate(movementController_->velocity().normalized() *
-                                            acceleration);
-            movementController_->set_velocity(movementController_->velocity() +
-                                              *referenceVelocity_);
-        } else {
-            movementController_->accelerate_projectile_(acceleration);
-        }
+    }
+    float acceleration = flight_.get().acceleration;
+    if (referenceVelocity_) {
+        movementController_->accelerate(movementController_->velocity().normalized() *
+                                        acceleration);
+        movementController_->set_velocity(movementController_->velocity() + *referenceVelocity_);
+    } else {
+        movementController_->accelerate_projectile_(acceleration);
+    }
 
-        auto advance = [&]<bool Trace>() -> std::expected<void, StarException> {
-            auto integrate = [&] { return movementController_->tick_master(dt); };
-            if constexpr (Trace) {
-                Performance::Span timing(Performance::Metric::FlightMotion);
-                if (auto result = integrate(); !result)
-                    return result;
-            } else if (auto result = integrate(); !result) {
+    auto advance = [&]<bool Trace>() -> std::expected<void, StarException> {
+        auto integrate = [&] { return movementController_->tick_master(dt); };
+        if constexpr (Trace) {
+            Performance::Span timing(Performance::Metric::FlightMotion);
+            if (auto result = integrate(); !result)
                 return result;
-            }
-            travelLine_.min() = travelLine_.max();
-            travelLine_.max() = movementController_->position();
-            if constexpr (Trace) {
-                Performance::Span timing(Performance::Metric::FlightShared);
-                return tick_shared_<true>(dt);
-            } else {
-                return tick_shared_(dt);
-            }
-        };
-        static thread_local std::uint32_t sequence = 0;
-        if (Performance::enabled && sequence++ % 2053 == 0) [[unlikely]] {
-            if (auto result = advance.template operator()<true>(); !result)
-                return result;
-        } else if (auto result = advance.template operator()<false>(); !result) {
+        } else if (auto result = integrate(); !result) {
             return result;
         }
-
-        if (trackSourceEntity_) {
-            auto currentWorld = world();
-            if (!currentWorld)
-                return std::unexpected(std::move(currentWorld.error()));
-            auto source = trackedSource_.lock();
-            if (source && source == currentWorld->get().entity(sourceEntity_)) {
-                auto next = source->position();
-                movementController_->translate(
-                    currentWorld->get().geometry().diff(next, lastEntityPosition_));
-                lastEntityPosition_ = next;
-            } else {
-                trackedSource_.reset();
-                trackSourceEntity_ = false;
-            }
+        if constexpr (Trace) {
+            Performance::Span timing(Performance::Metric::FlightShared);
+            return tick_shared_<Native, true>(dt);
+        } else {
+            return tick_shared_<Native>(dt);
         }
+    };
+    static thread_local std::uint32_t sequence = 0;
+    if (Performance::enabled && sequence++ % 2053 == 0) [[unlikely]] {
+        if (auto result = advance.template operator()<true>(); !result)
+            return result;
+    } else if (auto result = advance.template operator()<false>(); !result) {
+        return result;
+    }
 
-        if (movementController_->at_world_limit())
+    if (trackSourceEntity_) {
+        auto currentWorld = world();
+        if (!currentWorld)
+            return std::unexpected(std::move(currentWorld.error()));
+        auto source = trackedSource_.lock();
+        if (source && source == currentWorld->get().entity(sourceEntity_)) {
+            auto next = source->position();
+            movementController_->translate(
+                currentWorld->get().geometry().diff(next, lastEntityPosition_));
+            lastEntityPosition_ = next;
+        } else {
+            trackedSource_.reset();
+            trackSourceEntity_ = false;
+        }
+    }
+
+    return tick_contacts_();
+}
+
+std::expected<void, StarException> Projectile::tick_contacts_() {
+    if (movementController_->at_world_limit())
+        flight_.get().lifetime = 0.0f;
+
+    bool colliding = movementController_->is_colliding();
+    bool sticking = movementController_->sticking_direction().has_value();
+    bool solidContact = (colliding || sticking) && !movementController_->is_null_colliding();
+    if (flight_.get().contact_edge(solidContact))
+        collisionEvent_.trigger();
+
+    if (colliding) {
+        if (movementController_->is_null_colliding()) {
+            // Don't trigger collision action, just silently die if we collide with a
+            // null block.
             flight_.get().lifetime = 0.0f;
-
-        bool colliding = movementController_->is_colliding();
-        bool sticking = movementController_->sticking_direction().has_value();
-        bool solidContact = (colliding || sticking) && !movementController_->is_null_colliding();
-        if (solidContact && !wasColliding_)
-            collisionEvent_.trigger();
-        wasColliding_ = solidContact;
-
-        if (colliding) {
-            if (movementController_->is_null_colliding()) {
-                // Don't trigger collision action, just silently die if we collide with a
-                // null block.
-                flight_.get().lifetime = 0.0f;
-            } else if (bounces_ != 0) {
-                if (scriptComponent_) {
-                    auto result = recover_lua_script_error(scriptComponent_->invoke("bounce"));
-                    if (!result)
-                        return std::unexpected(std::move(result.error()));
-                }
-                if (bounces_ > 0)
-                    --bounces_;
-            } else if (!sticking && (!falldown_ || movementController_->on_ground() ||
-                                     movementController_->is_collision_stuck())) {
-                collision_ = true;
-                flight_.get().lifetime = 0.0f;
-                // Move slightly less than one tile unit in the direction that the projectile
-                // has most recently moved to find the collision tile.  This is *not* perfect by any means.
-                auto contact = position();
-                auto direction = travelLine_.direction();
-                collisionTile_ = Vec2I::floor(contact + direction * 0.9f);
-                lastNonCollidingTile_ = Vec2I::floor(contact);
-                auto currentWorld = world();
-                if (!currentWorld)
-                    return std::unexpected(std::move(currentWorld.error()));
-                for (float i = 0; i < 1.51f; i += 0.5f) {
-                    auto pos = Vec2I::floor(contact + direction * -i);
-                    if (currentWorld->get().material(pos, TileLayer::Foreground) ==
-                        EMPTY_MATERIAL_ID) {
-                        lastNonCollidingTile_ = pos;
-                        break;
-                    }
-                }
+        } else if (flight_.get().bounces != 0) {
+            if (scriptComponent_) {
+                auto result = recover_lua_script_error(scriptComponent_->invoke("bounce"));
+                if (!result)
+                    return std::unexpected(std::move(result.error()));
             }
-        }
-
-        if (!collision_ && hydrophobic_) {
+            auto& bounces = flight_.get().bounces;
+            if (bounces > 0)
+                --bounces;
+        } else if (!sticking && (!falldown_ || movementController_->on_ground() ||
+                                 movementController_->is_collision_stuck())) {
+            flight_.get().impact();
+            // Move slightly less than one tile unit in the direction that the projectile
+            // has most recently moved to find the collision tile.  This is *not* perfect by any means.
+            auto contact = position();
+            auto direction = flight_.get().travel.direction();
+            collisionTile_ = Vec2I::floor(contact + direction * 0.9f);
+            lastNonCollidingTile_ = Vec2I::floor(contact);
             auto currentWorld = world();
             if (!currentWorld)
                 return std::unexpected(std::move(currentWorld.error()));
-            auto tile = Vec2I::floor(position());
-            if (currentWorld->get().liquid_level(tile).level > 0.5f) {
-                collision_ = true;
-                flight_.get().lifetime = 0.0f;
-                collisionTile_ = tile;
-                lastNonCollidingTile_ = tile;
+            for (float i = 0; i < 1.51f; i += 0.5f) {
+                auto pos = Vec2I::floor(contact + direction * -i);
+                if (currentWorld->get().material(pos, TileLayer::Foreground) == EMPTY_MATERIAL_ID) {
+                    lastNonCollidingTile_ = pos;
+                    break;
+                }
             }
         }
+    }
+
+    if (hydrophobic_ && !flight_.get().collided) {
+        auto currentWorld = world();
+        if (!currentWorld)
+            return std::unexpected(std::move(currentWorld.error()));
+        auto tile = Vec2I::floor(position());
+        if (currentWorld->get().liquid_level(tile).level > 0.5f) {
+            flight_.get().impact();
+            collisionTile_ = tile;
+            lastNonCollidingTile_ = tile;
+        }
+    }
+    return {};
+}
+
+std::expected<void, StarException> Projectile::update(float dt, std::uint64_t) {
+    if (flight_.get().phase != DestroyPhase::Live)
+        return {};
+    auto const tickEpoch = presentation_epoch();
+    auto const initialRotation = movementController_->rotation();
+    auto const initialFrame = frame_;
+    auto const initialTime = flight_.get().elapsed;
+    auto const initialLifetime = flight_.get().lifetime;
+
+    if (is_master()) {
+        if (auto result = tick_master_<false>(dt); !result)
+            return result;
     } else {
+        movementController_->set_timestep(dt);
         if (auto result = netGroup_.tick_net_interpolation(dt); !result)
             return result;
         if (auto result = movementController_->tick_slave(dt); !result)
             return result;
-        travelLine_.min() = travelLine_.max();
-        travelLine_.max() = movementController_->position();
 
         flight_.get().lifetime -= dt;
 
-        if (auto result = tick_shared_(dt); !result)
+        if (auto result = tick_shared_<false>(dt); !result)
             return result;
     }
 
@@ -761,6 +791,7 @@ Projectile::collect_render_events(RenderCallback& renderCallback) {
     if (presentation_ && presentation_->audio)
         presentation_->audio->set_position(position());
 
+    flight_.get().effects = ProjectileRow::Effects::Collecting;
     return effectEmitter_->collect_render_events(renderCallback);
 }
 
@@ -1683,7 +1714,7 @@ Projectile::process_action_(Json const& action, ActionProgress& progress, Action
         if (!result822)
             return std::unexpected(std::move(result822.error()));
         auto collisionMaterial = result822->get().material(collisionTile_, TileLayer::Foreground);
-        if (!collision_ || collisionMaterial == EMPTY_MATERIAL_ID)
+        if (!flight_.get().collided || collisionMaterial == EMPTY_MATERIAL_ID)
             return {};
 
         auto result823 = world();
@@ -2049,7 +2080,15 @@ Projectile::process_action_(Json const& action, ActionProgress& progress, Action
     return {};
 }
 
-template <bool Trace>
+std::expected<void, StarException> Projectile::tick_effects_(float dt) {
+    if (hasEmitters_ || !is_master()) {
+        effectEmitter_->set_source_position("normal", position());
+        effectEmitter_->set_direction(get_angle_side(movementController_->rotation(), true).second);
+    }
+    return effectEmitter_->tick(dt, *entity_mode());
+}
+
+template <bool Native, bool Trace>
 std::expected<void, StarException> Projectile::tick_shared_(float dt) {
     if (!orientationLocked_ && !movementController_->sticking_direction()) {
         auto apparentVelocity =
@@ -2060,19 +2099,25 @@ std::expected<void, StarException> Projectile::tick_shared_(float dt) {
 
     {
         auto& state = flight_.get();
-        state.elapsed += dt;
+        state.publish_motion(movementController_->position(), dt);
         frame_ = singleFrame_ ? 0 : frame_at_(state.elapsed, state.lifetime);
     }
 
     using Performance::Clock;
     auto start = Trace ? Clock::now() : Clock::time_point{};
-    if (hasEmitters_ || !is_master()) {
-        effectEmitter_->set_source_position("normal", position());
-        effectEmitter_->set_direction(get_angle_side(movementController_->rotation(), true).second);
+    // A server master repeats the same immutable emitter set. Until a net
+    // read or the first presentation consumer, there are no running sources
+    // to advance and no new network fields to publish.
+    using Effects = ProjectileRow::Effects;
+    if (!Native || flight_.get().effects != Effects::Published) {
+        if (auto result = tick_effects_(dt); !result)
+            return result;
+        if constexpr (Native) {
+            auto& effects = flight_.get().effects;
+            if (effects == Effects::Pending)
+                effects = Effects::Published;
+        }
     }
-    auto result719 = effectEmitter_->tick(dt, *entity_mode());
-    if (!result719)
-        return std::unexpected(std::move(result719.error()));
 
     if constexpr (Trace)
         Performance::duration(Performance::Metric::FlightEffects, start, Clock::now());
@@ -2083,9 +2128,12 @@ std::expected<void, StarException> Projectile::tick_shared_(float dt) {
         if (auto result = process_pending_collisions_(); !result)
             return result;
     }
-    if (periodicActions_.empty() && !periodicRetry_)
+    if (periodicActions_.empty())
         return {};
+    return tick_periodic_(dt);
+}
 
+std::expected<void, StarException> Projectile::tick_periodic_(float dt) {
     auto dispatch = [&](Json const& action, bool repeat, ActionProgress& progress) {
         ActionStack active;
         if (repeat || !presentation_ || !presentation_->hidden)
@@ -2300,7 +2348,7 @@ std::expected<void, StarException> Projectile::setup_() {
     auto result706 = parameters_.get<std::int64_t>("bounces", config_->bounces);
     if (!result706)
         return std::unexpected(std::move(result706.error()));
-    bounces_ = std::move(*result706);
+    flight_.get().bounces = std::move(*result706);
 
     auto cycle = parameters_.get<double>("animationCycle", config_->animationCycle);
     if (!cycle)
@@ -2320,7 +2368,6 @@ std::expected<void, StarException> Projectile::setup_() {
     timePerFrame_ = timing->timePerFrame;
     windupDuration_ = timing->windupDuration;
     winddownDuration_ = timing->winddownDuration;
-    collision_ = false;
 
     auto const& templates = config_->physicsTemplates;
     if (!templates)
@@ -2389,8 +2436,9 @@ std::expected<LuaCallbacks, StarException> Projectile::make_projectile_callbacks
         });
     if (!result675)
         return std::unexpected(std::move(result675.error()));
-    auto result676 =
-        callbacks.register_callback("collision", [&self = *this]() { return self.collision_; });
+    auto result676 = callbacks.register_callback("collision", [&self = *this]() {
+        return self.flight_.get().collided;
+    });
     if (!result676)
         return std::unexpected(std::move(result676.error()));
     auto result677 =
