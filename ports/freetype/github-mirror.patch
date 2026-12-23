@@ -1,0 +1,13 @@
+diff --git a/ports/freetype/portfile.cmake b/ports/freetype/portfile.cmake
+--- a/ports/freetype/portfile.cmake
++++ b/ports/freetype/portfile.cmake
+@@ -4,8 +4,7 @@ endif()
+ 
+ string(REPLACE "." "-" VERSION_HYPHEN "${VERSION}")
+ 
+-vcpkg_from_gitlab(
+-    GITLAB_URL https://gitlab.freedesktop.org/
++vcpkg_from_github(
+     OUT_SOURCE_PATH SOURCE_PATH
+     REPO freetype/freetype
+     REF "VER-${VERSION_HYPHEN}"
