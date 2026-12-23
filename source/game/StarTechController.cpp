@@ -459,32 +459,16 @@ bool TechController::parent_hidden() const {
     return parentHidden_.get();
 }
 
-std::expected<TechController::LayeredDrawables, StarException>
+std::expected<NetworkedAnimator::LayeredDrawables, StarException>
 TechController::layered_drawables(float interpolation) const {
-    LayeredDrawables drawables;
+    NetworkedAnimator::LayeredDrawables drawables;
     auto visited = techAnimators_.try_for_each_net_element(
         [&](TechAnimator const& animator) -> std::expected<void, StarException> {
             if (!animator.is_visible())
                 return {};
             auto sample = animator.animator->sample(interpolation);
-            auto pieces = sample.drawables_with_z_level(movementController_->get().position());
-            if (!pieces)
-                return std::unexpected(std::move(pieces.error()));
-            for (auto& [drawable, z] : *pieces) {
-                // Compare the IEEE representation: NaNs belong in neither layer, and
-                // both signed zeros belong in front, even under release fast-math.
-                static_assert(std::numeric_limits<float>::is_iec559);
-                constexpr auto SIGN = std::uint32_t{1} << 31;
-                constexpr auto INFINITY_BITS =
-                    std::bit_cast<std::uint32_t>(std::numeric_limits<float>::infinity());
-                auto bits = std::bit_cast<std::uint32_t>(z);
-                auto magnitude = bits & ~SIGN;
-                if (magnitude > INFINITY_BITS)
-                    continue;
-                auto& layer = (bits & SIGN) && magnitude != 0 ? drawables.back : drawables.front;
-                layer.push_back(std::move(drawable));
-            }
-            return {};
+            return sample.append_layered_drawables(drawables, movementController_->get().position(),
+                                                   true);
         });
     if (!visited)
         return std::unexpected(std::move(visited.error()));

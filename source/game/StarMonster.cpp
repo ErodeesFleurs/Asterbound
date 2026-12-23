@@ -1193,6 +1193,13 @@ std::expected<void, StarException> Monster::render(RenderCallback& renderCallbac
     if (!parts)
         return std::unexpected(std::move(parts.error()));
     auto layer = monsterVariant_.renderLayer;
+    auto effects = statusController_->layered_drawables(interpolation);
+    if (!effects)
+        return std::unexpected(std::move(effects.error()));
+    if (!effects->back.empty()) {
+        if (auto result = renderCallback.add_drawables(std::move(effects->back), layer); !result)
+            return result;
+    }
     auto const& directives = statusController_->parent_directives();
     if (directives.empty()) {
         if (auto result = renderCallback.add_drawables(std::move(*parts), layer); !result)
@@ -1217,10 +1224,7 @@ std::expected<void, StarException> Monster::render(RenderCallback& renderCallbac
         }
     }
 
-    auto effects = statusController_->drawables(interpolation);
-    if (!effects)
-        return std::unexpected(std::move(effects.error()));
-    if (auto result = renderCallback.add_drawables(std::move(*effects), layer); !result)
+    if (auto result = renderCallback.add_drawables(std::move(effects->front), layer); !result)
         return result;
     for (auto const& [drawable, overrideLayer] : scriptedAnimator_.drawables()) {
         if (auto result = renderCallback.add_drawable(drawable, overrideLayer.value_or(layer));

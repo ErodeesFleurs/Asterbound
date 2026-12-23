@@ -224,8 +224,8 @@ public:
     [[nodiscard]] std::expected<void, StarException> tick_slave(float dt);
 
     const DirectivesGroup& parent_directives() const;
-    [[nodiscard]] std::expected<List<Drawable>, StarException>
-    drawables(float interpolation = 1.0f) const;
+    [[nodiscard]] std::expected<NetworkedAnimator::LayeredDrawables, StarException>
+    layered_drawables(float interpolation = 1.0f) const;
     [[nodiscard]] std::expected<void, StarException>
     append_light_sources(List<LightSource>& lights, float interpolation = 1.0f) const;
     [[nodiscard]] std::expected<List<OverheadBar>, StarException> overhead_bars();

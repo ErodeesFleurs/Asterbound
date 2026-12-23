@@ -1142,10 +1142,18 @@ std::expected<void, StarException> Player::update_humanoid_directives_() {
 std::expected<List<Drawable>, StarException> Player::drawables_(float interpolation) const {
     List<Drawable> drawables;
     if (!is_teleporting()) {
+        auto status = statusController_->layered_drawables(interpolation);
+        if (!status)
+            return std::unexpected(std::move(status.error()));
         auto tech = techController_->layered_drawables(interpolation);
         if (!tech)
             return std::unexpected(std::move(tech.error()));
-        drawables = std::move(tech->back);
+        if (status->back.empty()) {
+            drawables = std::move(tech->back);
+        } else {
+            drawables = std::move(status->back);
+            drawables.append_range(std::move(tech->back));
+        }
         if (!techController_->parent_hidden()) {
             if (auto result =
                     tools_->setup_humanoid_hand_item_drawables(*humanoid(), interpolation);
@@ -1181,16 +1189,13 @@ std::expected<List<Drawable>, StarException> Player::drawables_(float interpolat
             if (drawables.empty()) {
                 drawables = std::move(*renderedResult);
             } else {
-                drawables.reserve(drawables.size() + renderedResult->size() + tech->front.size());
+                drawables.reserve(drawables.size() + renderedResult->size() + tech->front.size() +
+                                  status->front.size());
                 drawables.append_range(std::move(*renderedResult));
             }
         }
         drawables.append_range(std::move(tech->front));
-        auto statusResult = statusController_->drawables(interpolation);
-        if (!statusResult)
-            return std::unexpected(std::move(statusResult.error()));
-        auto status = std::move(*statusResult);
-        drawables.append_range(std::move(status));
+        drawables.append_range(std::move(status->front));
         auto rangeResult = in_tool_range();
         if (!rangeResult)
             return std::unexpected(std::move(rangeResult.error()));

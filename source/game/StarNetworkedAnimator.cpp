@@ -2086,12 +2086,32 @@ std::expected<void, StarException> NetworkedAnimator::set_effect_enabled(String 
 
 std::expected<List<Drawable>, StarException>
 NetworkedAnimator::query_drawables_(Vec2F const& position, SampleView sample) const {
-    return collect_drawables_<Drawable>(position, sample);
+    List<Drawable> drawables;
+    if (auto result = collect_drawables_(drawables, position, sample); !result)
+        return std::unexpected(std::move(result.error()));
+    return drawables;
 }
 
 std::expected<List<std::pair<Drawable, float>>, StarException>
 NetworkedAnimator::query_drawables_with_z_level_(Vec2F const& position, SampleView sample) const {
-    return collect_drawables_<std::pair<Drawable, float>>(position, sample);
+    List<std::pair<Drawable, float>> drawables;
+    if (auto result = collect_drawables_(drawables, position, sample); !result)
+        return std::unexpected(std::move(result.error()));
+    return drawables;
+}
+
+std::expected<void, StarException> NetworkedAnimator::Sample::append_layered_drawables(
+    LayeredDrawables& layers, Vec2F const& translate, bool includeBack) const {
+    auto firstFront = layers.front.size();
+    auto firstBack = layers.back.size();
+    auto result = animator_.collect_drawables_(layers.front, translate, std::cref(*this),
+                                               includeBack ? std::optional(std::ref(layers.back))
+                                                           : std::nullopt);
+    if (!result) {
+        layers.front.resize(firstFront);
+        layers.back.resize(firstBack);
+    }
+    return result;
 }
 
 namespace {
@@ -2178,12 +2198,12 @@ NetworkedAnimator::image_layers_(String const& part, Json const& source, bool fl
 
 template <typename Output>
 requires(std::same_as<Output, Drawable> || std::same_as<Output, std::pair<Drawable, float>>)
-std::expected<List<Output>, StarException>
-NetworkedAnimator::collect_drawables_(Vec2F const& position, SampleView sample) const {
-    List<Output> drawables;
+std::expected<void, StarException> NetworkedAnimator::collect_drawables_(
+    List<Output>& drawables, Vec2F const& position, SampleView sample,
+    std::optional<std::reference_wrapper<List<Drawable>>> back) const {
     std::size_t const partCount = animatedParts_.const_parts().size();
     if (!partCount)
-        return drawables;
+        return {};
 
     SmallList<std::reference_wrapper<Directives const>, 4> effectDirectives;
     for (auto const& [name, effect] : effects_) {
@@ -2263,9 +2283,26 @@ NetworkedAnimator::collect_drawables_(Vec2F const& position, SampleView sample) 
     std::sort(parts.begin(), parts.end(), [](Part const& a, Part const& b) { return a.z < b.z; });
 
     auto emit = [&](Drawable drawable, Mat3F const& transform, float z) {
+        drawable.transform(transform);
+        if constexpr (std::same_as<Output, Drawable>) {
+            if (back) {
+                // Both signed zeros go in front and NaNs in neither layer, even under fast-math.
+                static_assert(std::numeric_limits<float>::is_iec559);
+                constexpr auto SIGN = std::uint32_t{1} << 31;
+                constexpr auto INFINITY_BITS =
+                    std::bit_cast<std::uint32_t>(std::numeric_limits<float>::infinity());
+                auto bits = std::bit_cast<std::uint32_t>(z);
+                auto magnitude = bits & ~SIGN;
+                if (magnitude > INFINITY_BITS)
+                    return;
+                if ((bits & SIGN) && magnitude != 0) {
+                    back->get().push_back(std::move(drawable));
+                    return;
+                }
+            }
+        }
         if (drawables.empty())
             drawables.reserve(drawableCount);
-        drawable.transform(transform);
         if constexpr (std::same_as<Output, Drawable>)
             drawables.push_back(std::move(drawable));
         else
@@ -2435,8 +2472,8 @@ NetworkedAnimator::collect_drawables_(Vec2F const& position, SampleView sample) 
             if (auto drawn = drawImage((**image).get(), {}); !drawn)
                 return std::unexpected(std::move(drawn.error()));
         }
-        // Image z is part-local; vehicles and techs still route the entire
-        // stack by its parent's z. Scripted attachments come last.
+        // Image Z is part-local. The whole stack follows its parent's Z,
+        // including the scripted attachments drawn last.
         for (auto& layer : entry.layers) {
             if (auto drawn = drawImage(layer.image, std::ref(layer)); !drawn)
                 return std::unexpected(
@@ -2448,7 +2485,7 @@ NetworkedAnimator::collect_drawables_(Vec2F const& position, SampleView sample) 
         for (auto const& attached : entry.attachments)
             emit(attached, transform, entry.z);
     }
-    return drawables;
+    return {};
 }
 
 std::expected<void, StarException>

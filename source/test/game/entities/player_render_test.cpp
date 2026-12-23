@@ -35,8 +35,12 @@ import star.lua;
 import star.lua_root;
 import star.material_types;
 import star.matrix3;
+import star.monster;
+import star.monster_database;
 import star.movement_controller;
 import star.net_compatibility;
+import star.npc;
+import star.npc_database;
 import star.object;
 import star.object_database;
 import star.particle;
@@ -47,6 +51,7 @@ import star.player_lua_bindings;
 import star.poly;
 import star.random;
 import star.status_controller;
+import star.status_types;
 import star.rect;
 import star.root;
 import star.string;
@@ -535,14 +540,28 @@ const GameTestRegistration PLAYER_TECH_DRAWABLE_LAYERS(
             return File::write_file(source, File::relative_to(overlay, name));
         };
         Buffer png;
-        ASSERT_TRUE(Image::filled(Vec2U(56, 8), {255, 255, 255, 255})
+        ASSERT_TRUE(Image::filled(Vec2U(88, 8), {255, 255, 255, 255})
                         .write_png(fixture.root().logger(), png));
         ASSERT_TRUE(
             File::write_file(png.take_data(), File::relative_to(overlay, "tech-layer-probe.png")));
         ASSERT_TRUE(writeAsset("tech-layer-probe.frames", R"({
-          "frameGrid":{"size":[8,8],"dimensions":[7,1],"names":[
-            ["a-back-low","a-back-high","a-zero","a-front-0","a-front-1","b-back","b-front"]
+          "frameGrid":{"size":[8,8],"dimensions":[11,1],"names":[
+            ["a-back-low","a-back-high","a-zero","a-front-0","a-front-1","b-back","b-front",
+             "rear-0","rear-1","fore-0","fore-1"]
           ]}
+        })"));
+        ASSERT_TRUE(File::create_directory(File::relative_to(overlay, "player")));
+        ASSERT_TRUE(writeAsset("player/stat_primary.animation.patch", R"({
+          "version":1,
+          "animatedParts":{
+            "stateTypes":{"pose":{"default":"on","states":{"on":{"frames":2,"cycle":0.025}}}},
+            "parts":{
+              "rear":{"properties":{"image":"/tech-layer-probe.png:rear-<frameIndex>","zLevel":-1},
+                      "partStates":{"pose":{"on":{}}}},
+              "fore":{"properties":{"image":"/tech-layer-probe.png:fore-<frameIndex>","zLevel":0},
+                      "partStates":{"pose":{"on":{}}}}
+            }
+          }
         })"));
         ASSERT_TRUE(writeAsset("tech-layer-a.animation", R"({
           "version":1,
@@ -604,7 +623,11 @@ const GameTestRegistration PLAYER_TECH_DRAWABLE_LAYERS(
         ASSERT_TRUE(writeTech("tech-layer-b", "Head", {}));
         ASSERT_TRUE(writeTech("tech-layer-bad", "Legs", {"tech-layer-bad.lua"}, false));
 
-        auto root = headless_player_root(fixture, *directory);
+        auto root = headless_player_root(fixture, *directory,
+                                         {JsonObject{{"op", "add"},
+                                                     {"path", "/statusControllerSettings/"
+                                                              "primaryAnimationIncludeBack"},
+                                                     {"value", true}}});
         ASSERT_TRUE(root) << root.error().what();
         PlayerWorldContext setup;
         auto entered = setup.init(**root);
@@ -642,12 +665,14 @@ const GameTestRegistration PLAYER_TECH_DRAWABLE_LAYERS(
             return player.render(sink);
         };
         // Preserve per-animator order, not global Z order; zero belongs in front.
-        StringList expected{"a-back-low", "a-back-high", "b-back", "rig",
-                            "a-zero",     "a-front-0",   "b-front"};
+        StringList expected{"rear-0", "a-back-low", "a-back-high", "b-back", "rig",
+                            "a-zero", "a-front-0",  "b-front",     "fore-0"};
         auto before = render(0.f);
         ASSERT_TRUE(before) << before.error().what();
         EXPECT_EQ(sink.frames, expected);
-        expected[5] = "a-front-1";
+        expected[0] = "rear-1";
+        expected[6] = "a-front-1";
+        expected[8] = "fore-1";
         auto current = render(1.f);
         ASSERT_TRUE(current) << current.error().what();
         EXPECT_EQ(sink.frames, expected);
@@ -660,8 +685,8 @@ const GameTestRegistration PLAYER_TECH_DRAWABLE_LAYERS(
         ASSERT_TRUE(hideParent && *hideParent);
         auto hidden = render(1.f);
         ASSERT_TRUE(hidden) << hidden.error().what();
-        EXPECT_EQ(sink.frames, (StringList{"a-back-low", "a-back-high", "b-back", "a-zero",
-                                           "a-front-1", "b-front"}));
+        EXPECT_EQ(sink.frames, (StringList{"rear-1", "a-back-low", "a-back-high", "b-back",
+                                           "a-zero", "a-front-1", "b-front", "fore-1"}));
 
         auto showBad =
             player.receive_message(setup.world->connection(), "techLayerProbeShowBad", {});
@@ -724,6 +749,115 @@ const GameTestRegistration PLAYER_DEATH_PARTICLE_BURST(
         checkBurst("player.setDeathParticleBurst(nil)", {});
         checkBurst("player.refreshHumanoidParameters()", {"default"});
         checkBurst("player.setDeathParticleBurst()", {});
+    });
+
+const GameTestRegistration STATUS_EFFECT_DRAWABLE_LAYERS(
+    "HumanoidRenderTest", "StatusPartsWrapActorsAndDowngradeOnRemotePlayers",
+    [](GameTest& fixture) {
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto overlay = File::relative_to(*directory, "assets");
+        ASSERT_TRUE(File::create_directory(overlay));
+        Buffer png;
+        ASSERT_TRUE(Image::filled(Vec2U(8, 8), {255, 255, 255, 255})
+                        .write_png(fixture.root().logger(), png));
+        ASSERT_TRUE(File::write_file(png.take_data(), File::relative_to(overlay, "wrap.png")));
+        auto asset = [&](String const& name, String const& data) {
+            return File::write_file(data, File::relative_to(overlay, name));
+        };
+        // The high-Z child must stay behind the body with its negative-Z parent.
+        ASSERT_TRUE(asset("wrap.animation", R"({
+          "version":1,"animatedParts":{"parts":{
+            "behind":{"properties":{"image":"wrap.png","zLevel":-1,
+              "imageParts":{"rim":{"image":"wrap.png","zLevel":12}}}},
+            "ahead":{"properties":{"image":"wrap.png","fullbright":true}}
+          }}
+        })"));
+        ASSERT_TRUE(asset(
+            "wrap.statuseffect",
+            R"({"name":"wrap-probe","animationConfig":"wrap.animation","includeBack":true})"));
+        ASSERT_TRUE(asset("old.statuseffect",
+                          R"({"name":"old-probe","animationConfig":"wrap.animation"})"));
+        auto root = headless_player_root(fixture, *directory);
+        ASSERT_TRUE(root) << root.error().what();
+        PlayerWorldContext setup;
+        ASSERT_TRUE(setup.init(**root));
+        auto& player = *setup.player;
+        struct Sink final : NullRenderCallback {
+            std::string order;
+            std::expected<void, StarException> add_drawable(Drawable drawable,
+                                                            EntityRenderLayer) override {
+                if (drawable.is_image()) {
+                    if (drawable.image_part().image.basePath == "/wrap.png")
+                        order += drawable.fullbright ? 'F' : 'B';
+                    else if (order.empty() || order.back() != 'R')
+                        order += 'R';
+                }
+                return {};
+            }
+        };
+        auto check = [](auto& actor, std::string_view expected) {
+            Sink sink;
+            auto rendered = actor.render(sink);
+            ASSERT_TRUE(rendered) << rendered.error().what();
+            EXPECT_EQ(sink.order, expected);
+        };
+
+        auto npcs = (*root)->content().get<NpcDatabase>();
+        auto monsters = (*root)->content().get<MonsterDatabase>();
+        ASSERT_TRUE(npcs && monsters);
+        auto villager = (*npcs)->generate_npc_variant("human", "villager", 1, 1234, JsonObject{});
+        ASSERT_TRUE(villager);
+        villager->scripts.clear();
+        auto npc = (*npcs)->create_npc(std::move(*villager));
+        auto variant =
+            (*monsters)->monster_variant("poptop", 1234, JsonObject{{"scripts", JsonArray{}}});
+        ASSERT_TRUE(variant);
+        auto monster = (*monsters)->create_monster(std::move(*variant), 1);
+        ASSERT_TRUE(npc && monster);
+        ASSERT_TRUE(setup.world->add_entity(*npc, 71));
+        ASSERT_TRUE(setup.world->add_entity(*monster, 72));
+        auto wrap = [&](auto& actor) {
+            ASSERT_TRUE(actor.status_controller().add_ephemeral_effect({"wrap-probe", 60}));
+            check(actor, "BBRF");
+        };
+        wrap(**npc);
+        wrap(**monster);
+        wrap(player);
+
+        constexpr std::array rules{NetCompatibilityRules(LEGACY_VERSION),
+                                   NetCompatibilityRules(18u), NetCompatibilityRules(19u),
+                                   NetCompatibilityRules(21u)};
+        std::array<std::shared_ptr<Player>, rules.size()> remotes;
+        std::array<std::uint64_t, rules.size()> versions{};
+        auto cleanup = make_scope_exit([&] {
+            for (auto const& remote : remotes)
+                if (remote)
+                    EXPECT_TRUE(remote->uninit());
+        });
+        for (std::size_t i = 0; i < rules.size(); ++i) {
+            auto stored = player.net_store(rules[i]);
+            ASSERT_TRUE(stored);
+            auto loaded = setup.factory->net_load_player(*stored, rules[i]);
+            ASSERT_TRUE(loaded) << loaded.error().what();
+            remotes[i] = *loaded;
+            ASSERT_TRUE(remotes[i]->init(*setup.world, 101 + i, EntityMode::Slave));
+        }
+        auto replicate = [&](bool withLegacyEffect) {
+            for (std::size_t i = 0; i < rules.size(); ++i) {
+                SCOPED_TRACE(rules[i].version());
+                auto packet = player.write_net_state(versions[i], rules[i]);
+                ASSERT_TRUE(packet) << packet.error().what();
+                versions[i] = packet->second;
+                ASSERT_TRUE(remotes[i]->read_net_state(packet->first, 0.f, rules[i]));
+                auto expected = rules[i].version() < 19 ? "RBBF" : "BBRF";
+                check(*remotes[i], std::string(expected) + (withLegacyEffect ? "BBF" : ""));
+            }
+        };
+        replicate(false);
+        ASSERT_TRUE(player.status_controller().add_ephemeral_effect({"old-probe", 60}));
+        check(player, "BBRFBBF");
+        replicate(true);
     });
 
 const GameTestRegistration TRANSIENT_MOVEMENT_ANIMATION(

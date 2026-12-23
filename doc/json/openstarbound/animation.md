@@ -111,3 +111,19 @@ the whole stack uses the part's Z for that purpose.
 A part state's `properties.imageParts` replaces the part's whole layer set.
 `frameProperties.imageParts` takes an array of such objects, one per frame;
 use `{}` to hide the layers on a frame. Omit the override to keep the part's set.
+
+## Status effect layers
+
+Set `"includeBack": true` next to `animationConfig` in a `.statuseffect`.
+For the status controller's own `primaryAnimationConfig`, set
+`"primaryAnimationIncludeBack": true` in the same settings object.
+
+Parts with negative `zLevel` draw behind the player, NPC or monster. Zero,
+positive and omitted values draw in front. On players, the back parts go
+behind back techs and the front parts go in front of front techs. Each
+part's `imageParts` stay on the same side as their parent. Use two parts,
+not two images in one part, to wrap an effect around a character.
+
+Both options default to `false`, keeping the entire animation in front.
+Remote characters use the same split with extension protocol 19 or later.
+Older connections receive front-only effects.

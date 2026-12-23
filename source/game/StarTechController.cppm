@@ -119,11 +119,7 @@ public:
 
     bool parent_hidden() const;
 
-    struct LayeredDrawables {
-        List<Drawable> back;
-        List<Drawable> front;
-    };
-    [[nodiscard]] std::expected<LayeredDrawables, StarException>
+    [[nodiscard]] std::expected<NetworkedAnimator::LayeredDrawables, StarException>
     layered_drawables(float interpolation = 1.0f) const;
 
     [[nodiscard]] std::expected<void, StarException>

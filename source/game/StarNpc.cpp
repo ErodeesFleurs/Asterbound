@@ -1225,6 +1225,14 @@ std::expected<void, StarException> Npc::render(RenderCallback& renderCallback) {
     if (!drawables)
         return std::unexpected(std::move(drawables.error()));
 
+    auto status = statusController_->layered_drawables(interpolation);
+    if (!status)
+        return std::unexpected(std::move(status.error()));
+    if (!status->back.empty()) {
+        if (auto submitted = renderCallback.add_drawables(std::move(status->back), renderLayer);
+            !submitted)
+            return submitted;
+    }
     auto origin = position();
     auto const& directives = presentationHumanoidDirectives_;
     if (directives.empty()) {
@@ -1254,10 +1262,7 @@ std::expected<void, StarException> Npc::render(RenderCallback& renderCallback) {
         }
     }
 
-    auto statusDrawables = statusController_->drawables(interpolation);
-    if (!statusDrawables)
-        return std::unexpected(std::move(statusDrawables.error()));
-    if (auto submitted = renderCallback.add_drawables(std::move(*statusDrawables), renderLayer);
+    if (auto submitted = renderCallback.add_drawables(std::move(status->front), renderLayer);
         !submitted)
         return submitted;
 

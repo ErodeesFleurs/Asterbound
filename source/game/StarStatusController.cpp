@@ -1172,18 +1172,14 @@ const DirectivesGroup& StatusController::parent_directives() const {
     return parentDirectives_.get();
 }
 
-std::expected<List<Drawable>, StarException>
-StatusController::drawables(float interpolation) const {
-    List<Drawable> output;
-    auto visited = effectAnimators_.try_for_each_net_element(
-        [&](EffectAnimator const& animator) -> std::expected<void, StarException> {
-            auto sample = animator.animator->sample(interpolation);
-            auto values = sample.drawables(movementController_->get().position());
-            if (!values)
-                return std::unexpected(std::move(values.error()));
-            output.append_range(std::move(*values));
-            return {};
-        });
+std::expected<NetworkedAnimator::LayeredDrawables, StarException>
+StatusController::layered_drawables(float interpolation) const {
+    NetworkedAnimator::LayeredDrawables output;
+    auto visited = effectAnimators_.try_for_each_net_element([&](EffectAnimator const& animator) {
+        auto sample = animator.animator->sample(interpolation);
+        return sample.append_layered_drawables(output, movementController_->get().position(),
+                                               animator.includeBack);
+    });
     if (!visited)
         return std::unexpected(std::move(visited.error()));
     return output;

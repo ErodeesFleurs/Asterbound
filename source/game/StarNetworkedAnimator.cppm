@@ -116,6 +116,11 @@ public:
     NetworkedAnimator& operator=(NetworkedAnimator&&) = delete;
     NetworkedAnimator& operator=(NetworkedAnimator const&) = delete;
 
+    struct LayeredDrawables {
+        List<Drawable> back;
+        List<Drawable> front;
+    };
+
     // Borrows the animator and a reusable scratch slot; copies share the same slot.
     // The animator must outlive every sample. Use samples only within one logical
     // update/configuration interval; animator queries themselves remain logical.
@@ -171,6 +176,10 @@ public:
         drawables(Vec2F const& translate = Vec2F()) const;
         [[nodiscard]] std::expected<List<std::pair<Drawable, float>>, StarException>
         drawables_with_z_level(Vec2F const& translate = Vec2F()) const;
+        // Split whole parts at Z=0, or append every part to the front for legacy effects.
+        [[nodiscard]] std::expected<void, StarException>
+        append_layered_drawables(LayeredDrawables& layers, Vec2F const& translate,
+                                 bool includeBack) const;
         [[nodiscard]] std::expected<List<LightSource>, StarException>
         light_sources(Vec2F const& translate = Vec2F()) const;
         // Appends in animator order, leaving existing entries intact on query failure.
@@ -548,8 +557,9 @@ private:
     query_drawables_with_z_level_(Vec2F const& translate, SampleView sample) const;
     template <typename Output>
     requires(std::same_as<Output, Drawable> || std::same_as<Output, std::pair<Drawable, float>>)
-    [[nodiscard]] std::expected<List<Output>, StarException>
-    collect_drawables_(Vec2F const& translate, SampleView sample) const;
+    [[nodiscard]] std::expected<void, StarException>
+    collect_drawables_(List<Output>& drawables, Vec2F const& translate, SampleView sample,
+                       std::optional<std::reference_wrapper<List<Drawable>>> back = {}) const;
     [[nodiscard]] std::expected<void, StarException>
     append_light_sources_(List<LightSource>& lights, Vec2F const& translate,
                           SampleView sample) const;
