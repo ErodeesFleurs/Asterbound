@@ -17,7 +17,6 @@
   freetype,
   libogg,
   libvorbis,
-  zstd,
   libopus,
   sdl3,
   vulkan-headers,
@@ -52,6 +51,7 @@ let
   inherit (dependencies)
     mimalloc
     xxhash
+    zstd
     curl
     libsodium
     libjpeg_turbo

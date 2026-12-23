@@ -7,7 +7,7 @@
     "freetype",
     "libspng",
     { "name": "libsodium", "version>=": "1.0.23" },
-    "zstd",
+    { "name": "zstd", "version>=": "1.6.0" },
     "xxhash",
     { "name": "mimalloc", "default-features": false },
     "re2",

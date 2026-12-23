@@ -89,13 +89,32 @@ let
     cmakeDir = "../build/cmake";
   });
 
-  curl = pkgs.curl.overrideAttrs (final: _: {
-    version = "8.24.0";
-    src = pkgs.fetchurl {
-      url = "https://curl.se/download/curl-${final.version}.tar.xz";
-      hash = "sha256-/CGGgXo5ZsyZVn2l1yhLzV7QU41lSmNPZm6+7uvksXQ=";
+  zstd = pkgs.zstd.overrideAttrs (old: {
+    version = "1.6.0";
+    src = old.src.override {
+      owner = "meta";
+      hash = "sha256-bzIcrgp7uYeJ+LEv6Nb9Nd41jGfJvUvDZ0nxQBu5Tvo=";
     };
+    # The manual fix is upstream. Keep nixpkgs' shared-only test build
+    # pointed at the relocated CMake guard.
+    patches = lib.filter (patch: baseNameOf patch != "man-fix.patch") old.patches;
+    postPatch =
+      builtins.replaceStrings
+        [ "build/cmake/CMakeLists.txt" "You need to build static library to build tests" ]
+        [ "build/cmake/CMakeModules/ZstdBuild.cmake" "Static library required to build test suite" ]
+        old.postPatch;
   });
+  libdwarf = pkgs.libdwarf.override { inherit zstd; };
+
+  curl = (pkgs.curl.override { inherit zstd; }).overrideAttrs (
+    final: _: {
+      version = "8.24.0";
+      src = pkgs.fetchurl {
+        url = "https://curl.se/download/curl-${final.version}.tar.xz";
+        hash = "sha256-/CGGgXo5ZsyZVn2l1yhLzV7QU41lSmNPZm6+7uvksXQ=";
+      };
+    }
+  );
 
   libsodium = pkgs.libsodium.overrideAttrs (final: old: {
     version = "1.0.23";
@@ -237,10 +256,10 @@ let
     }).overrideAttrs
       (old: {
         # Use the compiler's private unwinder, not a second shared libunwind.
-        buildInputs = [ (lib.getDev pkgs.libdwarf) ];
+        buildInputs = [ (lib.getDev libdwarf) ];
         propagatedBuildInputs = [
-          pkgs.zstd
-          pkgs.libdwarf
+          zstd
+          libdwarf
         ];
         # Keep the upstream semantic test suite, but do not build unconsumed
         # demos (notably signal_demo's deliberately unchecked signal I/O).
@@ -425,6 +444,7 @@ in
     instrument
     mimalloc
     xxhash
+    zstd
     curl
     libsodium
     libjpeg_turbo
