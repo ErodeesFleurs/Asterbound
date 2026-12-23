@@ -114,7 +114,7 @@ function universe.disconnectClient(clientId, reason) end
 ---@param timeout number
 function universe.banClient(clientId, reason, banIp, banUuid, timeout) end
 
---- Returns the universe connection id. Server universes use 0. ---
+--- Server universes use 0. Clients and client workers require a connection.
 ---@return ConnectionId
 function universe.connectionId() end
 
@@ -162,12 +162,12 @@ function universe.removeServerAccount(account) end
 ---@param deploy? boolean
 function universe.warpClient(clientId, action, deploy) end
 
---- Returns the protocol version used for networking with the client. ---
+--- Server-only: negotiated OpenStarbound extension version for this client.
 ---@param clientId ConnectionId
 ---@return unsigned
 function universe.clientOpenProtocolVersion(clientId) end
 
---- Returns the server's open protocol version. ---
+--- Client and client workers: negotiated OpenStarbound extension version (0 for vanilla). Requires a connection.
 ---@return unsigned
 function universe.serverOpenProtocolVersion() end
 
@@ -187,7 +187,7 @@ function universe.originalPlayerUuid() end
 ---@return string
 function universe.clientUuid() end
 
---- Returns the connected/maximum player count. ---
+--- Client and client workers: {current, maximum} player counts. Requires a connection.
 ---@return Vec2U
 function universe.playerCount() end
 

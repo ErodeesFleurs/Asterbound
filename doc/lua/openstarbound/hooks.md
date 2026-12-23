@@ -56,9 +56,10 @@ any of these fields:
   team uses the normal local fallback.
 - `data`: replacement metadata object, not a merge. Return the edited `data`
   object to keep other keys. Older peers may not transmit metadata.
-- `discard`: `true` stops the chain and prevents chat delivery.
+- `discard`: `true` stops the chain and prevents chat delivery, without
+  validating any replacement fields.
 
-An invalid edit is ignored as a whole. A Lua exception disables the failing
+Otherwise, an invalid edit is ignored as a whole. A Lua exception disables the failing
 context until reload; other contexts continue with the last valid message.
 The sender cannot be changed. `/` commands (including `/w`), command results
 and server-generated messages bypass this hook. `//` escapes one leading slash

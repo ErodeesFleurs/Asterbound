@@ -9,6 +9,7 @@ Server-side and client-side scripts gain access to a `universe` table that expos
 #### `ConnectionId` universe.connectionId()
 
 Returns the universe's connection id. For server universes this is always 0.
+On a client, including a client worker, this requires a connection.
 
 ---
 
@@ -171,7 +172,8 @@ Warps a client to a given world.
 
 #### `unsigned` universe.clientOpenProtocolVersion(`ConnectionId` clientId)
 
-Returns the protocol version used for networking with the client.
+Returns the [OpenStarbound extension version](../../modding.md#asterbound-compatibility-identity)
+negotiated with this client, not its advertised maximum.
 
 ---
 
@@ -241,13 +243,16 @@ These identity and time queries require a connected client and raise a Lua error
 
 #### `unsigned` universe.serverOpenProtocolVersion()
 
-Returns the protocol version used for networking with the server.
+Returns the [OpenStarbound extension version](../../modding.md#asterbound-compatibility-identity)
+negotiated with the server, not its advertised maximum. A vanilla connection
+returns `0`. A disconnected client raises a Lua error.
 
 ---
 
 #### `Vec2U` universe.playerCount()
 
-Returns the server's current player count and maximum players.
+Returns the server's current player count and maximum players as
+`{current, maximum}`. A disconnected client raises a Lua error.
 
 ---
 

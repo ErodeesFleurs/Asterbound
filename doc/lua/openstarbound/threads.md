@@ -79,7 +79,8 @@ They include:
  - `thread`
 
 They may include additional bindings depending on what script context created them.
-- `universe` on server and client universe/world scripts. Client workers can query [`universe.time()`, `serverUuid()`, `originalPlayerUuid()` and `clientUuid()`](universe.md#double-universetime) without accessing a player or its save.
+- `universe` on server and client universe/world scripts. Connected client workers can use [`universe.time()`](universe.md#double-universetime), `universe.serverUuid()`, `universe.originalPlayerUuid()`, `universe.clientUuid()`, `universe.connectionId()`, `universe.serverOpenProtocolVersion()` and `universe.playerCount()` without accessing a player or its save.
+- `world` on world scripts, limited to debug and geometry callbacks. The [permission checks and setters](world.md) belong to the parent world context, not the worker.
 - `celestial` on server universe/world scripts and client world scripts
  
 ---

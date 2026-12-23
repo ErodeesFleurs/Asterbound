@@ -69,7 +69,11 @@ key in each effect's `effectTextures`. For example:
 ```json
 {
   "textures": {
-    "myMod.mask": { "initialSize": [64, 32], "textureFiltering": "linear" }
+    "myMod.mask": {
+      "initialSize": [64, 32],
+      "textureFiltering": "linear",
+      "scriptable": true
+    }
   }
 }
 ```
@@ -85,14 +89,16 @@ key in each effect's `effectTextures`. For example:
 Each effect can choose its own GLSL identifiers. The shared declaration controls
 `textureAddressing` (`clamp` or `wrap`) and `textureFiltering` (`nearest` or
 `linear`); the first value in each pair is the default. `initialSize` is two
-positive integers in pixels, allocated transparent black on first use. Omit it
+positive integers in pixels, each within the device's 2D texture size limit.
+The texture starts as transparent black on first use. Omit `initialSize`
 or use `[0, 0]` for a white 1×1 fallback until the first upload. An upload replaces
 the pixels and dimensions for subsequent draws, including the size uniform.
 
 Use a mod prefix and no whitespace. Undeclared slots stay private. Explicit
 `frameBufferTextures` and the `worldSurfaceInput` terrain slot take precedence.
-`lightMap` is the engine's shared lighting input; material, liquid, occlusion and
-water emitter maps are reserved. Set `"scriptable": true` in the shared
+`lightMap` is the engine's shared lighting input. The names `materialBackground`,
+`materialForeground`, `materialResponse`, `liquidMap`, `liquidOptics`,
+`occlusionMap` and `waterEmitters` are reserved. Set `"scriptable": true` in the shared
 declaration to allow client scripts to upload an image or asset path with
 [`renderer.setTexture`](../lua/openstarbound/renderer.md). This permission
 defaults to `false` and cannot be enabled for `lightMap`.

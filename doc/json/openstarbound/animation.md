@@ -77,27 +77,32 @@ override the image and draw order when the animator is flipped.
 ## imageParts
 
 In a version 1 animation, a part can draw several named images on the same
-animation clock. For example, put this inside the part's `properties`:
+animation clock. For example, use this object as the part's `properties`:
 
 ```json
-"imageParts": {
-  "base": {
-    "image": "body.png:<frame>",
-    "flippedImage": "body-left.png:<frame>"
-  },
-  "glow": {
-    "image": "glow.png:<frame>",
-    "zLevel": 1,
-    "flippedZLevel": -1,
-    "fullbright": true,
-    "transformationGroups": ["pulse"],
-    "processingDirectives": "?multiply=<tint>"
+{
+  "imageParts": {
+    "base": {
+      "image": "body.png:<frame>",
+      "flippedImage": "body-left.png:<frame>"
+    },
+    "glow": {
+      "image": "glow.png:<frame>",
+      "zLevel": 1,
+      "flippedZLevel": -1,
+      "fullbright": true,
+      "transformationGroups": ["pulse"],
+      "processingDirectives": "?multiply=<tint>"
+    }
   }
 }
 ```
 
-Define `pulse` in the animator's `transformationGroups` and set the `tint`
-tag to a color such as `ff8800`. Layer groups act in part-local coordinates
+Use a part with an active animation state and frames named `1`, `2`, etc.
+`<frame>` counts from one and `<frameIndex>` from zero. Without a frame both
+expand to `default`. Define `pulse` in the animator's `transformationGroups`
+and set the `tint` tag to a color such as `ff8800`.
+Layer groups act in part-local coordinates
 before the parent transform. Layers inherit `centered` and `fullbright` unless
 overridden. They use the same frame and tag substitutions as the main image.
 Layer `processingDirectives` run after the animator, effect, part and state

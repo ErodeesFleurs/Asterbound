@@ -101,7 +101,8 @@ These are never triggered on the player/npc in world, but instead in the animato
 Additional string substitutions for character images. Built-in identity fields take
 precedence: `name`, `species`, `gender`, `personalityIdle`, `personalityArmIdle`,
 `bodyDirectives`, `emoteDirectives`, and the `Group`, `Type` and `Directives` fields
-of `hair`, `facialHair` and `facialMask`. Substitution is single-pass. Wearable
+of `hair`, `facialHair` and `facialMask`. Frameset substitution is single-pass;
+an unknown tag expands to the literal `default`. Wearable
 `humanoidAnimationTags` can also use `<slot>` in keys and `<directory>` in values.
 
 ## `JsonObject` identityFramesetTags
@@ -112,12 +113,14 @@ left-facing alternative. The left-facing sprite is still mirrored. Portraits use
 the normal image. Custom animator parts can also use these tags.
 
 ```json
-"identityTags" : { "style" : "winter" },
-"identityFramesetTags" : {
+{
+  "identityTags" : { "style" : "winter" },
+  "identityFramesetTags" : {
     "bodyFrameset" : "<style>/<gender>body.png",
     "bodyFlippedFrameset" : "<style>/<gender>body-left.png",
     "headFrameset" : "/humanoid/human/<gender>head.png",
     "hairFlippedFrameset" : ""
+  }
 }
 ```
 
@@ -127,6 +130,11 @@ or an empty identity field used in a path disables that layer. Omit a left-facin
 key to reuse the normal image. Set `useBodyMask` or `useBodyHeadMask` to enable
 a body mask or a separate head-following layer, respectively. Both masks use the
 current body frame. An empty mask leaves the body unmasked or omits the extra layer.
+
+Custom animations can use `<bodyMaskPath>` for the resolved mask path.
+When a `bodyHead` part exists, `<bodyHeadMaskPath>` and `<bodyHeadSource>`
+supply its mask and body image paths. These tags follow facing. An empty
+head mask also clears `<bodyHeadSource>` so the layer can disappear.
 
 ---
 
