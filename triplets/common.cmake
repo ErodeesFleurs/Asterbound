@@ -61,6 +61,10 @@ list(APPEND VCPKG_CMAKE_CONFIGURE_OPTIONS "-UCMAKE_SYSTEM_NAME")
 # CMake's COMPILER_TARGET (for example libpng's genout.cmake preprocessing).
 string(APPEND VCPKG_C_FLAGS " --target=${XCLANG_TARGET}")
 string(APPEND VCPKG_CXX_FLAGS " --target=${XCLANG_TARGET}")
+# libdwarf also builds a shared library against the static zlib archive.
+if(VCPKG_CMAKE_SYSTEM_NAME STREQUAL "Linux" AND PORT STREQUAL "zlib")
+  string(APPEND VCPKG_C_FLAGS " -fPIC")
+endif()
 # The official chainloaded toolchain does not consume vcpkg's flag variables.
 # Forward them explicitly for CMake ports as well as autotools probes.
 list(
