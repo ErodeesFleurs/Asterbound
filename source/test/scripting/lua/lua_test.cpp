@@ -1,8 +1,3 @@
-extern "C" {
-#include "lauxlib.h"
-#include "lua.h"
-#include "lualib.h"
-}
 import std;
 import star.format;
 import star.string;
@@ -18,6 +13,12 @@ import star.random;
 import star.utility_lua_bindings;
 
 #include "gtest/gtest.h"
+
+extern "C" {
+#include "lauxlib.h"
+#include "lua.h"
+#include "lualib.h"
+}
 
 import star.vector;
 import star.rect;

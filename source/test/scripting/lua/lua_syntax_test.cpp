@@ -1,12 +1,12 @@
 import std;
 
+#include "gtest/gtest.h"
+
 extern "C" {
 #include "lua.h"
 #include "lauxlib.h"
 #include "lualib.h"
 }
-
-#include "gtest/gtest.h"
 
 TEST(LuaSyntaxTest, CompoundAssignmentOperators) {
     std::unique_ptr<lua_State, decltype(&lua_close)> state(luaL_newstate(), &lua_close);
