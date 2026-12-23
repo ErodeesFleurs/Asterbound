@@ -1986,6 +1986,9 @@ std::expected<LuaCallbacks, StarException> Object::make_object_callbacks_() {
     if (!operation11)
         return std::unexpected(std::move(operation11.error()));
     auto operation12 = callbacks.register_callback("setUniqueId", [this](std::optional<String> id) {
+        if (auto current = maybe_world();
+            current && !current->get().has_world_permission(WorldPermissionType::Build))
+            return;
         set_unique_id(std::move(id));
     });
     if (!operation12)
@@ -2025,13 +2028,24 @@ std::expected<LuaCallbacks, StarException> Object::make_object_callbacks_() {
         });
     if (!operation18)
         return std::unexpected(std::move(operation18.error()));
-    auto operation19 =
-        callbacks.register_callback("setHealth", [this](float health) { health_.set(health); });
+    auto operation19 = callbacks.register_callback("setHealth", [this](float health) {
+        if (auto current = maybe_world();
+            current && !current->get().has_world_permission(WorldPermissionType::Build))
+            return;
+        health_.set(health);
+    });
     if (!operation19)
         return std::unexpected(std::move(operation19.error()));
-    auto operation20 = callbacks.register_callback("smash", [this](std::optional<bool> smash) {
-        return break_object(smash.value_or(false));
-    });
+    auto operation20 =
+        callbacks.register_callback("smash",
+                                    [this](std::optional<bool> smash)
+                                        -> std::expected<void, StarException> {
+                                        if (auto current = maybe_world();
+                                            current && !current->get().has_world_permission(
+                                                           WorldPermissionType::Build))
+                                            return {};
+                                        return break_object(smash.value_or(false));
+                                    });
     if (!operation20)
         return std::unexpected(std::move(operation20.error()));
     auto operation21 =

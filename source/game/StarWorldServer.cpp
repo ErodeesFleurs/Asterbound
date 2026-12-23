@@ -40,6 +40,7 @@ import star.cellular_liquid;
 import star.celestial_lua_bindings;
 import star.collision_block;
 import star.collision_generator;
+import star.container_object;
 import star.content_runtime;
 import star.damage;
 import star.damage_manager;
@@ -413,6 +414,8 @@ std::expected<void, StarException> WorldServer::init_lua(UniverseServer& univers
 
 std::expected<void, StarException>
 WorldServer::set_central_structure(WorldStructure centralStructure) {
+    if (!has_world_permission(WorldPermissionType::Build))
+        return {};
     auto binding = services().content.pin();
     auto spawn = centralStructure.flagged_blocks("playerSpawn").first();
     if (!spawn)
@@ -511,6 +514,8 @@ WorldStructure const& WorldServer::central_structure() const {
 }
 
 std::expected<void, StarException> WorldServer::remove_central_structure() {
+    if (!has_world_permission(WorldPermissionType::Build))
+        return {};
     auto binding = services().content.pin();
     for (auto const& structureObject : metadata_.centralStructure.objects()) {
         if (!structureObject.residual) {
@@ -590,6 +595,13 @@ WorldServer::spawn_target_valid(SpawnTarget const& spawnTarget) const {
 std::expected<bool, StarException>
 WorldServer::add_client(ConnectionId clientId, SpawnTarget const& spawnTarget, bool isLocal,
                         bool isAdmin, NetCompatibilityRules netRules, ClientSubWorldId subWorldId) {
+    return add_client_(clientId, spawnTarget, isLocal, isAdmin, netRules, subWorldId, {});
+}
+
+std::expected<bool, StarException>
+WorldServer::add_client_(ConnectionId clientId, SpawnTarget const& spawnTarget, bool isLocal,
+                         bool isAdmin, NetCompatibilityRules netRules, ClientSubWorldId subWorldId,
+                         WorldPermissions permissions) {
     // Template changes may re-admit every client from within one sender's packet.
     OperationScope admission(*this, {});
     auto binding = services().content.pin();
@@ -639,7 +651,8 @@ WorldServer::add_client(ConnectionId clientId, SpawnTarget const& spawnTarget, b
     if (auto result = spawner_->activate_empty_region(spawnRegion); !result)
         return std::unexpected(std::move(result.error()));
 
-    return replication_.admit(*this, clientId, playerStart, isLocal, isAdmin, netRules, subWorldId);
+    return replication_.admit(*this, clientId, playerStart, isLocal, isAdmin, netRules, subWorldId,
+                              permissions);
 }
 
 std::expected<List<std::shared_ptr<Packet>>, StarException>
@@ -732,6 +745,30 @@ OperationOrigin WorldServer::client_operation_(WorldReplication::ClientInfo cons
     return client.origin;
 }
 
+namespace {
+
+// A deposit may already be in flight when access is revoked. Resolve it
+// with its original items without entering an object script or forwarding it.
+std::optional<std::expected<Json, String>> denied_message(WorldServer const& world,
+                                                          Entity const& target,
+                                                          String const& message,
+                                                          JsonArray const& args) {
+    bool const denied = target.is_master() && !world.can_interact_with(target);
+    if (target.entity_type() == EntityType::Object && as_ref<ContainerObject>(target) &&
+        (denied || !world.has_world_permission(WorldPermissionType::Containers))) {
+        auto reply = ContainerObject::denied_message(message, args);
+        if (!reply)
+            return std::unexpected(String("Invalid container request"));
+        if (*reply)
+            return std::move(**reply);
+    }
+    if (denied)
+        return std::unexpected(String("No interact permissions."));
+    return {};
+}
+
+}  // namespace
+
 std::expected<void, StarException>
 WorldServer::handle_incoming_packets(ConnectionId clientId,
                                      List<std::shared_ptr<Packet>> const& packets) {
@@ -756,6 +793,10 @@ WorldServer::handle_incoming_packets(ConnectionId clientId,
             owner = std::move(*loaded);
         }
         return {};
+    };
+    auto deniedPlacement = [this](EntityType type) {
+        return (type == EntityType::Object || type == EntityType::Plant) &&
+               !has_world_permission(WorldPermissionType::Build);
     };
     auto submitTileEdits = [&](TileModificationList const& edits, auto validId, auto apply,
                                bool logRejected) -> std::expected<void, StarException> {
@@ -888,6 +929,10 @@ WorldServer::handle_incoming_packets(ConnectionId clientId,
             if (auto item = std::move(*result81))
                 clientInfo->outgoingPackets.push_back(std::make_shared<GiveItemPacket>(item));
         } else if (spawn) {
+            // A spawn carries no proof of item consumption. Never turn an
+            // untrusted entity payload into a GiveItem response.
+            if (deniedPlacement(spawn->entityType))
+                continue;
             if (auto acquired = acquire(entityFactory); !acquired)
                 return std::unexpected(std::move(acquired.error()));
             auto acceptEntity = [&, &world = *this]() -> std::expected<void, StarException> {
@@ -926,6 +971,10 @@ WorldServer::handle_incoming_packets(ConnectionId clientId,
                         std::make_shared<GiveItemPacket>((*taken)->descriptor()));
             }
         } else if (auto hit = as<HitRequestPacket>(packet)) {
+            if (!has_world_permission(WorldPermissionType::Build) &&
+                (get<TileEntity>(hit->remoteHitRequest.targetEntityId) ||
+                 get<TileEntity>(hit->remoteHitRequest.causingEntityId)))
+                continue;
             auto owner = hit->remoteHitRequest.destination_connection();
             if (!owner)
                 return std::unexpected(
@@ -942,6 +991,9 @@ WorldServer::handle_incoming_packets(ConnectionId clientId,
                     std::make_shared<HitRequestPacket>(hit->remoteHitRequest));
             }
         } else if (auto damage = as<DamageRequestPacket>(packet)) {
+            if (!has_world_permission(WorldPermissionType::Build) &&
+                get<TileEntity>(damage->remoteDamageRequest.targetEntityId))
+                continue;
             auto owner = damage->remoteDamageRequest.destination_connection();
             if (!owner)
                 return std::unexpected(
@@ -992,6 +1044,15 @@ WorldServer::handle_incoming_packets(ConnectionId clientId,
                                                                  entityInteract->interactRequest
                                                                      .sourceId));
             } else {
+                if (!has_world_permission(WorldPermissionType::Containers) &&
+                    get<ContainerObject>(entityInteract->interactRequest.targetId)) {
+                    clientInfo->outgoingPackets.push_back(
+                        std::make_shared<EntityInteractResultPacket>(InteractAction{},
+                                                                     entityInteract->requestId,
+                                                                     entityInteract->interactRequest
+                                                                         .sourceId));
+                    continue;
+                }
                 auto result92 = replication_.clients.get(*targetOwner);
                 if (!result92)
                     return std::unexpected(std::move(result92.error()));
@@ -1009,6 +1070,8 @@ WorldServer::handle_incoming_packets(ConnectionId clientId,
             auto const& forwardClientInfo = result93->get();
             forwardClientInfo->outgoingPackets.push_back(interactResult);
         } else if (entityCreate) {
+            if (deniedPlacement(entityCreate->entityType))
+                continue;
             EntityDiagnosticBinding origin{std::ref(*this), entityCreate->entityId,
                                            EntityMode::Slave};
             auto legalEntityId = entity_id_in_space(entityCreate->entityId, clientInfo->clientId);
@@ -1027,7 +1090,10 @@ WorldServer::handle_incoming_packets(ConnectionId clientId,
                 if (auto acquired = acquire(entityFactory); !acquired)
                     return std::unexpected(std::move(acquired.error()));
                 auto acceptEntity = [&, &world = *this]() -> std::expected<void, StarException> {
-                    if (world.worldState_.entities->entity(entityCreate->entityId)) {
+                    if (auto previous =
+                            world.worldState_.entities->entity(entityCreate->entityId)) {
+                        if (deniedPlacement(previous->entity_type()))
+                            return {};
                         auto logged =
                             world.services()
                                 .logger.error("WorldServer received duplicate entity create "
@@ -1095,11 +1161,13 @@ WorldServer::handle_incoming_packets(ConnectionId clientId,
                 clientInfo->interpolationTracker.interpolation_lead_time();
             auto const rules = clientInfo->clientState->net_compatibility_rules();
             auto const& deltas = entityUpdateSet->deltas;
+            bool const canBuild = has_world_permission(WorldPermissionType::Build);
             ByteArray const emptyDelta;
             auto applied = worldState_.entities->for_all_entities(
                 [&](std::shared_ptr<Entity> const& entity) -> std::expected<void, StarException> {
                     auto const entityId = entity->entity_id();
-                    if (connection_for_entity(entityId) != clientId)
+                    if (connection_for_entity(entityId) != clientId ||
+                        (!canBuild && as_ref<TileEntity>(*entity)))
                         return {};
                     if constexpr (Star::DEBUG_ENABLED)
                         Star::star_assert_failed((entity->is_slave()));
@@ -1116,6 +1184,11 @@ WorldServer::handle_incoming_packets(ConnectionId clientId,
             clientInfo->pendingForward = true;
         } else if (auto entityDestroy = as<EntityDestroyPacket>(packet)) {
             if (auto entity = worldState_.entities->entity(entityDestroy->entityId)) {
+                // Only the replication owner may publish a final state. Check
+                // before reading it: read_net_state itself can mutate the entity.
+                if (connection_for_entity(entityDestroy->entityId) != clientId ||
+                    deniedPlacement(entity->entity_type()))
+                    continue;
                 auto result103 =
                     entity
                         ->read_net_state(entityDestroy->finalNetState,
@@ -1135,6 +1208,8 @@ WorldServer::handle_incoming_packets(ConnectionId clientId,
                     return std::unexpected(std::move(result105.error()));
             }
         } else if (auto disconnectWires = as<DisconnectAllWiresPacket>(packet)) {
+            if (!has_world_permission(WorldPermissionType::Build))
+                continue;
             auto result106 = at_tile<WireEntity>(disconnectWires->entityPosition);
             if (!result106)
                 return std::unexpected(std::move(result106.error()));
@@ -1272,6 +1347,11 @@ WorldServer::handle_incoming_packets(ConnectionId clientId,
                     std::make_shared<EntityMessageResponsePacket>(std::unexpected(
                                                                       String("Unknown entity")),
                                                                   entityMessagePacket->uuid));
+            } else if (auto denied = denied_message(*this, *entity, entityMessagePacket->message,
+                                                    entityMessagePacket->args)) {
+                clientInfo->outgoingPackets.push_back(
+                    std::make_shared<EntityMessageResponsePacket>(std::move(*denied),
+                                                                  entityMessagePacket->uuid));
             } else if (entity->is_master()) {
                 auto received = entity->dispatch_message(clientId, entityMessagePacket->message,
                                                          entityMessagePacket->args);
@@ -1369,6 +1449,8 @@ WorldServer::handle_incoming_packets(ConnectionId clientId,
         } else if (auto pingPacket = as<PingPacket>(packet)) {
             clientInfo->outgoingPackets.push_back(std::make_shared<PongPacket>(pingPacket->time));
         } else if (auto updateWorldProperties = as<UpdateWorldPropertiesPacket>(packet)) {
+            if (!has_world_permission(WorldPermissionType::Build))
+                continue;
             // Kae: Properties set to null (nil from Lua) should be erased instead of lingering around
             for (auto&& pair : updateWorldProperties->updatedProperties) {
                 if (pair.second.is_null())
@@ -1382,9 +1464,8 @@ WorldServer::handle_incoming_packets(ConnectionId clientId,
                     std::make_shared<UpdateWorldPropertiesPacket>(
                         updateWorldProperties->updatedProperties));
         } else if (auto updateWorldTemplate = as<UpdateWorldTemplatePacket>(packet)) {
-            if (!clientInfo->admin)
+            if (!clientInfo->admin || !has_world_permission(WorldPermissionType::Build))
                 continue;
-            // nuh-uh!
 
             auto result143 = WorldTemplate::create(this->root(), updateWorldTemplate->templateData);
             if (!result143)
@@ -1922,9 +2003,12 @@ std::expected<void, StarException> WorldServer::for_each_actor(std::optional<Rec
 
 std::expected<void, StarException> WorldServer::add_entity(std::shared_ptr<Entity> const& entity,
                                                            EntityId entityId) {
-    auto binding = services().content.pin();
     if (!entity)
         return {};
+    auto tileEntity = as_ref<TileEntity>(*entity);
+    if (tileEntity && !has_world_permission(WorldPermissionType::Build))
+        return {};
+    auto binding = services().content.pin();
     if (entity->maybe_world())
         return std::unexpected(
             with_entity_context(WorldServerException(
@@ -1951,8 +2035,8 @@ std::expected<void, StarException> WorldServer::add_entity(std::shared_ptr<Entit
     if (auto result = worldState_.entities->add_entity(entity); !result)
         return reject(std::move(result.error()));
 
-    if (auto tileEntity = as<TileEntity>(entity)) {
-        if (auto result = update_tile_entity_tiles(*tileEntity); !result) {
+    if (tileEntity) {
+        if (auto result = update_tile_entity_tiles(tileEntity->get()); !result) {
             worldState_.entities->remove_entity(*reservedId);
             return reject(std::move(result.error()));
         }
@@ -2121,6 +2205,8 @@ void WorldServer::request_global_break_check() {
 }
 
 void WorldServer::set_spawning_enabled(bool spawningEnabled) {
+    if (!has_world_permission(WorldPermissionType::Build))
+        return;
     spawner_->set_active(spawningEnabled);
 }
 
@@ -2132,7 +2218,7 @@ void WorldServer::set_property_listener(String const& propertyName,
 std::expected<bool, StarException>
 WorldServer::can_modify_tile(Vec2I const& pos, TileModification const& modification,
                              bool allowEntityOverlap) const {
-    if (is_tile_protected(pos))
+    if (!has_world_permission(WorldPermissionType::Build) || is_tile_protected(pos))
         return false;
     auto result = world_impl::validate_tile_modification(services().content.capture(),
                                                          worldState_.entities, pos, modification,
@@ -2145,6 +2231,8 @@ WorldServer::can_modify_tile(Vec2I const& pos, TileModification const& modificat
 std::expected<TileModificationList, StarException>
 WorldServer::valid_tile_modifications(TileModificationList const& modificationList,
                                       bool allowEntityOverlap) const {
+    if (!has_world_permission(WorldPermissionType::Build))
+        return {};
     return world_impl::filter_tile_modifications(services().content.capture(), worldState_.entities,
                                                  modificationList, allowEntityOverlap,
                                                  tileGetterFunction_, [this](Vec2I const& pos) {
@@ -2186,7 +2274,8 @@ WorldServer::force_apply_tile_modifications(TileModificationList const& modifica
 std::expected<bool, StarException> WorldServer::replace_tile(Vec2I const& pos,
                                                              TileModification const& modification,
                                                              TileDamage const& tileDamage) {
-    if (!std::holds_alternative<PlaceMaterial>(modification))
+    if (!std::holds_alternative<PlaceMaterial>(modification) ||
+        !has_world_permission(WorldPermissionType::Build))
         return false;
     auto binding = services().content.pin();
     return replace_tile_(binding.snapshot(), pos, std::get<PlaceMaterial>(modification), tileDamage,
@@ -2321,6 +2410,8 @@ WorldServer::replace_tile_(ContentSnapshot const& content, Vec2I pos,
 std::expected<TileModificationList, StarException>
 WorldServer::replace_tiles(TileModificationList const& modificationList,
                            TileDamage const& tileDamage, bool applyDamage) {
+    if (!has_world_permission(WorldPermissionType::Build))
+        return modificationList;
     auto binding = services().content.pin();
     TileModificationList failures;
     List<Vec2I> foregroundDamage, backgroundDamage;
@@ -2369,6 +2460,10 @@ std::expected<TileDamageResult, StarException>
 WorldServer::damage_tiles(List<Vec2I> const& positions, TileLayer layer,
                           Vec2F const& sourcePosition, TileDamage const& damage,
                           std::optional<EntityId> sourceEntity) {
+    // Even a protected hit can invoke tile-entity scripts. A denied operation
+    // must never reach those callbacks or schedule a later harvest.
+    if (!has_world_permission(WorldPermissionType::Build))
+        return TileDamageResult::None;
     auto binding = services().content.pin();
     Set<Vec2I> positionSet;
     for (auto const& pos : positions)
@@ -2523,6 +2618,8 @@ std::expected<bool, StarException> WorldServer::is_player_modified(RectI const& 
 
 std::expected<ItemDescriptor, StarException>
 WorldServer::collect_liquid(List<Vec2I> const& tilePositions, LiquidId liquidId) {
+    if (!has_world_permission(WorldPermissionType::Build))
+        return ItemDescriptor();
     auto binding = services().content.pin();
     auto assets = binding.snapshot().get<Assets>();
     if (!assets)
@@ -2610,6 +2707,8 @@ std::expected<bool, StarException> WorldServer::place_dungeon(String const& dung
                                                               Vec2I const& position,
                                                               std::optional<DungeonId> dungeonId,
                                                               bool forcePlacement) {
+    if (!has_world_permission(WorldPermissionType::Build))
+        return false;
     auto binding = services().content.pin();
     auto restoreGeneration =
         make_scope_exit([&world = *this, generating = std::exchange(generatingDungeon_, true),
@@ -2673,6 +2772,8 @@ std::expected<void, StarException> WorldServer::add_biome_region(Vec2I const& po
                                                                  String const& biomeName,
                                                                  String const& subBlockSelector,
                                                                  int width) {
+    if (!has_world_permission(WorldPermissionType::Build))
+        return {};
     auto regions = worldState_.worldTemplate->preview_add_biome_region(position, width);
     if (!regions)
         return std::unexpected(std::move(regions.error()));
@@ -2686,6 +2787,8 @@ std::expected<void, StarException> WorldServer::add_biome_region(Vec2I const& po
 
 std::expected<void, StarException> WorldServer::expand_biome_region(Vec2I const& position,
                                                                     int newWidth) {
+    if (!has_world_permission(WorldPermissionType::Build))
+        return {};
     auto regions = worldState_.worldTemplate->preview_expand_biome_region(position, newWidth);
     if (!regions)
         return std::unexpected(std::move(regions.error()));
@@ -2709,6 +2812,8 @@ std::expected<bool, StarException> WorldServer::pregenerate_expand_biome(Vec2I c
 }
 
 std::expected<void, StarException> WorldServer::set_layer_environment_biome(Vec2I const& position) {
+    if (!has_world_permission(WorldPermissionType::Build))
+        return {};
     auto changed = worldState_.worldTemplate->set_layer_environment_biome(position);
     if (!changed)
         return std::unexpected(std::move(changed.error()));
@@ -2723,6 +2828,8 @@ std::expected<void, StarException> WorldServer::set_layer_environment_biome(Vec2
 
 std::expected<void, StarException> WorldServer::set_planet_type(String const& planetType,
                                                                 String const& primaryBiomeName) {
+    if (!has_world_permission(WorldPermissionType::Build))
+        return {};
     auto oldParameters =
         as<TerrestrialWorldParameters>(worldState_.worldTemplate->world_parameters());
     if (!oldParameters || oldParameters->typeName == planetType)
@@ -2798,6 +2905,8 @@ std::expected<void, StarException> WorldServer::set_planet_type(String const& pl
 
 std::expected<void, StarException> WorldServer::set_weather_index(std::size_t weatherIndex,
                                                                   bool force) {
+    if (!has_world_permission(WorldPermissionType::Build))
+        return {};
     auto result292 = surface_weather_()->set_weather_index(weatherIndex, force);
     if (!result292)
         return std::unexpected(std::move(result292.error()));
@@ -2805,6 +2914,8 @@ std::expected<void, StarException> WorldServer::set_weather_index(std::size_t we
 }
 
 std::expected<void, StarException> WorldServer::set_weather(String const& weatherName, bool force) {
+    if (!has_world_permission(WorldPermissionType::Build))
+        return {};
     auto result293 = surface_weather_()->set_weather(weatherName, force);
     if (!result293)
         return std::unexpected(std::move(result293.error()));
@@ -2813,6 +2924,8 @@ std::expected<void, StarException> WorldServer::set_weather(String const& weathe
 
 std::expected<void, StarException> WorldServer::set_weather(Vec2F const& position,
                                                             String const& weatherName, bool force) {
+    if (!has_world_permission(WorldPermissionType::Build))
+        return {};
     auto result294 = weather_at_(position);
     if (!result294)
         return std::unexpected(std::move(result294.error()));
@@ -2851,6 +2964,8 @@ bool WorldServer::get_tile_protection(DungeonId dungeonId) const {
 
 std::expected<void, StarException> WorldServer::set_tile_protection(DungeonId dungeonId,
                                                                     bool isProtected) {
+    if (!has_world_permission(WorldPermissionType::Build))
+        return {};
     bool updated = false;
     if (isProtected) {
         updated = metadata_.protectedDungeonIds.add(dungeonId);
@@ -2859,9 +2974,10 @@ std::expected<void, StarException> WorldServer::set_tile_protection(DungeonId du
     }
 
     if (updated) {
-        for (auto const& pair : replication_.clients)
-            pair.second->outgoingPackets.push_back(
-                std::make_shared<UpdateTileProtectionPacket>(dungeonId, isProtected));
+        auto packet = std::make_shared<UpdateTileProtectionPacket>(dungeonId, isProtected);
+        for (auto const& [id, client] : replication_.clients)
+            if (!client->masks_protection(dungeonId))
+                client->outgoingPackets.push_back(packet);
 
         auto result297 = services().logger.info("Protected dungeonIds for world set to {}",
                                                 metadata_.protectedDungeonIds);
@@ -2873,7 +2989,9 @@ std::expected<void, StarException> WorldServer::set_tile_protection(DungeonId du
 
 std::expected<std::size_t, StarException>
 WorldServer::set_tile_protection(List<DungeonId> const& dungeonIds, bool isProtected) {
-    List<std::shared_ptr<Packet>> updates;
+    if (!has_world_permission(WorldPermissionType::Build))
+        return 0;
+    List<std::shared_ptr<UpdateTileProtectionPacket>> updates;
     updates.reserve(dungeonIds.size());
     for (auto const& dungeonId : dungeonIds)
         if (isProtected ? metadata_.protectedDungeonIds.add(dungeonId)
@@ -2883,8 +3001,10 @@ WorldServer::set_tile_protection(List<DungeonId> const& dungeonIds, bool isProte
     if (updates.empty())
         return 0;
 
-    for (auto const& pair : replication_.clients)
-        pair.second->outgoingPackets.append_range(updates);
+    for (auto const& [id, client] : replication_.clients)
+        for (auto const& update : updates)
+            if (!client->masks_protection(update->dungeonId))
+                client->outgoingPackets.push_back(update);
 
     auto newDungeonIds = metadata_.protectedDungeonIds.values();
     std::sort(newDungeonIds.begin(), newDungeonIds.end(), std::less<DungeonId>());
@@ -2901,6 +3021,8 @@ void WorldServer::set_tile_protection_enabled(bool enabled) {
 
 std::expected<void, StarException> WorldServer::set_dungeon_id(RectI const& tileArea,
                                                                DungeonId dungeonId) {
+    if (!has_world_permission(WorldPermissionType::Build))
+        return {};
     for (int x = tileArea.x_min(); x < tileArea.x_max(); ++x) {
         for (int y = tileArea.y_min(); y < tileArea.y_max(); ++y) {
             auto pos = Vec2I{x, y};
@@ -2915,6 +3037,8 @@ std::expected<void, StarException> WorldServer::set_dungeon_id(RectI const& tile
 
 std::expected<void, StarException> WorldServer::set_dungeon_gravity(DungeonId dungeonId,
                                                                     std::optional<float> gravity) {
+    if (!has_world_permission(WorldPermissionType::Build))
+        return {};
     std::optional<float> current = metadata_.dungeonIdGravity.maybe(dungeonId);
     if (gravity != current) {
         if (gravity)
@@ -3278,6 +3402,9 @@ void WorldServer::install_material_(ServerTile& tile, Vec2I const& pos,
 std::expected<TileModificationList, StarException> WorldServer::do_apply_tile_modifications_(
     ContentSnapshot const& content, TileModificationList const& modificationList,
     bool allowEntityOverlap, bool ignoreTileProtection, bool updateNeighbors) {
+    // Forced placement bypasses dungeon protection, not the actor's authority.
+    if (!has_world_permission(WorldPermissionType::Build))
+        return modificationList;
     auto materials = content.get<MaterialDatabase>();
     if (!materials)
         return std::unexpected(std::move(materials.error()));
@@ -3655,6 +3782,8 @@ WorldServer::script_context(String const& contextName) {
 std::expected<RpcPromise<Vec2I>, StarException>
 WorldServer::enqueue_placement(List<BiomeItemDistribution> distributions,
                                std::optional<DungeonId> id) {
+    if (!has_world_permission(WorldPermissionType::Build))
+        return RpcPromise<Vec2I>::make_failed("Build permission denied");
     return persistence_.storage->enqueue_placement(std::move(distributions), id);
 }
 
@@ -3671,6 +3800,8 @@ WorldServer::get_server_tile(Vec2I const& position, bool withSignal) {
 
 std::expected<std::optional<std::reference_wrapper<ServerTile>>, StarException>
 WorldServer::modify_server_tile(Vec2I const& position, bool withSignal) {
+    if (!has_world_permission(WorldPermissionType::Build))
+        return std::nullopt;
     if (withSignal) {
         auto result369 = signal_region(RectI::with_size(position, {1, 1}));
         if (!result369)
@@ -3732,6 +3863,8 @@ void WorldServer::update_liquid_(ServerTile& tile, Vec2I const& pos, LiquidId li
 
 std::expected<void, StarException> WorldServer::modify_liquid(Vec2I const& pos, LiquidId liquid,
                                                               float quantity, bool additive) {
+    if (!has_world_permission(WorldPermissionType::Build))
+        return {};
     if (auto tile = worldState_.tiles->modify_tile(pos)) {
         auto materials = services().content.get<MaterialDatabase>();
         if (!materials)
@@ -3747,6 +3880,8 @@ std::expected<void, StarException> WorldServer::modify_liquid(Vec2I const& pos, 
 
 std::expected<void, StarException> WorldServer::set_liquid(Vec2I const& pos, LiquidId liquid,
                                                            float level, float pressure) {
+    if (!has_world_permission(WorldPermissionType::Build))
+        return {};
     if (auto tile = worldState_.tiles->modify_tile(pos))
         update_liquid_(tile->get(), pos, liquid, level, pressure);
     return {};
@@ -3755,6 +3890,8 @@ std::expected<void, StarException> WorldServer::set_liquid(Vec2I const& pos, Liq
 std::expected<List<ItemDescriptor>, StarException>
 WorldServer::destroy_block(TileLayer layer, Vec2I const& pos, bool genItems, bool destroyModFirst,
                            bool updateNeighbors) {
+    if (!has_world_permission(WorldPermissionType::Build))
+        return {};
     auto result378 = services().content.get<MaterialDatabase>();
     if (!result378)
         return std::unexpected(std::move(result378.error()));
@@ -3986,6 +4123,14 @@ WorldServer::update_damaged_blocks_(ContentSnapshot const& content, float dt) {
                 // Hold a copy through re-entry and publication of all item drops.
                 auto origin = lethalOrigins_.find_ref(std::pair{pos, layer});
                 OperationScope operation(*this, origin ? origin->get() : OperationOrigin{});
+                if (origin && !has_world_permission(WorldPermissionType::Build)) {
+                    // The connection may have left or lost Build between the
+                    // lethal hit and this tick. Don't leave a retryable dead tile.
+                    lethalOrigins_.remove(std::pair{pos, layer});
+                    damage.reset();
+                    replication_.queue_tile_damage(*worldState_.tiles, pos, layer);
+                    continue;
+                }
                 auto drops = destroy_block(layer, pos, damage.harvested(),
                                            !tile_damage_is_penetrating(damage.damage_type()), true);
                 if (!drops)
@@ -4041,6 +4186,8 @@ std::expected<void, StarException> WorldServer::remove_entity(EntityId entityId,
         return {};
 
     if (auto tileEntity = as<TileEntity>(entity)) {
+        if (!has_world_permission(WorldPermissionType::Build))
+            return {};
         auto result440 = update_tile_entity_tiles(*tileEntity, true, true);
         if (!result440)
             return std::unexpected(
@@ -4082,6 +4229,8 @@ std::expected<float, StarException> WorldServer::light_level(Vec2F const& pos) c
 
 std::expected<void, StarException>
 WorldServer::set_dungeon_breathable(DungeonId dungeonId, std::optional<bool> breathable) {
+    if (!has_world_permission(WorldPermissionType::Build))
+        return {};
     std::optional<bool> current = metadata_.dungeonIdBreathable.maybe(dungeonId);
     if (breathable != current) {
         if (breathable)
@@ -4211,6 +4360,8 @@ std::expected<Json, StarException> WorldServer::get_property(String const& prope
 
 std::expected<void, StarException> WorldServer::set_property(String const& propertyName,
                                                              Json const& property) {
+    if (!has_world_permission(WorldPermissionType::Build))
+        return {};
     // Kae: Properties set to null (nil from Lua) should be erased instead of lingering around
     auto entry = metadata_.worldProperties.find(propertyName);
     bool missing = entry == metadata_.worldProperties.end();
@@ -4243,6 +4394,8 @@ void WorldServer::timer(float delay, WorldAction worldAction) {
 
 std::expected<void, StarException> WorldServer::start_flying_sky(bool enterHyperspace,
                                                                  bool startInWarp, Json settings) {
+    if (!has_world_permission(WorldPermissionType::Build))
+        return {};
     auto result459 =
         worldState_.sky->start_flying(enterHyperspace, startInWarp, std::move(settings));
     if (!result459)
@@ -4252,6 +4405,8 @@ std::expected<void, StarException> WorldServer::start_flying_sky(bool enterHyper
 
 std::expected<void, StarException>
 WorldServer::stop_flying_sky_at(SkyParameters const& destination) {
+    if (!has_world_permission(WorldPermissionType::Build))
+        return {};
     auto result460 = worldState_.sky->stop_flying_at(destination);
     if (!result460)
         return std::unexpected(std::move(result460.error()));
@@ -4260,6 +4415,8 @@ WorldServer::stop_flying_sky_at(SkyParameters const& destination) {
 }
 
 std::expected<void, StarException> WorldServer::set_orbital_sky(SkyParameters const& destination) {
+    if (!has_world_permission(WorldPermissionType::Build))
+        return {};
     auto result461 = worldState_.sky->jump_to(destination);
     if (!result461)
         return std::unexpected(std::move(result461.error()));
@@ -4318,6 +4475,10 @@ WorldServer::send_entity_message(std::variant<EntityId, String> const& targetId,
 
     if (!entity) {
         return RpcPromise<Json>::make_failed("Unknown entity");
+    } else if (auto denied = denied_message(*this, *entity, message, args)) {
+        if (!*denied)
+            return RpcPromise<Json>::make_failed(std::move(denied->error()));
+        return RpcPromise<Json>::make_fulfilled(std::move(**denied));
     } else if (entity->is_master()) {
         // A native server call has no initiating entity. Do not let the target's
         // diagnostic frame supply an actor in its place.
@@ -4340,6 +4501,8 @@ WorldServer::send_entity_message(std::variant<EntityId, String> const& targetId,
 }
 
 void WorldServer::set_player_start(Vec2F const& startPosition, bool respawnInWorld) {
+    if (!has_world_permission(WorldPermissionType::Build))
+        return;
     metadata_.playerStart = startPosition;
     metadata_.respawnInWorld = respawnInWorld;
     metadata_.adjustPlayerStart = false;
@@ -4549,6 +4712,9 @@ std::expected<bool, StarException> WorldServer::can_reach_entity(Vec2F const& po
 std::expected<RpcPromise<InteractAction>, StarException>
 WorldServer::interact(InteractRequest const& request) {
     if (auto entity = as<InteractiveEntity>(worldState_.entities->entity(request.targetId))) {
+        if (!can_interact_with(*entity) || (as_ref<ContainerObject>(*entity) &&
+                                            !has_world_permission(WorldPermissionType::Containers)))
+            return RpcPromise<InteractAction>::make_fulfilled(InteractAction{});
         OperationScope operation(*this, operation_origin());
         auto action = entity->interact(request);
         if (!action)
@@ -4574,6 +4740,8 @@ std::expected<void, StarException> WorldServer::setup_force_regions_() {
 
 std::expected<void, StarException>
 WorldServer::set_template(std::shared_ptr<WorldTemplate> newTemplate) {
+    if (!has_world_permission(WorldPermissionType::Build))
+        return {};
     worldState_.worldTemplate = std::move(newTemplate);
     for (auto& client : client_ids()) {
         auto result517 = replication_.clients.get(client);
@@ -4582,6 +4750,7 @@ WorldServer::set_template(std::shared_ptr<WorldTemplate> newTemplate) {
         auto& info = result517->get();
         bool local = info->local;
         bool isAdmin = info->admin;
+        auto permissions = info->permissions;
         auto netRules = info->clientState->net_compatibility_rules();
         auto subWorldId = info->subWorldId;
         SpawnTarget spawnTarget;
@@ -4594,7 +4763,8 @@ WorldServer::set_template(std::shared_ptr<WorldTemplate> newTemplate) {
         auto result518 = remove_client(client);
         if (!result518)
             return std::unexpected(std::move(result518.error()));
-        auto result519 = add_client(client, spawnTarget, local, isAdmin, netRules, subWorldId);
+        auto result519 =
+            add_client_(client, spawnTarget, local, isAdmin, netRules, subWorldId, permissions);
         if (!result519)
             return std::unexpected(std::move(result519.error()));
     }
@@ -4605,6 +4775,8 @@ std::expected<void, StarException> WorldServer::wire(Vec2I const& outputPosition
                                                      std::size_t outputIndex,
                                                      Vec2I const& inputPosition,
                                                      std::size_t inputIndex) {
+    if (!has_world_permission(WorldPermissionType::Build))
+        return {};
     WireConnection const output{outputPosition, outputIndex};
     WireConnection const input{inputPosition, inputIndex};
     auto inputs = at_tile<WireEntity>(inputPosition);

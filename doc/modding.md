@@ -40,6 +40,14 @@ Asterbound-only features such as status-effect names, subworld retirement and
 main-world batching still require separate capability agreement. Changing the
 extension number alone does not enable them.
 
+The server enforces [world permissions](lua/openstarbound/world.md) even for
+legacy peers. Before extension 20, a client cannot display all restrictions:
+the server marks common terrain IDs (0–9 and the reserved dungeon IDs) as
+protected for a non-builder. This affects only that client's view, not the
+world's dungeon protection. Other areas may still appear editable. Older
+clients can predict actions the server rejects; object placement has no
+acknowledgement, so an item spent locally cannot always be recovered.
+
 Save migration versions (including mod sub-versions) are unsigned 32-bit
 integers, from `0` through `4294967295`. Out-of-range script filename components
 and fractional or out-of-range JSON versions are errors, not aliases for another

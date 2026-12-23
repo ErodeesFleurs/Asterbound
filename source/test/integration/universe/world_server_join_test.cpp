@@ -607,6 +607,217 @@ const GameTestRegistration PACKET_OPERATION_ORIGIN(
         EXPECT_TRUE(world.origin_active(outsider));
     });
 
+const GameTestRegistration WORLD_PERMISSION_ADMISSION(
+    "WorldServerJoin", "PermissionsStartInLuaAndFollowBothWorldRoutes", [](GameTest& fixture) {
+        auto created = create_scheduling_world(fixture.root());
+        ASSERT_TRUE(created);
+        auto& world = **created;
+        auto close = make_scope_exit([&] { EXPECT_TRUE(world.close()); });
+        auto script = std::make_shared<WorldServer::ScriptComponent>(fixture.root());
+        WorldServerTestAccess::install_join_script(world, script);
+        ASSERT_TRUE(script->init(world));
+        ASSERT_TRUE(script->eval(R"LUA(
+          function addClient(id)
+            if id == 1 and not configured then
+              configured = true
+              world.setConnectionHasPermission(id, "Container", false)
+              world.setConnectionHasPermission(id, "Build", false)
+            end
+          end
+        )LUA"));
+        constexpr ConnectionId MAIN = 1, SUB = main_to_sub_world_connection_id(MAIN);
+        SpawnTarget const spawn = SpawnTargetPosition(Vec2F{1024, 1024});
+        constexpr auto BUILD = WorldPermissionType::Build;
+        constexpr auto INTERACT = WorldPermissionType::Interact;
+        constexpr auto CONTAINER = WorldPermissionType::Containers;
+        auto rules = NetCompatibilityRules(20u);
+        ASSERT_EQ(world.add_client(MAIN, spawn, false, false, rules), true);
+        auto initial = world.get_outgoing_packets(MAIN).value();
+        ASSERT_EQ(initial.size(), 2u);
+        auto start = as<WorldStartPacket>(initial.front());
+        ASSERT_TRUE(start);
+        EXPECT_FALSE(start->permissions.build);
+        EXPECT_TRUE(start->permissions.interact);
+        EXPECT_FALSE(start->permissions.containers);
+        EXPECT_FALSE(world.connection_has_permission(SUB, BUILD));
+
+        ASSERT_EQ(world.add_client(SUB, spawn, false, false, rules, MIN_CLIENT_SUB_WORLD_ID), true);
+        auto subPackets = [&] {
+            auto packets = world.get_outgoing_packets(SUB).value();
+            return as<ClientSubWorldPackets>(packets.front())->packets;
+        };
+        auto begin = subPackets();
+        auto subStart = as<WorldStartPacket>(begin.front());
+        ASSERT_TRUE(subStart);
+        EXPECT_FALSE(subStart->permissions.build);
+        EXPECT_FALSE(subStart->permissions.containers);
+        world.set_connection_has_permission(SUB, CONTAINER, true);
+        world.set_connection_has_permission(MAIN, CONTAINER, true);
+        world.set_connection_has_permission(SUB, INTERACT, false);
+        EXPECT_FALSE(world.connection_has_permission(MAIN, CONTAINER));
+        world.set_connection_has_permission(MAIN, BUILD, true);
+        EXPECT_TRUE(world.connection_has_permission(SUB, INTERACT));
+        EXPECT_TRUE(world.connection_has_permission(MAIN, CONTAINER));
+        auto check = [&](auto const& packets) {
+            ASSERT_EQ(packets.size(), 3u);
+            constexpr std::array expected{CONTAINER, INTERACT, BUILD};
+            for (std::size_t i = 0; i < expected.size(); ++i) {
+                auto update = as<WorldPermissionsUpdate>(packets[i]);
+                ASSERT_TRUE(update);
+                EXPECT_EQ(update->permission, expected[i]);
+                EXPECT_EQ(update->hasPermission, i != 1);
+            }
+        };
+        check(world.get_outgoing_packets(MAIN).value());
+        check(subPackets());
+        EXPECT_FALSE(start->permissions.build);
+        EXPECT_FALSE(subStart->permissions.build);
+        world.set_connection_has_permission(MAIN, BUILD, false);
+        auto retired = world.connection_origin(MAIN);
+        ASSERT_TRUE(world.remove_client(MAIN));
+        EXPECT_FALSE(world.connection_has_permission(MAIN, BUILD));
+        ASSERT_TRUE(world.remove_client(SUB));
+        world.set_connection_has_permission(MAIN, BUILD, false);
+        ASSERT_EQ(world.add_client(MAIN, spawn, false, false, rules), true);
+        EXPECT_TRUE(world.connection_has_permission(MAIN, BUILD));
+        {
+            OperationScope stale(world, retired);
+            EXPECT_FALSE(world.has_world_permission(BUILD));
+            world.set_connection_has_permission(MAIN, BUILD, false);
+        }
+        EXPECT_TRUE(world.connection_has_permission(MAIN, BUILD));
+        ASSERT_EQ(world.add_client(2, spawn, false, true, rules), true);
+        world.set_connection_has_permission(2, BUILD, false);
+        EXPECT_TRUE(world.connection_has_permission(2, BUILD));
+        EXPECT_TRUE(world.connection_has_permission(SERVER_CONNECTION_ID, BUILD));
+    });
+
+const GameTestRegistration WORLD_PERMISSION_LEGACY(
+    "WorldServerJoin", "LegacyBuildMaskNeverClearsRealProtection", [](GameTest& fixture) {
+        auto created = create_scheduling_world(fixture.root());
+        ASSERT_TRUE(created);
+        auto& world = **created;
+        auto close = make_scope_exit([&] { EXPECT_TRUE(world.close()); });
+        constexpr auto BUILD = WorldPermissionType::Build;
+        SpawnTarget const spawn = SpawnTargetPosition(Vec2F{1024, 1024});
+        for (unsigned version : {0u, 19u}) {
+            SCOPED_TRACE(version);
+            ASSERT_TRUE(world.set_tile_protection(DungeonId{7}, true));
+            ASSERT_EQ(world.add_client(1, spawn, false, false, NetCompatibilityRules(version)),
+                      true);
+            world.set_connection_has_permission(1, BUILD, false);
+            auto initial = world.get_outgoing_packets(1).value();
+            ASSERT_EQ(initial.size(), 2u);
+            auto start = as<WorldStartPacket>(initial[0]);
+            ASSERT_TRUE(start);
+            EXPECT_TRUE(start->protectedDungeonIds.contains(NO_DUNGEON_ID));
+            EXPECT_TRUE(start->protectedDungeonIds.contains(7));
+            EXPECT_FALSE(world.get_tile_protection(NO_DUNGEON_ID));
+            ASSERT_TRUE(world.set_tile_protection(DungeonId{7}, false));
+            ASSERT_TRUE(world.set_tile_protection(List<DungeonId>{3, 42}, true));
+            auto updates = world.get_outgoing_packets(1).value();
+            ASSERT_EQ(updates.size(), 1u);
+            ASSERT_TRUE(as<UpdateTileProtectionPacket>(updates[0]));
+            EXPECT_EQ(as<UpdateTileProtectionPacket>(updates[0])->dungeonId, 42);
+            world.set_connection_has_permission(1, BUILD, true);
+            auto granted = world.get_outgoing_packets(1).value();
+            bool restored = false;
+            for (auto const& packet : granted) {
+                auto update = as<UpdateTileProtectionPacket>(packet);
+                ASSERT_TRUE(update);
+                EXPECT_FALSE(update->isProtected);
+                EXPECT_NE(update->dungeonId, 3);
+                restored |= update->dungeonId == 7;
+            }
+            EXPECT_TRUE(restored);
+            world.set_connection_has_permission(1, BUILD, false);
+            auto revoked = world.get_outgoing_packets(1).value();
+            ASSERT_FALSE(revoked.empty());
+            for (auto const& packet : revoked) {
+                auto update = as<UpdateTileProtectionPacket>(packet);
+                ASSERT_TRUE(update);
+                EXPECT_TRUE(update->isProtected);
+            }
+            ASSERT_TRUE(world.remove_client(1));
+            ASSERT_TRUE(world.set_tile_protection(List<DungeonId>{3, 42}, false));
+        }
+    });
+
+const GameTestRegistration WORLD_PERMISSION_INTERACT(
+    "WorldServerJoin", "RestrictedPacketsAndDelayedMessagesCheckBothLiveOrigins",
+    [](GameTest& fixture) {
+        auto created = create_scheduling_world(fixture.root());
+        ASSERT_TRUE(created);
+        auto& world = **created;
+        auto probe = std::make_shared<OperationProbe>(world);
+        auto close = make_scope_exit([&] {
+            if (probe->in_world())
+                EXPECT_TRUE(world.remove_entity(probe->entity_id(), false));
+            EXPECT_TRUE(world.close());
+        });
+        constexpr auto BUILD = WorldPermissionType::Build;
+        constexpr auto INTERACT = WorldPermissionType::Interact;
+        SpawnTarget const spawn = SpawnTargetPosition(probe->position());
+        for (ConnectionId id : {1, 2}) {
+            ASSERT_EQ(world.add_client(id, spawn, false), true);
+            ASSERT_TRUE(
+                world.handle_incoming_packets(id,
+                                              {std::make_shared<WorldStartAcknowledgePacket>()}));
+        }
+        auto sender = world.connection_origin(1);
+        {
+            OperationScope owner(world, world.connection_origin(2));
+            ASSERT_TRUE(world.add_entity(probe));
+        }
+        auto message =
+            std::make_shared<EntityMessagePacket>(probe->entity_id(), "record", JsonArray{},
+                                                  Uuid(fixture.root().random()));
+        message->fromConnection = SERVER_CONNECTION_ID;
+        auto interact =
+            std::make_shared<EntityInteractPacket>(InteractRequest{-1, probe->position(),
+                                                                   probe->entity_id(),
+                                                                   probe->position()},
+                                                   Uuid(fixture.root().random()));
+        bool refused = false;
+        {
+            OperationScope scope(world, sender);
+            world.timer(0, [&](World& owner) -> std::expected<void, StarException> {
+                auto response = owner.send_entity_message(probe->entity_id(), "record", {});
+                if (!response)
+                    return std::unexpected(std::move(response.error()));
+                refused = response->failed().value();
+                return {};
+            });
+        }
+        world.set_connection_has_permission(1, INTERACT, false);
+        EXPECT_TRUE(world.connection_has_permission(1, INTERACT));
+        world.set_connection_has_permission(1, BUILD, false);
+        ASSERT_TRUE(world.get_outgoing_packets(1));
+        ASSERT_TRUE(world.handle_incoming_packets(1, {message, interact}));
+        auto replies = world.get_outgoing_packets(1).value();
+        ASSERT_EQ(replies.size(), 2u);
+        auto denial = as<EntityMessageResponsePacket>(replies[0]);
+        ASSERT_TRUE(denial && !denial->response);
+        EXPECT_EQ(denial->uuid, message->uuid);
+        auto action = as<EntityInteractResultPacket>(replies[1]);
+        ASSERT_TRUE(action);
+        EXPECT_EQ(action->requestId, interact->requestId);
+        EXPECT_EQ(action->action.type, InteractActionType::None);
+        ASSERT_TRUE(world.update(1.0f / 60.0f));
+        EXPECT_TRUE(refused);
+        EXPECT_TRUE(probe->received.empty());
+        world.set_connection_has_permission(2, BUILD, false);
+        world.set_connection_has_permission(2, INTERACT, false);
+        ASSERT_TRUE(world.handle_incoming_packets(1, {message, interact}));
+        EXPECT_EQ(probe->received, (std::vector<OperationOrigin>{sender, sender}));
+        ASSERT_TRUE(world.remove_client(2));
+        ASSERT_TRUE(world.handle_incoming_packets(1, {message, interact}));
+        EXPECT_EQ(probe->received.size(), 2u);
+        world.set_connection_has_permission(1, INTERACT, true);
+        ASSERT_TRUE(world.handle_incoming_packets(1, {message, interact}));
+        EXPECT_EQ(probe->received.size(), 4u);
+    });
+
 const GameTestRegistration WORLD_JOIN_HOOK_FAILURE(
     "WorldServerJoin", "HostFailureWithdrawsOnlyTheOriginalAdmission", [](GameTest& fixture) {
         for (bool replace : {false, true}) {

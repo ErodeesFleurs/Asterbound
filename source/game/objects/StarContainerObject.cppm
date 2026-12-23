@@ -106,6 +106,10 @@ public:
     [[nodiscard]] MessageResponseResult receive_message(ConnectionId sendingConnection,
                                                         String const& message,
                                                         JsonArray const& args) override;
+    // A denied transfer must still settle the sender's inventory transaction.
+    // Unrelated messages have no built-in reply.
+    [[nodiscard]] static std::expected<std::optional<Json>, StarException>
+    denied_message(String const& message, JsonArray const& args);
 
     [[nodiscard]] std::expected<Json, StarException> container_gui_config() const override;
     [[nodiscard]] std::expected<String, StarException> container_description() const override;

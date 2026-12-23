@@ -1476,6 +1476,8 @@ MainInterface::handle_interact_action(InteractAction interactAction) {
         auto opened = containerInteractor_->open_container(entity);
         if (!opened)
             return std::unexpected(std::move(opened.error()));
+        if (!containerInteractor_->container_open())
+            return {};
         auto containerPane =
             ContainerPane::create(context(), world, client_->main_player(), containerInteractor_);
         if (!containerPane) {
@@ -1772,6 +1774,12 @@ std::expected<void, StarException> MainInterface::update(float dt) {
     debugMapClearDue_ |= debugMapClearTimer_.wrap_tick(dt);
     if (auto synchronized = synchronize_ui_session_(); !synchronized)
         return std::unexpected(std::move(synchronized.error()));
+
+    // Retire stale input and scripts before ticking panes, but still drain transfers below.
+    if (containerPane_ && !containerInteractor_->container_open()) {
+        if (auto dismissed = paneManager_.dismiss_pane(containerPane_); !dismissed)
+            return std::unexpected(std::move(dismissed.error()));
+    }
 
     for (auto const& message : client_->main_player()->pull_queued_messages()) {
         auto queued = queue_message(message);

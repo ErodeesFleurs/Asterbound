@@ -58,7 +58,10 @@ const GameTestRegistration PROJECTILE_SOURCE_TRACE(
         ASSERT_TRUE(shooter && alternate);
         auto ids = connection_entity_space(MIN_CLIENT_CONNECTION_ID);
         ASSERT_TRUE(ids);
-        auto session = OperationOrigin::client(MIN_CLIENT_CONNECTION_ID);
+        constexpr ConnectionId CLIENT = MIN_CLIENT_CONNECTION_ID;
+        SpawnTarget const start = SpawnTargetPosition(Vec2F{1024, 1024});
+        ASSERT_EQ((*world)->add_client(CLIENT, start, true), true);
+        auto session = (*world)->connection_origin(CLIENT);
         auto first = session.for_player(ids->first);
         auto second = session.for_player(ids->first + 1);
         {
@@ -71,7 +74,9 @@ const GameTestRegistration PROJECTILE_SOURCE_TRACE(
         }
         // A sender-only packet can identify a secondary player via the shooter.
         // A nested script cannot switch actors, nor can a reused connection ID.
-        auto reconnected = OperationOrigin::client(MIN_CLIENT_CONNECTION_ID);
+        ASSERT_TRUE((*world)->remove_client(CLIENT));
+        ASSERT_EQ((*world)->add_client(CLIENT, start, true), true);
+        auto reconnected = (*world)->connection_origin(CLIENT);
         for (auto const& [sender, actor] : {std::pair{session, second}, std::pair{first, first},
                                             std::pair{reconnected, reconnected}}) {
             OperationScope scope(**world, sender);
@@ -185,8 +190,9 @@ const GameTestRegistration PROJECTILE_ACTION_ORIGIN(
         ASSERT_TRUE(database);
         auto ids = connection_entity_space(MIN_CLIENT_CONNECTION_ID);
         ASSERT_TRUE(ids);
-        auto actor = OperationOrigin::client(MIN_CLIENT_CONNECTION_ID).for_player(ids->first);
-        auto replacement = OperationOrigin::client(MIN_CLIENT_CONNECTION_ID).for_player(ids->first);
+        constexpr ConnectionId CLIENT = MIN_CLIENT_CONNECTION_ID;
+        constexpr ConnectionId OTHER = CLIENT + 1;
+        SpawnTarget const start = SpawnTargetPosition(Vec2F{1024, 1024});
         auto parameters = Json::parse(R"({
           "uniqueId":"delayed", "actionOnHit":[], "actionOnTimeout":[],
           "actionOnReap":[
@@ -205,13 +211,21 @@ const GameTestRegistration PROJECTILE_ACTION_ORIGIN(
           ]
         })");
         ASSERT_TRUE(parameters);
-        for (auto const& [origin, reuse] : {std::pair{actor, true}, std::pair{actor, false},
-                                            std::pair{OperationOrigin{}, true}}) {
+        enum class Launch { Reuse, Retire, Server, Revoke, Reconnect };
+        for (auto launch :
+             {Launch::Reuse, Launch::Retire, Launch::Server, Launch::Revoke, Launch::Reconnect}) {
+            SCOPED_TRACE(static_cast<int>(launch));
             auto created = create_scheduling_world(root);
             ASSERT_TRUE(created);
             auto& world = **created;
             auto close = make_scope_exit([&] { EXPECT_TRUE(world.close()); });
-            ASSERT_TRUE(world.generate_region(RectI(1016, 1016, 1032, 1032)));
+            ASSERT_EQ(world.add_client(CLIENT, start, true), true);
+            ASSERT_EQ(world.add_client(OTHER, start, true), true);
+            auto origin = launch == Launch::Server
+                              ? OperationOrigin{}
+                              : world.connection_origin(CLIENT).for_player(ids->first);
+            auto replacement = world.connection_origin(OTHER);
+            bool const reuse = launch != Launch::Retire;
             auto target = std::make_shared<Target>(root);
             ASSERT_TRUE(world.add_entity(target, 100));
             auto shooter = (*database)->create_projectile("grenade");
@@ -220,7 +234,7 @@ const GameTestRegistration PROJECTILE_ACTION_ORIGIN(
             auto parent = (*database)->create_projectile("grenade", *parameters);
             ASSERT_TRUE(shooter && blocker && parent);
             {
-                OperationScope launch(world, origin);
+                OperationScope shooterScope(world, origin);
                 ASSERT_TRUE(world.add_entity(*shooter, 101));
             }
             ASSERT_TRUE(world.add_entity(*blocker, 102));
@@ -228,6 +242,12 @@ const GameTestRegistration PROJECTILE_ACTION_ORIGIN(
             (*parent)->set_source_entity(101, false);
             ASSERT_TRUE(world.add_entity(*parent, 103));
             ASSERT_EQ((*parent)->operation_origin(), origin);
+            if (launch == Launch::Revoke)
+                world.set_connection_has_permission(CLIENT, WorldPermissionType::Build, false);
+            if (launch == Launch::Reconnect) {
+                ASSERT_TRUE(world.remove_client(CLIENT));
+                ASSERT_EQ(world.add_client(CLIENT, start, true), true);
+            }
 
             // Duplicate unique IDs force both dispatch paths to resume. The timer
             // fires while the parent still holds the delayed child's unique ID.
@@ -245,20 +265,24 @@ const GameTestRegistration PROJECTILE_ACTION_ORIGIN(
             ASSERT_TRUE(world.remove_entity(103, true));
             ASSERT_TRUE(world.update(0.05f));
             EXPECT_EQ(world.operation_origin(), replacement);
+            unsigned children = 0;
             for (auto id : world.entity_ids()) {
                 if (id == 101)
                     continue;
                 if (auto child = world.get<Projectile>(id)) {
+                    ++children;
                     EXPECT_EQ(child->source_entity(), reuse ? 101 : NULL_ENTITY_ID);
                     EXPECT_EQ(child->operation_origin(), origin);
                     ASSERT_TRUE(world.remove_entity(id, true));
                 }
             }
-            ASSERT_EQ(target->hits.size(), 1u);
-            EXPECT_EQ(target->hits.front(), origin);
+            ASSERT_EQ(children, 2u);
+            bool const denied = launch == Launch::Revoke || launch == Launch::Reconnect;
+            ASSERT_EQ(target->hits.size(), denied ? 0u : 1u);
             ASSERT_TRUE(world.update(0.05f));
-            ASSERT_EQ(target->hits.size(), 2u);
-            EXPECT_EQ(target->hits.back(), origin);
+            ASSERT_EQ(target->hits.size(), denied ? 0u : 2u);
+            for (auto const& hit : target->hits)
+                EXPECT_EQ(hit, origin);
             EXPECT_EQ(world.operation_origin(), replacement);
         }
     });

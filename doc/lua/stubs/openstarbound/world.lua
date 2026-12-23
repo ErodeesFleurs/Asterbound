@@ -10,6 +10,33 @@ function world.isServer() end
 ---@return boolean
 function world.isClient() end
 
+---@alias WorldPermission "Build"|"Container"|"Containers"|"Interact"
+
+--- Effective permission for this operation, not the script host. Expired server origins are denied.
+--- Build grants all; otherwise Container (alias Containers) also needs Interact.
+--- Clients see protocol 20+ updates or default to allowed; the server decides.
+---@param permission? WorldPermission Defaults to Build.
+---@return boolean
+function world.havePermission(permission) end
+
+--- Local world connection on clients; initiating connection on servers, 0 for autonomous work.
+--- IDs can be reused. Authorize the operation with world.havePermission() instead.
+---@return ConnectionId
+function world.permissionConnection() end
+
+--- Server-only: effective permission for the current admission. False for absent clients.
+---@param connectionId ConnectionId
+---@param permission? WorldPermission Defaults to Build.
+---@return boolean
+function world.connectionHasPermission(connectionId, permission) end
+
+--- Server-only: client-initiated requests are ignored. Administrators always have all permissions.
+--- Same-world main and subworld connections share settings; fresh admissions default to all allowed.
+---@param connectionId ConnectionId
+---@param permission WorldPermission
+---@param hasPermission boolean
+function world.setConnectionHasPermission(connectionId, permission, hasPermission) end
+
 --- Actual client/server WorldTemplate name; nil without a template, possibly empty for unnamed worlds.
 ---@return string?
 function world.name() end

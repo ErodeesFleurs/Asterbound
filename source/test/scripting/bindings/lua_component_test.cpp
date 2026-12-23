@@ -406,7 +406,8 @@ const GameTestRegistration SCRIPT_OPERATION_ORIGIN(
         ASSERT_TRUE(created) << created.error().what();
         auto& world = **created;
         auto close = make_scope_exit([&] { EXPECT_TRUE(world.close()); });
-        auto session = OperationOrigin::client(1);
+        ASSERT_EQ(world.add_client(1, SpawnTargetPosition(Vec2F{32, 32}), true), true);
+        auto session = world.connection_origin(1);
         auto first = session.for_player(-1);
         auto second = session.for_player(-2);
         auto add = [&](EntityId id, OperationOrigin origin) {
@@ -465,6 +466,33 @@ const GameTestRegistration SCRIPT_OPERATION_ORIGIN(
         checkDrop("queued", second);
         checkDrop("delayed", first);
         EXPECT_EQ(world.operation_origin(), OperationOrigin{});
+
+        // Revoking after registration must affect the eventual call, not
+        // just calls registered after the policy change.
+        auto next = RpcPromise<Json>::make_pair();
+        ASSERT_TRUE(script.context()->set("nextRequest", next.first));
+        ASSERT_TRUE(script.eval<LuaValue>(R"LUA(
+          script.onCompletion(nextRequest, function()
+            blocked = not world.callScriptedEntity(12, "drop")
+            blockedQuery = #world.entityQuery({32,32}, 3, {
+              includedTypes = {"stagehand"}, withoutEntityId = 11, callScript = "drop"
+            }) == 0
+          end)
+        )LUA"));
+        world.set_connection_has_permission(1, WorldPermissionType::Build, false);
+        world.set_connection_has_permission(1, WorldPermissionType::Interact, false);
+        // Make the relay a trusted target, not another restricted descendant.
+        ASSERT_TRUE(world.remove_entity(12, false));
+        add(12, {});
+        auto trusted = as<Stagehand>(world.entity(12));
+        ASSERT_TRUE(trusted);
+        ASSERT_TRUE(trusted->eval_script(R"LUA(
+          function drop() error("denied callback entered the relay") end
+        )LUA"));
+        ASSERT_TRUE(next.second.fulfill(Json(true)));
+        ASSERT_TRUE(script.update());
+        auto blocked = script.eval<bool>("return blocked and blockedQuery");
+        ASSERT_TRUE(blocked && *blocked && **blocked);
     });
 
 const GameTestRegistration PROMISE_COMPLETION(
@@ -2591,6 +2619,99 @@ const GameTestRegistration FAILED_BINDING_WRITE(
         EXPECT_FALSE((*input)->bind_up("test", "hold"));
         (*input)->handle_input(KeyDownEvent{Key::C, KeyMod::NoMod}, false);
         EXPECT_TRUE((*input)->bind_held("test", "hold"));
+    });
+
+const GameTestRegistration LUA_WORLD_PERMISSIONS(
+    "LuaEntityBindings", "WorldPermissionsFollowTheOperationNotTheScriptHost",
+    [](GameTest& fixture) {
+        auto storage = File::ephemeral_file(fixture.root().random());
+        ASSERT_TRUE(storage);
+        auto created = WorldServer::create(fixture.root(), Vec2U(128, 128), std::move(*storage));
+        ASSERT_TRUE(created) << created.error().what();
+        auto& world = **created;
+        auto close = make_scope_exit([&] { close_origin_server(fixture, world); });
+        auto admitted = world.add_client(ORIGIN_OWNER, SpawnTargetPosition(Vec2F(64, 64)), false);
+        ASSERT_TRUE(admitted && *admitted);
+
+        // The same server-owned host runs both autonomous code and client requests.
+        auto host = Stagehand::create(fixture.root(), JsonObject{{"type", "PermissionProbe"},
+                                                                 {"position", JsonArray{64, 64}},
+                                                                 {"scripts", JsonArray{}}});
+        ASSERT_TRUE(host);
+        ASSERT_TRUE(world.add_entity(*host));
+        auto run = [&](String const& source) {
+            auto result = (*host)->eval_script(source);
+            ASSERT_TRUE(result) << result.error().what();
+            ASSERT_TRUE(*result && std::holds_alternative<bool>(**result));
+            EXPECT_TRUE(std::get<bool>(**result));
+        };
+        run(R"LUA(
+          assert(world.permissionConnection() == 0 and world.havePermission())
+          assert(world.connectionHasPermission(0) and not world.connectionHasPermission(2))
+          assert(not pcall(world.havePermission, "Unknown"))
+          assert(not pcall(world.connectionHasPermission, 1, "Unknown"))
+          assert(not pcall(world.setConnectionHasPermission, 1, "Unknown", false))
+          assert(not pcall(world.setConnectionHasPermission, 1, "Build", "false"))
+          for _, id in ipairs({-65535, 65537, 1.5}) do
+            assert(not pcall(world.connectionHasPermission, id))
+            assert(not pcall(world.setConnectionHasPermission, id, "Build", false))
+          end
+          assert(world.connectionHasPermission(1))
+          world.setConnectionHasPermission(1, "Containers", false)
+          assert(world.connectionHasPermission(1, "Container"))
+          world.setConnectionHasPermission(1, "Build", false)
+          assert(not world.connectionHasPermission(1, "Container"))
+          world.setConnectionHasPermission(1, "Container", true)
+          assert(world.connectionHasPermission(1, "Containers"))
+          world.setConnectionHasPermission(1, "Interact", false)
+          assert(not world.connectionHasPermission(1, "Containers"))
+          world.setProperty("permissionProbe", "server")
+          world.setExpiryTime(47)
+          stagehand.setUniqueId("original")
+          return entity.uniqueId() == "original"
+        )LUA");
+        auto sender = world.connection_origin(ORIGIN_OWNER);
+        {
+            OperationScope request(world, sender);
+            run(R"LUA(
+              assert(world.permissionConnection() == 1)
+              world.setConnectionHasPermission(1, "Build", true, 0)
+              assert(not world.havePermission() and not world.havePermission("Interact"))
+              assert(not world.havePermission("Container"))
+              world.setProperty("permissionProbe", "client")
+              world.setExpiryTime(0)
+              world.setUniqueId(entity.id(), "world-write")
+              stagehand.setUniqueId("self-write")
+              assert(not world.placeMaterial({64, 64}, "foreground", "dirt"))
+              assert(not world.replaceMaterials({}, "foreground", "dirt"))
+              assert(not world.spawnLiquid({64, 64}, 1, 1))
+              local placement = world.enqueuePlacement({})
+              assert(placement:finished() and not placement:succeeded())
+              return entity.uniqueId() == "original" and world.expiryTime() == 47
+                  and world.getProperty("permissionProbe") == "server"
+            )LUA");
+        }
+        run(R"LUA(
+          world.setConnectionHasPermission(1, "Build", true)
+          return world.connectionHasPermission(1)
+        )LUA");
+        {
+            OperationScope request(world, sender);
+            run(R"LUA(
+              world.setConnectionHasPermission(1, "Build", false)
+              world.setProperty("permissionProbe", "allowed")
+              return world.havePermission() and world.getProperty("permissionProbe") == "allowed"
+            )LUA");
+        }
+        ASSERT_TRUE(world.remove_client(ORIGIN_OWNER));
+        auto rejoined = world.add_client(ORIGIN_OWNER, SpawnTargetPosition(Vec2F(64, 64)), false);
+        ASSERT_TRUE(rejoined && *rejoined);
+        OperationScope stale(world, sender);
+        run(R"LUA(
+          world.setProperty("permissionProbe", "stale")
+          return world.permissionConnection() == 1 and world.connectionHasPermission(1)
+              and not world.havePermission() and world.getProperty("permissionProbe") == "allowed"
+        )LUA");
     });
 
 const GameTestRegistration LUA_ENTITY_IDENTIFIERS(

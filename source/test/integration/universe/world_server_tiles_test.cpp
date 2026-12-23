@@ -26,6 +26,12 @@ import star.logging;
 import star.universe;
 import star.uuid;
 import star.damage_types;
+import star.damage;
+import star.damage_manager;
+import star.poly;
+import star.projectile;
+import star.projectile_database;
+import star.wiring;
 import star.world_geometry;
 import star.status_types;
 import star.entity;
@@ -141,6 +147,202 @@ TileDamage blockish_hit(TileDamageParameters const& parameters, float fraction) 
             parameters.required_harvest_level()};
 }
 }  // namespace
+
+const GameTestRegistration BUILD_PERMISSION_TILE_PACKETS(
+    "WorldServerTilePackets", "BuildDenialRefundsEditsAndCancelsPendingHarvest",
+    [](GameTest& fixture) {
+        auto& root = fixture.root();
+        auto created = create_scheduling_world(root);
+        ASSERT_TRUE(created) << created.error().what();
+        auto& world = **created;
+        auto close = make_scope_exit([&] { EXPECT_TRUE(world.close()); });
+        constexpr ConnectionId CLIENT = MIN_CLIENT_CONNECTION_ID;
+        Vec2I const block{1024, 1024}, empty{1025, 1024}, pool{1026, 1024};
+        ASSERT_EQ(world.add_client(CLIENT, SpawnTargetPosition(Vec2F(block)), true), true);
+        ASSERT_TRUE(
+            world.handle_incoming_packets(CLIENT,
+                                          {std::make_shared<WorldStartAcknowledgePacket>()}));
+        ASSERT_TRUE(world.get_outgoing_packets(CLIENT));
+        auto materials = root.content().get<MaterialDatabase>().value();
+        auto dirt = materials->material_id("dirt").value();
+        auto stone = materials->material_id("cobblestone").value();
+        auto water = root.content().get<LiquidsDatabase>().value()->liquid_id("water").value();
+        auto& tile = world.modify_server_tile(block).value().value().get();
+        tile.foreground = tile.background = dirt;
+        tile.update_collision(CollisionKind::Block);
+        ASSERT_TRUE(world.set_liquid(pool, water, 1, 1));
+        auto hit = blockish_hit(materials->material_damage_parameters(dirt).value(), 2);
+        auto damage =
+            std::make_shared<DamageTileGroupPacket>(List<Vec2I>{block}, TileLayer::Foreground,
+                                                    Vec2F(block), hit, std::nullopt);
+        ASSERT_TRUE(world.handle_incoming_packets(CLIENT, {damage}));
+        ASSERT_TRUE(tile.foregroundDamage.dead());
+        world.set_connection_has_permission(CLIENT, WorldPermissionType::Build, false);
+        ASSERT_TRUE(WorldServerTestAccess::recover_blocks(world, 0.01f));
+        EXPECT_TRUE(tile.foregroundDamage.healthy());
+        EXPECT_EQ(tile.foreground, dirt);
+        EXPECT_TRUE(world.entity_ids().empty());
+
+        PlaceMaterial const rock{TileLayer::Background, stone, 37};
+        TileModificationList const edits{{empty, rock}, {pool, PlaceLiquid{water, 0.25f}}};
+        auto modify = std::make_shared<ModifyTileListPacket>(edits, true);
+        auto replace =
+            std::make_shared<ReplaceTileListPacket>(TileModificationList{{block, rock}}, hit, true);
+        auto collect = std::make_shared<CollectLiquidPacket>(List<Vec2I>{pool}, water);
+        auto property =
+            std::make_shared<UpdateWorldPropertiesPacket>(JsonObject{{"building", true}});
+        ASSERT_TRUE(
+            world.handle_incoming_packets(CLIENT, {modify, replace, collect, damage, property,
+                                                   std::make_shared<PingPacket>(73)}));
+        auto replies = world.get_outgoing_packets(CLIENT);
+        ASSERT_TRUE(replies);
+        List<std::shared_ptr<TileModificationFailurePacket>> refunds;
+        bool pong = false;
+        for (auto const& packet : *replies) {
+            if (auto failure = as<TileModificationFailurePacket>(packet))
+                refunds.push_back(failure);
+            if (auto reply = as<PongPacket>(packet))
+                pong = reply->time == 73;
+            EXPECT_FALSE(as<GiveItemPacket>(packet));
+            EXPECT_FALSE(as<UpdateWorldPropertiesPacket>(packet));
+        }
+        ASSERT_TRUE(pong);
+        ASSERT_EQ(refunds.size(), 2u);
+        ASSERT_EQ(refunds[0]->modifications.size(), 2u);
+        EXPECT_EQ(refunds[0]->modifications[0].first, empty);
+        EXPECT_EQ(std::get<PlaceMaterial>(refunds[0]->modifications[0].second).material, stone);
+        EXPECT_EQ(refunds[0]->modifications[1].first, pool);
+        EXPECT_EQ(std::get<PlaceLiquid>(refunds[0]->modifications[1].second).liquid, water);
+        ASSERT_EQ(refunds[1]->modifications.size(), 1u);
+        EXPECT_EQ(refunds[1]->modifications.front().first, block);
+        EXPECT_EQ(std::get<PlaceMaterial>(refunds[1]->modifications.front().second).layer,
+                  TileLayer::Background);
+
+        {
+            OperationScope actor(world, world.connection_origin(CLIENT));
+            EXPECT_EQ(world.force_modify_tile(empty, rock, true), false);
+            EXPECT_EQ(world.replace_tile(block, rock, hit), false);
+            EXPECT_FALSE(world.modify_server_tile(block).value());
+            ASSERT_TRUE(world.set_liquid(pool, EMPTY_LIQUID_ID, 0, 0));
+            ASSERT_TRUE(world.set_property("building", true));
+        }
+        EXPECT_EQ(world.material(empty, TileLayer::Background), EMPTY_MATERIAL_ID);
+        EXPECT_EQ(tile.background, dirt);
+        EXPECT_TRUE(tile.foregroundDamage.healthy());
+        EXPECT_FLOAT_EQ(world.liquid_level(pool).level, 1.0f);
+        EXPECT_EQ(world.get_property("building"), Json());
+        EXPECT_TRUE(world.entity_ids().empty());
+
+        world.set_connection_has_permission(CLIENT, WorldPermissionType::Build, true);
+        ASSERT_TRUE(world.handle_incoming_packets(CLIENT, {modify, replace, property}));
+        EXPECT_EQ(world.material(empty, TileLayer::Background), stone);
+        EXPECT_EQ(tile.background, stone);
+        EXPECT_EQ(world.get_property("building"), Json(true));
+    });
+
+const GameTestRegistration BUILD_PERMISSION_ENTITY_PACKETS(
+    "WorldServerTilePackets", "BuildProtectsPlacedObjectsFromWiresSpawnsAndDamage",
+    [](GameTest& fixture) {
+        auto& root = fixture.root();
+        auto created = create_scheduling_world(root);
+        ASSERT_TRUE(created) << created.error().what();
+        auto& world = **created;
+        auto close = make_scope_exit([&] { EXPECT_TRUE(world.close()); });
+        constexpr ConnectionId CLIENT = MIN_CLIENT_CONNECTION_ID;
+        NetCompatibilityRules const rules(OPEN_PROTOCOL_VERSION);
+        Vec2I const left{1018, 1024}, right{1024, 1024}, vacant{1030, 1024};
+        ASSERT_EQ(world.add_client(CLIENT, SpawnTargetPosition(Vec2F(right)), true, false, rules),
+                  true);
+        ASSERT_TRUE(
+            world.handle_incoming_packets(CLIENT,
+                                          {std::make_shared<WorldStartAcknowledgePacket>()}));
+        for (int x = 1015; x < 1035; ++x) {
+            auto& floor = world.modify_server_tile({x, 1023}).value().value().get();
+            floor.foreground = STRUCTURE_MATERIAL_ID;
+            floor.update_collision(CollisionKind::Block);
+        }
+        auto objects = root.content().get<ObjectDatabase>().value();
+        auto config = std::make_shared<ObjectConfig>(*objects->get_config("woodenchair").value());
+        config->smashable = true;
+        config->unbreakable = false;
+        config->health = 1;
+        config->damageTeam = EntityDamageTeam(TeamType::Environment);
+        JsonObject const nodes{{"inputNodes", JsonArray{JsonArray{0, 0}}},
+                               {"outputNodes", JsonArray{JsonArray{0, 0}}}};
+        auto source = Object::create(root, config, nodes).value();
+        auto target = Object::create(root, config, nodes).value();
+        ASSERT_TRUE(source->set_tile_position(left));
+        ASSERT_TRUE(target->set_tile_position(right));
+        ASSERT_TRUE(world.add_entity(source));
+        ASSERT_TRUE(world.add_entity(target));
+        auto placement =
+            objects->create_for_placement(world, "woodenchair", vacant, Direction::Left).value();
+        ASSERT_TRUE(placement);
+        auto id = connection_entity_space(CLIENT).value().first;
+        auto store = placement->net_store(rules).value();
+        auto state = placement->write_net_state(0, rules).value().first;
+        auto spawn = std::make_shared<SpawnEntityPacket>(EntityType::Object, store, state);
+        auto create = std::make_shared<EntityCreatePacket>(EntityType::Object, std::move(store),
+                                                           std::move(state), id);
+        auto destroy =
+            std::make_shared<EntityDestroyPacket>(target->entity_id(), ByteArray{}, true);
+        auto connect =
+            std::make_shared<ConnectWirePacket>(WireConnection{left, 0}, WireConnection{right, 0});
+        WireNode const input{WireDirection::Input, 0};
+        auto disconnect = std::make_shared<DisconnectAllWiresPacket>(right, input);
+        DamageRequest hit{HitType::Hit, DamageType::Damage, 10, {}, id, "test-hit", {}};
+        auto damage = std::make_shared<DamageRequestPacket>(
+            RemoteDamageRequest{id, source->entity_id(), hit});
+
+        world.set_connection_has_permission(CLIENT, WorldPermissionType::Build, false);
+        ASSERT_TRUE(
+            world.handle_incoming_packets(CLIENT, {spawn, create, destroy, connect, damage}));
+        EXPECT_FALSE(world.entity(id));
+        EXPECT_EQ(world.entity(target->entity_id()), target);
+        EXPECT_EQ(source->should_destroy(), false);
+        EXPECT_EQ(target->node_connected(input), false);
+        {
+            OperationScope actor(world, world.connection_origin(CLIENT));
+            ASSERT_TRUE(world.add_entity(placement));
+            ASSERT_TRUE(world.remove_entity(target->entity_id(), true));
+        }
+        EXPECT_FALSE(placement->in_world());
+        EXPECT_TRUE(target->in_world());
+        ASSERT_EQ(world.entity_ids().size(), 2u);
+        ASSERT_TRUE(world.wire(left, 0, right, 0));
+        ASSERT_EQ(target->node_connected(input), true);
+        ASSERT_TRUE(world.handle_incoming_packets(CLIENT, {disconnect}));
+        EXPECT_EQ(target->node_connected(input), true);
+
+        // A client-triggered, server-master projectile uses local combat dispatch,
+        // not a DamageRequest packet. Its first denied hit must not consume cooldown.
+        auto catalog = root.content().get<ProjectileDatabase>().value();
+        auto shot = catalog
+                        ->create_projectile("grenade", JsonObject{{"power", 10},
+                                                                  {"damageType", "Damage"},
+                                                                  {"piercing", true},
+                                                                  {"scripts", JsonArray{}},
+                                                                  {"onlyHitTerrain", false}})
+                        .value();
+        shot->set_initial_position(target->hit_poly().value().value().center());
+        shot->set_initial_velocity({});
+        shot->set_damage_team(EntityDamageTeam(TeamType::Friendly));
+        {
+            OperationScope actor(world, world.connection_origin(CLIENT));
+            ASSERT_TRUE(world.add_entity(shot));
+        }
+        DamageManager combat(world, *WorldServerTestAccess::entity_map(world),
+                             SERVER_CONNECTION_ID);
+        ASSERT_TRUE(combat.update(0));
+        ASSERT_EQ(target->should_destroy(), false);
+        world.set_connection_has_permission(CLIENT, WorldPermissionType::Build, true);
+        ASSERT_TRUE(combat.update(0));
+        EXPECT_EQ(target->should_destroy(), true);
+        ASSERT_TRUE(world.handle_incoming_packets(CLIENT, {disconnect, damage, spawn}));
+        EXPECT_EQ(target->node_connected(input), false);
+        EXPECT_EQ(source->should_destroy(), true);
+        EXPECT_FALSE(world.at_tile<Object>(vacant).value().empty());
+    });
 
 const GameTestRegistration APPLY_TILE_EDITS_RETRY_CHAIN(
     "WorldServerTileEdits", "RetriesSupportChainDespiteTrailingRejections", [](GameTest& fixture) {
@@ -888,7 +1090,9 @@ const GameTestRegistration LAYERED_TILE_DAMAGE_RECOVERY(
                                      blockish_hit(back->get(), 0.375f)),
                   TileDamageResult::Normal);
         // Submit background first; the recovery tick must still destroy foreground first.
-        auto actor = OperationOrigin::client(1).for_player(-2);
+        constexpr ConnectionId CLIENT = MIN_CLIENT_CONNECTION_ID;
+        ASSERT_EQ(world.add_client(CLIENT, SpawnTargetPosition(source), true), true);
+        auto actor = world.connection_origin(CLIENT);
         {
             OperationScope background(world, actor);
             ASSERT_EQ(world.damage_tiles({destroyed}, TileLayer::Background, source,

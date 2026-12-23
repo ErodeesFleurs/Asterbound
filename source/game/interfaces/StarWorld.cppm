@@ -86,6 +86,14 @@ public:
     OperationOrigin operation_origin() const;
     bool origin_active(OperationOrigin const& origin) const;
     EntityId origin_player(OperationOrigin const& origin) const;
+    virtual bool has_world_permission(WorldPermissionType) const {
+        return true;
+    }
+    // Clients cannot resolve the server-side origin of a replicated target.
+    // The authoritative world checks the sender and the target together.
+    virtual bool can_interact_with(Entity const&) const {
+        return true;
+    }
     virtual WorldGeometry geometry() const = 0;
 
     // Update frame counter.  Returns the frame that is *currently* being

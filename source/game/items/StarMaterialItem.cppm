@@ -645,6 +645,10 @@ std::expected<void, StarException> MaterialItem::fire(FireMode mode, bool shifti
     auto itemWorld = world();
     if (!itemWorld)
         return std::unexpected(std::move(itemWorld.error()));
+    if (!itemWorld->get().has_world_permission(WorldPermissionType::Build)) {
+        lastAimPosition_.reset();
+        return {};
+    }
     auto itemOwner = owner();
     if (!itemOwner)
         return std::unexpected(std::move(itemOwner.error()));
@@ -1097,6 +1101,8 @@ std::expected<bool, StarException> MaterialItem::can_place(bool shifting) const 
         auto itemWorld = world();
         if (!itemWorld)
             return std::unexpected(std::move(itemWorld.error()));
+        if (!itemWorld->get().has_world_permission(WorldPermissionType::Build))
+            return false;
         MaterialId material = material_id();
         float radius = calc_radius_(shifting);
         auto aimPosition = itemOwner->get().aim_position();
@@ -1163,6 +1169,8 @@ std::expected<List<PreviewTile>, StarException> MaterialItem::preview_tiles(bool
         auto itemWorld = world();
         if (!itemWorld)
             return std::unexpected(std::move(itemWorld.error()));
+        if (!itemWorld->get().has_world_permission(WorldPermissionType::Build))
+            return result;
         Vec3B light = itemOwner->get().favorite_color().to_rgb();
         auto material = material_id();
         auto color = DEFAULT_MATERIAL_COLOR_VARIANT;

@@ -226,6 +226,8 @@ std::expected<void, StarException> TillingTool::fire(FireMode mode, bool shiftin
     auto itemWorld = world();
     if (!itemWorld)
         return std::unexpected(std::move(itemWorld.error()));
+    if (!itemWorld->get().has_world_permission(WorldPermissionType::Build))
+        return {};
     auto database = root().content().get<MaterialDatabase>();
     if (!database)
         return std::unexpected(std::move(database.error()));

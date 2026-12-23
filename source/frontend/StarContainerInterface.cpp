@@ -325,14 +325,8 @@ ContainerPane::initialize_(std::shared_ptr<WorldClient> worldClient, std::shared
 
         auto callbackContainer = containerInteractor_->open_container();
 
-        if (!callbackContainer) {
-            auto warnResult244 =
-                context().root().logger().warn("rightClickCallback failed in ContainerPane because "
-                                               "we do not have an open container!");
-            if (!warnResult244)
-                return std::unexpected(std::move(warnResult244.error()));
+        if (!callbackContainer)
             return {};
-        }
 
         {
             auto atResult245 = callbackContainer->item_bag()->at(index);
@@ -709,6 +703,8 @@ ContainerPane::create_tooltip(Vec2I const& screenPosition) {
 }
 
 std::expected<void, StarException> ContainerPane::swap_slot_(ItemGridWidget& grid) {
+    if (!containerInteractor_->container_open())
+        return {};
     auto inv = player_->inventory();
     if (context().shift_held()) {
         auto selectedItemResult301 = grid.selected_item();

@@ -458,6 +458,8 @@ std::shared_ptr<WorldTemplate const> WorldClient::current_template() const {
 }
 
 void WorldClient::set_template(Json newTemplate) {
+    if (!has_world_permission(WorldPermissionType::Build))
+        return;
     replication_.packets.push_back(
         std::make_shared<UpdateWorldTemplatePacket>(std::move(newTemplate)));
 }
@@ -693,7 +695,7 @@ WorldClient::can_modify_tile(Vec2I const& pos, TileModification const& modificat
 std::expected<TileModificationList, StarException>
 WorldClient::valid_tile_modifications(TileModificationList const& modificationList,
                                       bool allowEntityOverlap) const {
-    if (!in_world())
+    if (!has_world_permission(WorldPermissionType::Build))
         return TileModificationList{};
     return world_impl::filter_tile_modifications(services().content.capture(), worldState_.entities,
                                                  modificationList, allowEntityOverlap,
@@ -734,7 +736,7 @@ std::expected<TileModificationList, StarException>
 WorldClient::apply_tile_edits_(TileModificationList const& modificationList,
                                bool allowEntityOverlap, std::shared_ptr<Player> const& owner,
                                std::optional<std::reference_wrapper<Item const>> consumed) {
-    if (!in_world() || replication_.drainingItemRequests)
+    if (replication_.drainingItemRequests || !has_world_permission(WorldPermissionType::Build))
         return modificationList;
     auto binding = services().content.pin();
     TileModificationList success, failures;
@@ -858,7 +860,7 @@ WorldClient::replace_tile_edits_(TileModificationList const& modificationList,
                                  TileDamage const& tileDamage, bool applyDamage,
                                  std::shared_ptr<Player> const& owner,
                                  std::optional<std::reference_wrapper<Item const>> consumed) {
-    if (!in_world() || replication_.drainingItemRequests)
+    if (replication_.drainingItemRequests || !has_world_permission(WorldPermissionType::Build))
         return modificationList;
     auto binding = services().content.pin();
     if (!net_compatibility_rules().supports_tile_replacement())
@@ -1418,6 +1420,10 @@ std::expected<void, StarException> WorldClient::add_entity(std::shared_ptr<Entit
             with_entity_context(WorldClientException(
                                     "Cannot add an entity outside an active world"),
                                 *entity, "create"));
+    if (!has_world_permission(WorldPermissionType::Build) && is<TileEntity>(entity))
+        return std::unexpected(
+            with_entity_context(WorldClientException("Building is not permitted in this world"),
+                                *entity, "create"));
     if (entity->client_entity_mode() != ClientEntityMode::ClientSlaveOnly) {
         if (entity->maybe_world())
             return std::unexpected(
@@ -1470,7 +1476,7 @@ std::expected<void, StarException> WorldClient::add_entity(std::shared_ptr<Entit
 std::expected<TileDamageResult, StarException>
 WorldClient::damage_tiles(List<Vec2I> const& pos, TileLayer layer, Vec2F const& sourcePosition,
                           TileDamage const& tileDamage, std::optional<EntityId> sourceEntity) {
-    if (!in_world())
+    if (!has_world_permission(WorldPermissionType::Build))
         return TileDamageResult::None;
 
     // Collect occupied tiles before separating protected tiles.
@@ -1523,12 +1529,12 @@ DungeonId WorldClient::dungeon_id(Vec2I const& pos) const {
 std::expected<bool, StarException> WorldClient::collect_liquid(List<Vec2I> const& tilePositions,
                                                                LiquidId liquidId,
                                                                std::optional<EntityId> collector) {
-    auto binding = services().content.pin();
     // The protocol sends an anonymous GiveItem result to the connection.
-    if (!in_world() || replication_.drainingItemRequests ||
+    if (replication_.drainingItemRequests || !has_world_permission(WorldPermissionType::Build) ||
         (collector && *collector != replication_.clientState->player_id()))
         return false;
 
+    auto binding = services().content.pin();
     auto assets = binding.snapshot().get<Assets>();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
@@ -1586,11 +1592,7 @@ std::expected<bool, StarException> WorldClient::collect_liquid(List<Vec2I> const
 bool WorldClient::has_world_permission(WorldPermissionType permission) const {
     if (!in_world())
         return false;
-    if (permissions_.build || (!headless_ && mainPlayer_->is_admin()))
-        return true;
-    return permissions_.interact &&
-           (permission == WorldPermissionType::Interact ||
-            (permission == WorldPermissionType::Containers && permissions_.containers));
+    return permissions_.allows(permission) || (!headless_ && mainPlayer_->is_admin());
 }
 
 bool WorldClient::is_tile_protected(Vec2I const& pos) const {
@@ -2126,7 +2128,7 @@ std::expected<Json, StarException> WorldClient::get_property(String const& prope
 
 std::expected<void, StarException> WorldClient::set_property(String const& propertyName,
                                                              Json const& property) {
-    if (!in_world()) {
+    if (!has_world_permission(WorldPermissionType::Build)) {
         return {};
     }
 

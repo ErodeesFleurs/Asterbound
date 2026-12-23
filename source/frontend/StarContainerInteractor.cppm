@@ -44,8 +44,7 @@ public:
     // Returns null_entity_id if no container is open
     EntityId open_container_id() const;
 
-    // This does not perform any checks; make sure to check if it is valid if you use it!
-    std::shared_ptr<ContainerEntity> const& open_container() const;
+    std::shared_ptr<ContainerEntity> open_container() const;
 
     [[nodiscard]] std::expected<List<ContainerResult>, StarException> pull_container_results();
     bool has_pending_results() const noexcept {
@@ -67,7 +66,7 @@ private:
     [[nodiscard]] static std::expected<ContainerResult, StarException>
     result_from_item_(std::shared_ptr<Item> const& items);
 
-    mutable std::shared_ptr<ContainerEntity> openContainer_;
+    std::shared_ptr<ContainerEntity> openContainer_;
     List<RpcPromise<ContainerResult>> pendingResults_;
 };
 

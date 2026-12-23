@@ -1517,6 +1517,9 @@ std::expected<LuaCallbacks, StarException> Monster::make_monster_callbacks_() {
 
     auto result205 =
         callbacks.register_callback("setUniqueId", [this](std::optional<String> uniqueId) {
+            if (auto current = maybe_world();
+                current && !current->get().has_world_permission(WorldPermissionType::Build))
+                return;
             set_unique_id(std::move(uniqueId));
         });
     if (!result205)

@@ -18,6 +18,45 @@ Returns whether the script is running on the server or client.
 
 ---
 
+#### `bool` world.havePermission([`String` permission = `"Build"`])
+
+Checks the **current operation** in this world. On the server, a script handling
+a client request uses the initiating client's permissions, not the script host's.
+This also applies to nested calls and deferred work that retains the request.
+Autonomous server operations and administrators have all permissions. An expired
+origin is denied, even if a new connection has taken the same numeric ID.
+
+New connections start with all three permissions enabled. Names are case-sensitive;
+unknown names raise a Lua error.
+
+- `"Build"` allows world edits such as placing blocks and objects, changing
+  liquids or wiring, and setting world properties. It also grants both other
+  permissions, regardless of their individual settings.
+- `"Interact"` allows interaction when Build is off. The server can still allow
+  interaction with entities created by a live client that also lacks Interact.
+- `"Container"` (also `"Containers"`) allows container access when Build is off
+  **only if** Interact is also enabled.
+  Without access, reads behave as if the container were unavailable,
+  `world.entitySnapshot` returns `nil` for that container, and attempted item
+  deposits return the original item. `world.burnContainerContents` also requires
+  Build because it changes the ship's fuel.
+
+Check before consuming items or starting an edit. Denied edits have no effect;
+boolean placement calls return `false` and `world.enqueuePlacement` returns a
+failed promise. On a client the result reflects the latest permissions received
+from the server. OpenStarbound protocol 20 and later carry these updates. Older
+connections default to allowed on the client; the server still decides whether
+an operation succeeds.
+
+#### `ConnectionId` world.permissionConnection()
+
+Returns the local world connection on a client. On the server, returns the
+initiating connection, or `0` for autonomous server work. This is not a player
+entity ID. It identifies the origin even after it has left; **do not** use a
+numeric ID lookup in place of `world.havePermission()` to authorize a request.
+
+---
+
 #### `Maybe<String>` world.name()
 
 Returns the actual current WorldTemplate name on client and server worlds,
@@ -252,6 +291,30 @@ If this is a subworld, requests to unload it.
 ---
 
 The following additional world bindings are available only for scripts running on the server.
+
+---
+
+#### `bool` world.connectionHasPermission(`ConnectionId` connectionId, [`String` permission = `"Build"`])
+
+Returns the effective permission of the connection **currently** in this world.
+The server (`0`) always has permission. An absent client returns `false`.
+Connection IDs must be integral numbers in the world connection ID range.
+
+#### `void` world.setConnectionHasPermission(`ConnectionId` connectionId, `String` permission, `bool` hasPermission)
+
+Changes one setting for this world only. Only autonomous server work can change
+permissions. Calls made on behalf of clients are ignored, even if the client
+has Build or administrator privileges. The main connection and its subworld
+connection share permissions in the same world. Settings are not saved with
+the world or character; a fresh admission starts with the defaults.
+
+For example, to permit interaction but not editing or container access:
+
+```lua
+world.setConnectionHasPermission(id, "Container", false)
+world.setConnectionHasPermission(id, "Interact", true)
+world.setConnectionHasPermission(id, "Build", false)
+```
 
 ---
 

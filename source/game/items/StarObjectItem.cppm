@@ -323,6 +323,11 @@ std::expected<bool, StarException> ObjectItem::place_in_world(FireMode, bool) {
 std::expected<bool, StarException> ObjectItem::placement_in_range_() const {
     if (!initialized())
         return false;
+    auto itemWorld = world();
+    if (!itemWorld)
+        return std::unexpected(std::move(itemWorld.error()));
+    if (!itemWorld->get().has_world_permission(WorldPermissionType::Build))
+        return false;
     auto itemOwner = owner();
     if (!itemOwner)
         return std::unexpected(std::move(itemOwner.error()));

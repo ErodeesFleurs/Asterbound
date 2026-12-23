@@ -37,10 +37,16 @@ import star.object_database;
 import star.world_tiles;
 import star.drawable;
 import star.liquid_types;
+import star.liquids_database;
+import star.wiring;
 import star.set;
 import star.world_geometry;
 import star.item;
 import star.item_database;
+import star.material_item;
+import star.liquid_item;
+import star.object_item;
+import star.preview_tile_tool;
 import star.inventory_types;
 import star.interaction_types;
 import star.player_inventory;
@@ -731,6 +737,166 @@ const GameTestRegistration WORLD_BUILD_PERMISSION(
         auto protect = std::make_shared<UpdateTileProtectionPacket>(world.dungeon_id(target), true);
         ASSERT_TRUE(world.handle_incoming_packets({protect}));
         EXPECT_TRUE(world.is_tile_protected(target));
+    });
+
+const GameTestRegistration DENIED_WORLD_EDITS(
+    "WorldClientTest", "WorldPermissionsRejectEditsWithoutPredictionOrItemRequests",
+    [](GameTest& fixture) {
+        TestClientWorld scene(fixture.root());
+        ASSERT_TRUE(scene.start());
+        auto& world = *scene.world();
+        scene.player().set_admin(false);
+        auto materials = fixture.root().content().get<MaterialDatabase>();
+        auto objects = fixture.root().content().get<ObjectDatabase>();
+        ASSERT_TRUE(materials && objects);
+        auto dirt = (*materials)->material_id("dirt");
+        ASSERT_TRUE(dirt);
+        constexpr LiquidId WATER = 1;
+        Vec2I const target{66, 64}, neighbor{67, 64};
+        NetTile air;
+        air.foreground = EMPTY_MATERIAL_ID;
+        air.background = *dirt;
+        air.collision = CollisionKind::None;
+        auto patch = std::make_shared<TileArrayUpdatePacket>();
+        patch->min = {63, 61};
+        ASSERT_TRUE(patch->array.set_size({7, 7}, air));
+        patch->array(4, 3).liquid = {WATER, 255};
+        auto deny = std::make_shared<WorldPermissionsUpdate>(WorldPermissionType::Build, false);
+        ASSERT_TRUE(world.handle_incoming_packets({patch, deny}));
+        (void)world.get_outgoing_packets();
+
+        PlaceMaterial const placement{TileLayer::Foreground, *dirt, 0,
+                                      TileCollisionOverride::Block};
+        TileModificationList const edits{{target, placement}, {neighbor, PlaceLiquid{WATER, 1.0f}}};
+        auto valid = world.valid_tile_modifications(edits, true);
+        ASSERT_TRUE(valid && valid->empty());
+        auto failures = world.apply_tile_modifications(edits, true);
+        ASSERT_TRUE(failures);
+        EXPECT_EQ(failures->size(), edits.size());
+        TileDamage const hit{TileDamageType::Blockish, 1.0f};
+        auto rejected = world.replace_tiles({{target, placement}}, hit, true);
+        ASSERT_TRUE(rejected);
+        EXPECT_EQ(rejected->size(), 1u);
+        EXPECT_EQ(world.damage_tiles({target}, TileLayer::Background, scene.player().position(),
+                                     hit),
+                  TileDamageResult::None);
+        EXPECT_EQ(world.collect_liquid({neighbor}, WATER), false);
+        world.wire(target, 0, neighbor, 1);
+        world.disconnect_all_wires(target, {WireDirection::Output, 0});
+        ASSERT_TRUE(world.set_property("deniedEdit", 42));
+        world.set_template(JsonObject{});
+        auto object = (*objects)->create_object("woodenchest");
+        ASSERT_TRUE(object);
+        ASSERT_TRUE((*object)->set_tile_position(target));
+        EXPECT_FALSE(world.add_entity(*object));
+        EXPECT_FALSE((*object)->in_world());
+        EXPECT_EQ(world.point_collision(center_of_tile(target)), false);
+        EXPECT_FALSE(world.main_player_handoff_pending());
+        EXPECT_TRUE(world.get_outgoing_packets().empty());
+
+        auto allow = std::make_shared<WorldPermissionsUpdate>(WorldPermissionType::Build, true);
+        ASSERT_TRUE(world.handle_incoming_packets({allow}));
+        world.wire(target, 0, neighbor, 1);
+        world.disconnect_all_wires(target, {WireDirection::Output, 0});
+        auto packets = world.get_outgoing_packets();
+        ASSERT_EQ(packets.size(), 2u);
+        EXPECT_TRUE(is<ConnectWirePacket>(packets[0]));
+        EXPECT_TRUE(is<DisconnectAllWiresPacket>(packets[1]));
+        EXPECT_EQ(world.collect_liquid({neighbor}, WATER), true);
+        EXPECT_TRUE(world.main_player_handoff_pending());
+    });
+
+const GameTestRegistration WORLD_PERMISSION_PLACEMENT(
+    "WorldClientTest", "WorldPermissionsPreserveStacksAndRefundInFlightPlacements",
+    [](GameTest& fixture) {
+        auto& root = fixture.root();
+        TestClientWorld scene(root);
+        ASSERT_TRUE(scene.start());
+        auto& player = scene.player();
+        auto& world = *scene.world();
+        player.set_admin(false);
+        auto items = root.content().get<ItemDatabase>();
+        auto materials = root.content().get<MaterialDatabase>();
+        auto liquids = root.content().get<LiquidsDatabase>();
+        ASSERT_TRUE(items && materials && liquids);
+        auto dirt = (*materials)->material_id("dirt");
+        auto water = (*liquids)->liquid_id("water");
+        ASSERT_TRUE(dirt && water);
+        auto liquid = (*liquids)->liquid_settings(*water);
+        ASSERT_TRUE(liquid && liquid->get().itemDrop);
+        auto material = (*materials)->material_item_drop(*dirt);
+        ASSERT_TRUE(material && *material);
+        Vec2I const target{67, 65};
+        NetTile air;
+        air.foreground = EMPTY_MATERIAL_ID;
+        air.background = *dirt;
+        air.collision = CollisionKind::None;
+        auto patch = std::make_shared<TileArrayUpdatePacket>();
+        patch->min = {63, 61};
+        ASSERT_TRUE(patch->array.set_size({9, 9}, air));
+        ASSERT_TRUE(world.handle_incoming_packets({patch}));
+        (void)world.get_outgoing_packets();
+        player.aim(center_of_tile(target));
+        ASSERT_EQ(player.in_tool_range(), true);
+
+        auto deny = std::make_shared<WorldPermissionsUpdate>(WorldPermissionType::Build, false);
+        auto allow = std::make_shared<WorldPermissionsUpdate>(WorldPermissionType::Build, true);
+        auto checkTile = [&](auto const& item) {
+            ASSERT_TRUE(item);
+            ASSERT_TRUE(item->init(player, ToolHand::Primary));
+            auto uninit = make_scope_exit([&] { EXPECT_TRUE(item->uninit()); });
+            auto descriptor = item->descriptor();
+            auto before = player.has_count_of_item(descriptor, true);
+            ASSERT_TRUE(world.handle_incoming_packets({deny}));
+            EXPECT_EQ(item->can_place(true), false);
+            auto preview = item->preview_tiles(true);
+            ASSERT_TRUE(preview && preview->empty());
+            ASSERT_TRUE(item->fire(FireMode::Primary, true, true));
+            EXPECT_EQ(item->count(), 1u);
+            EXPECT_TRUE(item->ready());
+            EXPECT_TRUE(world.get_outgoing_packets().empty());
+
+            ASSERT_TRUE(world.handle_incoming_packets({allow}));
+            ASSERT_EQ(item->can_place(true), true);
+            ASSERT_TRUE(item->fire(FireMode::Primary, true, true));
+            ASSERT_EQ(item->count(), 0u);
+            auto packets = world.get_outgoing_packets();
+            ASSERT_EQ(packets.size(), 1u);
+            auto submitted = as<ModifyTileListPacket>(packets.front());
+            ASSERT_TRUE(submitted);
+            ASSERT_EQ(submitted->modifications.size(), 1u);
+            auto rejection = std::make_shared<TileModificationFailurePacket>(
+                std::move(submitted->modifications));
+            // The debit preceded revocation. Even a repeated failure refunds only once.
+            ASSERT_TRUE(world.handle_incoming_packets({deny, rejection, rejection}));
+            EXPECT_EQ(player.has_count_of_item(descriptor, true), before + 1);
+            EXPECT_EQ(world.point_collision(center_of_tile(target)), false);
+        };
+        auto block = (*items)->item(material->singular());
+        auto bucket = (*items)->item(liquid->get().itemDrop.singular());
+        ASSERT_TRUE(block && bucket);
+        checkTile(as<MaterialItem>(*block));
+        checkTile(as<LiquidItem>(*bucket));
+
+        auto torch = ItemDescriptor::create("torch");
+        ASSERT_TRUE(torch);
+        auto created = (*items)->item(*torch);
+        ASSERT_TRUE(created);
+        auto object = as<ObjectItem>(*created);
+        ASSERT_TRUE(object);
+        ASSERT_TRUE(object->init(player, ToolHand::Primary));
+        auto uninit = make_scope_exit([&] { EXPECT_TRUE(object->uninit()); });
+        ASSERT_TRUE(world.handle_incoming_packets({deny}));
+        EXPECT_EQ(object->can_place(false), false);
+        EXPECT_EQ(object->place_in_world(FireMode::Primary, false), false);
+        EXPECT_EQ(object->count(), 1u);
+        EXPECT_TRUE(world.get_outgoing_packets().empty());
+        ASSERT_TRUE(world.handle_incoming_packets({allow}));
+        ASSERT_EQ(object->place_in_world(FireMode::Primary, false), true);
+        EXPECT_EQ(object->count(), 0u);
+        auto packets = world.get_outgoing_packets();
+        ASSERT_EQ(packets.size(), 1u);
+        EXPECT_TRUE(is<SpawnEntityPacket>(packets.front()));
     });
 
 const GameTestRegistration TILE_ARRAY_PATCH_AND_RESEND(

@@ -406,6 +406,8 @@ void WorldClient::reset_presentation() {
 }
 
 std::expected<void, StarException> WorldClient::remove_entity(EntityId entityId, bool andDie) {
+    if (!has_world_permission(WorldPermissionType::Build) && is<TileEntity>(entity(entityId)))
+        return {};
     auto binding = services().content.pin();
     return retire_entity_(entityId, andDie);
 }

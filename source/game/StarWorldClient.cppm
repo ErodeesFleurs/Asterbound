@@ -337,7 +337,7 @@ public:
     [[nodiscard]] std::expected<RpcPromise<Json>, StarException>
     send_entity_message(std::variant<EntityId, String> const& entity, String const& message,
                         JsonArray const& args = {}) override;
-    bool has_world_permission(WorldPermissionType permission) const;
+    bool has_world_permission(WorldPermissionType permission) const override;
     bool is_tile_protected(Vec2I const& pos) const override;
     [[nodiscard]] std::expected<StringMap<LuaCallbacks>, StarException>
     lua_thread_callbacks() const override;

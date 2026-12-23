@@ -233,6 +233,11 @@ std::expected<void, StarException> LiquidItem::fire(FireMode mode, bool shifting
                                                     bool edgeTriggered) {
     if (!initialized() || !ready())
         return {};
+    auto itemWorld = world();
+    if (!itemWorld)
+        return std::unexpected(std::move(itemWorld.error()));
+    if (!itemWorld->get().has_world_permission(WorldPermissionType::Build))
+        return {};
     auto itemOwner = owner();
     if (!itemOwner)
         return std::unexpected(std::move(itemOwner.error()));
@@ -259,9 +264,6 @@ std::expected<void, StarException> LiquidItem::fire(FireMode mode, bool shifting
     // Cap the batch before submitting or consuming.
     if (modifications.size() > count())
         modifications.resize(count());
-    auto itemWorld = world();
-    if (!itemWorld)
-        return std::unexpected(std::move(itemWorld.error()));
     auto clientWorld = as_ref<WorldClient>(itemWorld->get());
     auto failed =
         clientWorld
@@ -290,6 +292,11 @@ float LiquidItem::liquid_quantity() const {
 std::expected<List<PreviewTile>, StarException> LiquidItem::preview_tiles(bool shifting) const {
     List<PreviewTile> result;
     if (initialized()) {
+        auto itemWorld = world();
+        if (!itemWorld)
+            return std::unexpected(std::move(itemWorld.error()));
+        if (!itemWorld->get().has_world_permission(WorldPermissionType::Build))
+            return result;
         auto itemOwner = owner();
         if (!itemOwner)
             return std::unexpected(std::move(itemOwner.error()));
@@ -341,6 +348,8 @@ std::expected<bool, StarException> LiquidItem::can_place_at_tile(Vec2I pos) cons
     auto itemWorld = world();
     if (!itemWorld)
         return std::unexpected(std::move(itemWorld.error()));
+    if (itemWorld->get().is_tile_protected(pos))
+        return false;
     auto bgTileMaterial = itemWorld->get().material(pos, TileLayer::Background);
     if (bgTileMaterial != EMPTY_MATERIAL_ID) {
         auto fgTileMaterial = itemWorld->get().material(pos, TileLayer::Foreground);

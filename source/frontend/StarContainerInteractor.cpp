@@ -26,6 +26,7 @@ import star.interactive_entity;
 import star.collision_block;
 import star.tile_entity;
 import star.container_entity;
+import star.world;
 
 import star.container_interactor;
 import star.root;
@@ -42,8 +43,9 @@ ContainerInteractor::open_container(std::shared_ptr<ContainerEntity> containerEn
     }
     openContainer_ = std::move(containerEntity);
     if (openContainer_) {
-        if constexpr (Star::DEBUG_ENABLED) {
-            Star::star_assert_failed((openContainer_->in_world()));
+        if (!container_open()) {
+            openContainer_.reset();
+            return {};
         }
         auto opened = openContainer_->container_open();
         if (!opened) {
@@ -59,25 +61,19 @@ std::expected<void, StarException> ContainerInteractor::close_container() {
 }
 
 bool ContainerInteractor::container_open() const {
-    return open_container_id() != NULL_ENTITY_ID;
+    if (!openContainer_)
+        return false;
+    // Keep the original entity for close_container() even after access is revoked.
+    auto world = openContainer_->maybe_world();
+    return world && world->get().has_world_permission(WorldPermissionType::Containers);
 }
 
 EntityId ContainerInteractor::open_container_id() const {
-    if (openContainer_ && !openContainer_->in_world())
-        openContainer_ = {};
-
-    if (openContainer_)
-        return openContainer_->entity_id();
-
-    return NULL_ENTITY_ID;
+    return container_open() ? openContainer_->entity_id() : NULL_ENTITY_ID;
 }
 
-// Make sure to check if this is valid when you use it!
-std::shared_ptr<ContainerEntity> const& ContainerInteractor::open_container() const {
-    if (openContainer_ && !openContainer_->in_world())
-        openContainer_ = {};
-
-    return openContainer_;
+std::shared_ptr<ContainerEntity> ContainerInteractor::open_container() const {
+    return container_open() ? openContainer_ : nullptr;
 }
 
 std::expected<List<ContainerResult>, StarException> ContainerInteractor::pull_container_results() {

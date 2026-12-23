@@ -58,6 +58,25 @@ import star.world_tiles;
 namespace Star {
 namespace {
 
+// One player can have two routes into the same world. Their admissions
+// remain distinct, but permission changes apply to both while connected.
+ConnectionId paired_connection(ConnectionId id) {
+    if (id >= MIN_CLIENT_CONNECTION_ID && id <= MAX_CLIENT_CONNECTION_ID)
+        return main_to_sub_world_connection_id(id);
+    if (id >= MIN_CLIENT_SUB_WORLD_CONNECTION_ID && id <= MAX_CLIENT_SUB_WORLD_CONNECTION_ID)
+        return sub_world_to_main_connection_id(id);
+    return SERVER_CONNECTION_ID;
+}
+
+// Old peers have no world-wide permission bit. Cover common terrain and
+// reserved IDs without sending all 65536 IDs; enforcement stays server-side.
+constexpr auto LEGACY_PROTECTION = [] {
+    std::array<DungeonId, 10 + NO_DUNGEON_ID - FIRST_META_DUNGEON_ID + 1> ids{};
+    for (std::size_t i = 0; i < ids.size(); ++i)
+        ids[i] = i < 10 ? i : FIRST_META_DUNGEON_ID + i - 10;
+    return ids;
+}();
+
 void write_net_tile(ServerTile const& tile, NetTile& netTile) {
     netTile.foreground = tile.foreground;
     netTile.foregroundHueShift = tile.foregroundHueShift;
@@ -107,6 +126,109 @@ WorldServer::WorldReplication::ClientInfo::create(Root& root, ConnectionId clien
     auto info = std::make_shared<ClientInfo>(clientId, tracker);
     info->clientState = std::move(*state);
     return info;
+}
+
+bool WorldServer::WorldReplication::ClientInfo::masks_protection(DungeonId dungeonId) const {
+    return !admin && !permissions.build &&
+           !clientState->net_compatibility_rules().supports_world_permissions() &&
+           std::ranges::contains(LEGACY_PROTECTION, dungeonId);
+}
+
+void WorldServer::WorldReplication::ClientInfo::start_permissions(WorldStartPacket& packet) const {
+    if (clientState->net_compatibility_rules().supports_world_permissions())
+        packet.permissions = admin ? WorldPermissions{} : permissions;
+    else if (!admin && !permissions.build)
+        for (auto id : LEGACY_PROTECTION)
+            packet.protectedDungeonIds.add(id);
+}
+
+void WorldServer::WorldReplication::ClientInfo::set_permission(
+    WorldPermissionType permission, bool granted, StableHashSet<DungeonId> const& protectedIds) {
+    bool changed = false;
+    switch (permission) {
+        case WorldPermissionType::Build:
+            changed = std::exchange(permissions.build, granted) != granted;
+            break;
+        case WorldPermissionType::Containers:
+            changed = std::exchange(permissions.containers, granted) != granted;
+            break;
+        case WorldPermissionType::Interact:
+            changed = std::exchange(permissions.interact, granted) != granted;
+            break;
+    }
+    if (!changed || admin)
+        return;
+    // addClient runs after publication but before the first drain. Coalesce
+    // changes in the unobserved start packet, never mutate a sent packet.
+    // Only fold into an untouched startup pair. If the hook has already
+    // queued e.g. tile protection changes, preserve their order instead.
+    if (outgoingPackets.size() == 2) {
+        if (auto start = as<WorldStartPacket>(outgoingPackets.front())) {
+            if (!clientState->net_compatibility_rules().supports_world_permissions())
+                start->protectedDungeonIds = protectedIds;
+            start_permissions(*start);
+            return;
+        }
+    }
+    if (clientState->net_compatibility_rules().supports_world_permissions()) {
+        outgoingPackets.push_back(std::make_shared<WorldPermissionsUpdate>(permission, granted));
+    } else if (permission == WorldPermissionType::Build) {
+        for (auto id : LEGACY_PROTECTION)
+            if (!protectedIds.contains(id))
+                outgoingPackets.push_back(
+                    std::make_shared<UpdateTileProtectionPacket>(id, !granted));
+    }
+}
+
+bool WorldServer::connection_has_permission(ConnectionId clientId,
+                                            WorldPermissionType permission) const {
+    if (clientId == SERVER_CONNECTION_ID)
+        return true;
+    auto client = replication_.clients.find(clientId);
+    if (client == replication_.clients.end())
+        client = replication_.clients.find(paired_connection(clientId));
+    return client != replication_.clients.end() && client->second->allows(permission);
+}
+
+void WorldServer::set_connection_has_permission(ConnectionId clientId,
+                                                WorldPermissionType permission, bool granted) {
+    if (clientId == SERVER_CONNECTION_ID || operation_origin().connection() != SERVER_CONNECTION_ID)
+        return;
+    for (auto id : {clientId, paired_connection(clientId)}) {
+        if (auto client = replication_.clients.find(id); client != replication_.clients.end())
+            client->second->set_permission(permission, granted, metadata_.protectedDungeonIds);
+    }
+}
+
+std::optional<std::reference_wrapper<WorldServer::WorldReplication::ClientInfo const>>
+WorldServer::origin_client_(OperationOrigin const& origin) const {
+    // Unlike explicit connection queries, a retired route must never fall
+    // back to a paired route or a new admission with the same numeric ID.
+    auto client = replication_.clients.find(origin.connection());
+    if (client == replication_.clients.end() || !origin.same_session(client->second->origin))
+        return {};
+    return std::cref(*client->second);
+}
+
+bool WorldServer::has_world_permission(WorldPermissionType permission) const {
+    auto origin = operation_origin();
+    if (origin.connection() == SERVER_CONNECTION_ID)
+        return true;
+    auto client = origin_client_(origin);
+    return client && client->get().allows(permission);
+}
+
+bool WorldServer::can_interact_with(Entity const& target) const {
+    auto sender = operation_origin();
+    if (sender.connection() == SERVER_CONNECTION_ID)
+        return true;
+    auto client = origin_client_(sender);
+    if (!client)
+        return false;
+    if (client->get().allows(WorldPermissionType::Interact))
+        return true;
+    auto owner = origin_client_(target.operation_origin());
+    return owner && !owner->get().allows(WorldPermissionType::Interact);
 }
 
 bool WorldServer::WorldReplication::ClientInfo::needs_damage_notification(
@@ -161,10 +283,9 @@ WorldServer::WorldReplication::update_interest(ClientInfo& client, ByteArray con
     return {};
 }
 
-std::expected<bool, StarException>
-WorldServer::WorldReplication::admit(WorldServer& world, ConnectionId clientId,
-                                     Vec2F const& playerStart, bool isLocal, bool isAdmin,
-                                     NetCompatibilityRules netRules, ClientSubWorldId subWorldId) {
+std::expected<bool, StarException> WorldServer::WorldReplication::admit(
+    WorldServer& world, ConnectionId clientId, Vec2F const& playerStart, bool isLocal, bool isAdmin,
+    NetCompatibilityRules netRules, ClientSubWorldId subWorldId, WorldPermissions permissions) {
     auto settings = world.serverConfig_.query(isLocal ? String("interpolationSettings.local")
                                                       : String("interpolationSettings.normal"));
     if (!settings)
@@ -181,6 +302,8 @@ WorldServer::WorldReplication::admit(WorldServer& world, ConnectionId clientId,
     clientInfo->subWorldId = subWorldId;
     clientInfo->local = isLocal;
     clientInfo->admin = isAdmin;
+    auto paired = clients.find(paired_connection(clientId));
+    clientInfo->permissions = paired == clients.end() ? permissions : paired->second->permissions;
     clientInfo->clientState->set_net_compatibility_rules(netRules);
 
     auto result51 = world.worldState_.worldTemplate->weather_layer_at(Vec2I::floor(playerStart));
@@ -234,6 +357,7 @@ WorldServer::WorldReplication::admit(WorldServer& world, ConnectionId clientId,
     worldStartPacket->dungeonIdGravity = world.metadata_.dungeonIdGravity;
     worldStartPacket->dungeonIdBreathable = world.metadata_.dungeonIdBreathable;
     worldStartPacket->protectedDungeonIds = world.metadata_.protectedDungeonIds;
+    clientInfo->start_permissions(*worldStartPacket);
     worldStartPacket->clientId = clientId;
     worldStartPacket->localInterpolationMode = isLocal;
 

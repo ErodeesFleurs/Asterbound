@@ -294,6 +294,10 @@ std::expected<bool, StarException> FarmableObject::harvest() {
     if (!currentWorldResult)
         return std::unexpected(std::move(currentWorldResult.error()));
     auto currentWorld = std::move(*currentWorldResult);
+    // Interaction can harvest without a tile damage request. Check before
+    // granting any loot, consuming the crop or resetting its growth stage.
+    if (!currentWorld.get().has_world_permission(WorldPermissionType::Build))
+        return false;
     auto dropped = [&]() -> std::expected<void, StarException> {
         auto treasureResult = root().content().get<TreasureDatabase>();
         if (!treasureResult)

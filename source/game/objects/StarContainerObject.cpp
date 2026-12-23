@@ -114,6 +114,65 @@ namespace Star {
 
 namespace {
 
+enum class ContainerCommand {
+    StartCrafting,
+    StopCrafting,
+    Burn,
+    Add,
+    Put,
+    Take,
+    Swap,
+    Apply,
+    Consume,
+    ConsumeAt,
+    Clear
+};
+
+constexpr auto CONTAINER_COMMANDS = std::to_array<std::pair<ContainerCommand, std::string_view>>(
+    {{ContainerCommand::StartCrafting, "startCrafting"},
+     {ContainerCommand::StopCrafting, "stopCrafting"},
+     {ContainerCommand::Burn, "burnContainerContents"},
+     {ContainerCommand::Add, "addItems"},
+     {ContainerCommand::Put, "putItems"},
+     {ContainerCommand::Take, "takeItems"},
+     {ContainerCommand::Swap, "swapItems"},
+     {ContainerCommand::Apply, "applyAugment"},
+     {ContainerCommand::Consume, "consumeItems"},
+     {ContainerCommand::ConsumeAt, "consumeItemsAt"},
+     {ContainerCommand::Clear, "clearContainer"}});
+
+Json denied_reply(ContainerCommand command, JsonArray const& args) {
+    // Do not run item builders or touch the bag to refund the original descriptor.
+    switch (command) {
+        case ContainerCommand::Add:
+            return args.get(0);
+        case ContainerCommand::Put:
+            // Older clients sent only the item, omitting the destination slot.
+            if (args.size() == 1 && !args[0].is_type(Json::Type::Int))
+                return args[0];
+            [[fallthrough]];
+        case ContainerCommand::Swap:
+        case ContainerCommand::Apply:
+            return args.get(1);
+        case ContainerCommand::Consume:
+        case ContainerCommand::ConsumeAt:
+            return Json(false);
+        case ContainerCommand::Clear:
+            return JsonArray{};
+        case ContainerCommand::Take:
+        case ContainerCommand::StartCrafting:
+        case ContainerCommand::StopCrafting:
+        case ContainerCommand::Burn:
+            return {};
+    }
+    std::unreachable();
+}
+
+bool can_access_container(Entity const& entity) {
+    auto current = entity.maybe_world();
+    return !current || current->get().has_world_permission(WorldPermissionType::Containers);
+}
+
 bool is_container_recipe(ItemRecipe const& recipe) {
     if (recipe.output.is_empty())
         return false;
@@ -485,235 +544,157 @@ ContainerObject::destroy(std::optional<std::reference_wrapper<RenderCallback>> r
     return {};
 }
 
+std::expected<std::optional<Json>, StarException>
+ContainerObject::denied_message(String const& message, JsonArray const& args) {
+    auto command = maybe_enum_value<CONTAINER_COMMANDS>(message);
+    if (!command)
+        return std::unexpected(std::move(command.error()));
+    if (!*command)
+        return {};
+    return denied_reply(**command, args);
+}
+
 MessageResponseResult ContainerObject::receive_message(ConnectionId sendingConnection,
                                                        String const& message,
                                                        JsonArray const& args) {
-    auto databaseResult = root().content().get<ItemDatabase>();
-    if (!databaseResult)
-        return std::unexpected(std::move(databaseResult.error()));
-    auto database = std::move(*databaseResult);
-    auto start = message.equals_ignore_case("startCrafting");
-    if (!start)
-        return std::unexpected(std::move(start.error()));
-    if (*start) {
-        if (auto started = start_crafting(); !started)
-            return std::unexpected(std::move(started.error()));
-        return ChainableJsonMessageResponse(Json());
+    auto command = PerfectEnumMap<CONTAINER_COMMANDS>::find_value(message.utf8());
+    auto denied = [&]() -> MessageResponseResult {
+        if (!command)
+            return {};
+        return ChainableJsonMessageResponse(denied_reply(*command, args));
+    };
+    auto current = maybe_world();
+    if (!current)
+        return denied();
+    auto& host = current->get();
+    // Packets already carry the admission and actor. For direct remote dispatch,
+    // bind a live sender, but never replace a stale or different client origin.
+    std::optional<OperationScope> sender;
+    if (sendingConnection != SERVER_CONNECTION_ID && host.is_server()) {
+        auto caller = host.operation_origin().connection();
+        if (caller == SERVER_CONNECTION_ID) {
+            auto origin = host.connection_origin(sendingConnection);
+            if (origin.connection() != sendingConnection)
+                return denied();
+            sender.emplace(host, std::move(origin));
+        } else if (caller != sendingConnection) {
+            return denied();
+        }
     }
-    auto stop = message.equals_ignore_case("stopCrafting");
-    if (!stop)
-        return std::unexpected(std::move(stop.error()));
-    if (*stop) {
-        if (auto stopped = stop_crafting(); !stopped)
-            return std::unexpected(std::move(stopped.error()));
-        return ChainableJsonMessageResponse(Json());
+    if (!command)
+        return Object::receive_message(sendingConnection, message, args);
+    if (!host.has_world_permission(WorldPermissionType::Containers))
+        return denied();
+
+    auto slot = [&]() -> std::optional<std::size_t> {
+        if (args.empty())
+            return {};
+        auto index = args[0].as<std::uint64_t>();
+        if (!index || *index >= items_->size())
+            return {};
+        return *index;
+    };
+    switch (*command) {
+        case ContainerCommand::StartCrafting:
+        case ContainerCommand::StopCrafting:
+        case ContainerCommand::Burn:
+            {
+                std::expected<void, StarException> result;
+                if (*command == ContainerCommand::StartCrafting)
+                    result = start_crafting();
+                else if (*command == ContainerCommand::StopCrafting)
+                    result = stop_crafting();
+                else
+                    result = burn_container_contents();
+                if (!result)
+                    return std::unexpected(std::move(result.error()));
+                return ChainableJsonMessageResponse(Json());
+            }
+        case ContainerCommand::Add:
+        case ContainerCommand::Put:
+        case ContainerCommand::Swap:
+        case ContainerCommand::Apply:
+            {
+                auto const add = *command == ContainerCommand::Add;
+                auto index = add ? std::optional<std::size_t>{} : slot();
+                if (args.size() < (add ? 1u : 2u) || (!add && !index))
+                    return denied();
+                auto descriptor = ItemDescriptor::create(args[add ? 0 : 1]);
+                if (!descriptor)
+                    return denied();
+                auto database = root().content().get<ItemDatabase>();
+                if (!database)
+                    return std::unexpected(std::move(database.error()));
+                auto item = (*database)->item(std::move(*descriptor));
+                if (!item)
+                    return std::unexpected(std::move(item.error()));
+                std::expected<std::shared_ptr<Item>, StarException> result;
+                if (add) {
+                    result = do_add_items_(*item);
+                } else if (*command == ContainerCommand::Put) {
+                    result = do_put_items_(*index, *item);
+                } else if (*command == ContainerCommand::Apply) {
+                    result = do_apply_augment_(*index, *item);
+                } else {
+                    auto combine = args.get(2).opt<bool>();
+                    if (!combine)
+                        return denied();
+                    result = do_swap_items_(*index, *item, combine->value_or(true));
+                }
+                if (!result)
+                    return std::unexpected(std::move(result.error()));
+                return ChainableJsonMessageResponse(item_safe_descriptor(*result).to_json());
+            }
+        case ContainerCommand::Take:
+        case ContainerCommand::ConsumeAt:
+            {
+                auto index = slot();
+                if (!index || args.size() < 2)
+                    return denied();
+                auto count = args[1].as<std::uint64_t>();
+                if (!count)
+                    return denied();
+                if (*command == ContainerCommand::ConsumeAt) {
+                    auto consumed = do_consume_items_(*index, *count);
+                    if (!consumed)
+                        return std::unexpected(std::move(consumed.error()));
+                    return ChainableJsonMessageResponse(Json(*consumed));
+                }
+                auto taken = do_take_items_(*index, *count);
+                if (!taken)
+                    return std::unexpected(std::move(taken.error()));
+                return ChainableJsonMessageResponse(item_safe_descriptor(*taken).to_json());
+            }
+        case ContainerCommand::Consume:
+            {
+                if (args.empty())
+                    return denied();
+                auto descriptor = ItemDescriptor::create(args[0]);
+                if (!descriptor)
+                    return denied();
+                auto consumed = do_consume_items_(*descriptor);
+                if (!consumed)
+                    return std::unexpected(std::move(consumed.error()));
+                return ChainableJsonMessageResponse(Json(*consumed));
+            }
+        case ContainerCommand::Clear:
+            {
+                auto items = do_clear_container_();
+                if (!items)
+                    return std::unexpected(std::move(items.error()));
+                JsonArray result;
+                result.reserve(items->size());
+                for (auto const& item : *items)
+                    result.push_back(item_safe_descriptor(item).to_json());
+                return ChainableJsonMessageResponse(std::move(result));
+            }
     }
-    auto matches2Result = message.equals_ignore_case("burnContainerContents");
-    if (!matches2Result)
-        return std::unexpected(std::move(matches2Result.error()));
-    auto matches2 = std::move(*matches2Result);
-    if (matches2) {
-        auto operation3 = burn_container_contents();
-        if (!operation3)
-            return std::unexpected(std::move(operation3.error()));
-        return ChainableJsonMessageResponse(Json());
-    }
-    auto matches3Result = message.equals_ignore_case("addItems");
-    if (!matches3Result)
-        return std::unexpected(std::move(matches3Result.error()));
-    auto matches3 = std::move(*matches3Result);
-    if (matches3) {
-        auto itemArgResult = args.at(0);
-        if (!itemArgResult)
-            return std::unexpected(std::move(itemArgResult.error()));
-        auto itemArg = std::move(*itemArgResult);
-        auto itemResult = database->from_json(itemArg.get());
-        if (!itemResult)
-            return std::unexpected(std::move(itemResult.error()));
-        auto item = std::move(*itemResult);
-        auto resultResult = do_add_items_(item);
-        if (!resultResult)
-            return std::unexpected(std::move(resultResult.error()));
-        auto result = std::move(*resultResult);
-        return ChainableJsonMessageResponse(item_safe_descriptor(result).to_json());
-    }
-    auto matches4Result = message.equals_ignore_case("putItems");
-    if (!matches4Result)
-        return std::unexpected(std::move(matches4Result.error()));
-    auto matches4 = std::move(*matches4Result);
-    if (matches4) {
-        auto slotArgResult = args.at(0);
-        if (!slotArgResult)
-            return std::unexpected(std::move(slotArgResult.error()));
-        auto slotArg = std::move(*slotArgResult);
-        auto slotResult = slotArg.get().as<std::uint64_t>();
-        if (!slotResult)
-            return std::unexpected(std::move(slotResult.error()));
-        auto slot = std::move(*slotResult);
-        auto itemArgResult = args.at(1);
-        if (!itemArgResult)
-            return std::unexpected(std::move(itemArgResult.error()));
-        auto itemArg = std::move(*itemArgResult);
-        auto itemResult = database->from_json(itemArg.get());
-        if (!itemResult)
-            return std::unexpected(std::move(itemResult.error()));
-        auto item = std::move(*itemResult);
-        auto resultResult = do_put_items_(slot, item);
-        if (!resultResult)
-            return std::unexpected(std::move(resultResult.error()));
-        auto result = std::move(*resultResult);
-        return ChainableJsonMessageResponse(item_safe_descriptor(result).to_json());
-    }
-    auto matches5Result = message.equals_ignore_case("takeItems");
-    if (!matches5Result)
-        return std::unexpected(std::move(matches5Result.error()));
-    auto matches5 = std::move(*matches5Result);
-    if (matches5) {
-        auto slotArgResult = args.at(0);
-        if (!slotArgResult)
-            return std::unexpected(std::move(slotArgResult.error()));
-        auto slotArg = std::move(*slotArgResult);
-        auto slotResult = slotArg.get().as<std::uint64_t>();
-        if (!slotResult)
-            return std::unexpected(std::move(slotResult.error()));
-        auto slot = std::move(*slotResult);
-        auto countArgResult = args.at(1);
-        if (!countArgResult)
-            return std::unexpected(std::move(countArgResult.error()));
-        auto countArg = std::move(*countArgResult);
-        auto countResult = countArg.get().as<std::uint64_t>();
-        if (!countResult)
-            return std::unexpected(std::move(countResult.error()));
-        auto count = std::move(*countResult);
-        auto resultResult = do_take_items_(slot, count);
-        if (!resultResult)
-            return std::unexpected(std::move(resultResult.error()));
-        auto result = std::move(*resultResult);
-        return ChainableJsonMessageResponse(item_safe_descriptor(result).to_json());
-    }
-    auto matches6Result = message.equals_ignore_case("swapItems");
-    if (!matches6Result)
-        return std::unexpected(std::move(matches6Result.error()));
-    auto matches6 = std::move(*matches6Result);
-    if (matches6) {
-        auto slotArgResult = args.at(0);
-        if (!slotArgResult)
-            return std::unexpected(std::move(slotArgResult.error()));
-        auto slotArg = std::move(*slotArgResult);
-        auto slotResult = slotArg.get().as<std::uint64_t>();
-        if (!slotResult)
-            return std::unexpected(std::move(slotResult.error()));
-        auto slot = std::move(*slotResult);
-        auto itemArgResult = args.at(1);
-        if (!itemArgResult)
-            return std::unexpected(std::move(itemArgResult.error()));
-        auto itemArg = std::move(*itemArgResult);
-        auto itemResult = database->from_json(itemArg.get());
-        if (!itemResult)
-            return std::unexpected(std::move(itemResult.error()));
-        auto item = std::move(*itemResult);
-        auto combineArg = args.get(2);
-        auto combineResult = combineArg.opt<bool>();
-        if (!combineResult)
-            return std::unexpected(std::move(combineResult.error()));
-        auto combine = std::move(*combineResult);
-        auto resultResult = do_swap_items_(slot, item, combine.value_or(true));
-        if (!resultResult)
-            return std::unexpected(std::move(resultResult.error()));
-        auto result = std::move(*resultResult);
-        return ChainableJsonMessageResponse(item_safe_descriptor(result).to_json());
-    }
-    auto matches7Result = message.equals_ignore_case("applyAugment");
-    if (!matches7Result)
-        return std::unexpected(std::move(matches7Result.error()));
-    auto matches7 = std::move(*matches7Result);
-    if (matches7) {
-        auto slotArgResult = args.at(0);
-        if (!slotArgResult)
-            return std::unexpected(std::move(slotArgResult.error()));
-        auto slotArg = std::move(*slotArgResult);
-        auto slotResult = slotArg.get().as<std::uint64_t>();
-        if (!slotResult)
-            return std::unexpected(std::move(slotResult.error()));
-        auto slot = std::move(*slotResult);
-        auto itemArgResult = args.at(1);
-        if (!itemArgResult)
-            return std::unexpected(std::move(itemArgResult.error()));
-        auto itemArg = std::move(*itemArgResult);
-        auto itemResult = database->from_json(itemArg.get());
-        if (!itemResult)
-            return std::unexpected(std::move(itemResult.error()));
-        auto item = std::move(*itemResult);
-        auto resultResult = do_apply_augment_(slot, item);
-        if (!resultResult)
-            return std::unexpected(std::move(resultResult.error()));
-        auto result = std::move(*resultResult);
-        return ChainableJsonMessageResponse(item_safe_descriptor(result).to_json());
-    }
-    auto matches8Result = message.equals_ignore_case("consumeItems");
-    if (!matches8Result)
-        return std::unexpected(std::move(matches8Result.error()));
-    auto matches8 = std::move(*matches8Result);
-    if (matches8) {
-        auto descriptorArgResult = args.at(0);
-        if (!descriptorArgResult)
-            return std::unexpected(std::move(descriptorArgResult.error()));
-        auto descriptorArg = std::move(*descriptorArgResult);
-        auto descriptorResult = ItemDescriptor::create(descriptorArg.get());
-        if (!descriptorResult)
-            return std::unexpected(std::move(descriptorResult.error()));
-        auto descriptor = std::move(*descriptorResult);
-        auto resultResult = do_consume_items_(descriptor);
-        if (!resultResult)
-            return std::unexpected(std::move(resultResult.error()));
-        auto result = std::move(*resultResult);
-        return ChainableJsonMessageResponse(Json(result));
-    }
-    auto matches9Result = message.equals_ignore_case("consumeItemsAt");
-    if (!matches9Result)
-        return std::unexpected(std::move(matches9Result.error()));
-    auto matches9 = std::move(*matches9Result);
-    if (matches9) {
-        auto slotArgResult = args.at(0);
-        if (!slotArgResult)
-            return std::unexpected(std::move(slotArgResult.error()));
-        auto slotArg = std::move(*slotArgResult);
-        auto slotResult = slotArg.get().as<std::uint64_t>();
-        if (!slotResult)
-            return std::unexpected(std::move(slotResult.error()));
-        auto slot = std::move(*slotResult);
-        auto countArgResult = args.at(1);
-        if (!countArgResult)
-            return std::unexpected(std::move(countArgResult.error()));
-        auto countArg = std::move(*countArgResult);
-        auto countResult = countArg.get().as<std::uint64_t>();
-        if (!countResult)
-            return std::unexpected(std::move(countResult.error()));
-        auto count = std::move(*countResult);
-        auto resultResult = do_consume_items_(slot, count);
-        if (!resultResult)
-            return std::unexpected(std::move(resultResult.error()));
-        auto result = std::move(*resultResult);
-        return ChainableJsonMessageResponse(Json(result));
-    }
-    auto matches10Result = message.equals_ignore_case("clearContainer");
-    if (!matches10Result)
-        return std::unexpected(std::move(matches10Result.error()));
-    auto matches10 = std::move(*matches10Result);
-    if (matches10) {
-        auto itemsResult = do_clear_container_();
-        if (!itemsResult)
-            return std::unexpected(std::move(itemsResult.error()));
-        auto items = std::move(*itemsResult);
-        JsonArray result;
-        for (auto const& item : items)
-            result.push_back(item_safe_descriptor(item).to_json());
-        return ChainableJsonMessageResponse(std::move(result));
-    }
-    return Object::receive_message(sendingConnection, message, args);
+    std::unreachable();
 }
 
 std::expected<InteractAction, StarException> ContainerObject::interact(InteractRequest const&) {
+    if (!can_access_container(*this))
+        return InteractAction{};
     return InteractAction(InteractActionType::OpenContainer, entity_id(), Json());
 }
 
@@ -773,10 +754,15 @@ std::expected<ItemDescriptor, StarException> ContainerObject::icon_item() const 
 }
 
 std::shared_ptr<ItemBag const> ContainerObject::item_bag() const {
+    // A pane can still hold its original grid during the revocation frame.
+    if (!can_access_container(*this))
+        return std::make_shared<ItemBag>(root(), items_->size());
     return items_;
 }
 
 std::expected<void, StarException> ContainerObject::container_open() {
+    if (!can_access_container(*this))
+        return {};
     auto frameConfigResult = config_value("openFrameIndex", 2);
     if (!frameConfigResult)
         return std::unexpected(std::move(frameConfigResult.error()));
@@ -800,6 +786,12 @@ std::expected<void, StarException> ContainerObject::container_open() {
 }
 
 std::expected<void, StarException> ContainerObject::container_close() {
+    // Lua closes require access. The local pane must still release an existing
+    // open after permissions change; this only affects its local animation.
+    if (auto current = maybe_world();
+        current && current->get().is_server() &&
+        !current->get().has_world_permission(WorldPermissionType::Containers))
+        return {};
     --count_;
     if (count_ <= 0) {
         count_ = 0;
@@ -810,6 +802,8 @@ std::expected<void, StarException> ContainerObject::container_close() {
 
 std::expected<RpcPromise<std::shared_ptr<Item>>, StarException>
 ContainerObject::add_items(std::shared_ptr<Item> const& items) {
+    if (!can_access_container(*this))
+        return RpcPromise<std::shared_ptr<Item>>::make_fulfilled(items);
     if (is_slave()) {
         auto currentWorldResult = world();
         if (!currentWorldResult)
@@ -843,6 +837,8 @@ ContainerObject::add_items(std::shared_ptr<Item> const& items) {
 
 std::expected<RpcPromise<std::shared_ptr<Item>>, StarException>
 ContainerObject::put_items(std::size_t pos, std::shared_ptr<Item> const& items) {
+    if (!can_access_container(*this))
+        return RpcPromise<std::shared_ptr<Item>>::make_fulfilled(items);
     if (is_slave()) {
         auto currentWorldResult = world();
         if (!currentWorldResult)
@@ -850,7 +846,7 @@ ContainerObject::put_items(std::size_t pos, std::shared_ptr<Item> const& items) 
         auto currentWorld = std::move(*currentWorldResult);
         auto promiseResult =
             currentWorld.get().send_entity_message(entity_id(), "putItems",
-                                                   {item_safe_descriptor(items).to_json()});
+                                                   {pos, item_safe_descriptor(items).to_json()});
         if (!promiseResult)
             return std::unexpected(std::move(promiseResult.error()));
         auto promise = std::move(*promiseResult);
@@ -876,6 +872,8 @@ ContainerObject::put_items(std::size_t pos, std::shared_ptr<Item> const& items) 
 
 std::expected<RpcPromise<std::shared_ptr<Item>>, StarException>
 ContainerObject::take_items(std::size_t slot, std::size_t count) {
+    if (!can_access_container(*this))
+        return RpcPromise<std::shared_ptr<Item>>::make_fulfilled({});
     if (is_slave()) {
         auto currentWorldResult = world();
         if (!currentWorldResult)
@@ -908,6 +906,8 @@ ContainerObject::take_items(std::size_t slot, std::size_t count) {
 
 std::expected<RpcPromise<std::shared_ptr<Item>>, StarException>
 ContainerObject::swap_items(std::size_t slot, std::shared_ptr<Item> const& items, bool tryCombine) {
+    if (!can_access_container(*this))
+        return RpcPromise<std::shared_ptr<Item>>::make_fulfilled(items);
     if (is_slave()) {
         auto currentWorldResult = world();
         if (!currentWorldResult)
@@ -942,6 +942,8 @@ ContainerObject::swap_items(std::size_t slot, std::shared_ptr<Item> const& items
 
 std::expected<RpcPromise<std::shared_ptr<Item>>, StarException>
 ContainerObject::apply_augment(std::size_t slot, std::shared_ptr<Item> const& augment) {
+    if (!can_access_container(*this))
+        return RpcPromise<std::shared_ptr<Item>>::make_fulfilled(augment);
     if (is_slave()) {
         auto currentWorldResult = world();
         if (!currentWorldResult)
@@ -975,6 +977,8 @@ ContainerObject::apply_augment(std::size_t slot, std::shared_ptr<Item> const& au
 
 std::expected<RpcPromise<bool>, StarException>
 ContainerObject::consume_items(ItemDescriptor const& descriptor) {
+    if (!can_access_container(*this))
+        return RpcPromise<bool>::make_fulfilled(false);
     if (is_slave()) {
         auto currentWorldResult = world();
         if (!currentWorldResult)
@@ -996,6 +1000,8 @@ ContainerObject::consume_items(ItemDescriptor const& descriptor) {
 
 std::expected<RpcPromise<bool>, StarException> ContainerObject::consume_items(std::size_t pos,
                                                                               std::size_t count) {
+    if (!can_access_container(*this))
+        return RpcPromise<bool>::make_fulfilled(false);
     if (is_slave()) {
         auto currentWorldResult = world();
         if (!currentWorldResult)
@@ -1017,6 +1023,8 @@ std::expected<RpcPromise<bool>, StarException> ContainerObject::consume_items(st
 
 std::expected<RpcPromise<List<std::shared_ptr<Item>>>, StarException>
 ContainerObject::clear_container() {
+    if (!can_access_container(*this))
+        return RpcPromise<List<std::shared_ptr<Item>>>::make_fulfilled({});
     if (is_slave()) {
         auto currentWorldResult = world();
         if (!currentWorldResult)
@@ -1060,10 +1068,12 @@ ContainerObject::clear_container() {
 }
 
 bool ContainerObject::is_crafting() const {
-    return crafting_.get();
+    return crafting_.get() && can_access_container(*this);
 }
 
 std::expected<void, StarException> ContainerObject::start_crafting() {
+    if (!can_access_container(*this))
+        return {};
     if (is_slave()) {
         auto currentWorld = world();
         if (!currentWorld)
@@ -1091,6 +1101,8 @@ std::expected<void, StarException> ContainerObject::start_crafting() {
 }
 
 std::expected<void, StarException> ContainerObject::stop_crafting() {
+    if (!can_access_container(*this))
+        return {};
     if (is_slave()) {
         auto currentWorld = world();
         if (!currentWorld)
@@ -1121,6 +1133,11 @@ std::expected<void, StarException> ContainerObject::burn_container_contents() {
     if (!currentWorld)
         return std::unexpected(std::move(currentWorld.error()));
     auto& ship = currentWorld->get();
+    // Crediting ship.fuel is a world property write. A container-only grant
+    // must not let the deduction succeed while that write is denied.
+    if (!ship.has_world_permission(WorldPermissionType::Containers) ||
+        !ship.has_world_permission(WorldPermissionType::Build))
+        return {};
     if (is_slave()) {
         if (auto sent = ship.send_entity_message(entity_id(), "burnContainerContents"); !sent)
             return std::unexpected(std::move(sent.error()));

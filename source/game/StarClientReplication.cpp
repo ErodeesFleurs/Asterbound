@@ -55,6 +55,8 @@ import star.entity_message_promise_queue;
 import star.interpolation_tracker;
 import star.interaction_types;
 import star.interactive_entity;
+import star.tile_entity;
+import star.container_entity;
 import star.entity_factory;
 import star.projectile;
 import star.networked_animator;
@@ -260,7 +262,10 @@ WorldClient::ClientReplication::request_drops(ClientScene const& scene, Json con
 
 std::expected<void, StarException> WorldClient::resend_entity(EntityId entityId) {
     auto binding = services().content.pin();
-    return replication_.resend(binding.snapshot(), worldState_.entities->entity(entityId));
+    auto entity = worldState_.entities->entity(entityId);
+    if (!has_world_permission(WorldPermissionType::Build) && is<TileEntity>(entity))
+        return {};
+    return replication_.resend(binding.snapshot(), entity);
 }
 
 std::expected<void, StarException>
@@ -520,8 +525,11 @@ WorldClient::interact(InteractRequest const& request) {
         return RpcPromise<InteractAction>::make_failed("not initialized in world");
     }
 
-    if (auto target = worldState_.entities->entity(request.targetId);
-        target && target->is_master()) {
+    auto target = worldState_.entities->entity(request.targetId);
+    if (!has_world_permission(WorldPermissionType::Containers) && is<ContainerEntity>(target))
+        return RpcPromise<InteractAction>::make_failed("Container access denied");
+    // Only the server knows which other clients' entities are also restricted.
+    if (target && target->is_master()) {
         if (auto interactive = as<InteractiveEntity>(target)) {
             auto action = interactive->interact(request);
             if (!action)
@@ -579,6 +587,8 @@ WorldClient::BroadcastCallback& WorldClient::broadcast_callback() {
 }
 
 void WorldClient::disconnect_all_wires(Vec2I wireEntityPosition, WireNode const& node) {
+    if (!has_world_permission(WorldPermissionType::Build))
+        return;
     replication_.packets.push_back(
         std::make_shared<DisconnectAllWiresPacket>(wireEntityPosition, node));
 }
@@ -591,6 +601,8 @@ void WorldClient::wire(Vec2I const& outputPosition, std::size_t outputIndex,
 }
 
 void WorldClient::connect_wire(WireConnection const& output, WireConnection const& input) {
+    if (!has_world_permission(WorldPermissionType::Build))
+        return;
     replication_.packets.push_back(std::make_shared<ConnectWirePacket>(output, input));
 }
 

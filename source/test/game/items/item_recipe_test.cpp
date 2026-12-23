@@ -42,6 +42,13 @@ import star.world;
 import star.lua;
 import star.container_entity;
 import star.container_object;
+import star.interaction_types;
+import star.lua_components;
+import star.message_types;
+import star.net_compatibility;
+import star.net_packets;
+import star.rpc_promise;
+import star.warping;
 import star.object;
 import star.tile_entity;
 import star.treasure;
@@ -120,6 +127,168 @@ const GameTestRegistration
             JsonObject{{"input", JsonArray{"invalidrecipecurrency"}}, {"output", "dirtmaterial"}});
         fixture.check(!invalid && invalid.error().is<RecipeException>(),
                       "fallback is not a currency");
+    });
+
+const GameTestRegistration CONTAINER_PERMISSIONS(
+    "ItemTest", "ContainerRevocationProtectsHeldHandlesAndRefundsLegacyTransfers",
+    [](GameTest& fixture) {
+        auto& root = fixture.root();
+        auto storage = File::ephemeral_file(root.random());
+        ASSERT_TRUE(storage);
+        auto created = WorldServer::create(root, {2048, 2048}, std::move(*storage));
+        ASSERT_TRUE(created) << created.error().what();
+        auto& world = **created;
+        auto close = make_scope_exit([&] {
+            for (auto client : world.client_ids())
+                EXPECT_TRUE(world.remove_client(client));
+            EXPECT_TRUE(world.close());
+        });
+        constexpr ConnectionId CLIENT = MIN_CLIENT_CONNECTION_ID;
+        constexpr EntityId CHEST = 43;
+        ASSERT_EQ(world.add_client(CLIENT, SpawnTargetPosition(Vec2F(1024, 1024)), false, false,
+                                   NetCompatibilityRules(18u)),
+                  true);
+        ASSERT_TRUE(
+            world.handle_incoming_packets(CLIENT,
+                                          {std::make_shared<WorldStartAcknowledgePacket>()}));
+        auto objects = root.content().get<ObjectDatabase>();
+        auto database = root.content().get<ItemDatabase>();
+        ASSERT_TRUE(objects && database);
+        auto object =
+            (*objects)->create_object("woodenchest", JsonObject{{"slotCount", 3},
+                                                                {"scripts", JsonArray{}},
+                                                                {"initialItems", Json()},
+                                                                {"treasurePools", Json()}});
+        ASSERT_TRUE(object);
+        auto chest = as<ContainerObject>(*object);
+        ASSERT_TRUE(chest);
+        ASSERT_TRUE(chest->set_tile_position({1024, 1024}));
+        ASSERT_TRUE(world.add_entity(chest, CHEST));
+        ASSERT_TRUE(chest->eval_script(R"(
+            message.setHandler("probe", function() return world.containerSize(43) or "handled" end)
+        )"));
+        auto stock =
+            inventory_test_item(**database, "plantfibre", 4, JsonObject{{"fuelAmount", 3}});
+        auto deposit = inventory_test_item(**database, "dirtmaterial", 2, JsonObject{{"grade", 7}});
+        ASSERT_TRUE(stock && *stock && deposit && *deposit);
+        ASSERT_TRUE(chest->put_items(0, *stock));
+        ASSERT_TRUE(world.set_property("ship.maxFuel", 100));
+        ASSERT_TRUE(world.set_property("ship.fuel", 0));
+        auto offered = (*deposit)->descriptor().to_json();
+        auto original = (*stock)->descriptor();
+
+        LuaStoredEntityScript caller(root);
+        auto stop = make_scope_exit([&] { EXPECT_TRUE(caller.uninit()); });
+        ASSERT_TRUE(caller.init(world));
+        auto admission = world.connection_origin(CLIENT);
+        {
+            OperationScope operation(world, admission);
+            auto held = caller.eval<bool>(R"(
+                chest = world.entity(43)
+                return chest:containerSize() == 3 and world.containerItemAt(43, 0).count == 4
+            )");
+            ASSERT_TRUE(held) << held.error().what();
+            ASSERT_TRUE(held->value_or(false));
+        }
+        world.set_connection_has_permission(CLIENT, WorldPermissionType::Build, false);
+        world.set_connection_has_permission(CLIENT, WorldPermissionType::Containers, false);
+        auto direct = chest->receive_message(CLIENT, "takeItems", {0, 1});
+        ASSERT_TRUE(direct && *direct);
+        ASSERT_TRUE(std::holds_alternative<Json>(**direct));
+        EXPECT_TRUE(std::get<Json>(**direct).is_null());
+        {
+            OperationScope operation(world, admission);
+            auto denied = caller.eval<bool>(R"(
+                local item = {name="dirtmaterial",count=2,parameters={grade=7}}
+                return not world.containerOpen(43) and not chest:containerClose()
+                    and chest:containerSize() == nil and world.containerItems(43) == nil
+                    and world.entitySnapshot(43) == nil and chest:containerItemAt(0) == nil
+                    and world.containerAvailable(43, item) == nil
+                    and chest:containerItemsFitWhere(item) == nil
+                    and not world.containerConsumeAt(43, 0, 1)
+                    and chest:containerTakeAll() == nil and world.containerTakeAt(43, 0) == nil
+                    and world.containerSwapItems(43, item, 0).parameters.grade == 7
+                    and chest:containerPutItemsAt(item, 1).count == 2
+            )");
+            ASSERT_TRUE(denied) << denied.error().what();
+            EXPECT_TRUE(denied->value_or(false));
+            auto action = chest->interact({});
+            ASSERT_TRUE(action);
+            EXPECT_EQ(action->type, InteractActionType::None);
+            EXPECT_FALSE(chest->item_bag()->item_slots()[0]);
+            auto expectItem = [&](auto promise, std::shared_ptr<Item> const& expected) {
+                ASSERT_TRUE(promise);
+                ASSERT_EQ(promise->finished(), true);
+                auto result = promise->result();
+                ASSERT_TRUE(result && *result);
+                EXPECT_EQ(**result, expected);
+            };
+            expectItem(chest->add_items(*deposit), *deposit);
+            expectItem(chest->put_items(1, *deposit), *deposit);
+            expectItem(chest->swap_items(0, *deposit), *deposit);
+            expectItem(chest->apply_augment(0, *deposit), *deposit);
+            expectItem(chest->take_items(0), {});
+            auto forwarded = world.send_entity_message(CHEST, "addItems", {offered});
+            ASSERT_TRUE(forwarded);
+            auto refund = forwarded->result();
+            ASSERT_TRUE(refund && *refund);
+            EXPECT_EQ(**refund, offered);
+        }
+
+        auto packet = [&](String const& name, JsonArray args, Json expected) {
+            auto request = std::make_shared<EntityMessagePacket>(CHEST, name, std::move(args),
+                                                                 Uuid(root.random()));
+            auto sent = world.handle_incoming_packets(CLIENT, {request});
+            ASSERT_TRUE(sent) << sent.error().what();
+            auto packets = world.get_outgoing_packets(CLIENT);
+            ASSERT_TRUE(packets);
+            unsigned replies = 0;
+            for (auto const& response : *packets) {
+                if (auto reply = as<EntityMessageResponsePacket>(response);
+                    reply && reply->uuid == request->uuid) {
+                    ++replies;
+                    ASSERT_TRUE(reply->response);
+                    EXPECT_EQ(*reply->response, expected);
+                }
+            }
+            EXPECT_EQ(replies, 1u);
+        };
+        packet("probe", {}, "handled");
+        packet("AdDiTeMs", {offered}, offered);
+        packet("putItems", {offered}, offered);
+        packet("putItems", {1, offered}, offered);
+        packet("swapItems", {0, offered, false}, offered);
+        packet("applyAugment", {0, offered}, offered);
+        packet("consumeItems", {original.to_json()}, false);
+        packet("consumeItemsAt", {0, 1}, false);
+        packet("takeItems", {0, 1}, Json());
+        packet("clearContainer", {}, JsonArray{});
+        packet("burnContainerContents", {}, Json());
+        packet("takeItems", {}, Json());
+        world.set_connection_has_permission(CLIENT, WorldPermissionType::Containers, true);
+        packet("burnContainerContents", {}, Json());
+        packet("putItems", {1, offered}, Json());
+        packet("takeItems", {1, 2}, offered);
+        world.set_connection_has_permission(CLIENT, WorldPermissionType::Interact, false);
+        packet("swapItems", {0, offered}, offered);
+        EXPECT_EQ(world.get_property("ship.fuel"), Json(0));
+        EXPECT_EQ((*stock)->descriptor(), original);
+        EXPECT_EQ((*deposit)->descriptor().to_json(), offered);
+        EXPECT_EQ(chest->item_bag()->item_slots()[0], *stock);
+        EXPECT_FALSE(chest->item_bag()->item_slots()[1]);
+        world.set_connection_has_permission(CLIENT, WorldPermissionType::Build, true);
+        {
+            // A different admission with the same numeric ID cannot borrow the grant.
+            OperationScope stale(world, OperationOrigin::client(CLIENT));
+            auto take = chest->receive_message(CLIENT, "takeItems", {0, 1});
+            ASSERT_TRUE(take && *take);
+            ASSERT_TRUE(std::holds_alternative<Json>(**take));
+            EXPECT_TRUE(std::get<Json>(**take).is_null());
+        }
+        EXPECT_EQ((*stock)->descriptor(), original);
+        packet("putItems", {1, offered}, Json());
+        ASSERT_TRUE(chest->item_bag()->item_slots()[1]);
+        EXPECT_EQ(chest->item_bag()->item_slots()[1]->descriptor().to_json(), offered);
     });
 
 const GameTestRegistration CONTAINER_FUEL_BURN(

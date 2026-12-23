@@ -221,6 +221,13 @@ std::expected<void, StarException>
 DamageManager::update_entity_(EntityHandle causing, Entity& causingEntity, QueryBuffer& buffer) {
     auto& world = world_.get();
     auto const causingId = causing.id;
+    // Server-master projectiles can outlive the launching character. Use the
+    // emitter's admission through both the query and the hit callbacks, never
+    // the untrusted or recycled sourceEntityId from a damage source.
+    std::optional<OperationScope> operation;
+    if (connectionId_ == SERVER_CONNECTION_ID &&
+        causingEntity.operation_origin().connection() != SERVER_CONNECTION_ID)
+        operation.emplace(causingEntity);
     // Keep the entire source snapshot alive through hit callbacks. A nested
     // damage pass owns a separate QueryBuffer, including its projectile list.
     List<DamageSource> owned;
@@ -590,6 +597,10 @@ std::expected<void, StarException> DamageManager::query_hit_(DamageSource const&
             !entities.contains(candidate.handle, EntityMap::Capability::DamageReceiver) ||
             !source.team.can_damage(target.damage_state().team,
                                     candidate.handle.id == source.sourceEntityId))
+            continue;
+        if (connectionId_ == SERVER_CONNECTION_ID &&
+            entities.contains(candidate.handle, EntityMap::Capability::Tile) &&
+            !world.has_world_permission(WorldPermissionType::Build))
             continue;
         auto hit = damage_callback(target, "queryHit", [&] { return query(candidate); });
         if (!hit)

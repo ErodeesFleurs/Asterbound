@@ -258,6 +258,8 @@ std::expected<void, StarException> MiningTool::fire(FireMode mode, bool shifting
         auto itemWorld = world();
         if (!itemWorld)
             return std::unexpected(std::move(itemWorld.error()));
+        if (!itemWorld->get().has_world_permission(WorldPermissionType::Build))
+            return {};
         bool used = false;
         int radius = !shifting ? blockRadius_ : altBlockRadius_;
         String blockSound;
@@ -551,6 +553,8 @@ std::expected<void, StarException> HarvestingTool::fire(FireMode mode, bool shif
         auto itemWorld = world();
         if (!itemWorld)
             return std::unexpected(std::move(itemWorld.error()));
+        if (!itemWorld->get().has_world_permission(WorldPermissionType::Build))
+            return {};
         auto layer = mode == FireMode::Primary ? TileLayer::Foreground : TileLayer::Background;
         auto aimPosition = itemOwner->get().aim_position();
         if (!aimPosition)
@@ -836,6 +840,8 @@ std::expected<List<PreviewTile>, StarException> BeamMiningTool::preview_tiles(bo
     auto worldp = world();
     if (!worldp)
         return std::unexpected(std::move(worldp.error()));
+    if (!worldp->get().has_world_permission(WorldPermissionType::Build))
+        return result;
     bool inRange = ownerp->get().is_admin();
     if (!inRange) {
         auto range = ownerp->get().in_tool_range();
@@ -907,6 +913,8 @@ std::expected<void, StarException> BeamMiningTool::fire(FireMode mode, bool shif
     if (!worldResult)
         return std::unexpected(std::move(worldResult.error()));
     auto& worldp = worldResult->get();
+    if (!worldp.has_world_permission(WorldPermissionType::Build))
+        return {};
     auto ownerResult = owner();
     if (!ownerResult)
         return std::unexpected(std::move(ownerResult.error()));
@@ -1185,6 +1193,8 @@ PaintingBeamTool::preview_tiles(bool shifting) const {
     if (!worldResult)
         return std::unexpected(std::move(worldResult.error()));
     auto& worldp = worldResult->get();
+    if (!worldp.has_world_permission(WorldPermissionType::Build))
+        return result;
     Vec3B light = Color::PALETTE_WHITE.to_rgb();
     bool inRange = ownerp.is_admin();
     if (!inRange) {
@@ -1251,6 +1261,8 @@ std::expected<void, StarException> PaintingBeamTool::fire(FireMode mode, bool sh
         if (!worldResult)
             return std::unexpected(std::move(worldResult.error()));
         auto& worldp = worldResult->get();
+        if (!worldp.has_world_permission(WorldPermissionType::Build))
+            return {};
         auto ownerResult = owner();
         if (!ownerResult)
             return std::unexpected(std::move(ownerResult.error()));

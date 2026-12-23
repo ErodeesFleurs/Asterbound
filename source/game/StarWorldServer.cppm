@@ -74,6 +74,7 @@ class WorldClientState;
 struct Packet;
 struct RemoteDamageNotification;
 struct TileArrayUpdatePacket;
+struct WorldStartPacket;
 
 class Player;
 class Sky;
@@ -229,6 +230,11 @@ public:
 
     ConnectionId connection() const override;
     OperationOrigin connection_origin(ConnectionId clientId) const override;
+    bool has_world_permission(WorldPermissionType permission) const override;
+    bool can_interact_with(Entity const& target) const override;
+    bool connection_has_permission(ConnectionId clientId, WorldPermissionType permission) const;
+    void set_connection_has_permission(ConnectionId clientId, WorldPermissionType permission,
+                                       bool granted);
     WorldGeometry geometry() const override;
     std::uint64_t current_step() const override;
     std::optional<std::reference_wrapper<platformer_a_star::NavigationQueue>>
@@ -624,6 +630,10 @@ private:
             ClientInfo(ConnectionId clientId, InterpolationTracker const& tracker);
 
             bool needs_damage_notification(RemoteDamageNotification const& rdn) const;
+            bool masks_protection(DungeonId dungeonId) const;
+            void start_permissions(WorldStartPacket& packet) const;
+            void set_permission(WorldPermissionType permission, bool granted,
+                                StableHashSet<DungeonId> const& protectedIds);
 
             ConnectionId clientId;
             OperationOrigin const origin;
@@ -637,6 +647,10 @@ private:
             bool detached = false;
             bool local;
             bool admin;
+            WorldPermissions permissions;
+            bool allows(WorldPermissionType permission) const {
+                return admin || permissions.allows(permission);
+            }
 
             List<std::shared_ptr<Packet>> outgoingPackets;
 
@@ -726,7 +740,8 @@ private:
 
         [[nodiscard]] std::expected<bool, StarException>
         admit(WorldServer& world, ConnectionId clientId, Vec2F const& playerStart, bool isLocal,
-              bool isAdmin, NetCompatibilityRules netRules, ClientSubWorldId subWorldId);
+              bool isAdmin, NetCompatibilityRules netRules, ClientSubWorldId subWorldId,
+              WorldPermissions permissions);
         [[nodiscard]] std::expected<List<std::shared_ptr<Packet>>, StarException>
         disconnect(ConnectionId clientId, ClientInfo& info);
         [[nodiscard]] std::expected<List<std::shared_ptr<Packet>>, StarException>
@@ -757,6 +772,12 @@ private:
 
     OperationOrigin client_operation_(WorldReplication::ClientInfo const& client,
                                       EntityId playerId) const;
+    std::optional<std::reference_wrapper<WorldReplication::ClientInfo const>>
+    origin_client_(OperationOrigin const& origin) const;
+    [[nodiscard]] std::expected<bool, StarException>
+    add_client_(ConnectionId clientId, SpawnTarget const& spawnTarget, bool isLocal, bool isAdmin,
+                NetCompatibilityRules netRules, ClientSubWorldId subWorldId,
+                WorldPermissions permissions);
 
     using ServerTileGetter =
         std::function<std::expected<std::reference_wrapper<ServerTile const>, StarException>(

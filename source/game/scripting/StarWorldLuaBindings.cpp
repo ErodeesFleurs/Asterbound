@@ -767,7 +767,8 @@ std::expected<LuaTable, StarException> EntityQuery::run(World& world, LuaEngine&
 
         if (callScript) {
             auto scriptedEntity = as_ref<ScriptedEntity>(entity);
-            if (!scriptedEntity || !scriptedEntity->get().is_master())
+            if (!scriptedEntity || !scriptedEntity->get().is_master() ||
+                !world.can_interact_with(entity))
                 return false;
 
             auto scriptResult = scriptedEntity->get().dispatch_script(*callScript, callScriptArgs);
@@ -1044,6 +1045,35 @@ entity_line_query(World& world, LuaEngine& engine, Vec2F const& point1, Vec2F co
     return query.run<EntityT>(world, engine, options, selector);
 }
 
+static bool can_build(World const& world) {
+    return world.has_world_permission(WorldPermissionType::Build);
+}
+
+static std::expected<WorldPermissionType, StarException>
+world_permission(std::optional<String> const& name) {
+    if (!name || *name == "Build")
+        return WorldPermissionType::Build;
+    if (*name == "Container" || *name == "Containers")
+        return WorldPermissionType::Containers;
+    if (*name == "Interact")
+        return WorldPermissionType::Interact;
+    return std::unexpected(StarException::format("Unknown world permission '{}'", *name));
+}
+
+// Lua's ordinary ConnectionId conversion narrows integers and truncates floats.
+static std::expected<ConnectionId, StarException> permission_connection(LuaValue const& value) {
+    if (std::holds_alternative<LuaInt>(value)) {
+        auto id = std::get<LuaInt>(value);
+        if (id >= 0 && id <= MAX_CLIENT_SUB_WORLD_CONNECTION_ID)
+            return static_cast<ConnectionId>(id);
+    } else if (std::holds_alternative<LuaFloat>(value)) {
+        auto id = std::get<LuaFloat>(value);
+        if (id >= 0 && id <= MAX_CLIENT_SUB_WORLD_CONNECTION_ID && id == std::trunc(id))
+            return static_cast<ConnectionId>(id);
+    }
+    return std::unexpected(StarException("Invalid world connection ID"));
+}
+
 // Thread-safe callbacks that can be used from any thread under the world
 [[nodiscard]] std::expected<LuaCallbacks, StarException>
 make_world_thread_callbacks(SpatialLogger& debug, World& world) {
@@ -1065,6 +1095,17 @@ make_world_callbacks(World& world, LuaCallbacks callbacks) {
     if (auto result = add_world_entity_callbacks(callbacks, world); !result)
         return std::unexpected(std::move(result.error()));
     if (auto result = add_world_collision_callbacks(callbacks, world); !result)
+        return std::unexpected(std::move(result.error()));
+
+    if (auto result =
+            callbacks.register_callback("havePermission",
+                                        [&world](std::optional<String> const& name) {
+                                            return world_permission(name).transform(
+                                                [&world](auto type) {
+                                                    return world.has_world_permission(type);
+                                                });
+                                        });
+        !result)
         return std::unexpected(std::move(result.error()));
 
     if (auto result = callbacks.register_callback_with_signature<
@@ -1416,6 +1457,10 @@ make_world_callbacks(World& world, LuaCallbacks callbacks) {
         return std::unexpected(std::move(result.error()));
 
     if (auto clientWorld = as_ref<WorldClient>(world)) {
+        if (auto result = callbacks.register_callback("permissionConnection",
+                                                      [&world]() { return world.connection(); });
+            !result)
+            return std::unexpected(std::move(result.error()));
         if (auto result = callbacks.register_callback("inWorld",
                                                       [clientWorld]() {
                                                           return clientWorld->get().in_world();
@@ -1533,6 +1578,8 @@ make_world_callbacks(World& world, LuaCallbacks callbacks) {
         if (auto result = callbacks.register_callback("setTemplate",
                                                       [clientWorld](Json worldTemplate)
                                                           -> std::expected<void, StarException> {
+                                                          if (!can_build(clientWorld->get()))
+                                                              return {};
                                                           clientWorld->get().set_template(
                                                               std::move(worldTemplate));
                                                           return {};
@@ -1546,6 +1593,8 @@ make_world_callbacks(World& world, LuaCallbacks callbacks) {
                                                           Vec2I inputPosition,
                                                           std::size_t inputIndex)
                                                 -> std::expected<void, StarException> {
+                                                if (!can_build(clientWorld->get()))
+                                                    return {};
                                                 clientWorld->get().wire(outputPosition, outputIndex,
                                                                         inputPosition, inputIndex);
                                                 return {};
@@ -1558,6 +1607,55 @@ make_world_callbacks(World& world, LuaCallbacks callbacks) {
         if (auto result = callbacks.register_callback("isClient", []() { return false; }); !result)
             return std::unexpected(std::move(result.error()));
         if (auto result = callbacks.register_callback("isServer", []() { return true; }); !result)
+            return std::unexpected(std::move(result.error()));
+
+        if (auto result =
+                callbacks.register_callback("permissionConnection",
+                                            [&world]() {
+                                                return world.operation_origin().connection();
+                                            });
+            !result)
+            return std::unexpected(std::move(result.error()));
+        if (auto result =
+                callbacks
+                    .register_callback("connectionHasPermission",
+                                       [&server =
+                                            serverWorld->get()](LuaValue const& connection,
+                                                                std::optional<String> const& name)
+                                           -> std::expected<bool, StarException> {
+                                           auto id = permission_connection(connection);
+                                           if (!id)
+                                               return std::unexpected(std::move(id.error()));
+                                           auto type = world_permission(name);
+                                           if (!type)
+                                               return std::unexpected(std::move(type.error()));
+                                           return server.connection_has_permission(*id, *type);
+                                       });
+            !result)
+            return std::unexpected(std::move(result.error()));
+        if (auto result =
+                callbacks
+                    .register_callback("setConnectionHasPermission",
+                                       [&server = serverWorld->get()](LuaValue const& connection,
+                                                                      String name,
+                                                                      LuaValue const& allowed)
+                                           -> std::expected<void, StarException> {
+                                           auto id = permission_connection(connection);
+                                           if (!id)
+                                               return std::unexpected(std::move(id.error()));
+                                           auto type = world_permission(std::move(name));
+                                           if (!type)
+                                               return std::unexpected(std::move(type.error()));
+                                           if (!std::holds_alternative<LuaBoolean>(allowed))
+                                               return std::unexpected(StarException(
+                                                   "Expected a boolean permission value"));
+                                           server
+                                               .set_connection_has_permission(*id, *type,
+                                                                              std::get<LuaBoolean>(
+                                                                                  allowed));
+                                           return {};
+                                       });
+            !result)
             return std::unexpected(std::move(result.error()));
 
         if (auto result =
@@ -1755,12 +1853,12 @@ make_world_callbacks(World& world, LuaCallbacks callbacks) {
                                                                              });
             !result)
             return std::unexpected(std::move(result.error()));
-        if (auto result =
-                callbacks.register_callback_with_signature<
-                    void, double>("setSkyTime",
-                                  [serverWorld](double skyTime) {
-                                      return serverWorld->get().sky()->set_epoch_time(skyTime);
-                                  });
+        if (auto result = callbacks.register_callback_with_signature<
+                          void, double>("setSkyTime",
+                                        [serverWorld](double skyTime) {
+                                            if (can_build(serverWorld->get()))
+                                                serverWorld->get().sky()->set_epoch_time(skyTime);
+                                        });
             !result)
             return std::unexpected(std::move(result.error()));
 
@@ -1770,11 +1868,12 @@ make_world_callbacks(World& world, LuaCallbacks callbacks) {
                                                       });
             !result)
             return std::unexpected(std::move(result.error()));
-        if (auto result = callbacks.register_callback("setExpiryTime",
-                                                      [serverWorld](float expiryTime) {
-                                                          return serverWorld->get().set_expiry_time(
-                                                              expiryTime);
-                                                      });
+        if (auto result =
+                callbacks.register_callback("setExpiryTime",
+                                            [serverWorld](float expiryTime) {
+                                                if (can_build(serverWorld->get()))
+                                                    serverWorld->get().set_expiry_time(expiryTime);
+                                            });
             !result)
             return std::unexpected(std::move(result.error()));
 
@@ -1785,6 +1884,8 @@ make_world_callbacks(World& world, LuaCallbacks callbacks) {
                                                           Vec2I inputPosition,
                                                           std::size_t inputIndex)
                                                 -> std::expected<void, StarException> {
+                                                if (!can_build(serverWorld->get()))
+                                                    return {};
                                                 return serverWorld->get().wire(outputPosition,
                                                                                outputIndex,
                                                                                inputPosition,
@@ -1817,12 +1918,15 @@ make_world_callbacks(World& world, LuaCallbacks callbacks) {
                                             });
             !result)
             return std::unexpected(std::move(result.error()));
-        if (auto result = callbacks.register_callback("setUniverseFlag",
-                                                      [serverWorld](String flagName) {
-                                                          return serverWorld->get()
-                                                              .universe_settings()
-                                                              ->set_flag(flagName);
-                                                      });
+        if (auto result =
+                callbacks.register_callback("setUniverseFlag",
+                                            [&server = serverWorld->get()](String const& flagName)
+                                                -> std::expected<void, StarException> {
+                                                if (!can_build(server))
+                                                    return {};
+                                                return server.universe_settings()->set_flag(
+                                                    flagName);
+                                            });
             !result)
             return std::unexpected(std::move(result.error()));
         if (auto result = callbacks.register_callback("universeFlags",
@@ -1846,6 +1950,8 @@ make_world_callbacks(World& world, LuaCallbacks callbacks) {
                                             [serverWorld](String dungeonName, Vec2I position,
                                                           std::optional<DungeonId> dungeonId)
                                                 -> std::expected<bool, StarException> {
+                                                if (!can_build(serverWorld->get()))
+                                                    return false;
                                                 return serverWorld->get().place_dungeon(dungeonName,
                                                                                         position,
                                                                                         dungeonId);
@@ -1857,6 +1963,8 @@ make_world_callbacks(World& world, LuaCallbacks callbacks) {
                                             [serverWorld](String dungeonName, Vec2I position,
                                                           std::optional<DungeonId> dungeonId)
                                                 -> std::expected<bool, StarException> {
+                                                if (!can_build(serverWorld->get()))
+                                                    return false;
                                                 return serverWorld->get().place_dungeon(dungeonName,
                                                                                         position,
                                                                                         dungeonId,
@@ -1867,83 +1975,108 @@ make_world_callbacks(World& world, LuaCallbacks callbacks) {
 
         if (auto result =
                 callbacks.register_callback("addBiomeRegion",
-                                            [serverWorld](Vec2I position, String biomeName,
-                                                          String subBlockSelector, int width) {
-                                                return serverWorld->get()
-                                                    .add_biome_region(position, biomeName,
-                                                                      subBlockSelector, width);
+                                            [&server = serverWorld->get()](Vec2I position,
+                                                                           String const& biome,
+                                                                           String const& selector,
+                                                                           int width)
+                                                -> std::expected<void, StarException> {
+                                                if (!can_build(server))
+                                                    return {};
+                                                return server.add_biome_region(position, biome,
+                                                                               selector, width);
                                             });
             !result)
             return std::unexpected(std::move(result.error()));
-        if (auto result = callbacks.register_callback("expandBiomeRegion",
-                                                      [serverWorld](Vec2I position, int width) {
-                                                          return serverWorld->get()
-                                                              .expand_biome_region(position, width);
-                                                      });
+        if (auto result =
+                callbacks.register_callback("expandBiomeRegion",
+                                            [&server = serverWorld->get()](Vec2I position,
+                                                                           int width)
+                                                -> std::expected<void, StarException> {
+                                                if (!can_build(server))
+                                                    return {};
+                                                return server.expand_biome_region(position, width);
+                                            });
             !result)
             return std::unexpected(std::move(result.error()));
-
-        if (auto result = callbacks.register_callback("pregenerateAddBiome",
-                                                      [serverWorld](Vec2I position, int width) {
-                                                          return serverWorld->get()
-                                                              .pregenerate_add_biome(position,
-                                                                                     width);
-                                                      });
+        if (auto result =
+                callbacks.register_callback("pregenerateAddBiome",
+                                            [&server = serverWorld->get()](Vec2I position,
+                                                                           int width)
+                                                -> std::expected<bool, StarException> {
+                                                if (!can_build(server))
+                                                    return false;
+                                                return server.pregenerate_add_biome(position,
+                                                                                    width);
+                                            });
             !result)
             return std::unexpected(std::move(result.error()));
-        if (auto result = callbacks.register_callback("pregenerateExpandBiome",
-                                                      [serverWorld](Vec2I position, int width) {
-                                                          return serverWorld->get()
-                                                              .pregenerate_expand_biome(position,
-                                                                                        width);
-                                                      });
+        if (auto result =
+                callbacks.register_callback("pregenerateExpandBiome",
+                                            [&server = serverWorld->get()](Vec2I position,
+                                                                           int width)
+                                                -> std::expected<bool, StarException> {
+                                                if (!can_build(server))
+                                                    return false;
+                                                return server.pregenerate_expand_biome(position,
+                                                                                       width);
+                                            });
             !result)
             return std::unexpected(std::move(result.error()));
-
         if (auto result =
                 callbacks.register_callback("setLayerEnvironmentBiome",
-                                            [serverWorld](Vec2I position) {
-                                                return serverWorld->get()
-                                                    .set_layer_environment_biome(position);
+                                            [&server = serverWorld->get()](Vec2I position)
+                                                -> std::expected<void, StarException> {
+                                                if (!can_build(server))
+                                                    return {};
+                                                return server.set_layer_environment_biome(position);
                                             });
             !result)
             return std::unexpected(std::move(result.error()));
-
-        if (auto result = callbacks.register_callback("setPlanetType",
-                                                      [serverWorld](String planetType,
-                                                                    String primaryBiomeName) {
-                                                          return serverWorld->get()
-                                                              .set_planet_type(planetType,
-                                                                               primaryBiomeName);
-                                                      });
+        if (auto result =
+                callbacks.register_callback("setPlanetType",
+                                            [&server = serverWorld->get()](String const& type,
+                                                                           String const& biome)
+                                                -> std::expected<void, StarException> {
+                                                if (!can_build(server))
+                                                    return {};
+                                                return server.set_planet_type(type, biome);
+                                            });
             !result)
             return std::unexpected(std::move(result.error()));
-
-        if (auto result = callbacks.register_callback("setDungeonGravity",
-                                                      [serverWorld](DungeonId dungeonId,
-                                                                    std::optional<float> gravity) {
-                                                          return serverWorld->get()
-                                                              .set_dungeon_gravity(dungeonId,
-                                                                                   gravity);
-                                                      });
+        if (auto result =
+                callbacks.register_callback("setDungeonGravity",
+                                            [&server =
+                                                 serverWorld->get()](DungeonId dungeonId,
+                                                                     std::optional<float> gravity)
+                                                -> std::expected<void, StarException> {
+                                                if (!can_build(server))
+                                                    return {};
+                                                return server.set_dungeon_gravity(dungeonId,
+                                                                                  gravity);
+                                            });
             !result)
             return std::unexpected(std::move(result.error()));
-
         if (auto result =
                 callbacks.register_callback("setDungeonBreathable",
-                                            [serverWorld](DungeonId dungeonId,
-                                                          std::optional<bool> breathable) {
-                                                return serverWorld->get()
-                                                    .set_dungeon_breathable(dungeonId, breathable);
+                                            [&server =
+                                                 serverWorld->get()](DungeonId dungeonId,
+                                                                     std::optional<bool> breathable)
+                                                -> std::expected<void, StarException> {
+                                                if (!can_build(server))
+                                                    return {};
+                                                return server.set_dungeon_breathable(dungeonId,
+                                                                                     breathable);
                                             });
             !result)
             return std::unexpected(std::move(result.error()));
-
         if (auto result =
                 callbacks.register_callback("setDungeonId",
-                                            [serverWorld](RectI tileRegion, DungeonId dungeonId) {
-                                                return serverWorld->get().set_dungeon_id(tileRegion,
-                                                                                         dungeonId);
+                                            [&server = serverWorld->get()](RectI tileRegion,
+                                                                           DungeonId dungeonId)
+                                                -> std::expected<void, StarException> {
+                                                if (!can_build(server))
+                                                    return {};
+                                                return server.set_dungeon_id(tileRegion, dungeonId);
                                             });
             !result)
             return std::unexpected(std::move(result.error()));
@@ -1954,6 +2087,9 @@ make_world_callbacks(World& world, LuaCallbacks callbacks) {
                                                                         std::optional<DungeonId> id)
                                                 -> std::expected<RpcPromise<Vec2I>, StarException> {
                                                 auto& server = serverWorld->get();
+                                                if (!can_build(server))
+                                                    return RpcPromise<Vec2I>::make_failed(
+                                                        "Build permission denied");
                                                 List<BiomeItemDistribution> distributions;
                                                 distributions.reserve(configs.size());
                                                 for (auto const& config : configs) {
@@ -1983,6 +2119,8 @@ make_world_callbacks(World& world, LuaCallbacks callbacks) {
                 callbacks.register_callback("setTemplate",
                                             [serverWorld](Json worldTemplate)
                                                 -> std::expected<void, StarException> {
+                                                if (!can_build(serverWorld->get()))
+                                                    return {};
                                                 auto newTemplateResult =
                                                     WorldTemplate::create(serverWorld->get().root(),
                                                                           worldTemplate);
@@ -3112,19 +3250,21 @@ std::expected<void, StarException> add_world_environment_callbacks(LuaCallbacks&
         !result)
         return std::unexpected(std::move(result.error()));
 
-    if (auto result = callbacks.register_callback_with_signature<
-                      bool, List<Vec2I>, String, Vec2F, String, float, std::optional<unsigned>,
-                      std::optional<EntityId>>("damageTiles",
-                                               [&world](List<Vec2I> const& positions,
-                                                        String const& layer, Vec2F const& source,
-                                                        String const& type, float damage,
-                                                        std::optional<unsigned> const& harvestLevel,
-                                                        std::optional<EntityId> sourceEntity) {
-                                                   return world_environment_callbacks::
-                                                       damage_tiles(world, positions, layer, source,
-                                                                    type, damage, harvestLevel,
-                                                                    sourceEntity);
-                                               });
+    if (auto result =
+            callbacks.register_callback_with_signature<
+                bool, List<Vec2I>, String, Vec2F, String, float, std::optional<unsigned>,
+                std::optional<EntityId>>("damageTiles",
+                                         [&world](List<Vec2I> const& positions, String const& layer,
+                                                  Vec2F const& source, String const& type,
+                                                  float damage,
+                                                  std::optional<unsigned> const& harvestLevel,
+                                                  std::optional<EntityId> sourceEntity) {
+                                             if (!can_build(world))
+                                                 return std::expected<bool, StarException>(false);
+                                             return world_environment_callbacks::
+                                                 damage_tiles(world, positions, layer, source, type,
+                                                              damage, harvestLevel, sourceEntity);
+                                         });
         !result)
         return std::unexpected(std::move(result.error()));
     if (auto result = callbacks.register_callback_with_signature<
@@ -3161,6 +3301,8 @@ std::expected<void, StarException> add_world_environment_callbacks(LuaCallbacks&
                       [&world](List<Vec2I> const& positions, String const& layer,
                                String const& material, std::optional<int> const& hue,
                                bool enableDrops) {
+                          if (!can_build(world))
+                              return std::expected<bool, StarException>(false);
                           return world_environment_callbacks::replace_materials(world, positions,
                                                                                 layer, material,
                                                                                 hue, enableDrops);
@@ -3776,6 +3918,8 @@ std::expected<bool, StarException>
 world_callbacks::place_object(World& world, String const& objectType, Vec2I const& worldPosition,
                               std::optional<int> const& objectDirection,
                               Json const& objectParameters) {
+    if (!can_build(world))
+        return false;
     auto binding = world.services().content.pin();
     auto objectDatabaseResult = binding.snapshot().get<ObjectDatabase>();
     if (!objectDatabaseResult)
@@ -4105,6 +4249,8 @@ std::expected<Json, StarException> world_callbacks::get_property(World& world, S
 
 std::expected<void, StarException> world_callbacks::set_property(World& world, String const& arg1,
                                                                  Json const& arg2) {
+    if (!can_build(world))
+        return {};
     return world.set_property(arg1, arg2);
 }
 
@@ -4131,12 +4277,16 @@ std::expected<bool, StarException> world_environment_callbacks::spawn_liquid(Wor
                                                                              Vec2F const& position,
                                                                              LiquidId liquid,
                                                                              float quantity) {
+    if (!can_build(world))
+        return false;
     return world.modify_tile(Vec2I::floor(position),
                              PlaceLiquid{.liquid = liquid, .liquidLevel = quantity}, true);
 }
 
 std::expected<std::optional<LiquidLevel>, StarException>
 world_environment_callbacks::destroy_liquid(World& world, Vec2F const& position) {
+    if (!can_build(world))
+        return {};
     auto liquidLevel = world.liquid_level(Vec2I::floor(position));
     if (liquidLevel.liquid != EMPTY_LIQUID_ID) {
         auto modifiedResult =
@@ -4194,6 +4344,8 @@ std::expected<String, StarException> server_world_callbacks::id(WorldServer& wor
 
 std::expected<bool, StarException> server_world_callbacks::break_object(WorldServer& world,
                                                                         EntityId arg1, bool arg2) {
+    if (!can_build(world))
+        return false;
     if (auto entity = world.get<Object>(arg1)) {
         bool smash = arg2;
         if (auto operation = entity->break_object(smash); !operation)
@@ -4220,9 +4372,9 @@ std::expected<bool, StarException> server_world_callbacks::region_active(WorldSe
 
 std::expected<void, StarException>
 server_world_callbacks::set_tile_protection(WorldServer& world, DungeonId arg1, bool arg2) {
-    DungeonId dungeonId = arg1;
-    bool isProtected = arg2;
-    return world.set_tile_protection(dungeonId, isProtected);
+    if (!can_build(world))
+        return {};
+    return world.set_tile_protection(arg1, arg2);
 }
 
 std::expected<bool, StarException> server_world_callbacks::is_player_modified(WorldServer& world,
@@ -4232,6 +4384,8 @@ std::expected<bool, StarException> server_world_callbacks::is_player_modified(Wo
 
 std::expected<std::optional<LiquidLevel>, StarException>
 server_world_callbacks::force_destroy_liquid(WorldServer& world, Vec2F const& position) {
+    if (!can_build(world))
+        return {};
     auto liquidLevel = world.liquid_level(Vec2I::floor(position));
     if (liquidLevel.liquid != EMPTY_LIQUID_ID) {
         auto modifiedResult =
@@ -4254,6 +4408,8 @@ server_world_callbacks::load_unique_entity(WorldServer& world, String const& uni
 std::expected<void, StarException>
 server_world_callbacks::set_unique_id(WorldServer& world, EntityId entityId,
                                       std::optional<String> const& uniqueId) {
+    if (!can_build(world))
+        return {};
     auto entity = world.entity(entityId);
     if (!entity)
         return std::unexpected(StarException::format("No such entity with id {}", entityId));
@@ -4291,7 +4447,8 @@ server_world_callbacks::take_item_drop(World& world, EntityId entityId,
 std::expected<void, StarException>
 server_world_callbacks::set_player_start(WorldServer& world, Vec2F const& playerStart,
                                          std::optional<bool> respawnInWorld) {
-    world.set_player_start(playerStart, respawnInWorld.value_or(false));
+    if (can_build(world))
+        world.set_player_start(playerStart, respawnInWorld.value_or(false));
     return {};
 }
 
@@ -4504,7 +4661,8 @@ std::expected<bool, StarException> world_entity_callbacks::entity_exists(World& 
 std::expected<std::optional<Json>, StarException>
 world_entity_callbacks::entity_snapshot(World& world, EntityId entityId) {
     auto entity = world.entity(entityId);
-    if (!entity)
+    if (!entity || (is<ContainerObject>(entity) &&
+                    !world.has_world_permission(WorldPermissionType::Containers)))
         return {};
     auto type = enum_name<ENTITY_TYPE_NAMES>(entity->entity_type());
     if (!type)
@@ -4894,9 +5052,17 @@ world_entity_callbacks::farmable_stage(World& world, EntityId entityId) {
     return {};
 }
 
+namespace {
+std::shared_ptr<ContainerObject> accessible_container(World& world, EntityId entityId) {
+    if (!world.has_world_permission(WorldPermissionType::Containers))
+        return {};
+    return world.get<ContainerObject>(entityId);
+}
+}  // namespace
+
 std::expected<std::optional<int>, StarException>
 world_entity_callbacks::container_size(World& world, EntityId entityId) {
-    if (auto container = world.get<ContainerObject>(entityId))
+    if (auto container = accessible_container(world, entityId))
         return container->container_size();
 
     return {};
@@ -4904,7 +5070,7 @@ world_entity_callbacks::container_size(World& world, EntityId entityId) {
 
 std::expected<bool, StarException> world_entity_callbacks::container_close(World& world,
                                                                            EntityId entityId) {
-    if (auto container = world.get<ContainerObject>(entityId)) {
+    if (auto container = accessible_container(world, entityId)) {
         if (auto operation = container->container_close(); !operation)
             return std::unexpected(std::move(operation.error()));
         return true;
@@ -4915,7 +5081,7 @@ std::expected<bool, StarException> world_entity_callbacks::container_close(World
 
 std::expected<bool, StarException> world_entity_callbacks::container_open(World& world,
                                                                           EntityId entityId) {
-    if (auto container = world.get<ContainerObject>(entityId)) {
+    if (auto container = accessible_container(world, entityId)) {
         if (auto operation = container->container_open(); !operation)
             return std::unexpected(std::move(operation.error()));
         return true;
@@ -4926,7 +5092,7 @@ std::expected<bool, StarException> world_entity_callbacks::container_open(World&
 
 std::expected<Json, StarException> world_entity_callbacks::container_items(World& world,
                                                                            EntityId entityId) {
-    if (auto container = world.get<ContainerObject>(entityId)) {
+    if (auto container = accessible_container(world, entityId)) {
         JsonArray res;
         auto itemDbResult = world.services().content.get<ItemDatabase>();
         if (!itemDbResult)
@@ -4942,7 +5108,7 @@ std::expected<Json, StarException> world_entity_callbacks::container_items(World
 
 std::expected<Json, StarException>
 world_entity_callbacks::container_item_at(World& world, EntityId entityId, std::size_t offset) {
-    if (auto container = world.get<ContainerObject>(entityId)) {
+    if (auto container = accessible_container(world, entityId)) {
         auto itemDbResult = world.services().content.get<ItemDatabase>();
         if (!itemDbResult)
             return std::unexpected(std::move(itemDbResult.error()));
@@ -4958,7 +5124,7 @@ world_entity_callbacks::container_item_at(World& world, EntityId entityId, std::
 
 std::expected<std::optional<bool>, StarException>
 world_entity_callbacks::container_consume(World& world, EntityId entityId, Json const& items) {
-    if (auto container = world.get<ContainerObject>(entityId)) {
+    if (auto container = accessible_container(world, entityId)) {
         auto toConsumeResult = ItemDescriptor::create(items);
         if (!toConsumeResult)
             return std::unexpected(std::move(toConsumeResult.error()));
@@ -4976,7 +5142,7 @@ world_entity_callbacks::container_consume(World& world, EntityId entityId, Json 
 std::expected<std::optional<bool>, StarException>
 world_entity_callbacks::container_consume_at(World& world, EntityId entityId, std::size_t offset,
                                              int count) {
-    if (auto container = world.get<ContainerObject>(entityId)) {
+    if (auto container = accessible_container(world, entityId)) {
         if (offset < container->container_size()) {
             auto promiseResult = container->consume_items(offset, count);
             if (!promiseResult)
@@ -4991,7 +5157,7 @@ world_entity_callbacks::container_consume_at(World& world, EntityId entityId, st
 
 std::expected<std::optional<std::size_t>, StarException>
 world_entity_callbacks::container_available(World& world, EntityId entityId, Json const& items) {
-    if (auto container = world.get<ContainerObject>(entityId)) {
+    if (auto container = accessible_container(world, entityId)) {
         auto itemBag = container->item_bag();
         auto toCheckResult = ItemDescriptor::create(items);
         if (!toCheckResult)
@@ -5005,11 +5171,11 @@ world_entity_callbacks::container_available(World& world, EntityId entityId, Jso
 
 std::expected<Json, StarException> world_entity_callbacks::container_take_all(World& world,
                                                                               EntityId entityId) {
-    auto itemDbResult = world.services().content.get<ItemDatabase>();
-    if (!itemDbResult)
-        return std::unexpected(std::move(itemDbResult.error()));
-    auto itemDb = std::move(*itemDbResult);
-    if (auto container = world.get<ContainerObject>(entityId)) {
+    if (auto container = accessible_container(world, entityId)) {
+        auto itemDbResult = world.services().content.get<ItemDatabase>();
+        if (!itemDbResult)
+            return std::unexpected(std::move(itemDbResult.error()));
+        auto itemDb = std::move(*itemDbResult);
         auto promiseResult = container->clear_container();
         if (!promiseResult)
             return std::unexpected(std::move(promiseResult.error()));
@@ -5030,7 +5196,7 @@ std::expected<Json, StarException> world_entity_callbacks::container_take_all(Wo
 
 std::expected<Json, StarException>
 world_entity_callbacks::container_take_at(World& world, EntityId entityId, std::size_t offset) {
-    if (auto container = world.get<ContainerObject>(entityId)) {
+    if (auto container = accessible_container(world, entityId)) {
         auto itemDbResult = world.services().content.get<ItemDatabase>();
         if (!itemDbResult)
             return std::unexpected(std::move(itemDbResult.error()));
@@ -5054,7 +5220,7 @@ world_entity_callbacks::container_take_at(World& world, EntityId entityId, std::
 std::expected<Json, StarException>
 world_entity_callbacks::container_take_num_items_at(World& world, EntityId entityId,
                                                     std::size_t offset, int const& count) {
-    if (auto container = world.get<ContainerObject>(entityId)) {
+    if (auto container = accessible_container(world, entityId)) {
         auto itemDbResult = world.services().content.get<ItemDatabase>();
         if (!itemDbResult)
             return std::unexpected(std::move(itemDbResult.error()));
@@ -5078,7 +5244,7 @@ world_entity_callbacks::container_take_num_items_at(World& world, EntityId entit
 std::expected<std::optional<std::size_t>, StarException>
 world_entity_callbacks::container_items_can_fit(World& world, EntityId entityId,
                                                 Json const& items) {
-    if (auto container = world.get<ContainerObject>(entityId)) {
+    if (auto container = accessible_container(world, entityId)) {
         auto itemDbResult = world.services().content.get<ItemDatabase>();
         if (!itemDbResult)
             return std::unexpected(std::move(itemDbResult.error()));
@@ -5097,7 +5263,7 @@ world_entity_callbacks::container_items_can_fit(World& world, EntityId entityId,
 std::expected<Json, StarException>
 world_entity_callbacks::container_items_fit_where(World& world, EntityId entityId,
                                                   Json const& items) {
-    if (auto container = world.get<ContainerObject>(entityId)) {
+    if (auto container = accessible_container(world, entityId)) {
         auto itemDbResult = world.services().content.get<ItemDatabase>();
         if (!itemDbResult)
             return std::unexpected(std::move(itemDbResult.error()));
@@ -5120,7 +5286,7 @@ world_entity_callbacks::container_items_fit_where(World& world, EntityId entityI
 
 std::expected<Json, StarException>
 world_entity_callbacks::container_add_items(World& world, EntityId entityId, Json const& items) {
-    if (auto container = world.get<ContainerObject>(entityId)) {
+    if (auto container = accessible_container(world, entityId)) {
         auto itemDbResult = world.services().content.get<ItemDatabase>();
         if (!itemDbResult)
             return std::unexpected(std::move(itemDbResult.error()));
@@ -5145,7 +5311,7 @@ world_entity_callbacks::container_add_items(World& world, EntityId entityId, Jso
 
 std::expected<Json, StarException>
 world_entity_callbacks::container_stack_items(World& world, EntityId entityId, Json const& items) {
-    if (auto container = world.get<ContainerObject>(entityId)) {
+    if (auto container = accessible_container(world, entityId)) {
         auto itemDbResult = world.services().content.get<ItemDatabase>();
         if (!itemDbResult)
             return std::unexpected(std::move(itemDbResult.error()));
@@ -5171,7 +5337,7 @@ world_entity_callbacks::container_stack_items(World& world, EntityId entityId, J
 std::expected<Json, StarException>
 world_entity_callbacks::container_put_items_at(World& world, EntityId entityId, Json const& items,
                                                std::size_t offset) {
-    if (auto container = world.get<ContainerObject>(entityId)) {
+    if (auto container = accessible_container(world, entityId)) {
         auto itemDbResult = world.services().content.get<ItemDatabase>();
         if (!itemDbResult)
             return std::unexpected(std::move(itemDbResult.error()));
@@ -5199,7 +5365,7 @@ world_entity_callbacks::container_put_items_at(World& world, EntityId entityId, 
 std::expected<Json, StarException>
 world_entity_callbacks::container_swap_items(World& world, EntityId entityId, Json const& items,
                                              std::size_t offset) {
-    if (auto container = world.get<ContainerObject>(entityId)) {
+    if (auto container = accessible_container(world, entityId)) {
         auto itemDbResult = world.services().content.get<ItemDatabase>();
         if (!itemDbResult)
             return std::unexpected(std::move(itemDbResult.error()));
@@ -5227,7 +5393,7 @@ world_entity_callbacks::container_swap_items(World& world, EntityId entityId, Js
 std::expected<Json, StarException>
 world_entity_callbacks::container_swap_items_no_combine(World& world, EntityId entityId,
                                                         Json const& items, std::size_t offset) {
-    if (auto container = world.get<ContainerObject>(entityId)) {
+    if (auto container = accessible_container(world, entityId)) {
         auto itemDbResult = world.services().content.get<ItemDatabase>();
         if (!itemDbResult)
             return std::unexpected(std::move(itemDbResult.error()));
@@ -5255,7 +5421,7 @@ world_entity_callbacks::container_swap_items_no_combine(World& world, EntityId e
 std::expected<Json, StarException>
 world_entity_callbacks::container_item_apply(World& world, EntityId entityId, Json const& items,
                                              std::size_t offset) {
-    if (auto container = world.get<ContainerObject>(entityId)) {
+    if (auto container = accessible_container(world, entityId)) {
         auto itemDbResult = world.services().content.get<ItemDatabase>();
         if (!itemDbResult)
             return std::unexpected(std::move(itemDbResult.error()));
@@ -5288,6 +5454,8 @@ std::expected<std::optional<LuaValue>, StarException> world_entity_callbacks::ca
             StarException::
                 format("Entity {} does not exist or is not a local master scripted entity",
                        entityId));
+    if (!world.can_interact_with(*entity))
+        return {};
     return entity->dispatch_script(function, args);
 }
 
@@ -5518,6 +5686,8 @@ world_environment_callbacks::material_color(World& world, Vec2F const& position,
 
 std::expected<void, StarException> world_environment_callbacks::set_material_color(
     World& world, Vec2F const& position, String const& layerName, MaterialColorVariant color) {
+    if (!can_build(world))
+        return {};
     TileLayer layer;
     if (layerName == "foreground") {
         layer = TileLayer::Foreground;
@@ -5573,6 +5743,8 @@ std::expected<bool, StarException> world_environment_callbacks::damage_tile_area
     World& world, Vec2F center, float radius, String layer, Vec2F sourcePosition, String damageType,
     float damage, std::optional<unsigned> const& harvestLevel,
     std::optional<EntityId> sourceEntity) {
+    if (!can_build(world))
+        return false;
     auto tiles = tile_area_brush(radius, center, false);
     return damage_tiles(world, tiles, layer, sourcePosition, damageType, damage, harvestLevel,
                         sourceEntity);
@@ -5582,6 +5754,8 @@ std::expected<bool, StarException>
 world_environment_callbacks::place_material(World& world, Vec2I const& arg1, String const& arg2,
                                             String const& arg3, std::optional<int> const& arg4,
                                             bool arg5) {
+    if (!can_build(world))
+        return false;
     auto tilePosition = arg1;
 
     PlaceMaterial placeMaterial;
@@ -5703,6 +5877,8 @@ std::expected<bool, StarException> world_environment_callbacks::replace_material
 std::expected<bool, StarException> world_environment_callbacks::replace_material_area(
     World& world, Vec2F center, float radius, String const& layer, String const& materialName,
     std::optional<int> const& hueShift, bool enableDrops) {
+    if (!can_build(world))
+        return false;
     auto tiles = tile_area_brush(radius, center, false);
     return replace_materials(world, tiles, layer, materialName, hueShift, enableDrops);
 }
@@ -5711,6 +5887,8 @@ std::expected<bool, StarException>
 world_environment_callbacks::place_mod(World& world, Vec2I const& arg1, String const& arg2,
                                        String const& arg3, std::optional<int> const& arg4,
                                        bool arg5) {
+    if (!can_build(world))
+        return false;
     auto tilePosition = arg1;
 
     PlaceMod placeMod;

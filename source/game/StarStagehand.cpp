@@ -394,10 +394,15 @@ std::expected<LuaCallbacks, StarException> Stagehand::make_stagehand_callbacks_(
             callbacks.register_callback("typeName", [&self = *this]() { return self.type_name(); });
         !result)
         return std::unexpected(std::move(result.error()));
-    if (auto result = callbacks.register_callback("setUniqueId",
-                                                  [&self = *this](std::optional<String> uniqueId) {
-                                                      self.set_unique_id(std::move(uniqueId));
-                                                  });
+    if (auto result =
+            callbacks.register_callback("setUniqueId",
+                                        [&self = *this](std::optional<String> uniqueId) {
+                                            if (auto current = self.maybe_world();
+                                                current && !current->get().has_world_permission(
+                                                               WorldPermissionType::Build))
+                                                return;
+                                            self.set_unique_id(std::move(uniqueId));
+                                        });
         !result)
         return std::unexpected(std::move(result.error()));
     return callbacks;

@@ -1118,15 +1118,6 @@ void exercise_character_focus_handoff(GameTest& fixture, Application const& appl
     };
     auto oldInventory = panes.registered_pane(MainInterfacePanes::Inventory);
     ASSERT_TRUE(oldInventory && *oldInventory);
-    auto draggedItem = (*items)->item(*drag);
-    ASSERT_TRUE(draggedItem) << draggedItem.error().what();
-    ASSERT_EQ(primary->inventory()->set_item(bagSlot, *draggedItem), true);
-    ASSERT_EQ(panes.display_registered_pane(MainInterfacePanes::Inventory), true);
-    auto oldGrid = (*oldInventory)->require_child<ItemGridWidget>(*mainGridName);
-    ASSERT_TRUE(oldGrid) << oldGrid.error().what();
-    ASSERT_EQ(clickFirstSlot(**oldGrid, MouseButton::Left), true);
-    ASSERT_EQ(primary->inventory()->swap_slot_item(), *draggedItem);
-
     auto object = (*objects)->create_object("woodenchest",
                                             JsonObject{{"clientEntityMode", "ClientMasterAllowed"},
                                                        {"scripts", JsonArray{}},
@@ -1138,6 +1129,70 @@ void exercise_character_focus_handoff(GameTest& fixture, Application const& appl
     ASSERT_TRUE(chest->set_tile_position(Vec2I::floor(primary->position()) + Vec2I(1, 0)));
     ASSERT_TRUE(world->add_entity(chest));
     ASSERT_TRUE(chest->is_master());
+    {
+        // Revoke between a real take and delivery. Closing the pane must not
+        // discard its receipt or let a late interaction reopen the chest.
+        bool const admin = primary->is_admin();
+        primary->set_admin(false);
+        auto unit = stock->singular();
+        auto item = (*items)->item(unit);
+        ASSERT_TRUE(item);
+        ASSERT_TRUE(chest->put_items(0, *item));
+        InteractAction open{InteractActionType::OpenContainer, chest->entity_id(), Json()};
+        ASSERT_TRUE(ui.handle_interact_action(open));
+        auto pane = as<ContainerPane>(panes.top_pane({PaneLayer::Window}));
+        ASSERT_TRUE(pane);
+        auto grid = pane->require_child<ItemGridWidget>("itemGrid");
+        ASSERT_TRUE(grid);
+        Widget& widget = *pane;
+        ASSERT_TRUE(widget.update(0));
+        ASSERT_EQ(clickFirstSlot(**grid, MouseButton::Right), true);
+        auto permission = [&](WorldPermissionType type, bool grant) {
+            return std::make_shared<WorldPermissionsUpdate>(type, grant);
+        };
+        ASSERT_TRUE(
+            world->handle_incoming_packets({permission(WorldPermissionType::Build, false),
+                                            permission(WorldPermissionType::Containers, false)}));
+        ASSERT_TRUE(world->remove_entity(chest->entity_id(), false));
+        ASSERT_TRUE(chest->in_world());
+        auto denied = world->interact(
+            {primary->entity_id(), primary->position(), chest->entity_id(), chest->position()});
+        ASSERT_TRUE(denied);
+        EXPECT_EQ(denied->failed(), true);
+        // A click can still reach the old grid before the next pane update.
+        auto held = (*items)->item(unit);
+        ASSERT_TRUE(held);
+        ASSERT_TRUE(primary->inventory()->set_swap_slot_item(*held));
+        ASSERT_EQ(clickFirstSlot(**grid, MouseButton::Left), true);
+        EXPECT_EQ(primary->inventory()->swap_slot_item(), *held);
+        ASSERT_TRUE(primary->inventory()->set_swap_slot_item({}));
+        ASSERT_TRUE(ui.update(1.0f / 60));
+        EXPECT_FALSE(panes.is_displayed(pane));
+        EXPECT_FALSE(panes.is_displayed(*oldInventory));
+        EXPECT_EQ(primary->has_count_of_item(unit, true), 1u);
+        ASSERT_TRUE(ui.handle_interact_action(open));
+        EXPECT_FALSE(as<ContainerPane>(panes.top_pane({PaneLayer::Window})));
+        EXPECT_FALSE(panes.is_displayed(*oldInventory));
+        ASSERT_TRUE(
+            world->handle_incoming_packets({permission(WorldPermissionType::Containers, true),
+                                            permission(WorldPermissionType::Build, true)}));
+        primary->set_admin(admin);
+        auto received = primary->take_item(unit, false, true);
+        ASSERT_TRUE(received);
+        EXPECT_EQ(received->count(), 1u);
+        auto empty = chest->item_bag()->at(0);
+        ASSERT_TRUE(empty);
+        EXPECT_FALSE(*empty);
+    }
+    auto draggedItem = (*items)->item(*drag);
+    ASSERT_TRUE(draggedItem) << draggedItem.error().what();
+    ASSERT_EQ(primary->inventory()->set_item(bagSlot, *draggedItem), true);
+    ASSERT_EQ(panes.display_registered_pane(MainInterfacePanes::Inventory), true);
+    auto oldGrid = (*oldInventory)->require_child<ItemGridWidget>(*mainGridName);
+    ASSERT_TRUE(oldGrid) << oldGrid.error().what();
+    ASSERT_EQ(clickFirstSlot(**oldGrid, MouseButton::Left), true);
+    ASSERT_EQ(primary->inventory()->swap_slot_item(), *draggedItem);
+
     auto chestStock = (*items)->item(drag->with_count(2));
     ASSERT_TRUE(chestStock) << chestStock.error().what();
     auto stocked = chest->put_items(0, *chestStock);

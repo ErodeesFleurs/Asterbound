@@ -105,6 +105,14 @@ struct WorldPermissions {
     bool build = true;
     bool interact = true;
     bool containers = true;
+
+    // Keep the three raw flags: a later revocation of Build reveals the
+    // previous interaction and container policy rather than resetting it.
+    constexpr bool allows(WorldPermissionType permission) const {
+        return build ||
+               (interact && (permission == WorldPermissionType::Interact ||
+                             (permission == WorldPermissionType::Containers && containers)));
+    }
 };
 
 // Transformation from tile space to pixel space.  Number of pixels in 1.0
