@@ -146,15 +146,14 @@ const GameTestRegistration LUA_MODULES_EXECUTE_ONCE_PER_CONTEXT(
         auto settings = isolation_settings(fixture.root_settings(), *directory, "modules");
         ASSERT_TRUE(settings) << settings.error().what();
         auto overlay = File::relative_to(*directory, "assets");
-        ASSERT_TRUE(
-            write_test_assets(overlay, {{"p5-top.lua", R"LUA(
+        ASSERT_TRUE(write_test_assets(overlay, {{"p5-top.lua", R"LUA(
       topRuns = (topRuns or 0) + 1
       state = {value = 10}
       function advance() state.value = state.value + 1; return state.value end
     )LUA"},
-                                              {"p5-dependency.lua",
-                                               "dependencyRuns = (dependencyRuns or 0) + 1"},
-                                              {"p5-entry.lua", R"LUA(
+                                                {"p5-dependency.lua",
+                                                 "dependencyRuns = (dependencyRuns or 0) + 1"},
+                                                {"p5-entry.lua", R"LUA(
       entryRuns = (entryRuns or 0) + 1
       topResults = select("#", require("/p5-top.lua"))
       dependencyResults = select("#", require("/p5-dependency.lua"))
@@ -204,26 +203,25 @@ const GameTestRegistration LUA_MODULES_RETRY_FAILURES_AND_CYCLES(
         auto settings = isolation_settings(fixture.root_settings(), *directory, "module-retries");
         ASSERT_TRUE(settings) << settings.error().what();
         auto overlay = File::relative_to(*directory, "assets");
-        ASSERT_TRUE(
-            write_test_assets(overlay, {{"p5-dependency.lua",
-                                               "dependencyRuns = (dependencyRuns or 0) + 1"},
-                                              {"p5-failure.lua", R"LUA(
+        ASSERT_TRUE(write_test_assets(overlay, {{"p5-dependency.lua",
+                                                 "dependencyRuns = (dependencyRuns or 0) + 1"},
+                                                {"p5-failure.lua", R"LUA(
       failureRuns = (failureRuns or 0) + 1
       require("/p5-dependency.lua")
       if not allowSuccess then error("controlled module failure") end
       failureReady = true
     )LUA"},
-                                              {"p5-self.lua", R"LUA(
+                                                {"p5-self.lua", R"LUA(
       selfRuns = (selfRuns or 0) + 1
       if not allowSelf then require("/p5-self.lua") end
       selfReady = true
     )LUA"},
-                                              {"p5-cycle-a.lua", R"LUA(
+                                                {"p5-cycle-a.lua", R"LUA(
       cycleARuns = (cycleARuns or 0) + 1
       if not allowCycle then require("/p5-cycle-b.lua") end
       cycleAReady = true
     )LUA"},
-                                              {"p5-cycle-b.lua", R"LUA(
+                                                {"p5-cycle-b.lua", R"LUA(
       cycleBRuns = (cycleBRuns or 0) + 1
       require("/p5-cycle-a.lua")
       cycleBReady = true
@@ -352,11 +350,10 @@ const GameTestRegistration LUA_MODULES_REJECT_STALE_CONTEXTS(
         auto overlay = File::relative_to(*directory, "assets");
         ASSERT_TRUE(
             write_test_assets(overlay,
-                                    {{"p5-version.lua", "versionRuns = (versionRuns or 0) + 1; "
-                                                        "function version() return 1 end"},
-                                     {"p5-after-reload.lua", "function afterReload() return 1 end"},
-                                     {"p5-after-restart.lua",
-                                      "function afterRestart() return 1 end"}}));
+                              {{"p5-version.lua", "versionRuns = (versionRuns or 0) + 1; "
+                                                  "function version() return 1 end"},
+                               {"p5-after-reload.lua", "function afterReload() return 1 end"},
+                               {"p5-after-restart.lua", "function afterRestart() return 1 end"}}));
         auto root = Root::create(std::move(*settings));
         ASSERT_TRUE(root) << root.error().what();
         (*root)->logger().add_sink(std::make_shared<RootIsolationErrorSink>());
@@ -365,11 +362,11 @@ const GameTestRegistration LUA_MODULES_REJECT_STALE_CONTEXTS(
         auto original = (*lua)->create_context("/p5-version.lua");
         ASSERT_TRUE(original) << original.error().what();
         EXPECT_EQ(original->invoke_path<int>("version"), 1);
-        ASSERT_TRUE(write_test_assets(overlay, {{"p5-version.lua",
-                                                       "versionRuns = (versionRuns or 0) + "
-                                                       "1; function version() return 2 end"},
-                                                      {"p5-after-reload.lua",
-                                                       "function afterReload() return 2 end"}}));
+        ASSERT_TRUE(
+            write_test_assets(overlay,
+                              {{"p5-version.lua", "versionRuns = (versionRuns or 0) + "
+                                                  "1; function version() return 2 end"},
+                               {"p5-after-reload.lua", "function afterReload() return 2 end"}}));
         ASSERT_TRUE((*root)->reload());
         auto staleReload = original->eval<Json>(R"LUA(
     local ok, message = pcall(require, "/p5-after-reload.lua")
@@ -396,7 +393,7 @@ const GameTestRegistration LUA_MODULES_REJECT_STALE_CONTEXTS(
         // The asset has never been fetched. Restart retires the engine but
         // cannot make a disk edit visible in this frozen content generation.
         ASSERT_TRUE(write_test_assets(overlay, {{"p5-after-restart.lua",
-                                                       "function afterRestart() return 3 end"}}));
+                                                 "function afterRestart() return 3 end"}}));
         ASSERT_TRUE((*lua)->restart());
         auto staleRestart = beforeRestart->eval<Json>(R"LUA(
     local ok, message = pcall(require, "/p5-after-restart.lua")
@@ -435,7 +432,7 @@ const GameTestRegistration LUA_MODULES_REJECT_REENTRANT_INVALIDATION(
         ASSERT_TRUE(settings) << settings.error().what();
         auto overlay = File::relative_to(*directory, "assets");
         ASSERT_TRUE(write_test_assets(overlay, {{"p5-late.lua", "lateVersion = 1"},
-                                                      {"p5-reentrant.lua", R"LUA(
+                                                {"p5-reentrant.lua", R"LUA(
       moduleRuns = (moduleRuns or 0) + 1
       if invalidateDuringLoad then test.invalidate() end
       function retainedValue() return moduleRuns end
@@ -996,11 +993,10 @@ const GameTestRegistration
         ASSERT_TRUE(settings) << settings.error().what();
         auto overlay = File::relative_to(*directory, "assets");
         ASSERT_TRUE(
-            write_test_assets(overlay,
-                                    {{"appearance-probe.animation", R"JSON({
+            write_test_assets(overlay, {{"appearance-probe.animation", R"JSON({
       "animatedParts":{"parts":{"body":{"properties":{"image":"<partImage>"}}}}
     })JSON"},
-                                     {"appearance-probe.monstertype", R"JSON({
+                                        {"appearance-probe.monstertype", R"JSON({
       "type":"appearance-probe","categories":["appearance-probe"],"parts":["body"],
       "animation":"appearance-probe.animation",
       "baseParameters":{
@@ -1014,14 +1010,14 @@ const GameTestRegistration
           "appliesEnvironmentStatusEffects":false,"appliesWeatherStatusEffects":false}
       }
     })JSON"},
-                                     {"appearance-probe.monsterpart", R"JSON({
+                                        {"appearance-probe.monsterpart", R"JSON({
       "name":"body","category":"appearance-probe","type":"body","frames":{"body":"appearance-probe.png"}
     })JSON"},
-                                     {"appearance-palette.monstercolors", R"JSON({
+                                        {"appearance-palette.monstercolors", R"JSON({
       "name":"appearance-palette","swaps":[{"ff0000":"0000ff","00ff00":"ffff00"}]
     })JSON"},
-                                     {"appearance-empty.monstercolors",
-                                      R"JSON({"name":"appearance-empty","swaps":[{}]})JSON"}}));
+                                        {"appearance-empty.monstercolors",
+                                         R"JSON({"name":"appearance-empty","swaps":[{}]})JSON"}}));
 
         std::array sourcePixels{Vec4B(255, 0, 0, 255), Vec4B(0, 255, 0, 255)};
         std::array palettePixels{Vec4B(0, 0, 255, 255), Vec4B(255, 255, 0, 255)};

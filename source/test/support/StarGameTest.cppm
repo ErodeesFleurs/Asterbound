@@ -31,16 +31,15 @@ private:
 };
 
 [[nodiscard]] Root::Settings private_root_settings(Root::Settings settings, String const& directory,
-                                                  String overlay = {},
-                                                  std::optional<String> runtimeConfig = {});
+                                                   String overlay = {},
+                                                   std::optional<String> runtimeConfig = {});
 
 [[nodiscard]] std::expected<std::unique_ptr<Root>, StarException>
 create_private_overlay_root(Root::Settings settings, String const& directory, String overlay,
                             std::optional<String> runtimeConfig = {});
 
 [[nodiscard]] std::expected<void, StarException>
-write_test_assets(String const& directory,
-                  std::initializer_list<std::pair<String, String>> files);
+write_test_assets(String const& directory, std::initializer_list<std::pair<String, String>> files);
 
 class GameTestEnvironment : public testing::Environment {
 public:

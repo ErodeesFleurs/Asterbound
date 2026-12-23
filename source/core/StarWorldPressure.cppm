@@ -42,7 +42,6 @@ public:
                 bytes_ = bytes;
             }
         }
-
     private:
         WorldPressure& pressure_;
         std::size_t bytes_ = 0;
@@ -58,11 +57,9 @@ public:
         ~Save() {
             pressure_.pending_.fetch_sub(1, std::memory_order_relaxed);
         }
-
     private:
         WorldPressure& pressure_;
     };
-
 private:
     // Two default world tile budgets; keep IO headroom for demand reads.
     static constexpr std::size_t RESIDENT_LIMIT = 512u << 20;

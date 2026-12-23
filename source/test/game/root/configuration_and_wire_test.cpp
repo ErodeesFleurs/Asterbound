@@ -192,8 +192,8 @@ TEST(LightSourceTest, LegacyWireAndTruncatedRead) {
     for (std::size_t size = 0; size < legacyWire.size(); ++size) {
         auto retained = original;
         if (DataStreamBuffer::deserialize(retained, legacyWire.span().first(size)))
-            test_check(false, std::format("truncated legacy prefix of {} bytes was accepted",
-                                          size));
+            test_check(false,
+                       std::format("truncated legacy prefix of {} bytes was accepted", size));
         if (!sameLightSource(retained, original))
             test_check(false,
                        std::format("truncated legacy prefix of {} bytes changed the destination",
@@ -213,9 +213,8 @@ TEST(LightSourceTest, LegacyAssetNamesAndFallback) {
                "explicit Spread takes precedence over pointLight true");
     test_check(parse_light_type(JsonObject{{"lightType", "Point"}}) == LightType::Point,
                "explicit Point is accepted");
-    test_check(parse_light_type(
-                   JsonObject{{"lightType", "PointAsSpread"}, {"pointLight", "ignored"}}) ==
-                   LightType::PointAsSpread,
+    test_check(parse_light_type(JsonObject{{"lightType", "PointAsSpread"},
+                                           {"pointLight", "ignored"}}) == LightType::PointAsSpread,
                "explicit PointAsSpread takes precedence over malformed pointLight");
     test_check(!parse_light_type(JsonObject{{"lightType", "unknown"}, {"pointLight", true}}),
                "unknown light type does not fall back to pointLight");

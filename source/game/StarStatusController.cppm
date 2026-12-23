@@ -353,8 +353,8 @@ private:
         bool hasTimers = false;
         bool hasBlockers = false;
 
-        [[nodiscard]] std::expected<void, StarException>
-        tick(StatusController& owner, float dt) const;
+        [[nodiscard]] std::expected<void, StarException> tick(StatusController& owner,
+                                                              float dt) const;
     };
 
     struct DurationWarning {

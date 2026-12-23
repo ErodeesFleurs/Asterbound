@@ -95,7 +95,8 @@ public:
     RectI get_scissor_rect() const override;
 protected:
     [[nodiscard]] std::expected<void, StarException> render_impl() override;
-    [[nodiscard]] std::expected<void, StarException> draw_children(ChildTraversal& children) override;
+    [[nodiscard]] std::expected<void, StarException>
+    draw_children(ChildTraversal& children) override;
 private:
     using Links = std::optional<std::reference_wrapper<HashSet<std::shared_ptr<Item>> const>>;
     [[nodiscard]] std::expected<void, StarException>

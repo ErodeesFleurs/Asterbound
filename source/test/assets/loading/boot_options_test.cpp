@@ -15,7 +15,6 @@ TEST(RootLoaderTest, RuntimeConfigRequiresPath) {
     auto parsed = loader->parse_options(arguments);
     ASSERT_TRUE(parsed) << parsed.error().what();
     ASSERT_EQ(parsed->errors.size(), 1u);
-    EXPECT_EQ(parsed->errors.front(),
-              "Option '-runtimeconfig' must be followed by an argument");
+    EXPECT_EQ(parsed->errors.front(), "Option '-runtimeconfig' must be followed by an argument");
     EXPECT_FALSE(parsed->options.switches.contains("runtimeconfig"));
 }

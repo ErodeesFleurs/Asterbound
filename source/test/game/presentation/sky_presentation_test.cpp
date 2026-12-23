@@ -315,12 +315,12 @@ const GameTestRegistration SKY_PRESENTATION_CLOUDS(
         for (float speed : {0.5f, -0.5f}) {
             SkyParameters parameters;
             parameters.dayLength = 64;
-            parameters.settings = JsonObject{
-                {"planetHorizon", JsonObject{{"cloudCount", JsonArray{1, 1}},
-                                              {"cloudSpeed", JsonArray{speed, speed}},
-                                              {"cloudRadius", JsonArray{40, 40}},
-                                              {"clouds", JsonArray{"cloud"}},
-                                              {"yCenter", 0}}}};
+            parameters.settings =
+                JsonObject{{"planetHorizon", JsonObject{{"cloudCount", JsonArray{1, 1}},
+                                                        {"cloudSpeed", JsonArray{speed, speed}},
+                                                        {"cloudRadius", JsonArray{40, 40}},
+                                                        {"clouds", JsonArray{"cloud"}},
+                                                        {"yCenter", 0}}}};
             auto sky = Sky::create(fixture.root(), parameters, true);
             ASSERT_TRUE(sky);
             auto initial = (*sky)->render_data(1).front_orbiters({200, 100});

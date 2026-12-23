@@ -136,24 +136,26 @@ std::expected<ParallaxLayer, StarException> ParallaxLayer::create(Json const& st
     if (auto animation = read_animation(store, result, true); !animation)
         return std::unexpected(std::move(animation.error()));
 
-    auto fields = read_fields(
-        store, optional("tileLimitTop", result.tileLimitTop),
-        optional("tileLimitBottom", result.tileLimitBottom),
-        required("verticalOrigin", result.verticalOrigin), required("zLevel", result.zLevel),
-        required("timeOfDayCorrelation", result.timeOfDayCorrelation),
-        defaulted("followsWind", result.followsWind, false),
-        optional("windSpeedMultiplier", result.windSpeedMultiplier),
-        required("unlit", result.unlit), required("lightMapped", result.lightMapped),
-        required("fadePercent", result.fadePercent), required("parallaxValue", result.parallaxValue));
+    auto fields =
+        read_fields(store, optional("tileLimitTop", result.tileLimitTop),
+                    optional("tileLimitBottom", result.tileLimitBottom),
+                    required("verticalOrigin", result.verticalOrigin),
+                    required("zLevel", result.zLevel),
+                    required("timeOfDayCorrelation", result.timeOfDayCorrelation),
+                    defaulted("followsWind", result.followsWind, false),
+                    optional("windSpeedMultiplier", result.windSpeedMultiplier),
+                    required("unlit", result.unlit), required("lightMapped", result.lightMapped),
+                    required("fadePercent", result.fadePercent),
+                    required("parallaxValue", result.parallaxValue));
     if (!fields)
         return std::unexpected(std::move(fields.error()));
     if (auto valid = validate_parallax_value(result.parallaxValue, "parallaxValue"); !valid)
         return std::unexpected(std::move(valid.error()));
 
-    auto geometry = read_fields(store, required("repeat", result.repeat),
-                                required("parallaxOffset", result.parallaxOffset),
-                                required("speed", result.speed[0]),
-                                defaulted("speedY", result.speed[1], 0.0f));
+    auto geometry =
+        read_fields(store, required("repeat", result.repeat),
+                    required("parallaxOffset", result.parallaxOffset),
+                    required("speed", result.speed[0]), defaulted("speedY", result.speed[1], 0.0f));
     if (!geometry)
         return std::unexpected(std::move(geometry.error()));
     if (auto valid = validate_layer_geometry(result); !valid)
@@ -315,9 +317,9 @@ std::expected<std::shared_ptr<Parallax>, StarException> Parallax::create(Root& r
     std::uint64_t seed;
     float verticalOrigin;
     float hueShift;
-    auto fields = read_fields(store, required("seed", seed),
-                              required("verticalOrigin", verticalOrigin),
-                              required("hueShift", hueShift));
+    auto fields =
+        read_fields(store, required("seed", seed), required("verticalOrigin", verticalOrigin),
+                    required("hueShift", hueShift));
     if (!fields)
         return std::unexpected(std::move(fields.error()));
     auto finite = classify_finite(verticalOrigin, hueShift);
@@ -483,8 +485,9 @@ Parallax::build_layer_(Json const& settings, String const& kind,
     layer.verticalOrigin = verticalOrigin_;
     layer.zLevel = layer.parallaxValue.sum();
     bool noRandomOffset;
-    auto offset = read_fields(settings, defaulted("offset", layer.parallaxOffset, {}, read_components),
-                              defaulted("noRandomOffset", noRandomOffset, false));
+    auto offset =
+        read_fields(settings, defaulted("offset", layer.parallaxOffset, {}, read_components),
+                    defaulted("noRandomOffset", noRandomOffset, false));
     if (!offset)
         return std::unexpected(std::move(offset.error()));
     if (!noRandomOffset) {
@@ -501,9 +504,10 @@ Parallax::build_layer_(Json const& settings, String const& kind,
     }
     Vec2F minSpeed{};
     Vec2F maxSpeed{};
-    auto speed = read_fields(
-        settings, defaulted("timeOfDayCorrelation", layer.timeOfDayCorrelation, ""),
-        if_present("minSpeed", minSpeed, read_speed), if_present("maxSpeed", maxSpeed, read_speed));
+    auto speed =
+        read_fields(settings, defaulted("timeOfDayCorrelation", layer.timeOfDayCorrelation, ""),
+                    if_present("minSpeed", minSpeed, read_speed),
+                    if_present("maxSpeed", maxSpeed, read_speed));
     if (!speed)
         return std::unexpected(std::move(speed.error()));
     auto speedX = random.uniform_float(minSpeed[0], maxSpeed[0]);
@@ -514,11 +518,11 @@ Parallax::build_layer_(Json const& settings, String const& kind,
         return std::unexpected(std::move(speedY.error()));
     layer.speed = {*speedX, *speedY};
 
-    auto appearance = read_fields(
-        settings, defaulted("followsWind", layer.followsWind, false),
-        optional("windSpeedMultiplier", layer.windSpeedMultiplier),
-        defaulted("unlit", layer.unlit, false), defaulted("lightMapped", layer.lightMapped, false),
-        defaulted("fadePercent", layer.fadePercent, 0.0f));
+    auto appearance = read_fields(settings, defaulted("followsWind", layer.followsWind, false),
+                                  optional("windSpeedMultiplier", layer.windSpeedMultiplier),
+                                  defaulted("unlit", layer.unlit, false),
+                                  defaulted("lightMapped", layer.lightMapped, false),
+                                  defaulted("fadePercent", layer.fadePercent, 0.0f));
     if (!appearance)
         return std::unexpected(std::move(appearance.error()));
     if (auto valid = validate_layer_geometry(layer, "offset"); !valid)

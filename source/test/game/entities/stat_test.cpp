@@ -135,8 +135,8 @@ const GameTestRegistration STATUS_DISK_PREDECODE(
                 "write real passive and scripted status effects"))
             return;
 
-        auto root = create_private_overlay_root(
-            fixture.root_settings(), *directory, overlay, "status-disk.config");
+        auto root = create_private_overlay_root(fixture.root_settings(), *directory, overlay,
+                                                "status-disk.config");
         if (!fixture.check(bool(root), root ? "create the isolated Root" : root.error().what()))
             return;
         auto storage = File::ephemeral_file((*root)->random());

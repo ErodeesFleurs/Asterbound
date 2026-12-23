@@ -550,7 +550,8 @@ const GameTestRegistration AUDIO_ASSET_RETRY(
             !collect() ||
             !check(sink.accepted.size() == 3 && is_sample(sink.accepted[1], LATE_FRAMES) &&
                        is_sample(sink.accepted[2], CLEAR_FRAMES),
-                   "repair emits the original failed note exactly once, ahead of the good suffix") ||
+                   "repair emits the original failed note exactly once, ahead of the good "
+                   "suffix") ||
             !checked(tick(*expiring, 1499), "tick after the expired sample becomes readable") ||
             !pullExpiry() ||
             !check(expirySink.attempts == 1,
@@ -796,8 +797,8 @@ const GameTestRegistration LEGACY_AND_DELTA(
         auto epochIndex = epochFields.read_vlq_u();
         auto nextEpoch = epochFields.read_vlq_i();
         if (!check(epochIndex == 2 && nextEpoch && *nextEpoch != *bandEpoch &&
-                       *nextEpoch == WORLD_MILLISECONDS + 435 &&
-                       epochFields.read_vlq_u() == 0 && epochFields.at_end() == true,
+                       *nextEpoch == WORLD_MILLISECONDS + 435 && epochFields.read_vlq_u() == 0 &&
+                       epochFields.at_end() == true,
                    "same JSON, band and tuning send only changed epoch (2)"))
             return;
         if (!readDelta(epochDelta) || !tickSlave() ||

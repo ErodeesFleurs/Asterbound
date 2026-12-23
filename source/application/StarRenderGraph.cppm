@@ -13,7 +13,6 @@ class RenderGraph {
     public:
         Handle() = default;
         bool operator==(Handle const&) const = default;
-
     private:
         friend class RenderGraph;
         Handle(std::uintptr_t owner, unsigned index) : owner_(owner), index_(index) {}
@@ -23,7 +22,6 @@ class RenderGraph {
     struct PassTag;
     struct ResourceTag;
     using Mask = std::uint64_t;
-
 public:
     using Pass = Handle<PassTag>;
     using Resource = Handle<ResourceTag>;
@@ -56,7 +54,6 @@ public:
                 return {};
             return lifetimes_[r.index_];
         }
-
     private:
         friend class RenderGraph;
         std::uintptr_t owner_{};
@@ -142,7 +139,8 @@ public:
             while (i < passCount_ && ((done & bit_(i)) || (dependencies[i] & ~done)))
                 ++i;
             if (i == passCount_)
-                return std::unexpected("Render graph cycle blocks: " + std::string(passes_[first_(~done)].name()));
+                return std::unexpected("Render graph cycle blocks: " +
+                                       std::string(passes_[first_(~done)].name()));
             sorted[n] = i;
             done |= bit_(i);
         }
@@ -189,7 +187,8 @@ public:
                 auto& life = plan.lifetimes_[i];
                 auto const descriptor = resources_[i].descriptor;
                 unsigned s = 0;
-                while (s < plan.slots_ && (slots[s].descriptor != descriptor || slots[s].last >= life.first))
+                while (s < plan.slots_ &&
+                       (slots[s].descriptor != descriptor || slots[s].last >= life.first))
                     ++s;
                 if (s == plan.slots_)
                     ++plan.slots_;
@@ -236,12 +235,13 @@ public:
         }
         return text + "}\n";
     }
-
 private:
     struct Named {
         std::array<char, MAX_NAME> bytes;
         unsigned length;
-        std::string_view name() const { return {bytes.data(), length}; }
+        std::string_view name() const {
+            return {bytes.data(), length};
+        }
     };
     struct PassInfo : Named {
         Mask dependencies{};
@@ -254,9 +254,15 @@ private:
         bool imported;
     };
 
-    static Mask bit_(unsigned i) { return Mask{1} << i; }
-    static unsigned first_(Mask mask) { return std::countr_zero(mask); }
-    std::uintptr_t owner_() const { return reinterpret_cast<std::uintptr_t>(this); }
+    static Mask bit_(unsigned i) {
+        return Mask{1} << i;
+    }
+    static unsigned first_(Mask mask) {
+        return std::countr_zero(mask);
+    }
+    std::uintptr_t owner_() const {
+        return reinterpret_cast<std::uintptr_t>(this);
+    }
 
     void fail_(std::string_view error) {
         if (error_.empty())
@@ -276,7 +282,8 @@ private:
     bool insert_(auto& entries, unsigned count, std::string_view name) {
         if (count == entries.size())
             fail_("Render graph capacity exceeded");
-        else if (name.empty() || name.size() > MAX_NAME || std::ranges::any_of(name, [](unsigned char c) { return c < 32; }))
+        else if (name.empty() || name.size() > MAX_NAME ||
+                 std::ranges::any_of(name, [](unsigned char c) { return c < 32; }))
             fail_("Invalid render graph name");
         else {
             for (unsigned i = 0; i < count; ++i) {
@@ -301,4 +308,4 @@ private:
     std::string_view error_;
 };
 
-}
+}  // namespace Star

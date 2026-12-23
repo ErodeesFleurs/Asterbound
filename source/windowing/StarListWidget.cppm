@@ -82,7 +82,8 @@ public:
     [[nodiscard]] std::expected<void, StarException> set_columns(std::uint64_t columns);
 private:
     explicit ListWidget(GuiContext& context);
-    [[nodiscard]] std::expected<void, StarException> draw_children(ChildTraversal& children) override;
+    [[nodiscard]] std::expected<void, StarException>
+    draw_children(ChildTraversal& children) override;
     bool uniformRows_{};
     std::size_t lastBegin_{};
     std::size_t lastEnd_{};

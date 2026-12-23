@@ -31,8 +31,8 @@ TEST(SkyPresentationTest, ChangingWorldKindDropsOnlyTerrestrialFields) {
     original.horizonImages.emplace_back("west", "east");
     original.read_visitable_parameters(earth);
     if (!test_check(original.dayLength == 111 && original.spaceLevel == 256 &&
-                           original.surfaceLevel == 128,
-                       "terrestrial sky has an explicit day and both atmosphere levels"))
+                        original.surfaceLevel == 128,
+                    "terrestrial sky has an explicit day and both atmosphere levels"))
         return;
     auto asteroids = std::make_shared<AsteroidsWorldParameters>();
     asteroids->ambientLightLevel = Color::rgba(20, 40, 60, 255);
@@ -43,12 +43,12 @@ TEST(SkyPresentationTest, ChangingWorldKindDropsOnlyTerrestrialFields) {
         SkyParameters derived(original, world);
         auto light = derived.skyColoring.maybe_right_ref();
         test_check(!derived.dayLength && !derived.spaceLevel && !derived.surfaceLevel &&
-                          derived.skyType == SkyType::Barren && !derived.horizonClouds &&
-                          light && light->get() == expectedLight,
-                      "barren sky uses only the new world's ambient light");
+                       derived.skyType == SkyType::Barren && !derived.horizonClouds && light &&
+                       light->get() == expectedLight,
+                   "barren sky uses only the new world's ambient light");
         test_check(derived.seed == original.seed && derived.settings == original.settings &&
-                          derived.horizonImages == original.horizonImages,
-                      "derivation retains independent sky fields");
+                       derived.horizonImages == original.horizonImages,
+                   "derivation retains independent sky fields");
     };
     checkBarren(asteroids, asteroids->ambientLightLevel);
     checkBarren(dungeon, dungeon->ambientLightLevel);
@@ -81,10 +81,10 @@ TEST(SkyParametersTest, StandaloneWireMatchesLegacyPairBodies) {
         DataStreamBuffer legacy;
         legacy.set_stream_compatibility_version(version);
         auto fields = legacy << parameters.seed << parameters.dayLength << legacyPlanet
-                             << legacyMoons << parameters.horizonImages
-                             << parameters.horizonClouds << parameters.skyType
-                             << parameters.skyColoring << parameters.spaceLevel
-                             << parameters.surfaceLevel << parameters.sunType;
+                             << legacyMoons << parameters.horizonImages << parameters.horizonClouds
+                             << parameters.skyType << parameters.skyColoring
+                             << parameters.spaceLevel << parameters.surfaceLevel
+                             << parameters.sunType;
         if (!test_check(bool(fields), "write legacy fields and pair bodies"))
             return;
         if (version >= 3 &&
@@ -96,7 +96,7 @@ TEST(SkyParametersTest, StandaloneWireMatchesLegacyPairBodies) {
         if (!test_check(bool(parameters.write(actual)), "write standalone sky parameters"))
             return;
         test_check(actual.data() == legacy.data(),
-                      "standalone wire bytes match the legacy pair layout");
+                   "standalone wire bytes match the legacy pair layout");
 
         DataStreamReader reader(legacy.span());
         reader.set_stream_compatibility_version(version);
@@ -107,21 +107,20 @@ TEST(SkyParametersTest, StandaloneWireMatchesLegacyPairBodies) {
         if (!test_check(decoded.nearbyPlanet.has_value(), "decoded planet is present"))
             return;
         test_check(decoded.nearbyPlanet->layers == legacyPlanet->first,
-                      "decoded planet layers match in order");
+                   "decoded planet layers match in order");
         test_check(decoded.nearbyPlanet->position == legacyPlanet->second,
-                      "decoded planet position matches");
+                   "decoded planet position matches");
         if (!test_check(decoded.nearbyMoons.size() == legacyMoons.size(),
-                           "decoded moon count matches"))
+                        "decoded moon count matches"))
             return;
         for (std::size_t i = 0; i < legacyMoons.size(); ++i) {
             test_check(decoded.nearbyMoons[i].layers == legacyMoons[i].first,
-                          "decoded moon layers match in order");
+                       "decoded moon layers match in order");
             test_check(decoded.nearbyMoons[i].position == legacyMoons[i].second,
-                          "decoded moon position matches");
+                       "decoded moon position matches");
         }
-        test_check(decoded.settings ==
-                          (version >= 3 ? parameters.settings : Json(JsonObject{})),
-                      "only v3 and newer store settings");
+        test_check(decoded.settings == (version >= 3 ? parameters.settings : Json(JsonObject{})),
+                   "only v3 and newer store settings");
         auto done = reader.at_end();
         if (!test_check(bool(done), "check the legacy stream boundary"))
             return;
@@ -162,25 +161,24 @@ TEST(SkyParametersTest, JsonBodiesPreservePositionPriorityAndOptionalArrays) {
                    {"skyColoring", coloring},
                    {"ambientLightLevel", false}});
     if (!test_check(bool(sky),
-                       "explicit position and coloring take precedence over invalid fallbacks"))
+                    "explicit position and coloring take precedence over invalid fallbacks"))
         return;
     if (!test_check(sky->nearbyPlanet.has_value(), "planet is present"))
         return;
     test_check(sky->nearbyPlanet->position == Vec2F(0.25f, 0.75f),
-                  "explicit planet position matches");
+               "explicit planet position matches");
     test_check(sky->nearbyPlanet->layers ==
-                      List<std::pair<String, float>>{{"planet", 1.25f}, {"clouds", 0.75f}},
-                  "planet layers and scales match in order");
+                   List<std::pair<String, float>>{{"planet", 1.25f}, {"clouds", 0.75f}},
+               "planet layers and scales match in order");
     Vec2F const seededPosition(static_random_float(skySeed, moonSeed, "x"),
                                static_random_float(skySeed, moonSeed, "y"));
     if (!test_check(sky->nearbyMoons.size() == 2u, "both satellites decode"))
         return;
-    test_check(sky->nearbyMoons[0].position == seededPosition,
-                  "null position falls back to seed");
+    test_check(sky->nearbyMoons[0].position == seededPosition, "null position falls back to seed");
     test_check(sky->nearbyMoons[1].position == Vec2F(),
-                  "omitted position and seed default to zero");
+               "omitted position and seed default to zero");
     test_check(sky->horizonImages == List<std::pair<String, String>>{{"west", "east"}},
-                  "horizon images match");
+               "horizon images match");
 
     auto encoded = sky->to_json();
     if (!test_check(bool(encoded), "encode decoded sky parameters as JSON"))
@@ -188,18 +186,18 @@ TEST(SkyParametersTest, JsonBodiesPreservePositionPriorityAndOptionalArrays) {
     auto planet = encoded->get("planet");
     if (!test_check(bool(planet), "encoded planet is present"))
         return;
-    test_check(*planet == Json(JsonObject{{"layers", planetLayers},
-                                             {"pos", JsonArray{0.25, 0.75}}}),
-                  "planet JSON stores ordered layers and explicit position");
+    test_check(*planet ==
+                   Json(JsonObject{{"layers", planetLayers}, {"pos", JsonArray{0.25, 0.75}}}),
+               "planet JSON stores ordered layers and explicit position");
     auto moons = encoded->get("satellites");
     if (!test_check(bool(moons), "encoded satellites are present"))
         return;
-    test_check(*moons == Json(JsonArray{JsonObject{{"layers", JsonArray{}},
-                                                      {"pos", JsonArray{seededPosition[0],
-                                                                        seededPosition[1]}}},
-                                           JsonObject{{"layers", JsonArray{}},
-                                                      {"pos", JsonArray{0, 0}}}}),
-                  "satellite JSON stores resolved positions in order");
+    test_check(*moons ==
+                   Json(JsonArray{JsonObject{{"layers", JsonArray{}},
+                                             {"pos",
+                                              JsonArray{seededPosition[0], seededPosition[1]}}},
+                                  JsonObject{{"layers", JsonArray{}}, {"pos", JsonArray{0, 0}}}}),
+               "satellite JSON stores resolved positions in order");
     auto encodedColoring = encoded->get("skyColoring");
     if (!test_check(bool(encodedColoring), "encoded coloring is present"))
         return;
@@ -207,27 +205,25 @@ TEST(SkyParametersTest, JsonBodiesPreservePositionPriorityAndOptionalArrays) {
 
     for (auto const& key : StringList{"planet", "satellites", "horizonImages"})
         test_check(!SkyParameters::create(JsonObject{{"seed", skySeed}, {key, false}}),
-                      "reject a non-null malformed optional field");
+                   "reject a non-null malformed optional field");
     test_check(!SkyParameters::create(
-                      JsonObject{{"seed", skySeed}, {"satellites", JsonArray{Json{}}}}),
-                  "reject a null satellite within the array");
+                   JsonObject{{"seed", skySeed}, {"satellites", JsonArray{Json{}}}}),
+               "reject a null satellite within the array");
     test_check(!SkyParameters::create(
-                      JsonObject{{"seed", skySeed}, {"horizonImages", JsonArray{false}}}),
-                  "reject a malformed horizon entry");
-    test_check(!SkyParameters::create(
-                      JsonObject{{"seed", skySeed}, {"planet", JsonObject{}}}),
-                  "reject a planet without layers");
+                   JsonObject{{"seed", skySeed}, {"horizonImages", JsonArray{false}}}),
+               "reject a malformed horizon entry");
+    test_check(!SkyParameters::create(JsonObject{{"seed", skySeed}, {"planet", JsonObject{}}}),
+               "reject a planet without layers");
     for (Json const& badLayers : {Json{}, Json(false), Json(JsonArray{false})})
         test_check(!SkyParameters::create(
-                          JsonObject{{"seed", skySeed},
-                                     {"planet", JsonObject{{"layers", badLayers}}}}),
-                      "reject null or malformed layers");
-    test_check(!SkyParameters::create(
-                      JsonObject{{"seed", skySeed},
-                                 {"planet", JsonObject{{"pos", JsonArray{0}},
-                                                       {"seed", moonSeed},
-                                                       {"layers", JsonArray{}}}}}),
-                  "reject malformed explicit position instead of falling back to a valid seed");
+                       JsonObject{{"seed", skySeed},
+                                  {"planet", JsonObject{{"layers", badLayers}}}}),
+                   "reject null or malformed layers");
+    test_check(!SkyParameters::create(JsonObject{{"seed", skySeed},
+                                                 {"planet", JsonObject{{"pos", JsonArray{0}},
+                                                                       {"seed", moonSeed},
+                                                                       {"layers", JsonArray{}}}}}),
+               "reject malformed explicit position instead of falling back to a valid seed");
 }
 
 TEST(SkyPresentationTest, ReadsAndWritesLegacySnapshotFieldOrder) {
@@ -278,9 +274,8 @@ TEST(SkyPresentationTest, ReadsAndWritesLegacySnapshotFieldOrder) {
         if (!test_check(fields && legacy.write_vlq_s(3), "encode the original snapshot prefix"))
             return;
         auto tail = legacy << definition->starList << definition->hyperStarList
-                           << sample.environmentLight << sample.mainSkyColor
-                           << sample.topRectColor << sample.bottomRectColor
-                           << sample.flashColor;
+                           << sample.environmentLight << sample.mainSkyColor << sample.topRectColor
+                           << sample.bottomRectColor << sample.flashColor;
         if (!test_check(tail && (actual << sample) && actual.data() == legacy.data(),
                         "snapshot must match legacy bytes"))
             return;

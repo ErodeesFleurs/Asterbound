@@ -194,16 +194,17 @@ std::expected<void, StarException> MonsterDatabase::initialize_(Assets const& as
                     [&](String const& path) { return AssetPath::relative_to(file, path); });
             };
             std::optional<String> partParametersPath;
-            auto fields = read_fields(
-                *config, optional("shortdescription", monsterType.shortDescription),
-                optional("description", monsterType.description),
-                required("categories", monsterType.categories), required("parts", monsterType.partTypes),
-                required("animation", monsterType.animationConfigPath, relativePath),
-                defaulted("colors", monsterType.colors, "default"),
-                defaulted("reversed", monsterType.reversed, false),
-                if_present("dropPools", monsterType.dropPools),
-                if_present("baseParameters", monsterType.baseParameters),
-                if_present("partParameters", partParametersPath, relativePath));
+            auto fields =
+                read_fields(*config, optional("shortdescription", monsterType.shortDescription),
+                            optional("description", monsterType.description),
+                            required("categories", monsterType.categories),
+                            required("parts", monsterType.partTypes),
+                            required("animation", monsterType.animationConfigPath, relativePath),
+                            defaulted("colors", monsterType.colors, "default"),
+                            defaulted("reversed", monsterType.reversed, false),
+                            if_present("dropPools", monsterType.dropPools),
+                            if_present("baseParameters", monsterType.baseParameters),
+                            if_present("partParameters", partParametersPath, relativePath));
             if (!fields)
                 return std::unexpected(std::move(fields.error()));
 
@@ -212,11 +213,13 @@ std::expected<void, StarException> MonsterDatabase::initialize_(Assets const& as
                     auto source = assets.json(*partParametersPath);
                     if (!source)
                         return std::unexpected(std::move(source.error()));
-                    return read_fields(
-                        std::move(*source),
-                        required("partParameterDescription", monsterType.partParameterDescription,
-                                 checked_object),
-                        required("partParameters", monsterType.partParameterOverrides, checked_object));
+                    return read_fields(std::move(*source),
+                                       required("partParameterDescription",
+                                                monsterType.partParameterDescription,
+                                                checked_object),
+                                       required("partParameters",
+                                                monsterType.partParameterOverrides,
+                                                checked_object));
                 }();
                 if (!partParameters)
                     return std::unexpected(
@@ -225,9 +228,10 @@ std::expected<void, StarException> MonsterDatabase::initialize_(Assets const& as
                                                   "Loading monster part parameters"));
             } else {
                 // Older .monstertype files define the merge rules inline.
-                auto description = read_fields(
-                    *config, defaulted("partParameterDescription", monsterType.partParameterDescription,
-                                       JsonObject{}, checked_object));
+                auto description =
+                    read_fields(*config, defaulted("partParameterDescription",
+                                                   monsterType.partParameterDescription,
+                                                   JsonObject{}, checked_object));
                 if (!description)
                     return std::unexpected(std::move(description.error()));
             }
@@ -264,8 +268,8 @@ std::expected<void, StarException> MonsterDatabase::initialize_(Assets const& as
 
             auto categoryGroup = self.get().partDirectory_.try_emplace(std::move(category)).first;
             auto& partPool = categoryGroup->second[std::move(type)];
-            auto position =
-                std::ranges::lower_bound(partPool, part.name, std::less<String>{}, &MonsterPart::name);
+            auto position = std::ranges::lower_bound(partPool, part.name, std::less<String>{},
+                                                     &MonsterPart::name);
             if (position != partPool.end() && position->name == part.name)
                 return std::unexpected(
                     MonsterException(Star::format("Repeat monster part name '{}' for category '{}'",
@@ -293,11 +297,12 @@ std::expected<void, StarException> MonsterDatabase::initialize_(Assets const& as
             using namespace json_fields;
             MonsterSkill skill;
             skill.config = skill.parameters = skill.animationParameters = JsonObject{};
-            auto fields = read_fields(std::move(*config), required("name", skill.name),
-                                      required("label", skill.label), required("image", skill.image),
-                                      if_present("config", skill.config),
-                                      if_present("parameters", skill.parameters),
-                                      if_present("animationParameters", skill.animationParameters));
+            auto fields =
+                read_fields(std::move(*config), required("name", skill.name),
+                            required("label", skill.label), required("image", skill.image),
+                            if_present("config", skill.config),
+                            if_present("parameters", skill.parameters),
+                            if_present("animationParameters", skill.animationParameters));
             if (!fields)
                 return std::unexpected(std::move(fields.error()));
 
@@ -790,21 +795,23 @@ MonsterDatabase::read_common_parameters_(MonsterVariant& variant) {
         return value.as<Vec2F>().transform([](Vec2F offset) { return offset / TILE_PIXELS; });
     };
     String clientModeName;
-    auto combat = read_fields(
-        parameters, defaulted("walkMultiplier", variant.walkMultiplier, 1.0f),
-        defaulted("runMultiplier", variant.runMultiplier, 1.0f),
-        defaulted("jumpMultiplier", variant.jumpMultiplier, 1.0f),
-        defaulted("weightMultiplier", variant.weightMultiplier, 1.0f),
-        defaulted("healthMultiplier", variant.healthMultiplier, 1.0f),
-        defaulted("touchDamageMultiplier", variant.touchDamageMultiplier, 1.0f),
-        defaulted("touchDamage", variant.touchDamageConfig, {}),
-        defaulted("animationDamageParts", variant.animationDamageParts, {}),
-        required("statusSettings", variant.statusSettings),
-        required("mouthOffset", variant.mouthOffset, tileOffset),
-        required("feetOffset", variant.feetOffset, tileOffset),
-        defaulted("powerLevelFunction", variant.powerLevelFunction, "monsterLevelPowerMultiplier"),
-        defaulted("healthLevelFunction", variant.healthLevelFunction, "monsterLevelHealthMultiplier"),
-        defaulted("clientEntityMode", clientModeName, "ClientSlaveOnly"));
+    auto combat =
+        read_fields(parameters, defaulted("walkMultiplier", variant.walkMultiplier, 1.0f),
+                    defaulted("runMultiplier", variant.runMultiplier, 1.0f),
+                    defaulted("jumpMultiplier", variant.jumpMultiplier, 1.0f),
+                    defaulted("weightMultiplier", variant.weightMultiplier, 1.0f),
+                    defaulted("healthMultiplier", variant.healthMultiplier, 1.0f),
+                    defaulted("touchDamageMultiplier", variant.touchDamageMultiplier, 1.0f),
+                    defaulted("touchDamage", variant.touchDamageConfig, {}),
+                    defaulted("animationDamageParts", variant.animationDamageParts, {}),
+                    required("statusSettings", variant.statusSettings),
+                    required("mouthOffset", variant.mouthOffset, tileOffset),
+                    required("feetOffset", variant.feetOffset, tileOffset),
+                    defaulted("powerLevelFunction", variant.powerLevelFunction,
+                              "monsterLevelPowerMultiplier"),
+                    defaulted("healthLevelFunction", variant.healthLevelFunction,
+                              "monsterLevelHealthMultiplier"),
+                    defaulted("clientEntityMode", clientModeName, "ClientSlaveOnly"));
     if (!combat)
         return std::unexpected(std::move(combat.error()));
     auto clientMode = enum_value<CLIENT_ENTITY_MODE_NAMES>(clientModeName);
@@ -840,12 +847,14 @@ MonsterDatabase::read_common_parameters_(MonsterVariant& variant) {
     }
 
     Vec3B nametagColor{255, 255, 255};
-    auto appearance = read_fields(
-        parameters, optional("portraitIcon", variant.portraitIcon),
-        defaulted("damageReceivedAggressiveDuration", variant.damageReceivedAggressiveDuration, 1.0f),
-        defaulted("onDamagedOthersAggressiveDuration", variant.onDamagedOthersAggressiveDuration, 5.0f),
-        defaulted("onFireAggressiveDuration", variant.onFireAggressiveDuration, 5.0f),
-        if_present("nametagColor", nametagColor));
+    auto appearance =
+        read_fields(parameters, optional("portraitIcon", variant.portraitIcon),
+                    defaulted("damageReceivedAggressiveDuration",
+                              variant.damageReceivedAggressiveDuration, 1.0f),
+                    defaulted("onDamagedOthersAggressiveDuration",
+                              variant.onDamagedOthersAggressiveDuration, 5.0f),
+                    defaulted("onFireAggressiveDuration", variant.onFireAggressiveDuration, 5.0f),
+                    if_present("nametagColor", nametagColor));
     if (!appearance)
         return std::unexpected(std::move(appearance.error()));
     variant.nametagColor = nametagColor;

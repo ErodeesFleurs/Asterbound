@@ -1425,10 +1425,11 @@ WidgetParser::tab_set_handler(String const& name, Json const& config) {
             return std::unexpected(std::move(offset.error()));
         style.pressedOffset = *offset;
     }
-    if (auto result = read_fields(config, defaulted("tabButtonTextOffset", style.textOffset,
-                                                   style.textOffset, gui_pair),
-                                  defaulted("tabButtonSpacing", style.spacing, style.spacing,
-                                            gui_pair));
+    if (auto result =
+            read_fields(config,
+                        defaulted("tabButtonTextOffset", style.textOffset, style.textOffset,
+                                  gui_pair),
+                        defaulted("tabButtonSpacing", style.spacing, style.spacing, gui_pair));
         !result)
         return std::unexpected(std::move(result.error()));
     auto tabSetResult = TabSetWidget::create(context, std::move(style));

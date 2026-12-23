@@ -67,8 +67,8 @@ StatCollection::create(Json const& config) {
     auto resources = borrow_optional_object(config, "resources");
     if (!resources)
         return std::unexpected(std::move(resources.error()));
-    using NamedBinding = std::pair<std::reference_wrapper<String const>,
-                                   std::reference_wrapper<ResourceBinding>>;
+    using NamedBinding =
+        std::pair<std::reference_wrapper<String const>, std::reference_wrapper<ResourceBinding>>;
     List<NamedBinding> orderedBindings;
     if (*resources) {
         auto const& entries = (*resources)->get();

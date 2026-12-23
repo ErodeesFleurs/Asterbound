@@ -65,7 +65,7 @@ struct SaveWorld {
 };
 
 std::expected<void, StarException> set_probe_hue(SaveWorld& saved, std::size_t index,
-                                                  MaterialHue hue) {
+                                                 MaterialHue hue) {
     auto tile = saved.world->modify_server_tile(SAVE_PROBES[index], false);
     if (!tile)
         return std::unexpected(std::move(tile.error()));
@@ -77,7 +77,7 @@ std::expected<void, StarException> set_probe_hue(SaveWorld& saved, std::size_t i
 }
 
 std::expected<void, StarException> prepare_save_world(Root& root, SaveWorld& saved, String path,
-                                                       MaterialHue hue) {
+                                                      MaterialHue hue) {
     saved.path = std::move(path);
     auto created = File::create_new_read_write(saved.path);
     if (!created)
@@ -243,7 +243,8 @@ std::expected<AutosaveTimes, StarException> measure_autosave(WorldServer& world)
     }
 }
 
-void benchmark_autosave(benchmark::State& state, PerformanceBenchmarkSession& session, bool sparse) {
+void benchmark_autosave(benchmark::State& state, PerformanceBenchmarkSession& session,
+                        bool sparse) {
     state.SetLabel("one warm WorldServer; request through observed completion, including poll "
                    "intervals; edits and committed file readback untimed");
     auto directory = File::temporary_directory(session.root.random());
@@ -261,7 +262,8 @@ void benchmark_autosave(benchmark::State& state, PerformanceBenchmarkSession& se
         if (auto removed = File::remove_all(*directory); !removed)
             session.fail(state, removed.error());
     });
-    auto prepared = prepare_save_world(session.root, saved, File::relative_to(*directory, "world"), 1);
+    auto prepared =
+        prepare_save_world(session.root, saved, File::relative_to(*directory, "world"), 1);
     if (!prepared) {
         session.fail(state, prepared.error());
         return;
@@ -283,7 +285,8 @@ void benchmark_autosave(benchmark::State& state, PerformanceBenchmarkSession& se
         (void)_;
         if (sparse) {
             auto index = requests.size() % SAVE_PROBES.size();
-            auto edited = set_probe_hue(saved, index, static_cast<MaterialHue>(requests.size() + 2));
+            auto edited =
+                set_probe_hue(saved, index, static_cast<MaterialHue>(requests.size() + 2));
             if (!edited) {
                 session.fail(state, edited.error());
                 return;
@@ -307,8 +310,8 @@ void benchmark_autosave(benchmark::State& state, PerformanceBenchmarkSession& se
     std::ranges::sort(completions);
     auto p95 = (requests.size() * 95 - 1) / 100;
     state.SetItemsProcessed(state.iterations());
-    state.counters["request_us_mean"] = std::accumulate(requests.begin(), requests.end(), 0.0) /
-                                        double(requests.size());
+    state.counters["request_us_mean"] =
+        std::accumulate(requests.begin(), requests.end(), 0.0) / double(requests.size());
     state.counters["request_us_p95"] = requests[p95];
     state.counters["request_us_max"] = requests.back();
     state.counters["completion_us_p95"] = completions[p95];
@@ -335,9 +338,10 @@ register_stress_save_benchmarks(PerformanceBenchmarkSession& session) {
         ->Unit(benchmark::kMillisecond);
     for (bool sparse : {false, true}) {
         auto name = sparse ? "Stress/Save/Autosave/Sparse" : "Stress/Save/Autosave/Unchanged";
-        benchmark::RegisterBenchmark(name, [&session, sparse](benchmark::State& state) {
-            benchmark_autosave(state, session, sparse);
-        })
+        benchmark::RegisterBenchmark(name,
+                                     [&session, sparse](benchmark::State& state) {
+                                         benchmark_autosave(state, session, sparse);
+                                     })
             ->Iterations(32)
             ->UseManualTime()
             ->Unit(benchmark::kMicrosecond);

@@ -21,8 +21,7 @@ TEST(PlayerModeConfig, DeathDropPolicyPreservesJsonRules) {
                                               {"reviveCostPercentile", Json{}},
                                               {"permadeath", Json{}}})}) {
         auto defaults = PlayerModeConfig::create(value);
-        if (!test_check(bool(defaults),
-                        "null or missing mode values retain legacy defaults"))
+        if (!test_check(bool(defaults), "null or missing mode values retain legacy defaults"))
             return;
         test_check(defaults->hunger && !defaults->allowBeamUpUnderground &&
                        defaults->reviveCostPercentile == 0 && !defaults->permadeath &&

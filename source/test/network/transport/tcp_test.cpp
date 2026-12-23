@@ -276,8 +276,8 @@ TEST(UniverseConnections, TcpFailedBatchPreservesQueueAndStreamGrouping) {
         DataStreamBuffer expected(std::move(*first));
         ASSERT_TRUE(expected.seek(expected.size()));
         ASSERT_TRUE(expected.write(PacketType::ProtocolRequest));
-        ASSERT_TRUE(expected.write_vlq_i(streaming ? sizeof(VersionNumber)
-                                                   : 2 * sizeof(VersionNumber)));
+        ASSERT_TRUE(
+            expected.write_vlq_i(streaming ? sizeof(VersionNumber) : 2 * sizeof(VersionNumber)));
         ASSERT_TRUE(expected.write(VersionNumber{71}));
         if (streaming) {
             ASSERT_TRUE(expected.write(PacketType::ProtocolRequest));
@@ -527,8 +527,7 @@ TEST(UniverseConnections, TcpDrainCommitsPrefixBeforeNativeReset) {
         ASSERT_EQ(incoming->receive(prefix), 1u);
         EXPECT_EQ(prefix[0], expected[0]);
         ASSERT_TRUE(SocketTestAccess::reset_peer(*incoming));
-        EXPECT_EQ((*drain)->wait_for(std::chrono::milliseconds(500)),
-                  std::future_status::ready);
+        EXPECT_EQ((*drain)->wait_for(std::chrono::milliseconds(500)), std::future_status::ready);
         auto written = (*drain)->get();
         ASSERT_TRUE(written) << written.error().what();
         EXPECT_TRUE(*written);
@@ -644,8 +643,7 @@ TEST(UniverseConnections, LocalDeliveryAndPeerCloseWakeReadiness) {
     ASSERT_TRUE(packet) << packet.error().what();
     ASSERT_TRUE(*packet);
 
-    auto closeTask =
-        ConnectionTestAsync<bool>::create([&] { return receiver.receive_any(2000); });
+    auto closeTask = ConnectionTestAsync<bool>::create([&] { return receiver.receive_any(2000); });
     ASSERT_TRUE(closeTask) << closeTask.error().what();
     auto& closed = **closeTask;
     sender.close();
@@ -687,17 +685,17 @@ TEST(UniverseConnections, TcpPartialHeaderBodyAndZeroDeadline) {
     auto& frame = *frameResult;
     ASSERT_GT(frame.size(), 2u);
     ASSERT_EQ(sender->send(std::span<char const>(frame).first(1)), 1u);
-    ASSERT_TRUE(transport.wait_for_data(false, std::chrono::steady_clock::now() +
-                                                   std::chrono::seconds(2)));
+    ASSERT_TRUE(
+        transport.wait_for_data(false, std::chrono::steady_clock::now() + std::chrono::seconds(2)));
     EXPECT_EQ(receiver.receive_any(0), false);
     ASSERT_EQ(sender->send(std::span<char const>(frame).subspan(1, frame.size() - 2)),
               frame.size() - 2);
-    ASSERT_TRUE(transport.wait_for_data(false, std::chrono::steady_clock::now() +
-                                                   std::chrono::seconds(2)));
+    ASSERT_TRUE(
+        transport.wait_for_data(false, std::chrono::steady_clock::now() + std::chrono::seconds(2)));
     EXPECT_EQ(receiver.receive_any(0), false);
     ASSERT_EQ(sender->send(std::span<char const>(frame).last(1)), 1u);
-    ASSERT_TRUE(transport.wait_for_data(false, std::chrono::steady_clock::now() +
-                                                   std::chrono::seconds(2)));
+    ASSERT_TRUE(
+        transport.wait_for_data(false, std::chrono::steady_clock::now() + std::chrono::seconds(2)));
     ASSERT_EQ(receiver.receive_any(0), true);
     EXPECT_EQ(connection_test_version(receiver), 43u);
     EXPECT_EQ(receiver.receive_any(0), false);
@@ -760,8 +758,7 @@ TEST(UniverseConnections, TcpCloseWakesNativeReadinessWithoutHoldingConnectionLo
     ASSERT_TRUE(receiveTask) << receiveTask.error().what();
     auto& received = **receiveTask;
     started.wait();
-    EXPECT_EQ(received.wait_for(std::chrono::milliseconds(20)),
-              std::future_status::timeout);
+    EXPECT_EQ(received.wait_for(std::chrono::milliseconds(20)), std::future_status::timeout);
     auto before = std::chrono::steady_clock::now();
     receiver.close();
     EXPECT_LT(std::chrono::steady_clock::now() - before, std::chrono::milliseconds(500));
@@ -798,14 +795,12 @@ TEST(UniverseConnections, TcpCloseInterruptsBlockingReceive) {
     EXPECT_TRUE(receiving);
     if (!receiving)
         return;
-    auto closeTask =
-        ConnectionTestAsync<void>::create([&]() -> std::expected<void, StarException> {
-            socket->close();
-            return {};
-        });
+    auto closeTask = ConnectionTestAsync<void>::create([&]() -> std::expected<void, StarException> {
+        socket->close();
+        return {};
+    });
     ASSERT_TRUE(closeTask) << closeTask.error().what();
-    EXPECT_EQ((*closeTask)->wait_for(std::chrono::milliseconds(500)),
-              std::future_status::ready);
+    EXPECT_EQ((*closeTask)->wait_for(std::chrono::milliseconds(500)), std::future_status::ready);
     sender->close();
     EXPECT_TRUE((*closeTask)->get());
     auto received = (*receiveTask)->get();
@@ -845,8 +840,8 @@ TEST(UniverseConnections, TcpShutdownWakesEveryNativeReadinessWaiter) {
     ASSERT_TRUE(pair) << pair.error().what();
     auto [sender, socket] = std::move(*pair);
     auto wait = [&] {
-        return socket->wait_for_data(false, std::chrono::steady_clock::now() +
-                                                std::chrono::seconds(2));
+        return socket->wait_for_data(false,
+                                     std::chrono::steady_clock::now() + std::chrono::seconds(2));
     };
     auto firstTask = ConnectionTestAsync<void>::create(wait);
     ASSERT_TRUE(firstTask) << firstTask.error().what();
@@ -952,8 +947,8 @@ TEST(UniverseConnections, TcpCompressedBackpressureRetainsAndDrainsPendingTail) 
         ASSERT_TRUE(sent) << sent.error().what();
         backpressured = !*sent;
     }
-    ASSERT_TRUE(backpressured)
-        << "Native socket never reported backpressure after " << packetCount << " packets";
+    ASSERT_TRUE(backpressured) << "Native socket never reported backpressure after " << packetCount
+                               << " packets";
     ASSERT_TRUE(sendTransport.sent_packets_pending());
     // Already-compressed bytes retain their wire encoding even if no new stream
     // compression is requested. Disabling the mode must not hide that tail.

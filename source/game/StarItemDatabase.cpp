@@ -1268,8 +1268,13 @@ std::expected<void, StarException> ItemDatabase::add_blueprints_(Assets const& a
             // the output's directory is only for resolving relative resources.
             items_.insert(std::move(blueprintName),
                           std::make_shared<ItemData const>(
-                              ItemData{ItemType::Blueprint, std::move(*shortDescription), {}, {},
-                                       std::move(config), (*baseData)->directory, {},
+                              ItemData{ItemType::Blueprint,
+                                       std::move(*shortDescription),
+                                       {},
+                                       {},
+                                       std::move(config),
+                                       (*baseData)->directory,
+                                       {},
                                        assets.origin(recipe.sourcePath)}));
             return {};
         }();
@@ -1340,9 +1345,14 @@ ItemDatabase::add_codexes_(Assets const& assets, CodexDatabase const& database, 
         merged->insert_or_assign("codexIcon", book->icon());
         auto path = book->directory() + book->filename();
         auto origin = assets.origin(path);
-        entry->second = std::make_shared<ItemData const>(
-            ItemData{ItemType::Codex, book->title(), {}, {}, std::move(*merged), book->directory(),
-                     std::move(path), std::move(origin)});
+        entry->second = std::make_shared<ItemData const>(ItemData{ItemType::Codex,
+                                                                  book->title(),
+                                                                  {},
+                                                                  {},
+                                                                  std::move(*merged),
+                                                                  book->directory(),
+                                                                  std::move(path),
+                                                                  std::move(origin)});
     }
     return {};
 }

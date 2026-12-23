@@ -31,12 +31,11 @@ TEST(PlayerScanDelivery, ChatFailureRetriesOnlyUnacknowledgedStages) {
     auto chat = [&](String const& message) -> std::expected<void, StarException> {
         attemptedChat.push_back(message);
         if (message == "middle" && std::exchange(failChat, false)) {
-            auto nested =
-                delivery.deliver(dispatch, record,
-                                 [](String const&) -> std::expected<void, StarException> {
-                                     return std::unexpected(
-                                         StarException("recursive delivery must not run"));
-                                 });
+            auto nested = delivery.deliver(dispatch, record,
+                                           [](String const&) -> std::expected<void, StarException> {
+                                               return std::unexpected(StarException(
+                                                   "recursive delivery must not run"));
+                                           });
             test_check(nested == true, "nested delivery leaves the in-flight result alone");
             return std::unexpected(StarException("chat publication failed"));
         }

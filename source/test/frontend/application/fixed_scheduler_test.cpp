@@ -323,7 +323,8 @@ TEST(FixedScheduler, InFlightFrameWaitUsesOnlyLogicDeadline) {
     EXPECT_DOUBLE_EQ(scheduler.sleep_time(scheduler_time(0.0)).count(), 0.0);
     EXPECT_NEAR(scheduler.update_sleep_time(scheduler_time(0.0)).count(), 1.0 / 60.0, 1e-12);
     EXPECT_EQ(scheduler.updates_due(scheduler_time(0.02), 5), 1u);
-    EXPECT_NEAR(scheduler.update_sleep_time(scheduler_time(0.02)).count(), 1.0 / 30.0 - 0.02, 1e-12);
+    EXPECT_NEAR(scheduler.update_sleep_time(scheduler_time(0.02)).count(), 1.0 / 30.0 - 0.02,
+                1e-12);
     EXPECT_EQ(scheduler.updates_due(scheduler_time(0.4), 5), 1u);
     EXPECT_GT(scheduler.update_sleep_time(scheduler_time(0.4)).count(), 0.0);
 }

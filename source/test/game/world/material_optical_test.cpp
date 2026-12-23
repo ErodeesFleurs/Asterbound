@@ -29,42 +29,45 @@ void check_profile(GameTest& fixture, String const& properties, auto verify) {
     verify(parse_material_render_profile(**metadata, Json(std::move(spec))));
 }
 
-const GameTestRegistration OPTICAL_PRESENT(
-    "MaterialOpticalProperties", "ParsesOpticalPropertiesWhenPresent", [](GameTest& fixture) {
-        check_profile(fixture, R"({
+const GameTestRegistration
+    OPTICAL_PRESENT("MaterialOpticalProperties", "ParsesOpticalPropertiesWhenPresent",
+                    [](GameTest& fixture) {
+                        check_profile(fixture, R"({
             "absorption": [0.06, 0.05, 0.05],
             "reflectivity": 0.35,
             "specularity": 0.85,
             "chromaticTransmission": true
-        })", [](auto const& profile) {
-            ASSERT_TRUE(profile) << profile.error().what();
-            ASSERT_TRUE(profile->opticalProperties.has_value());
-            auto const& optics = *profile->opticalProperties;
-            EXPECT_FLOAT_EQ(optics.absorption[0], 0.06f);
-            EXPECT_FLOAT_EQ(optics.absorption[1], 0.05f);
-            EXPECT_FLOAT_EQ(optics.absorption[2], 0.05f);
-            EXPECT_FLOAT_EQ(optics.reflectivity, 0.35f);
-            EXPECT_FLOAT_EQ(optics.specularity, 0.85f);
-            EXPECT_TRUE(optics.chromaticTransmission);
-        });
-    });
+        })",
+                                      [](auto const& profile) {
+                                          ASSERT_TRUE(profile) << profile.error().what();
+                                          ASSERT_TRUE(profile->opticalProperties.has_value());
+                                          auto const& optics = *profile->opticalProperties;
+                                          EXPECT_FLOAT_EQ(optics.absorption[0], 0.06f);
+                                          EXPECT_FLOAT_EQ(optics.absorption[1], 0.05f);
+                                          EXPECT_FLOAT_EQ(optics.absorption[2], 0.05f);
+                                          EXPECT_FLOAT_EQ(optics.reflectivity, 0.35f);
+                                          EXPECT_FLOAT_EQ(optics.specularity, 0.85f);
+                                          EXPECT_TRUE(optics.chromaticTransmission);
+                                      });
+                    });
 
-const GameTestRegistration OPTICAL_DEFAULTS(
-    "MaterialOpticalProperties", "DistinguishesAbsentOpticsFromOptionalFieldDefaults",
-    [](GameTest& fixture) {
-        check_profile(fixture, {}, [](auto const& profile) {
-            ASSERT_TRUE(profile) << profile.error().what();
-            EXPECT_FALSE(profile->opticalProperties.has_value());
-        });
-        check_profile(fixture, R"({"absorption":[1.0,1.5,2.0]})", [](auto const& profile) {
-            ASSERT_TRUE(profile) << profile.error().what();
-            ASSERT_TRUE(profile->opticalProperties.has_value());
-            auto const& optics = *profile->opticalProperties;
-            EXPECT_FLOAT_EQ(optics.reflectivity, 0.5f);
-            EXPECT_FLOAT_EQ(optics.specularity, 0.25f);
-            EXPECT_FALSE(optics.chromaticTransmission);
-        });
-    });
+const GameTestRegistration
+    OPTICAL_DEFAULTS("MaterialOpticalProperties",
+                     "DistinguishesAbsentOpticsFromOptionalFieldDefaults", [](GameTest& fixture) {
+                         check_profile(fixture, {}, [](auto const& profile) {
+                             ASSERT_TRUE(profile) << profile.error().what();
+                             EXPECT_FALSE(profile->opticalProperties.has_value());
+                         });
+                         check_profile(fixture, R"({"absorption":[1.0,1.5,2.0]})",
+                                       [](auto const& profile) {
+                                           ASSERT_TRUE(profile) << profile.error().what();
+                                           ASSERT_TRUE(profile->opticalProperties.has_value());
+                                           auto const& optics = *profile->opticalProperties;
+                                           EXPECT_FLOAT_EQ(optics.reflectivity, 0.5f);
+                                           EXPECT_FLOAT_EQ(optics.specularity, 0.25f);
+                                           EXPECT_FALSE(optics.chromaticTransmission);
+                                       });
+                     });
 
 const GameTestRegistration OPTICAL_INVALID(
     "MaterialOpticalProperties", "RejectsMalformedAndOutOfRangeFields", [](GameTest& fixture) {

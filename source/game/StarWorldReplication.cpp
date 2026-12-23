@@ -730,11 +730,11 @@ auto WorldServer::WorldReplication::Batch::visible_entities(
         // packet assembly or cursor writes until the world owner rejoins.
         enum class Job { Departures, Resolve, Count };
         using R = TickResource;
-        static constexpr SystemGraph<Job> graph{
-            {Job::Departures, 0, resources<R::Entries>, resources<R::Departures>,
-             SystemThread::Worker},
-            {Job::Resolve, 0, resources<R::Entries, R::Entities>, resources<R::Visibility>,
-             SystemThread::Worker}};
+        static constexpr SystemGraph<Job> graph{{Job::Departures, 0, resources<R::Entries>,
+                                                 resources<R::Departures>, SystemThread::Worker},
+                                                {Job::Resolve, 0,
+                                                 resources<R::Entries, R::Entities>,
+                                                 resources<R::Visibility>, SystemThread::Worker}};
         auto prepared = graph.run(batches, [&](Job job) -> std::expected<void, StarException> {
             if (job == Job::Departures)
                 collectDepartures(current);
@@ -760,9 +760,9 @@ WorldServer::WorldReplication::queue_entities_(ClientInfo& client, ContentSnapsh
                                                EntityMap& entities, bool sendRemoteUpdates,
                                                List<RectI> const& monitoringRegions, Batch& batch) {
     HashSet<EntityId> departed;
-    auto selected = batch.visible_entities(entities, monitoringRegions, client.visibility,
-                                           Batch::DepartureQuery{client.clientSlavesNetVersion,
-                                                                 departed});
+    auto selected =
+        batch.visible_entities(entities, monitoringRegions, client.visibility,
+                               Batch::DepartureQuery{client.clientSlavesNetVersion, departed});
     if (!selected)
         return std::unexpected(std::move(selected.error()));
     auto const& current = selected->get().visibility;

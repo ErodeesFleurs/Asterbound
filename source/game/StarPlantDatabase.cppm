@@ -75,8 +75,9 @@ struct GrassVariant {
     bool ceiling = false;
     bool ephemeral = false;
     TileDamageParameters tileDamageParameters{};
-    std::shared_ptr<PlantDefinition const> definition = std::make_shared<PlantDefinition const>(
-        PlantDefinition::Kind::Grass, nullptr, name, String{});
+    std::shared_ptr<PlantDefinition const> definition =
+        std::make_shared<PlantDefinition const>(PlantDefinition::Kind::Grass, nullptr, name,
+                                                String{});
 };
 
 // Configuration for a specific bush variant
@@ -103,8 +104,9 @@ struct BushVariant {
     bool ceiling = false;
     bool ephemeral = false;
     TileDamageParameters tileDamageParameters{};
-    std::shared_ptr<PlantDefinition const> definition = std::make_shared<PlantDefinition const>(
-        PlantDefinition::Kind::Bush, nullptr, bushName, modName);
+    std::shared_ptr<PlantDefinition const> definition =
+        std::make_shared<PlantDefinition const>(PlantDefinition::Kind::Bush, nullptr, bushName,
+                                                modName);
 };
 
 class PlantDatabase {

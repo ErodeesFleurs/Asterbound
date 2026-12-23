@@ -15,10 +15,9 @@ using namespace Star;
 TEST(InputNameSerialization, EventJsonPreservesCanonicalNamesAndUnknownEnumErrors) {
     auto key = Input::input_event_to_json(KeyDownEvent{Key::F16, KeyMod::LGui | KeyMod::AltGr});
     ASSERT_TRUE(key) << key.error().what();
-    EXPECT_EQ(*key,
-              Json(JsonObject{{"type", "KeyDown"},
-                              {"data", JsonObject{{"key", "F16"},
-                                                  {"mods", JsonArray{"LGui", "AltGr"}}}}}));
+    EXPECT_EQ(*key, Json(JsonObject{{"type", "KeyDown"},
+                                    {"data", JsonObject{{"key", "F16"},
+                                                        {"mods", JsonArray{"LGui", "AltGr"}}}}}));
     auto mouse =
         Input::input_event_to_json(MouseButtonUpEvent{MouseButton::FourthButton, Vec2F(3, 4)});
     ASSERT_TRUE(mouse) << mouse.error().what();
@@ -49,11 +48,10 @@ TEST(InputNameSerialization, EventJsonPreservesCanonicalNamesAndUnknownEnumError
 }
 
 TEST(InputNameSerialization, BindJsonPreservesCaseFirstErrorsAndUnknownNames) {
-    auto key =
-        Input::bind_from_json(JsonObject{{"type", "key"},
-                                         {"value", "eSc"},
-                                         {"mods", JsonArray{"rShIfT", "lCtRl", "RSHIFT",
-                                                            "LMeta", "RGui", "Scroll"}}});
+    auto key = Input::bind_from_json(
+        JsonObject{{"type", "key"},
+                   {"value", "eSc"},
+                   {"mods", JsonArray{"rShIfT", "lCtRl", "RSHIFT", "LMeta", "RGui", "Scroll"}}});
     ASSERT_TRUE(key) << key.error().what();
     ASSERT_TRUE(std::holds_alternative<Input::KeyBind>(*key));
     auto const& keyBind = std::get<Input::KeyBind>(*key);
@@ -63,10 +61,10 @@ TEST(InputNameSerialization, BindJsonPreservesCaseFirstErrorsAndUnknownNames) {
     EXPECT_EQ(keyBind.priority, 5);
     auto serializedKey = Input::bind_to_json(*key);
     ASSERT_TRUE(serializedKey) << serializedKey.error().what();
-    EXPECT_EQ(*serializedKey, Json(JsonObject{{"type", "key"},
-                                              {"value", "Esc"},
-                                              {"mods", JsonArray{"RShift", "LCtrl", "LGui",
-                                                                 "RGui", "Scroll"}}}));
+    EXPECT_EQ(*serializedKey,
+              Json(JsonObject{{"type", "key"},
+                              {"value", "Esc"},
+                              {"mods", JsonArray{"RShift", "LCtrl", "LGui", "RGui", "Scroll"}}}));
     auto reparsedKey = Input::bind_from_json(*serializedKey);
     ASSERT_TRUE(reparsedKey) << reparsedKey.error().what();
     ASSERT_TRUE(std::holds_alternative<Input::KeyBind>(*reparsedKey));
@@ -75,21 +73,20 @@ TEST(InputNameSerialization, BindJsonPreservesCaseFirstErrorsAndUnknownNames) {
     EXPECT_EQ(reparsedKeyBind.mods, keyBind.mods);
     EXPECT_EQ(reparsedKeyBind.priority, keyBind.priority);
 
-    for (Json const& json : JsonArray{JsonObject{{"type", "mouse"}, {"value", "mOuSeFiFtH"}},
-                                      JsonObject{{"type", "controller"},
-                                                 {"value", "tOuChPaD"},
-                                                 {"controller", 7}}}) {
+    for (Json const& json :
+         JsonArray{JsonObject{{"type", "mouse"}, {"value", "mOuSeFiFtH"}},
+                   JsonObject{{"type", "controller"}, {"value", "tOuChPaD"}, {"controller", 7}}}) {
         auto bind = Input::bind_from_json(json);
         ASSERT_TRUE(bind) << bind.error().what();
         auto serialized = Input::bind_to_json(*bind);
         ASSERT_TRUE(serialized) << serialized.error().what();
         auto type = json.get<String>("type");
         ASSERT_TRUE(type);
-        EXPECT_EQ(*serialized, *type == "mouse" ? Json(JsonObject{{"type", "mouse"},
-                                                                  {"value", "MouseFifth"}})
-                                                : Json(JsonObject{{"type", "controller"},
-                                                                  {"value", "Touchpad"},
-                                                                  {"controller", 7}}));
+        EXPECT_EQ(*serialized, *type == "mouse"
+                                   ? Json(JsonObject{{"type", "mouse"}, {"value", "MouseFifth"}})
+                                   : Json(JsonObject{{"type", "controller"},
+                                                     {"value", "Touchpad"},
+                                                     {"controller", 7}}));
     }
     String malformed(std::string_view("zzzz\xff", 5));
     auto unknown = Input::bind_from_json(

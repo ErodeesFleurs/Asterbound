@@ -504,8 +504,7 @@ TEST(AssetsTest, AnimationUpdateIsAtomicAcrossStateTypes) {
     expect_animation_cursor(*set, "movement", "body", "stop", 0.f, 0, 20, 200);
     expect_animation_cursor(*set, "overlay", "effect", "missingLink", 0.f, 0, 40, 400);
     set->prepare_sample(sample, 0.25f);
-    expect_animation_cursor(*set, "movement", "body", "stop", 0.f, 0, 20, 200,
-                            std::ref(sample));
+    expect_animation_cursor(*set, "movement", "body", "stop", 0.f, 0, 20, 200, std::ref(sample));
     expect_animation_cursor(*set, "overlay", "effect", "missingLink", 0.f, 0, 40, 400,
                             std::ref(sample));
 }
@@ -515,8 +514,7 @@ TEST(AssetsTest, AnimationRejectsInvalidFrameAndCycleBounds) {
         JsonObject state{{"frames", std::move(frames)},
                          {"cycle", std::move(cycle)},
                          {"mode", mode}};
-        JsonObject type{{"default", "idle"},
-                        {"states", JsonObject{{"idle", std::move(state)}}}};
+        JsonObject type{{"default", "idle"}, {"states", JsonObject{{"idle", std::move(state)}}}};
         return AnimatedPartSet::create(JsonObject{{"stateTypes",
                                                    JsonObject{{"movement", std::move(type)}}}},
                                        1);

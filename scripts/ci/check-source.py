@@ -11,7 +11,7 @@ import tempfile
 from collections import Counter
 from pathlib import Path
 
-FORMAT_VERSION = "21.1.8"
+FORMAT_VERSION = "23.1.8"
 SOURCE_SUFFIXES = {
     ".c",
     ".c++",
@@ -170,6 +170,12 @@ def format_all(root, apply):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--format-version",
+        action="version",
+        version=FORMAT_VERSION,
+        help="print the required clang-format version and exit",
+    )
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument(
         "--check", action="store_true", help="report changes without writing (default)"

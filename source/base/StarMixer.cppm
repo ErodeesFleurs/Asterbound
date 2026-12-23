@@ -162,9 +162,10 @@ public:
     update(float dt, PositionalAttenuationFunction positionalAttenuationFunction = {});
 private:
     friend struct MixerTestAccess;
-    [[nodiscard]] std::expected<void, StarException>
-    read_(std::span<std::int16_t> samples, std::size_t frameCount,
-          ExtraMixFunction const& extraMixFunction, std::optional<std::int64_t> clockMs);
+    [[nodiscard]] std::expected<void, StarException> read_(std::span<std::int16_t> samples,
+                                                           std::size_t frameCount,
+                                                           ExtraMixFunction const& extraMixFunction,
+                                                           std::optional<std::int64_t> clockMs);
 
     struct EffectInfo {
         EffectFunction effectFunction;

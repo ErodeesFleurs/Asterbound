@@ -189,8 +189,7 @@ TEST(UniverseConnections, HandshakeVersionRange) {
                                          LEGACY_VERSION),
               LEGACY_VERSION);
     auto readVersion = [](Json version) {
-        return read_open_protocol_version(JsonObject{{"openProtocolVersion",
-                                                      std::move(version)}},
+        return read_open_protocol_version(JsonObject{{"openProtocolVersion", std::move(version)}},
                                           1);
     };
     constexpr auto MAX_VERSION = std::numeric_limits<VersionNumber>::max();
@@ -230,79 +229,74 @@ TEST(UniverseConnections, PacketNamesPreserveWireAndLuaSpelling) {
         return;
     test_check(is<EntityUpdateSetPacket>(*packet), "query reaches the concrete packet type");
     test_check(is<PacketBase<PacketType::EntityUpdateSet>>(*packet),
-                  "query reaches its wire-typed base");
+               "query reaches its wire-typed base");
     test_check(is<Packet>(*packet), "query reaches the Packet root");
     test_check(!is<PacketBase<PacketType::EntityCreate>>(*packet),
-                  "query rejects another packet's wire-typed base");
+               "query rejects another packet's wire-typed base");
     test_check((*packet)->dynamic_type_name().ends_with("EntityUpdateSetPacket"),
-                  "report the concrete type name");
+               "report the concrete type name");
     auto name = packet_type_name((*packet)->type());
     if (!test_check(bool(name), name ? "look up EntityUpdate name" : name.error().what()))
         return;
     test_check(Star::format("on{}Packet", *name) == "onEntityUpdatePacket",
-                  "preserve the Lua event name");
+               "preserve the Lua event name");
 
     for (std::string_view miss : {"EntityUpdateSet", "日本語"}) {
         auto result = packet_type_from_name(miss);
         test_check(!result && result.error().is<MapException>() &&
-                          std::string_view(result.error().what()).contains(miss),
-                      miss);
+                       std::string_view(result.error().what()).contains(miss),
+                   miss);
     }
     auto invalid = packet_type_from_name(std::string_view("Ping\xff", 5));
-    test_check(!invalid && invalid.error().is<UnicodeException>(),
-                  "reject malformed UTF-8 names");
+    test_check(!invalid && invalid.error().is<UnicodeException>(), "reject malformed UTF-8 names");
     RandomService random(473);
     RandomService reference(473);
     for (unsigned wire : {std::to_underlying(PacketType::UniverseMessageResponse) + 1u, 255u}) {
         auto type = static_cast<PacketType>(wire);
         auto unnamed = packet_type_name(type);
-        test_check(!unnamed && unnamed.error().is<MapException>(),
-                      "invalid wire ID has no name");
+        test_check(!unnamed && unnamed.error().is<MapException>(), "invalid wire ID has no name");
         auto decoded = create_packet(type);
         test_check(!decoded && decoded.error().is<StarPacketException>(),
-                      "invalid wire ID cannot be decoded");
+                   "invalid wire ID cannot be decoded");
         auto outgoing = create_packet(random, type, std::nullopt);
         test_check(!outgoing && outgoing.error().is<StarPacketException>(),
-                      "invalid wire ID cannot be sent");
+                   "invalid wire ID cannot be sent");
     }
     test_check(random.next_u64() == reference.next_u64(),
-                  "invalid wire IDs consume no random draws");
+               "invalid wire IDs consume no random draws");
 }
 
 TEST(UniverseConnections, PacketFactoryPreservesOutgoingIdentityDraws) {
     RandomService random(241);
     RandomService reference(241);
-    auto checkIdentity = [&]<std::derived_from<Packet> T>(std::invocable<T const&> auto
-                                                              identity,
+    auto checkIdentity = [&]<std::derived_from<Packet> T>(std::invocable<T const&> auto identity,
                                                           std::optional<Json> const& args =
                                                               std::nullopt) {
         auto staged = create_packet(T::PACKET_TYPE);
-        if (!test_check(bool(staged),
-                           staged ? "stage packet for decoding" : staged.error().what()))
+        if (!test_check(bool(staged), staged ? "stage packet for decoding" : staged.error().what()))
             return;
         auto stagedPacket = as<T>(*staged);
         if (!test_check(bool(stagedPacket), "staging constructs the requested packet type"))
             return;
         test_check(std::invoke(identity, std::as_const(*stagedPacket)) == Uuid::nil(),
-                      "wire staging leaves identity unset");
+                   "wire staging leaves identity unset");
 
         auto outgoing = create_packet(random, T::PACKET_TYPE, args);
         if (!test_check(bool(outgoing),
-                           outgoing ? "construct outgoing packet" : outgoing.error().what()))
+                        outgoing ? "construct outgoing packet" : outgoing.error().what()))
             return;
         auto outgoingPacket = as<T>(*outgoing);
         if (!test_check(bool(outgoingPacket),
-                           "outgoing factory constructs the requested packet type"))
+                        "outgoing factory constructs the requested packet type"))
             return;
         test_check(std::invoke(identity, std::as_const(*outgoingPacket)) == Uuid(reference),
-                      "outgoing factory generates the next identity from the supplied stream");
+                   "outgoing factory generates the next identity from the supplied stream");
     };
 
     checkIdentity.operator()<ConnectSuccessPacket>(&ConnectSuccessPacket::serverUuid);
     checkIdentity.operator()<ClientConnectPacket>(&ClientConnectPacket::playerUuid);
     checkIdentity.operator()<EntityInteractPacket>(&EntityInteractPacket::requestId);
-    checkIdentity.operator()<EntityInteractResultPacket>(
-        &EntityInteractResultPacket::requestId);
+    checkIdentity.operator()<EntityInteractResultPacket>(&EntityInteractResultPacket::requestId);
     checkIdentity.operator()<EntityMessagePacket>(&EntityMessagePacket::uuid);
     checkIdentity.operator()<EntityMessageResponsePacket>(&EntityMessageResponsePacket::uuid);
     checkIdentity.operator()<SystemWorldStartPacket>(
@@ -327,21 +321,20 @@ TEST(UniverseConnections, PacketFactoryPreservesOutgoingIdentityDraws) {
                                            {"uuid", explicitUuid.hex()},
                                            {"fromConnection", 0}});
     if (!test_check(bool(parsed),
-                       parsed ? "construct EntityMessage from JSON" : parsed.error().what()))
+                    parsed ? "construct EntityMessage from JSON" : parsed.error().what()))
         return;
     auto message = as<EntityMessagePacket>(*parsed);
     test_check(message && message->uuid == explicitUuid,
-                  "explicit JSON identity replaces the generated identity");
+               "explicit JSON identity replaces the generated identity");
     static_cast<void>(Uuid(reference));
     test_check(random.next_u64() == reference.next_u64(),
-                  "explicit identity still consumes the historical draw");
+               "explicit identity still consumes the historical draw");
 
     auto invalidJson = create_packet(random, PacketType::EntityMessage, JsonObject{});
-    test_check(!invalidJson && invalidJson.error().is<JsonException>(),
-                  "invalid JSON is rejected");
+    test_check(!invalidJson && invalidJson.error().is<JsonException>(), "invalid JSON is rejected");
     static_cast<void>(Uuid(reference));
     test_check(random.next_u64() == reference.next_u64(),
-                  "invalid JSON still consumes the historical draw");
+               "invalid JSON still consumes the historical draw");
 }
 
 TEST(UniverseConnections, SubworldPacketReadReplacesOnlyCompleteGroup) {
@@ -351,18 +344,16 @@ TEST(UniverseConnections, SubworldPacketReadReplacesOnlyCompleteGroup) {
     wire.set_stream_compatibility_version(LEGACY_VERSION);
     if (!test_check(bool(replacement.write(wire)), "encode legacy subworld group"))
         return;
-    if (!test_check(wire.size() == 8 && wire.span().back() == 15,
-                       "write one legacy 15-step child"))
+    if (!test_check(wire.size() == 8 && wire.span().back() == 15, "write one legacy 15-step child"))
         return;
     DataStreamReader first(wire.span());
     first.set_stream_compatibility_version(LEGACY_VERSION);
     if (!test_check(bool(target.read(first)) && target.subWorldId == 11 &&
-                           target.packets.size() == 1,
-                       "replace old group and identity"))
+                        target.packets.size() == 1,
+                    "replace old group and identity"))
         return;
     auto step = as<StepUpdatePacket>(target.packets.front());
-    if (!test_check(step && step->remoteTime == 0.25,
-                       "children inherit legacy time encoding"))
+    if (!test_check(step && step->remoteTime == 0.25, "children inherit legacy time encoding"))
         return;
 
     ClientSubWorldPackets incomplete(17, {std::make_shared<StepUpdatePacket>(1.0),
@@ -374,8 +365,8 @@ TEST(UniverseConnections, SubworldPacketReadReplacesOnlyCompleteGroup) {
     if (!test_check(!target.read(truncated), "reject truncated final child"))
         return;
     if (!test_check(target.subWorldId == 11 && target.packets.size() == 1 &&
-                           target.packets.front() == step,
-                       "failed group preserves previously published child and identity"))
+                        target.packets.front() == step,
+                    "failed group preserves previously published child and identity"))
         return;
 
     DataStreamBuffer empty;
@@ -383,7 +374,7 @@ TEST(UniverseConnections, SubworldPacketReadReplacesOnlyCompleteGroup) {
         return;
     DataStreamReader last(empty.span());
     test_check(bool(target.read(last)) && target.subWorldId == 23 && target.packets.empty(),
-                  "empty group clears the previous generation");
+               "empty group clears the previous generation");
 }
 
 namespace {
@@ -497,9 +488,9 @@ template <typename ResponsePacket>
 void check_message_response() {
     auto uuid = Uuid::from_hex("00112233445566778899aabbccddeeff");
     ASSERT_TRUE(uuid);
-    std::expected<Json, String> const previous[]{
-        std::unexpected(String{}), std::unexpected(String("previous error")),
-        Json("previous success")};
+    std::expected<Json, String> const previous[]{std::unexpected(String{}),
+                                                 std::unexpected(String("previous error")),
+                                                 Json("previous success")};
     message_response_wire_compatibility<ResponsePacket>(*uuid);
     message_response_unknown_tags<ResponsePacket>(*uuid, previous);
     message_response_decode_failures<ResponsePacket>(*uuid, previous);

@@ -69,8 +69,8 @@ const GameTestRegistration PROJECTILE_SOURCE_TRACE(
         auto has = [](EntityTrace const& trace, std::string_view operation,
                       std::optional<EntityId> id = {}) {
             return trace && std::ranges::any_of(trace->frames, [&](auto const& frame) {
-                return frame.operation == operation && (!id || frame.id == id);
-            });
+                       return frame.operation == operation && (!id || frame.id == id);
+                   });
         };
         EXPECT_TRUE(has((*parent)->spawn_trace(), "shooter", 101));
         (*parent)->set_source_entity(102, true);

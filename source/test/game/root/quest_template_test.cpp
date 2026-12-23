@@ -15,14 +15,14 @@ using namespace Star;
 namespace {
 
 TEST(RootTest, QuestTemplateItemBoundaries) {
-    for (auto const& config : {Json(JsonObject{{"id", "borrowed-quest"}}),
-                               Json(JsonObject{{"id", "borrowed-quest"},
-                                               {"rewards", Json()},
-                                               {"requiredItems", Json()},
-                                               {"parameters", Json()},
-                                               {"scriptConfig", Json()},
-                                               {"requiredShipLevel", Json()},
-                                               {"updateDelta", Json()}})}) {
+    for (auto const& config :
+         {Json(JsonObject{{"id", "borrowed-quest"}}), Json(JsonObject{{"id", "borrowed-quest"},
+                                                                      {"rewards", Json()},
+                                                                      {"requiredItems", Json()},
+                                                                      {"parameters", Json()},
+                                                                      {"scriptConfig", Json()},
+                                                                      {"requiredShipLevel", Json()},
+                                                                      {"updateDelta", Json()}})}) {
         auto quest = QuestTemplate::create(config);
         if (!test_check(quest.has_value(), "accept omitted and nullable fields"))
             return;
@@ -59,8 +59,8 @@ TEST(RootTest, QuestTemplateItemBoundaries) {
     auto const& examples = entry.parameterExamples;
     auto nullExample = examples.find_ref("null");
     auto valueExample = examples.find_ref("value");
-    test_check(!examples.contains("absent") && nullExample &&
-                   nullExample->get().type == "item" && nullExample->get().example.is_null(),
+    test_check(!examples.contains("absent") && nullExample && nullExample->get().type == "item" &&
+                   nullExample->get().example.is_null(),
                "distinguish omitted and explicit null examples");
     test_check(valueExample && valueExample->get().type == "item" &&
                    valueExample->get().example.get<std::uint64_t>("count") == 3u,

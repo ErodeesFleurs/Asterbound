@@ -78,10 +78,10 @@ const GameTestRegistration ITEM_SHARED_BUILDER_SEEDS(
         if (!GameTest::check(settings.has_value(), "configuring the builder fixture"))
             return;
         auto written = write_test_assets(File::relative_to(*directory, "assets"),
-                                               {{"item-seed-probe.item", R"({
+                                         {{"item-seed-probe.item", R"({
       "itemName":"item-seed-probe","rarity":"common","maxStack":10,"builder":"/item-seed-probe.lua"
     })"},
-                                                {"item-seed-probe.lua", R"LUA(
+                                          {"item-seed-probe.lua", R"LUA(
       function build(_, config, parameters, level, seed)
         local builds = root.getConfiguration("itemSeedProbeBuilds") + 1
         root.setConfiguration("itemSeedProbeBuilds", builds)
@@ -866,13 +866,13 @@ const GameTestRegistration HUD_RADIO_DELAYED(
             mission));  // Mission repeats never accelerate an accepted request.
         ASSERT_TRUE(
             player.queue_radio_message(message("radio-survivor-a"),
-                                        DT));  // A positive duplicate leaves the deadline alone.
+                                       DT));  // A positive duplicate leaves the deadline alone.
         ASSERT_TRUE(player.receive_message(SERVER_CONNECTION_ID, "queueRadioMessage",
-                                            {JsonObject{{"messageId", "radio-rushed"},
-                                                        {"type", "generic"},
-                                                        {"important", true},
-                                                        {"text", "replacement"},
-                                                        {"portraitImage", ""}}}));
+                                           {JsonObject{{"messageId", "radio-rushed"},
+                                                       {"type", "generic"},
+                                                       {"important", true},
+                                                       {"text", "replacement"},
+                                                       {"portraitImage", ""}}}));
         EXPECT_FALSE(player.interrupt_radio_message());
         expectMessages({});
 
@@ -943,8 +943,8 @@ std::expected<std::unique_ptr<Root>, StarException> make_radio_test_root(GameTes
     auto overlay = File::relative_to(directory, "assets");
     settings->assetSources = {overlay};
     auto written = write_test_assets(overlay, {
-                                                        {"preload.config", "[]"},
-                                                        {"radiomessages.config", R"({
+                                                  {"preload.config", "[]"},
+                                                  {"radiomessages.config", R"({
       "messageDefaults": {
         "type": "generic", "unique": true, "important": false, "text": "default text",
         "senderName": "default sender", "portraitImage": "", "portraitFrames": 1,
@@ -955,14 +955,14 @@ std::expected<std::unique_ptr<Root>, StarException> make_radio_test_root(GameTes
         "speciesMessage": {"floran": {"text": "default player"}}
       }
     })"},
-                                                        {"radio-test.radiomessages", R"({
+                                                  {"radio-test.radiomessages", R"({
       "radio-target": {
         "messageId": "ignored-configured-id", "text": "named base", "senderName": "named sender",
         "speciesAiMessage": {"novakid": {"text": "named ship"}},
         "speciesMessage": {"apex": {"text": "named player"}}
       }
     })"},
-                                                    });
+                                              });
     if (!written)
         return std::unexpected(std::move(written.error()));
     return Root::create(std::move(*settings));

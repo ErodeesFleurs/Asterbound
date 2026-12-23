@@ -318,9 +318,11 @@ PlantDatabase::create(ResourceInputs<PlantDatabase> const& inputs, Root& root) {
                     // Settings are immutable and can share the asset's JSON storage.
                     std::shared_ptr<PlantDefinition const> definition;
                     if (kind)
-                        definition = std::make_shared<PlantDefinition const>(
-                            *kind, assets.origin(file), *kind == Kind::Tree ? String{} : *name,
-                            String{});
+                        definition =
+                            std::make_shared<PlantDefinition const>(*kind, assets.origin(file),
+                                                                    *kind == Kind::Tree ? String{}
+                                                                                        : *name,
+                                                                    String{});
                     configs.insert(std::move(*name),
                                    Config{AssetPath::directory(file), std::move(*config),
                                           std::move(definition)});
@@ -609,10 +611,11 @@ PlantDatabase::build_bush_variant(String const& bushName, float baseHueShift, St
         .ceiling = *ceiling,
         .ephemeral = *ephemeral,
         .tileDamageParameters = std::move(*damage),
-        .definition = modName.empty() ? config.definition
-                                     : std::make_shared<PlantDefinition const>(
-                                           PlantDefinition::Kind::Bush, config.definition->origin,
-                                           bushName, modName),
+        .definition = modName.empty()
+                          ? config.definition
+                          : std::make_shared<PlantDefinition const>(PlantDefinition::Kind::Bush,
+                                                                    config.definition->origin,
+                                                                    bushName, modName),
     };
 }
 

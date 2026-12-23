@@ -118,7 +118,6 @@ constexpr auto PNG_FAILURE_FIXTURE =
 constexpr StreamOffset PNG_FIXTURE_IDAT_OFFSET = 41;
 }  // namespace
 
-
 const GameTestRegistration PNG_ROUND_TRIP_PRESERVES_PIXELS_AND_METADATA(
     "ImageTest", "PngRoundTripPreservesPixelsAndMetadata", [](GameTest& fixture) {
         for (auto format : {PixelFormat::RGB24, PixelFormat::RGBA32}) {

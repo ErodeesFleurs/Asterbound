@@ -194,9 +194,8 @@ TEST(DamageTypesTest, JsonDefaultsCanonicalNamesAndFirstError) {
         ASSERT_FALSE(rejected);
         EXPECT_TRUE(rejected.error().is<MapException>());
     }
-    auto malformed =
-        DamageRequest::create(JsonObject{{"hitType", String(std::string_view("Hit\xff", 4))},
-                                         {"damageType", "unknown"}});
+    auto malformed = DamageRequest::create(
+        JsonObject{{"hitType", String(std::string_view("Hit\xff", 4))}, {"damageType", "unknown"}});
     ASSERT_FALSE(malformed);
     EXPECT_TRUE(malformed.error().is<UnicodeException>());
     auto team = EntityDamageTeam::create(JsonObject{{"type", "FrIeNdLy"}});
@@ -247,8 +246,7 @@ TEST(DamageTypesTest, LuaOptionalLookupAndCanonicalRoundTrip) {
     auto roundTrip = context->eval<DamageNotification>("return notification");
     ASSERT_TRUE(roundTrip);
     EXPECT_EQ(roundTrip->hitType, HitType::ShieldHit);
-    auto unknown =
-        context->eval<LuaValue>("notification.hitType = 'unknown'; return notification");
+    auto unknown = context->eval<LuaValue>("notification.hitType = 'unknown'; return notification");
     ASSERT_TRUE(unknown);
     auto noNotification = (*engine)->lua_maybe_to<DamageNotification>(*unknown);
     ASSERT_TRUE(noNotification);

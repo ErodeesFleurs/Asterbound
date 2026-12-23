@@ -51,8 +51,7 @@ TEST(WorldEntityMessageQueue, ReentrantReplacementSurvivesNestedDrainAndGrowth) 
     test_check(calls == 1, "observe original once");
     test_check(replies.empty(), "do not deliver old or new reply in the original snapshot");
     test_check(queue.drain(deliver).has_value(), "drain replacement");
-    test_check(replies == std::vector<Json>{Json(2)},
-                  "only the replacement reply was delivered");
+    test_check(replies == std::vector<Json>{Json(2)}, "only the replacement reply was delivered");
     queue.clear();
     test_check(queue.empty(), "clear removes the pending registrations");
 }
@@ -79,23 +78,20 @@ TEST(WorldEntityMessageQueue, DisconnectInvalidatesOldRegistrationButNotOtherCli
     std::optional<Json> otherReply;
     auto deliver = [&](Key const& key, std::expected<Json, String> reply) {
         if (!test_check(reply.has_value() && key.second == uuid,
-                           "reply succeeds with the shared UUID") ||
+                        "reply succeeds with the shared UUID") ||
             !test_check(key == disconnected || key == other,
-                           "reply targets one of the registered clients"))
+                        "reply targets one of the registered clients"))
             return;
         auto& slot = key == disconnected ? disconnectedReply : otherReply;
         test_check(!slot, "reply delivered only once");
         slot = std::move(*reply);
     };
     test_check(queue.drain(deliver).has_value(), "drain across disconnect");
-    test_check(!disconnectedReply && !otherReply,
-                  "no stale or still pending reply delivered");
+    test_check(!disconnectedReply && !otherReply, "no stale or still pending reply delivered");
     test_check(keeper.fulfill(Json(3)).has_value(), "fulfill other client's reply");
     test_check(queue.drain(deliver).has_value(), "drain both completed registrations");
-    test_check(disconnectedReply == Json(2),
-                  "reused connection receives only its own reply");
-    test_check(otherReply == Json(3),
-                  "other client retains its registration for the same UUID");
+    test_check(disconnectedReply == Json(2), "reused connection receives only its own reply");
+    test_check(otherReply == Json(3), "other client retains its registration for the same UUID");
     test_check(queue.empty(), "completed registrations are removed");
 }
 
@@ -121,7 +117,7 @@ TEST(WorldEntityMessageQueue, DiagnosticsRetryUnlessClearedDuringObservation) {
     auto diagnostic = queue.drain(deliver);
     test_check(!diagnostic, "current diagnostic is reported");
     test_check(!queue.empty() && calls == 1 && replies == 0,
-                  "diagnostic keeps registration for retry");
+               "diagnostic keeps registration for retry");
     test_check(queue.drain(deliver).has_value(), "next drain retries");
     test_check(calls == 2 && replies == 1, "retry delivers exactly one reply");
 
@@ -135,7 +131,7 @@ TEST(WorldEntityMessageQueue, DiagnosticsRetryUnlessClearedDuringObservation) {
         return;
     queue.insert_or_assign(key, std::move(*stale));
     test_check(queue.drain(deliver).has_value(),
-                  "diagnostic for cleared registration is discarded");
+               "diagnostic for cleared registration is discarded");
     test_check(replies == 1, "replacement survives until the next drain");
     test_check(queue.drain(deliver).has_value(), "next drain delivers replacement");
     test_check(replies == 2 && queue.empty(), "replacement is delivered once and removed");
@@ -162,8 +158,8 @@ TEST(WorldSnapshot, WorldMessageBatchDrainsAfterFailure) {
                                            JsonArray const&) -> MessageResponseResult {
                                            ++handled;
                                            if (handlerFailure && handled == 2)
-                                               return std::unexpected(StarException(
-                                                   "Injected world handler failure"));
+                                               return std::unexpected(
+                                                   StarException("Injected world handler failure"));
                                            return std::optional<ChainableJsonMessageResponse>(
                                                Json(17));
                                        });
@@ -182,9 +178,8 @@ TEST(WorldSnapshot, WorldMessageBatchDrainsAfterFailure) {
         EXPECT_EQ(*first, std::optional<Json>(Json(17)));
         auto failed = promises[1].error();
         ASSERT_TRUE(failed);
-        EXPECT_EQ(*failed, handlerFailure
-                               ? std::optional<String>("World message handling failed")
-                               : std::nullopt);
+        EXPECT_EQ(*failed, handlerFailure ? std::optional<String>("World message handling failed")
+                                          : std::nullopt);
         for (unsigned i : {2u, 4u}) {
             auto drained = promises[i].error();
             ASSERT_TRUE(drained);

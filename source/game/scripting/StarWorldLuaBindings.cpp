@@ -835,8 +835,8 @@ std::expected<LuaTable, StarException> EntityQuery::run(World& world, LuaEngine&
     // The traversal pins each candidate through the callback, even on reentry.
     // Retain only accepted entities. Script selectors must run in encounter order
     // before geometry and may remove future candidates or fail mid-traversal.
-    bool const testGeometry = !globalQuery &&
-                              (boundMode != EntityBoundMode::MetaBoundBox || radiusQuery);
+    bool const testGeometry =
+        !globalQuery && (boundMode != EntityBoundMode::MetaBoundBox || radiusQuery);
     bool const defer = testGeometry && !selector && !callScript;
     auto accepts = [&](Entity& entity) -> std::expected<bool, StarException> {
         auto typed = as_ref<EntityT>(entity);
@@ -942,8 +942,8 @@ std::expected<LuaTable, StarException> EntityQuery::run(World& world, LuaEngine&
                     if (!match)
                         return std::unexpected(std::move(match.error()));
                     if (*match)
-                        keep(it, needKeys ? geometry.diff(snapshot.position, center).magnitude()
-                                          : 0.f);
+                        keep(it,
+                             needKeys ? geometry.diff(snapshot.position, center).magnitude() : 0.f);
                 }
             }
             entities.erase(kept, entities.end());
@@ -987,8 +987,10 @@ std::expected<LuaTable, StarException> EntityQuery::run(World& world, LuaEngine&
     if (nearestKeys.size() > 1) {
         std::sort(nearestKeys.begin(), nearestKeys.end(),
                   [](DistanceIndex const& a, DistanceIndex const& b) { return a.first < b.first; });
-        return engine.create_array_table(nearestKeys | std::views::transform(
-            [&](DistanceIndex const& key) { return entities[key.second]->entity_id(); }));
+        return engine.create_array_table(nearestKeys |
+                                         std::views::transform([&](DistanceIndex const& key) {
+                                             return entities[key.second]->entity_id();
+                                         }));
     }
     return engine.create_array_table(
         entities | std::views::transform([](auto const& entity) { return entity->entity_id(); }));
@@ -4415,7 +4417,8 @@ world_entity_callbacks::object_query(World& world, LuaEngine& engine, Vec2F cons
             return std::unexpected(std::move(name.error()));
         return *name == objectName;
     };
-    return lua_bindings::entity_query<Object>(world, engine, pos1, pos2, std::move(options), matches);
+    return lua_bindings::entity_query<Object>(world, engine, pos1, pos2, std::move(options),
+                                              matches);
 }
 
 std::expected<LuaTable, StarException>

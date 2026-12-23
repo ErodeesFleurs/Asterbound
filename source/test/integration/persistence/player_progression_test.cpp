@@ -18,8 +18,8 @@ TEST(PlayerLog, ExactLegacyDeathCountsRoundTripAndSaturate) {
         return base.set("deathCount", std::move(count)).and_then(PlayerLog::create);
     };
     constexpr auto MAXIMUM = std::numeric_limits<std::int64_t>::max();
-    for (auto count : {std::int64_t{0}, std::int64_t{2147483648},
-                       std::int64_t{9007199254740993}, MAXIMUM - 1, MAXIMUM}) {
+    for (auto count : {std::int64_t{0}, std::int64_t{2147483648}, std::int64_t{9007199254740993},
+                       MAXIMUM - 1, MAXIMUM}) {
         auto log = decode(count);
         if (!test_check(log && log->death_count() == count,
                         "preserve exact integer without passing through double"))

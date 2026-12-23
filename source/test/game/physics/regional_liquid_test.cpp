@@ -23,7 +23,7 @@ TEST(WorldSnapshot, RegionalLiquidSamplingAcrossSeam) {
     if (!test_check(bool(empty), "sample empty region"))
         return;
     test_check(empty->liquid == EMPTY_LIQUID_ID && empty->level == 0.0f,
-                  "empty region has no liquid");
+               "empty region has no liquid");
 
     auto left = tiles.modify_tile({7, 0});
     auto right = tiles.modify_tile({0, 0});
@@ -37,7 +37,7 @@ TEST(WorldSnapshot, RegionalLiquidSamplingAcrossSeam) {
     if (!test_check(bool(single), "sample single-liquid region"))
         return;
     test_check(single->liquid == HIGH_ID && single->level == 0.5f,
-                  "single liquid uses fractional coverage and includes the empty row");
+               "single liquid uses fractional coverage and includes the empty row");
 
     // Both liquids contribute, but the lower ID wins the tie despite being
     // visited second. The overfilled tile contributed at most one tile's volume.
@@ -47,7 +47,7 @@ TEST(WorldSnapshot, RegionalLiquidSamplingAcrossSeam) {
         return;
     test_check(mixed->liquid == LiquidId{1}, "lower liquid ID wins the volume tie");
     test_check(std::abs(mixed->level - 2.0f / 3.0f) <= std::numeric_limits<float>::epsilon(),
-                  "mixed level includes both liquids");
+               "mixed level includes both liquids");
 
     constexpr float TINY = std::numeric_limits<float>::min();
     for (auto const& zeroRegion : {RectF(0.5f, 0, 0.5f, 1), RectF(0, 0, TINY, TINY)}) {
@@ -55,7 +55,7 @@ TEST(WorldSnapshot, RegionalLiquidSamplingAcrossSeam) {
         if (!test_check(bool(zero), "sample zero-area region"))
             return;
         test_check(zero->liquid == EMPTY_LIQUID_ID && zero->level == 0.0f,
-                      "zero area has no liquid");
+                   "zero area has no liquid");
     }
 }
 
@@ -89,8 +89,8 @@ TEST(WorldSnapshot, RegionalLiquidSamplingRepeatsFullTurns) {
             SCOPED_TRACE(::testing::Message()
                          << "x=[" << xMin + shift << ", " << xMax + shift << ")");
             // Both out-of-world rows contribute to the denominator.
-            auto level = world_impl::liquid_level(tiles, RectF(xMin + shift, -0.25f,
-                                                               xMax + shift, 1.25f));
+            auto level =
+                world_impl::liquid_level(tiles, RectF(xMin + shift, -0.25f, xMax + shift, 1.25f));
             ASSERT_TRUE(level) << level.error().what();
             EXPECT_EQ(level->liquid, expected.liquid);
             EXPECT_EQ(level->level, expected.level);
@@ -110,13 +110,12 @@ TEST(WorldSnapshot, RegionalLiquidSamplingRetainsOrderedSums) {
                                           {1, 1.0f},
                                           {1, HALF_ULP},
                                           {1, HALF_ULP}}};
-    auto populated =
-        tiles.tile_eval(RectI(0, 0, 6, 1),
-                        [&](Vec2I const& position,
-                            ClientTile& tile) -> std::expected<void, StarException> {
-                            tile.liquid = row[static_cast<std::size_t>(position[0])];
-                            return {};
-                        });
+    auto populated = tiles.tile_eval(RectI(0, 0, 6, 1),
+                                     [&](Vec2I const& position,
+                                         ClientTile& tile) -> std::expected<void, StarException> {
+                                         tile.liquid = row[static_cast<std::size_t>(position[0])];
+                                         return {};
+                                     });
     if (!test_check(bool(populated), "populate order-sensitive liquid tiles"))
         return;
 
@@ -126,6 +125,5 @@ TEST(WorldSnapshot, RegionalLiquidSamplingRetainsOrderedSums) {
     if (!test_check(bool(level), "sample order-sensitive liquid region"))
         return;
     test_check(level->liquid == LiquidId{1}, "liquid 1 has the greatest volume");
-    test_check(level->level == 0.125f,
-                  "tile and liquid ID summation preserve ordered rounding");
+    test_check(level->level == 0.125f, "tile and liquid ID summation preserve ordered rounding");
 }

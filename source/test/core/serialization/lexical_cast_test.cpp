@@ -199,9 +199,10 @@ void check_floating_ranges() {
 
 TEST(LexicalCastTest, IntegersPreserveSignednessAndBoundaryValues) {
     using Signed = std::numeric_limits<std::int64_t>;
-    check_numbers<std::int64_t>({{"-9223372036854775808", Signed::min()},
-                                 {"9223372036854775807", Signed::max()}});
-    check_numbers<std::uint64_t>({{"18446744073709551615", std::numeric_limits<std::uint64_t>::max()}});
+    check_numbers<std::int64_t>(
+        {{"-9223372036854775808", Signed::min()}, {"9223372036854775807", Signed::max()}});
+    check_numbers<std::uint64_t>(
+        {{"18446744073709551615", std::numeric_limits<std::uint64_t>::max()}});
     EXPECT_FALSE(cast_number<std::uint64_t>("-1"));
     EXPECT_FALSE(cast_number<std::uint64_t>("-0"));
     check_numbers<std::int8_t>({{"-128", -128}});

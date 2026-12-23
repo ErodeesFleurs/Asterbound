@@ -26,7 +26,8 @@ TEST(RenderGraphTest, RootsRetainDependenciesInStableOrder) {
 
     auto const plan = graph.compile();
     ASSERT_TRUE(plan) << plan.error();
-    EXPECT_TRUE(std::ranges::equal(plan->order(), std::array{capture, setup, draw, present, background}));
+    EXPECT_TRUE(
+        std::ranges::equal(plan->order(), std::array{capture, setup, draw, present, background}));
     EXPECT_FALSE(plan->lifetime(dead));
     ASSERT_TRUE(plan->lifetime(color));
     EXPECT_EQ(plan->lifetime(color)->last, 3u);
@@ -126,7 +127,8 @@ TEST(RenderGraphTest, RejectsInvalidDeclarations) {
     EXPECT_TRUE(rejects([](auto& g, auto, auto) { g.pass("pass"); }));
     EXPECT_TRUE(rejects([](auto& g, auto, auto) { g.resource("resource", true); }));
     EXPECT_TRUE(rejects([](auto& g, auto, auto) { g.pass(""); }));
-    EXPECT_TRUE(rejects([](auto& g, auto, auto) { g.pass(std::string(RenderGraph::MAX_NAME + 1, 'x')); }));
+    EXPECT_TRUE(
+        rejects([](auto& g, auto, auto) { g.pass(std::string(RenderGraph::MAX_NAME + 1, 'x')); }));
     EXPECT_TRUE(rejects([](auto& g, auto p, auto r) {
         g.read(p, r);
         g.read(p, r);

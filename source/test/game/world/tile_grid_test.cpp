@@ -109,28 +109,25 @@ TEST(TileSectorArrayTest, SectorParallelDrain) {
     ASSERT_TRUE(workers.start(2));
     ASSERT_EQ(grid.eval_columns_parallel(
                   workers, 0, 0, 1, 1,
-                  [&](std::size_t, std::size_t, std::optional<std::span<int const>>,
-                      std::size_t) -> std::expected<bool, StarException> {
-                      return workers.is_worker_thread();
-                  },
+                  [&](std::size_t, std::size_t, std::optional<std::span<int const>>, std::size_t)
+                      -> std::expected<bool, StarException> { return workers.is_worker_thread(); },
                   true),
               true);
 
-    auto nested =
-        workers.add_producer<unsigned>([&]() -> std::expected<unsigned, StarException> {
-            unsigned calls = 0;
-            auto result = grid.eval_columns_parallel(
-                workers, 0, 0, 8, 1,
-                [&](std::size_t, std::size_t, std::optional<std::span<int const>>,
-                    std::size_t) -> std::expected<bool, StarException> {
-                    ++calls;
-                    return false;
-                },
-                true);
-            if (!result)
-                return std::unexpected(std::move(result.error()));
-            return *result ? 0 : calls;
-        });
+    auto nested = workers.add_producer<unsigned>([&]() -> std::expected<unsigned, StarException> {
+        unsigned calls = 0;
+        auto result = grid.eval_columns_parallel(
+            workers, 0, 0, 8, 1,
+            [&](std::size_t, std::size_t, std::optional<std::span<int const>>,
+                std::size_t) -> std::expected<bool, StarException> {
+                ++calls;
+                return false;
+            },
+            true);
+        if (!result)
+            return std::unexpected(std::move(result.error()));
+        return *result ? 0 : calls;
+    });
     auto serialStop = nested.get();
     ASSERT_TRUE(serialStop);
     EXPECT_EQ(serialStop->get(), 1u);
@@ -179,8 +176,7 @@ TEST(TileSectorArrayTest, SectorParallelDrain) {
     releaseFirst.count_down();
     if (entered) {
         // The other worker can only process this sentinel after strip 1 exits.
-        auto sentinel =
-            workers.add_work([]() -> std::expected<void, StarException> { return {}; });
+        auto sentinel = workers.add_work([]() -> std::expected<void, StarException> { return {}; });
         EXPECT_EQ(sentinel.wait(5000), true);
         EXPECT_EQ(run.wait_for(std::chrono::milliseconds(20)), std::future_status::timeout);
     }

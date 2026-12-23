@@ -590,7 +590,8 @@ const GameTestRegistration PLANT_DIAGNOSTIC_ORIGINS(
                 "middle":{},"middleMinSize":0,"middleMaxSize":0
              })"},
              {"probe.modularfoliage", R"({"name":"diagnostic-leaves"})"},
-             {"probe.grass", R"({"name":"diagnostic-grass","images":["/items/materials/dirt.png"]})"},
+             {"probe.grass",
+              R"({"name":"diagnostic-grass","images":["/items/materials/dirt.png"]})"},
              {"probe.bush", R"({"name":"diagnostic-bush","ceiling":false,
                 "shapes":[{"base":"/items/materials/dirt.png","mods":{"red":[""]}}]})"}},
             true);
@@ -639,8 +640,8 @@ const GameTestRegistration PLANT_DIAGNOSTIC_ORIGINS(
         ASSERT_TRUE(restored) << restored.error().what();
         auto sapling = stored->get("saplingDropConfig");
         ASSERT_TRUE(sapling);
-        auto drop = PlantDrop::create(root, (*plant)->pieces(), {}, {}, "Display text", false,
-                                      {}, {}, *sapling, true, 0);
+        auto drop = PlantDrop::create(root, (*plant)->pieces(), {}, {}, "Display text", false, {},
+                                      {}, *sapling, true, 0);
         ASSERT_TRUE(drop) << drop.error().what();
         auto wire = (*drop)->net_store();
         ASSERT_TRUE(wire) << wire.error().what();
@@ -649,7 +650,8 @@ const GameTestRegistration PLANT_DIAGNOSTIC_ORIGINS(
         for (auto const& detail : {snapshot(**restored), snapshot(**replica)}) {
             ASSERT_TRUE(detail);
             EXPECT_EQ(detail->name, "diagnostic-stem");
-            EXPECT_TRUE(std::ranges::contains(detail->fields, Field{"Foliage", "diagnostic-leaves"}));
+            EXPECT_TRUE(
+                std::ranges::contains(detail->fields, Field{"Foliage", "diagnostic-leaves"}));
             EXPECT_TRUE(detail->configPath.empty());
             EXPECT_TRUE(detail->configProvider.empty());
             EXPECT_EQ(detail->imagePath, "/items/materials/dirt.png");

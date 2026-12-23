@@ -130,20 +130,20 @@ make_statistics_test_root(GameTest& fixture, String const& directory,
         return std::unexpected(std::move(made.error()));
     if (auto written =
             write_test_assets(overlay,
-                                    {
-                                        {"preload.config", "[]"},
-                                        {"versioning.config", R"({"Statistics":1})"},
-                                        {"versioning/subVersioning.config", "{}"},
-                                        {"counter.event",
-                                         R"({"eventName":"counter","scripts":["/counter.lua"]})"},
-                                        {"counter.lua", R"LUA(
+                              {
+                                  {"preload.config", "[]"},
+                                  {"versioning.config", R"({"Statistics":1})"},
+                                  {"versioning/subVersioning.config", "{}"},
+                                  {"counter.event",
+                                   R"({"eventName":"counter","scripts":["/counter.lua"]})"},
+                                  {"counter.lua", R"LUA(
           function event(_, fields)
             local name = fields.stat or "count"
             statistics.setStat(name, "int", statistics.stat(name, 0) + fields.amount)
             if fields.fail then error("test event failed after writing a stat") end
           end
         )LUA"},
-                                    });
+                              });
         !written)
         return std::unexpected(std::move(written.error()));
     if (auto written = write_test_assets(overlay, extra); !written)
@@ -957,11 +957,10 @@ const GameTestRegistration STATISTICS_CATALOG_RETRY(
 
         auto overlay = File::relative_to(*directory, "assets");
         ASSERT_TRUE(
-            write_test_assets(overlay,
-                                    {
-                                        {"repair.event",
-                                         R"({"eventName":"repair","scripts":["/counter.lua"]})"},
-                                    }));
+            write_test_assets(overlay, {
+                                           {"repair.event",
+                                            R"({"eventName":"repair","scripts":["/counter.lua"]})"},
+                                       }));
         ASSERT_TRUE((*root)->reload());
         ASSERT_TRUE(statistics.update());
         EXPECT_EQ(statistics.stat("count"), Json(111));

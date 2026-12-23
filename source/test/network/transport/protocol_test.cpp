@@ -618,7 +618,6 @@ const GameTestRegistration SUBWORLD_RETIREMENT(
         EXPECT_TRUE(rejectedDuringShutdown);
     });
 
-
 template <typename T>
 bool check_route_result(std::expected<T, StarException> const& result,
                         std::source_location at = std::source_location::current()) {

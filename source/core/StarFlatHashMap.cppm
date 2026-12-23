@@ -210,9 +210,9 @@ public:
     requires flat_map_value_constructible<Key, Mapped, Args&&...>
     std::pair<iterator, bool> emplace(Args&&... args);
     template <typename KeyArg, typename ValueArg>
-    requires(flat_map_value_constructible<Key, Mapped, KeyArg &&, ValueArg &&> &&
+    requires(flat_map_value_constructible<Key, Mapped, KeyArg&&, ValueArg&&> &&
              std::same_as<std::remove_cvref_t<KeyArg>, key_type> &&
-             std::convertible_to<KeyArg &&, key_type const&>)
+             std::convertible_to<KeyArg&&, key_type const&>)
     std::pair<iterator, bool> emplace(KeyArg&& key, ValueArg&& value) {
         auto result = table_.insert_with(key, [&] {
             return TableValue(std::forward<KeyArg>(key), std::forward<ValueArg>(value));
@@ -225,7 +225,7 @@ public:
 
     template <typename... Args>
     requires(flat_value_constructible<key_type, key_type const&> &&
-             flat_value_constructible<mapped_type, Args && ...>)
+             flat_value_constructible<mapped_type, Args&&...>)
     std::pair<iterator, bool> try_emplace(key_type const& key, Args&&... args) {
         auto result = table_.insert_with(key, [&] {
             return TableValue(std::piecewise_construct, std::forward_as_tuple(key),
@@ -235,8 +235,8 @@ public:
     }
 
     template <typename... Args>
-    requires(flat_value_constructible<key_type, key_type &&> &&
-             flat_value_constructible<mapped_type, Args && ...>)
+    requires(flat_value_constructible<key_type, key_type&&> &&
+             flat_value_constructible<mapped_type, Args&&...>)
     std::pair<iterator, bool> try_emplace(key_type&& key, Args&&... args) {
         auto result = table_.insert_with(key, [&] {
             return TableValue(std::piecewise_construct, std::forward_as_tuple(std::move(key)),
@@ -247,8 +247,8 @@ public:
 
     template <typename Value>
     requires(flat_value_constructible<key_type, key_type const&> &&
-             flat_value_constructible<mapped_type, Value &&> &&
-             flat_value_assignable<mapped_type, Value &&>)
+             flat_value_constructible<mapped_type, Value&&> &&
+             flat_value_assignable<mapped_type, Value&&>)
     std::pair<iterator, bool> insert_or_assign(key_type const& key, Value&& value) {
         auto result = try_emplace(key, std::forward<Value>(value));
         if (!result.second)
@@ -257,9 +257,9 @@ public:
     }
 
     template <typename Value>
-    requires(flat_value_constructible<key_type, key_type &&> &&
-             flat_value_constructible<mapped_type, Value &&> &&
-             flat_value_assignable<mapped_type, Value &&>)
+    requires(flat_value_constructible<key_type, key_type&&> &&
+             flat_value_constructible<mapped_type, Value&&> &&
+             flat_value_assignable<mapped_type, Value&&>)
     std::pair<iterator, bool> insert_or_assign(key_type&& key, Value&& value) {
         auto result = try_emplace(std::move(key), std::forward<Value>(value));
         if (!result.second)

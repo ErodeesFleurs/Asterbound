@@ -49,12 +49,12 @@ constexpr auto IMAGE_DATA_URI = [](Image const& image) -> std::expected<String, 
     std::string uri;
     if (groups > (uri.max_size() - PREFIX.size()) / 4)
         return std::unexpected(StarException("PNG data URI exceeds String max_size"));
-    uri.resize_and_overwrite(
-        PREFIX.size() + groups * 4, [bytes, PREFIX](char* output, std::size_t size) noexcept {
-            std::ranges::copy(PREFIX, output);
-            auto payload = std::span(output, size).subspan(PREFIX.size());
-            return PREFIX.size() + base64_encode(bytes, payload);
-        });
+    uri.resize_and_overwrite(PREFIX.size() + groups * 4,
+                             [bytes, PREFIX](char* output, std::size_t size) noexcept {
+                                 std::ranges::copy(PREFIX, output);
+                                 auto payload = std::span(output, size).subspan(PREFIX.size());
+                                 return PREFIX.size() + base64_encode(bytes, payload);
+                             });
     return String(std::move(uri));
 };
 

@@ -854,29 +854,30 @@ const GameTestRegistration TENANT_LUA_CONFIGS(
         EXPECT_EQ(configs->get<String>("matchedProvider"), provider);
     });
 
-const GameTestRegistration TENANT_LUA_LAZY_ERRORS(
-    "TenantDatabaseTest", "LuaValidatesNonmatchingConfigsOnDemand", [](GameTest& fixture) {
-        TestDirectory directory(fixture.root().random());
-        ASSERT_TRUE(directory);
-        auto root = make_tenant_test_root(fixture, *directory,
-                                          {
-                                              {"valid.tenant", R"JSON({
+const GameTestRegistration
+    TENANT_LUA_LAZY_ERRORS("TenantDatabaseTest", "LuaValidatesNonmatchingConfigsOnDemand",
+                           [](GameTest& fixture) {
+                               TestDirectory directory(fixture.root().random());
+                               ASSERT_TRUE(directory);
+                               auto root = make_tenant_test_root(fixture, *directory,
+                                                                 {
+                                                                     {"valid.tenant", R"JSON({
                   "name": "a-valid", "priority": 1, "colonyTagCriteria": {}, "tenants": []
                 })JSON"},
-                                              {"a-invalid.tenant", R"JSON({
+                                                                     {"a-invalid.tenant", R"JSON({
                   "name": "z-bad-priority", "colonyTagCriteria": [], "tenants": null
                 })JSON"},
-                                              {"z-invalid.tenant", R"JSON({
+                                                                     {"z-invalid.tenant", R"JSON({
                   "name": "m-bad-spawn", "priority": 1, "colonyTagCriteria": {"missing": 1},
                   "tenants": [{"spawn": "unknown"}], "rent": {}
                 })JSON"},
-                                          });
-        ASSERT_TRUE(root) << root.error().what();
-        auto lua = isolation_lua(**root);
-        ASSERT_TRUE(lua) << lua.error().what();
-        auto context = (*lua)->create_context(StringList{});
-        ASSERT_TRUE(context) << context.error().what();
-        auto checked = context->eval<bool>(R"LUA(
+                                                                 });
+                               ASSERT_TRUE(root) << root.error().what();
+                               auto lua = isolation_lua(**root);
+                               ASSERT_TRUE(lua) << lua.error().what();
+                               auto context = (*lua)->create_context(StringList{});
+                               ASSERT_TRUE(context) << context.error().what();
+                               auto checked = context->eval<bool>(R"LUA(
     local function expectError(callback, argument, path, missingField)
       local ok, message = pcall(callback, argument)
       assert(not ok, "expected a tenant error for " .. path)
@@ -890,8 +891,8 @@ const GameTestRegistration TENANT_LUA_LAZY_ERRORS(
     assert(root.tenantConfig("a-valid").name == "a-valid")
     return true
   )LUA");
-        ASSERT_TRUE(checked) << checked.error().what();
-        EXPECT_TRUE(*checked);
-    });
+                               ASSERT_TRUE(checked) << checked.error().what();
+                               EXPECT_TRUE(*checked);
+                           });
 
 }  // namespace

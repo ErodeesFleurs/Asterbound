@@ -760,7 +760,8 @@ const GameTestRegistration HELD_POSE_REBIND(
               activeItem.setBackArmFrame("rotation?multiply=00ff00")
               activeItem.setFrontArmFrame("rotation?multiply=00ff00")
             end
-        )"), File::relative_to(overlay, "hand-pose.lua")));
+        )"),
+                                     File::relative_to(overlay, "hand-pose.lua")));
         auto root = headless_player_root(fixture, *directory);
         ASSERT_TRUE(root) << root.error().what();
         PlayerWorldContext owner;
@@ -769,7 +770,8 @@ const GameTestRegistration HELD_POSE_REBIND(
         ASSERT_TRUE(tools);
         ASSERT_TRUE((*tools)->init(*owner.player));
         auto cleanup = make_scope_exit([&] { EXPECT_TRUE((*tools)->uninit()); });
-        auto made = Humanoid::create(**root, HumanoidIdentity{}, JsonObject{{"useAnimation", false}});
+        auto made =
+            Humanoid::create(**root, HumanoidIdentity{}, JsonObject{{"useAnimation", false}});
         ASSERT_TRUE(made) << made.error().what();
         auto& model = **made;
         model.set_facing_direction(Direction::Left);

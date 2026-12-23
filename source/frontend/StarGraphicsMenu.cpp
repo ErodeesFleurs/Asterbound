@@ -415,19 +415,24 @@ std::expected<void, StarException> GraphicsMenu::init_(std::shared_ptr<UniverseC
         return std::unexpected(std::move(assets.error()));
     using json_fields::required;
     Json layout, renderFpsJson;
-    auto config = (*assets)->read_json(
-        "/interface/windowconfig/graphicsmenu.config",
-        [&](Json const& document) -> std::expected<Json, StarException> {
-            auto fields = json_fields::read_fields(
-                document, required("paneLayout", layout),
-                required("interfaceScaleList", interfaceScaleList_),
-                required("resolutionList", resList_), required("zoomList", zoomList_),
-                required("cameraSpeedList", cameraSpeedList_),
-                required("renderFpsList", renderFpsJson));
-            if (!fields)
-                return std::unexpected(std::move(fields.error()));
-            return document;
-        });
+    auto config =
+        (*assets)->read_json("/interface/windowconfig/graphicsmenu.config",
+                             [&](Json const& document) -> std::expected<Json, StarException> {
+                                 auto fields =
+                                     json_fields::read_fields(document,
+                                                              required("paneLayout", layout),
+                                                              required("interfaceScaleList",
+                                                                       interfaceScaleList_),
+                                                              required("resolutionList", resList_),
+                                                              required("zoomList", zoomList_),
+                                                              required("cameraSpeedList",
+                                                                       cameraSpeedList_),
+                                                              required("renderFpsList",
+                                                                       renderFpsJson));
+                                 if (!fields)
+                                     return std::unexpected(std::move(fields.error()));
+                                 return document;
+                             });
     if (!config)
         return std::unexpected(std::move(config.error()));
     auto renderFps = renderFpsJson.array_ref();
@@ -805,7 +810,8 @@ std::expected<void, StarException> GraphicsMenu::sync_gui_() {
         auto button = require_child<ButtonWidget>(toggle.checkbox);
         if (!button)
             return std::unexpected(std::move(button.error()));
-        auto checked = toggle.key == "enhancedLighting" ? optics : localConfig.get<bool>(toggle.key);
+        auto checked =
+            toggle.key == "enhancedLighting" ? optics : localConfig.get<bool>(toggle.key);
         if (!checked)
             return std::unexpected(std::move(checked.error()));
         if (toggle.key == "terrainShadows")

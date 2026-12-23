@@ -18,8 +18,11 @@ TEST(VlqTest, All) {
         std::int64_t value;
         std::size_t width;
     };
-    constexpr Case CASES[]{{-1, 1}, {-65, 2}, {-64, 1},
-                           {std::numeric_limits<std::int64_t>::min(), 10}, {0, 1}};
+    constexpr Case CASES[]{{-1, 1},
+                           {-65, 2},
+                           {-64, 1},
+                           {std::numeric_limits<std::int64_t>::min(), 10},
+                           {0, 1}};
     for (auto [value, width] : CASES) {
         SCOPED_TRACE(value);
         std::array<char, MAX_VLQ_BYTES> buffer{};

@@ -77,7 +77,8 @@ TEST(InteractionTypes, ScriptResults) {
     Json payload = JsonObject{{"nested", JsonArray{1, 2, 3}}};
     for (Json const& data : {Json{}, payload}) {
         auto result = interact_action_from_script(JsonArray{"ScriptPane", data, false}, ENTITY_ID);
-        test_check(result && same_action(*result, {InteractActionType::ScriptPane, ENTITY_ID, data}),
+        test_check(result &&
+                       same_action(*result, {InteractActionType::ScriptPane, ENTITY_ID, data}),
                    "array payload and ignored trailing element");
     }
     for (Json const& malformed :
@@ -116,7 +117,8 @@ TEST(InteractionTypes, RequestWire) {
     InteractRequest const sent{0x01020304, {1, -2}, -3, {3.5f, 0.25f}};
     EntityInteractPacket packet(sent, *uuid);
     DataStreamBuffer encodedRequest, encodedPacket;
-    test_check(encodedRequest.write(sent) && std::ranges::equal(encodedRequest.span(), requestBytes),
+    test_check(encodedRequest.write(sent) &&
+                   std::ranges::equal(encodedRequest.span(), requestBytes),
                "request bytes");
     test_check(packet.write(encodedPacket) && std::ranges::equal(encodedPacket.span(), bytes),
                "request packet bytes");

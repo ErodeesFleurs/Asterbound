@@ -74,8 +74,8 @@ public:
         auto uuid = player_->uuid();
         if (!uuid)
             return std::unexpected(std::move(uuid.error()));
-        auto context = ClientContext::create(root_.logger(), Uuid::nil(), *uuid,
-                                             MIN_CLIENT_CONNECTION_ID, {});
+        auto context =
+            ClientContext::create(root_.logger(), Uuid::nil(), *uuid, MIN_CLIENT_CONNECTION_ID, {});
         if (!context)
             return std::unexpected(std::move(context.error()));
         player_->set_client_context(*context);
@@ -118,7 +118,6 @@ public:
     Player& player() const {
         return *player_;
     }
-
 private:
     Root& root_;
     TestDirectory directory_;

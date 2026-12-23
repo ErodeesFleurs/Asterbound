@@ -140,12 +140,9 @@ TEST(DungeonLiquidTest, PressureTracksHighestConnectedCellOfSameLiquid) {
 TEST(DungeonLiquidLimitsTest, CoordinateLimitsDoNotWrapOrLoseUnitPressure) {
     constexpr int LOW = std::numeric_limits<int>::min();
     constexpr int HIGH = std::numeric_limits<int>::max();
-    std::array const cells{std::pair{Vec2I{LOW, 0}, 1.0f},
-                           std::pair{Vec2I{HIGH, 0}, 2.0f},
-                           std::pair{Vec2I{HIGH, 1}, 1.0f},
-                           std::pair{Vec2I{3, LOW}, 2.0f},
-                           std::pair{Vec2I{3, LOW + 1}, 1.0f},
-                           std::pair{Vec2I{3, HIGH - 1}, 2.0f},
+    std::array const cells{std::pair{Vec2I{LOW, 0}, 1.0f},     std::pair{Vec2I{HIGH, 0}, 2.0f},
+                           std::pair{Vec2I{HIGH, 1}, 1.0f},    std::pair{Vec2I{3, LOW}, 2.0f},
+                           std::pair{Vec2I{3, LOW + 1}, 1.0f}, std::pair{Vec2I{3, HIGH - 1}, 2.0f},
                            std::pair{Vec2I{3, HIGH}, 1.0f}};
     Map<Vec2I, LiquidStore> liquids;
     for (auto const& [position, pressure] : cells)
@@ -156,7 +153,7 @@ TEST(DungeonLiquidLimitsTest, CoordinateLimitsDoNotWrapOrLoseUnitPressure) {
     for (auto const& [position, pressure] : cells) {
         auto liquid = liquids.find_ref(position);
         test_check(liquid && liquid->get().pressure == pressure,
-                      "pressure follows actual neighbors, not wrapped coordinates");
+                   "pressure follows actual neighbors, not wrapped coordinates");
     }
 }
 
@@ -224,27 +221,25 @@ TEST(WorldStoragePersistence, TileCopiesPreserveStateAndDiscardSourceCollisionCa
 TEST(LiquidStoreTest, DefaultsAndFactoriesPreserveEmptyAndSourceState) {
     LiquidLevel level;
     test_check(level.liquid == EMPTY_LIQUID_ID && level.level == 0.0f,
-                  "default liquid level is empty");
+               "default liquid level is empty");
     LiquidNetUpdate net;
     level = net.liquid_level();
-    test_check(net.liquid == EMPTY_LIQUID_ID && net.level == 0 &&
-                      level.liquid == EMPTY_LIQUID_ID && level.level == 0.0f,
-                  "default network update decodes as empty");
+    test_check(net.liquid == EMPTY_LIQUID_ID && net.level == 0 && level.liquid == EMPTY_LIQUID_ID &&
+                   level.level == 0.0f,
+               "default network update decodes as empty");
 
     for (auto const& store : {LiquidStore{}, LiquidStore::filled(EMPTY_LIQUID_ID, 0.5f, 4.0f),
                               LiquidStore::endless(EMPTY_LIQUID_ID, 4.0f)}) {
         test_check(store.liquid == EMPTY_LIQUID_ID && store.level == 0.0f &&
-                          store.pressure == 0.0f && !store.source,
-                      "default and empty factories produce an ordinary empty store");
+                       store.pressure == 0.0f && !store.source,
+                   "default and empty factories produce an ordinary empty store");
     }
     auto store = LiquidStore::filled(7, 0.5f);
-    test_check(store.liquid == 7 && store.level == 0.5f && store.pressure == 0.5f &&
-                      !store.source,
-                  "filled cells default pressure to level");
+    test_check(store.liquid == 7 && store.level == 0.5f && store.pressure == 0.5f && !store.source,
+               "filled cells default pressure to level");
     store = LiquidStore::endless(7, 4.0f);
-    test_check(store.liquid == 7 && store.level == 1.0f && store.pressure == 4.0f &&
-                      store.source,
-                  "endless cells start full at the requested pressure");
+    test_check(store.liquid == 7 && store.level == 1.0f && store.pressure == 4.0f && store.source,
+               "endless cells start full at the requested pressure");
 }
 
 TEST(LiquidStoreTest, DrainsDoNotCreateLiquidOrAffectSources) {
@@ -256,75 +251,70 @@ TEST(LiquidStoreTest, DrainsDoNotCreateLiquidOrAffectSources) {
         level.drain(amount);
         store.drain(amount);
         test_check(level.liquid == 7 && level.level == 0.75f && store.liquid == 7 &&
-                          store.level == 0.75f && store.pressure == 3.0f,
-                      "nonpositive and nonfinite drains change nothing");
+                       store.level == 0.75f && store.pressure == 3.0f,
+                   "nonpositive and nonfinite drains change nothing");
     }
 
     level.drain(0.25f);
     store.drain(0.25f);
     test_check(level.level == 0.5f && store.level == 0.5f && store.pressure == 3.0f,
-                  "partial drains preserve pressure");
+               "partial drains preserve pressure");
     level.drain(2.0f);
     store.drain(2.0f);
     test_check(level.liquid == EMPTY_LIQUID_ID && level.level == 0.0f &&
-                      store.liquid == EMPTY_LIQUID_ID && store.level == 0.0f &&
-                      store.pressure == 0.0f,
-                  "overdrain clears liquid and pressure without going below zero");
+                   store.liquid == EMPTY_LIQUID_ID && store.level == 0.0f && store.pressure == 0.0f,
+               "overdrain clears liquid and pressure without going below zero");
     store.drain(1.0f);
     test_check(store.level == 0.0f, "draining an empty tile leaves it empty");
 
     auto source = LiquidStore::endless(7, 3.0f);
     source.drain(2.0f);
     test_check(source.liquid == 7 && source.level == 1.0f && source.pressure == 3.0f &&
-                      source.source,
-                  "draining a source leaves it untouched");
+                   source.source,
+               "draining a source leaves it untouched");
 }
 
 TEST(LiquidStoreTest, OnlyWireChangesAreDirtyWhilePhysicsKeepsFullPrecision) {
     auto store = LiquidStore::filled(1, 0.5f);
     test_check(store.net_update().level == 127, "wire levels truncate rather than round");
     test_check(!store.update(1, 0.5f, 2.0f) && store.pressure == 2.0f,
-                  "pressure alone does not dirty the wire");
-    test_check(!store.update(1, 0.5001f, 1.0f) && store.level == 0.5001f &&
-                      store.pressure == 1.0f,
-                  "within-byte changes update only physics");
+               "pressure alone does not dirty the wire");
+    test_check(!store.update(1, 0.5001f, 1.0f) && store.level == 0.5001f && store.pressure == 1.0f,
+               "within-byte changes update only physics");
     test_check(store.update(1, 0.502f, 1.0f) && store.net_update().level == 128,
-                  "crossing a byte boundary dirties the wire");
+               "crossing a byte boundary dirties the wire");
     test_check(store.update(2, 0.502f, 1.0f),
-                  "a different ID dirties the wire with the same level");
+               "a different ID dirties the wire with the same level");
     auto decoded = store.net_update().liquid_level();
     test_check(decoded.liquid == 2 && decoded.level == 128.0f / 255.0f,
-                  "decoding retains the ID and restores the byte fraction");
+               "decoding retains the ID and restores the byte fraction");
 
     test_check(store.update(2, 1.1f, 3.0f) && store.net_update().level == 255 &&
-                      store.level == 1.1f,
-                  "overfull levels saturate the wire but not physics");
+                   store.level == 1.1f,
+               "overfull levels saturate the wire but not physics");
     test_check(!store.update(2, 1.3f, 4.0f) && store.level == 1.3f && store.pressure == 4.0f,
-                  "a second overfull level leaves the saturated wire unchanged");
+               "a second overfull level leaves the saturated wire unchanged");
 }
 
 TEST(LiquidStoreTest, SourcesAreMonotonicAndAnExhaustedFlowClearsItsIdentity) {
     auto source = LiquidStore::endless(7, 3.0f);
     test_check(!source.update(8, 2.0f, 4.0f) && source.liquid == 7 && source.level == 1.0f &&
-                      source.pressure == 3.0f,
-                  "a different ID cannot overwrite a source");
-    test_check(!source.update(7, 0.25f, 2.0f) && source.level == 1.0f &&
-                      source.pressure == 3.0f,
-                  "a source does not lose level or pressure");
-    test_check(!source.update(7, 0.25f, 4.0f) && source.level == 1.0f &&
-                      source.pressure == 4.0f,
-                  "a source can gain pressure without changing level");
-    test_check(!source.update(7, 1.25f, 2.0f) && source.level == 1.25f &&
-                   source.pressure == 4.0f && source.source,
+                   source.pressure == 3.0f,
+               "a different ID cannot overwrite a source");
+    test_check(!source.update(7, 0.25f, 2.0f) && source.level == 1.0f && source.pressure == 3.0f,
+               "a source does not lose level or pressure");
+    test_check(!source.update(7, 0.25f, 4.0f) && source.level == 1.0f && source.pressure == 4.0f,
+               "a source can gain pressure without changing level");
+    test_check(!source.update(7, 1.25f, 2.0f) && source.level == 1.25f && source.pressure == 4.0f &&
+                   source.source,
                "a source can gain level without losing pressure or dirtying a saturated byte");
 
     auto flow = LiquidStore::filled(7, 0.001f, 3.0f);
     test_check(flow.net_update().level == 0, "a small positive level can encode to zero");
     test_check(flow.update(7, -0.25f, 4.0f) && flow.liquid == EMPTY_LIQUID_ID &&
-                      flow.level == -0.25f && flow.pressure == 0.0f &&
-                      flow.net_update().level == 0,
-                  "an exhausted flow changes ID and clears pressure without rewriting the "
-                  "supplied finite level");
+                   flow.level == -0.25f && flow.pressure == 0.0f && flow.net_update().level == 0,
+               "an exhausted flow changes ID and clears pressure without rewriting the "
+               "supplied finite level");
 }
 
 TEST(WorldSnapshot, RegionalLiquidUnitCells) {
@@ -491,8 +481,7 @@ TEST(LiquidEngine, OverlappingRegionsMatchPointQueueAcrossBlocksAndRepeatedTicks
         std::vector<Vec2I> expected;
         HashSet<Vec2I> seen;
         for (auto p : points) {
-            for (auto offset :
-                 {Vec2I{}, Vec2I{-1, 0}, Vec2I{1, 0}, Vec2I{0, -1}, Vec2I{0, 1}}) {
+            for (auto offset : {Vec2I{}, Vec2I{-1, 0}, Vec2I{1, 0}, Vec2I{0, -1}, Vec2I{0, 1}}) {
                 auto canonical = basin->unique_location(p + offset);
                 if (seen.add(canonical))
                     expected.push_back(canonical);

@@ -35,17 +35,14 @@ TEST(WorldStructureMaterialInput, StoredFieldsCheckWidthAndPreserveLayout) {
                                        {"materialColor", 0},
                                        {"materialHue", 0},
                                        {"modId", NO_MOD_ID}};
-    Json extended = JsonObject{{"position", JsonArray{1, 0}},
-                               {"materialId", 65499},
-                               {"residual", true},
-                               {"materialColor", 255},
-                               {"materialHue", 255.0},
-                               {"modId", BIOME_MOD_ID}};
+    Json extended =
+        JsonObject{{"position", JsonArray{1, 0}}, {"materialId", 65499},  {"residual", true},
+                   {"materialColor", 255},        {"materialHue", 255.0}, {"modId", BIOME_MOD_ID}};
     auto restored = WorldStructure::create(structure_store(legacy, extended));
     ASSERT_TRUE(restored) << "read a legacy save: " << restored.error().what();
     auto stored = restored->store();
     test_check(stored && *stored == structure_store(explicitDefaults, extended),
-          "legacy defaults, forward ID and byte extrema round-trip");
+               "legacy defaults, forward ID and byte extrema round-trip");
 
     for (std::string_view field : {"materialId", "modId", "materialColor", "materialHue"}) {
         int overflow = field.ends_with("Id") ? 65536 : 256;
@@ -55,7 +52,7 @@ TEST(WorldStructureMaterialInput, StoredFieldsCheckWidthAndPreserveLayout) {
             if (!test_check(invalid.has_value(), "prepare invalid stored field"))
                 return;
             test_check(!WorldStructure::create(structure_store(legacy, *invalid)),
-                  Star::format("reject invalid stored {}", field));
+                       Star::format("reject invalid stored {}", field));
         }
         auto nullable = explicitDefaults.set(field, Json());
         if (!test_check(nullable.has_value(), "prepare explicit null"))
@@ -63,17 +60,17 @@ TEST(WorldStructureMaterialInput, StoredFieldsCheckWidthAndPreserveLayout) {
         auto parsed = WorldStructure::create(structure_store(*nullable, extended));
         if (field == "materialId") {
             test_check(!parsed && parsed.error().is<JsonException>(),
-                  "required material ID rejects explicit null");
+                       "required material ID rejects explicit null");
         } else if (test_check(parsed.has_value(), "optional fields accept explicit null")) {
             auto canonical = parsed->store();
             test_check(canonical && *canonical == structure_store(explicitDefaults, extended),
-                  "null uses the legacy default");
+                       "null uses the legacy default");
         }
     }
     Json missing = JsonObject{{"position", JsonArray{0, 0}}, {"residual", false}};
     auto noId = WorldStructure::create(structure_store(missing, extended));
     test_check(!noId && noId.error().is<JsonException>(),
-          "required material ID rejects missing field");
+               "required material ID rejects missing field");
 }
 
 }  // namespace

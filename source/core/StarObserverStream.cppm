@@ -55,7 +55,7 @@ public:
     // Synchronously borrow each event. The callback must not mutate this stream
     // or retain references to its events.
     template <typename U, typename Transform>
-    requires(std::constructible_from<U, U &&> || std::constructible_from<U, U const&>) &&
+    requires(std::constructible_from<U, U&&> || std::constructible_from<U, U const&>) &&
             requires(Transform& transform, T const& event) {
                 { std::invoke(transform, event) } -> std::same_as<std::expected<U, StarException>>;
             }

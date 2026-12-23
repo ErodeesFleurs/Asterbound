@@ -258,7 +258,6 @@ public:
             std::invoke(visit, handle, *slots_[handle.slot].owner, value);
         });
     }
-
 private:
     static constexpr std::size_t SPEED_GRAIN = 64;
     static void project_speeds_(MotionStorage const& motion, std::size_t first, std::size_t end,
@@ -289,7 +288,6 @@ private:
             }
         }
     }
-
 public:
     bool dense_speeds(SimulationBatches batches) const {
         if (denseDepth_ || !batches.parallel(motion_.activity_.size(), SPEED_GRAIN))
@@ -325,9 +323,10 @@ public:
             project_speeds_(motion_, 0, words, publish);
         } else {
             projectedSpeeds_.resize(motion_.handles_.size());
-            auto project = [&motion = std::as_const(motion_), output = std::span(projectedSpeeds_)](
-                               std::size_t first, std::size_t end,
-                               std::size_t) -> std::expected<void, StarException> {
+            auto project = [&motion = std::as_const(motion_),
+                            output = std::span(projectedSpeeds_)](std::size_t first,
+                                                                  std::size_t end, std::size_t)
+                -> std::expected<void, StarException> {
                 project_speeds_(motion, first, end,
                                 [&](std::size_t row, float speed) { output[row] = speed; });
                 return {};

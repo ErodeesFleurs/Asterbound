@@ -36,41 +36,42 @@ import star.versioning_database;
 using namespace Star;
 
 namespace {
-const GameTestRegistration PERSISTENCE(
-    "CelestialDatabase", "PublishesPersistenceOnlyWithBackingStorage", [](GameTest& fixture) {
-        auto& root = fixture.root();
-        Vec2I const chunk{0, 0};
-        CelestialCoordinate const coordinate(Vec3I(1, 1, 1));
-        TestDirectory directory(root.random());
-        ASSERT_TRUE(directory);
-        auto path = File::relative_to(*directory, "universe.chunks");
-        auto check = [&](CelestialMasterDatabase& database, bool persisted) {
-            auto response = database.respond_to_request(make_left(chunk));
-            ASSERT_TRUE(response) << response.error().what();
-            ASSERT_TRUE(response->is_left());
-            EXPECT_EQ(response->left_ref().persistent, persisted);
-        };
-        {
-            auto memory = CelestialMasterDatabase::create(root);
-            ASSERT_TRUE(memory) << memory.error().what();
-            ASSERT_TRUE((*memory)->mark_persistent(coordinate));
-            check(**memory, false);
-        }
-        {
-            auto disk = CelestialMasterDatabase::create(root, path);
-            ASSERT_TRUE(disk) << disk.error().what();
-            auto close = make_scope_exit([&] { EXPECT_TRUE((*disk)->close()); });
-            for (int pass = 0; pass != 2; ++pass) {
-                auto marked = (*disk)->mark_persistent(coordinate);
-                ASSERT_TRUE(marked) << marked.error().what();
-                check(**disk, true);
-            }
-        }
-        auto reopened = CelestialMasterDatabase::create(root, path);
-        ASSERT_TRUE(reopened) << reopened.error().what();
-        auto close = make_scope_exit([&] { EXPECT_TRUE((*reopened)->close()); });
-        check(**reopened, true);
-    });
+const GameTestRegistration
+    PERSISTENCE("CelestialDatabase", "PublishesPersistenceOnlyWithBackingStorage",
+                [](GameTest& fixture) {
+                    auto& root = fixture.root();
+                    Vec2I const chunk{0, 0};
+                    CelestialCoordinate const coordinate(Vec3I(1, 1, 1));
+                    TestDirectory directory(root.random());
+                    ASSERT_TRUE(directory);
+                    auto path = File::relative_to(*directory, "universe.chunks");
+                    auto check = [&](CelestialMasterDatabase& database, bool persisted) {
+                        auto response = database.respond_to_request(make_left(chunk));
+                        ASSERT_TRUE(response) << response.error().what();
+                        ASSERT_TRUE(response->is_left());
+                        EXPECT_EQ(response->left_ref().persistent, persisted);
+                    };
+                    {
+                        auto memory = CelestialMasterDatabase::create(root);
+                        ASSERT_TRUE(memory) << memory.error().what();
+                        ASSERT_TRUE((*memory)->mark_persistent(coordinate));
+                        check(**memory, false);
+                    }
+                    {
+                        auto disk = CelestialMasterDatabase::create(root, path);
+                        ASSERT_TRUE(disk) << disk.error().what();
+                        auto close = make_scope_exit([&] { EXPECT_TRUE((*disk)->close()); });
+                        for (int pass = 0; pass != 2; ++pass) {
+                            auto marked = (*disk)->mark_persistent(coordinate);
+                            ASSERT_TRUE(marked) << marked.error().what();
+                            check(**disk, true);
+                        }
+                    }
+                    auto reopened = CelestialMasterDatabase::create(root, path);
+                    ASSERT_TRUE(reopened) << reopened.error().what();
+                    auto close = make_scope_exit([&] { EXPECT_TRUE((*reopened)->close()); });
+                    check(**reopened, true);
+                });
 
 const GameTestRegistration CHUNK_SUB_MIGRATION(
     "CelestialDatabase", "AppliesChunkSubMigrationOnlyOnceAcrossReopens", [](GameTest& fixture) {

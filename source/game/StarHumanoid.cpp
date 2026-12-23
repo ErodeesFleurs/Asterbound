@@ -1497,14 +1497,14 @@ std::expected<void, StarException> Humanoid::animate(
     float headRotationTarget = *headRotationEnabled ? headRotationTarget_ : 0.f;
     headRotation_ = (headRotationTarget -
                      (headRotationTarget - headRotation_) * std::powf(.333333f, dt * 60.f));
-    currentPose_ = PresentationPose{
-        headRotation_,
-        rotation_,
-        scale_,
-        {primaryHand_.angle, primaryHand_.itemAngle, primaryHand_.holdingItem},
-        {altHand_.angle, altHand_.itemAngle, altHand_.holdingItem},
-        facingDirection_,
-        twoHanded_};
+    currentPose_ =
+        PresentationPose{headRotation_,
+                         rotation_,
+                         scale_,
+                         {primaryHand_.angle, primaryHand_.itemAngle, primaryHand_.holdingItem},
+                         {altHand_.angle, altHand_.itemAngle, altHand_.holdingItem},
+                         facingDirection_,
+                         twoHanded_};
     if (!presentationHistory_ || previousPose_.facing != currentPose_.facing ||
         previousPose_.twoHanded != currentPose_.twoHanded)
         previousPose_ = currentPose_;

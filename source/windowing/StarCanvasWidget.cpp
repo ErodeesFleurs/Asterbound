@@ -404,8 +404,10 @@ std::expected<void, StarException> CanvasWidget::render_impl() {
     while (i < renderOps_.size()) {
         if (run < runs_.size() && runs_[run].firstOp == i) {
             auto const& cached = runs_[run++];
-            rendered = gui.draw_primitives(std::span<RenderPrimitive const>(geometry_).subspan(
-                cached.firstPrimitive, cached.endPrimitive - cached.firstPrimitive));
+            rendered = gui.draw_primitives(
+                std::span<RenderPrimitive const>(geometry_).subspan(cached.firstPrimitive,
+                                                                    cached.endPrimitive -
+                                                                        cached.firstPrimitive));
             if (!rendered)
                 break;
             i = cached.endOp;
@@ -458,7 +460,8 @@ std::expected<void, StarException> CanvasWidget::render_impl() {
 }
 
 namespace {
-std::expected<TexturePtr, StarException> canvas_texture(GuiContext& context, AssetPath const& name) {
+std::expected<TexturePtr, StarException> canvas_texture(GuiContext& context,
+                                                        AssetPath const& name) {
     auto textures = context.asset_texture_group();
     if (!textures)
         return std::unexpected(std::move(textures.error()));

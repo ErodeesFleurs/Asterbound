@@ -18,7 +18,7 @@ TEST(MaterialHueTest, FiniteDegreesTruncateAndWrap) {
                              {-359.0f, 2}, {0.5f, 0},    {-0.5f, 0}};
     for (auto const& test : cases) {
         if (!test_check(material_hue_from_degrees(test.degrees) == test.hue,
-                           "truncate signed degrees before wrapping to a byte"))
+                        "truncate signed degrees before wrapping to a byte"))
             return;
     }
     constexpr std::array INVALID{std::numeric_limits<float>::quiet_NaN(),
@@ -26,18 +26,17 @@ TEST(MaterialHueTest, FiniteDegreesTruncateAndWrap) {
                                  -std::numeric_limits<float>::infinity()};
     for (float const& angle : INVALID) {
         if (!test_check(!material_hue_from_degrees(angle),
-                           "reject nonfinite degrees before integer conversion"))
+                        "reject nonfinite degrees before integer conversion"))
             return;
     }
     for (unsigned byte = 0; byte <= 255; ++byte) {
         auto decoded = material_hue_to_degrees(static_cast<MaterialHue>(byte));
-        if (!test_check(std::abs(static_cast<double>(decoded) - byte * 360.0 / 255.0) <
-                               0.00004,
-                           "decode all hue bytes on the 255-step scale"))
+        if (!test_check(std::abs(static_cast<double>(decoded) - byte * 360.0 / 255.0) < 0.00004,
+                        "decode all hue bytes on the 255-step scale"))
             return;
     }
     test_check(material_hue_from_degrees(material_hue_to_degrees(255)) == 0,
-                  "the final byte decodes to a full turn");
+               "the final byte decodes to a full turn");
 }
 
 TEST(MaterialTypesTest, LegacyIdRangesAndConnectivity) {

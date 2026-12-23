@@ -65,14 +65,12 @@ TEST(SpawnTypeDatabase, AreaMaskLegacyCasePriorityAndUtf8) {
         if (test_check(bool(empty), empty ? "parse omitted, empty, or null areas"
                                           : Star::format("parse omitted, empty, or null areas: {}",
                                                          empty.error().what())))
-            test_check(empty->areas.empty() && !empty->compatible(*all) &&
-                           !all->compatible(*empty),
+            test_check(empty->areas.empty() && !empty->compatible(*all) && !all->compatible(*empty),
                        "non-null parameters with no selected areas do not match even a "
                        "wildcard");
     }
-    for (JsonObject fields :
-         {JsonObject{{"area", "ALL"}}, JsonObject{{"areas", JsonArray{"all"}}},
-          JsonObject{{"area", "日本語"}}}) {
+    for (JsonObject fields : {JsonObject{{"area", "ALL"}}, JsonObject{{"areas", JsonArray{"all"}}},
+                              JsonObject{{"area", "日本語"}}}) {
         auto unknown = SpawnParameters::create(config(std::move(fields)));
         test_check(!unknown && unknown.error().is<MapException>(),
                    "uppercase/plural all and valid non-ASCII names are lookup misses");

@@ -156,8 +156,7 @@ void run_surface_application(Create create, char const* audioDriver) {
 
 namespace Star::frontend_test {
 
-void run_surface_scenario(GameTest& fixture, SurfaceScenario& scenario,
-                          char const* audioDriver) {
+void run_surface_scenario(GameTest& fixture, SurfaceScenario& scenario, char const* audioDriver) {
     run_surface_application(
         [&](bool& presented) {
             return std::make_unique<SurfaceTestApplication>(fixture, scenario, presented);

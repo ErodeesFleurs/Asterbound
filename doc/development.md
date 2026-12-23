@@ -13,7 +13,7 @@ Do not mix module artifacts from different environments.
 
 - For clangd, run `nix develop -c bash scripts/ide/configure-clangd.sh` and use
   `build/clangd/compile_commands.json` with clangd 23's `--experimental-modules-support`.
-- Use clang-format 21.1.8 and the repository's [format](../.clang-format), based
+- Use the pinned clang-format version and the repository's [format](../.clang-format), based
   on the [mcpp style reference](https://github.com/mcpp-community/mcpp-style-ref).
   Keep include order and macro-dependent declarations intact.
 - [Formatting](../scripts/format-source.sh) checks changed lines by default.
@@ -21,7 +21,9 @@ Do not mix module artifacts from different environments.
   sources and `--apply` instead of `--check` to write changes.
 
 ```sh
-nix shell --inputs-from . nixpkgs#python3 nixpkgs#clang-tools --command scripts/format-source.sh --all --check
+python3 -m venv build/source-quality
+build/source-quality/bin/pip install "clang-format==$(scripts/format-source.sh --format-version)"
+CLANG_FORMAT=build/source-quality/bin/clang-format scripts/format-source.sh --all --check
 ```
 
 ### Brand artwork

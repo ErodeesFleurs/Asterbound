@@ -37,8 +37,7 @@ TEST(HumanoidRenderTest, PartSamplingWrapsAndResetsWithoutChangingLogicalFrames)
     EXPECT_FLOAT_EQ(sampled->get().timer, .2f);
     auto body = parts->active_part("body", sample);
     ASSERT_TRUE(body);
-    EXPECT_NEAR(body->get().animation_affine_transform().transform_point(Vec2F{})[0], 3.2f,
-                1e-5f);
+    EXPECT_NEAR(body->get().animation_affine_transform().transform_point(Vec2F{})[0], 3.2f, 1e-5f);
     logical = parts->active_state("movement");
     ASSERT_TRUE(logical);
     EXPECT_FLOAT_EQ(logical->get().timer, .4f);

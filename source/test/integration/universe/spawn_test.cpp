@@ -841,7 +841,8 @@ const GameTestRegistration DENSE_PRESENTATION_HISTORY(
     [](GameTest& fixture) {
         struct Mobile final : MobileEntity {
             Mobile(Root& root, std::shared_ptr<MovementController> body)
-                : Entity(root), body(std::move(body)) {}
+                : Entity(root),
+                  body(std::move(body)) {}
             EntityType entity_type() const override {
                 return EntityType::Stagehand;
             }
@@ -914,7 +915,7 @@ const GameTestRegistration DENSE_PRESENTATION_HISTORY(
             actor->pose = {1, 20};
             actor->body->set_velocity(actor->entity_id() % 2 ? Vec2F(12, 16) : Vec2F(1, 0));
         }
-        actors[0]->pose = actors[1]->pose = {9, 20}; // wrapped distance 10
+        actors[0]->pose = actors[1]->pose = {9, 20};  // wrapped distance 10
         actors[2]->reset_presentation();
         auto old = map.handle(actors[63]->entity_id());
         ASSERT_EQ(map.remove_entity(old), actors[63]);

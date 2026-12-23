@@ -149,9 +149,9 @@ private:
         std::shared_ptr<AssetOrigin const> origin;
     };
 
-    [[nodiscard]] std::expected<Json, StarException> build_config_(
-        String const& typeName, Json const& overrides,
-        std::optional<std::reference_wrapper<NpcVariant>> variant) const;
+    [[nodiscard]] std::expected<Json, StarException>
+    build_config_(String const& typeName, Json const& overrides,
+                  std::optional<std::reference_wrapper<NpcVariant>> variant) const;
 
     std::shared_ptr<Assets const> assets_;
     Root& root_;

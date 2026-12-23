@@ -219,15 +219,15 @@ TEST(StoredCurveContract, RejectsInvalidSearchArgumentsAndSamples) {
 
     auto reversal = make_curve({{0, 0}, {1, 10}, {2, 0}});
     test_check(reversal && (*reversal)->monotonicity() == Monotonicity::None &&
-                        !(*reversal)->search(0),
-                    "direction-changing samples fail inverse search even at an endpoint");
+                   !(*reversal)->search(0),
+               "direction-changing samples fail inverse search even at an endpoint");
     auto nonfinite = make_curve({{0, 0}, {1, INFINITY}, {2, INFINITY}});
     test_check(nonfinite && !(*nonfinite)->search(0),
-                    "nonfinite table sample fails inverse search");
+               "nonfinite table sample fails inverse search");
     constexpr double LARGEST = std::numeric_limits<double>::max();
     auto overflowingSpan = make_curve({{-LARGEST, 0}, {LARGEST, 10}});
     test_check(overflowingSpan && !(*overflowingSpan)->search(5),
-                    "reject a span that overflows the forward index mapping");
+               "reject a span that overflows the forward index mapping");
 }
 #pragma float_control(pop)
 
@@ -237,50 +237,50 @@ TEST(StoredCurveContract, SearchesSingletonFlatDecliningAndPlateauCurves) {
     auto plateau = make_curve({{0, 0}, {1, 4}, {3, 4}, {4, 8}});
     auto declining = make_curve({{0, 12}, {6, 0}});
     if (!test_check(single && flat && plateau && declining,
-                         "create the four inverse search inputs"))
+                    "create the four inverse search inputs"))
         return;
 
     auto only = (*single)->search(7, 0);
     test_check(only && only->found && only->solution == 4 && only->value == 7,
-                    "singleton retains its coordinate");
+               "singleton retains its coordinate");
     auto middle = (*flat)->search(7, 0);
     test_check(middle && middle->found && middle->solution == 4 && middle->value == 7,
-                    "flat hit selects midpoint");
+               "flat hit selects midpoint");
     auto above = (*flat)->search(8, 0.5);
     test_check(above && !above->found && above->solution == 8 && above->value == 7,
-                    "flat miss clips to the last point");
+               "flat miss clips to the last point");
     auto level = (*plateau)->search(4, 0);
     test_check(level && level->found && level->solution >= 1 && level->solution <= 3 &&
-                        level->value == 4,
-                    "a plateau target does not need a unique input");
+                   level->value == 4,
+               "a plateau target does not need a unique input");
     auto exact = (*declining)->search(6, 0);
     test_check(exact && exact->found && exact->solution == 3 && exact->value == 6 &&
-                        exact->targetValue == 6 && exact->searchTolerance == 0,
-                    "search works with descending values and zero tolerance");
+                   exact->targetValue == 6 && exact->searchTolerance == 0,
+               "search works with descending values and zero tolerance");
     auto below = (*declining)->search(-0.5, 0.5);
     test_check(below && below->found && below->solution == 6 && below->value == 0,
-                    "declining curve selects the endpoint nearest an out-of-range target");
+               "declining curve selects the endpoint nearest an out-of-range target");
 }
 
 TEST(StoredCurveContract, SearchUsesActualCubicInterpolant) {
     auto curve = make_curve({{0, 0}, {1, 0}, {2, 1}, {6, 100}}, InterpolationMode::Cubic);
     if (!test_check(curve && (*curve)->monotonicity() == Monotonicity::Increasing,
-                         "the sampled values only increase despite interior reversal"))
+                    "the sampled values only increase despite interior reversal"))
         return;
     auto overshoot = (*curve)->evaluate(1.5);
     test_check(overshoot && *overshoot < -1,
-                    "the actual curve overshoots below the sample interval");
+               "the actual curve overshoots below the sample interval");
     auto clamped = (*curve)->search(-1, 0);
     test_check(clamped && !clamped->found && clamped->solution == 0 && clamped->value == 0,
-              "targets beyond endpoint values still clamp even when the cubic overshoots");
+               "targets beyond endpoint values still clamp even when the cubic overshoots");
     auto result = (*curve)->search(0.5, 1e-8);
     if (!test_check(result && result->found && result->solution > 1.5 && result->solution < 2,
-                  "search crosses an overshoot while retaining a bracket for an interior root"))
+                    "search crosses an overshoot while retaining a bracket for an interior root"))
         return;
     auto actual = (*curve)->evaluate(result->solution);
     test_check(actual && *actual == result->value &&
-                  std::abs(*actual - result->targetValue) <= result->searchTolerance,
-              "search returns a root of forward Cubic evaluation, not a linear approximation");
+                   std::abs(*actual - result->targetValue) <= result->searchTolerance,
+               "search returns a root of forward Cubic evaluation, not a linear approximation");
 }
 
 TEST(StoredCurveContract, SearchHandlesJumpsAndFloatingPointStagnation) {
@@ -290,20 +290,20 @@ TEST(StoredCurveContract, SearchHandlesJumpsAndFloatingPointStagnation) {
     constexpr double LARGEST = std::numeric_limits<double>::max();
     auto large = make_curve({{LARGEST / 2, 0}, {LARGEST, 10}});
     if (!test_check(step && adjacent && large,
-                         "create jump, adjacent-coordinate, and huge-coordinate curves"))
+                    "create jump, adjacent-coordinate, and huge-coordinate curves"))
         return;
     auto gap = (*step)->search(8, 1);
     test_check(gap && !gap->found && gap->value == 10,
-                    "HalfStep does not report a solution in its jump");
+               "HalfStep does not report a solution in its jump");
     auto edge = (*step)->search(10, 0);
     test_check(edge && edge->found, "HalfStep can still find an attained value");
     auto stalled = (*adjacent)->search(2, 0);
     test_check(stalled && !stalled->found && stalled->solution == 1 && stalled->value == 0,
-                    "adjacent coordinates terminate with the closer value");
+               "adjacent coordinates terminate with the closer value");
     auto midpoint = (*large)->search(5);
     constexpr double MIDDLE_INDEX = LARGEST / 2 + LARGEST / 4;
     test_check(midpoint && midpoint->found && midpoint->solution == MIDDLE_INDEX,
-                    "huge same-sign coordinates do not overflow the midpoint");
+               "huge same-sign coordinates do not overflow the midpoint");
 }
 
 }  // namespace

@@ -303,7 +303,7 @@ public:
     requires(std::is_default_constructible_v<Element> && std::is_move_constructible_v<Element> &&
              (std::is_constructible_v<Element, const_reference> ||
               multi_array_assignable<reference, const_reference>) &&
-             multi_array_assignable<reference, Element &&>)
+             multi_array_assignable<reference, Element&&>)
     {
         SizeArray shape;
         for (std::size_t dim = 0; dim < RANK; ++dim) {

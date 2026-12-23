@@ -278,8 +278,7 @@ TEST(StatTest, ResourceWireOrderAndIndependentDeltaReaders) {
 
 TEST(StatBoundaryTest, NegativeResourceCapsAreBoundedAtZero) {
     StatSet stats;
-    if (!test_check(stats.add_resource("literal", -8.0f, 4.0f) &&
-                        stats.add_stat("cap", 100.0f) &&
+    if (!test_check(stats.add_resource("literal", -8.0f, 4.0f) && stats.add_stat("cap", 100.0f) &&
                         stats.add_resource("bounded", String("cap")) &&
                         stats.add_resource("unbounded"),
                     "create literal, stat-backed and unbounded resources"))
@@ -302,8 +301,7 @@ TEST(StatBoundaryTest, NegativeResourceCapsAreBoundedAtZero) {
                     "seed a partial bounded resource and a resource with only a lower bound"))
         return;
     auto group = stats.add_stat_modifier_group({StatEffectiveMultiplier{"cap", -1.0f}});
-    if (!test_check(bool(group),
-                    "apply a modifier that makes the effective cap stat negative"))
+    if (!test_check(bool(group), "apply a modifier that makes the effective cap stat negative"))
         return;
     test_check(stats.stat_base_value("cap") == 100.0f &&
                    stats.stat_effective_value("cap") == -100.0f,
@@ -317,8 +315,7 @@ TEST(StatBoundaryTest, NegativeResourceCapsAreBoundedAtZero) {
                    stats.resource_value("unbounded") == 125.0f,
                "no cap is still distinct from a zero cap");
 
-    if (!test_check(stats.remove_stat_modifier_group(*group),
-                    "remove the negative cap modifier"))
+    if (!test_check(stats.remove_stat_modifier_group(*group), "remove the negative cap modifier"))
         return;
     test_check(stats.resource_max_value("bounded") == 100.0f &&
                    stats.resource_value("bounded") == 0.0f,
@@ -337,8 +334,7 @@ TEST(StatBoundaryTest, ResourceScalingHandlesExtremeAndRoundedRatios) {
     if (!test_check(stats.add_stat("cap", SMALL_CAP) &&
                         stats.add_resource("partial", String("cap")) &&
                         stats.add_resource("empty", String("cap")) &&
-                        stats.set_resource_value("partial", SMALL_CAP / 4.0f) ==
-                            SMALL_CAP / 4.0f,
+                        stats.set_resource_value("partial", SMALL_CAP / 4.0f) == SMALL_CAP / 4.0f,
                     "seed an empty and a quarter-full resource at the small cap"))
         return;
 
@@ -361,8 +357,7 @@ TEST(StatBoundaryTest, ResourceScalingHandlesExtremeAndRoundedRatios) {
                "a subnormal ratio must not round away part of the balance");
 
     if (!test_check(stats.set_stat_base_value("cap", LARGE_CAP) &&
-                        stats.set_resource_value("partial", LARGE_CAP / 4.0f) ==
-                            LARGE_CAP / 4.0f &&
+                        stats.set_resource_value("partial", LARGE_CAP / 4.0f) == LARGE_CAP / 4.0f &&
                         stats.set_stat_base_value("cap", SMALL_CAP),
                     "reduce the cap by a ratio that rounds to zero"))
         return;
@@ -460,8 +455,7 @@ TEST(StatBoundaryTest, EmptyAndNonemptyGroupDeletionsReachIndependentReaders) {
     auto fromEmptyDeletion = version.increment();
     DataStreamBuffer idle;
     test_check(master.set_stat_modifier_group(*populated, modifiers) &&
-                   master.set_stat_modifier_group(*populated,
-                                                  List<StatModifier>{modifiers}) &&
+                   master.set_stat_modifier_group(*populated, List<StatModifier>{modifiers}) &&
                    master.write_net_delta(idle, fromEmptyDeletion, rules) == false &&
                    idle.size() == 0u,
                "repeated equal lvalue and rvalue submissions produce no delta");
@@ -475,8 +469,8 @@ TEST(StatBoundaryTest, EmptyAndNonemptyGroupDeletionsReachIndependentReaders) {
     if (!test_check(deliver(**fast, fromEmptyDeletion),
                     "empty group deletion produces a delta on its own"))
         return;
-    test_check(!(*fast)->set_stat_modifier_group(*empty, {}) &&
-                   (*fast)->stat("cap") == 200.0f && (*fast)->resource("amount") == 50.0f,
+    test_check(!(*fast)->set_stat_modifier_group(*empty, {}) && (*fast)->stat("cap") == 200.0f &&
+                   (*fast)->resource("amount") == 50.0f,
                "the empty ID is absent but the other group and balance survive");
 
     auto fromPopulatedDeletion = version.increment();
@@ -485,8 +479,7 @@ TEST(StatBoundaryTest, EmptyAndNonemptyGroupDeletionsReachIndependentReaders) {
                "removing the nonempty group immediately recomputes the master cap and balance");
     for (auto const& [peer, since] :
          {std::pair{*fast, fromPopulatedDeletion}, std::pair{*slow, fromEmptyDeletion}}) {
-        if (!test_check(deliver(*peer, since),
-                        "deliver deletions from the replica's own version"))
+        if (!test_check(deliver(*peer, since), "deliver deletions from the replica's own version"))
             return;
         test_check(!peer->set_stat_modifier_group(*empty, {}) &&
                        !peer->set_stat_modifier_group(*populated, {}) &&

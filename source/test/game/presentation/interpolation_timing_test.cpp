@@ -87,15 +87,15 @@ TEST(InterpolationTracker, ConfigBoundsAndFirstError) {
     auto reject = [](std::string_view key, Json const& value) {
         auto result = InterpolationTracker::from_config(JsonObject{{String(key), value}});
         test_check(!result && result.error().is<JsonException>() &&
-                  result.error().what().contains(key),
-              key);
+                       result.error().what().contains(key),
+                   key);
     };
     for (auto bits : {0x7ff8000000000001ull, 0x7ff0000000000000ull, 0xfff0000000000000ull}) {
         volatile std::uint64_t input = bits;
         Json invalid(std::bit_cast<double>(static_cast<std::uint64_t>(input)));
         auto stored = invalid.as<double>();
         if (!test_check(stored && std::bit_cast<std::uint64_t>(*stored) == bits,
-                   "nonfinite fixture bits"))
+                        "nonfinite fixture bits"))
             return;
         for (std::string_view key : {"entityUpdateDelta", "stepLead", "extrapolationHint",
                                      "stepTrackFactor", "stepMaxDistance"})
@@ -105,22 +105,20 @@ TEST(InterpolationTracker, ConfigBoundsAndFirstError) {
     auto const maxHint = std::numeric_limits<unsigned>::max();
     reject("entityUpdateDelta", -0.25);
     reject("entityUpdateDelta", 0x1p-200);
-    reject("entityUpdateDelta",
-           std::nextafter(maxInterval, std::numeric_limits<double>::max()));
+    reject("entityUpdateDelta", std::nextafter(maxInterval, std::numeric_limits<double>::max()));
     reject("extrapolationHint", -1);
     reject("extrapolationHint", std::ldexp(1.0, std::numeric_limits<unsigned>::digits));
     reject("stepMaxDistance", -1);
-    auto limits =
-        InterpolationTracker::from_config(JsonObject{{"interpolationEnabled", true},
-                                                     {"entityUpdateDelta", maxInterval},
-                                                     {"extrapolationHint", maxHint}});
+    auto limits = InterpolationTracker::from_config(JsonObject{{"interpolationEnabled", true},
+                                                               {"entityUpdateDelta", maxInterval},
+                                                               {"extrapolationHint", maxHint}});
     test_check(limits && limits->entity_update_delta() == std::numeric_limits<float>::max() &&
-              limits->extrapolation_hint() == maxHint,
-          "inclusive float and unsigned maxima");
+                   limits->extrapolation_hint() == maxHint,
+               "inclusive float and unsigned maxima");
     auto fraction = InterpolationTracker::from_config(
         JsonObject{{"interpolationEnabled", true}, {"extrapolationHint", 7.75}});
     test_check(fraction && fraction->extrapolation_hint() == 7,
-          "existing fractional hint truncation");
+               "existing fractional hint truncation");
 
     // Compare the exact first diagnostic with that key in isolation, regardless
     // of the hash table's iteration order or which later field would also fail.
@@ -149,7 +147,7 @@ TEST(InterpolationTracker, HeartbeatTickRollbackAndReplacement) {
         return;
     auto lead = [&](float expected, std::source_location at = std::source_location::current()) {
         test_check(tracker->interpolation_lead_time() == expected, "exact lead after clock event",
-              at);
+                   at);
     };
     tracker->update(5);
     lead(0);
@@ -201,7 +199,7 @@ TEST(InterpolationTracker, HeartbeatTickRollbackAndReplacement) {
         signedTracker->receive_time_update(2);
         signedTracker->update(0);
         test_check(signedTracker->interpolation_lead_time() == expected,
-              "track factor is not clamped");
+                   "track factor is not clamped");
     }
 }
 
@@ -218,7 +216,7 @@ TEST(InterpolationTracker, AdvanceOrderAndFiniteLead) {
     tracker->receive_time_update(0x1p53 + 2);
     tracker->update(1);
     test_check(tracker->interpolation_lead_time() == 2,
-          "advance both clocks before computing their difference");
+               "advance both clocks before computing their difference");
 
     auto extreme = InterpolationTracker::from_config(
         JsonObject{{"interpolationEnabled", true}, {"stepTrackFactor", 0}});
@@ -231,9 +229,9 @@ TEST(InterpolationTracker, AdvanceOrderAndFiniteLead) {
     for (double sample : {LARGE, -LARGE}) {
         extreme->receive_time_update(sample);
         test_check(extreme->interpolation_lead_time() == (sample > 0 ? LIMIT : -LIMIT),
-              "opposite finite heartbeat saturates lead");
+                   "opposite finite heartbeat saturates lead");
         extreme->update(0);
         test_check(extreme->interpolation_lead_time() == 0,
-              "overflow did not poison subsequent prediction");
+                   "overflow did not poison subsequent prediction");
     }
 }

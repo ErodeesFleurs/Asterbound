@@ -134,8 +134,7 @@ TEST(UniverseConnections, P2PBatchWireModesOrderAndFailureRollback) {
     for (bool streaming : {false, true}) {
         std::string_view mode = streaming ? "P2P streaming" : "P2P legacy";
         PacketDatagramWire wire;
-        auto transport = P2PPacketSocket::open(logger,
-                                               std::make_unique<DatagramLoopback>(wire));
+        auto transport = P2PPacketSocket::open(logger, std::make_unique<DatagramLoopback>(wire));
         if (!test_check(bool(transport), transport ? mode : transport.error().what()))
             return;
         auto& socket = **transport;
@@ -166,26 +165,26 @@ TEST(UniverseConnections, P2PBatchWireModesOrderAndFailureRollback) {
         // A failing second group must neither publish its valid prefix nor advance
         // the streaming encoder past bytes the receiver will never see.
         if (!test_check(bool(socket.send_packets({first})),
-                           Star::format("{} queues the first datagram", mode)))
+                        Star::format("{} queues the first datagram", mode)))
             return;
         if (!test_check(!socket.send_packets({std::make_shared<ProtocolRequestPacket>(99),
-                                                 std::make_shared<StepUpdatePacket>(-1.0)}),
-                           Star::format("{} rejects the failing second batch", mode)))
+                                              std::make_shared<StepUpdatePacket>(-1.0)}),
+                        Star::format("{} rejects the failing second batch", mode)))
             return;
         List<std::shared_ptr<Packet>> batch{plain,        forcedOne, forcedTwo,    small,
                                             separatorOne, large,     separatorTwo, noise};
         if (!test_check(bool(socket.send_packets(batch)),
-                           Star::format("{} appends the next valid batch", mode)))
+                        Star::format("{} appends the next valid batch", mode)))
             return;
 
         if (!test_check(socket.write_data() == true && wire.messages.size() == 1u,
-                           Star::format("{} sends one datagram before backpressure", mode)))
+                        Star::format("{} sends one datagram before backpressure", mode)))
             return;
         test_check(socket.sent_packets_pending() && socket.write_data() == false,
-                      Star::format("{} retains unsent datagrams while blocked", mode));
+                   Star::format("{} retains unsent datagrams while blocked", mode));
         wire.sendLimit = std::numeric_limits<std::size_t>::max();
         if (!test_check(socket.write_data() == true && !socket.sent_packets_pending(),
-                           Star::format("{} drains the pending datagrams in full", mode)))
+                        Star::format("{} drains the pending datagrams in full", mode)))
             return;
 
         List<ByteArray> expectedFrames;
@@ -198,19 +197,19 @@ TEST(UniverseConnections, P2PBatchWireModesOrderAndFailureRollback) {
                     return false;
             DataStreamBuffer frame;
             if (!test_check(frame.write(packets.front()->type()) && frame.write(compressed),
-                               "encode expected P2P datagram header"))
+                            "encode expected P2P datagram header"))
                 return false;
             if (compressed) {
                 auto encoded = compress(payload.span());
-                if (!test_check(bool(encoded), encoded ? "compress expected P2P payload"
-                                                          : encoded.error().what()))
+                if (!test_check(bool(encoded),
+                                encoded ? "compress expected P2P payload" : encoded.error().what()))
                     return false;
                 if (!test_check(bool(frame.write_data(encoded->span())),
-                                   "append expected compressed P2P payload"))
+                                "append expected compressed P2P payload"))
                     return false;
             } else {
                 if (!test_check(bool(frame.write_data(payload.span())),
-                                   "append expected plain P2P payload"))
+                                "append expected plain P2P payload"))
                     return false;
             }
             expectedFrames.push_back(frame.take_data());
@@ -222,8 +221,7 @@ TEST(UniverseConnections, P2PBatchWireModesOrderAndFailureRollback) {
             if (!appendExpectedFrame({plain, forcedOne, forcedTwo}))
                 return;
         } else {
-            if (!appendExpectedFrame({plain}) ||
-                !appendExpectedFrame({forcedOne, forcedTwo}, true))
+            if (!appendExpectedFrame({plain}) || !appendExpectedFrame({forcedOne, forcedTwo}, true))
                 return;
         }
         // The small group is exactly 64 serialized bytes; compressing the noisy
@@ -233,7 +231,7 @@ TEST(UniverseConnections, P2PBatchWireModesOrderAndFailureRollback) {
             !appendExpectedFrame({noise}))
             return;
         if (!test_check(wire.messages.size() == expectedFrames.size(),
-                           Star::format("{} preserves datagram boundaries", mode)))
+                        Star::format("{} preserves datagram boundaries", mode)))
             return;
         if (streaming) {
             auto decoder = DecompressionStream::create();
@@ -244,15 +242,15 @@ TEST(UniverseConnections, P2PBatchWireModesOrderAndFailureRollback) {
                 if (!test_check(bool(frame), frame ? mode : frame.error().what()))
                     return;
                 test_check(*frame == expectedFrames[i],
-                              Star::format("{} wire datagram {}", mode, i));
+                           Star::format("{} wire datagram {}", mode, i));
             }
         } else {
             test_check(wire.messages == expectedFrames,
-                          "P2P legacy matches the expected wire datagrams");
+                       "P2P legacy matches the expected wire datagrams");
         }
 
         if (!test_check(socket.read_data() == true,
-                           Star::format("{} receives the queued datagrams", mode)))
+                        Star::format("{} receives the queued datagrams", mode)))
             return;
         auto packets = socket.receive_packets();
         if (!test_check(bool(packets), packets ? mode : packets.error().what()))
@@ -260,7 +258,7 @@ TEST(UniverseConnections, P2PBatchWireModesOrderAndFailureRollback) {
         List<std::shared_ptr<Packet>> original{first};
         original.append_range(std::move(batch));
         if (!test_check(packets->size() == original.size(),
-                           Star::format("{} decodes every committed packet", mode)))
+                        Star::format("{} decodes every committed packet", mode)))
             return;
         DataStreamBuffer written;
         DataStreamBuffer received;
@@ -268,12 +266,12 @@ TEST(UniverseConnections, P2PBatchWireModesOrderAndFailureRollback) {
         received.set_stream_compatibility_version(LEGACY_VERSION);
         for (std::size_t i = 0; i < original.size(); ++i) {
             test_check((*packets)[i]->type() == original[i]->type(),
-                          Star::format("{} packet {} type", mode, i));
+                       Star::format("{} packet {} type", mode, i));
             if (!test_check(original[i]->write(written) && (*packets)[i]->write(received),
-                               Star::format("{} serializes packet {} for comparison", mode, i)))
+                            Star::format("{} serializes packet {} for comparison", mode, i)))
                 return;
             test_check(received.data() == written.data(),
-                          Star::format("{} packet {} payload", mode, i));
+                       Star::format("{} packet {} payload", mode, i));
             written.clear();
             received.clear();
         }
@@ -305,8 +303,7 @@ TEST(UniverseConnections, ShardSendBudgetIsolatesStalledDatagrams) {
         },
         1, limits);
     ASSERT_TRUE(server) << server.error().what();
-    auto slow = P2PPacketSocket::open(logger,
-                                      std::make_unique<DatagramLoopback>(stalled));
+    auto slow = P2PPacketSocket::open(logger, std::make_unique<DatagramLoopback>(stalled));
     ASSERT_TRUE(slow) << slow.error().what();
     ASSERT_TRUE((*server)->add_connection(1, UniverseConnection(std::move(*slow))));
     ASSERT_TRUE((*server)->enqueue_packet(1, std::make_shared<ProtocolRequestPacket>(81)));
@@ -320,8 +317,7 @@ TEST(UniverseConnections, ShardSendBudgetIsolatesStalledDatagrams) {
 
     // An already framed tail cannot bypass admission by arriving via
     // handoff instead of enqueue_packet. The rejected ID remains usable.
-    auto oversized = P2PPacketSocket::open(logger,
-                                           std::make_unique<DatagramLoopback>(healthy));
+    auto oversized = P2PPacketSocket::open(logger, std::make_unique<DatagramLoopback>(healthy));
     ASSERT_TRUE(oversized) << oversized.error().what();
     auto large = std::make_shared<WorldParametersUpdatePacket>(ByteArray(2048, 'p'));
     large->set_compression_mode(PacketCompressionMode::Disabled);
@@ -329,8 +325,7 @@ TEST(UniverseConnections, ShardSendBudgetIsolatesStalledDatagrams) {
     EXPECT_FALSE((*server)->add_connection(2, UniverseConnection(std::move(*oversized))));
     EXPECT_FALSE((*server)->has_connection(2));
 
-    auto fast = P2PPacketSocket::open(logger,
-                                      std::make_unique<DatagramLoopback>(healthy));
+    auto fast = P2PPacketSocket::open(logger, std::make_unique<DatagramLoopback>(healthy));
     ASSERT_TRUE(fast) << fast.error().what();
     // Pre-frame three independent messages, so one unrestricted poll
     // would deliver all three in the same receive callback.
@@ -338,8 +333,7 @@ TEST(UniverseConnections, ShardSendBudgetIsolatesStalledDatagrams) {
         ASSERT_TRUE((*fast)->send_packets({std::make_shared<ProtocolRequestPacket>(version)}));
     ASSERT_EQ((*fast)->write_data_bounded(0), false);
     ASSERT_TRUE((*server)->add_connection(2, UniverseConnection(std::move(*fast))));
-    ASSERT_TRUE(
-        wait_for_test_condition([&] { return delivered == 3; }, std::chrono::seconds(2)));
+    ASSERT_TRUE(wait_for_test_condition([&] { return delivered == 3; }, std::chrono::seconds(2)));
     auto returned = (*server)->remove_connection(1);
     ASSERT_TRUE(returned) << returned.error().what();
     ASSERT_TRUE((*server)->close());
@@ -412,11 +406,9 @@ TEST(UniverseConnections, PreparedTcpStreamCompressionPreservesOrder) {
     auto pair = connection_test_tcp_pair(logger);
     ASSERT_TRUE(pair) << pair.error().what();
     auto [clientSocket, serverSocket] = std::move(*pair);
-    auto serverTransport =
-        TcpPacketSocket::open(logger, std::move(serverSocket));
+    auto serverTransport = TcpPacketSocket::open(logger, std::move(serverSocket));
     ASSERT_TRUE(serverTransport) << serverTransport.error().what();
-    auto clientTransport =
-        TcpPacketSocket::open(logger, std::move(clientSocket));
+    auto clientTransport = TcpPacketSocket::open(logger, std::move(clientSocket));
     ASSERT_TRUE(clientTransport) << clientTransport.error().what();
     (*serverTransport)->set_compression_stream_enabled(true);
     (*clientTransport)->set_compression_stream_enabled(true);
@@ -470,11 +462,9 @@ TEST(UniverseConnections, PreparedSendWatermarksAndHardLimit) {
     auto [clientSocket, serverSocket] = std::move(*pair);
     ASSERT_TRUE(SocketTestAccess::set_buffer_size(*serverSocket, SO_SNDBUF, 4096));
     ASSERT_TRUE(SocketTestAccess::set_buffer_size(*clientSocket, SO_RCVBUF, 4096));
-    auto serverTransport =
-        TcpPacketSocket::open(logger, std::move(serverSocket));
+    auto serverTransport = TcpPacketSocket::open(logger, std::move(serverSocket));
     ASSERT_TRUE(serverTransport) << serverTransport.error().what();
-    auto clientTransport =
-        TcpPacketSocket::open(logger, std::move(clientSocket));
+    auto clientTransport = TcpPacketSocket::open(logger, std::move(clientSocket));
     ASSERT_TRUE(clientTransport) << clientTransport.error().what();
     ASSERT_TRUE((*server)->add_connection(1, UniverseConnection(std::move(*serverTransport))));
     UniverseConnection client(std::move(*clientTransport));
@@ -533,11 +523,9 @@ TEST(UniverseConnections, PreparedSendWatermarksAndHardLimit) {
     auto [hardClientSocket, hardServerSocket] = std::move(*hardPair);
     ASSERT_TRUE(SocketTestAccess::set_buffer_size(*hardServerSocket, SO_SNDBUF, 4096));
     ASSERT_TRUE(SocketTestAccess::set_buffer_size(*hardClientSocket, SO_RCVBUF, 4096));
-    auto hardServerTransport =
-        TcpPacketSocket::open(logger, std::move(hardServerSocket));
+    auto hardServerTransport = TcpPacketSocket::open(logger, std::move(hardServerSocket));
     ASSERT_TRUE(hardServerTransport) << hardServerTransport.error().what();
-    ASSERT_TRUE(
-        (*server)->add_connection(2, UniverseConnection(std::move(*hardServerTransport))));
+    ASSERT_TRUE((*server)->add_connection(2, UniverseConnection(std::move(*hardServerTransport))));
     bool overflowed = false;
     std::size_t acceptedHard = 0;
     for (unsigned i = 0; i < 16; ++i) {
@@ -605,11 +593,9 @@ TEST(UniverseConnections, PreparedSendRemovalDrainsInOrder) {
     auto pair = connection_test_tcp_pair(logger);
     ASSERT_TRUE(pair) << pair.error().what();
     auto [clientSocket, serverSocket] = std::move(*pair);
-    auto serverTransport =
-        TcpPacketSocket::open(logger, std::move(serverSocket));
+    auto serverTransport = TcpPacketSocket::open(logger, std::move(serverSocket));
     ASSERT_TRUE(serverTransport) << serverTransport.error().what();
-    auto clientTransport =
-        TcpPacketSocket::open(logger, std::move(clientSocket));
+    auto clientTransport = TcpPacketSocket::open(logger, std::move(clientSocket));
     ASSERT_TRUE(clientTransport) << clientTransport.error().what();
     UniverseConnection pending(std::move(*serverTransport));
     UniverseConnection client(std::move(*clientTransport));
@@ -624,8 +610,7 @@ TEST(UniverseConnections, PreparedSendRemovalDrainsInOrder) {
     ASSERT_TRUE((*server)->add_connection(1, std::move(pending)));
     ASSERT_EQ(firstPoll.wait_for(std::chrono::seconds(2)), std::future_status::ready);
     for (VersionNumber version = 2; version <= 8; ++version) {
-        ASSERT_TRUE(
-            (*server)->send_packets(1, {std::make_shared<ProtocolRequestPacket>(version)}));
+        ASSERT_TRUE((*server)->send_packets(1, {std::make_shared<ProtocolRequestPacket>(version)}));
     }
     auto removed = (*server)->remove_connection(1);
     ASSERT_TRUE(removed) << removed.error().what();
@@ -769,8 +754,7 @@ TEST(UniverseConnections, ShardCallbacksReenterAndRemovalReturnsUnprocessedQueue
         2);
     ASSERT_TRUE(server) << server.error().what();
     auto gatePair = LocalPacketSocket::open_pair();
-    ASSERT_TRUE(
-        (*server)->add_connection(2, UniverseConnection(std::move(gatePair.first))));
+    ASSERT_TRUE((*server)->add_connection(2, UniverseConnection(std::move(gatePair.first))));
     UniverseConnection gateClient(std::move(gatePair.second));
     ASSERT_TRUE(gateClient.push_single(std::make_shared<ProtocolRequestPacket>(1)));
     ASSERT_EQ(gateClient.send_all(0), true);
@@ -799,8 +783,7 @@ TEST(UniverseConnections, ShardCallbacksReenterAndRemovalReturnsUnprocessedQueue
 
     // Another shard continues while the first shard is in its reentrant callback.
     auto otherPair = LocalPacketSocket::open_pair();
-    ASSERT_TRUE(
-        (*server)->add_connection(3, UniverseConnection(std::move(otherPair.first))));
+    ASSERT_TRUE((*server)->add_connection(3, UniverseConnection(std::move(otherPair.first))));
     UniverseConnection otherClient(std::move(otherPair.second));
     ASSERT_TRUE(otherClient.push_single(std::make_shared<ProtocolRequestPacket>(48)));
     ASSERT_EQ(otherClient.send_all(0), true);
@@ -831,8 +814,8 @@ TEST(WorkerPoolNativeDeathTest, PartialStartupJoinsAndCanRestart) {
                     gThreadStartsBeforeFailure = -1;
                     if (started || completed.load() != 2 || pool.worker_count() != 0)
                         std::_Exit(1);
-                    auto rejected = pool.add_work(
-                        []() -> std::expected<void, StarException> { return {}; });
+                    auto rejected =
+                        pool.add_work([]() -> std::expected<void, StarException> { return {}; });
                     if (rejected.finish() || !pool.start(1))
                         std::_Exit(2);
                     auto fresh = pool.add_producer<int>(
@@ -925,11 +908,9 @@ TEST(UniverseConnections, TcpPeerResetDisconnectsOnlyAffectedClientAndKeepsWorke
     auto healthyPair = connection_test_tcp_pair(logger);
     ASSERT_TRUE(healthyPair) << healthyPair.error().what();
     auto [healthyClientSocket, healthyServerSocket] = std::move(*healthyPair);
-    auto healthyServerTransport =
-        TcpPacketSocket::open(logger, std::move(healthyServerSocket));
+    auto healthyServerTransport = TcpPacketSocket::open(logger, std::move(healthyServerSocket));
     ASSERT_TRUE(healthyServerTransport) << healthyServerTransport.error().what();
-    auto healthyClientTransport =
-        TcpPacketSocket::open(logger, std::move(healthyClientSocket));
+    auto healthyClientTransport = TcpPacketSocket::open(logger, std::move(healthyClientSocket));
     ASSERT_TRUE(healthyClientTransport) << healthyClientTransport.error().what();
     ASSERT_TRUE(
         (*server)->add_connection(2, UniverseConnection(std::move(*healthyServerTransport))));

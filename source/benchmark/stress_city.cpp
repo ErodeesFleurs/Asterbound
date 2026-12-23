@@ -31,7 +31,7 @@ struct CityWorld {
 };
 
 std::expected<std::size_t, StarException> count_city_objects(WorldServer& world,
-                                                            RectI const& region) {
+                                                             RectI const& region) {
     auto active = world.region_active(region);
     if (!active)
         return std::unexpected(std::move(active.error()));
@@ -42,23 +42,27 @@ std::expected<std::size_t, StarException> count_city_objects(WorldServer& world,
     std::size_t objects = 0;
     std::size_t lights = 0;
     std::size_t doors = 0;
-    auto scanned = world.for_each_entity(
-        bounds, [&](std::shared_ptr<Entity> const& entity) -> std::expected<void, StarException> {
-            if (entity->entity_type() == EntityType::Object && bounds.contains(entity->position())) {
-                auto name = entity->trace_name();
-                objects += name.starts_with("arcana_exousia_");
-                lights += name == "arcana_exousia_ship_light_1";
-                doors += name == "arcana_exousia_modern_door_2";
-            }
-            return {};
-        });
+    auto scanned = world.for_each_entity(bounds,
+                                         [&](std::shared_ptr<Entity> const& entity)
+                                             -> std::expected<void, StarException> {
+                                             if (entity->entity_type() == EntityType::Object &&
+                                                 bounds.contains(entity->position())) {
+                                                 auto name = entity->trace_name();
+                                                 objects += name.starts_with("arcana_exousia_");
+                                                 lights += name == "arcana_exousia_ship_light_1";
+                                                 doors += name == "arcana_exousia_modern_door_2";
+                                             }
+                                             return {};
+                                         });
     if (!scanned)
         return std::unexpected(std::move(scanned.error()));
     if (!lights || !doors)
-        return std::unexpected(StarException::format(
-            "Expected Arcana's Exousia tower at (2642, 1043); found {} Exousia objects, "
-            "{} ship lights and {} modern doors. Check Arcana assets and world generation.",
-            objects, lights, doors));
+        return std::unexpected(
+            StarException::
+                format("Expected Arcana's Exousia tower at (2642, 1043); found {} Exousia objects, "
+                       "{} ship lights and {} modern doors. Check Arcana assets and world "
+                       "generation.",
+                       objects, lights, doors));
     return objects;
 }
 
@@ -70,8 +74,8 @@ std::expected<void, StarException> prepare_stress_city(StressScene& scene, Root&
         return std::unexpected(std::move(directory.error()));
     auto city = std::make_shared<CityWorld>();
     city->directory = std::move(*directory);
-    auto database = CelestialMasterDatabase::create(
-        root, File::relative_to(city->directory, "universe.chunks"));
+    auto database = CelestialMasterDatabase::create(root, File::relative_to(city->directory,
+                                                                            "universe.chunks"));
     if (!database)
         return std::unexpected(std::move(database.error()));
     city->database = std::move(*database);

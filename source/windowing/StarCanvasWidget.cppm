@@ -114,8 +114,9 @@ private:
     render_image(Vec2F const& renderingOffset, AssetPath const& texName, Vec2F const& position,
                  float scale, Vec4B const& color, bool centered, float interfaceScale);
     [[nodiscard]] std::expected<void, StarException>
-    render_image_rect(Vec2F const& renderingOffset, AssetPath const& texName, RectF const& texCoords,
-                      RectF const& screenCoords, Vec4B const& color, float interfaceScale);
+    render_image_rect(Vec2F const& renderingOffset, AssetPath const& texName,
+                      RectF const& texCoords, RectF const& screenCoords, Vec4B const& color,
+                      float interfaceScale);
     [[nodiscard]] std::expected<void, StarException>
     render_tiled_image(Vec2F const& renderingOffset, AssetPath const& texName, float textureScale,
                        Vec2D const& offset, RectF const& screenCoords, Vec4B const& color,

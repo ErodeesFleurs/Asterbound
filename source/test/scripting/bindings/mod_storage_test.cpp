@@ -102,31 +102,32 @@ const GameTestRegistration
         EXPECT_EQ(*disk, Json(JsonObject{{"quote\"", 2}}));
     });
 
-const GameTestRegistration WRITE_RETRY(
-    "ModStorageTest", "FailedFlushRetainsDataAndRetriesIdenticalValue", [](GameTest& fixture) {
-        TestDirectory directory(fixture.root().random());
-        ASSERT_TRUE(directory);
-        Logger logger;
-        auto storage = ModStorage::create(logger, *directory);
-        ASSERT_TRUE(storage);
-        ASSERT_TRUE((*storage)->set("retry", "value", 1));
-        ASSERT_TRUE((*storage)->flush());
-        auto stage = storage_path(*directory, "retry") + ".new";
-        ASSERT_TRUE(File::write_file(String("owned collision"), stage));
-        ASSERT_TRUE((*storage)->set("retry", "value", 2));
-        EXPECT_FALSE((*storage)->flush());
-        EXPECT_EQ((*storage)->get("retry", "value"), Json(2));
-        auto previous = stored_object(*directory, "retry");
-        ASSERT_TRUE(previous);
-        EXPECT_EQ(previous->get("value"), Json(1));
-        EXPECT_EQ(File::read_file_string(stage), String("owned collision"));
-        ASSERT_TRUE(File::remove(stage));
-        ASSERT_TRUE((*storage)->set("retry", "value", 2));
-        ASSERT_TRUE((*storage)->flush());
-        auto current = stored_object(*directory, "retry");
-        ASSERT_TRUE(current);
-        EXPECT_EQ(current->get("value"), Json(2));
-    });
+const GameTestRegistration
+    WRITE_RETRY("ModStorageTest", "FailedFlushRetainsDataAndRetriesIdenticalValue",
+                [](GameTest& fixture) {
+                    TestDirectory directory(fixture.root().random());
+                    ASSERT_TRUE(directory);
+                    Logger logger;
+                    auto storage = ModStorage::create(logger, *directory);
+                    ASSERT_TRUE(storage);
+                    ASSERT_TRUE((*storage)->set("retry", "value", 1));
+                    ASSERT_TRUE((*storage)->flush());
+                    auto stage = storage_path(*directory, "retry") + ".new";
+                    ASSERT_TRUE(File::write_file(String("owned collision"), stage));
+                    ASSERT_TRUE((*storage)->set("retry", "value", 2));
+                    EXPECT_FALSE((*storage)->flush());
+                    EXPECT_EQ((*storage)->get("retry", "value"), Json(2));
+                    auto previous = stored_object(*directory, "retry");
+                    ASSERT_TRUE(previous);
+                    EXPECT_EQ(previous->get("value"), Json(1));
+                    EXPECT_EQ(File::read_file_string(stage), String("owned collision"));
+                    ASSERT_TRUE(File::remove(stage));
+                    ASSERT_TRUE((*storage)->set("retry", "value", 2));
+                    ASSERT_TRUE((*storage)->flush());
+                    auto current = stored_object(*directory, "retry");
+                    ASSERT_TRUE(current);
+                    EXPECT_EQ(current->get("value"), Json(2));
+                });
 
 const GameTestRegistration LOAD_RECOVERY(
     "ModStorageTest", "InvalidFilesRemainUntouchedAndCanBeRepaired", [](GameTest& fixture) {

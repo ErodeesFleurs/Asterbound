@@ -401,7 +401,7 @@ public:
     }
 
     [[nodiscard]] std::expected<value_type, StarException> take_first()
-    requires(std::is_constructible_v<value_type, value_type &&> ||
+    requires(std::is_constructible_v<value_type, value_type&&> ||
              std::is_constructible_v<value_type, value_type const&>)
     {
         if (empty())
@@ -411,7 +411,7 @@ public:
     }
 
     [[nodiscard]] std::expected<value_type, StarException> take_last()
-    requires(std::is_constructible_v<value_type, value_type &&> ||
+    requires(std::is_constructible_v<value_type, value_type&&> ||
              std::is_constructible_v<value_type, value_type const&>)
     {
         if (empty())

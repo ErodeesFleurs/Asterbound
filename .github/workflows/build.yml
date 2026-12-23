@@ -97,7 +97,7 @@ jobs:
         run: |
           git fetch --no-tags --depth=1 origin "$BASE_SHA"
           python3 -m venv "$RUNNER_TEMP/source-quality"
-          "$RUNNER_TEMP/source-quality/bin/pip" install 'clang-format==21.1.8'
+          "$RUNNER_TEMP/source-quality/bin/pip" install "clang-format==$(scripts/format-source.sh --format-version)"
           CLANG_FORMAT="$RUNNER_TEMP/source-quality/bin/clang-format" scripts/format-source.sh --all --check --base "$BASE_SHA"
       - name: Smoke test Nix cache exclusions
         run: python3 scripts/ci/smoke-nix-cache.py

@@ -690,7 +690,8 @@ const GameTestRegistration ACTOR_PATH_BUDGET(
     });
 
 const GameTestRegistration ACTOR_NAVIGATION_LIFETIME(
-    "PathController", "ActorControlsStopSearchButPreserveUncollectedResults", [](GameTest& fixture) {
+    "PathController", "ActorControlsStopSearchButPreserveUncollectedResults",
+    [](GameTest& fixture) {
         with_platform_world(fixture, [&](WorldServer& world, Vec2F origin,
                                          ActorMovementParameters parameters) {
             parameters.gravityEnabled = false;

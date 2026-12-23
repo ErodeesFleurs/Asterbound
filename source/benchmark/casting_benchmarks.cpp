@@ -132,7 +132,7 @@ struct Fixture {
                 family == Population::single_hit                                           ? 1
                 : family == Population::deep_hit                                           ? 3
                 : family == Population::multi_hit || family == Population::virtual_diamond ? 6
-                : family == Population::nonvirtual_diamond                                 ? 8
+                : family == Population::nonvirtual_diamond ? 8
                                                            : unsigned(i % 5 == 0   ? 0
                                                                       : i % 5 == 1 ? 1
                                                                       : i % 5 == 2 ? 3

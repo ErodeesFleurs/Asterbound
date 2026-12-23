@@ -124,7 +124,7 @@ public:
         : controls_{} {}
 
     template <typename... Points>
-    requires(sizeof...(Points) == order + 1 && (std::constructible_from<PointT, Points &&> && ...))
+    requires(sizeof...(Points) == order + 1 && (std::constructible_from<PointT, Points&&> && ...))
     explicit Spline(Points&&... points) : controls_{PointT(std::forward<Points>(points))...} {}
 
     PointT& origin() & {

@@ -233,8 +233,8 @@ const GameTestRegistration EMBEDDED_ENCODERS(
         EXPECT_FALSE(AssetPath::is_embedded("/OPENSB_DATA;text;x"));
     });
 
-const GameTestRegistration IMAGE_DATA_URI(
-    "EmbeddedAssetsTest", "ImageDataUriPreservesRgbaPixels", [](GameTest& fixture) {
+const GameTestRegistration
+    IMAGE_DATA_URI("EmbeddedAssetsTest", "ImageDataUriPreservesRgbaPixels", [](GameTest& fixture) {
         EmbeddedFixture setup;
         auto initialized = setup.init(fixture);
         ASSERT_TRUE(initialized) << initialized.error().what();

@@ -467,7 +467,7 @@ requires(optional_stream_writable<T>)
 [[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException>
 operator<<(DataStream& ds, std::optional<T> const& maybe) {
     return write_optional(ds, maybe,
-                          [] [[nodiscard]] (DataStream & ds, T const& payload) {
+                          [] [[nodiscard]] (DataStream& ds, T const& payload) {
                               return ds.write(payload);
                           })
         .transform([&ds] { return std::ref(ds); });

@@ -75,11 +75,11 @@ const GameTestRegistration QUEST_TEMPLATE_CATALOG_BOUNDARIES(
         auto settings = standalone_catalog_settings(fixture, *directory, overlay);
         if (!fixture.check(settings.has_value(), "prepare isolated template settings"))
             return;
-        if (!fixture.check(bool(write_test_assets(
-                               overlay,
-                               {{"catalog-probe.questtemplate",
-                                 R"({"id":"catalog-probe","scriptConfig":{"value":1}})"}})),
-                           "write first template generation"))
+        if (!fixture.check(
+                bool(write_test_assets(overlay,
+                                       {{"catalog-probe.questtemplate",
+                                         R"({"id":"catalog-probe","scriptConfig":{"value":1}})"}})),
+                "write first template generation"))
             return;
         auto root = Root::create(std::move(*settings));
         if (!fixture.check(root.has_value(), "create isolated Root"))
@@ -236,30 +236,29 @@ const GameTestRegistration PLANT_CATALOG_VARIANTS(
         auto overlay = File::relative_to(*directory, "assets");
         ASSERT_TRUE(File::create_directory(File::relative_to(overlay, "catalog-a")));
         ASSERT_TRUE(File::create_directory(File::relative_to(overlay, "catalog-b")));
-        ASSERT_TRUE(
-            write_test_assets(overlay, {
-                                                 {"catalog-a/duplicate.modularstem", R"JSON({
+        ASSERT_TRUE(write_test_assets(overlay, {
+                                                   {"catalog-a/duplicate.modularstem", R"JSON({
       "name":"catalog-probe","shape":"catalog-probe","ephemeral":true,"allowsBlockPlacement":false,
       "avianDescription":"First fixture", "health":5, "dropConfig":{"catalogKind":"stem"},
       "base":{"base":{"image":"/catalog-stem.png","attachment":{"bx":0,"by":0,"x":0,"y":8}}},
       "middle":{},"middleMinSize":0,"middleMaxSize":0
     })JSON"},
-                                                 {"catalog-b/duplicate.modularstem", R"JSON({
+                                                   {"catalog-b/duplicate.modularstem", R"JSON({
       "name":"catalog-probe","shape":"catalog-probe","ephemeral":true,"allowsBlockPlacement":false,
       "avianDescription":"Second fixture", "health":5, "dropConfig":{"catalogKind":"stem"},
       "base":{"base":{"image":"/catalog-stem.png","attachment":{"bx":0,"by":0,"x":0,"y":8}}},
       "middle":{},"middleMinSize":0,"middleMaxSize":0
     })JSON"},
-                                                 {"catalog-reverse.modularstem", R"JSON({
+                                                   {"catalog-reverse.modularstem", R"JSON({
       "name":"catalog-reverse","shape":"catalog-probe","ephemeral":false,"allowsBlockPlacement":true
     })JSON"},
-                                                 {"catalog-fixture.modularfoliage", R"JSON({
+                                                   {"catalog-fixture.modularfoliage", R"JSON({
       "name":"catalog-leaf","shape":"catalog-probe","dropConfig":{"catalogKind":"foliage"}
     })JSON"},
-                                                 {"catalog-fixture.grass", R"JSON({
+                                                   {"catalog-fixture.grass", R"JSON({
       "name":"catalog-grass","images":["first.png","second.png"],"description":"Catalog grass","ephemeral":false
     })JSON"},
-                                             }));
+                                               }));
         Image image(TILE_PIXELS, TILE_PIXELS, PixelFormat::RGBA32);
         for (unsigned y = 0; y < TILE_PIXELS; ++y)
             for (unsigned x = 0; x < TILE_PIXELS; ++x)
@@ -665,7 +664,7 @@ const GameTestRegistration
         auto settings = standalone_catalog_settings(fixture, *directory, overlay);
         ASSERT_TRUE(settings) << settings.error().what();
         ASSERT_TRUE(write_test_assets(overlay, {{"merge-probe.animation", "{}"},
-                                                      {"merge-probe.monstertype", R"JSON({
+                                                {"merge-probe.monstertype", R"JSON({
       "type":"merge-probe","categories":["merge-probe"],"parts":["body","tail","eyes","legs"],
       "animation":"merge-probe.animation",
       "baseParameters":{"scripts":["/base.lua"],"baseSkills":null,"specialSkills":["merge-skill-b"],
@@ -680,43 +679,43 @@ const GameTestRegistration
         "specialSkills":["merge",null]
       }
     })JSON"},
-                                                      {"merge-probe.monsterpart", R"JSON({
+                                                {"merge-probe.monsterpart", R"JSON({
       "name":"merge-probe-body","category":"merge-probe","type":"body","frames":{},
       "parameters":{"list":[3,4],"map":{"right":2,"nested":{"new":2}},
         "same":2,"different":"changed","absent":[5],"ignored":null,"reset":[0],"keepNull":[2],
         "unknown":"unused input","sum":3,"product":4,"overrideValue":"body","scripts":["/body.lua"]}
     })JSON"},
-                                                      {"merge-tail.monsterpart", R"JSON({
+                                                {"merge-tail.monsterpart", R"JSON({
       "name":"tail","category":"merge-probe","type":"tail","frames":{},
       "parameters":{"list":[5],"reset":false,"keepNull":null,"sum":-1,"product":3,"overrideValue":null}
     })JSON"},
-                                                      {"merge-eyes.monsterpart", R"JSON({
+                                                {"merge-eyes.monsterpart", R"JSON({
       "name":"eyes","category":"merge-probe","type":"eyes","frames":{},
       "parameters":{"reset":[1],"scripts":[]}
     })JSON"},
-                                                      {"merge-legs.monsterpart", R"JSON({
+                                                {"merge-legs.monsterpart", R"JSON({
       "name":"legs","category":"merge-probe","type":"legs","frames":{},
       "parameters":{"list":[6],"reset":[2],"keepNull":[],"scripts":["/legs.lua"]}
     })JSON"},
-                                                      {"merge-bad-method.monsterpart", R"JSON({
+                                                {"merge-bad-method.monsterpart", R"JSON({
       "name":"bad-method","category":"merge-probe","type":"body","frames":{},"parameters":{"latent":null}
     })JSON"},
-                                                      {"merge-missing-rule.monsterpart", R"JSON({
+                                                {"merge-missing-rule.monsterpart", R"JSON({
       "name":"missing-rule","category":"merge-probe","type":"body","frames":{},"parameters":{"missing":1}
     })JSON"},
-                                                      {"merge-bad-default.monstertype", R"JSON({
+                                                {"merge-bad-default.monstertype", R"JSON({
       "type":"merge-bad-default","categories":["merge-probe"],"parts":[],"animation":"merge-probe.animation",
       "partParameterDescription":{"unused":["merge"]}
     })JSON"},
-                                                      {"merge-skill-a.monsterskill", R"JSON({
+                                                {"merge-skill-a.monsterskill", R"JSON({
       "name":"merge-skill-a","label":"a","image":"a.png",
       "parameters":{"scripts":["/skill-a.lua"],"baseSkills":["later-a"],"specialSkills":null}
     })JSON"},
-                                                      {"merge-skill-b.monsterskill", R"JSON({
+                                                {"merge-skill-b.monsterskill", R"JSON({
       "name":"merge-skill-b","label":"b","image":"b.png",
       "parameters":{"scripts":["/skill-b.lua"],"baseSkills":["later-b"],"specialSkills":["later-special"]}
     })JSON"},
-                                                      {"merge-bad-script.monsterskill", R"JSON({
+                                                {"merge-bad-script.monsterskill", R"JSON({
       "name":"merge-bad-script","label":"broken","image":"broken.png","parameters":{"scripts":false}
     })JSON"}}));
         auto root = Root::create(std::move(*settings));
@@ -778,39 +777,39 @@ const GameTestRegistration
         ASSERT_TRUE(settings) << settings.error().what();
         auto overlay = File::relative_to(*directory, "assets");
         ASSERT_TRUE(write_test_assets(overlay, {{"generation-probe.animation", "{}"},
-                                                      {"generation-probe.monstertype", R"JSON({
+                                                {"generation-probe.monstertype", R"JSON({
       "type":"generation-probe","categories":["generation-probe"],"parts":["body","tail"],
       "animation":"generation-probe.animation","dropPools":["pool0","pool1","pool2"],
       "baseParameters":{"scripts":[],"scale":1,"metaBoundBox":[0,0,1,1],"mouthOffset":[0,0],"feetOffset":[0,0],
         "statusSettings":{"minimumLiquidStatusEffectPercentage":1,"appliesEnvironmentStatusEffects":false,
           "appliesWeatherStatusEffects":false},"selfDamagePoly":[[0,0],[1,0],[0,1]]}
     })JSON"},
-                                                      {"generation-empty.monstertype", R"JSON({
+                                                {"generation-empty.monstertype", R"JSON({
       "type":"generation-empty","categories":["generation-empty"],"parts":[],
       "animation":"generation-probe.animation",
       "baseParameters":{"scripts":[],"scale":1,"metaBoundBox":[0,0,1,1],"mouthOffset":[0,0],"feetOffset":[0,0],
         "statusSettings":{},"selfDamagePoly":[[0,0],[1,0],[0,1]]}
     })JSON"},
-                                                      {"generation-a.monsterpart", R"JSON({
+                                                {"generation-a.monsterpart", R"JSON({
       "name":"a","category":"generation-probe","type":"body","frames":{"body":"body-a.png","shared":"body-a.png"}
     })JSON"},
-                                                      {"generation-b.monsterpart", R"JSON({
+                                                {"generation-b.monsterpart", R"JSON({
       "name":"b","category":"generation-probe","type":"body","frames":{"body":"body-b.png","shared":"body-b.png"}
     })JSON"},
-                                                      {"generation-c.monsterpart", R"JSON({
+                                                {"generation-c.monsterpart", R"JSON({
       "name":"c","category":"generation-probe","type":"body","frames":{"body":5}
     })JSON"},
-                                                      {"generation-x.monsterpart", R"JSON({
+                                                {"generation-x.monsterpart", R"JSON({
       "name":"x","category":"generation-probe","type":"tail","frames":{"tail":"tail-x.png","shared":"tail-x.png"}
     })JSON"},
-                                                      {"generation-y.monsterpart", R"JSON({
+                                                {"generation-y.monsterpart", R"JSON({
       "name":"y","category":"generation-probe","type":"tail","frames":{"tail":"tail-y.png","shared":"tail-y.png"}
     })JSON"},
-                                                      {"generation-a.monsterskill", R"JSON({
+                                                {"generation-a.monsterskill", R"JSON({
       "name":"generation-a","label":"a","image":"a.png",
       "parameters":{"generationMarker":"a"},"animationParameters":{"generationAnimation":"a"}
     })JSON"},
-                                                      {"generation-d.monsterskill", R"JSON({
+                                                {"generation-d.monsterskill", R"JSON({
       "name":"generation-d","label":"d","image":"d.png",
       "parameters":{"generationMarker":"d"},"animationParameters":{"generationAnimation":"d"}
     })JSON"}}));
@@ -926,9 +925,8 @@ const GameTestRegistration
         ExceptionSummary::EntityDetail pending{};
         (*unbound)->describe_entity(pending);
         EXPECT_EQ(pending.configPath, detail.configPath);
-        EXPECT_TRUE(std::ranges::none_of(pending.fields, [](auto const& field) {
-            return field.first == "Level";
-        }));
+        EXPECT_TRUE(std::ranges::none_of(pending.fields,
+                                         [](auto const& field) { return field.first == "Level"; }));
     });
 
 const GameTestRegistration
@@ -941,7 +939,7 @@ const GameTestRegistration
         String part =
             R"({"name":"repeated","category":"part-pool-probe","type":"body","frames":{}})";
         ASSERT_TRUE(write_test_assets(overlay, {{"part-pool-first.monsterpart", part},
-                                                      {"part-pool-second.monsterpart", part}}));
+                                                {"part-pool-second.monsterpart", part}}));
         auto root = Root::create(std::move(*settings));
         ASSERT_TRUE(root) << root.error().what();
         auto assets = (*root)->assets();

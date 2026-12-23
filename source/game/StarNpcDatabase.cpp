@@ -127,12 +127,12 @@ std::expected<void, StarException> read_script_config(NpcVariant& variant, Json 
     using namespace json_fields;
     StringList scripts;
     auto fields = generating
-        ? read_fields(config, required("scripts", scripts),
-                      defaulted("initialScriptDelta", variant.initialScriptDelta, 5u,
-                                json_decode<std::uint64_t>),
-                      required("scriptConfig", variant.scriptConfig))
-        : read_fields(config, required("scripts", scripts),
-                      required("scriptConfig", variant.scriptConfig));
+                      ? read_fields(config, required("scripts", scripts),
+                                    defaulted("initialScriptDelta", variant.initialScriptDelta, 5u,
+                                              json_decode<std::uint64_t>),
+                                    required("scriptConfig", variant.scriptConfig))
+                      : read_fields(config, required("scripts", scripts),
+                                    required("scriptConfig", variant.scriptConfig));
     if (!fields)
         return std::unexpected(std::move(fields.error()));
     variant.scripts = std::move(scripts);
@@ -145,11 +145,10 @@ std::expected<void, StarException> read_movement_and_status(ContentSnapshot cons
     using namespace json_fields;
     Json movement;
     Json status;
-    auto settings = disk
-        ? read_fields(config, if_present("movementParameters", movement),
-                      if_present("statusControllerSettings", status))
-        : read_fields(config, if_present("movementParameters", movement),
-                      required("statusControllerSettings", status));
+    auto settings = disk ? read_fields(config, if_present("movementParameters", movement),
+                                       if_present("statusControllerSettings", status))
+                         : read_fields(config, if_present("movementParameters", movement),
+                                       required("statusControllerSettings", status));
     if (!settings)
         return std::unexpected(std::move(settings.error()));
     auto functions = content.get<FunctionDatabase>();
@@ -172,11 +171,15 @@ std::expected<void, StarException> read_movement_and_status(ContentSnapshot cons
         return std::unexpected(std::move(energy.error()));
     List<PersistentStatusEffect> effects;
     Json touchDamage;
-    auto combat = read_fields(
-        config, if_present("innateStatusEffects", effects, [](Json const& value) {
-            return json_to_list<PersistentStatusEffect>(value, json_to_persistent_status_effect);
-        }),
-        if_present("touchDamage", touchDamage));
+    auto combat =
+        read_fields(config,
+                    if_present("innateStatusEffects", effects,
+                               [](Json const& value) {
+                                   return json_to_list<
+                                       PersistentStatusEffect>(value,
+                                                               json_to_persistent_status_effect);
+                               }),
+                    if_present("touchDamage", touchDamage));
     if (!combat)
         return std::unexpected(std::move(combat.error()));
 
@@ -209,10 +212,11 @@ std::expected<void, StarException> read_display(Root& root, NpcVariant& variant,
                                                 Json const& config) {
     using namespace json_fields;
     Vec3B color{255, 255, 255};
-    auto fields = read_fields(config, if_present("nametagColor", color),
-                              required("splashConfig", variant.splashConfig, [&](Json const& value) {
-                                  return EntitySplashConfig::create(root, value);
-                              }));
+    auto fields =
+        read_fields(config, if_present("nametagColor", color),
+                    required("splashConfig", variant.splashConfig, [&](Json const& value) {
+                        return EntitySplashConfig::create(root, value);
+                    }));
     if (!fields)
         return std::unexpected(std::move(fields.error()));
     variant.nametagColor = color;
@@ -359,14 +363,14 @@ std::expected<NpcVariant, StarException> NpcDatabase::generate_npc_variant(
     auto identity = std::move(generated->identity);
 
     Json parameters;
-    auto humanoid = read_fields(
-        config, defaulted("humanoidParameters", parameters, JsonObject{},
-                          [](Json const& value) -> std::expected<Json, StarException> {
-                              auto object = value.object_ref();
-                              if (!object)
-                                  return std::unexpected(std::move(object.error()));
-                              return value;
-                          }));
+    auto humanoid =
+        read_fields(config, defaulted("humanoidParameters", parameters, JsonObject{},
+                                      [](Json const& value) -> std::expected<Json, StarException> {
+                                          auto object = value.object_ref();
+                                          if (!object)
+                                              return std::unexpected(std::move(object.error()));
+                                          return value;
+                                      }));
     if (!humanoid)
         return std::unexpected(std::move(humanoid.error()));
     auto merged = json_merge_object(generated->humanoidParameters, parameters);
@@ -562,7 +566,8 @@ std::expected<NpcVariant, StarException> NpcDatabase::generate_npc_variant(
                                 randomColorIndex = *index;
                             }
 
-                            auto colored = item.apply_parameters({{"colorIndex", randomColorIndex}});
+                            auto colored =
+                                item.apply_parameters({{"colorIndex", randomColorIndex}});
                             if (!colored)
                                 return std::unexpected(std::move(colored.error()));
                             item = std::move(*colored);
@@ -580,10 +585,11 @@ std::expected<NpcVariant, StarException> NpcDatabase::generate_npc_variant(
         return std::unexpected(std::move(appearance.error()));
 
     String teamName;
-    auto team = read_fields(config, defaulted("persistent", variant.persistent, false),
-                            defaulted("keepAlive", variant.keepAlive, false),
-                            defaulted("damageTeam", variant.damageTeam, 0, json_decode<std::uint64_t>),
-                            defaulted("damageTeamType", teamName, "enemy"));
+    auto team =
+        read_fields(config, defaulted("persistent", variant.persistent, false),
+                    defaulted("keepAlive", variant.keepAlive, false),
+                    defaulted("damageTeam", variant.damageTeam, 0, json_decode<std::uint64_t>),
+                    defaulted("damageTeamType", teamName, "enemy"));
     if (!team)
         return std::unexpected(std::move(team.error()));
     auto damageTeamType = enum_value<TEAM_TYPE_NAMES>(teamName);
@@ -719,8 +725,9 @@ NpcDatabase::read_npc_variant(ByteArray const& data, NetCompatibilityRules rules
 
     } else {
         using namespace json_fields;
-        auto fields = read_fields(config, defaulted("humanoidParameters", variant.humanoidParameters, {}),
-                                  optional("description", variant.description));
+        auto fields =
+            read_fields(config, defaulted("humanoidParameters", variant.humanoidParameters, {}),
+                        optional("description", variant.description));
         if (!fields)
             return std::unexpected(std::move(fields.error()));
     }
@@ -810,9 +817,10 @@ NpcDatabase::read_npc_variant_from_json(Json const& data) const {
     NpcVariant variant;
 
     using namespace json_fields;
-    auto header = read_fields(data, required("species", variant.species),
-                              required("typeName", variant.typeName), required("level", variant.level),
-                              required("seed", variant.seed), required("overrides", variant.overrides));
+    auto header =
+        read_fields(data, required("species", variant.species),
+                    required("typeName", variant.typeName), required("level", variant.level),
+                    required("seed", variant.seed), required("overrides", variant.overrides));
     if (!header)
         return std::unexpected(std::move(header.error()));
 
@@ -830,11 +838,13 @@ NpcDatabase::read_npc_variant_from_json(Json const& data) const {
     if (!scripts)
         return std::unexpected(std::move(scripts.error()));
 
-    auto identity = read_fields(
-        data, required("initialScriptDelta", variant.initialScriptDelta, json_decode<std::int64_t>),
-        required("humanoidIdentity", variant.humanoidIdentity,
-                 [](Json const& value) { return HumanoidIdentity::create(value); }),
-        defaulted("humanoidParameters", variant.humanoidParameters, {}));
+    auto identity =
+        read_fields(data,
+                    required("initialScriptDelta", variant.initialScriptDelta,
+                             json_decode<std::int64_t>),
+                    required("humanoidIdentity", variant.humanoidIdentity,
+                             [](Json const& value) { return HumanoidIdentity::create(value); }),
+                    defaulted("humanoidParameters", variant.humanoidParameters, {}));
     if (!identity)
         return std::unexpected(std::move(identity.error()));
 
@@ -977,9 +987,9 @@ std::expected<Json, StarException> NpcDatabase::build_config(String const& typeN
     return build_config_(typeName, overrides, std::nullopt);
 }
 
-std::expected<Json, StarException> NpcDatabase::build_config_(
-    String const& typeName, Json const& overrides,
-    std::optional<std::reference_wrapper<NpcVariant>> variant) const {
+std::expected<Json, StarException>
+NpcDatabase::build_config_(String const& typeName, Json const& overrides,
+                           std::optional<std::reference_wrapper<NpcVariant>> variant) const {
     // Inheritance is right-associated: each parent receives the already merged
     // child as its override. Flattening first changes object/scalar transitions.
     Json config = overrides;

@@ -95,8 +95,7 @@ TEST(ItemTest, ParameterizedRecipeStock) {
         stock.add(inputs.back());
     }
     for (auto const& input : inputs) {
-        if (!test_check(ItemDatabase::get_count_of_item(stock, input, true) ==
-                            2 * input.count(),
+        if (!test_check(ItemDatabase::get_count_of_item(stock, input, true) == 2 * input.count(),
                         "exact ingredient stock retains each grade's own count"))
             return;
     }

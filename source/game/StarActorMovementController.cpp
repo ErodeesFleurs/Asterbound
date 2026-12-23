@@ -915,9 +915,10 @@ std::expected<std::optional<bool>, StarException> ActorMovementController::Navig
     return result;
 }
 
-std::expected<bool, StarException> ActorMovementController::Navigation::advance(
-    ActorMovementController& actor, ActorMovementParameters const& parameters,
-    ActorMovementModifiers const& modifiers, float dt) {
+std::expected<bool, StarException>
+ActorMovementController::Navigation::advance(ActorMovementController& actor,
+                                             ActorMovementParameters const& parameters,
+                                             ActorMovementModifiers const& modifiers, float dt) {
     if (!state_)
         return false;
 
@@ -961,9 +962,10 @@ std::expected<bool, StarException> ActorMovementController::Navigation::advance(
     return true;
 }
 
-std::expected<void, StarException> ActorMovementController::apply_path_step_(
-    ActorMovementParameters const& parameters, bool run,
-    std::optional<platformer_a_star::Action> action, std::optional<Direction> pathFacing) {
+std::expected<void, StarException>
+ActorMovementController::apply_path_step_(ActorMovementParameters const& parameters, bool run,
+                                          std::optional<platformer_a_star::Action> action,
+                                          std::optional<Direction> pathFacing) {
     bool onGround = false;
     if (action) {
         using namespace platformer_a_star;

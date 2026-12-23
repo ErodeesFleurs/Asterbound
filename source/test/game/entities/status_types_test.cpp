@@ -101,21 +101,18 @@ TEST(StatusTypesTest, LuaDurationLooksUpEachEligibleFieldOnceAndPropagatesErrors
 
     auto fallback = context->eval<EphemeralStatusEffect>("return proxy(nil, 5)");
     test_check(fallback && fallback->duration == 5.0f &&
-                   context->eval<bool>("return duration_reads == 1 and legacy_reads == 1") ==
-                       true,
+                   context->eval<bool>("return duration_reads == 1 and legacy_reads == 1") == true,
                "a nil canonical lookup reads the legacy key, exactly once per key");
     auto canonical = context->eval<EphemeralStatusEffect>("return proxy(0, 5)");
     test_check(canonical && canonical->duration == 0.0f &&
-                   context->eval<bool>("return duration_reads == 1 and legacy_reads == 0") ==
-                       true,
+                   context->eval<bool>("return duration_reads == 1 and legacy_reads == 0") == true,
                "a canonical zero reads once and does not touch the legacy key");
     auto wrongType = context->eval<LuaValue>("return proxy({}, 5)");
-    if (test_check(bool(wrongType),
-                   "create a proxy with a wrongly typed canonical duration")) {
+    if (test_check(bool(wrongType), "create a proxy with a wrongly typed canonical duration")) {
         auto converted = (*engine)->lua_maybe_to<EphemeralStatusEffect>(*wrongType);
         test_check(converted && !*converted &&
-                       context->eval<bool>(
-                           "return duration_reads == 1 and legacy_reads == 0") == true,
+                       context->eval<bool>("return duration_reads == 1 and legacy_reads == 0") ==
+                           true,
                    "a canonical type mismatch reads once and does not touch the legacy key");
     }
 
@@ -140,11 +137,9 @@ TEST(StatusTypesTest, PersistentJsonPreservesModifierPrecedenceAndMonostates) {
     };
     const ModifierCase accepted[] = {
         {R"({"stat":"cap","baseMultiplier":0,"amount":4,"effectiveMultiplier":2})",
-         StatBaseMultiplier{"cap", 0.0f},
-         JsonObject{{"stat", "cap"}, {"baseMultiplier", 0.0f}}},
+         StatBaseMultiplier{"cap", 0.0f}, JsonObject{{"stat", "cap"}, {"baseMultiplier", 0.0f}}},
         {R"({"stat":"cap","baseMultiplier":0.5,"amount":[],"effectiveMultiplier":false})",
-         StatBaseMultiplier{"cap", 0.5f},
-         JsonObject{{"stat", "cap"}, {"baseMultiplier", 0.5f}}},
+         StatBaseMultiplier{"cap", 0.5f}, JsonObject{{"stat", "cap"}, {"baseMultiplier", 0.5f}}},
         {R"({"stat":"cap","baseMultiplier":null,"amount":0,"effectiveMultiplier":{}})",
          StatValueModifier{"cap", 0.0f}, JsonObject{{"stat", "cap"}, {"amount", 0.0f}}},
         {R"({"stat":"cap","baseMultiplier":null,"amount":null,"effectiveMultiplier":1.25})",
@@ -164,13 +159,12 @@ TEST(StatusTypesTest, PersistentJsonPreservesModifierPrecedenceAndMonostates) {
                    "export just the selected modifier key");
     }
 
-    for (
-        std::string_view source : {
-            R"({"stat":"cap","baseMultiplier":{},"amount":4,"effectiveMultiplier":2})",
-            R"({"stat":"cap","baseMultiplier":null,"amount":[],"effectiveMultiplier":2})",
-            R"({"stat":"cap","baseMultiplier":null,"amount":null,"effectiveMultiplier":false})",
-            R"({"stat":"cap","baseMultiplier":null,"amount":null,"effectiveMultiplier":null})",
-        }) {
+    for (std::string_view source : {
+             R"({"stat":"cap","baseMultiplier":{},"amount":4,"effectiveMultiplier":2})",
+             R"({"stat":"cap","baseMultiplier":null,"amount":[],"effectiveMultiplier":2})",
+             R"({"stat":"cap","baseMultiplier":null,"amount":null,"effectiveMultiplier":false})",
+             R"({"stat":"cap","baseMultiplier":null,"amount":null,"effectiveMultiplier":null})",
+         }) {
         auto json = Json::parse(String(source));
         test_check(json && !json_to_stat_modifier(*json) &&
                        !json_to_persistent_status_effect(*json),
@@ -178,8 +172,7 @@ TEST(StatusTypesTest, PersistentJsonPreservesModifierPrecedenceAndMonostates) {
     }
 
     auto missingStat = json_to_stat_modifier(JsonObject{{"baseMultiplier", JsonArray{}}});
-    test_check(!missingStat &&
-                   std::string_view(missingStat.error().what()).contains("\"stat\""),
+    test_check(!missingStat && std::string_view(missingStat.error().what()).contains("\"stat\""),
                "a bad multiplier must not mask the missing stat name");
     auto unique = PersistentStatusEffect{UniqueStatusEffect("probe")};
     test_check(json_to_persistent_status_effect(Json("probe")) == unique &&
@@ -189,8 +182,7 @@ TEST(StatusTypesTest, PersistentJsonPreservesModifierPrecedenceAndMonostates) {
                    !json_to_persistent_status_effect(Json()),
                "the outer monostate encodes as null, which is not accepted as input");
     test_check(!json_from_stat_modifier(StatModifier{}) &&
-                   !json_from_persistent_status_effect(
-                       PersistentStatusEffect{StatModifier{}}),
+                   !json_from_persistent_status_effect(PersistentStatusEffect{StatModifier{}}),
                "the nested modifier monostate cannot be exported as JSON");
 }
 
@@ -200,21 +192,18 @@ TEST(StatusTypesTest, EphemeralJsonUsesCanonicalDurationAndPreservesNull) {
     test_check(json_to_ephemeral_status_effect(Json("probe")) == defaultEffect &&
                    json_to_ephemeral_status_effect(JsonObject{{"effect", "probe"}}) ==
                        defaultEffect &&
-                   json_to_ephemeral_status_effect(JsonObject{{"effect", "probe"},
-                                                              {"duration", Json()},
-                                                              {"duratino", 5}}) ==
+                   json_to_ephemeral_status_effect(
+                       JsonObject{{"effect", "probe"}, {"duration", Json()}, {"duratino", 5}}) ==
                        defaultEffect,
                "ephemeral JSON string, missing duration and null all use the default "
                "without a legacy spelling fallback");
     test_check(json_to_ephemeral_status_effect(
-                   JsonObject{{"effect", "probe"}, {"duration", 0}, {"duratino", 5}}) ==
-                   zeroEffect,
+                   JsonObject{{"effect", "probe"}, {"duration", 0}, {"duratino", 5}}) == zeroEffect,
                "canonical zero stays present");
     test_check(!json_to_ephemeral_status_effect(Json()) &&
                    !json_to_ephemeral_status_effect(JsonObject{{"duration", 5}}) &&
-                   !json_to_ephemeral_status_effect(JsonObject{{"effect", "probe"},
-                                                               {"duration", JsonArray{}},
-                                                               {"duratino", 5}}),
+                   !json_to_ephemeral_status_effect(
+                       JsonObject{{"effect", "probe"}, {"duration", JsonArray{}}, {"duratino", 5}}),
                "reject null input, missing effect name and wrong canonical duration type");
     test_check(json_from_ephemeral_status_effect(defaultEffect) ==
                        Json(JsonObject{{"effect", "probe"}, {"duration", Json()}}) &&

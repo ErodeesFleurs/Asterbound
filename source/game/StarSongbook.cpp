@@ -365,7 +365,7 @@ std::expected<void, StarException> Songbook::update(EntityMode mode, World& worl
 }
 
 std::expected<void, StarException> Songbook::update_(EntityMode mode, World& world,
-                                                    std::optional<std::int64_t> clockMs) {
+                                                     std::optional<std::int64_t> clockMs) {
     serverMode_ = world.is_server();
     if (serverMode_ || (state_ == PlaybackState::Idle && mode != EntityMode::Master))
         return {};

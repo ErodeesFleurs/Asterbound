@@ -236,8 +236,10 @@ TEST(StringTest, extract) {
         std::string_view token;
         std::string_view remaining;
     };
-    constexpr Step STEPS[]{{"bar", "xxxfooxxxfooxxxfoo"}, {"foo", "xxxfooxxxfoo"},
-                           {"foo", "xxxfoo"}, {"foo", ""}};
+    constexpr Step STEPS[]{{"bar", "xxxfooxxxfooxxxfoo"},
+                           {"foo", "xxxfooxxxfoo"},
+                           {"foo", "xxxfoo"},
+                           {"foo", ""}};
     for (auto [token, remaining] : STEPS) {
         SCOPED_TRACE(test.utf8());
         EXPECT_EQ(test.rextract("x"), String(token));

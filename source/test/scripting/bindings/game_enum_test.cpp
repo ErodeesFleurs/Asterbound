@@ -16,8 +16,8 @@ import star.string;
 using namespace Star;
 
 TEST(GameEnumNames, ChatAndBehaviorJsonBoundaries) {
-    auto message = ChatReceivedMessage::create(
-        JsonObject{{"context", JsonObject{{"mode", "rAdIoMeSsAgE"}}}});
+    auto message =
+        ChatReceivedMessage::create(JsonObject{{"context", JsonObject{{"mode", "rAdIoMeSsAgE"}}}});
     ASSERT_TRUE(message);
     EXPECT_EQ(message->context.mode, MessageContext::RadioMessage);
     EXPECT_TRUE(message->context.channelName.empty());
@@ -89,7 +89,6 @@ TEST(GameEnumNames, CollisionAndCollectionLuaBoundaries) {
     ASSERT_TRUE(context->set("collection", *collection));
     EXPECT_EQ(context->eval<String>("collection.type"), "monster");
     EXPECT_FALSE(context->eval<Collection>("{name='test', type='unknown', title='Title'}"));
-    EXPECT_FALSE(
-        context->eval<Collection>("{name='test', type=string.char(255), title='Title'}"));
+    EXPECT_FALSE(context->eval<Collection>("{name='test', type=string.char(255), title='Title'}"));
     EXPECT_FALSE(context->eval<Collection>("{name='test', title='Title'}"));
 }

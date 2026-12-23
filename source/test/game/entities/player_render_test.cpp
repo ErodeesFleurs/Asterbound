@@ -719,7 +719,8 @@ const GameTestRegistration PLAYER_DEATH_PARTICLE_BURST(
           player.refreshHumanoidParameters()
           player.setDeathParticleBurst("custom")
           assert(not pcall(player.setDeathParticleBurst, {}))
-        )LUA", {"override"});
+        )LUA",
+                   {"override"});
         checkBurst("player.setDeathParticleBurst(nil)", {});
         checkBurst("player.refreshHumanoidParameters()", {"default"});
         checkBurst("player.setDeathParticleBurst()", {});

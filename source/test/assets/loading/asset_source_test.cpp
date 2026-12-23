@@ -57,7 +57,6 @@ void expect_batch_matches_scalar(AssetSource& source, std::span<String const> pa
 }
 }  // namespace
 
-
 const GameTestRegistration DIRECTORY_IGNORE_ORDER(
     "AssetsTest", "DirectoryIgnoreCompilesOnlyReachedCaseInsensitivePartialPatterns",
     [](GameTest& fixture) {

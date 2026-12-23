@@ -137,7 +137,7 @@ float StatSet::stat_effective_value(String const& statName) const {
 std::expected<void, StarException> StatSet::add_resource(String resourceName, ResourceStat max,
                                                          ResourceStat delta) {
     auto [entry, inserted] = resources_.try_emplace(std::move(resourceName), std::move(max),
-                                                     std::move(delta), balances_.rows.size());
+                                                    std::move(delta), balances_.rows.size());
     if (!inserted)
         return std::unexpected(
             StatusException::format("Added duplicate resource named '{}' in StatSet",

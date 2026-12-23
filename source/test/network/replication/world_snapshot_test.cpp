@@ -3317,8 +3317,8 @@ const GameTestRegistration PARTIAL_WINDOW_REENTRY(
             List<RectI> keep;
             for (auto id : order)
                 if (id != order[observer - A])
-                    keep.push_back(RectI::with_center(Vec2I::floor(world.entity(id)->position()),
-                                                      {16, 16}));
+                    keep.push_back(
+                        RectI::with_center(Vec2I::floor(world.entity(id)->position()), {16, 16}));
             ASSERT_TRUE(WorldServerTestAccess::snapshot_regions(world, {observer}, keep));
             auto exits = world.get_outgoing_packets(observer);
             ASSERT_TRUE(exits);

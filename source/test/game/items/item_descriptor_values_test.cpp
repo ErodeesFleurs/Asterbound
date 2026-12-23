@@ -40,8 +40,8 @@ TEST(ItemTest, ItemDescriptorConstruction) {
                 {"name-only JSON", ItemDescriptor::create(Json("perfectlygenericitem")),
                  "perfectlygenericitem", 1, emptyParameters},
                 {"array: omitted count and parameters",
-                 ItemDescriptor::create(JsonArray{"perfectlygenericitem"}),
-                 "perfectlygenericitem", 1, emptyParameters},
+                 ItemDescriptor::create(JsonArray{"perfectlygenericitem"}), "perfectlygenericitem",
+                 1, emptyParameters},
                 {"array: omitted parameters",
                  ItemDescriptor::create(JsonArray{"perfectlygenericitem", 3}),
                  "perfectlygenericitem", 3, emptyParameters},
@@ -58,8 +58,7 @@ TEST(ItemTest, ItemDescriptorConstruction) {
                  ItemDescriptor::create(JsonObject{{"item", "perfectlygenericitem"}}),
                  "perfectlygenericitem", 1, emptyParameters},
                 {"object name: omitted parameters",
-                 ItemDescriptor::create(
-                     JsonObject{{"name", "perfectlygenericitem"}, {"count", 3}}),
+                 ItemDescriptor::create(JsonObject{{"name", "perfectlygenericitem"}, {"count", 3}}),
                  "perfectlygenericitem", 3, emptyParameters},
                 {"object name: empty parameters",
                  ItemDescriptor::create(JsonObject{{"name", "perfectlygenericitem"},
@@ -71,9 +70,8 @@ TEST(ItemTest, ItemDescriptorConstruction) {
                                                    {"count", 3},
                                                    {"parameters", customParameters}}),
                  "perfectlygenericitem", 3, customParameters},
-                {"direct: omitted parameters",
-                 ItemDescriptor::create("perfectlygenericitem", 3), "perfectlygenericitem", 3,
-                 emptyParameters},
+                {"direct: omitted parameters", ItemDescriptor::create("perfectlygenericitem", 3),
+                 "perfectlygenericitem", 3, emptyParameters},
                 {"direct: empty parameters",
                  ItemDescriptor::create("perfectlygenericitem", 3, emptyParameters),
                  "perfectlygenericitem", 3, emptyParameters},
@@ -93,8 +91,8 @@ TEST(ItemTest, ItemDescriptorTruncatedWirePreservesDestination) {
     auto original = ItemDescriptor::create("old-item", 7, JsonObject{{"old", true}});
     auto incoming =
         ItemDescriptor::create("new-item", 300,
-                               JsonObject{{"new", JsonArray{1234, JsonObject{{"nested",
-                                                                              "payload"}}}}});
+                               JsonObject{
+                                   {"new", JsonArray{1234, JsonObject{{"nested", "payload"}}}}});
     if (!test_check(original && incoming, "create distinct old and incoming descriptors"))
         return;
     DataStreamBuffer encoded;
@@ -123,12 +121,11 @@ TEST(ItemTest, ItemDescriptorLegacyWireAcceptsNonObjectParameters) {
     auto original = ItemDescriptor::create("occupied", 4, JsonObject{{"discard", true}});
     if (!test_check(bool(original), "create occupied destination"))
         return;
-    for (Json const& parameters : {Json(), Json(false), Json(42), Json(2.5), Json("old"),
-                                   Json(JsonArray{7, "stored"})}) {
+    for (Json const& parameters :
+         {Json(), Json(false), Json(42), Json(2.5), Json("old"), Json(JsonArray{7, "stored"})}) {
         // Construct the wire layout directly: the public constructor requires an object.
         DataStreamBuffer legacy;
-        if (!test_check(legacy.write(name) && legacy.write_vlq_u(COUNT) &&
-                            legacy.write(parameters),
+        if (!test_check(legacy.write(name) && legacy.write_vlq_u(COUNT) && legacy.write(parameters),
                         "write legacy descriptor fields directly"))
             return;
         auto destination = *original;
@@ -142,8 +139,7 @@ TEST(ItemTest, ItemDescriptorLegacyWireAcceptsNonObjectParameters) {
                        "null tag resets parameters to an empty object");
         } else {
             DataStreamBuffer encoded;
-            test_check(destination.parameters() == parameters &&
-                           encoded.write(destination) &&
+            test_check(destination.parameters() == parameters && encoded.write(destination) &&
                            std::ranges::equal(encoded.span(), legacy.span()),
                        "legacy scalar and array parameters survive byte-for-byte");
         }
@@ -156,11 +152,11 @@ TEST(ItemTest, ItemDescriptorValueHashUsesParameterValues) {
                                JsonObject{{"settings", JsonObject{{"x", 0}, {"y", "sample"}}},
                                           {"level", 42},
                                           {"enabled", true}});
-    auto equal = ItemDescriptor::create("item", 3,
-                                        JsonObject{{"enabled", true},
-                                                   {"level", 42.0},
-                                                   {"settings",
-                                                    JsonObject{{"y", "sample"}, {"x", 0.0}}}});
+    auto equal =
+        ItemDescriptor::create("item", 3,
+                               JsonObject{{"enabled", true},
+                                          {"level", 42.0},
+                                          {"settings", JsonObject{{"y", "sample"}, {"x", 0.0}}}});
     if (!test_check(left && equal,
                     "create equal parameters with reordered keys and mixed numeric types"))
         return;
@@ -180,8 +176,7 @@ TEST(ItemTest, ItemDescriptorValueHashUsesParameterValues) {
     }
     test_check(keys.size() == 4 && keys.contains(*equal),
                "hash lookup distinguishes values and finds the equal key");
-    test_check(hashes.size() > 1,
-               "same-name same-count parameter variants do not all collide");
+    test_check(hashes.size() > 1, "same-name same-count parameter variants do not all collide");
 
     auto unchanged = left->apply_parameters({});
     test_check(unchanged && *unchanged == *left,
@@ -232,8 +227,7 @@ TEST(ItemTest, ItemDescriptorLegacyJsonFallbacksAndValidation) {
     for (auto const& [spec, reason] : std::initializer_list<
              InvalidSpec>{{JsonArray{}, "missing array name"},
                           {JsonArray{"array-item", Json()}, "explicit array null count"},
-                          {JsonArray{"array-item", 1, Json()},
-                           "explicit array null parameters"},
+                          {JsonArray{"array-item", 1, Json()}, "explicit array null parameters"},
                           {JsonObject{{"name", Json()}, {"item", "fallback"}},
                            "explicit null name takes precedence over a valid item"},
                           {JsonObject{{"name", "item"}, {"count", 0x1p63}},
