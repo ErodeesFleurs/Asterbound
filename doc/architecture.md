@@ -172,8 +172,10 @@ and [camera API](lua/openstarbound/camera.md).
 
 ### Command transport and GPU resources
 
-One sealed CPU frame owns copied pixels and vertices and refers to resources by
-numeric ID. Main consumes detached views synchronously. Texture pins protect
+One sealed CPU frame owns its vertices and upload pixels, retaining immutable
+asset images, taking ownership of glyph bitmaps and copying borrowed pixels.
+It refers to renderer resources by numeric ID. Main consumes detached views
+synchronously. Texture pins protect
 atlas coordinates until pending batches flush. Preserve the order of overlapping
 transparent layers, scissor and effect changes, repeated post-processing, UI and
 cinematics. A graph of possible passes is not a record of executed draws.

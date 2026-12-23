@@ -735,6 +735,15 @@ TEST_F(VulkanRendererRegression, WorldBarsAndHighlightsPreserveLayerBoundaries) 
     }
     EXPECT_EQ(paint(), reloaded);
 
+    auto ledger = root->resource_ledger();
+    EXPECT_GT(ledger->usage().textureBytes, 0u);
+    painter->release_render_resources();
+    EXPECT_FALSE(painter->tile_drawer());
+    EXPECT_EQ(ledger->usage().textureBytes, 0u);
+    checked(painter->render_init(renderer));
+    EXPECT_TRUE(painter->tile_drawer());
+    EXPECT_EQ(paint(), reloaded);
+
     auto expectFailure = [&] {
         checked(renderer->start_frame());
         select("internal");

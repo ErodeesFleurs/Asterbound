@@ -2597,16 +2597,6 @@ void Assets::retire_(Entry entry, Retired& retired) const {
     ++cacheUsage_.evictions;
 }
 
-void Assets::clear_cache() const {
-    Retired retired;
-    std::lock_guard lock(assetsMutex_);
-    for (auto it = assetsCache_.begin(); it != assetsCache_.end();) {
-        auto entry = it++;
-        if (eligible_(entry))
-            retire_(entry, retired);
-    }
-}
-
 namespace {
 // Never carry an iterator across a lock boundary, including across a generation reset.
 constexpr std::size_t RETIRE_BATCH = 256;
@@ -2616,6 +2606,42 @@ void release_batch(std::unique_lock<std::mutex>& lock, auto& retired) {
     lock.lock();
 }
 }  // namespace
+
+void Assets::retire_image_aliases_(std::unique_lock<std::mutex>& lock, Retired& retired,
+                                   std::optional<std::chrono::steady_clock::time_point> now) const {
+    // A frame alias owns the same pixels as its target. Release expired aliases
+    // before checking target ownership, or the target gets another full TTL.
+    auto& order = working_set_(AssetType::Image).uncharged.order;
+    auto const ttl = std::chrono::duration<float>(settings_.assetTimeToLive);
+    auto const extended = std::chrono::duration<float>(settings_.referenceImageTimeToLive);
+    auto remaining = order.size();
+    while (remaining-- && !order.empty()) {
+        auto entry = order.front();
+        auto const& image = cached_data_ref<ImageData>(*entry->second)->get();
+        if (!image.alias || (now && *now - image.time <= (image.extendedTtl ? extended : ttl)) ||
+            !eligible_(entry)) {
+            // Keep survivors in order without revisiting them after a batch release.
+            order.splice(order.end(), order, order.begin());
+            continue;
+        }
+        retire_(entry, retired);
+        if (retired.size() == RETIRE_BATCH)
+            release_batch(lock, retired);
+    }
+    if (!retired.empty())
+        release_batch(lock, retired);
+}
+
+void Assets::clear_cache() const {
+    Retired retired;
+    std::unique_lock lock(assetsMutex_);
+    retire_image_aliases_(lock, retired, std::nullopt);
+    for (auto it = assetsCache_.begin(); it != assetsCache_.end();) {
+        auto entry = it++;
+        if (eligible_(entry))
+            retire_(entry, retired);
+    }
+}
 
 void Assets::trim_(AssetType type, std::unique_lock<std::mutex>& lock, Retired& retired) const {
     auto& set = working_set_(type);
@@ -2683,6 +2709,8 @@ void Assets::cleanup() {
     auto now = std::chrono::steady_clock::now();
     auto ttl = std::chrono::duration<float>(settings_.assetTimeToLive);
     auto referenceTtl = std::chrono::duration<float>(settings_.referenceImageTimeToLive);
+    if (!assetsCache_.empty() && now - assetsCache_.begin()->second->time > ttl)
+        retire_image_aliases_(lock, retired, now);
     auto remaining = assetsCache_.size();
     auto it = assetsCache_.begin();
     while (remaining-- && it != assetsCache_.end()) {

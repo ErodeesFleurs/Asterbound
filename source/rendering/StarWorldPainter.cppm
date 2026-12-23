@@ -94,6 +94,8 @@ public:
 
     [[nodiscard]] std::expected<void, StarException>
     render_init(std::shared_ptr<Renderer> renderer);
+    // The camera is also borrowed by the title session's Lua bindings.
+    void release_render_resources();
     // Reload replaces both the renderer-owned textures and the effect parameters.
     void invalidate_lighting_texture();
 

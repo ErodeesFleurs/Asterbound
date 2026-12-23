@@ -404,6 +404,49 @@ const GameTestRegistration ASSETS_INHERIT_PRELOAD_POLICY(
         EXPECT_EQ((*current)->cache_usage().imageBytes, 16u);
     });
 
+const GameTestRegistration ASSETS_FRAME_ALIAS_RETIREMENT(
+    "AssetsTest", "FrameAliasesReleaseBackingInOnePassButRespectExternalPins",
+    [](GameTest& fixture) {
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        ASSERT_TRUE(write_reference_cache_assets(fixture, *directory));
+        String frames = R"({"frameList":{"all":[0,0,2,2]},"aliases":{"a":"all","b":"all")";
+        for (unsigned i = 0; i < 300; ++i)
+            frames += Star::format(R"(,"alias{}":"all")", i);
+        ASSERT_TRUE(File::write_file(frames + "}}", File::relative_to(*directory, "base.frames")));
+        auto service = reference_cache_assets(fixture, *directory, reference_cache_settings());
+        ASSERT_TRUE(service);
+        auto& cache = **service;
+        for (bool explicitClear : {false, true}) {
+            auto purge = [&] {
+                if (explicitClear)
+                    cache.clear_cache();
+                else
+                    cache.cleanup();
+            };
+            std::weak_ptr<Image const> target;
+            observe_image(cache, "/base.png:a", {2, 2}, Vec4B::filled(255), target);
+            EXPECT_EQ(cache.image("/base.png:b"), target.lock());
+            for (unsigned i = 0; i < 300; ++i) {
+                String path = Star::format("/base.png:alias{}", i);
+                EXPECT_EQ(cache.image(path), target.lock());
+            }
+            EXPECT_EQ(cache.image("/base.png:all"), target.lock());
+            purge();
+            EXPECT_TRUE(target.expired());
+            EXPECT_EQ(cache.cache_usage().imageBytes, 0u);
+
+            auto held = cache.image("/base.png:b");
+            ASSERT_TRUE(held);
+            purge();
+            EXPECT_EQ(cache.cache_usage().imageBytes, 16u);
+            EXPECT_EQ(cache.image("/base.png:all"), *held);
+            held->reset();
+            purge();
+            EXPECT_EQ(cache.cache_usage().imageBytes, 0u);
+        }
+    });
+
 const GameTestRegistration ASSETS_CACHE_PRESSURE(
     "AssetsTest", "CachePressureTrimsLeastRecentAndRespectsPreloads", [](GameTest& fixture) {
         TestDirectory directory(fixture.root().random());

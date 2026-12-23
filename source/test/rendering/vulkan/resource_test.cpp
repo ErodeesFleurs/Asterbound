@@ -544,6 +544,43 @@ TEST_F(VulkanRendererRegression, TextureBudgetCountsAliasesAndKeepsSubmittedPixe
     EXPECT_EQ(ledger->usage().atlasBytes, 0u);
 }
 
+TEST_F(VulkanRendererRegression, ThreadedUploadsRetainOnlyImmutablePixelsUntilRetirement) {
+    TileTestAssets assets;
+    assets.write_png(logger, "sprite.png", Image::filled({4, 4}, {255, 0, 0, 255}));
+    auto root = assets.open_root();
+    MainThreadDispatcher dispatcher;
+    ThreadedRenderer threaded(renderer, dispatcher);
+    std::weak_ptr<Image const> original;
+    checked(threaded.start_frame());
+    {
+        auto group = checked(threaded.create_texture_group());
+        AssetTextureGroup cache(*root, group);
+        original = checked(checked(root->assets())->image("/sprite.png"));
+        auto red = checked(cache.load_texture(AssetPath("/sprite.png")));
+        threaded.render(RenderQuad(red, RectF(0, 0, 8, 8)));
+        auto bitmap = Image::filled({4, 4}, {0, 255, 0, 255});
+        auto green = checked(group->create(bitmap));
+        bitmap = Image::filled({4, 4}, {0, 0, 255, 255});
+        auto blue = checked(group->create_owned(std::move(bitmap)));
+        threaded.render(RenderQuad(green, RectF(8, 0, 16, 8)));
+        threaded.render(RenderQuad(blue, RectF(16, 0, 24, 8)));
+        cache.cleanup(0);
+    }
+    checked(threaded.finish_frame());
+    auto ticket = threaded.frame_ticket();
+    assets.write_png(logger, "sprite.png", Image::filled({4, 4}, {255, 255, 255, 255}));
+    checked(root->hot_reload());
+    EXPECT_FALSE(original.expired());
+    checked(threaded.consume_frame(ticket));
+    auto frame = present_pixels();
+    checked(threaded.retire(ticket));
+    EXPECT_TRUE(original.expired());
+    expect_pixel(frame, WIDTH, 4, 4, {255, 0, 0, 255});
+    expect_pixel(frame, WIDTH, 12, 4, {0, 255, 0, 255});
+    expect_pixel(frame, WIDTH, 20, 4, {0, 0, 255, 255});
+    checked(threaded.release_resources());
+}
+
 TEST_F(VulkanRendererRegression, ThreadedGlyphBudgetEvictsColdGlyphsBeforeCommandConsumption) {
     TileTestAssets assets;
     auto library = checked(FontLibrary::create());

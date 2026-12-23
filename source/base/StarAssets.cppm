@@ -639,6 +639,8 @@ private:
     void detach_(Entry entry) const;
     bool eligible_(Entry entry) const;
     void retire_(Entry entry, Retired& retired) const;
+    void retire_image_aliases_(std::unique_lock<std::mutex>& lock, Retired& retired,
+                               std::optional<std::chrono::steady_clock::time_point> now) const;
     void trim_(AssetType type, std::unique_lock<std::mutex>& lock, Retired& retired) const;
 
     Logger& logger_;

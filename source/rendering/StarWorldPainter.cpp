@@ -330,6 +330,21 @@ std::expected<void, StarException> WorldPainter::render_init(std::shared_ptr<Ren
     return {};
 }
 
+void WorldPainter::release_render_resources() {
+    entityDrawableLayers_ = {};
+    particleLayers_ = {};
+    emberPoses_ = decltype(emberPoses_){};
+    terrainCache_ = {};
+    invalidate_lighting_texture();
+    tilePainter_.reset();
+    environmentPainter_.reset();
+    drawablePainter_.reset();
+    textPainter_.reset();
+    renderer_.reset();
+    imageMetadata_.reset();
+    assets_.reset();
+}
+
 void WorldPainter::set_camera_position(WorldGeometry const& geometry, Vec2F const& position) {
     clientCamera_.set_world_geometry(geometry);
     clientCamera_.set_center_world_position(position);

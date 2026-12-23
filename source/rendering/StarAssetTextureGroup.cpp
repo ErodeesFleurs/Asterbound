@@ -107,7 +107,6 @@ bool AssetTextureGroup::cleanup(std::int64_t textureTimeout) {
 
 std::expected<TexturePtr, StarException>
 AssetTextureGroup::load_texture_(AssetPath const& imagePath, bool tryTexture) {
-    auto binding = content_.pin();
     refresh();
     auto cached = textureMap_.find(imagePath);
     if (cached != textureMap_.end()) {
@@ -117,6 +116,10 @@ AssetTextureGroup::load_texture_(AssetPath const& imagePath, bool tryTexture) {
         return cached->second.image.get().second.texture;
     }
 
+    // Hits need only the publication check. A miss may have crossed a
+    // publication boundary since that check; load and insert under one pin.
+    auto binding = content_.pin();
+    refresh();
     auto assetsResult = binding.snapshot().get<Assets>();
     if (!assetsResult)
         return std::unexpected(std::move(assetsResult.error()));
@@ -132,7 +135,7 @@ AssetTextureGroup::load_texture_(AssetPath const& imagePath, bool tryTexture) {
     auto entry = images_.find(image);
     if (entry == images_.end()) {
         usage_.miss();
-        auto created = textureGroup_->create(*image);
+        auto created = textureGroup_->create_immutable(image);
         if (!created)
             return std::unexpected(std::move(created.error()));
         auto bytes = texture_payload_bytes(*image);

@@ -234,11 +234,11 @@ FontTextureGroup::rasterize_glyph_(GlyphLookup const& lookup) {
     glyphTexture.colored = rendered->colored;
     glyphTexture.offset += Vec2F(rendered->offset);
     if (!image.span().empty()) {
-        auto texture = textureGroup_->create(image);
+        glyphTexture.bytes = texture_payload_bytes(image);
+        auto texture = textureGroup_->create_owned(std::move(image));
         if (!texture)
             return std::unexpected(std::move(texture.error()));
         glyphTexture.texture = std::move(*texture);
-        glyphTexture.bytes = texture_payload_bytes(image);
     }
     // Rasterization and upload can outlast the previous batch timestamp.
     glyphTexture.time = glyph_time_(true);

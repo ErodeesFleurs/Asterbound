@@ -79,15 +79,13 @@ struct NamedValue {
     String effect;
     RenderEffectParameter parameter = 0.0f;
 };
-struct OwnedImage {
-    OwnedImage() = default;
-    explicit OwnedImage(Image const& source) : image(source) {}
-    OwnedImage(OwnedImage&&) = default;
-    OwnedImage& operator=(OwnedImage&&) = default;
-    OwnedImage(OwnedImage const&) = delete;
-    OwnedImage& operator=(OwnedImage const&) = delete;
-    Image image;
-};
+using OwnedImage = std::variant<Image, std::shared_ptr<Image const>>;
+
+Image const& upload_image(OwnedImage const& upload) {
+    if (std::holds_alternative<Image>(upload))
+        return std::get<Image>(upload);
+    return *std::get<std::shared_ptr<Image const>>(upload);
+}
 struct EffectImage {
     String name;
     Vec2U size;
@@ -252,8 +250,7 @@ struct ThreadedRendererState : std::enable_shared_from_this<ThreadedRendererStat
             return std::unexpected(std::move(captured.error()));
         return std::ref(writing().append(operation));
     }
-    std::expected<TexturePtr, StarException> texture(Image const& image,
-                                                     TextureAddressing addressing,
+    std::expected<TexturePtr, StarException> texture(auto&& image, TextureAddressing addressing,
                                                      TextureFiltering filtering,
                                                      ResourceId group = 0);
     std::expected<void, StarException> set_buffer(ResourceId resource,
@@ -370,6 +367,13 @@ struct ProxyGroup final : TextureGroup {
     std::expected<TexturePtr, StarException> create(Image const& image) override {
         return state->texture(image, TextureAddressing::Clamp, filter, resource);
     }
+    std::expected<TexturePtr, StarException>
+    create_immutable(std::shared_ptr<Image const> const& image) override {
+        return state->texture(image, TextureAddressing::Clamp, filter, resource);
+    }
+    std::expected<TexturePtr, StarException> create_owned(Image&& image) override {
+        return state->texture(std::move(image), TextureAddressing::Clamp, filter, resource);
+    }
     std::shared_ptr<ThreadedRendererState> state;
     ResourceId resource;
     TextureFiltering filter;
@@ -454,7 +458,7 @@ ThreadedRendererState::capture(List<RenderPrimitive> const& source, Command& com
 }
 
 std::expected<TexturePtr, StarException>
-ThreadedRendererState::texture(Image const& image, TextureAddressing addressing,
+ThreadedRendererState::texture(auto&& image, TextureAddressing addressing,
                                TextureFiltering filtering, ResourceId group) {
     auto command = append(group ? Operation::GroupTexture : Operation::Texture);
     if (!command)
@@ -465,9 +469,11 @@ ThreadedRendererState::texture(Image const& image, TextureAddressing addressing,
     command->get().addressing = addressing;
     command->get().filtering = filtering;
     command->get().payload = writing().creationImages.size();
-    writing().creationImages.emplace_back(image);
+    auto const& upload =
+        writing().creationImages.emplace_back(std::forward<decltype(image)>(image));
+    auto const size = upload_image(upload).size();
     return TexturePtr(
-        make_ref<ProxyTexture>(shared_from_this(), resource, image.size(), addressing, filtering));
+        make_ref<ProxyTexture>(shared_from_this(), resource, size, addressing, filtering));
 }
 
 static DetachedRenderGeometry geometry_view(ThreadedRendererState const& state,
@@ -527,17 +533,16 @@ std::expected<void, StarException> ThreadedRendererState::execute(CommandSlot& s
                 case Operation::Texture:
                 case Operation::GroupTexture:
                     {
+                        auto const& image = upload_image(slot.creationImages[command.payload]);
                         auto created = [&]() -> std::expected<TexturePtr, StarException> {
                             if (command.operation == Operation::Texture)
-                                return backend
-                                    ->create_texture(slot.creationImages[command.payload].image,
-                                                     command.addressing, command.filtering);
+                                return backend->create_texture(image, command.addressing,
+                                                               command.filtering);
                             auto group = groups.find(command.parent);
                             if (group == groups.end())
                                 return std::unexpected(
                                     RendererException("Missing detached texture group"));
-                            return group->second->create(
-                                slot.creationImages[command.payload].image);
+                            return group->second->create(image);
                         }();
                         if (!created)
                             return std::unexpected(std::move(created.error()));

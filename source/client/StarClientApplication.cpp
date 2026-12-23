@@ -685,7 +685,7 @@ std::expected<void, StarException> ClientApplication::render_init_() {
         if (!title)
             return std::unexpected(std::move(title.error()));
     }
-    if (worldPainter_) {
+    if (state_ > MainAppState::Title) {
         auto painter = worldPainter_->render_init(renderer);
         if (!painter)
             return std::unexpected(std::move(painter.error()));
@@ -1650,6 +1650,13 @@ std::expected<void, StarException> ClientApplication::teardown_transition_(MainA
         if (mainInterface_)
             remember(mainInterface_->close());
         mainInterface_.reset();
+        guiContext_->set_tile_drawer(std::nullopt);
+        frames_.reset();
+        presentedWorld_.reset();
+        presentedPlayer_.reset();
+        inputCamera_.reset();
+        preparedCamera_.reset();
+        worldPainter_->release_render_resources();
         if (player_ && player_->is_temporary()) {
             cinematicOverlay_->set_player({});
             player_.reset();
@@ -2055,6 +2062,11 @@ std::expected<void, StarException> ClientApplication::prepare_session_interface_
     titleScreen_->stop_music();
     if (auto restarted = universeClient_->restart_lua(); !restarted)
         return restarted;
+    if (auto renderer = Application::renderer()) {
+        if (auto initialized = worldPainter_->render_init(renderer); !initialized)
+            return initialized;
+        guiContext_->set_tile_drawer(worldPainter_->tile_drawer());
+    }
     auto createdInterface =
         MainInterface::create(*guiContext_, universeClient_, worldPainter_, cinematicOverlay_);
     if (!createdInterface)
@@ -2091,11 +2103,6 @@ std::expected<void, StarException> ClientApplication::prepare_session_interface_
     if (auto started = universeClient_->start_lua_scripts(); !started)
         return started;
     mainMixer_->set_world_painter(optional_ref(worldPainter_));
-    if (auto renderer = Application::renderer()) {
-        if (auto initialized = worldPainter_->render_init(renderer); !initialized)
-            return initialized;
-        guiContext_->set_tile_drawer(worldPainter_->tile_drawer());
-    }
     return {};
 }
 

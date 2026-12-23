@@ -160,6 +160,15 @@ public:
 
     virtual TextureFiltering filtering() const = 0;
     [[nodiscard]] virtual std::expected<TexturePtr, StarException> create(Image const& texture) = 0;
+    // Queued renderers can retain immutable asset pixels or take a freshly
+    // rasterized bitmap. Borrowed and mutable inputs still require a snapshot.
+    [[nodiscard]] virtual std::expected<TexturePtr, StarException>
+    create_immutable(std::shared_ptr<Image const> const& image) {
+        return create(*image);
+    }
+    [[nodiscard]] virtual std::expected<TexturePtr, StarException> create_owned(Image&& image) {
+        return create(image);
+    }
 };
 
 // Logical pixel payloads are charged once per cached texture, independently

@@ -1579,7 +1579,7 @@ TilePainter::setup_texture_(std::shared_ptr<Image const> const& image) {
         return cached->second;
     }
     textureUsage_.miss();
-    auto texture = textureGroup_->create(*image);
+    auto texture = textureGroup_->create_immutable(image);
     if (!texture)
         return std::unexpected(std::move(texture.error()));
     auto entry = std::make_shared<TileTexture>(textureUsage_, std::move(*texture),
