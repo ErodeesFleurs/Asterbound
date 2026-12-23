@@ -1261,7 +1261,8 @@ const GameTestRegistration ENTITY_COMPLETION_RELOAD(
               end)
             end
             function probe() error("old generation fault", 0) end
-        )LUA"), script));
+        )LUA"),
+                                     script));
         auto root = create_private_overlay_root(fixture.root_settings(), *directory, overlay);
         ASSERT_TRUE(root) << root.error().what();
         auto setup = npc_recovery_world(**root);
@@ -1295,7 +1296,8 @@ const GameTestRegistration ENTITY_COMPLETION_RELOAD(
                 end)
               end)
             end
-        )LUA"), script));
+        )LUA"),
+                                     script));
         auto published = (*root)->hot_reload();
         ASSERT_TRUE(published) << published.error().what();
         ASSERT_TRUE(component.update());
@@ -2006,6 +2008,62 @@ const GameTestRegistration DEFERRED_LIFECYCLE(
         EXPECT_FALSE(component.initialized());
         expect_no_response(component.handle_message("uninit", true));
         EXPECT_TRUE(component.initialized());
+    });
+
+const GameTestRegistration ACTOR_INTENT_REPLAY(
+    "LuaComponentBindings", "ActorIntentsReplayIndependentlyAcrossDecisionFrames",
+    [](GameTest& fixture) {
+        auto file = File::ephemeral_file(fixture.root().random());
+        ASSERT_TRUE(file);
+        auto world = WorldServer::create(fixture.root(), Vec2U(2048, 2048), std::move(*file));
+        ASSERT_TRUE(world);
+        auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
+        ActorMovementParameters params;
+        params.gravityEnabled = false;
+        params.collisionEnabled = false;
+        params.frictionEnabled = false;
+        auto controller = ActorMovementController::create(fixture.root(), params);
+        ASSERT_TRUE(controller);
+        auto& body = **controller;
+        body.init(**world);
+        auto release = make_scope_exit([&] { body.uninit(); });
+        body.set_position({1024, 1024});
+        LuaActorScript slow(fixture.root()), fast(fixture.root());
+        auto stop = make_scope_exit([&] {
+            EXPECT_TRUE(fast.uninit());
+            EXPECT_TRUE(slow.uninit());
+        });
+        for (auto& actor : {std::ref(slow), std::ref(fast)}) {
+            ASSERT_TRUE(actor.get().add_actor_movement_callbacks(body));
+            ASSERT_TRUE(actor.get().init(**world));
+        }
+        ASSERT_TRUE(slow.eval<LuaValue>(R"(
+            script.setUpdateDelta(2)
+            function update()
+              if not self.sent then
+                mcontroller.controlAcceleration({2,0})
+                mcontroller.controlAcceleration({6,0})
+                self.sent = true
+              end
+            end
+        )"));
+        ASSERT_TRUE(fast.eval<LuaValue>(R"(
+            script.setUpdateDelta(1)
+            mcontroller.setAutoClearControls(false)
+            function update()
+              self.tick = (self.tick or 0) + 1
+              if self.tick == 1 then mcontroller.controlAcceleration({4,0}) end
+              if self.tick == 4 then mcontroller.clearControls() end
+            end
+        )"));
+        constexpr float DT = 0.125f;
+        for (float expected : {1.5f, 3.f, 3.5f, 3.5f}) {
+            body.set_timestep(DT);
+            ASSERT_TRUE(slow.update(slow.update_dt(DT)));
+            ASSERT_TRUE(fast.update(fast.update_dt(DT)));
+            ASSERT_TRUE(body.tick_master(DT));
+            EXPECT_FLOAT_EQ(body.x_velocity(), expected);
+        }
     });
 
 const GameTestRegistration ACTOR_PARAMETER_CODEC(

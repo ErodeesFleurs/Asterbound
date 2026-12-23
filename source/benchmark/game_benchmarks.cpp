@@ -595,6 +595,80 @@ struct MotionFixture {
     }
 };
 
+// Compare candidate selection on the same map, not AI scripts or path search.
+void benchmark_actor_perception(benchmark::State& state, BenchmarkSession& session, bool indexed) {
+    auto file = File::ephemeral_file(session.root.random());
+    if (!file)
+        return session.fail(state, file.error());
+    auto world = WorldServer::create(session.root, {2048, 2048}, std::move(*file));
+    if (!world)
+        return session.fail(state, world.error());
+    auto close = make_scope_exit([&] {
+        if (auto closed = (*world)->close(); !closed)
+            session.fail(state, closed.error());
+    });
+    auto monsters = session.root.content().get<MonsterDatabase>();
+    auto projectiles = session.root.content().get<ProjectileDatabase>();
+    if (!monsters)
+        return session.fail(state, monsters.error());
+    if (!projectiles)
+        return session.fail(state, projectiles.error());
+    Json options = JsonObject{{"scripts", JsonArray{}}};
+    auto monster = (*monsters)->monster_variant("poptop", 1234, options);
+    if (!monster)
+        return session.fail(state, monster.error());
+    constexpr int TOTAL = 128;
+    for (int i = 0; i != TOTAL; ++i) {
+        Vec2F position(1020.f + i % 8, 1016.f + i / 8);
+        if (i % (TOTAL / state.range(0)) == 0) {
+            auto target = (*monsters)->create_monster(*monster, 1);
+            if (!target)
+                return session.fail(state, target.error());
+            (*target)->set_position(position);
+            if (auto added = (*world)->add_entity(*target); !added)
+                return session.fail(state, added.error());
+        } else {
+            auto shot = (*projectiles)->create_projectile("grenade", options);
+            if (!shot)
+                return session.fail(state, shot.error());
+            (*shot)->set_initial_position(position);
+            if (auto added = (*world)->add_entity(*shot); !added)
+                return session.fail(state, added.error());
+        }
+    }
+    auto& map = *WorldServerTestAccess::world_storage(**world).entity_map();
+    auto bounds = RectF::with_center({1024, 1024}, {32, 32});
+    struct Result {
+        std::uint64_t digest = 0;
+        unsigned count = 0;
+        bool operator==(Result const&) const = default;
+    };
+    auto scan = [&]<bool Indexed>() {
+        Result result;
+        auto collect = [&](auto const& entity) -> std::expected<void, StarException> {
+            if (Indexed || is_actor_type(entity->entity_type())) {
+                ++result.count;
+                result.digest = result.digest * 31 + entity->entity_id();
+            }
+            return {};
+        };
+        auto visited =
+            Indexed ? map.for_each_actor(bounds, collect) : map.for_each_entity(bounds, collect);
+        if (!visited)
+            session.fail(state, visited.error());
+        return result;
+    };
+    auto exhaustive = scan.template operator()<false>();
+    if (exhaustive.count != state.range(0) || scan.template operator()<true>() != exhaustive)
+        return session.fail(state, "Actor order or membership differs from the spatial query");
+    for (auto _ : state) {
+        auto result =
+            indexed ? scan.template operator()<true>() : scan.template operator()<false>();
+        benchmark::DoNotOptimize(result);
+    }
+    state.counters["actors"] = exhaustive.count;
+}
+
 // Same registered projectiles, owner ordering, motion preparation and spatial
 // publication. Stop at removal selection, before damage or destroy playback.
 void benchmark_flight(benchmark::State& state, BenchmarkSession& session, bool native) {
@@ -2749,6 +2823,15 @@ int main(int argc, char** argv) {
             ->Arg(0)
             ->Arg(1)
             ->Iterations(201);
+    for (bool indexed : {false, true})
+        benchmark::RegisterBenchmark(indexed ? "Game/ActorPerception/Indexed"
+                                             : "Game/ActorPerception/Exhaustive",
+                                     [&, indexed](benchmark::State& state) {
+                                         benchmark_actor_perception(state, session, indexed);
+                                     })
+            ->Arg(8)
+            ->Arg(64)
+            ->Iterations(4096);
     for (bool indexed : {false, true})
         benchmark::RegisterBenchmark(indexed ? "Game/Activity/Indexed" : "Game/Activity/Exhaustive",
                                      [&, indexed](benchmark::State& state) {

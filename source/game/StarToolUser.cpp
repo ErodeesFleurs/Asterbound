@@ -434,18 +434,20 @@ void ToolUser::setup_humanoid_hand_item_pose_(Humanoid& humanoid) const {
     if (suppress_.get() || !user_)
         return;
     auto setupHand = [&](bool primary) {
-        auto const& item = primary ? primaryHandItem_.get() : altHandItem_.get();
+        auto [item, pose] = (primary ? primaryHandItem_ : altHandItem_).presentation();
         auto setFrames = [&](String const& backFrame, String const& frontFrame, bool twoHanded) {
             ToolHand hand = primary || twoHanded ? ToolHand::Primary : ToolHand::Alt;
             humanoid.set_hand_frame_overrides(hand, backFrame, frontFrame);
         };
-        if (auto swing = as<SwingableItem>(item)) {
-            setFrames(swing->get_arm_frame(), swing->get_arm_frame(), item->two_handed());
-        } else if (as<PointableItem>(item)) {
+        if (auto swing = pose.get<SwingableItem>()) {
+            setFrames(swing->get().get_arm_frame(), swing->get().get_arm_frame(),
+                      item->two_handed());
+        } else if (pose.get<PointableItem>()) {
             setFrames("", "", item->two_handed());
-        } else if (auto active = as<ActiveItem>(item)) {
-            setFrames(active->back_arm_frame().value_or(String{}),
-                      active->front_arm_frame().value_or(String{}), active->two_handed_grip());
+        } else if (auto active = pose.get<ActiveItem>()) {
+            setFrames(active->get().back_arm_frame().value_or(String{}),
+                      active->get().front_arm_frame().value_or(String{}),
+                      active->get().two_handed_grip());
         } else {
             setFrames("", "", false);
         }
@@ -480,35 +482,36 @@ ToolUser::setup_humanoid_hand_items(Humanoid& humanoid, Vec2F position, Vec2F ai
                                          outsideOfHand);
         };
 
-        std::shared_ptr<Item> handItem = primary ? primaryHandItem_.get() : altHandItem_.get();
+        auto [handItem, pose] = (primary ? primaryHandItem_ : altHandItem_).presentation();
 
-        if (auto swingItem = as<SwingableItem>(handItem)) {
-            auto angle = swingItem->get_angle_dir(angleSide.first, angleSide.second);
+        if (auto swingItem = pose.get<SwingableItem>()) {
+            auto angle = swingItem->get().get_angle_dir(angleSide.first, angleSide.second);
             if (!angle)
                 return std::unexpected(std::move(angle.error()));
-            auto itemAngle = swingItem->get_item_angle(angleSide.first);
+            auto itemAngle = swingItem->get().get_item_angle(angleSide.first);
             if (!itemAngle)
                 return std::unexpected(std::move(itemAngle.error()));
             bool handedness = handItem->two_handed();
             setRotation(true, *angle, *itemAngle, handedness, false, false);
             overrideFacingDirection = angleSide.second;
 
-        } else if (auto pointableItem = as<PointableItem>(handItem)) {
-            auto angle = pointableItem->get_angle_dir(angleSide.first, angleSide.second);
+        } else if (auto pointableItem = pose.get<PointableItem>()) {
+            auto angle = pointableItem->get().get_angle_dir(angleSide.first, angleSide.second);
             if (!angle)
                 return std::unexpected(std::move(angle.error()));
             setRotation(true, *angle, *angle, handItem->two_handed(), false, false);
             overrideFacingDirection = angleSide.second;
 
-        } else if (auto activeItem = as<ActiveItem>(handItem)) {
-            setRotation(activeItem->holding_item(), activeItem->arm_angle(),
-                        activeItem->arm_angle(), activeItem->two_handed_grip(),
-                        activeItem->recoil(), activeItem->outside_of_hand());
-            if (auto fd = activeItem->facing_direction())
+        } else if (auto activeItem = pose.get<ActiveItem>()) {
+            auto const& active = activeItem->get();
+            auto angle = active.arm_angle();
+            setRotation(active.holding_item(), angle, angle, active.two_handed_grip(),
+                        active.recoil(), active.outside_of_hand());
+            if (auto fd = active.facing_direction())
                 overrideFacingDirection = *fd;
 
-        } else if (auto beamItem = as<BeamItem>(handItem)) {
-            auto angle = beamItem->get_angle(angleSide.first);
+        } else if (auto beamItem = pose.get<BeamItem>()) {
+            auto angle = beamItem->get().get_angle(angleSide.first);
             if (!angle)
                 return std::unexpected(std::move(angle.error()));
             setRotation(true, *angle, *angle, false, false, false);
@@ -563,28 +566,28 @@ ToolUser::setup_humanoid_hand_item_drawables(Humanoid& humanoid, float interpola
                 humanoid.set_hand_non_rotated_drawables(ToolHand::Alt, std::move(drawables));
         };
 
-        std::shared_ptr<Item> handItem = primary ? primaryHandItem_.get() : altHandItem_.get();
+        auto [handItem, pose] = (primary ? primaryHandItem_ : altHandItem_).presentation();
 
-        if (auto swingItem = as<SwingableItem>(handItem)) {
-            auto drawables = swingItem->drawables();
+        if (auto swingItem = pose.get<SwingableItem>()) {
+            auto drawables = swingItem->get().drawables();
             if (!drawables)
                 return std::unexpected(std::move(drawables.error()));
             setRotated(std::move(*drawables), handItem->two_handed());
 
-        } else if (auto pointableItem = as<PointableItem>(handItem)) {
-            auto drawables = pointableItem->drawables();
+        } else if (auto pointableItem = pose.get<PointableItem>()) {
+            auto drawables = pointableItem->get().drawables();
             if (!drawables)
                 return std::unexpected(std::move(drawables.error()));
             setRotated(std::move(*drawables), handItem->two_handed());
 
-        } else if (auto activeItem = as<ActiveItem>(handItem)) {
-            auto drawables = activeItem->hand_drawables(interpolation);
+        } else if (auto activeItem = pose.get<ActiveItem>()) {
+            auto drawables = activeItem->get().hand_drawables(interpolation);
             if (!drawables)
                 return std::unexpected(std::move(drawables.error()));
-            setRotated(std::move(*drawables), activeItem->two_handed_grip());
+            setRotated(std::move(*drawables), activeItem->get().two_handed_grip());
 
-        } else if (auto beamItem = as<BeamItem>(handItem)) {
-            auto drawables = beamItem->drawables();
+        } else if (auto beamItem = pose.get<BeamItem>()) {
+            auto drawables = beamItem->get().drawables();
             if (!drawables)
                 return std::unexpected(std::move(drawables.error()));
             setRotated(std::move(*drawables), false);
@@ -593,8 +596,8 @@ ToolUser::setup_humanoid_hand_item_drawables(Humanoid& humanoid, float interpola
             setRotated({}, false);
         }
 
-        if (auto drawItem = as<NonRotatedDrawablesItem>(handItem)) {
-            auto drawables = drawItem->non_rotated_drawables();
+        if (pose.nonRotated) {
+            auto drawables = pose.nonRotated->get().non_rotated_drawables();
             if (!drawables)
                 return std::unexpected(std::move(drawables.error()));
             setNonRotated(std::move(*drawables));
@@ -990,6 +993,15 @@ ToolUser::NetItem::net_load(DataStream& ds, NetCompatibilityRules rules) {
     auto descriptor = itemDescriptor_.net_load(ds, rules);
     if (!descriptor)
         return std::unexpected(std::move(descriptor.error()));
+    if (auto loaded = load_descriptor_(); !loaded)
+        return loaded;
+    // Initialization/interpolation are virtual calls and may replace the item.
+    if (auto netItem = item_ ? as_ref<NetElement>(*item_) : std::nullopt)
+        return netItem->get().net_load(ds, rules);
+    return {};
+}
+
+std::expected<void, StarException> ToolUser::NetItem::load_descriptor_() {
     auto database = root_.get().content().get<ItemDatabase>();
     if (!database)
         return std::unexpected(std::move(database.error()));
@@ -997,7 +1009,7 @@ ToolUser::NetItem::net_load(DataStream& ds, NetCompatibilityRules rules) {
     if (!loaded)
         return std::unexpected(std::move(loaded.error()));
     if (*loaded) {
-        newItem_ = true;
+        item_changed_();
         if (auto netItem = item_ ? as_ref<NetElement>(*item_) : std::nullopt) {
             netItem->get().init_net_version(netVersion_);
             if (netInterpolationEnabled_) {
@@ -1007,9 +1019,6 @@ ToolUser::NetItem::net_load(DataStream& ds, NetCompatibilityRules rules) {
             }
         }
     }
-    // Initialization/interpolation are virtual calls and may replace the item.
-    if (auto netItem = item_ ? as_ref<NetElement>(*item_) : std::nullopt)
-        return netItem->get().net_load(ds, rules);
     return {};
 }
 
@@ -1106,24 +1115,8 @@ ToolUser::NetItem::read_net_delta(DataStream& ds, float interpolationTime,
             if (!descriptor)
                 return std::unexpected(std::move(descriptor.error()));
             if (!item_ || !item_->matches(itemDescriptor_.get(), true)) {
-                auto database = root_.get().content().get<ItemDatabase>();
-                if (!database)
-                    return std::unexpected(std::move(database.error()));
-                auto loaded = (*database)->load_item(itemDescriptor_.get(), item_);
-                if (!loaded)
-                    return std::unexpected(std::move(loaded.error()));
-                if (*loaded) {
-                    newItem_ = true;
-                    if (auto netItem = item_ ? as_ref<NetElement>(*item_) : std::nullopt) {
-                        netItem->get().init_net_version(netVersion_);
-                        if (netInterpolationEnabled_) {
-                            auto enabled =
-                                netItem->get().enable_net_interpolation(netExtrapolationHint_);
-                            if (!enabled)
-                                return std::unexpected(std::move(enabled.error()));
-                        }
-                    }
-                }
+                if (auto loaded = load_descriptor_(); !loaded)
+                    return loaded;
             }
         } else if (*code == 2 || *code == 3) {
             auto netItem = item_ ? as_ref<NetElement>(*item_) : std::nullopt;
@@ -1152,11 +1145,33 @@ std::shared_ptr<Item> const& ToolUser::NetItem::get() const {
     return item_;
 }
 
+std::pair<std::shared_ptr<Item>, ToolUser::HandPresentation>
+ToolUser::NetItem::presentation() const {
+    return {item_, presentation_};
+}
+
+void ToolUser::NetItem::item_changed_() {
+    newItem_ = true;
+    presentation_ = {};
+    if (!item_)
+        return;
+    // Match the original precedence for items implementing several interfaces.
+    if (auto swing = as_ref<SwingableItem>(*item_))
+        presentation_.grip = *swing;
+    else if (auto pointable = as_ref<PointableItem>(*item_))
+        presentation_.grip = *pointable;
+    else if (auto active = as_ref<ActiveItem>(*item_))
+        presentation_.grip = *active;
+    else if (auto beam = as_ref<BeamItem>(*item_))
+        presentation_.grip = *beam;
+    presentation_.nonRotated = as_ref<NonRotatedDrawablesItem>(*item_);
+}
+
 [[nodiscard]] std::expected<void, StarException>
 ToolUser::NetItem::set(std::shared_ptr<Item> item) {
     if (item_ != item) {
         item_ = std::move(item);
-        newItem_ = true;
+        item_changed_();
         if (auto netItem = item_ ? as_ref<NetElement>(*item_) : std::nullopt) {
             netItem->get().init_net_version(netVersion_);
             auto interpolation =

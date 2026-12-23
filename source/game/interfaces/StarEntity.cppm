@@ -75,6 +75,9 @@ enum class EntityType : std::uint8_t {
     Npc,
     Player
 };
+constexpr bool is_actor_type(EntityType type) noexcept {
+    return type == EntityType::Monster || type == EntityType::Npc || type == EntityType::Player;
+}
 inline constexpr auto ENTITY_TYPE_NAMES =
     sorted_enum_names(std::to_array<std::pair<EntityType, std::string_view>>({
         {EntityType::Plant, "plant"},
@@ -442,6 +445,7 @@ using ::Star::EntityException;
 using ::Star::ClientEntityMode;
 using ::Star::CLIENT_ENTITY_MODE_NAMES;
 using ::Star::EntityType;
+using ::Star::is_actor_type;
 using ::Star::ENTITY_TYPE_NAMES;
 using ::Star::EntityCallbackOf;
 using ::Star::EntityFilterOf;

@@ -129,6 +129,11 @@ public:
     virtual bool is_tile_protected(Vec2I const& pos) const = 0;
 
     virtual std::shared_ptr<Entity> entity(EntityId entityId) const = 0;
+    virtual std::optional<EntityDamageTeam> entity_damage_team(EntityId id) const {
+        if (auto owner = entity(id))
+            return owner->damage_state().team;
+        return {};
+    }
     // Snapshot in iteration order for callbacks that may remove entities.
     virtual List<EntityId> entity_ids() const = 0;
     // *If* the entity is initialized immediately and locally, then will use the
@@ -147,6 +152,16 @@ public:
     // Query here is a fuzzy query based on meta_bound_box
     [[nodiscard]] virtual std::expected<void, StarException>
     for_each_entity(RectF const& boundBox, EntityCallback entityCallback) const = 0;
+    // Same encounter order and callback lifetime as the exhaustive query.
+    [[nodiscard]] virtual std::expected<void, StarException>
+    for_each_actor(std::optional<RectF> const& bounds, EntityCallback callback) const {
+        auto visit = [&](auto const& owner) -> std::expected<void, StarException> {
+            if (is_actor_type(owner->entity_type()))
+                return callback(owner);
+            return {};
+        };
+        return bounds ? for_each_entity(*bounds, visit) : for_all_entities(visit);
+    }
     // Conservative broad phase. Callers still check capability and active state.
     [[nodiscard]] virtual std::expected<void, StarException>
     for_each_physics_candidate(RectF const& bounds, EntityCallback callback) const {

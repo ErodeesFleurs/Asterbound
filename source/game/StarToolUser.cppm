@@ -48,6 +48,11 @@ class Humanoid;
 
 class ToolUserEntity;
 class Item;
+class SwingableItem;
+class PointableItem;
+class ActiveItem;
+class BeamItem;
+class NonRotatedDrawablesItem;
 class World;
 class EffectEmitter;
 class Root;
@@ -126,6 +131,23 @@ private:
     [[nodiscard]] std::expected<void, StarException> initialize_();
     void setup_humanoid_hand_item_pose_(Humanoid& humanoid) const;
 
+    // Only the interface selection is stable. Frame, grip, angle and drawable
+    // queries still run on the live item at their respective tick/display turns.
+    struct HandPresentation {
+        std::variant<std::monostate, std::reference_wrapper<SwingableItem>,
+                     std::reference_wrapper<PointableItem>, std::reference_wrapper<ActiveItem>,
+                     std::reference_wrapper<BeamItem>>
+            grip;
+        std::optional<std::reference_wrapper<NonRotatedDrawablesItem>> nonRotated;
+
+        template <typename T>
+        std::optional<std::reference_wrapper<T>> get() const {
+            if (std::holds_alternative<std::reference_wrapper<T>>(grip))
+                return std::get<std::reference_wrapper<T>>(grip);
+            return {};
+        }
+    };
+
     class NetItem : public NetElement {
     public:
         explicit NetItem(Root& root);
@@ -153,15 +175,20 @@ private:
         blank_net_delta(float interpolationTime) override;
 
         std::shared_ptr<Item> const& get() const;
+        // Pin just this hand across callbacks that can replace either slot.
+        std::pair<std::shared_ptr<Item>, HandPresentation> presentation() const;
         [[nodiscard]] std::expected<void, StarException> set(std::shared_ptr<Item> item);
 
         bool pull_new_item();
     private:
         void update_item_descriptor_();
+        void item_changed_();
+        [[nodiscard]] std::expected<void, StarException> load_descriptor_();
 
         std::reference_wrapper<Root> root_;
         NetElementData<ItemDescriptor> itemDescriptor_;
         std::shared_ptr<Item> item_;
+        HandPresentation presentation_;
         std::optional<std::reference_wrapper<NetElementVersion const>> netVersion_;
         bool netInterpolationEnabled_ = false;
         float netExtrapolationHint_ = 0;

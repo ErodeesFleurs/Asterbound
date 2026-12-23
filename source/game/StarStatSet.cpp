@@ -136,20 +136,33 @@ float StatSet::stat_effective_value(String const& statName) const {
 
 std::expected<void, StarException> StatSet::add_resource(String resourceName, ResourceStat max,
                                                          ResourceStat delta) {
-    auto [entry, inserted] =
-        resources_.try_emplace(std::move(resourceName), std::move(max), std::move(delta));
+    auto [entry, inserted] = resources_.try_emplace(std::move(resourceName), std::move(max),
+                                                     std::move(delta), balances_.rows.size());
     if (!inserted)
         return std::unexpected(
             StatusException::format("Added duplicate resource named '{}' in StatSet",
                                     entry->first));
+    balances_.rows.emplace_back();
     refresh_resource_(entry->second);
     return {};
 }
 
 std::expected<void, StarException> StatSet::remove_resource(String const& resourceName) {
-    if (!resources_.remove(resourceName))
+    auto removed = resources_.try_extract_value(resourceName);
+    if (!removed)
         return std::unexpected(
             StatusException::format("No such resource named '{}' in StatSet", resourceName));
+    auto last = balances_.rows.size() - 1;
+    if (removed->row != last) {
+        balances_.rows[removed->row] = balances_.rows.back();
+        for (auto& definition : resources_.value_view()) {
+            if (definition.row == last) {
+                definition.row = removed->row;
+                break;
+            }
+        }
+    }
+    balances_.rows.pop_back();
     return {};
 }
 
@@ -159,18 +172,18 @@ StringList StatSet::resource_names() const {
 
 std::expected<StatSet::ResourceStat, StarException>
 StatSet::resource_max(String const& resourceName) const {
-    auto resource = get_resource_(resourceName);
-    if (!resource)
-        return std::unexpected(std::move(resource.error()));
-    return resource->get().max;
+    if (auto definition = resources_.find_ref(resourceName))
+        return definition->get().max;
+    return std::unexpected(
+        StatusException::format("No such resource '{}' in StatSet", resourceName));
 }
 
 std::expected<StatSet::ResourceStat, StarException>
 StatSet::resource_delta(String const& resourceName) const {
-    auto resource = get_resource_(resourceName);
-    if (!resource)
-        return std::unexpected(std::move(resource.error()));
-    return resource->get().delta;
+    if (auto definition = resources_.find_ref(resourceName))
+        return definition->get().delta;
+    return std::unexpected(
+        StatusException::format("No such resource '{}' in StatSet", resourceName));
 }
 
 bool StatSet::is_resource(String const& resourceName) const {
@@ -178,8 +191,8 @@ bool StatSet::is_resource(String const& resourceName) const {
 }
 
 float StatSet::resource_value(String const& resourceName) const {
-    if (auto r = resources_.find_ref(resourceName))
-        return r->get().value;
+    if (auto definition = resources_.find_ref(resourceName))
+        return balances_.rows[definition->get().row].value;
     return 0.0f;
 }
 
@@ -188,7 +201,7 @@ std::expected<float, StarException> StatSet::set_resource_value(String const& re
     auto resource = get_resource_(resourceName);
     if (!resource)
         return std::unexpected(std::move(resource.error()));
-    return resource->get().set_value(value);
+    return balances_.set(resource->get(), value);
 }
 
 std::expected<float, StarException> StatSet::modify_resource_value(String const& resourceName,
@@ -196,14 +209,14 @@ std::expected<float, StarException> StatSet::modify_resource_value(String const&
     auto resource = get_resource_(resourceName);
     if (!resource)
         return std::unexpected(std::move(resource.error()));
-    return resource->get().set_value(resource->get().value + amount);
+    return balances_.set(resource->get(), resource->get().value + amount);
 }
 
 float StatSet::give_resource_value(String const& resourceName, float amount) {
-    if (auto r = resources_.find_ref(resourceName)) {
-        float previousValue = r->get().value;
-        r->get().set_value(previousValue + amount);
-        return r->get().value - previousValue;
+    if (auto definition = resources_.find_ref(resourceName)) {
+        auto& resource = balances_.rows[definition->get().row];
+        float previousValue = resource.value;
+        return balances_.set(resource, previousValue + amount) - previousValue;
     }
     return 0;
 }
@@ -263,7 +276,7 @@ std::expected<float, StarException> StatSet::set_resource_percentage(String cons
             StatusException::
                 format("setResourcePercentage called on resource '{}' which has no maximum",
                        resourceName));
-    return resource->get().set_value(percentage * *resource->get().maxValue);
+    return balances_.set(resource->get(), percentage * *resource->get().maxValue);
 }
 
 std::expected<float, StarException> StatSet::modify_resource_percentage(String const& resourceName,
@@ -276,15 +289,41 @@ std::expected<float, StarException> StatSet::modify_resource_percentage(String c
             StatusException::
                 format("modifyResourcePercentage called on resource '{}' which has no maximum",
                        resourceName));
-    return resource->get().set_value(resource->get().value +
-                                     percentage * *resource->get().maxValue);
+    return balances_.set(resource->get(),
+                         resource->get().value + percentage * *resource->get().maxValue);
 }
 
 void StatSet::advance_resources(float dt) {
+    balances_.advance(dt);
+}
+
+float StatSet::ResourceBalances::set(Resource& resource, float value) {
+    auto previous = std::bit_cast<std::uint32_t>(resource.value);
+    resource.set_value(value);
+    if (previous != std::bit_cast<std::uint32_t>(resource.value))
+        settled = false;
+    return resource.value;
+}
+
+void StatSet::ResourceBalances::advance(float dt) {
     if (dt == 0.0f)
         return;
-    for (auto&& [name, resource] : resources_)
-        resource.set_value(resource.value + resource.regenRate * dt);
+    bool forward = dt > 0.0f && dt <= std::numeric_limits<float>::max();
+    if (settled && forward)
+        return;
+
+    // A small step can round away without reaching a bound. Only a bound
+    // in the direction of travel proves future positive steps are idle.
+    bool atRest = forward;
+    for (auto& resource : rows) {
+        float rate = resource.regenRate;
+        resource.set_value(resource.value + rate * dt);
+        if (rate > 0.0f)
+            atRest &= resource.maxValue == resource.value;
+        else if (rate < 0.0f)
+            atRest &= resource.value == 0.0f;
+    }
+    settled = atRest;
 }
 
 void StatSet::recompute_() {
@@ -322,8 +361,8 @@ void StatSet::recompute_() {
         }
     }
 
-    for (auto&& [name, resource] : resources_)
-        refresh_resource_(resource);
+    for (auto const& definition : resources_.value_view())
+        refresh_resource_(definition);
 }
 
 std::optional<float> StatSet::resolve_resource_stat_(ResourceStat const& stat) const {
@@ -334,11 +373,13 @@ std::optional<float> StatSet::resolve_resource_stat_(ResourceStat const& stat) c
     return std::nullopt;
 }
 
-void StatSet::refresh_resource_(Resource& resource) const {
-    auto newMax = resolve_resource_stat_(resource.max);
+void StatSet::refresh_resource_(ResourceDefinition const& definition) {
+    auto& resource = balances_.rows[definition.row];
+    auto newMax = resolve_resource_stat_(definition.max);
     if (newMax && *newMax < 0.0f)
         newMax = 0.0f;
     if (newMax != resource.maxValue) {
+        balances_.settled = false;
         if (newMax && *newMax > 0.0f && resource.maxValue && *resource.maxValue > 0.0f) {
             // Round ordinary ratios to float as before. Extreme ratios must not
             // overflow or lose their significant bits before multiplying the value.
@@ -354,29 +395,31 @@ void StatSet::refresh_resource_(Resource& resource) const {
         if (newMax)
             resource.set_value(resource.value);
     }
-    resource.regenRate = resolve_resource_stat_(resource.delta).value_or(0.0f);
+    float rate = resolve_resource_stat_(definition.delta).value_or(0.0f);
+    if (rate != resource.regenRate)
+        balances_.settled = false;
+    resource.regenRate = rate;
 }
 
-float StatSet::Resource::set_value(float v) {
+void StatSet::Resource::set_value(float v) {
     if (maxValue)
         value = clamp(v, 0.0f, *maxValue);
     else
         value = std::max(v, 0.0f);
-    return value;
 }
 
 std::expected<std::reference_wrapper<StatSet::Resource const>, StarException>
 StatSet::get_resource_(String const& resourceName) const {
-    if (auto r = resources_.find_ref(resourceName))
-        return *r;
+    if (auto definition = resources_.find_ref(resourceName))
+        return std::ref(balances_.rows[definition->get().row]);
     return std::unexpected(
         StatusException::format("No such resource '{}' in StatSet", resourceName));
 }
 
 std::expected<std::reference_wrapper<StatSet::Resource>, StarException>
 StatSet::get_resource_(String const& resourceName) {
-    if (auto r = resources_.find_ref(resourceName))
-        return *r;
+    if (auto definition = resources_.find_ref(resourceName))
+        return std::ref(balances_.rows[definition->get().row]);
     return std::unexpected(
         StatusException::format("No such resource '{}' in StatSet", resourceName));
 }
@@ -388,15 +431,16 @@ StatSet::consume_resource_value_(String const& resourceName, float amount, bool 
             StatusException::format("StatSet, consumeResource called with negative amount '{}' {}",
                                     resourceName, amount));
 
-    if (auto r = resources_.find_ref(resourceName)) {
-        if (r->get().locked)
+    if (auto definition = resources_.find_ref(resourceName)) {
+        auto& resource = balances_.rows[definition->get().row];
+        if (resource.locked)
             return false;
 
-        if (r->get().value >= amount) {
-            r->get().set_value(r->get().value - amount);
+        if (resource.value >= amount) {
+            balances_.set(resource, resource.value - amount);
             return true;
-        } else if (r->get().value > 0.0f && allowOverConsume) {
-            r->get().set_value(0.0f);
+        } else if (resource.value > 0.0f && allowOverConsume) {
+            balances_.set(resource, 0.0f);
             return true;
         }
     }

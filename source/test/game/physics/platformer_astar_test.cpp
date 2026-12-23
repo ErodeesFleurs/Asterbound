@@ -689,6 +689,92 @@ const GameTestRegistration ACTOR_PATH_BUDGET(
         });
     });
 
+const GameTestRegistration ACTOR_NAVIGATION_LIFETIME(
+    "PathController", "ActorControlsStopSearchButPreserveUncollectedResults", [](GameTest& fixture) {
+        with_platform_world(fixture, [&](WorldServer& world, Vec2F origin,
+                                         ActorMovementParameters parameters) {
+            parameters.gravityEnabled = false;
+            parameters.pathExploreRate = 1.0f;
+            auto created = ActorMovementController::create(fixture.root(), parameters);
+            ASSERT_TRUE(created) << created.error().what();
+            auto& actor = **created;
+            actor.init(world);
+            auto uninit = make_scope_exit([&] { actor.uninit(); });
+            Vec2F start = origin + Vec2F(0, 8.25f);
+            Vec2F blocked = origin + Vec2F(2, 3.25f);
+            actor.set_position(start);
+            platformer_a_star::Parameters limit;
+            limit.maxNodesToSearch = 1;
+            auto begin = [&] {
+                auto pending = actor.control_path_move(blocked, false, limit);
+                ASSERT_TRUE(pending) << pending.error().what();
+                EXPECT_FALSE(pending->has_value());
+                EXPECT_TRUE(actor.pathfinding());
+            };
+            constexpr float DT = 1.0f / 60.0f;
+            begin();
+            actor.clear_controls();
+            ASSERT_TRUE(actor.tick_master(DT));
+            EXPECT_FALSE(actor.pathfinding());
+            begin();
+            actor.control_move(Direction::Left);
+            ASSERT_TRUE(actor.tick_master(DT));
+            EXPECT_FALSE(actor.pathfinding());
+            begin();
+            ActorMovementModifiers suppressed;
+            suppressed.movementSuppressed = true;
+            actor.control_modifiers(suppressed);
+            ASSERT_TRUE(actor.tick_master(DT));
+            EXPECT_FALSE(actor.pathfinding());
+
+            begin();
+            ASSERT_TRUE(actor.tick_master(DT));  // The search exhausts its one-node budget.
+            actor.control_crouch();
+            ASSERT_TRUE(actor.tick_master(DT));
+            auto failed = actor.path_move(blocked);
+            ASSERT_TRUE(failed) << failed.error().what();
+            EXPECT_EQ(*failed, false);
+
+            begin();
+            ASSERT_TRUE(actor.tick_master(DT));
+            actor.uninit();
+            EXPECT_FALSE(actor.pathfinding());
+            EXPECT_FALSE(actor.path_move(blocked));
+            actor.init(world);
+            begin();  // No receipt retained across the world boundary.
+            actor.uninit();
+            actor.init(world);
+            actor.set_position(start);
+            actor.set_velocity(Vec2F());
+            // No outstanding control or one-node policy survives either. A normal
+            // flight can now execute, with independent facing and travel directions.
+            ASSERT_TRUE(actor.tick_master(DT));
+            EXPECT_FALSE(actor.pathfinding());
+            Vec2F goal = start + Vec2F(3, 0);
+            bool flew = false;
+            bool arrived = false;
+            for (unsigned tick = 0; tick < 60; ++tick) {
+                auto result = actor.control_path_move(goal);
+                ASSERT_TRUE(result) << result.error().what();
+                if (*result) {
+                    arrived = **result;
+                    break;
+                }
+                actor.control_face(Direction::Left);
+                ASSERT_TRUE(actor.tick_master(0.0625f));
+                if (actor.flying() && actor.x_velocity() > 0) {
+                    flew = true;
+                    EXPECT_EQ(actor.moving_direction(), Direction::Right);
+                    EXPECT_EQ(actor.facing_direction(), Direction::Left);
+                }
+            }
+            EXPECT_TRUE(flew);
+            EXPECT_TRUE(arrived);
+            EXPECT_EQ(actor.position(), goal);
+            EXPECT_EQ(actor.velocity(), Vec2F());
+        });
+    });
+
 const GameTestRegistration LUA_PATH_TIMING(
     "PathController", "LuaObservesImmediateBufferedAndTickResults", [](GameTest& fixture) {
         with_platform_world(fixture, [&](WorldServer& world, Vec2F origin,

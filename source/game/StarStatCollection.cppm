@@ -115,7 +115,7 @@ private:
         NetElementBool locked;
     };
 
-    using ResourceBindings = StableStringMap<ResourceBinding>;
+    using ResourceBindings = std::vector<ResourceBinding>;
 
     static std::expected<ResourceDefault, StarException> read_resource_default_(Json const& config,
                                                                                 bool hasMaximum);

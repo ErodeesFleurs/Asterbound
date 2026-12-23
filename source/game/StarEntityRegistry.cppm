@@ -62,7 +62,8 @@ class EntityRegistry {
         EntityHandle handle;
         std::shared_ptr<Entity> owner;
         std::uint32_t next = NONE;
-        std::uint8_t capabilities = 0;
+        std::uint16_t capabilities = 0;
+        EntityType type{};
     };
 
     struct Storage {

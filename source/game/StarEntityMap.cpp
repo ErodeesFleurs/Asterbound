@@ -87,7 +87,7 @@ bool intersects_region(StaticList<RectF, 2> const& pieces, auto const& indexed) 
     return false;
 }
 
-bool matches_capability(std::uint8_t mask, EntityMap::Capability required) {
+bool matches_capability(std::uint16_t mask, EntityMap::Capability required) {
     return required == EntityMap::Capability::Any || (mask & std::to_underlying(required));
 }
 
@@ -342,7 +342,7 @@ std::expected<EntityId, StarException> EntityMap::reserve_entity_id(EntityId ent
     return reserve_entity_id();
 }
 
-unsigned EntityMap::neighborhood_mask_(std::uint8_t capabilities, auto const& indexed) const {
+unsigned EntityMap::neighborhood_mask_(std::uint16_t capabilities, auto const& indexed) const {
     static_assert(NEIGHBORHOOD_COUNT < std::numeric_limits<unsigned>::digits);
     unsigned mask = 0;
     for (std::size_t i = 0; i < neighborhoods_.size(); ++i) {
@@ -397,7 +397,10 @@ std::expected<void, StarException> EntityMap::add_entity(std::shared_ptr<Entity>
     }
     auto physics = as_ref<PhysicsEntity>(*entity);
     bool source = physics && physics->get().can_affect_motion();
-    std::uint8_t mask = source ? std::to_underlying(Capability::Physics) : 0;
+    std::uint16_t mask = source ? std::to_underlying(Capability::Physics) : 0;
+    auto const type = entity->entity_type();
+    if (is_actor_type(type))
+        mask |= std::to_underlying(Capability::Actor);
     auto tile = as_ref<TileEntity>(*entity);
     if (tile)
         mask |= std::to_underlying(Capability::Tile);
@@ -448,6 +451,7 @@ std::expected<void, StarException> EntityMap::add_entity(std::shared_ptr<Entity>
         rawBounds_.resize(std::size_t(index) + 1);
     rawBounds_[index] = raw;
     slot->get().capabilities = mask;
+    slot->get().type = type;
     change_neighborhoods_(*slot, 0, neighborhood_mask_(mask, *rects));
     if (motion) {
         std::optional<std::reference_wrapper<ProjectileRow>> flight;
@@ -643,11 +647,13 @@ EntityMap::update_entries_(LiveCallback const& callback, SortOrder const& sortOr
         Performance::Span timing(Performance::Metric::EntityOrder);
         if (byType) {
             entries.sort([](UpdateEntry const& a, UpdateEntry const& b) {
-                return a.slot.get().owner->entity_type() < b.slot.get().owner->entity_type();
+                return a.slot.get().type < b.slot.get().type;
             });
             // Resolve once on the owner, never in the parallel collection wave.
             // The registration borrow pins the concrete object through retirement.
             for (auto& entry : entries) {
+                if (entry.slot.get().type != EntityType::Projectile)
+                    continue;
                 auto shot = as_ref<Projectile>(*entry.slot.get().owner);
                 if (shot && !shot->get().scriptComponent_ && shot->get().is_master())
                     entry.flight = shot;
@@ -904,6 +910,21 @@ EntityMap::entities_at_tile(Vec2I const& pos, EntityFilterOf<TileEntity> const& 
     return values;
 }
 
+std::optional<EntityDamageTeam> EntityMap::damage_team(EntityId id) const {
+    // Unlike type, team can change inside a selector without a spatial edit.
+    if (auto entry = spatialMap_.find_ref(id))
+        return entry->get().get().owner->damage_state().team;
+    return {};
+}
+
+std::expected<void, StarException> EntityMap::for_each_actor(std::optional<RectF> const& bounds,
+                                                             EntityCallback const& callback) const {
+    if (bounds)
+        return for_each_entity(*bounds, callback, Capability::Actor);
+    return for_each_checked([&](EntityHandle, auto const& owner) { return callback(owner); },
+                            Capability::Actor);
+}
+
 std::expected<void, StarException> EntityMap::for_each_entity(RectF const& boundBox,
                                                               EntityCallback const& callback,
                                                               Capability required) const {
@@ -991,7 +1012,7 @@ EntityMap::collect_region_(RectF const& bounds, Capability required, RegionHits&
     SmallList<RectF, 8> exposed;
     auto source = neighborhoods_.end();
     bool covered = false;
-    if (required == Capability::Any) {
+    if (required == Capability::Any || required == Capability::Actor) {
         // Prefer a covering window (no hash query), then the last overlapping one.
         for (auto it = neighborhoods_.begin(); it != neighborhoods_.end(); ++it) {
             if (it->required != required)

@@ -5,6 +5,7 @@ import star.algorithm;
 import star.assets;
 import star.byte_array;
 import star.entity;
+import star.damage_types;
 import star.entity_factory;
 import star.file;
 import star.format;
@@ -15,6 +16,7 @@ import star.interactive_entity;
 import star.json;
 import star.lounging_entities;
 import star.lua;
+import star.lua_components;
 import star.monster;
 import star.monster_database;
 import star.net_compatibility;
@@ -22,10 +24,14 @@ import star.npc;
 import star.npc_database;
 import star.object;
 import star.object_database;
+import star.player;
+import star.projectile;
+import star.projectile_database;
 import star.rect;
 import star.root;
 import star.scripted_entity;
 import star.string;
+import star.test_player_world;
 import star.list;
 import star.vector;
 import star.vehicle;
@@ -155,6 +161,128 @@ const GameTestRegistration
         EXPECT_EQ(monsterOrigin->name, "poptop");
         EXPECT_TRUE(monsterOrigin->configPath.ends_with(".monstertype"));
         EXPECT_FALSE(monsterOrigin->configProvider.empty());
+    });
+
+const GameTestRegistration ACTOR_PERCEPTION(
+    "InteractionEntities", "ActorPerceptionKeepsLiveFactionsAndWrappedMembership",
+    [](GameTest& fixture) {
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        ASSERT_TRUE(File::create_directory(File::relative_to(*directory, "assets")));
+        auto root = headless_player_root(fixture, *directory);
+        ASSERT_TRUE(root) << root.error().what();
+        PlayerWorldContext setup;
+        auto started = setup.init(**root, Vec2F(3, 1024));
+        ASSERT_TRUE(started) << started.error().what();
+        auto& world = *setup.world;
+        auto monsters = (*root)->content().get<MonsterDatabase>();
+        auto npcs = (*root)->content().get<NpcDatabase>();
+        auto shots = (*root)->content().get<ProjectileDatabase>();
+        ASSERT_TRUE(monsters && npcs && shots);
+        auto variant =
+            (*monsters)->monster_variant("poptop", 1234, JsonObject{{"scripts", JsonArray{}}});
+        ASSERT_TRUE(variant);
+        auto monster = (*monsters)->create_monster(std::move(*variant), 1);
+        ASSERT_TRUE(monster);
+        (*monster)->set_position({2047, 1024});
+        ASSERT_TRUE(world.add_entity(*monster, 71));
+        auto villager = (*npcs)->generate_npc_variant("human", "villager", 1, 1234, JsonObject{});
+        ASSERT_TRUE(villager);
+        villager->scripts.clear();
+        auto npc = (*npcs)->create_npc(std::move(*villager));
+        ASSERT_TRUE(npc);
+        (*npc)->set_position({2, 1024});
+        ASSERT_TRUE(world.add_entity(*npc, 72));
+        auto shot = (*shots)->create_projectile("grenade", JsonObject{{"scripts", JsonArray{}}});
+        ASSERT_TRUE(shot);
+        (*shot)->set_initial_position({1, 1024});
+        ASSERT_TRUE(world.add_entity(*shot, 73));
+        ASSERT_TRUE((*monster)->eval_script(R"(
+            monster.setDamageTeam({type='enemy',team=4})
+            monster.setAggressive(true)
+            function choose()
+              monster.setDamageTeam({type='enemy',team=5})
+              return world.entityCanDamage(71,72)
+            end
+        )"));
+        ASSERT_TRUE((*npc)->eval_script(R"(
+            npc.setDamageTeam({type='enemy',team=4})
+            npc.setAggressive(false)
+        )"));
+        LuaStoredEntityScript caller(**root);
+        auto stop = make_scope_exit([&] { EXPECT_TRUE(caller.uninit()); });
+        ASSERT_TRUE(caller.init(world));
+        auto checked = caller.eval<bool>(R"(
+            local origin = {0, 1024}
+            local opts = {includedTypes={'creature'}, boundMode='Position', order='nearest'}
+            local actors = world.entityQuery(origin, 5, opts)
+            assert(#actors == 3 and actors[1] == 71 and actors[2] == 72)
+            local player = actors[3]
+            assert(world.playerQuery(origin, 5)[1] == player)
+            assert(world.npcQuery(origin, 5)[1] == 72)
+            assert(world.monsterQuery(origin, 5)[1] == 71)
+            assert(#world.entities({includedTypes={'creature'}}) == 3)
+            assert(#world.entityQuery(origin, 5, {includedTypes={'mobile'}}) == 4)
+            assert(world.entityAggressive(71) and not world.entityAggressive(72))
+            assert(not world.entityCanDamage(71,72) and world.entityCanDamage(71,player))
+            local chosen = world.entityQuery(origin, 5, {includedTypes={'monster'},callScript='choose'})
+            assert(#chosen == 1 and chosen[1] == 71 and world.entityDamageTeam(71).team == 5)
+            assert(world.entityCanDamage(71,72))
+            opts.withoutEntityId = player
+            local next = world.entityQuery({2047,1024}, 3, opts)
+            return #next == 2 and next[1] == 71 and next[2] == 72
+        )");
+        ASSERT_TRUE(checked) << checked.error().what();
+        ASSERT_TRUE(checked->value_or(false));
+
+        // Remove a future candidate, then recycle its ID for a different kind.
+        // A nested walk sees the replacement; the original walk must not.
+        auto const bounds = RectF(-5, 1019, 5, 1029);
+        List<EntityId> order;
+        ASSERT_TRUE(
+            world.for_each_actor(bounds,
+                                 [&](auto const& owner) -> std::expected<void, StarException> {
+                                     order.push_back(owner->entity_id());
+                                     return {};
+                                 }));
+        ASSERT_EQ(order.size(), 3u);
+        auto replace = order.back() == setup.player->entity_id() ? order[1] : order.back();
+        auto replacement =
+            (*shots)->create_projectile("grenade", JsonObject{{"scripts", JsonArray{}}});
+        ASSERT_TRUE(replacement);
+        (*replacement)->set_initial_position({1, 1024});
+        List<EntityId> seen, nested;
+        auto visited =
+            world.for_each_actor(bounds,
+                                 [&](auto const& owner) -> std::expected<void, StarException> {
+                                     seen.push_back(owner->entity_id());
+                                     if (seen.size() != 1)
+                                         return {};
+                                     if (auto removed = world.remove_entity(replace, false);
+                                         !removed)
+                                         return std::unexpected(std::move(removed.error()));
+                                     if (auto added = world.add_entity(*replacement, replace);
+                                         !added)
+                                         return std::unexpected(std::move(added.error()));
+                                     return world
+                                         .for_each_actor(bounds,
+                                                         [&](auto const& other)
+                                                             -> std::expected<void, StarException> {
+                                                             nested.push_back(other->entity_id());
+                                                             return {};
+                                                         });
+                                 });
+        ASSERT_TRUE(visited) << visited.error().what();
+        ASSERT_EQ(world.entity(replace), *replacement);
+        order.erase(std::ranges::find(order, replace));
+        EXPECT_EQ(seen, order);
+        EXPECT_EQ(nested, order);
+        auto remaining = caller.eval<bool>(R"(
+            local actors = world.entities({includedTypes={'creature'}})
+            return #actors == 2 and not world.entityCanDamage(71,99999)
+        )");
+        ASSERT_TRUE(remaining) << remaining.error().what();
+        EXPECT_TRUE(remaining->value_or(false));
     });
 
 const GameTestRegistration VEHICLE_SEATS(

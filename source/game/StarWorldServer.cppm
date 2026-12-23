@@ -27,6 +27,7 @@ import star.cellular_liquid;
 import star.collision_block;
 import star.collision_generator;
 import star.entity;
+import star.damage_types;
 import star.entity_message_promise_queue;
 import star.force_regions;
 import star.game_timers;
@@ -276,6 +277,9 @@ public:
     for_all_entities(EntityCallback entityCallback) const override;
     [[nodiscard]] std::expected<void, StarException>
     for_each_entity(RectF const& boundBox, EntityCallback callback) const override;
+    [[nodiscard]] std::expected<void, StarException>
+    for_each_actor(std::optional<RectF> const& bounds, EntityCallback callback) const override;
+    std::optional<EntityDamageTeam> entity_damage_team(EntityId id) const override;
     [[nodiscard]] std::expected<void, StarException>
     for_each_entity_line(Vec2F const& begin, Vec2F const& end,
                          EntityCallback callback) const override;

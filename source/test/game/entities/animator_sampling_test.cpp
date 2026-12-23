@@ -1,6 +1,7 @@
 #include "gtest/gtest.h"
 
 import std;
+import star.active_item;
 import star.actor_movement_controller;
 import star.algorithm;
 import star.asset_path;
@@ -16,6 +17,7 @@ import star.game_test;
 import star.game_types;
 import star.humanoid;
 import star.image_metadata_database;
+import star.item;
 import star.json;
 import star.light_source;
 import star.line;
@@ -33,11 +35,13 @@ import star.poly;
 import star.random;
 import star.rect;
 import star.root;
+import star.set;
 import star.status_controller;
 import star.status_types;
 import star.string;
 import star.string_view;
 import star.test_player_world;
+import star.tool_user;
 import star.vector;
 
 using namespace Star;
@@ -739,6 +743,83 @@ const GameTestRegistration
                                           EXPECT_EQ(*retained[0]->position(), Vec2F(7, 9));
                                           (*loop)->stop();
                                       });
+
+const GameTestRegistration HELD_POSE_REBIND(
+    "HumanoidRenderTest", "HeldPoseFollowsScriptChangesHandSwapsAndSuppression",
+    [](GameTest& fixture) {
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto overlay = File::relative_to(*directory, "assets");
+        ASSERT_TRUE(File::create_directory(overlay));
+        ASSERT_TRUE(File::write_file(String(R"(
+            function init()
+              activeItem.setBackArmFrame("rotation?multiply=ff0000")
+              activeItem.setFrontArmFrame("rotation?multiply=ff0000")
+            end
+            function update()
+              activeItem.setBackArmFrame("rotation?multiply=00ff00")
+              activeItem.setFrontArmFrame("rotation?multiply=00ff00")
+            end
+        )"), File::relative_to(overlay, "hand-pose.lua")));
+        auto root = headless_player_root(fixture, *directory);
+        ASSERT_TRUE(root) << root.error().what();
+        PlayerWorldContext owner;
+        ASSERT_TRUE(owner.init(**root));
+        auto tools = ToolUser::create(**root);
+        ASSERT_TRUE(tools);
+        ASSERT_TRUE((*tools)->init(*owner.player));
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE((*tools)->uninit()); });
+        auto made = Humanoid::create(**root, HumanoidIdentity{}, JsonObject{{"useAnimation", false}});
+        ASSERT_TRUE(made) << made.error().what();
+        auto& model = **made;
+        model.set_facing_direction(Direction::Left);
+        String const icon = "/interface/inventory/portrait.png";
+        Json config = JsonObject{{"itemName", "handpose"},
+                                 {"rarity", "common"},
+                                 {"inventoryIcon", icon},
+                                 {"animation", JsonObject{}},
+                                 {"scripts", JsonArray{"/hand-pose.lua"}}};
+        auto item = ActiveItem::create(**root, config, "/");
+        ASSERT_TRUE(item) << item.error().what();
+        auto check = [&](std::optional<ToolHand> hand, std::string_view directive) {
+            ASSERT_TRUE((*tools)->setup_humanoid_hand_items(model, {}, {1, 0}));
+            ASSERT_TRUE((*tools)->setup_humanoid_hand_item_drawables(model, .5f));
+            EXPECT_EQ(model.hand_holding_item(ToolHand::Primary), hand == ToolHand::Primary);
+            EXPECT_EQ(model.hand_holding_item(ToolHand::Alt), hand == ToolHand::Alt);
+            auto rendered = model.render();
+            ASSERT_TRUE(rendered) << rendered.error().what();
+            unsigned icons = 0;
+            unsigned tinted = 0;
+            for (auto const& layer : *rendered) {
+                if (!layer.is_image())
+                    continue;
+                auto const& image = layer.image_part().image;
+                icons += image.basePath == icon;
+                auto path = AssetPath::join(image);
+                if (path.utf8().contains("?multiply=")) {
+                    ++tinted;
+                    EXPECT_EQ(image.basePath.utf8(), hand == ToolHand::Primary
+                                                         ? "/humanoid/human/frontarm.png"
+                                                         : "/humanoid/human/backarm.png");
+                    EXPECT_TRUE(path.utf8().ends_with(directive));
+                }
+            }
+            EXPECT_EQ(icons, hand ? 1u : 0u);
+            EXPECT_EQ(tinted, hand ? 1u : 0u);
+        };
+        ASSERT_TRUE((*tools)->set_items(*item, {}));
+        check(ToolHand::Primary, "?multiply=ff0000");
+        ASSERT_TRUE((*tools)->tick(1.f / 60, false, {}));
+        check(ToolHand::Primary, "?multiply=00ff00");
+        ASSERT_TRUE((*tools)->set_items({}, *item));
+        check(ToolHand::Alt, "?multiply=ff0000");
+        (*tools)->suppress_items(true);
+        check({}, {});
+        (*tools)->suppress_items(false);
+        check(ToolHand::Alt, "?multiply=ff0000");
+        ASSERT_TRUE((*tools)->set_items({}, {}));
+        check({}, {});
+    });
 
 const GameTestRegistration ARM_ROTATION_GROUP_ORDER(
     "HumanoidRenderTest", "ArmRotationPreservesGroupsOnBothSides", [](GameTest& fixture) {

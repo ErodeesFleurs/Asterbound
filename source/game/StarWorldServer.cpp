@@ -1862,6 +1862,15 @@ std::shared_ptr<Entity> WorldServer::entity(EntityId entityId) const {
     return worldState_.entities->entity(entityId);
 }
 
+std::optional<EntityDamageTeam> WorldServer::entity_damage_team(EntityId id) const {
+    return worldState_.entities->damage_team(id);
+}
+
+std::expected<void, StarException> WorldServer::for_each_actor(std::optional<RectF> const& bounds,
+                                                               EntityCallback callback) const {
+    return worldState_.entities->for_each_actor(bounds, callback);
+}
+
 std::expected<void, StarException> WorldServer::add_entity(std::shared_ptr<Entity> const& entity,
                                                            EntityId entityId) {
     auto binding = services().content.pin();

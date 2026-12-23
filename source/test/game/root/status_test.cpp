@@ -37,6 +37,7 @@ import star.net_compatibility;
 import star.net_element;
 import star.actor_movement_controller;
 import star.damage;
+import star.stat_set;
 import star.status_controller;
 import star.status_controller_lua_bindings;
 import star.status_effect_database;
@@ -508,6 +509,42 @@ const GameTestRegistration STATUS_LUA_CODEC(
         checkExport({JsonObject{{"stat", "protection"}, {"baseMultiplier", 2}}});
     });
 
+const GameTestRegistration STATUS_RESOURCE_TIMERS(
+    "StatusControllerTest", "ResourceCooldownSurvivesCompactionAndRateChanges", [](GameTest&) {
+        StatSet stats;
+        ASSERT_TRUE(stats.add_stat("rate", -1.0f));
+        ASSERT_TRUE(stats.add_resource("unused"));
+        ASSERT_TRUE(stats.add_resource("charge", 10.0f, 2.0f));
+        ASSERT_TRUE(stats.add_resource("cooldown", {}, String("rate")));
+        stats.advance_resources(5.0f);
+        EXPECT_EQ(stats.resource_value("charge"), 10.0f);
+        ASSERT_TRUE(stats.set_resource_locked("cooldown", true));
+        EXPECT_EQ(stats.give_resource_value("cooldown", 4.0f), 4.0f);
+        // A rounded-away step does not mean the timer has finished.
+        stats.advance_resources(0x1p-30f);
+        stats.advance_resources(0.5f);
+        EXPECT_EQ(stats.resource_value("cooldown"), 3.5f);
+        ASSERT_TRUE(stats.remove_resource("unused"));
+        ASSERT_TRUE(stats.add_resource("unused", 3.0f));
+        EXPECT_EQ(stats.resource_value("cooldown"), 3.5f);
+        EXPECT_EQ(stats.resource_locked("cooldown"), true);
+        EXPECT_EQ(stats.resource_value("unused"), 0.0f);
+        stats.advance_resources(4.0f);
+        EXPECT_EQ(stats.resource_value("cooldown"), 0.0f);
+
+        ASSERT_TRUE(stats.set_stat_base_value("rate", 0.5f));
+        stats.advance_resources(2.0f);
+        EXPECT_EQ(stats.resource_value("cooldown"), 1.0f);
+        ASSERT_TRUE(stats.set_stat_base_value("rate", 0.0f));
+        stats.advance_resources(1.0f);
+        EXPECT_EQ(stats.consume_resource_value("charge", 3.0f), true);
+        stats.advance_resources(2.0f);
+        EXPECT_EQ(stats.resource_value("charge"), 10.0f);
+        stats.advance_resources(-1.0f);
+        EXPECT_EQ(stats.resource_value("charge"), 8.0f);
+        EXPECT_EQ(stats.resource_value("cooldown"), 1.0f);
+    });
+
 const GameTestRegistration STATUS_LIFECYCLE(
     "StatusControllerTest", "ReentrantLuaRemovalPreservesInstanceIdentity", [](GameTest& fixture) {
         TestDirectory directory(fixture.root().random());
@@ -519,6 +556,14 @@ const GameTestRegistration STATUS_LIFECYCLE(
             overlay,
             {{"sample-a.statuseffect", R"({"name":"sample-a","defaultDuration":5})"},
              {"sample-b.statuseffect", R"({"name":"sample-b","defaultDuration":5})"},
+             {"sample-ward.statuseffect", R"({"name":"sample-ward","blockingStat":"ward"})"},
+             {"release-a.statuseffect", R"({"name":"release-a","scripts":["release.lua"]})"},
+             {"release-b.statuseffect", R"({"name":"release-b","scripts":["release.lua"]})"},
+             {"release.lua", R"LUA(
+      function onExpire()
+        status.clearPersistentEffects("temporary-immunity")
+      end
+    )LUA"},
              {"sample-retry.statuseffect",
               R"({"name":"sample-retry","animationConfig":"/sample-retry.animation"})"},
              {"sample-retry.animation", R"({"version":"malformed"})"},
@@ -723,6 +768,41 @@ const GameTestRegistration STATUS_LIFECYCLE(
         fixture.check(!status.unique_status_effect_active(*name) &&
                           status.status_property("expirations") == Json(5),
                       "zero duration still expires through the normal callback on the next tick");
+
+        ASSERT_TRUE(status.add_ephemeral_effect({"sample-a", 1.0f}));
+        ASSERT_TRUE(status.tick_master(0.5f));
+        EXPECT_TRUE(status.unique_status_effect_active("sample-a"));
+        ASSERT_TRUE(status.tick_master(0.5f));
+        EXPECT_FALSE(status.unique_status_effect_active("sample-a"));
+
+        // Promotion keeps the same identity but leaves only the blocking
+        // stat able to retire it.
+        ASSERT_TRUE(status.add_ephemeral_effect({"sample-ward", 2.0f}));
+        ASSERT_TRUE(status.tick_master(1.0f));
+        auto halfway = status.active_unique_status_effect_summary();
+        ASSERT_EQ(halfway.size(), 1u);
+        EXPECT_EQ(halfway.front().second, 0.5f);
+        ASSERT_TRUE(status.add_persistent_effect("promoted", String("sample-ward")));
+        ASSERT_TRUE(status.tick_master(2.0f));
+        EXPECT_TRUE(status.unique_status_effect_active("sample-ward"));
+        ASSERT_TRUE(status.add_persistent_effect("block",
+                                                 StatModifier{StatValueModifier{"ward", 1.0f}}));
+        ASSERT_TRUE(status.tick_master(0.0f));
+        EXPECT_FALSE(status.unique_status_effect_active("sample-ward"));
+        ASSERT_TRUE(status.clear_persistent_effects("promoted"));
+        ASSERT_TRUE(status.clear_persistent_effects("block"));
+
+        // Whichever effect goes first removes immunity from onExpire. The
+        // second must keep the time it already lost in the update pass.
+        ASSERT_TRUE(status.add_ephemeral_effects({{"release-a", 4.0f}, {"release-b", 4.0f}}));
+        ASSERT_TRUE(status.add_persistent_effect(
+            "temporary-immunity", StatModifier{StatValueModifier{"statusImmunity", 1.0f}}));
+        ASSERT_TRUE(status.tick_master(1.0f));
+        auto survivor = status.active_unique_status_effect_summary();
+        ASSERT_EQ(survivor.size(), 1u);
+        EXPECT_EQ(survivor.front().second, 0.75f);
+        ASSERT_TRUE(status.tick_master(3.0f));
+        EXPECT_TRUE(status.active_unique_status_effect_summary().empty());
 
         auto consumableConfig =
             JsonObject{{"itemName", "status-block-test"},

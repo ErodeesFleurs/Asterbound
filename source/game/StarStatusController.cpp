@@ -622,8 +622,23 @@ constexpr float DURATION_STEP = 0.01f;
 // before dividing by the step, including when forwarding a decoded peer value.
 constexpr float DURATION_LIMIT = 0x1p63f * DURATION_STEP;
 
-float capped_duration(float value) {
-    return value >= DURATION_LIMIT ? std::nextafter(DURATION_LIMIT, 0.0f) : 0.0f;
+// As in is_finite, keep the bit test behind a reference boundary: optimized
+// builds assume floating-point arguments are never NaN or infinite.
+[[gnu::noinline]] std::partial_ordering duration_range(float const& value) {
+    static_assert(std::numeric_limits<float>::is_iec559);
+    constexpr auto LIMIT = std::bit_cast<std::uint32_t>(DURATION_LIMIT);
+    auto bits = std::bit_cast<std::uint32_t>(value);
+    auto magnitude = bits & 0x7fffffffu;
+    if (magnitude > 0x7f800000u)
+        return std::partial_ordering::unordered;
+    // The negative endpoint is representable, the positive one is not.
+    if (bits & 0x80000000u)
+        return magnitude > LIMIT ? std::partial_ordering::less : std::partial_ordering::equivalent;
+    return magnitude >= LIMIT ? std::partial_ordering::greater : std::partial_ordering::equivalent;
+}
+
+float capped_duration() {
+    return std::nextafter(DURATION_LIMIT, 0.0f);
 }
 
 std::string effect_detail(std::string_view operation, std::string_view name, float duration,
@@ -666,16 +681,16 @@ std::expected<std::optional<float>, StarException>
 StatusController::checked_duration_(float value, float maximum,
                                     UniqueStatusEffectConfig const& definition,
                                     std::optional<EntityId> source, std::string_view operation) {
-    if (value >= -DURATION_LIMIT && value < DURATION_LIMIT)
+    auto const sign = duration_range(value);
+    if (sign == std::partial_ordering::equivalent)
         return value;
 
     // NaN is not a request to expire or to grant a permanent effect. A negative
     // overflow expires normally; positive overflow remains a removable lease.
-    auto const sign = value <=> 0.0f;
     bool const ignored = sign == std::partial_ordering::unordered;
     std::optional<float> result;
     if (!ignored)
-        result = capped_duration(value);
+        result = sign > 0 ? capped_duration() : 0.0f;
 
     // A held item may renew every tick. Retain only a bounded set of failures,
     // never a reference to the applying script, entity or catalog definition.
@@ -763,7 +778,7 @@ StatusController::remove_ephemeral_effect(UniqueStatusEffect const& effect) {
 }
 
 std::expected<void, StarException> StatusController::clear_ephemeral_effects() {
-    for (auto effects = effect_snapshot_(); auto const& instance : *effects) {
+    for (auto effects = effect_snapshot_(); auto const& instance : effects->members) {
         if (instance->active && instance->metadata->duration)
             if (auto result = remove_unique_effect_(instance); !result)
                 return std::unexpected(std::move(result.error()));
@@ -910,8 +925,8 @@ StatusController::init(Entity& parentEntity, ActorMovementController& movementCo
         runEffectScripts_ = true;
         if (auto result = init_primary_script_(); !result)
             return std::unexpected(std::move(result.error()));
-        for (auto const& instance : *effects) {
-            if (!instance->active)
+        for (auto const& instance : effects->members) {
+            if (!instance->active || !instance->script)
                 continue;
             auto result =
                 dispatch_effect_(*instance, [&] { return init_unique_effect_script_(*instance); });
@@ -927,8 +942,8 @@ StatusController::init(Entity& parentEntity, ActorMovementController& movementCo
 std::expected<void, StarException> StatusController::uninit() {
     std::optional<StarException> error;
     runEffectScripts_ = false;
-    for (auto effects = effect_snapshot_(); auto const& instance : *effects) {
-        if (instance->active) {
+    for (auto effects = effect_snapshot_(); auto const& instance : effects->members) {
+        if (instance->active && instance->script) {
             auto result = uninit_unique_effect_script_(*instance);
             if (!result && !error)
                 error = std::move(result.error());
@@ -1078,32 +1093,15 @@ std::expected<void, StarException> StatusController::tick_master(float dt) {
             }
         }
     }
-    auto primary = primaryScript_.update(primaryScript_.update_dt(dt));
-    if (!primary && !primary.error().is<LuaScriptError>())
-        return std::unexpected(std::move(primary.error()));
-    auto effects = effect_snapshot_();
-    for (auto const& instance : *effects) {
-        if (!instance->active)
-            continue;
-        auto updated = dispatch_effect_(*instance, [&] {
-            return instance->script.update(instance->script.update_dt(dt));
-        });
-        // Each failing effect has already been logged and disabled by its script component.
-        if (!updated && !updated.error().is<LuaScriptError>())
-            return std::unexpected(std::move(updated.error()));
-        if (instance->active && instance->metadata->duration)
-            *instance->metadata->duration -= dt;
+    if (!primaryScript_.scripts().empty()) {
+        auto primary = primaryScript_.update(primaryScript_.update_dt(dt));
+        if (!primary && !primary.error().is<LuaScriptError>())
+            return std::unexpected(std::move(primary.error()));
     }
-    for (auto const& instance : *effects) {
-        if (!instance->active)
-            continue;
-        auto duration = instance->metadata->duration;
-        auto const& blockingStat = instance->definition.blockingStat;
-        if ((duration && (*duration <= 0.0f || stat_positive("statusImmunity"))) ||
-            (blockingStat && stat_positive(*blockingStat))) {
-            if (auto result = remove_unique_effect_(instance); !result)
-                return std::unexpected(std::move(result.error()));
-        }
+    if (!uniqueEffects_.empty()) {
+        auto effects = effect_snapshot_();
+        if (auto updated = effects->tick(*this, dt); !updated)
+            return updated;
     }
     if (parentDirectivesDirty_) {
         DirectivesGroup directives;
@@ -1114,6 +1112,54 @@ std::expected<void, StarException> StatusController::tick_master(float dt) {
         parentDirectivesDirty_ = false;
     }
     return update_animators_(dt);
+}
+
+std::expected<void, StarException> StatusController::EffectSnapshot::tick(StatusController& owner,
+                                                                          float dt) const {
+    bool expired = false;
+    if (hasScripts || hasTimers) {
+        for (auto const& instance : members) {
+            if (!instance->active)
+                continue;
+            if (instance->script) {
+                auto updated = owner.dispatch_effect_(*instance, [&] {
+                    auto& script = *instance->script;
+                    return script.update(script.update_dt(dt));
+                });
+                // The script component has already logged and disabled a failing script.
+                if (!updated && !updated.error().is<LuaScriptError>())
+                    return std::unexpected(std::move(updated.error()));
+            }
+            auto& duration = instance->metadata->duration;
+            if (instance->active && duration) {
+                *duration -= dt;
+                expired |= *duration <= 0.0f;
+            }
+        }
+    }
+
+    // A later script may have changed an earlier timer through a message.
+    // Only a scriptless turn can prove expiry from the countdown alone.
+    if (!hasTimers && !hasBlockers)
+        return {};
+    bool immune = hasTimers && owner.stat_positive("statusImmunity");
+    if (!hasBlockers && !immune && !expired && !hasScripts)
+        return {};
+    for (auto const& instance : members) {
+        if (!instance->active)
+            continue;
+        auto duration = instance->metadata->duration;
+        auto const& blocker = instance->definition.blockingStat;
+        if ((duration && (*duration <= 0.0f || immune)) ||
+            (blocker && owner.stat_positive(*blocker))) {
+            if (auto result = owner.remove_unique_effect_(instance); !result)
+                return result;
+            // onExpire, uninit and group teardown can change the next decision.
+            if (hasTimers && instance->script)
+                immune = owner.stat_positive("statusImmunity");
+        }
+    }
+    return {};
 }
 
 std::expected<void, StarException> StatusController::tick_slave(float dt) {
@@ -1202,11 +1248,11 @@ MessageResponseResult StatusController::receive_message(String const& message, b
             return std::unexpected(std::move(result.error()));
         result = std::optional<ChainableJsonMessageResponse>{};
     }
-    for (auto effects = effect_snapshot_(); auto const& instance : *effects) {
-        if (!instance->active)
+    for (auto effects = effect_snapshot_(); auto const& instance : effects->members) {
+        if (!instance->active || !instance->script)
             continue;
         auto response = dispatch_effect_(*instance, [&] {
-            return instance->script.handle_message(message, localMessage, args);
+            return instance->script->handle_message(message, localMessage, args);
         });
         if (!response) {
             if (!response.error().is<LuaScriptError>())
@@ -1375,7 +1421,7 @@ std::expected<void, StarException>
 StatusController::UniqueEffectMetadata::net_elements_need_load(bool) {
     auto remaining = durationNetState.get();
     if (remaining >= DURATION_LIMIT) {
-        remaining = capped_duration(remaining);
+        remaining = capped_duration();
         durationNetState.set(remaining);
     }
     duration = remaining >= 0.0f ? std::optional<float>(remaining) : std::nullopt;
@@ -1412,12 +1458,18 @@ std::expected<void, StarException> StatusController::update_persistent_unique_ef
     persistentEffectsCurrent_ = false;
     Set<UniqueStatusEffect> active;
     List<UniqueStatusEffect> missing;
+    auto promote = [&](UniqueEffectInstance& instance) {
+        if (instance.metadata->duration) {
+            instance.metadata->duration.reset();
+            effectSnapshot_.reset();
+        }
+    };
     for (auto const& category : persistentEffects_) {
         for (auto const& name : category.second.uniqueEffects.key_view()) {
             if (!active.add(name))
                 continue;
             if (auto existing = uniqueEffects_.find_ref(name))
-                existing->get()->metadata->duration.reset();
+                promote(*existing->get());
             else
                 missing.push_back(name);
         }
@@ -1425,7 +1477,7 @@ std::expected<void, StarException> StatusController::update_persistent_unique_ef
     // init and onExpire can synchronously reconcile a newer set of categories.
     for (auto const& name : missing) {
         if (auto existing = uniqueEffects_.find_ref(name)) {
-            existing->get()->metadata->duration.reset();
+            promote(*existing->get());
             continue;
         }
         auto added = add_unique_effect_(name, false, {}, {});
@@ -1439,7 +1491,7 @@ std::expected<void, StarException> StatusController::update_persistent_unique_ef
                 category.second.uniqueEffects.remove(name);
         }
     }
-    for (auto effects = effect_snapshot_(); auto const& instance : *effects) {
+    for (auto effects = effect_snapshot_(); auto const& instance : effects->members) {
         if (instance->active && !instance->metadata->duration &&
             !active.contains(instance->definition.name)) {
             if (auto result = remove_unique_effect_(instance); !result)
@@ -1461,8 +1513,17 @@ std::shared_ptr<StatusController::EffectSnapshot const> StatusController::effect
         static auto const empty = std::make_shared<EffectSnapshot const>();
         return empty;
     }
-    if (!effectSnapshot_)
-        effectSnapshot_ = std::make_shared<EffectSnapshot>(uniqueEffects_.values());
+    if (!effectSnapshot_) {
+        auto snapshot = std::make_shared<EffectSnapshot>();
+        snapshot->members.reserve(uniqueEffects_.size());
+        for (auto const& instance : uniqueEffects_.value_view()) {
+            snapshot->members.push_back(instance);
+            snapshot->hasScripts |= instance->script.has_value();
+            snapshot->hasTimers |= instance->metadata->duration.has_value();
+            snapshot->hasBlockers |= instance->definition.blockingStat.has_value();
+        }
+        effectSnapshot_ = std::move(snapshot);
+    }
     return effectSnapshot_;
 }
 
@@ -1534,11 +1595,14 @@ StatusController::add_unique_effect_(UniqueStatusEffect const& effect, bool ephe
     auto metadata = UniqueEffectMetadata::create(effect, duration, sourceId);
     if (!metadata)
         return failed(std::move(metadata.error()));
-    auto instance = std::make_shared<UniqueEffectInstance>(root_, std::move(*database), definition,
+    auto instance = std::make_shared<UniqueEffectInstance>(std::move(*database), definition,
                                                            std::move(*metadata));
-    if (auto result = instance->script.set_scripts(definition.scripts); !result)
-        return failed(std::move(result.error()));
-    instance->script.set_update_delta(definition.scriptDelta);
+    if (!definition.scripts.empty()) {
+        auto& script = instance->script.emplace(root_);
+        if (auto result = script.set_scripts(definition.scripts); !result)
+            return failed(std::move(result.error()));
+        script.set_update_delta(definition.scriptDelta);
+    }
     if (definition.animationConfig) {
         auto animator = EffectAnimator::create(root_, definition.animationConfig);
         if (!animator)
@@ -1565,7 +1629,7 @@ StatusController::add_unique_effect_(UniqueStatusEffect const& effect, bool ephe
     uniqueEffects_.try_emplace(effect, instance);
     effectSnapshot_.reset();
     parentDirectivesDirty_ = true;
-    if (runEffectScripts_) {
+    if (runEffectScripts_ && instance->script) {
         if (auto result =
                 dispatch_effect_(*instance, [&] { return init_unique_effect_script_(*instance); });
             !result) {
@@ -1598,13 +1662,13 @@ StatusController::remove_unique_effect_(std::shared_ptr<UniqueEffectInstance> in
     if (instance->toolUsageSuppressed)
         update_tool_suppression_();
     std::optional<StarException> error;
-    if (expire) {
+    if (expire && instance->script) {
         EntityTraceScope trace(instance->metadata->trace);
-        auto expired = instance->script.invoke("onExpire");
+        auto expired = instance->script->invoke("onExpire");
         if (!expired && !expired.error().is<LuaScriptError>())
             error = with_entity_trace(std::move(expired.error()));
     }
-    if (!instance->executing) {
+    if (instance->script && !instance->executing) {
         auto stopped = uninit_unique_effect_script_(*instance);
         if (!stopped && !error)
             error = std::move(stopped.error());
@@ -1678,14 +1742,13 @@ StatusController::init_unique_effect_script_(UniqueEffectInstance& uniqueEffect)
     auto effectCallbacks = make_unique_effect_callbacks_(uniqueEffect);
     if (!effectCallbacks)
         return std::unexpected(std::move(effectCallbacks.error()));
-    if (auto result = uniqueEffect.script.add_callbacks("effect", std::move(*effectCallbacks));
-        !result)
+    auto& script = *uniqueEffect.script;
+    if (auto result = script.add_callbacks("effect", std::move(*effectCallbacks)); !result)
         return std::unexpected(std::move(result.error()));
     auto statusCallbacks = lua_bindings::make_status_controller_callbacks(*this);
     if (!statusCallbacks)
         return std::unexpected(std::move(statusCallbacks.error()));
-    if (auto result = uniqueEffect.script.add_callbacks("status", std::move(*statusCallbacks));
-        !result)
+    if (auto result = script.add_callbacks("status", std::move(*statusCallbacks)); !result)
         return std::unexpected(std::move(result.error()));
     auto configCallbacks =
         lua_bindings::make_config_callbacks([&uniqueEffect](String const& name, Json const& def) {
@@ -1693,31 +1756,27 @@ StatusController::init_unique_effect_script_(UniqueEffectInstance& uniqueEffect)
         });
     if (!configCallbacks)
         return std::unexpected(std::move(configCallbacks.error()));
-    if (auto result = uniqueEffect.script.add_callbacks("config", std::move(*configCallbacks));
-        !result)
+    if (auto result = script.add_callbacks("config", std::move(*configCallbacks)); !result)
         return std::unexpected(std::move(result.error()));
     auto entityCallbacks = lua_bindings::make_entity_callbacks(parentEntity_->get());
     if (!entityCallbacks)
         return std::unexpected(std::move(entityCallbacks.error()));
-    if (auto result = uniqueEffect.script.add_callbacks("entity", std::move(*entityCallbacks));
-        !result)
+    if (auto result = script.add_callbacks("entity", std::move(*entityCallbacks)); !result)
         return std::unexpected(std::move(result.error()));
     if (uniqueEffect.animator) {
         auto callbacks =
             lua_bindings::make_networked_animator_callbacks(*uniqueEffect.animator->animator);
         if (!callbacks)
             return std::unexpected(std::move(callbacks.error()));
-        if (auto result = uniqueEffect.script.add_callbacks("animator", std::move(*callbacks));
-            !result)
+        if (auto result = script.add_callbacks("animator", std::move(*callbacks)); !result)
             return std::unexpected(std::move(result.error()));
     }
-    if (auto result = uniqueEffect.script.add_actor_movement_callbacks(movementController_->get());
-        !result)
+    if (auto result = script.add_actor_movement_callbacks(movementController_->get()); !result)
         return std::unexpected(std::move(result.error()));
     auto world = parentEntity_->get().world();
     if (!world)
         return std::unexpected(std::move(world.error()));
-    auto initialized = uniqueEffect.script.init(world->get(), parentEntity_->get());
+    auto initialized = script.init(world->get(), parentEntity_->get());
     if (!initialized && !initialized.error().is<LuaScriptError>())
         return std::unexpected(std::move(initialized.error()));
     return {};
@@ -1728,21 +1787,22 @@ StatusController::uninit_unique_effect_script_(UniqueEffectInstance& uniqueEffec
     EntityTraceScope trace(uniqueEffect.metadata->trace);
     bool nested = std::exchange(uniqueEffect.executing, true);
     auto reset = make_scope_exit([&] { uniqueEffect.executing = nested; });
-    auto uninitialized = uniqueEffect.script.uninit();
+    auto& script = *uniqueEffect.script;
+    auto uninitialized = script.uninit();
     std::optional<StarException> error;
     if (!uninitialized && !uninitialized.error().is<LuaScriptError>())
         error = std::move(uninitialized.error());
-    if (auto result = uniqueEffect.script.remove_callbacks("effect"); !result && !error)
+    if (auto result = script.remove_callbacks("effect"); !result && !error)
         error = std::move(result.error());
-    if (auto result = uniqueEffect.script.remove_callbacks("status"); !result && !error)
+    if (auto result = script.remove_callbacks("status"); !result && !error)
         error = std::move(result.error());
-    if (auto result = uniqueEffect.script.remove_callbacks("config"); !result && !error)
+    if (auto result = script.remove_callbacks("config"); !result && !error)
         error = std::move(result.error());
-    if (auto result = uniqueEffect.script.remove_callbacks("entity"); !result && !error)
+    if (auto result = script.remove_callbacks("entity"); !result && !error)
         error = std::move(result.error());
-    if (auto result = uniqueEffect.script.remove_callbacks("animator"); !result && !error)
+    if (auto result = script.remove_callbacks("animator"); !result && !error)
         error = std::move(result.error());
-    if (auto result = uniqueEffect.script.remove_actor_movement_callbacks(); !result && !error)
+    if (auto result = script.remove_actor_movement_callbacks(); !result && !error)
         error = std::move(result.error());
     for (auto group : uniqueEffect.modifierGroups)
         statCollection_->remove_stat_modifier_group(group);
@@ -1779,7 +1839,7 @@ StatusController::make_unique_effect_callbacks_(UniqueEffectInstance& uniqueEffe
             return std::unexpected(std::move(checked.error()));
         if (*checked) {
             metadata.duration = *checked;
-            if (value >= DURATION_LIMIT)
+            if (duration_range(value) > 0)
                 metadata.maxDuration.set(**checked);
         }
         return {};

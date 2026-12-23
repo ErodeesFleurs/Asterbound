@@ -1451,21 +1451,22 @@ void Humanoid::set_hand_parameters(ToolHand hand, bool holdingItem, float angle,
 
 void Humanoid::set_hand_frame_overrides(ToolHand hand, StringView back, StringView front) {
     auto& handInfo = const_cast<HandDrawingInfo&>(get_hand_(hand));
-    // some users stick directives in these?? better make sure they don't break with custom clothing
-    std::size_t backEnd = back.utf8().find('?');
-    std::size_t frontEnd = front.utf8().find('?');
-    Directives backDirectives =
-        backEnd == npos ? Directives() : Directives(back.utf8().substr(backEnd));
-    Directives frontDirectives =
-        frontEnd == npos ? Directives() : Directives(front.utf8().substr(frontEnd));
-    if (backEnd != npos)
-        back = back.utf8().substr(0, backEnd);
-    if (frontEnd != npos)
-        front = front.utf8().substr(0, frontEnd);
-    handInfo.backFrame = !back.empty() ? std::move(back) : "rotation";
-    handInfo.frontFrame = !front.empty() ? std::move(front) : "rotation";
-    handInfo.backDirectives = !backDirectives.empty() ? std::move(backDirectives) : Directives();
-    handInfo.frontDirectives = !frontDirectives.empty() ? std::move(frontDirectives) : Directives();
+    // Frame overrides may include directives. Assign the raw suffix so unchanged
+    // directives retain their parsed operations, including when only the frame changes.
+    auto set = [](std::string_view value, String& frame, Directives& directives) {
+        auto split = value.find('?');
+        auto name = value.substr(0, split);
+        if (name.empty())
+            name = "rotation";
+        if (frame.utf8() != name)
+            frame = name;
+        if (split != std::string_view::npos)
+            directives = value.substr(split);
+        else if (!directives.empty())
+            directives = Directives();
+    };
+    set(back.utf8(), handInfo.backFrame, handInfo.backDirectives);
+    set(front.utf8(), handInfo.frontFrame, handInfo.frontDirectives);
 }
 
 void Humanoid::set_hand_drawables(ToolHand hand, List<Drawable> drawables) {
@@ -1496,17 +1497,14 @@ std::expected<void, StarException> Humanoid::animate(
     float headRotationTarget = *headRotationEnabled ? headRotationTarget_ : 0.f;
     headRotation_ = (headRotationTarget -
                      (headRotationTarget - headRotation_) * std::powf(.333333f, dt * 60.f));
-    currentPose_ = PresentationPose{headRotation_,
-                                    rotation_,
-                                    scale_,
-                                    primaryHand_.angle,
-                                    primaryHand_.itemAngle,
-                                    altHand_.angle,
-                                    altHand_.itemAngle,
-                                    primaryHand_.holdingItem,
-                                    altHand_.holdingItem,
-                                    facingDirection_,
-                                    twoHanded_};
+    currentPose_ = PresentationPose{
+        headRotation_,
+        rotation_,
+        scale_,
+        {primaryHand_.angle, primaryHand_.itemAngle, primaryHand_.holdingItem},
+        {altHand_.angle, altHand_.itemAngle, altHand_.holdingItem},
+        facingDirection_,
+        twoHanded_};
     if (!presentationHistory_ || previousPose_.facing != currentPose_.facing ||
         previousPose_.twoHanded != currentPose_.twoHanded)
         previousPose_ = currentPose_;
@@ -1755,6 +1753,28 @@ std::expected<void, StarException> Humanoid::apply_animator_pose_(
     return aimArm(true, frontHand, frontAngle);
 }
 
+float Humanoid::SampledHand::item_angle(float interpolation) const {
+    return previousItemAngle ? angle_lerp(interpolation, *previousItemAngle, hand.itemAngle)
+                             : hand.itemAngle;
+}
+
+Humanoid::SampledHands Humanoid::sample_hands_(float interpolation) const {
+    bool blend = presentationHistory_ && previousPose_.facing == facingDirection_ &&
+                 previousPose_.twoHanded == twoHanded_;
+    auto sample = [&](HandDrawingInfo const& hand, PresentationPose::Grip const& previous) {
+        if (!blend || hand.holdingItem != previous.holding)
+            return SampledHand{hand, hand.angle, {}};
+        return SampledHand{hand, angle_lerp(interpolation, previous.angle, hand.angle),
+                           previous.itemAngle};
+    };
+    auto primary = sample(primaryHand_, previousPose_.primary);
+    if (twoHanded_)
+        return {primary, primary};
+    auto alt = sample(altHand_, previousPose_.alt);
+    return {facingDirection_ == Direction::Left ? primary : alt,
+            facingDirection_ == Direction::Right ? primary : alt};
+}
+
 std::expected<void, StarException> Humanoid::prepare_animator_pose() {
     return prepare_animator_pose_(*networkedAnimator_, 1.f, true);
 }
@@ -1774,24 +1794,12 @@ Humanoid::prepare_animator_pose_(Animator& animator, float interpolation, bool w
     auto danceStep = sample_dance_step_(interpolation);
     if (!danceStep)
         return std::unexpected(std::move(danceStep.error()));
-    bool frontPrimary = facingDirection_ == Direction::Left || twoHanded_;
-    bool backPrimary = facingDirection_ == Direction::Right || twoHanded_;
-    auto const& front = frontPrimary ? primaryHand_ : altHand_;
-    auto const& back = backPrimary ? primaryHand_ : altHand_;
-    auto angle = [&](HandDrawingInfo const& hand, bool primary) {
-        if (!presentationHistory_ || previousPose_.facing != facingDirection_ ||
-            previousPose_.twoHanded != twoHanded_ ||
-            hand.holdingItem != (primary ? previousPose_.primaryHolding : previousPose_.altHolding))
-            return hand.angle;
-        return angle_lerp(interpolation,
-                          primary ? previousPose_.primaryAngle : previousPose_.altAngle,
-                          hand.angle);
-    };
+    auto [front, back] = sample_hands_(interpolation);
     float head = presentationHistory_
                      ? angle_lerp(interpolation, previousPose_.headRotation, headRotation_)
                      : headRotation_;
-    return apply_animator_pose_(animator, front, back, angle(front, frontPrimary),
-                                angle(back, backPrimary), head, *danceStep, withItems);
+    return apply_animator_pose_(animator, front.hand, back.hand, front.angle, back.angle, head,
+                                *danceStep, withItems);
 }
 
 namespace {
@@ -1863,23 +1871,11 @@ Humanoid::render_pose_(bool withItems, bool withRotationAndScale, float interpol
         return std::unexpected(std::move(sampled.error()));
     auto const& danceStep = *sampled;
 
-    bool frontPrimary = facingDirection_ == Direction::Left || twoHanded_;
-    bool backPrimary = facingDirection_ == Direction::Right || twoHanded_;
-    auto const& frontHand = frontPrimary ? primaryHand_ : altHand_;
-    auto const& backHand = backPrimary ? primaryHand_ : altHand_;
-    auto sampleAngle = [&](HandDrawingInfo const& hand, bool primary, bool item) {
-        float angle = item ? hand.itemAngle : hand.angle;
-        if (!presentationHistory_ || previousPose_.facing != facingDirection_ ||
-            previousPose_.twoHanded != twoHanded_ ||
-            hand.holdingItem != (primary ? previousPose_.primaryHolding : previousPose_.altHolding))
-            return angle;
-        float previous =
-            item ? (primary ? previousPose_.primaryItemAngle : previousPose_.altItemAngle)
-                 : (primary ? previousPose_.primaryAngle : previousPose_.altAngle);
-        return angle_lerp(interpolation, previous, angle);
-    };
-    float frontAngle = sampleAngle(frontHand, frontPrimary, false);
-    float backAngle = sampleAngle(backHand, backPrimary, false);
+    auto hands = sample_hands_(interpolation);
+    auto const& frontHand = hands.front.hand;
+    auto const& backHand = hands.back.hand;
+    float frontAngle = hands.front.angle;
+    float backAngle = hands.back.angle;
     auto appendPrefix = [&](List<Drawable>& output) {
         if (withItems) {
             output.append_range(altHand_.nonRotatedDrawables);
@@ -2072,7 +2068,7 @@ Humanoid::render_pose_(bool withItems, bool withRotationAndScale, float interpol
     };
     bool backHolding = backHand.holdingItem && !danceStep && withItems;
     auto drawBackItem = [&] {
-        auto angle = sampleAngle(backHand, backPrimary, true);
+        auto angle = hands.back.item_angle(interpolation);
         for (auto item : backHand.itemDrawables) {
             item.translate(config_.frontHandPosition + backOffset + config_.backArmOffset);
             item.rotate(angle, backOffset + config_.backArmRotationCenter + config_.backArmOffset);
@@ -2202,7 +2198,7 @@ Humanoid::render_pose_(bool withItems, bool withRotationAndScale, float interpol
 
     bool frontHolding = frontHand.holdingItem && !danceStep && withItems;
     auto drawFrontItem = [&] {
-        auto angle = sampleAngle(frontHand, frontPrimary, true);
+        auto angle = hands.front.item_angle(interpolation);
         for (auto item : frontHand.itemDrawables) {
             item.translate(config_.frontHandPosition + frontOffset);
             item.rotate(angle, frontOffset + config_.frontArmRotationCenter);

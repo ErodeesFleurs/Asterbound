@@ -600,6 +600,7 @@ struct EntityQuery {
     static constexpr auto TYPE_COUNT = std::to_underlying(ENTITY_TYPE_NAMES.back().first) + 1;
     std::optional<EntityId> withoutEntityId;
     std::optional<std::bitset<TYPE_COUNT>> includedTypes;
+    bool actorsOnly = false;
     std::optional<String> callScript;
     LuaVariadic<LuaValue> callScriptArgs;
     LuaValue callScriptResult = LuaBoolean(true);
@@ -628,7 +629,11 @@ std::expected<void, StarException> EntityQuery::read(LuaTable const& options) {
         return std::unexpected(std::move(types.error()));
     if (*types) {
         auto& mask = includedTypes.emplace();
-        auto add = [&](EntityType type) { mask[std::to_underlying(type)] = true; };
+        actorsOnly = true;
+        auto add = [&](EntityType type) {
+            mask[std::to_underlying(type)] = true;
+            actorsOnly &= is_actor_type(type);
+        };
         auto include = [&](StringView name) -> std::expected<void, StarException> {
             if (name == "mobile" || name == "creature") {
                 add(EntityType::Player);
@@ -852,21 +857,30 @@ std::expected<LuaTable, StarException> EntityQuery::run(World& world, LuaEngine&
         return radiusQuery ? radiusQuery->first : Vec2F{};
     };
 
+    // An arbitrary native selector runs before includedTypes and can have
+    // side effects. callScript runs after the mask, in primary index order.
+    constexpr bool typedActor = std::same_as<EntityT, Monster> || std::same_as<EntityT, Npc> ||
+                                std::same_as<EntityT, Player>;
+    bool const actorView = typedActor || (actorsOnly && !selector);
     if (globalQuery) {
-        if (auto result = world.for_all_entities(collect); !result)
+        auto result =
+            actorView ? world.for_each_actor({}, collect) : world.for_all_entities(collect);
+        if (!result)
             return std::unexpected(std::move(result.error()));
     } else {
+        auto region = [&](RectF const& bounds) {
+            return actorView ? world.for_each_actor(bounds, collect)
+                             : world.for_each_entity(bounds, collect);
+        };
         auto query = [&] {
             if (lineQuery)
                 return world.for_each_entity_line(lineQuery->min(), lineQuery->max(), collect);
             if (polyQuery)
-                return world.for_each_entity(polyQuery->bounding_box(), collect);
+                return region(polyQuery->bounding_box());
             if (rectQuery)
-                return world.for_each_entity(*rectQuery, collect);
+                return region(*rectQuery);
             auto extent = Vec2F::filled(radiusQuery->second);
-            return world.for_each_entity(RectF(radiusQuery->first - extent,
-                                               radiusQuery->first + extent),
-                                         collect);
+            return region(RectF(radiusQuery->first - extent, radiusQuery->first + extent));
         };
         if (auto result = query(); !result)
             return std::unexpected(std::move(result.error()));
@@ -4557,29 +4571,30 @@ world_entity_callbacks::entity_snapshot(World& world, EntityId entityId) {
 
 std::expected<bool, StarException>
 world_entity_callbacks::entity_can_damage(World& world, EntityId sourceId, EntityId targetId) {
-    auto source = world.entity(sourceId);
-    auto target = world.entity(targetId);
-
-    if (!source || !target || !source->get_team().can_damage(target->get_team(), false))
+    auto source = world.entity_damage_team(sourceId);
+    if (!source)
         return false;
-
-    return true;
+    auto target = world.entity_damage_team(targetId);
+    // This Lua predicate compares factions, not physical self-hit eligibility.
+    return target && source->can_damage(*target, false);
 }
 
 std::expected<Json, StarException> world_entity_callbacks::entity_damage_team(World& world,
                                                                               EntityId entityId) {
-    if (auto entity = world.entity(entityId))
-        return entity->get_team().to_json();
+    if (auto team = world.entity_damage_team(entityId))
+        return team->to_json();
     return {};
 }
 
 std::expected<bool, StarException> world_entity_callbacks::entity_aggressive(World& world,
                                                                              EntityId entityId) {
     auto entity = world.entity(entityId);
-    if (auto monster = as<Monster>(entity))
-        return monster->aggressive();
-    if (auto npc = as<Npc>(entity))
-        return npc->aggressive();
+    if (!entity)
+        return false;
+    if (auto monster = as_ref<Monster>(*entity))
+        return monster->get().aggressive();
+    if (auto npc = as_ref<Npc>(*entity))
+        return npc->get().aggressive();
     return false;
 }
 

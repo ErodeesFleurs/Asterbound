@@ -328,6 +328,7 @@ target_sources(
         StarWorldTiles.cppm
         StarMovementController.cppm
         StarActorMovementController.cppm
+        StarActorIntent.cppm
         StarItemDescriptor.cppm
         StarEntityRendering.cppm
         StarNetPacketSocket.cppm

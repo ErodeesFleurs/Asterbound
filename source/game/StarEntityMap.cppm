@@ -54,7 +54,7 @@ using EntityMapException = StarError<EntityMapExceptionTag, StarException>;
 class EntityMap {
 public:
     static int const MAXIMUM_ENTITY_BOUND_BOX;
-    enum class Capability : std::uint8_t {
+    enum class Capability : std::uint16_t {
         Any = 0,
         Physics = 1,
         Tile = 2,
@@ -63,7 +63,8 @@ public:
         RenderEvents = 16,
         DamageReceiver = 32,
         Lights = 64,
-        Drawables = 128
+        Drawables = 128,
+        Actor = 256
     };
 
     // begin_id_space and end_id_space is the *inclusive* range for new entity IDs.
@@ -158,6 +159,9 @@ public:
     EntityId unique_entity_id(String const& uniqueId) const;
 
     std::shared_ptr<Entity> entity(EntityId entityId) const;
+    [[nodiscard]] std::optional<EntityDamageTeam> damage_team(EntityId id) const;
+    [[nodiscard]] std::expected<void, StarException>
+    for_each_actor(std::optional<RectF> const& bounds, EntityCallback const& callback) const;
     std::shared_ptr<Entity> unique_entity(String const& uniqueId) const;
 
     // Queries entities based on meta_bound_box
@@ -275,7 +279,7 @@ private:
     mutable SmallList<Neighborhood, NEIGHBORHOOD_COUNT> neighborhoods_;
     mutable std::uint64_t neighborhoodClock_ = 0;
     SpatialMap::Entry const& indexed_entry_(SlotRef slot) const;
-    unsigned neighborhood_mask_(std::uint8_t capabilities, auto const& indexed) const;
+    unsigned neighborhood_mask_(std::uint16_t capabilities, auto const& indexed) const;
     void change_neighborhoods_(SlotRef slot, unsigned previous, unsigned current);
     [[nodiscard]] std::expected<void, StarException>
     collect_region_(RectF const& bounds, Capability required, RegionHits& hits) const;
@@ -319,8 +323,7 @@ private:
         List<SlotRef> entries;
     };
     // Index zero is the exhaustive view. Only queried capabilities allocate rows.
-    static constexpr auto VIEW_COUNT =
-        1 + std::bit_width(std::to_underlying(Capability::Drawables));
+    static constexpr auto VIEW_COUNT = 1 + std::bit_width(std::to_underlying(Capability::Actor));
     mutable std::array<LiveView, VIEW_COUNT> liveViews_;
 };
 

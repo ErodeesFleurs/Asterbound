@@ -37,6 +37,7 @@ import star.world_parameters;
 import star.item_descriptor;
 import star.light_source;
 import star.entity;
+import star.damage_types;
 import star.entity_registry;
 import star.interaction_types;
 import star.interactive_entity;
@@ -242,6 +243,9 @@ public:
     for_all_entities(EntityCallback entityCallback) const override;
     [[nodiscard]] std::expected<void, StarException>
     for_each_entity(RectF const& boundBox, EntityCallback callback) const override;
+    [[nodiscard]] std::expected<void, StarException>
+    for_each_actor(std::optional<RectF> const& bounds, EntityCallback callback) const override;
+    std::optional<EntityDamageTeam> entity_damage_team(EntityId id) const override;
     [[nodiscard]] std::expected<void, StarException>
     for_each_entity_line(Vec2F const& begin, Vec2F const& end,
                          EntityCallback callback) const override;

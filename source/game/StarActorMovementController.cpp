@@ -620,9 +620,7 @@ void ActorMovementController::reset_base_modifiers(ActorMovementModifiers const&
 }
 
 void ActorMovementController::uninit() {
-    controlPathMove_.reset();
-    pathMoveResult_.reset();
-    pathController_.reset();
+    navigation_.stop();
     MovementController::uninit();
 }
 
@@ -760,7 +758,7 @@ bool ActorMovementController::liquid_movement() const {
 }
 
 bool ActorMovementController::pathfinding() const {
-    return pathController_ && !pathMoveResult_ && pathController_->pathfinding();
+    return navigation_.pathfinding();
 }
 
 void ActorMovementController::control_rotation(float rotationRate) {
@@ -839,38 +837,169 @@ void ActorMovementController::control_fly(Vec2F const& velocity) {
 std::expected<std::optional<bool>, StarException>
 ActorMovementController::path_move(Vec2F const& position,
                                    std::optional<platformer_a_star::Parameters> const& parameters) {
-    if (!pathController_) {
-        auto activeWorld = world();
-        if (!activeWorld)
-            return std::unexpected(std::move(activeWorld.error()));
-        pathController_ = std::make_unique<PathController>(activeWorld->get());
-    }
-
-    if (parameters && pathController_->set_parameters(*parameters))
-        pathMoveResult_.reset();
-
-    if (auto completed = std::exchange(pathMoveResult_, {});
-        completed && completed->first == position) {
-        pathController_->reset();
-        controlPathMove_.reset();
-        return completed->second;
-    }
-
-    auto result = pathController_->find_path(*this, position);
-    if (result && result->has_value()) {
-        pathController_->reset();
-        controlPathMove_.reset();
-    }
-    return result;
+    return navigation_.request(*this, position, parameters);
 }
 
 std::expected<std::optional<bool>, StarException> ActorMovementController::control_path_move(
     Vec2F const& position, bool run,
     std::optional<platformer_a_star::Parameters> const& parameters) {
-    auto result = path_move(position, parameters);
-    if (result && !result->has_value())
-        controlPathMove_.emplace(position, run);
+    return navigation_.request(*this, position, parameters, run);
+}
+
+struct ActorMovementController::Navigation::State {
+    struct Control {
+        Vec2F target;
+        bool run;
+    };
+    struct Receipt {
+        Vec2F target;
+        bool reached;
+    };
+
+    explicit State(World& world) : controller(world) {}
+
+    PathController controller;
+    std::optional<Control> control;
+    std::optional<Receipt> receipt;
+};
+
+bool ActorMovementController::Navigation::pathfinding() const {
+    return state_ && !state_->receipt && state_->controller.pathfinding();
+}
+
+std::optional<Direction> ActorMovementController::Navigation::facing() const {
+    return state_ && state_->control ? state_->controller.facing() : std::nullopt;
+}
+
+void ActorMovementController::Navigation::clear_control() {
+    if (state_)
+        state_->control.reset();
+}
+
+void ActorMovementController::Navigation::stop() {
+    state_.reset();
+}
+
+std::expected<std::optional<bool>, StarException> ActorMovementController::Navigation::request(
+    ActorMovementController& actor, Vec2F const& target,
+    std::optional<platformer_a_star::Parameters> const& policy, std::optional<bool> run) {
+    if (!state_) {
+        auto world = actor.world();
+        if (!world)
+            return std::unexpected(std::move(world.error()));
+        state_ = std::make_shared<State>(world->get());
+    }
+
+    // Edge validation can call door scripts. Keep this world's controller alive
+    // until the call returns, without publishing into a replacement state.
+    auto state = state_;
+    if (policy && state->controller.set_parameters(*policy))
+        state->receipt.reset();
+
+    if (auto completed = std::exchange(state->receipt, {});
+        completed && completed->target == target) {
+        state->controller.reset();
+        state->control.reset();
+        return completed->reached;
+    }
+
+    auto result = state->controller.find_path(actor, target);
+    if (!result)
+        return std::unexpected(std::move(result.error()));
+    if (*result) {
+        state->controller.reset();
+        state->control.reset();
+    } else if (run) {
+        state->control.emplace(target, *run);
+    }
     return result;
+}
+
+std::expected<bool, StarException> ActorMovementController::Navigation::advance(
+    ActorMovementController& actor, ActorMovementParameters const& parameters,
+    ActorMovementModifiers const& modifiers, float dt) {
+    if (!state_)
+        return false;
+
+    // Direct movement wins, but a completed tick is still available to its caller.
+    if (modifiers.movementSuppressed || actor.controlMove_ || actor.controlCrouch_ ||
+        actor.controlDown_ || actor.controlJump_ || actor.controlFly_ ||
+        !actor.controlApproachVelocities_.empty() ||
+        !actor.controlApproachVelocityAlongAngles_.empty())
+        clear_control();
+
+    if (state_->receipt)
+        return false;
+    if (!state_->control) {
+        stop();
+        return false;
+    }
+    if (actor.applied_force_region()) {
+        state_->controller.reset();
+        return false;
+    }
+
+    auto state = state_;
+    auto const [target, run] = *state->control;
+    bool searching = state->controller.pathfinding();
+    auto result = searching ? state->controller.find_path(actor, target)
+                            : state->controller.move(actor, parameters, modifiers, run, dt);
+    if (!result)
+        return std::unexpected(std::move(result.error()));
+    if (*result)
+        state->receipt.emplace(target, **result);
+
+    // A search that just found its first edge still takes a normal physics tick.
+    if (searching || state != state_)
+        return false;
+    auto applied = actor.apply_path_step_(parameters, run, state->controller.current_action(),
+                                          state->controller.facing());
+    if (!applied)
+        return std::unexpected(std::move(applied.error()));
+    if (state->receipt)
+        state->controller.reset();
+    return true;
+}
+
+std::expected<void, StarException> ActorMovementController::apply_path_step_(
+    ActorMovementParameters const& parameters, bool run,
+    std::optional<platformer_a_star::Action> action, std::optional<Direction> pathFacing) {
+    bool onGround = false;
+    if (action) {
+        using namespace platformer_a_star;
+        walking_.set(action == Action::Walk && !run);
+        running_.set(action == Action::Walk && run);
+        flying_.set(action == Action::Fly || action == Action::Swim);
+        falling_.set((action == Action::Arc && y_velocity() < 0.0f) || action == Action::Drop);
+        jumping_.set(action == Action::Arc && y_velocity() >= 0.0f);
+
+        onGround = action == Action::Walk || action == Action::Drop || action == Action::Jump;
+        if (action == Action::Land || action == Action::Jump) {
+            auto inLiquid = liquid_percentage() >= parameters.minimumLiquidPercentage.value_or(1.0);
+            liquidMovement_.set(inLiquid);
+            groundMovement_.set(!inLiquid);
+            onGround = !inLiquid && onGround;
+        } else {
+            liquidMovement_.set(action == Action::Swim);
+            groundMovement_.set(action != Action::Arc && action != Action::Swim);
+        }
+    } else {
+        walking_.set(false);
+        running_.set(false);
+    }
+    auto facing = (controlFace_ ? controlFace_ : pathFacing).value_or(facingDirection_.get());
+    facingDirection_.set(facing);
+    set_moving_direction_(pathFacing.value_or(facingDirection_.get()));
+
+    if (auto result = apply_mc_parameters_(parameters); !result)
+        return std::unexpected(std::move(result.error()));
+    // Path movement replaces integration, but not liquid and force-region sampling.
+    if (auto result = update_liquid_percentage(); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = update_force_regions(); !result)
+        return std::unexpected(std::move(result.error()));
+    set_on_ground(onGround);
+    return {};
 }
 
 void ActorMovementController::set_move_speed_multiplier(float scale) {
@@ -891,7 +1020,7 @@ void ActorMovementController::clear_controls() {
     controlJump_ = false;
     controlJumpAnyway_ = false;
     controlFly_ = {};
-    controlPathMove_.reset();
+    navigation_.clear_control();
     controlParameters_.reset();
     controlModifiers_ = ActorMovementModifiers();
 }
@@ -944,83 +1073,14 @@ std::expected<void, StarException> ActorMovementController::tick_master(float dt
             controlDown_ = false;
             controlJump_ = false;
             controlFly_ = {};
-            controlPathMove_.reset();
         }
 
-        if (controlMove_.has_value() || controlCrouch_ || controlDown_ || controlJump_ ||
-            controlFly_.has_value() || !controlApproachVelocities_.empty() ||
-            !controlApproachVelocityAlongAngles_.empty()) {
-            // controlling any other movement overrides the pathing
-            controlPathMove_.reset();
-        }
-
-        if (controlPathMove_ && !pathMoveResult_) {
-            if (applied_force_region()) {
-                pathController_->reset();
-            } else if (!pathController_->pathfinding()) {
-                auto pathResult = pathController_->move(*this, activeParameters, activeModifiers,
-                                                        controlPathMove_->second, dt);
-                if (!pathResult)
-                    return std::unexpected(std::move(pathResult.error()));
-                if (*pathResult)
-                    pathMoveResult_.emplace(controlPathMove_->first, **pathResult);
-
-                auto action = pathController_->current_action();
-                bool onGround = false;
-                if (auto a = action) {
-                    using namespace platformer_a_star;
-                    walking_.set(a == Action::Walk && !controlPathMove_->second);
-                    running_.set(a == Action::Walk && controlPathMove_->second);
-                    flying_.set(a == Action::Fly || a == Action::Swim);
-                    falling_.set((a == Action::Arc && y_velocity() < 0.0f) || a == Action::Drop);
-                    jumping_.set(a == Action::Arc && y_velocity() >= 0.0f);
-
-                    onGround = a == Action::Walk || a == Action::Drop || a == Action::Jump;
-
-                    if (a == Action::Land || a == Action::Jump) {
-                        auto inLiquid = liquid_percentage() >=
-                                        activeParameters.minimumLiquidPercentage.value_or(1.0);
-                        liquidMovement_.set(inLiquid);
-                        groundMovement_.set(!inLiquid);
-                        onGround = !inLiquid && onGround;
-                    } else {
-                        liquidMovement_.set(a == Action::Swim);
-                        groundMovement_.set(a != Action::Arc && a != Action::Swim);
-                    }
-                } else {
-                    walking_.set(false);
-                    running_.set(false);
-                }
-                auto pathFacing = pathController_->facing();
-                auto facing =
-                    (controlFace_ ? controlFace_ : pathFacing).value_or(facingDirection_.get());
-                facingDirection_.set(facing);
-                set_moving_direction_(pathFacing.value_or(facingDirection_.get()));
-
-                if (auto result = apply_mc_parameters_(activeParameters); !result)
-                    return std::unexpected(std::move(result.error()));
-
-                // MovementController still handles updating liquid percentage and updating force regions
-                if (auto result = update_liquid_percentage(); !result)
-                    return std::unexpected(std::move(result.error()));
-                if (auto result = update_force_regions(); !result)
-                    return std::unexpected(std::move(result.error()));
-                // Set the ground flag manually on this path, which skips MovementController::tick_master.
-                set_on_ground(onGround);
-                // Hold the receipt until the next request, not the finished edge list.
-                if (pathMoveResult_)
-                    pathController_->reset();
-                clear_controls();
-                return {};
-            } else {
-                auto pathResult = pathController_->find_path(*this, controlPathMove_->first);
-                if (!pathResult)
-                    return std::unexpected(std::move(pathResult.error()));
-                if (*pathResult)
-                    pathMoveResult_.emplace(controlPathMove_->first, **pathResult);
-            }
-        } else if (!pathMoveResult_) {
-            pathController_.reset();
+        auto moved = navigation_.advance(*this, activeParameters, activeModifiers, dt);
+        if (!moved)
+            return std::unexpected(std::move(moved.error()));
+        if (*moved) {
+            clear_controls();
+            return {};
         }
 
         // Do some basic movement consistency checks.
@@ -1215,8 +1275,8 @@ std::expected<void, StarException> ActorMovementController::tick_master(float dt
                 facingDirection_.set(*controlFace_);
             else if (updatedMovingDirection)
                 facingDirection_.set(*updatedMovingDirection);
-            else if (controlPathMove_ && pathController_ && pathController_->facing())
-                facingDirection_.set(*pathController_->facing());
+            else if (auto facing = navigation_.facing())
+                facingDirection_.set(*facing);
         }
 
         groundMovement_.set(!groundMovementSustainTimer_.ready());

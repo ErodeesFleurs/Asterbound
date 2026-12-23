@@ -110,8 +110,10 @@ public:
     template <typename Visitor>
     requires std::invocable<Visitor&, String const&, float, bool>
     void for_each_resource(Visitor&& visitor) const {
-        for (auto const& [name, resource] : resources_)
+        for (auto const& [name, definition] : resources_) {
+            auto const& resource = balances_.rows[definition.row];
             std::invoke(visitor, name, float{resource.value}, bool{resource.locked});
+        }
     }
 
     // Returns either the resource value, or zero for a missing resource.
@@ -162,16 +164,33 @@ private:
         float value = 0.0f;
     };
 
-    struct Resource {
+    // The collection fixes its resource layout before registering wire fields.
+    friend class StatCollection;
+
+    struct ResourceDefinition {
         ResourceStat max;
         ResourceStat delta;
-        bool locked = false;
+        std::size_t row;
+    };
+
+    struct Resource {
         float value = 0.0f;
-        std::optional<float> maxValue = {};
         float regenRate = 0.0f;
+        std::optional<float> maxValue;
+        bool locked = false;
 
         // Clamps to [0, max_value], or only at zero if there is no maximum.
-        float set_value(float v);
+        void set_value(float v);
+    };
+
+    // Names and stat expressions stay cold. A fully replenished/depleted set
+    // sleeps until a balance, bound or rate changes, independent of locks.
+    struct ResourceBalances {
+        std::vector<Resource> rows;
+        bool settled = true;
+
+        float set(Resource& resource, float value);
+        void advance(float dt);
     };
 
     [[nodiscard]] std::expected<std::reference_wrapper<Resource const>, StarException>
@@ -183,13 +202,14 @@ private:
     consume_resource_value_(String const& resourceName, float amount, bool allowOverConsume);
 
     void recompute_();
-    void refresh_resource_(Resource& resource) const;
+    void refresh_resource_(ResourceDefinition const& definition);
     std::optional<float> resolve_resource_stat_(ResourceStat const& stat) const;
 
     StringMap<float> baseStats_;
     StringMap<EffectiveStat> effectiveStats_;
     StatModifierGroupMap statModifierGroups_;
-    StringMap<Resource> resources_;
+    StringMap<ResourceDefinition> resources_;
+    ResourceBalances balances_;
 };
 
 }  // namespace Star

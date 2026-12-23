@@ -610,21 +610,35 @@ private:
     float previousEmoteAnimationTimer_ = 0;
     float previousDanceTimer_ = 0;
     struct PresentationPose {
+        struct Grip {
+            float angle = 0;
+            float itemAngle = 0;
+            bool holding = false;
+        };
         float headRotation = 0;
         float rotation = 0;
         Vec2F scale = Vec2F::filled(1.f);
-        float primaryAngle = 0;
-        float primaryItemAngle = 0;
-        float altAngle = 0;
-        float altItemAngle = 0;
-        bool primaryHolding = false;
-        bool altHolding = false;
+        Grip primary;
+        Grip alt;
         Direction facing = Direction::Left;
         bool twoHanded = false;
     };
     PresentationPose previousPose_;
     PresentationPose currentPose_;
     bool presentationHistory_ = false;
+
+    struct SampledHand {
+        HandDrawingInfo const& hand;
+        float angle;
+        std::optional<float> previousItemAngle;
+
+        float item_angle(float interpolation) const;
+    };
+    struct SampledHands {
+        SampledHand front;
+        SampledHand back;
+    };
+    SampledHands sample_hands_(float interpolation) const;
 
     bool useAnimation_ = false;
     std::size_t legacyLayerCount_ = 0;

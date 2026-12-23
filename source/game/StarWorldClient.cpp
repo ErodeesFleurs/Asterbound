@@ -37,6 +37,7 @@ import star.collision_block;
 import star.tile_damage;
 import star.game_timers;
 import star.entity;
+import star.damage_types;
 import star.entity_map;
 import star.entity_registry;
 import star.motion_storage;
@@ -1391,6 +1392,19 @@ std::shared_ptr<Entity> WorldClient::entity(EntityId entityId) const {
         return {};
 
     return worldState_.entities->entity(entityId);
+}
+
+std::optional<EntityDamageTeam> WorldClient::entity_damage_team(EntityId id) const {
+    if (!in_world())
+        return {};
+    return worldState_.entities->damage_team(id);
+}
+
+std::expected<void, StarException> WorldClient::for_each_actor(std::optional<RectF> const& bounds,
+                                                               EntityCallback callback) const {
+    if (!in_world())
+        return {};
+    return worldState_.entities->for_each_actor(bounds, callback);
 }
 
 std::expected<void, StarException> WorldClient::add_entity(std::shared_ptr<Entity> const& entity,

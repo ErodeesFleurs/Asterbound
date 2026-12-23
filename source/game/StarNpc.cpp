@@ -1406,30 +1406,22 @@ std::expected<void, StarException> Npc::tick_shared_(float dt) {
     if (!result276)
         return std::unexpected(std::move(result276.error()));
 
-    auto result277 = humanoid();
-    if (!result277)
-        return std::unexpected(std::move(result277.error()));
-    auto result278 = std::move(*result277)
-                         ->set_moving_backwards(movementController_->moving_direction() !=
-                                                movementController_->facing_direction());
-    if (!result278)
-        return std::unexpected(std::move(result278.error()));
-
-    auto result279 = humanoid();
-    if (!result279)
-        return std::unexpected(std::move(result279.error()));
-    std::move(*result279)->set_facing_direction(movementController_->facing_direction());
-    auto result280 = humanoid();
-    if (!result280)
-        return std::unexpected(std::move(result280.error()));
-    std::move(*result280)->set_rotation(movementController_->rotation());
-
-    auto result281 = humanoid();
-    if (!result281)
-        return std::unexpected(std::move(result281.error()));
-    auto result282 = armor_->setup_humanoid(*std::move(*result281), force_nude());
-    if (!result282)
-        return std::unexpected(std::move(result282.error()));
+    // One pose for the native locomotion and equipment pass. The tool tick
+    // below may replace the humanoid, so reacquire before setting hand items.
+    {
+        auto body = humanoid();
+        if (!body)
+            return std::unexpected(std::move(body.error()));
+        auto facing = movementController_->facing_direction();
+        if (auto backwards =
+                (*body)->set_moving_backwards(movementController_->moving_direction() != facing);
+            !backwards)
+            return backwards;
+        (*body)->set_facing_direction(facing);
+        (*body)->set_rotation(movementController_->rotation());
+        if (auto equipped = armor_->setup_humanoid(**body, force_nude()); !equipped)
+            return std::unexpected(std::move(equipped.error()));
+    }
 
     auto result283 = can_use_tool_();
     if (!result283)

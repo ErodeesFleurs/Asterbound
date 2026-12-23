@@ -323,13 +323,12 @@ private:
     encode_persistent_effects_(PersistentEffectCategory const& category);
 
     struct UniqueEffectInstance {
-        UniqueEffectInstance(Root& root, std::shared_ptr<StatusEffectDatabase const> database,
+        UniqueEffectInstance(std::shared_ptr<StatusEffectDatabase const> database,
                              UniqueStatusEffectConfig const& definition,
                              std::shared_ptr<UniqueEffectMetadata> metadata)
             : database(std::move(database)),
               definition(definition),
-              metadata(std::move(metadata)),
-              script(root) {}
+              metadata(std::move(metadata)) {}
 
         // Keep this generation's definition, including its default duration, until removal.
         std::shared_ptr<StatusEffectDatabase const> database;
@@ -338,14 +337,25 @@ private:
         std::shared_ptr<EffectAnimator> animator;
         Directives parentDirectives;
         HashSet<StatModifierGroupId> modifierGroups;
-        StatScript script;
+        std::optional<StatScript> script;
         UniqueEffectMetadataGroup::ElementId metadataId;
         EffectAnimatorGroup::ElementId animatorId = EffectAnimatorGroup::NULL_ELEMENT_ID;
         bool toolUsageSuppressed = false;
         bool active = true;
         bool executing = false;
     };
-    using EffectSnapshot = List<std::shared_ptr<UniqueEffectInstance>>;
+
+    // Membership and order are pinned across both passes. Lua can retire a
+    // member or promote its timer to a persistent effect during either pass.
+    struct EffectSnapshot {
+        List<std::shared_ptr<UniqueEffectInstance>> members;
+        bool hasScripts = false;
+        bool hasTimers = false;
+        bool hasBlockers = false;
+
+        [[nodiscard]] std::expected<void, StarException>
+        tick(StatusController& owner, float dt) const;
+    };
 
     struct DurationWarning {
         String name;

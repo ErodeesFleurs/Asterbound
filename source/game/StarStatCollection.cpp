@@ -67,11 +67,13 @@ StatCollection::create(Json const& config) {
     auto resources = borrow_optional_object(config, "resources");
     if (!resources)
         return std::unexpected(std::move(resources.error()));
-    using ResourceBindingRef = std::reference_wrapper<ResourceBindings::value_type>;
-    List<ResourceBindingRef> orderedBindings;
+    using NamedBinding = std::pair<std::reference_wrapper<String const>,
+                                   std::reference_wrapper<ResourceBinding>>;
+    List<NamedBinding> orderedBindings;
     if (*resources) {
         auto const& entries = (*resources)->get();
         orderedBindings.reserve(entries.size());
+        collection->stats_.balances_.rows.reserve(entries.size());
         collection->resourceBindings_.reserve(entries.size());
         for (auto const& [resourceName, resourceConfig] : entries) {
             auto maximum = read_stat_or_value(resourceConfig, "maxStat", "maxValue");
@@ -91,8 +93,8 @@ StatCollection::create(Json const& config) {
             auto applied = collection->apply_resource_default_(resourceName, *initial);
             if (!applied)
                 return std::unexpected(std::move(applied.error()));
-            auto binding = collection->resourceBindings_.try_emplace(resourceName, *initial).first;
-            orderedBindings.emplace_back(*binding);
+            auto& binding = collection->resourceBindings_.emplace_back(*initial);
+            orderedBindings.emplace_back(std::cref(resourceName), std::ref(binding));
         }
     }
 
@@ -102,9 +104,9 @@ StatCollection::create(Json const& config) {
     // The wire layout is modifier groups, then value and lock for each resource
     // in name order, independent of the configuration's iteration order.
     std::ranges::sort(orderedBindings, {},
-                      [](ResourceBindingRef entry) -> String const& { return entry.get().first; });
-    for (auto entry : orderedBindings) {
-        auto& binding = entry.get().second;
+                      [](NamedBinding const& entry) -> String const& { return entry.first.get(); });
+    for (auto const& entry : orderedBindings) {
+        auto& binding = entry.second.get();
         auto valueAdded = collection->add_net_element(binding.value);
         if (!valueAdded)
             return std::unexpected(std::move(valueAdded.error()));
@@ -196,15 +198,15 @@ std::expected<void, StarException> StatCollection::set_resource_locked(String co
 }
 
 std::expected<void, StarException> StatCollection::reset_resource(String const& resourceName) {
-    if (auto binding = resourceBindings_.find_ref(resourceName))
-        return reset_bound_resource_(resourceName, binding->get());
+    if (auto definition = stats_.resources_.find_ref(resourceName))
+        return reset_bound_resource_(resourceName, resourceBindings_[definition->get().row]);
     // Report the same missing-resource diagnostic as the other resource setters.
     return stats_.set_resource_locked(resourceName, false);
 }
 
 std::expected<void, StarException> StatCollection::reset_all_resources() {
-    for (auto const& [resourceName, binding] : resourceBindings_) {
-        auto reset = reset_bound_resource_(resourceName, binding);
+    for (auto const& [resourceName, definition] : stats_.resources_) {
+        auto reset = reset_bound_resource_(resourceName, resourceBindings_[definition.row]);
         if (!reset)
             return std::unexpected(std::move(reset.error()));
     }
@@ -286,13 +288,12 @@ std::expected<void, StarException> StatCollection::net_elements_need_load(bool) 
     }
     // Applying modifiers can rescale resources. Restore the authoritative value
     // even when that field was unchanged in the delta.
-    for (auto const& [resourceName, binding] : resourceBindings_) {
-        auto valueSet = stats_.set_resource_value(resourceName, binding.value.get());
-        if (!valueSet)
-            return std::unexpected(std::move(valueSet.error()));
-        auto lockSet = stats_.set_resource_locked(resourceName, binding.locked.get());
-        if (!lockSet)
-            return std::unexpected(std::move(lockSet.error()));
+    auto& balances = stats_.balances_;
+    for (std::size_t i = 0; i < resourceBindings_.size(); ++i) {
+        auto const& binding = resourceBindings_[i];
+        auto& resource = balances.rows[i];
+        balances.set(resource, binding.value.get());
+        resource.locked = binding.locked.get();
     }
     return {};
 }
@@ -302,12 +303,14 @@ std::expected<void, StarException> StatCollection::net_elements_need_store() {
         statModifiersNetState_.set_contents(stats_.all_stat_modifier_groups());
         statModifiersDirty_ = false;
     }
-    stats_.for_each_resource([&](String const& resourceName, float value, bool locked) {
-        // Construction adds one binding for every resource; neither set changes afterwards.
-        auto& binding = resourceBindings_.find(resourceName)->second;
-        binding.value.set(value);
-        binding.locked.set(locked);
-    });
+    // Native rows and mirrors share configuration order; wire order is fixed
+    // independently at registration. Each reader keeps its own delta cursor.
+    for (std::size_t i = 0; i < resourceBindings_.size(); ++i) {
+        auto const& resource = stats_.balances_.rows[i];
+        auto& binding = resourceBindings_[i];
+        binding.value.set(resource.value);
+        binding.locked.set(resource.locked);
+    }
     return {};
 }
 

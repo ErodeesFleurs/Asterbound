@@ -35,7 +35,6 @@ namespace Star {
 
 class World;
 class Root;
-class PathController;
 
 struct ActorMovementControllerExceptionTag {
     static constexpr std::string_view name() {
@@ -338,6 +337,31 @@ private:
         bool positiveOnly;
     };
 
+    class Navigation {
+    public:
+        bool pathfinding() const;
+        std::optional<Direction> facing() const;
+        void clear_control();
+        void stop();
+
+        // A probe advances the search but only a control schedules movement.
+        [[nodiscard]] std::expected<std::optional<bool>, StarException>
+        request(ActorMovementController& actor, Vec2F const& target,
+                std::optional<platformer_a_star::Parameters> const& policy,
+                std::optional<bool> run = {});
+        // True when a path step replaced normal movement integration.
+        [[nodiscard]] std::expected<bool, StarException>
+        advance(ActorMovementController& actor, ActorMovementParameters const& parameters,
+                ActorMovementModifiers const& modifiers, float dt);
+    private:
+        struct State;
+        std::shared_ptr<State> state_;
+    };
+
+    [[nodiscard]] std::expected<void, StarException>
+    apply_path_step_(ActorMovementParameters const& parameters, bool run,
+                     std::optional<platformer_a_star::Action> action,
+                     std::optional<Direction> pathFacing);
     [[nodiscard]] std::expected<void, StarException>
     apply_mc_parameters_(ActorMovementParameters const& parameters);
     [[nodiscard]] std::expected<void, StarException>
@@ -382,9 +406,7 @@ private:
 
     std::optional<Vec2F> controlFly_;
 
-    std::optional<std::pair<Vec2F, bool>> controlPathMove_;
-    std::optional<std::pair<Vec2F, bool>> pathMoveResult_;
-    std::unique_ptr<PathController> pathController_;
+    Navigation navigation_;
 
     std::optional<ActorMovementParameters> controlParameters_;
     ActorMovementModifiers controlModifiers_;
