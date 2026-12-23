@@ -267,6 +267,8 @@ add_executable(
   stress_benchmarks.cpp
   stress_save_performance.cpp
   stress_network_performance.cpp
+  stress_factory.cpp
+  stress_city.cpp
   stress_liquid_performance.cpp
   spatial_hash_benchmarks.cpp
   $<TARGET_OBJECTS:star_extern>

@@ -213,6 +213,8 @@ stress_benchmarks -bootconfig "$BOOT" \
 | Question | Measure | Do not infer |
 | --- | --- | --- |
 | Storage or simulation? | `Game/Components/`, `Game/Motion/` vs `Stress/World/LongEntityTick/10000/` | Projection cost is not server tick or rendered frame time. |
+| Parallel flight? | `Stress/World/FlightWave/10000/{1,4}` | Accelerated projectiles, same plan with one or four budget lanes. Compare final `positions` and accepted plan counts before timing; `EntityTickScalar` disables planning instead. |
+| Dense scripted worlds? | `Stress/World/Villagers/64`, `City`, `Factory/{64,128}` | 32 startup ticks excluded, then 240 server updates. No player, TCP, or rendering. Use the dedicated scene settings below. |
 | Native projectile execution? | `Game/ProjectileTick/{Callback,Native}/{0,8}` | 512 scriptless masters at initial speed 0 or 8, 64 ordered updates through expiry selection. Includes movement and spatial publication, not damage resolution, destruction or rendering. |
 | Entity activity filtering? | `Game/Activity/Exhaustive` vs `Indexed` at the same entity and queued death counts. Compare ordered digests, damage and event counts first. | Synthetic mixed capabilities, including index construction; not a full world tick. |
 | Actor perception? | `Game/ActorPerception/{Exhaustive,Indexed}/{8,64}` | Repeated spatial window over 128 monsters and projectiles; compare ordered actor IDs before timing. The smaller actor set fits the neighborhood cache. Excludes Lua selectors and pathfinding. |
@@ -225,6 +227,20 @@ stress_benchmarks -bootconfig "$BOOT" \
 | Network under contention? | `Stress/Network/` with active background worlds; check delivery and slowest-world progress | A final drain outside timing is not sustained throughput. |
 | Save latency? | `Stress/Save/Autosave/` with unchanged and sparse edits; reopen the committed file | Request time is not disk completion or durability. |
 | Lua or native work? | Compare equivalent scalar and batch calls with matching ordered results | Allocation growth is not retained heap size. |
+
+`Villagers` runs 64 human villagers with their AI scripts. For `City`, set
+`ASTERBOUND_STRESS_SCENE=city` and add Arcana to a separate private boot
+configuration. For `Factory`, use `ASTERBOUND_STRESS_SCENE=factory` with
+Ascension Protocol 3.0.0. Select only the named case. Check the live entity
+counts and verified city objects or production batches; a missing workload
+is an error, not an empty-world measurement.
+
+For cases marked `process_time/real_time`, divide `cpu_time` by `real_time`
+to estimate busy logical cores across the process. Use `warm_ticks` and
+`warm_p50_ms`, `warm_p95_ms`, `warm_p99_ms` for server tick latency.
+`owner_allocations_per_tick` is available only in a separate `ASTERBOUND_TRACE`
+run. It counts owner-thread allocation calls over all timed updates (including
+the two startup ticks for projectile workloads), independently of ring retention.
 
 Repeat simulation differentials with the [optional stdexec backend](building.md#optional-nvidiastdexec-execution-backend)
 when changing scheduling. Validate ordering and cancellation before timing.

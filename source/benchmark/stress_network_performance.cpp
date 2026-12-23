@@ -30,8 +30,11 @@ import star.motion_storage;
 import star.net_compatibility;
 import star.net_packets;
 import star.net_packet_socket;
+import star.npc;
+import star.npc_database;
 import star.particle;
 import star.particle_manager;
+import star.performance;
 import star.performance_benchmarks;
 import star.projectile;
 import star.projectile_database;
@@ -64,6 +67,9 @@ struct WorldServerTestAccess {
     }
     static void serial_motion(WorldServer& world) {
         world.motionBatches_ = {};
+    }
+    static void schedule(WorldServer& world, ExecutionRuntime& runtime) {
+        world.motionBatches_ = SimulationBatches(runtime).shared_world();
     }
     static auto motion_counts(WorldServer const& world) {
         auto const& motion = WorldReplayAccess::entities(world).registry().motion();
@@ -135,6 +141,7 @@ struct NetworkStressConfig {
     unsigned backgroundFlights = 64;
     unsigned movingStride = 1;
     unsigned sweepTicks = 100;
+    bool accelerated = false;
 };
 
 bool is_backpressured(StressNetworkMode mode) {
@@ -857,6 +864,11 @@ std::expected<void, StarException> prepare_stress_world(NetworkFixture& fixture,
         R"({"timeToLive":3600,"power":0,"onlyHitTerrain":true,"scripts":[],"periodicActions":[],"actionOnCollide":[],"actionOnReap":[],"actionOnHit":[],"actionOnTimeout":[],"movementSettings":{"collisionEnabled":false,"gravityEnabled":false,"frictionEnabled":false}})");
     if (!projectileConfig)
         return std::unexpected(std::move(projectileConfig.error()));
+    if (config.accelerated) {
+        projectileConfig = projectileConfig->set("acceleration", 4.f);
+        if (!projectileConfig)
+            return std::unexpected(std::move(projectileConfig.error()));
+    }
     for (unsigned i = 0; i < config.entities; ++i) {
         auto projectile = (*projectiles)->create_projectile("grenade", *projectileConfig);
         if (!projectile)
@@ -1161,29 +1173,219 @@ std::expected<void, StarException> close_network_fixture(NetworkFixture& fixture
     return {};
 }
 
+// Read the owner allocation counter directly. Unlike the bounded trace ring,
+// the delta covers the entire timed window, even for Lua-heavy simulations.
+struct TickSamples {
+    using Clock = std::chrono::steady_clock;
+    std::vector<Clock::duration> times;
+    std::uint64_t allocations = 0;
+
+    explicit TickSamples(benchmark::State const& state) {
+        times.reserve(static_cast<std::size_t>(state.max_iterations));
+    }
+
+    std::expected<void, StarException> advance(WorldServer& world) {
+        auto before = Performance::allocations;
+        auto start = Clock::now();
+        auto result = world.update(STRESS_DT);
+        times.push_back(Clock::now() - start);
+        allocations += Performance::allocations - before;
+        return result;
+    }
+
+    void report(benchmark::State& state, std::size_t startup) {
+        auto ms = [](auto d) { return std::chrono::duration<double, std::milli>(d).count(); };
+        auto warm = std::span(times).subspan(startup);
+        if (startup)
+            state.counters["startup_max_ms"] =
+                ms(std::ranges::max(std::span(times).first(startup)));
+        std::ranges::sort(warm);
+        state.counters["warm_ticks"] = double(warm.size());
+        state.counters["warm_p50_ms"] = ms(warm[(warm.size() - 1) / 2]);
+        state.counters["warm_p95_ms"] = ms(warm[(warm.size() * 95 - 1) / 100]);
+        state.counters["warm_p99_ms"] = ms(warm[(warm.size() * 99 - 1) / 100]);
+        state.counters["warm_max_ms"] = ms(warm.back());
+        if (Performance::enabled)
+            state.counters["owner_allocations_per_tick"] = double(allocations) / times.size();
+    }
+};
+
+}  // namespace
+
+std::expected<void, StarException> StressScene::place_floors(Root& root, int left, int width,
+                                                             int bottom, int pitch, unsigned rows) {
+    auto materials = root.content().get<MaterialDatabase>();
+    if (!materials)
+        return std::unexpected(std::move(materials.error()));
+    auto dirt = (*materials)->material_id("dirt");
+    if (!dirt)
+        return std::unexpected(std::move(dirt.error()));
+    PlaceMaterial floor{TileLayer::Foreground, *dirt, MaterialHue(0), TileCollisionOverride::Block};
+    for (unsigned row = 0; row < rows; ++row) {
+        int y = bottom + int(row) * pitch;
+        // Empty worlds need a backing tile before contiguous blocks can attach.
+        auto tile = world->modify_server_tile({left, y}, true);
+        if (!tile)
+            return std::unexpected(std::move(tile.error()));
+        if (!*tile)
+            return std::unexpected(StarException("Scene floor tile unavailable"));
+        (*tile)->get().background = STRUCTURE_MATERIAL_ID;
+        for (int x = left; x < left + width; ++x) {
+            auto placed = world->modify_tile({x, y}, floor, false);
+            if (!placed)
+                return std::unexpected(std::move(placed.error()));
+            if (!*placed)
+                return std::unexpected(
+                    StarException::format("Scene floor rejected at {},{}", x, y));
+        }
+    }
+    return {};
+}
+
+namespace {
+
+enum class Population { Villagers, Factory, City };
+
+std::expected<void, StarException> prepare_villagers(StressScene& scene, Root& root,
+                                                     unsigned count) {
+    if (auto floors = scene.place_floors(root, 936, 112, 944, 12, count / 16); !floors)
+        return floors;
+    auto npcs = root.content().get<NpcDatabase>();
+    if (!npcs)
+        return std::unexpected(std::move(npcs.error()));
+    scene.region = RectI(928, 928, 1056, 1024);
+    auto& world = *scene.world;
+    // Four walkable floors; retain the normal human village behavior scripts.
+    for (unsigned i = 0; i < count; ++i) {
+        int y = 944 + int(i / 16) * 12;
+        auto variant =
+            (*npcs)->generate_npc_variant("human", "villager", 1, 1234 + i, JsonObject{});
+        if (!variant)
+            return std::unexpected(std::move(variant.error()));
+        if (variant->scripts.empty())
+            return std::unexpected(StarException("Villager workload requires AI scripts"));
+        auto npc = (*npcs)->create_npc(std::move(*variant));
+        if (!npc)
+            return std::unexpected(std::move(npc.error()));
+        (*npc)->set_position({float(968 + (i % 16) * 3), float(y + 4)});
+        if (auto added = world.add_entity(*npc); !added)
+            return added;
+    }
+    return {};
+}
+
+std::expected<void, StarException> run_population(benchmark::State& state, StressScene& scene,
+                                                  Population population, unsigned count) {
+    auto& world = *scene.world;
+    world.set_spawning_enabled(false);
+    if (auto result = world.set_fidelity(WorldServerFidelity::High); !result)
+        return result;
+    auto active = world.signal_region(scene.region);
+    if (!active)
+        return std::unexpected(std::move(active.error()));
+    for (unsigned i = 0; i < 32; ++i)
+        if (auto result = world.update(STRESS_DT); !result)
+            return result;
+    TickSamples samples(state);
+    unsigned tick = 0;
+    for (auto _ : state) {
+        if (tick++ % 60 == 0) {
+            state.PauseTiming();
+            active = world.signal_region(scene.region);
+            state.ResumeTiming();
+            if (!active)
+                return std::unexpected(std::move(active.error()));
+        }
+        if (auto result = samples.advance(world); !result)
+            return result;
+    }
+    samples.report(state, 0);
+    std::size_t npcs = 0, objects = 0;
+    auto const& entities = WorldReplayAccess::entities(world);
+    auto counted = entities.for_each_live(
+        [&](EntityHandle, auto const& owner) -> std::expected<void, StarException> {
+            npcs += owner->entity_type() == EntityType::Npc;
+            objects += owner->entity_type() == EntityType::Object;
+            return {};
+        });
+    if (!counted)
+        return counted;
+    state.counters["entities"] = double(entities.size());
+    state.counters["npcs"] = double(npcs);
+    state.counters["objects"] = double(objects);
+    if (population == Population::Villagers) {
+        if (npcs != count)
+            return std::unexpected(
+                StarException::format("Retained {} of {} villagers", npcs, count));
+    } else {
+        auto validated = scene.validate();
+        if (!validated)
+            return std::unexpected(std::move(validated.error()));
+        state.counters[population == Population::City ? "city_objects" : "factory_batches"] =
+            double(*validated);
+    }
+    return {};
+}
+
+void benchmark_population(benchmark::State& state, PerformanceBenchmarkSession& session,
+                          Population population) {
+    StressScene scene;
+    auto& root = session.root;
+    auto count = population == Population::City ? 0u : static_cast<unsigned>(state.range(0));
+    auto prepare = [&]() -> std::expected<void, StarException> {
+        if (population == Population::City)
+            return prepare_stress_city(scene, root);
+        NetworkFixture fixture;
+        auto result = prepare_empty_stress_world(fixture, root, StressNetworkMode::Entities);
+        scene.world = std::move(fixture.world);
+        if (!result)
+            return result;
+        if (population == Population::Factory)
+            return prepare_stress_factory(scene, root, count);
+        return prepare_villagers(scene, root, count);
+    };
+    auto result =
+        prepare().and_then([&] { return run_population(state, scene, population, count); });
+    if (!result)
+        session.fail(state, result.error());
+    if (scene.world)
+        if (auto closed = scene.world->close(); !closed)
+            session.fail(state, closed.error());
+}
+
 // One invocation per scale gives ASTERBOUND_TRACE exactly the measured ticks,
 // including the first update but no client bootstrap or replication traffic.
 void benchmark_entity_tick(benchmark::State& state, PerformanceBenchmarkSession& session,
-                           bool serial = false, unsigned movingStride = 1) {
+                           bool serial = false, unsigned movingStride = 1, unsigned lanes = 0) {
     NetworkStressConfig config{StressNetworkMode::Entities, 0,
                                static_cast<unsigned>(state.range(0))};
     config.movingStride = movingStride;
     config.sweepTicks = static_cast<unsigned>(state.max_iterations);
+    // Keep the range partition, arithmetic and preparation policy identical.
+    // One admitted lane suppresses helpers, not the motion plan itself.
+    std::optional<ExecutionRuntime> runtime;
+    std::optional<WorldBudget::Turn> turn;
+    if (lanes) {
+        runtime.emplace("flight wave", lanes);
+        turn.emplace(runtime->world_budget(), true, std::stop_token{});
+        config.accelerated = true;
+        auto seconds = config.sweepTicks * STRESS_DT;
+        config.sweepTicks +=
+            unsigned(std::ceil(2 * seconds * (seconds + STRESS_DT) / (40 * STRESS_DT)));
+    }
     NetworkFixture fixture;
     fixture.presence.reserve(config.entities);
     auto result = prepare_stress_world(fixture, session.root, config);
     if (result) {
         if (serial)
             WorldServerTestAccess::serial_motion(*fixture.world);
+        if (runtime)
+            WorldServerTestAccess::schedule(*fixture.world, *runtime);
         std::size_t prepared = 0, accepted = 0, direct = 0, reused = 0;
-        using Clock = std::chrono::steady_clock;
-        std::vector<Clock::duration> durations;
-        durations.reserve(static_cast<std::size_t>(state.max_iterations));
+        TickSamples samples(state);
         for (auto _ : state) {
             (void)_;
-            auto start = Clock::now();
-            result = fixture.world->update(STRESS_DT);
-            durations.push_back(Clock::now() - start);
+            result = samples.advance(*fixture.world);
             if (!result) {
                 session.fail(state, result.error());
                 break;
@@ -1198,19 +1400,7 @@ void benchmark_entity_tick(benchmark::State& state, PerformanceBenchmarkSession&
         if (result) {
             // Keep both startup ticks in the end-to-end trace. Sector
             // activation follows the first entity update in this fixture.
-            if (durations.size() > 2) {
-                auto milliseconds = [](auto d) {
-                    return std::chrono::duration<double, std::milli>(d).count();
-                };
-                state.counters["startup_max_ms"] =
-                    milliseconds(std::max(durations[0], durations[1]));
-                auto warm = std::span(durations).subspan(2);
-                std::ranges::sort(warm);
-                state.counters["warm_p50_ms"] = milliseconds(warm[(warm.size() - 1) / 2]);
-                state.counters["warm_p95_ms"] = milliseconds(warm[(warm.size() * 95 - 1) / 100]);
-                state.counters["warm_max_ms"] = milliseconds(warm.back());
-                state.counters["warm_p99_ms"] = milliseconds(warm[(warm.size() * 99 - 1) / 100]);
-            }
+            samples.report(state, 2);
             state.counters["planned"] = double(prepared);
             state.counters["reused"] = double(reused);
             if (!serial && movingStride != 1 && !reused)
@@ -1218,6 +1408,9 @@ void benchmark_entity_tick(benchmark::State& state, PerformanceBenchmarkSession&
             state.counters["accepted"] = double(accepted);
             state.counters["direct"] = double(direct);
             state.counters["scalar"] = double(state.iterations() * config.entities - accepted);
+            if (lanes && !accepted)
+                session.fail(state, "Accelerated workload did not consume any plans");
+            std::uint64_t digest = 14695981039346656037ull;
             for (unsigned i = 0; i < config.entities; ++i) {
                 auto entity = fixture.world->entity(fixture.presence[i]);
                 auto start = stress_entity_position(config.mode, i, config.entities);
@@ -1231,7 +1424,11 @@ void benchmark_entity_tick(benchmark::State& state, PerformanceBenchmarkSession&
                                                             state.iterations())));
                     break;
                 }
+                auto position = entity->position();
+                for (auto coordinate : {position[0], position[1]})
+                    digest = (digest ^ std::bit_cast<std::uint32_t>(coordinate)) * 1099511628211ull;
             }
+            state.SetLabel(std::format("positions={:016x}", digest));
         }
     } else {
         session.fail(state, result.error());
@@ -1696,6 +1893,28 @@ void benchmark_network_stress(benchmark::State& state, PerformanceBenchmarkSessi
 
 std::expected<void, StarException>
 register_stress_network_benchmarks(PerformanceBenchmarkSession& session) {
+    auto population = [&](auto name, Population kind) {
+        auto& registered =
+            *benchmark::RegisterBenchmark(name, [&session, kind](benchmark::State& state) {
+                benchmark_population(state, session, kind);
+            });
+        if (kind != Population::City)
+            registered.Arg(64);
+        if (kind == Population::Factory)
+            registered.Arg(128);
+        registered.Iterations(240)->MeasureProcessCPUTime()->UseRealTime()->Unit(
+            benchmark::kMillisecond);
+    };
+    population("Stress/World/Villagers", Population::Villagers);
+    if (auto scene = std::getenv("ASTERBOUND_STRESS_SCENE")) {
+        if (std::string_view(scene) == "city")
+            population("Stress/World/City", Population::City);
+        else if (std::string_view(scene) == "factory")
+            population("Stress/World/Factory", Population::Factory);
+        else
+            return std::unexpected(
+                StarException("ASTERBOUND_STRESS_SCENE must be city or factory"));
+    }
     auto registerScenario = [&session](auto name, StressNetworkMode mode, unsigned entities,
                                        std::initializer_list<unsigned> clientCounts) {
         auto& registered = *benchmark::RegisterBenchmark(name, [&session, mode,
@@ -1705,7 +1924,8 @@ register_stress_network_benchmarks(PerformanceBenchmarkSession& session) {
         });
         for (unsigned clients : clientCounts)
             registered.Arg(static_cast<std::int64_t>(clients));
-        registered.Iterations(1)->UseRealTime()->Unit(benchmark::kMillisecond);
+        registered.Iterations(1)->MeasureProcessCPUTime()->UseRealTime()->Unit(
+            benchmark::kMillisecond);
     };
     registerScenario("Stress/Network/Clients", StressNetworkMode::Clients, 64, {4, 16, 64, 128});
     registerScenario("Stress/Network/FastMovement", StressNetworkMode::FastMovement, 64,
@@ -1808,14 +2028,27 @@ register_stress_network_benchmarks(PerformanceBenchmarkSession& session) {
                                      })
             ->Arg(10000)
             ->Iterations(100)
+            ->MeasureProcessCPUTime()
             ->UseRealTime()
             ->Unit(benchmark::kMillisecond);
+    benchmark::RegisterBenchmark("Stress/World/FlightWave",
+                                 [&session](benchmark::State& state) {
+                                     benchmark_entity_tick(state, session, false, 1,
+                                                           static_cast<unsigned>(state.range(1)));
+                                 })
+        ->Args({10000, 1})
+        ->Args({10000, 4})
+        ->Iterations(242)
+        ->MeasureProcessCPUTime()
+        ->UseRealTime()
+        ->Unit(benchmark::kMillisecond);
     benchmark::RegisterBenchmark("Stress/World/LongEntityTick",
                                  [&session](benchmark::State& state) {
                                      benchmark_entity_tick(state, session);
                                  })
         ->Arg(10000)
         ->Iterations(502)
+        ->MeasureProcessCPUTime()
         ->UseRealTime()
         ->Unit(benchmark::kMillisecond);
     auto& ticks = *benchmark::RegisterBenchmark("Stress/World/EntityTick",
@@ -1837,7 +2070,7 @@ register_stress_network_benchmarks(PerformanceBenchmarkSession& session) {
         ticks.Arg(count);
         scalar.Arg(count);
     }
-    entities.Iterations(1)->UseRealTime()->Unit(benchmark::kMillisecond);
+    entities.Iterations(1)->MeasureProcessCPUTime()->UseRealTime()->Unit(benchmark::kMillisecond);
     ticks.Iterations(ENTITY_TICKS)->UseRealTime()->Unit(benchmark::kMillisecond);
     return {};
 }
