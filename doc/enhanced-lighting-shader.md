@@ -23,12 +23,14 @@ The equivalent keys in the client's persistent configuration are:
   "waterRefractionStrength": 1.0,
   "waterShadowStrength": 0.45,
   "waterSpecularStrength": 0.6,
+  "sunFollowsSky": true,
   "waterShadowDirection": [-0.6, 0.8]
 }
 ```
 
 Reflection, specular and shadow strengths range from 0 to 1; refraction ranges
-from 0 to 2. The shadow direction points toward the light, with finite components
+from 0 to 2. Set `sunFollowsSky` to `false` to override the shared solar direction
+for terrain, water and post-processing. The direction points toward the light, with finite components
 in [-1,1] and nonzero length. These strengths control individual contributions;
 disable `waterEffects` to restore the entire original liquid rendering path.
 
@@ -114,11 +116,39 @@ pixels with `floor((pixel - terrainOffset) / terrainScale)`, bounds-check
 against `textureSize(terrain, 0)` and use `texelFetch`. Alpha in `[-1, 2)`
 denotes open terrain. This is tile occupancy, not sprite coverage or depth.
 
+For `postProcess: true` effects, any of the following options injects
+`STAR_WORLD_ENVIRONMENT` and the environment uniforms. Guard references with
+`#ifdef STAR_WORLD_ENVIRONMENT` for older clients. Coordinates use bottom-left
+main-scene pixels, not a reduced pass's `gl_FragCoord`.
+
+- `worldEnvironmentInput`: `starSky.rgb` is linear sky color; `.w` is nonzero
+  only with primary-world data. `starSun.xy` points toward the light, `.zw`
+  are daylight and sky alpha. `starView.xy` is the camera's lower-left tile
+  position, `.z` pixels per tile, `.w` presentation seconds modulo 64.
+- `worldLightInput`: `starWorldInputs.x` is the light multiplier (zero when
+  absent). Sample `starLightMap` at `(pixel - starLightTransform.xy) /
+  starLightTransform.zw` in texels. This is lighting, not emissive albedo.
+- `worldLiquidInput`: when `starWorldInputs.y` is nonzero, use the same formula
+  with `starLiquidTransform` and floor to a cell. Bounds-check before fetching
+  `starLiquidMap` (fill, surface, liquid ID, shore distance), `starLiquidOptics`
+  (RGB absorption, reflectivity) and `starLiquidGeometry` (occlusion and shape).
+  Negative surface means absorption only, not an open interface. Match the
+  coverage test in `surface_receiver.glsl`.
+- `worldOcclusionInput`: `starWorldInputs.z` indicates a current sprite mask;
+  `starOcclusionMap.r` is coverage at screen UV. Cached shadows need not
+  regenerate the mask every frame.
+- `worldShadowInput`: `starWorldInputs.w` indicates current terrain visibility.
+  Fetch `starShadowMap.rgb` at `floor(uv * size) + starShadowScroll.xy`,
+  wrapping by the actual shadow texture size. This includes local lights.
+
+These requests do not enable surface features or force additional world
+passes. Missing inputs have zero availability; do not sample them.
+
 ## Limits
 
 Reflections fade at capture boundaries and cannot reveal offscreen objects.
 Unknown, offscreen or sealed surfaces suppress reflections. Sprite masks cover
-only the viewport. There are no caustics or recursive light bounces.
+only the viewport. The base renderer does not add caustics or recursive light bounces.
 
 Compare a shallow bank, deep and enclosed pools, mixed liquids, a foreground
 obstacle and an object above the waterline under identical lighting. See

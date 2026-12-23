@@ -1195,6 +1195,11 @@ struct Effect {
         std::uint32_t textureIndex, offsetUniform, scaleUniform;
     };
     std::optional<SurfaceInput> surfaceInput;
+    struct WorldInputs {
+        std::uint32_t offset;
+        bool light, liquid, occlusion, shadow;
+    };
+    std::optional<WorldInputs> worldInputs;
     bool cacheableOutput = false;
     bool readsScrollingShadows = false;
     std::uint32_t outputOffset = 0;
@@ -1781,6 +1786,15 @@ struct VulkanRenderer::State {
         std::shared_ptr<GpuImage> foreground;
         std::optional<Vec2F> offset, scale;
     } worldSurface;
+    struct WorldFrame {
+        Vec4F sun{}, sky{}, view{};
+        bool water = false;
+    } worldFrame;
+    struct WorldUniforms {
+        Vec4F sun, sky, view, lightTransform, liquidTransform, availability, shadowScroll;
+    };
+    WorldUniforms bind_world_inputs(Effect::WorldInputs const& inputs,
+                                    std::shared_ptr<GpuImage> const& whiteImage);
     std::optional<std::reference_wrapper<Target>> copyTarget;
     bool copying = false;
     TexturePtr white;
@@ -2802,6 +2816,28 @@ Result<void> VulkanRenderer::State::load_effect(String const& name, Json const& 
         effect->surfaceInput = Effect::SurfaceInput{terrain->second.binding - 1,
                                                     offset->second.offset, scale->second.offset};
     }
+    if (*postProcess) {
+        JSON_REQUIRE(environment, definition.get<bool>("worldEnvironmentInput", false));
+        JSON_REQUIRE(light, definition.get<bool>("worldLightInput", false));
+        JSON_REQUIRE(liquid, definition.get<bool>("worldLiquidInput", false));
+        JSON_REQUIRE(occlusion, definition.get<bool>("worldOcclusionInput", false));
+        JSON_REQUIRE(shadow, definition.get<bool>("worldShadowInput", false));
+        if (*environment || *light || *liquid || *occlusion || *shadow) {
+            effect->worldInputs = Effect::WorldInputs{effect->uniformSize, *light, *liquid,
+                                                       *occlusion, *shadow};
+            static_assert(sizeof(WorldUniforms) == 7 * 16);
+            declarations += "#define STAR_WORLD_ENVIRONMENT 1\n";
+            for (auto field : {"starSun", "starSky", "starView", "starLightTransform",
+                               "starLiquidTransform", "starWorldInputs", "starShadowScroll"}) {
+                if (!uniformNames.emplace(std::string_view(field)).second)
+                    return std::unexpected(ShaderIncompatible::format(
+                        "Duplicate Vulkan world uniform '{}'", field));
+                declarations += std::format("layout(offset={}) vec4 {};\n", effect->uniformSize,
+                                            field);
+                effect->uniformSize += 16;
+            }
+        }
+    }
     effect->outputOffset = effect->uniformSize;
     declarations += std::
         format("layout(offset={}) vec4 starColorState;\nlayout(offset={}) vec4 starOutput;\n}};\n",
@@ -2831,6 +2867,22 @@ vec4 starVertexColor(vec4 c) { return vec4(starColorState.x!=0.0?starSrgbToLinea
                                     "#define STAR_WORLD_EMISSION_INPUT 1\n",
                                     binding++, uniform.utf8());
         effect->emissionReader = true;
+    }
+    if (auto const& inputs = effect->worldInputs) {
+        // Keep in descriptor order with bind_world_inputs. Optional maps do not
+        // require framebuffer declarations (or force a surface pass to run).
+        for (auto [enabled, sampler] :
+             {std::pair{inputs->light, "starLightMap"}, {inputs->liquid, "starLiquidMap"},
+              {inputs->liquid, "starLiquidOptics"}, {inputs->liquid, "starLiquidGeometry"},
+              {inputs->occlusion, "starOcclusionMap"}, {inputs->shadow, "starShadowMap"}}) {
+            if (!enabled)
+                continue;
+            if (!uniformNames.emplace(std::string_view(sampler)).second)
+                return std::unexpected(ShaderIncompatible::format(
+                    "Duplicate Vulkan world sampler '{}'", sampler));
+            declarations += std::format("layout(set=0,binding={}) uniform sampler2D {};\n",
+                                        binding++, sampler);
+        }
     }
     if (effect->uniformSize > device->properties.limits.maxUniformBufferRange ||
         binding - 1 > device->properties.limits.maxPerStageDescriptorSamplers)
@@ -2913,7 +2965,10 @@ vec4 starVertexColor(vec4 c) { return vec4(starColorState.x!=0.0?starSrgbToLinea
         worldEmission = {};
         worldEmissionReady = false;
         worldSurface = {};
+        worldFrame = {};
     }
+    if (name == "water")
+        worldFrame.water = false;
     if (auto saved = retainedValues.extract(name)) {
         for (auto& [key, value] : saved.mapped()) {
             auto param = effect->parameters.find(key);
@@ -3044,6 +3099,7 @@ void VulkanRenderer::State::install_targets(Json const& definition,
     worldEmission = {};
     worldEmissionReady = false;
     worldSurface = {};
+    worldFrame = {};
     reset_framebuffer_inputs();
     config = definition;
     currentEffect = "internal";
@@ -3408,6 +3464,78 @@ Result<VkPipeline> VulkanRenderer::State::pipeline(Effect& effect, PipelineKey k
     return handle;
 }
 
+VulkanRenderer::State::WorldUniforms
+VulkanRenderer::State::bind_world_inputs(Effect::WorldInputs const& inputs,
+                                          std::shared_ptr<GpuImage> const& whiteImage) {
+    WorldUniforms data{worldFrame.sun, worldFrame.sky, worldFrame.view, {}, {}, {}, {}};
+    if (!inputs.light && !inputs.liquid && !inputs.occlusion && !inputs.shadow)
+        return data;
+    auto source = [&](String const& name, bool valid) -> Effect const* {
+        if (!valid)
+            return nullptr;
+        auto it = effects.find(name);
+        return it == effects.end() ? nullptr : it->second.get();
+    };
+    // Read the primary pass's live bindings, not just this frame's uploads:
+    // unchanged lightmaps and shadow cache generations can span many frames.
+    auto world = source("world", worldFrame.sky.w() > 0);
+    auto water = source("water", worldFrame.water);
+    auto parameter = []<typename T>(Effect const* pass, String const& name, T fallback) {
+        if (pass) {
+            auto it = pass->parameters.find(name);
+            if (it != pass->parameters.end() && it->second.value)
+                if (auto p = std::get_if<T>(&*it->second.value))
+                    return *p;
+        }
+        return fallback;
+    };
+    auto bind = [&](Effect const* pass, String const& name) {
+        if (pass) {
+            auto it = pass->textures.find(name);
+            if (it != pass->textures.end() && it->second.image) {
+                sampledImages.push_back(it->second.image);
+                return true;
+            }
+        }
+        sampledImages.push_back(whiteImage);
+        return false;
+    };
+    auto geometry = [&](Effect const* pass, String const& offset, String const& scale) {
+        auto p = parameter(pass, offset, Vec2F{});
+        auto s = parameter(pass, scale, Vec2F{});
+        return Vec4F(p.x(), p.y(), s.x(), s.y());
+    };
+    if (inputs.light) {
+        auto pass = parameter(world, "lightMapEnabled", false) ? world : nullptr;
+        data.lightTransform = geometry(pass, "lightMapOffset", "lightMapScale");
+        if (bind(pass, "lightMap") && data.lightTransform.z() > 0 && data.lightTransform.w() > 0)
+            data.availability[0] = parameter(pass, "lightMapMultiplier", 1.0f);
+    }
+    if (inputs.liquid) {
+        data.liquidTransform = geometry(water, "surfaceMapOffset", "surfaceMapScale");
+        bool liquid = bind(water, "liquidMap");
+        bool optics = bind(water, "liquidOptics");
+        bool shape = bind(water, "occlusionMap");
+        if (liquid && optics && shape && data.liquidTransform.z() > 0 && data.liquidTransform.w() > 0)
+            data.availability[1] = 1;
+    }
+    if (inputs.occlusion) {
+        auto pass = worldSurface.foreground ? world : water;
+        if (bind(parameter(pass, "spriteOcclusionEnabled", false) ? pass : nullptr,
+                 "spriteOcclusionMap"))
+            data.availability[2] = 1;
+    }
+    if (inputs.shadow) {
+        bool ready = worldSurface.foreground && parameter(world, "terrainShadowEnabled", false);
+        if (bind(ready ? world : nullptr, "shadowMap")) {
+            auto scroll = parameter(world, "shadowScroll", Vec2F{});
+            data.shadowScroll = Vec4F(scroll.x(), scroll.y(), 0, 0);
+            data.availability[3] = 1;
+        }
+    }
+    return data;
+}
+
 Result<void> VulkanRenderer::State::draw(std::shared_ptr<Geometry> const& geometry,
                                          Mat3F const& transform, bool retained,
                                          std::optional<RingSlice> generated) {
@@ -3421,6 +3549,8 @@ Result<void> VulkanRenderer::State::draw(std::shared_ptr<Geometry> const& geomet
         return std::unexpected(std::move(destination.error()));
     auto& frame = active->get();
     frame.time_group(effect->timingGroup);
+    if (effect->timingGroup == &GpuTimings::water)
+        worldFrame.water = true;
     auto& target = destination->get();
     bool alpha = !target.resolve->opaque;
     bool writeEmission = effect->emissionWriter && effect->emissionWriter->enabled;
@@ -3495,6 +3625,9 @@ Result<void> VulkanRenderer::State::draw(std::shared_ptr<Geometry> const& geomet
                 readSurface ? worldSurface.foreground : whiteImage;
         if (effect->emissionReader)
             images.push_back(readEmission ? worldEmission.resolve : whiteImage);
+        std::optional<WorldUniforms> environment;
+        if (effect->worldInputs)
+            environment = bind_world_inputs(*effect->worldInputs, whiteImage);
         bool whitePrepared = false;
         for (auto const& image : images) {
             if (image == target.color || image == target.resolve)
@@ -3520,6 +3653,8 @@ Result<void> VulkanRenderer::State::draw(std::shared_ptr<Geometry> const& geomet
         put(effect->outputOffset, Vec4F(linearInputs ? 1.0f : 0.0f, readEmission ? 1.0f : 0.0f,
                                         frameSeconds, readSurface ? 1.0f : 0.0f));
         put(effect->outputOffset + 16, outputTransform);
+        if (environment)
+            put(effect->worldInputs->offset, *environment);
         for (auto const& [name, parameter] : effect->parameters) {
             if (!parameter.value)
                 continue;
@@ -4004,6 +4139,16 @@ Result<void> VulkanRenderer::load_effect_config(String const& name, Json const& 
 Result<void> VulkanRenderer::set_effect_parameter(String const& name,
                                                   RenderEffectParameter const& value) {
     auto effect = state_->effects.at(state_->currentEffect);
+    if (state_->currentEffect == "world") {
+        if (auto vector = std::get_if<Vec4F>(&value)) {
+            if (name == "postSun")
+                state_->worldFrame.sun = *vector;
+            else if (name == "postSky")
+                state_->worldFrame.sky = *vector;
+            else if (name == "postView")
+                state_->worldFrame.view = *vector;
+        }
+    }
     if (effect->emissionWriter && name == "worldEmissionEnabled") {
         if (!std::holds_alternative<bool>(value))
             return std::unexpected(RendererException("worldEmissionEnabled requires a bool"));
@@ -4564,6 +4709,7 @@ Result<void> VulkanRenderer::start_frame() {
     state.output.reset();
     state.worldEmissionReady = false;
     state.worldSurface = {};
+    state.worldFrame = {};
     auto& frame = *state.frames[state.frameIndex];
     RENDER_REQUIRE(frame.reset(state.gpuTimings));
     auto& device = *state.device;

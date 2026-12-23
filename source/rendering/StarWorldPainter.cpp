@@ -365,8 +365,19 @@ void WorldPainter::update(float dt) {
 }
 
 struct WorldPainter::LightingPass {
+    struct Sunlight {
+        Vec2F direction;
+        float daylight;
+    };
+    struct Environment {
+        Sunlight sun;
+        Sunlight shadow;
+        float time;
+    };
+
     TilePainter::LightmapUploads& uploads;
     LightTextureState& state;
+    Environment const& environment;
     Vec2F offset;
     bool active;
     bool enabled;
@@ -651,20 +662,43 @@ WorldPainter::render_(WorldRenderData const& renderData,
     bool const reflectWater =
         surfaceWater && (!cullPasses || (waterReflectionStrength_ > 0.0f &&
                                          tilePainter_->has_surface_reflection()));
-    bool const shadowSource = !cullPasses || renderData.skyRenderData.dayLevel > 0.0f ||
+    // Match SkyRenderData::visit_orbiters: from screen center toward the sun,
+    // with +Y up. Airless worlds still have a sun even when skyAlpha is zero.
+    auto const& sky = renderData.skyRenderData;
+    bool const tracking = sunFollowsSky_ && (sky.type == SkyType::Atmospheric ||
+                                             sky.type == SkyType::Atmosphereless);
+    LightingPass::Sunlight const sun{
+        tracking ? Vec2F::with_angle(sky.orbitAngle) : waterShadowDirection_,
+        std::clamp(sky.dayLevel, 0.0f, 1.0f)};
+    // The water harmonics and world-anchored post effects share presentation
+    // time, which freezes while paused and does not advance the simulation.
+    LightingPass::Environment environment{sun, sun,
+                                           static_cast<float>(std::fmod(sky.epochTime, 64.0))};
+    bool const shadowSource = !cullPasses || sun.daylight > 0.0f ||
                               (lightingEnabled && renderData.surfaceLightEmitterCount != 0);
-    shadowReady_ =
-        terrainReceives && terrainShadows_ && waterShadowStrength_ > 0.0f &&
-        (renderData.skyRenderData.dayLevel > 0.0f || renderData.surfaceLightEmitterCount);
+    shadowReady_ = terrainReceives && terrainShadows_ && waterShadowStrength_ > 0.0f &&
+                   (sun.daylight > 0.0f || renderData.surfaceLightEmitterCount);
     bounceReady_ = terrainReceives && terrainBounce_ && renderData.surfaceLightEmitterCount != 0;
     bool const cacheShadows =
         shadowReady_ && cullPasses && renderer_->can_cache_terrain_pass(false);
     bool const cacheBounce = bounceReady_ && cullPasses && renderer_->can_cache_terrain_pass(true);
+    if (cacheShadows) {
+        // Quantize only the retained target. Use the same sample for damage
+        // and drawing so a partial update cannot mix two different ray fans.
+        // At four tiles of reach, half a step moves the tip < 1/128 tile.
+        constexpr float ANGLE_STEP = 2 * std::numbers::pi_v<float> / 2048;
+        auto& shadow = environment.shadow;
+        shadow.daylight = std::round(sun.daylight * 255.0f) / 255.0f;
+        if (tracking)
+            shadow.direction = shadow.daylight > 0.0f
+                                   ? Vec2F::with_angle(std::round(sky.orbitAngle / ANGLE_STEP) *
+                                                       ANGLE_STEP)
+                                   : waterShadowDirection_;
+    }
     // With unified terrain receivers, water reads visibility from the shadow
     // target. Only its daylight specular term still traces independent rays.
     bool const waterMask = surfaceWater && waterShadowStrength_ > 0.0f && shadowSource &&
-                           (!cacheShadows || (waterSpecularStrength_ > 0.0f &&
-                                              renderData.skyRenderData.dayLevel > 0.0f));
+                           (!cacheShadows || (waterSpecularStrength_ > 0.0f && sun.daylight > 0.0f));
     auto const size = camera_.screen_size();
     auto const screenMin = camera_.world_screen_rect().min();
     auto const width = renderData.geometry.width();
@@ -722,14 +756,15 @@ WorldPainter::render_(WorldRenderData const& renderData,
             enabled && (state.revision != renderData.lightMapRevision ||
                         state.liquidRevision != uploads.liquidRevision || previewsChanged);
         uploads.count += upload;
-        return LightingPass{uploads, state, lightOffset, active, enabled, previewsChanged, upload};
+        return LightingPass{uploads, state, environment, lightOffset, active, enabled,
+                            previewsChanged, upload};
     };
     auto const world = plan(worldLight_, true);
     auto const reflection = plan(reflectionLight_, reflectWater);
     auto const water = plan(waterLight_, surfaceWater);
     auto dirty = terrain_damage_(world, reuseShadows, cacheBounce && hadBounce && sameRegion);
     if (shadowReady_ || waterMask) {
-        bool const localOnly = cacheShadows && renderData.skyRenderData.dayLevel <= 0.0f;
+        bool const localOnly = cacheShadows && sun.daylight <= 0.0f;
         if (auto result = update_casters_(renderData, dirty, localOnly); !result)
             return result;
     } else {
@@ -777,6 +812,21 @@ WorldPainter::render_(WorldRenderData const& renderData,
                     return result;
             if (auto result = setup_world_surface_(world, spriteMask); !result)
                 return result;
+
+            // These inputs belong to the primary world, not worldReflection.
+            // Publish even with native surface lighting off or an unchanged sky.
+            Vec4F const postSun(sun.direction.x(), sun.direction.y(), sun.daylight, sky.skyAlpha);
+            if (auto result = renderer_->set_effect_parameter("postSun", postSun); !result)
+                return result;
+            auto const skyColor = (sky.topRectColor.to_linear().to_rgb_f() +
+                                   sky.bottomRectColor.to_linear().to_rgb_f()) * 0.5f;
+            if (auto result = renderer_->set_effect_parameter("postSky", Vec4F(skyColor, 1.0f));
+                !result)
+                return result;
+            Vec4F const postView(screenMin.x(), screenMin.y(), worldScale_, environment.time);
+            if (auto result = renderer_->set_effect_parameter("postView", postView); !result)
+                return result;
+
             if (shadowReady_) {
                 if (auto result = tilePainter_->bind_submerged_receiver_maps(); !result)
                     return result;
@@ -1084,6 +1134,9 @@ std::expected<void, StarException> WorldPainter::update_surface_settings_() {
     auto specular = strength("waterSpecularStrength", 0.6, 1);
     if (!specular)
         return std::unexpected(std::move(specular.error()));
+    auto followsSky = settings.get<bool>("sunFollowsSky", true);
+    if (!followsSky)
+        return std::unexpected(std::move(followsSky.error()));
     auto direction =
         settings.get("waterShadowDirection", JsonArray{-0.6, 0.8}).and_then(json_decode<Vec2F>);
     if (!direction)
@@ -1115,7 +1168,8 @@ std::expected<void, StarException> WorldPainter::update_surface_settings_() {
     waterRefractionStrength_ = *refraction;
     waterShadowStrength_ = *shadow;
     waterSpecularStrength_ = *specular;
-    waterShadowDirection_ = *direction;
+    sunFollowsSky_ = *followsSky;
+    waterShadowDirection_ = direction->normalized();
     surfaceConfigRevision_ = snapshot.revision;
     return {};
 }
@@ -1172,14 +1226,14 @@ WorldPainter::setup_receiver_visibility_(LightingPass const& pass, bool spriteMa
     if (auto result = set_parameter_("spriteOcclusionEnabled", spriteMask, state.spriteOcclusion);
         !result)
         return result;
-    auto const daylight = std::clamp(pass.uploads.renderData.skyRenderData.dayLevel, 0.0f, 1.0f);
-    if (auto result = set_parameter_("waterDaylight", daylight, state.daylight); !result)
+    auto const& sun = &state == &shadowLight_ ? pass.environment.shadow : pass.environment.sun;
+    if (auto result = set_parameter_("waterDaylight", sun.daylight, state.daylight); !result)
         return result;
     if (auto result =
             set_parameter_("waterShadowStrength", waterShadowStrength_, state.shadowStrength);
         !result)
         return result;
-    return set_parameter_("waterShadowDirection", waterShadowDirection_, state.shadowDirection);
+    return set_parameter_("waterShadowDirection", sun.direction, state.shadowDirection);
 }
 
 RectF WorldPainter::light_changes_(LightingPass const& world, bool reuse) {
@@ -1240,20 +1294,17 @@ WorldPainter::TerrainDamage WorldPainter::terrain_damage_(LightingPass const& wo
         return damage;
     auto const terrain = tilePainter_->terrain_changes();
     auto const lightChanges = light_changes_(world, reuseShadows);
-    auto const daylight = std::clamp(frame.skyRenderData.dayLevel, 0.0f, 1.0f);
-    bool const full = !reuseShadows || shadowLight_.daylight != daylight ||
+    auto const& sun = world.environment.shadow;
+    bool const full = !reuseShadows || shadowLight_.daylight != sun.daylight ||
                       shadowLight_.shadowStrength != waterShadowStrength_ ||
-                      shadowLight_.shadowDirection != waterShadowDirection_;
+                      shadowLight_.shadowDirection != sun.direction;
     if (shadowReady_ && full)
         damage.add(viewport_);
     else if (shadowReady_)
         damage.expose(cache.shift, viewport_);
 
-    if (shadowReady_ && !full && daylight > 0) {
-        auto direction = waterShadowDirection_.magnitude() > 1.0e-4f
-                             ? waterShadowDirection_.normalized()
-                             : Vec2F(0, 1);
-        damage.sunOffset = -direction * (4.0f * worldScale_);
+    if (shadowReady_ && !full && sun.daylight > 0) {
+        damage.sunOffset = -sun.direction * (4.0f * worldScale_);
         damage.sunSpan = 1.4f * worldScale_;
     }
 
@@ -1399,8 +1450,6 @@ std::expected<void, StarException> WorldPainter::render_surface_sprite_mask_() {
 std::expected<void, StarException>
 WorldPainter::render_liquid_surface_(LightingPass const& reflection, LightingPass const& water,
                                      Mat3F const& transformation, bool spriteMask) {
-    auto const& renderData = water.uploads.renderData;
-
     // Capture only world layers. The reflection also sees foreground terrain,
     // but those tiles are still drawn over the final water in their original order.
     auto const& schedule = water_schedule(reflection.active);
@@ -1441,11 +1490,9 @@ WorldPainter::render_liquid_surface_(LightingPass const& reflection, LightingPas
                 return result;
             if (auto result = tilePainter_->bind_surface_lights(); !result)
                 return result;
-            // Integer harmonics in the water shader share this period. Sky presentation
-            // time freezes with pause and does not advance simulation during rendering.
-            auto const time =
-                static_cast<float>(std::fmod(renderData.skyRenderData.epochTime, 64.0));
-            if (auto result = set_parameter_("waterTime", time, waterParameters_.time); !result)
+            if (auto result = set_parameter_("waterTime", water.environment.time,
+                                             waterParameters_.time);
+                !result)
                 return result;
             if (auto result = set_parameter_("waterReflectionStrength", waterReflectionStrength_,
                                              waterParameters_.reflectionStrength);
@@ -1455,7 +1502,8 @@ WorldPainter::render_liquid_surface_(LightingPass const& reflection, LightingPas
                                              waterParameters_.refractionStrength);
                 !result)
                 return result;
-            if (auto result = set_parameter_("waterSpecularStrength", waterSpecularStrength_,
+            if (auto result = set_parameter_("waterSpecularStrength",
+                                             waterSpecularStrength_ * water.environment.sun.daylight,
                                              waterParameters_.specularStrength);
                 !result)
                 return result;

@@ -47,6 +47,23 @@ Returns the number of update ticks processed since the last rendered frame. The 
 
 ---
 
+#### `RendererGpuTimings` or `nil` renderer.gpuTimings()
+
+Polls the latest completed GPU frame without waiting for the renderer. Each call requests timing for the next two seconds, independently of the debug HUD. Stop polling to let the request expire. The first call (including after expiry) returns `nil`, as do unsupported devices and polls without a new reading. Each script's `renderer` table sees a reading at most once; consecutive identical readings are combined.
+
+All fields are **milliseconds**: `total`, `world`, `postProcess`, `terrainShadow`, `terrainBounce`, `worldReflection`, `waterSpriteMask`, `water` and `other`. Pass times are summed across the frame. `postProcess` covers **all** effects marked `postProcess: true`, not just the calling mod. `other` includes clears, copies and unclassified work. These asynchronous GPU times are not CPU time or display latency.
+
+For example, poll every 0.5 seconds while adaptive quality is enabled. On older clients or when a sample is missing, keep the current quality rather than treating the cost as zero.
+
+```lua
+local sample = renderer.gpuTimings and renderer.gpuTimings()
+if sample then
+  sb.logInfo("Post-processing: %s ms of %s ms GPU", sample.postProcess, sample.total)
+end
+```
+
+---
+
 #### `void` renderer.setPostProcessLayerPasses(`String` layer, `unsigned` passes)
 
 Sets the number of rendering passes for a post-process layer. The change applies to later frames. An unknown layer name raises an error.

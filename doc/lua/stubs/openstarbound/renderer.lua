@@ -36,6 +36,23 @@ function renderer.getEffectParameter(effectName, parameterName) end
 ---@return unsigned
 function renderer.framesSkipped() end
 
+--- Completed GPU pass durations in milliseconds, summed across the whole frame.
+---@class RendererGpuTimings
+---@field total number
+---@field world number
+---@field postProcess number
+---@field terrainShadow number
+---@field terrainBounce number
+---@field worldReflection number
+---@field waterSpriteMask number
+---@field water number
+---@field other number
+
+--- Poll for a new completed sample without waiting. Each call requests timing for two seconds.
+--- Returns nil on first poll, after a gap, if unsupported or if no distinct sample is ready.
+---@return RendererGpuTimings?
+function renderer.gpuTimings() end
+
 --- Sets the number of rendering passes for a post-process layer.
 ---@param layer string
 ---@param passes unsigned

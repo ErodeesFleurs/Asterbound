@@ -312,6 +312,7 @@ constexpr char ADDITIONAL_DEFAULT_CONFIGURATION[] = R"JSON(
       "waterRefractionStrength" : 1.0,
       "waterShadowStrength" : 0.45,
       "waterSpecularStrength" : 0.6,
+      "sunFollowsSky" : true,
       "waterShadowDirection" : [-0.6, 0.8],
       "zoomLevel" : 3.0,
       "cameraSpeedFactor" : 1.0,
@@ -1073,6 +1074,10 @@ std::expected<void, StarException> ClientApplication::render() {
             return reloaded;
     }
     framesSkipped_ = 0;
+    if (scriptGpuTimingUntil_ && std::chrono::steady_clock::now() >= *scriptGpuTimingUntil_)
+        scriptGpuTimingUntil_.reset();
+    set_gpu_timing_enabled(scriptGpuTimingUntil_ ||
+                           (mainInterface_ && mainInterface_->is_debug_displayed()));
     auto& preferences = guiContext_->render_preferences();
     auto& renderer = Application::renderer();
 
@@ -1574,6 +1579,32 @@ unsigned ClientApplication::frames_skipped() const {
     return framesSkipped_;
 }
 
+std::optional<std::reference_wrapper<GpuTimings const>>
+ClientApplication::poll_gpu_timings(GpuTimingCursor& cursor) {
+    auto now = std::chrono::steady_clock::now();
+    bool subscribed = now < cursor.expires;
+    cursor.expires = now + std::chrono::seconds(2);
+    scriptGpuTimingUntil_ = cursor.expires;
+
+    // The backend can publish the same completed sample across several presents.
+    // It exposes no submission ID, so coalesce identical readings conservatively.
+    auto const& gpu = frame_timings().gpu;
+    if (!gpu)
+        return std::nullopt;
+    auto values = [](GpuTimings const& t) {
+        return std::tie(t.total, t.world, t.postProcess, t.terrainShadow, t.terrainBounce,
+                        t.worldReflection, t.waterSpriteMask, t.water, t.other);
+    };
+    if (!lastGpuSample_ || values(*lastGpuSample_) != values(*gpu)) {
+        lastGpuSample_ = *gpu;
+        ++gpuSampleRevision_;
+    }
+    // A new subscriber must not inherit an old HUD sample or a previous session.
+    if (std::exchange(cursor.revision, gpuSampleRevision_) == gpuSampleRevision_ || !subscribed)
+        return std::nullopt;
+    return std::cref(*gpu);
+}
+
 std::expected<void, StarException> ClientApplication::change_state_(MainAppState newState) {
     auto oldState = state_;
     // Publish before any phase: callbacks and recovery observe the requested state.
@@ -1634,6 +1665,7 @@ std::expected<void, StarException> ClientApplication::teardown_transition_(MainA
         }
     };
     if (oldState > MainAppState::Title && newState <= MainAppState::Title) {
+        scriptGpuTimingUntil_.reset();
         set_gpu_timing_enabled(false);
         if (universeClient_)
             remember(universeClient_->disconnect());
@@ -2829,7 +2861,6 @@ std::expected<void, StarException> ClientApplication::update_running_(float dt) 
     logMap.set_value("client_render_rate",
                      Star::format("{:4.2f} FPS ({:4.2f}ms)", fps, (1.0f / fps) * 1000.0f));
     logMap.set_value("client_update_rate", Star::format("{:4.2f}Hz", app->update_rate()));
-    set_gpu_timing_enabled(mainInterface_->is_debug_displayed());
     if (mainInterface_->is_debug_displayed()) {
         auto const& frame = frame_timings();
         if (frame.gpu) {

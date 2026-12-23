@@ -8,6 +8,7 @@ import star.json_extra;
 // Match client include order for SIMD intrinsics used by xxhash.
 import star.lua;
 import star.lua_converters;
+import star.application;
 import star.client_application;
 import star.image;
 import star.bi_map;
@@ -26,6 +27,27 @@ lua_bindings::make_rendering_callbacks(ClientApplication& app) {
     });
     if (!frames)
         return std::unexpected(std::move(frames.error()));
+    // Each installed renderer table gets its own cursor; one mod cannot drain another's sample.
+    auto timings = callbacks.register_callback(
+        "gpuTimings", [&app, cursor = ClientApplication::GpuTimingCursor{}](LuaEngine& engine) mutable
+            -> std::expected<std::optional<LuaTable>, StarException> {
+            auto sample = app.poll_gpu_timings(cursor);
+            if (!sample)
+                return std::nullopt;
+            auto const& gpu = sample->get();
+            using Field = std::pair<std::string_view, double>;
+            return engine.create_table(std::array{Field{"total", gpu.total},
+                                                  Field{"world", gpu.world},
+                                                  Field{"postProcess", gpu.postProcess},
+                                                  Field{"terrainShadow", gpu.terrainShadow},
+                                                  Field{"terrainBounce", gpu.terrainBounce},
+                                                  Field{"worldReflection", gpu.worldReflection},
+                                                  Field{"waterSpriteMask", gpu.waterSpriteMask},
+                                                  Field{"water", gpu.water},
+                                                  Field{"other", gpu.other}});
+        });
+    if (!timings)
+        return std::unexpected(std::move(timings.error()));
     auto setGroup =
         callbacks.register_callback("setPostProcessGroupEnabled", [&app](String const& group,
                                                                          bool enabled,

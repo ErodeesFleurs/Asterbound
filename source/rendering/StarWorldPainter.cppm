@@ -255,6 +255,7 @@ private:
     bool shadowReady_ = false;
     bool bounceReady_ = false;
     bool waterEffects_ = false;
+    bool sunFollowsSky_ = true;
     float waterReflectionStrength_ = 1.0f;
     float waterRefractionStrength_ = 1.0f;
     float waterShadowStrength_ = 0.45f;

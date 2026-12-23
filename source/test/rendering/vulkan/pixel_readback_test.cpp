@@ -1043,6 +1043,61 @@ TEST_F(VulkanRendererRegression, PostProcessSurfaceRequiresCurrentWorldTextureAn
     EXPECT_EQ(draw("world", map, true, true), valid);
 }
 
+TEST_F(VulkanRendererRegression, WorldInputsTrackPrimaryLightAndWaterWithoutStaleFrames) {
+    checked(renderer->load_config(json(R"({"frameBuffers":{"main":{}}})")));
+    auto scene = json(R"({"frameBuffer":"main",
+        "effectTextures":{"lightMap":{"textureUniform":"lightMap"}},
+        "effectParameters":{
+            "lightMapEnabled":{"type":"bool","uniform":"lightMapEnabled"},
+            "lightMapScale":{"type":"vec2","uniform":"lightMapScale"}
+        }})");
+    effect("world", scene, "outColor = color;");
+    effect("worldReflection", scene, "outColor = color;");
+    effect("water", json(R"({"frameBuffer":"main","effectTextures":{
+        "liquidMap":{"textureUniform":"liquidMap"},
+        "liquidOptics":{"textureUniform":"liquidOptics"},
+        "occlusionMap":{"textureUniform":"occlusionMap"}},
+        "effectParameters":{"surfaceMapScale":{"type":"vec2","uniform":"surfaceMapScale"}}
+    })"), "outColor = color;");
+    effect("probe", json(R"({"postProcess":true,"worldEnvironmentInput":true,
+        "worldLightInput":true,"worldLiquidInput":true,
+        "worldOcclusionInput":true,"worldShadowInput":true})"),
+           R"(
+        float light = starWorldInputs.x * texelFetch(starLightMap, ivec2(0), 0).r;
+        float liquid = starWorldInputs.y * texelFetch(starLiquidOptics, ivec2(0), 0).g;
+        outColor = vec4(starSky.w * starSun.z + starWorldInputs.z, light,
+                        liquid + starWorldInputs.w, 1);
+    )");
+    std::array<RgbaF, 1> channels{{{0.5f, 0.75f, 0, 1}}};
+    auto map = float_image({1, 1}, channels);
+    auto draw = [&](bool primary, bool wet, bool lit) {
+        checked(renderer->start_frame());
+        select(primary ? "world" : "worldReflection");
+        checked(renderer->set_effect_parameter("postSun", Vec4F(0, 1, 0.25f, 1)));
+        checked(renderer->set_effect_parameter("postSky", Vec4F::filled(1)));
+        checked(renderer->set_effect_parameter("lightMapEnabled", lit));
+        if (wet) {
+            checked(renderer->set_effect_texture("lightMap", map));
+            checked(renderer->set_effect_parameter("lightMapScale", Vec2F::filled(8)));
+        }
+        quad(WIDTH, HEIGHT);
+        if (wet) {
+            select("water");
+            for (std::string_view key : {"liquidMap", "liquidOptics", "occlusionMap"})
+                checked(renderer->set_effect_texture(key, map));
+            checked(renderer->set_effect_parameter("surfaceMapScale", Vec2F::filled(8)));
+            quad(WIDTH, HEIGHT);
+        }
+        select("probe");
+        quad(WIDTH, HEIGHT);
+        return pixels();
+    };
+    expect_pixel(draw(true, true, true), WIDTH, 10, 10, {64, 128, 191, 255});
+    expect_pixel(draw(true, false, true), WIDTH, 10, 10, {64, 128, 0, 255});
+    expect_pixel(draw(true, false, false), WIDTH, 10, 10, {64, 0, 0, 255});
+    expect_pixel(draw(false, false, true), WIDTH, 10, 10, {0, 0, 0, 255});
+}
+
 TEST_F(VulkanRendererRegression, BundledWorldLightMatchesCubicReference) {
     bundled_world_light();
 }

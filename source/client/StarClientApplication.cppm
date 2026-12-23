@@ -54,6 +54,13 @@ public:
     post_process_group_enabled(String const& group);
     [[nodiscard]] std::expected<Json, StarException> post_process_groups();
     unsigned frames_skipped() const override;
+
+    struct GpuTimingCursor {
+        std::chrono::steady_clock::time_point expires{};
+        std::uint64_t revision = 0;
+    };
+    [[nodiscard]] std::optional<std::reference_wrapper<GpuTimings const>>
+    poll_gpu_timings(GpuTimingCursor& cursor);
 protected:
     [[nodiscard]] std::expected<void, StarException>
     startup(StringList const& cmdLineArgs) override;
@@ -242,6 +249,10 @@ private:
     bool appliedVSync_ = true;
     std::optional<SurfaceEffects> loadedSurfaceEffects_;
     std::optional<std::uint64_t> renderPublication_;
+
+    std::optional<std::chrono::steady_clock::time_point> scriptGpuTimingUntil_;
+    std::optional<GpuTimings> lastGpuSample_;
+    std::uint64_t gpuSampleRevision_ = 0;
 
     unsigned framesSkipped_ = 0;
     float minInterfaceScale_ = 2;
