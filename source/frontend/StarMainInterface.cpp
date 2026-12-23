@@ -1722,12 +1722,17 @@ std::expected<void, StarException> MainInterface::pre_update(float) {
     auto player = client_->main_player();
     if (!client_->paused())
         player->aim(cursor_world_position());
-    if (paneManager_.has_pane({PaneLayer::Window, PaneLayer::ModalWindow}))
-        return player->set_busy_state(PlayerBusyState::Menu);
-    auto focused = input_focus();
-    if (!focused)
-        return std::unexpected(std::move(focused.error()));
-    return player->set_busy_state(*focused ? PlayerBusyState::Chatting : PlayerBusyState::None);
+    auto capture = paneManager_.keyboard_capture();
+    if (!capture)
+        return std::unexpected(std::move(capture.error()));
+    bool chatting = false;
+    if (capture->mode == KeyboardCaptureMode::TextInput) {
+        auto id = paneIds_.maybe(capture->pane);
+        chatting = id && id->get() == "chat";
+    }
+    return player->set_busy_states(paneManager_.has_pane(
+                                       {PaneLayer::Window, PaneLayer::ModalWindow}),
+                                   chatting);
 }
 
 namespace {

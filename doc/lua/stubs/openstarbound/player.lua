@@ -73,6 +73,39 @@ function player.controlMovementState(state) end
 --- Refreshes the active humanoid parameters by re-building the current humanoid instance. This must be called when certain values in the humanoid config would be changed by a parameter, such as the animationConfig and movementParameters. This is implicitly called whenever the current humanoid identity's species or imagePath changes. This has to network the humanoid identity and humanoid parameters as intialization arguments for the new instance, so only use it when necessary. ---
 function player.refreshHumanoidParameters() end
 
+--- Highest-priority active state, regardless of hidden indicators.
+---@return "menu"|"chatting"|"none"
+function player.busyState() end
+
+--- Active states in priority order; empty while idle.
+---@return ("menu"|"chatting")[]
+function player.busyStates() end
+
+---@param state "menu"|"chatting"
+---@return boolean
+function player.busyIndicatorHidden(state) end
+
+--- Show the strongest remaining indicator. Not saved.
+---@param state "menu"|"chatting"
+---@param hidden boolean
+function player.setBusyIndicatorHidden(state, hidden) end
+
+--- Team display name override, not the character's actual name.
+---@return string?
+function player.teamName() end
+
+--- First 64 Unicode characters. Nil or empty clears the override. Not saved.
+---@param name? string
+function player.setTeamName(name) end
+
+--- Nil when using the normal head portrait.
+---@return JsonArray?
+function player.teamPortrait() end
+
+--- At most 32 drawables in pixels. Nil restores the head; jarray() hides it. Not saved.
+---@param drawables? JsonArray
+function player.setTeamPortrait(drawables) end
+
 --- Selects a humanoid particle emitter for death. Omit or pass nil to disable it.
 --- Reloading the player or refreshing humanoid parameters restores the default.
 ---@param emitter? string

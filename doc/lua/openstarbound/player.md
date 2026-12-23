@@ -166,6 +166,68 @@ This has to network the humanoid identity and humanoid parameters as intializati
 
 ---
 
+#### `String` player.busyState()
+
+Returns `"menu"` if a window or modal is open, otherwise `"chatting"` if the
+chat editor has keyboard focus, otherwise `"none"`. Hiding an indicator does
+not change this result.
+
+---
+
+#### `List<String>` player.busyStates()
+
+Returns all active states in priority order. With a window open and chat
+focused this is `{"menu", "chatting"}`; when idle the list is empty.
+
+---
+
+#### `bool` player.busyIndicatorHidden(`String` state)
+
+Returns whether the `"menu"` or `"chatting"` indicator is hidden.
+
+---
+
+#### `void` player.setBusyIndicatorHidden(`String` state, `bool` hidden)
+
+Hides or shows the specified indicator. The highest-priority active indicator
+that is not hidden appears above the player. Only `"menu"` and `"chatting"`
+are valid. The setting belongs to the loaded character and is not saved.
+Restore indicators in `uninit` if your script only needs to hide them temporarily.
+
+---
+
+#### `Maybe<String>` player.teamName()
+
+Returns the name override shown to teammates, or `nil` if none is set.
+
+---
+
+#### `void` player.setTeamName([`String` name])
+
+Sets the team display name to the first 64 Unicode characters. `nil` or an
+empty string restores the character's name. This does not rename the character
+or change invitations, UUIDs or saves.
+
+---
+
+#### `Maybe<JsonArray>` player.teamPortrait()
+
+Returns the team portrait override as a list of drawables, or `nil` if the
+normal head portrait is in use.
+
+---
+
+#### `void` player.setTeamPortrait([`JsonArray` drawables])
+
+Sets up to 32 drawables in pixel coordinates. Image assets must be available
+to teammates. `jarray()` shows no layers; `nil` restores the normal portrait.
+An invalid list raises an error and leaves the previous portrait unchanged.
+
+Both team overrides apply on the next regular status update. They belong to
+the loaded character, are not saved and are cleared on disconnect.
+
+---
+
 #### `void` player.setDeathParticleBurst([`String` emitter])
 
 Selects an emitter from the humanoid's `particleEmitters` to play when the player

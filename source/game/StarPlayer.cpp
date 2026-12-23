@@ -668,7 +668,8 @@ std::expected<void, StarException> Player::disk_load(Json const& diskStore) {
     if (!idResult)
         return std::unexpected(std::move(idResult.error()));
     auto id = std::move(*idResult);
-    if (temporary_ && unique_id() != id)
+    bool const changingCharacter = unique_id() != id;
+    if (temporary_ && changingCharacter)
         return std::unexpected(PlayerException("Cannot change a temporary character's UUID"));
     set_unique_id(std::move(id));
     auto descriptionResult = diskStore.get<String>("description");
@@ -865,6 +866,11 @@ std::expected<void, StarException> Player::disk_load(Json const& diskStore) {
              description_ == "This guy seems to have nothing to say for himself.")
         description_ = "This gal seems to have nothing to say for herself.";
     codexes_ = std::move(*codexes);
+    if (changingCharacter) {
+        if (auto cleared = update_busy_indicator_(0, 0); !cleared)
+            return cleared;
+        reset_team_appearance_();
+    }
     return {};
 }
 
@@ -873,6 +879,10 @@ std::shared_ptr<ClientContext> Player::client_context() const {
 }
 
 void Player::set_client_context(std::shared_ptr<ClientContext> clientContext) {
+    if (clientContext_ && clientContext_ != clientContext) {
+        hiddenBusyIndicators_ = 0;
+        reset_team_appearance_();
+    }
     clientContext_ = std::move(clientContext);
     if (universeMap_)
         universeMap_->set_server_uuid(clientContext_ ? std::optional(clientContext_->server_uuid())
@@ -1080,6 +1090,7 @@ std::expected<void, StarException> Player::uninit() {
     remember(tools_->uninit());
     remember(statusController_->uninit());
     if (is_master()) {
+        remember(set_busy_states(false, false));
         remember(questManager_->uninit());
         remember(companions_->uninit());
         remember(deployment_->uninit());
@@ -4272,12 +4283,117 @@ bool Player::is_deployed() const {
     return deployment_->is_deployed();
 }
 
-std::expected<void, StarException> Player::set_busy_state(PlayerBusyState busyState) {
-    auto nameResult = enum_name<PLAYER_BUSY_STATE_NAMES>(busyState);
-    if (!nameResult)
-        return std::unexpected(std::move(nameResult.error()));
-    if (auto result = effectsAnimator_->set_state("busy", String(*nameResult)); !result)
-        return std::unexpected(std::move(result.error()));
+static PlayerBusyState strongest_busy_state(std::uint8_t states) {
+    if (states & std::to_underlying(PlayerBusyState::Menu))
+        return PlayerBusyState::Menu;
+    if (states & std::to_underlying(PlayerBusyState::Chatting))
+        return PlayerBusyState::Chatting;
+    return PlayerBusyState::None;
+}
+
+PlayerBusyState Player::busy_state() const {
+    return strongest_busy_state(busyStates_);
+}
+
+bool Player::busy_state_active(PlayerBusyState state) const {
+    return busyStates_ & std::to_underlying(state);
+}
+
+bool Player::busy_indicator_hidden(PlayerBusyState state) const {
+    return hiddenBusyIndicators_ & std::to_underlying(state);
+}
+
+std::expected<void, StarException> Player::set_busy_states(bool menu, bool chatting) {
+    auto active = (menu ? std::to_underlying(PlayerBusyState::Menu) : 0) |
+                  (chatting ? std::to_underlying(PlayerBusyState::Chatting) : 0);
+    return update_busy_indicator_(active, hiddenBusyIndicators_);
+}
+
+std::expected<void, StarException> Player::set_busy_indicator_hidden(PlayerBusyState state,
+                                                                     bool hidden) {
+    auto bit = std::to_underlying(state);
+    return update_busy_indicator_(busyStates_, hidden ? hiddenBusyIndicators_ | bit
+                                                      : hiddenBusyIndicators_ & ~bit);
+}
+
+std::expected<void, StarException> Player::update_busy_indicator_(std::uint8_t active,
+                                                                  std::uint8_t hidden) {
+    if (busyStates_ == active && hiddenBusyIndicators_ == hidden)
+        return {};
+    auto shown = strongest_busy_state(active & ~hidden);
+    if (shown != strongest_busy_state(busyStates_ & ~hiddenBusyIndicators_)) {
+        auto name = enum_name<PLAYER_BUSY_STATE_NAMES>(shown);
+        if (!name)
+            return std::unexpected(std::move(name.error()));
+        if (auto result = effectsAnimator_->set_state("busy", String(*name)); !result)
+            return std::unexpected(std::move(result.error()));
+    }
+    busyStates_ = active;
+    hiddenBusyIndicators_ = hidden;
+    return {};
+}
+
+void Player::reset_team_appearance_() {
+    teamName_.reset();
+    teamPortrait_ = Json();
+    ++teamAppearanceRevision_;
+}
+
+std::expected<void, StarException> Player::set_team_name(std::optional<String> name) {
+    if (name && name->empty())
+        name.reset();
+    if (name) {
+        auto length = name->size();
+        if (!length)
+            return std::unexpected(std::move(length.error()));
+        if (*length > 64) {
+            auto truncated = name->substr(0, 64);
+            if (!truncated)
+                return std::unexpected(std::move(truncated.error()));
+            name = std::move(*truncated);
+        }
+    }
+    if (teamName_ != name) {
+        teamName_ = std::move(name);
+        ++teamAppearanceRevision_;
+    }
+    return {};
+}
+
+std::expected<void, StarException> Player::set_team_portrait(Json const& portrait) {
+    if (teamPortrait_ == portrait)
+        return {};
+    Json replacement;
+    if (!portrait.is_null()) {
+        auto layers = portrait.array_ref();
+        if (!layers)
+            return std::unexpected(std::move(layers.error()));
+        if (layers->get().size() > 32)
+            return std::unexpected(PlayerException("Team portrait exceeds 32 drawables"));
+        auto metadata = root().content().get<ImageMetadataDatabase>();
+        if (!metadata)
+            return std::unexpected(std::move(metadata.error()));
+        // Publish only a fully validated, canonical wire image. Null restores the head;
+        // an empty array is an explicit portrait with no layers.
+        JsonArray canonical;
+        canonical.reserve(layers->get().size());
+        for (auto const& layer : layers->get()) {
+            auto drawable = Drawable::create(**metadata, layer);
+            if (!drawable)
+                return std::unexpected(std::move(drawable.error()));
+            if (std::holds_alternative<std::monostate>(drawable->part))
+                return std::unexpected(PlayerException("Expected an image, line or poly drawable"));
+            auto encoded = drawable->to_json();
+            if (!encoded)
+                return std::unexpected(std::move(encoded.error()));
+            canonical.push_back(std::move(*encoded));
+        }
+        replacement = std::move(canonical);
+    }
+    if (teamPortrait_ != replacement) {
+        teamPortrait_ = std::move(replacement);
+        ++teamAppearanceRevision_;
+    }
     return {};
 }
 

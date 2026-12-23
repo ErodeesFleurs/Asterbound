@@ -15,8 +15,12 @@ import star.json;
 import star.json_rpc;
 import star.list;
 import star.logging;
+import star.lua;
+import star.lua_converters;
+import star.lua_root;
 import star.map;
 import star.player;
+import star.player_lua_bindings;
 import star.root;
 import star.test_universe;
 import star.string;
@@ -396,6 +400,88 @@ const GameTestRegistration TEAM_STATUS_SYNCHRONIZATION(
         ASSERT_TRUE(actualPortrait);
         EXPECT_EQ(*actualPortrait, *savedPortrait);
 
+        {
+            auto lua = LuaRoot::create(**root);
+            ASSERT_TRUE(lua);
+            auto script = (*lua)->create_context(StringList{});
+            auto callbacks = lua_bindings::make_player_callbacks(**root, **player);
+            ASSERT_TRUE(script && callbacks && script->set_callbacks("player", *callbacks));
+            auto publish = [&](bool full, String const& label, Json const& portrait) {
+                auto packet = submit();
+                ASSERT_TRUE(packet);
+                checkPacket(*packet, full, "Lua team appearance");
+                ASSERT_TRUE(exchange(*packet));
+                auto roster = invoke_team(peerHandlers, "team.fetchTeamStatus",
+                                          JsonObject{{"playerUuid", peer.hex()}});
+                ASSERT_TRUE(roster);
+                auto members = roster->get<JsonArray>("members");
+                ASSERT_TRUE(members);
+                auto subject = std::ranges::find_if(*members, [&](Json const& member) {
+                    return member.get<String>("uuid") == uuid->hex();
+                });
+                ASSERT_NE(subject, members->end());
+                EXPECT_EQ(subject->get<String>("name"), label);
+                EXPECT_EQ(subject->get("portrait"), portrait);
+                EXPECT_EQ((*player)->name(), *name);
+                EXPECT_EQ((*player)->uuid(), *uuid);
+            };
+
+            auto alias = script->eval<String>(R"(
+                assert(player.teamName() == nil and player.teamPortrait() == nil)
+                local name = string.rep("星", 64)
+                player.setTeamName(name)
+                assert(player.teamName() == name)
+                return name
+            )");
+            ASSERT_TRUE(alias) << alias.error().what();
+            publish(true, *alias, *savedPortrait);
+
+            auto layers = script->eval<Json>(R"(
+                local portrait = {}
+                for i = 1, 32 do
+                  portrait[i] = {line = {{0, 0}, {2, 3}}, width = i}
+                end
+                player.setTeamPortrait(portrait)
+                local seen = player.teamPortrait()
+                assert(#seen == 32 and seen[1].width == 1 and seen[32].width == 32)
+                return seen
+            )");
+            ASSERT_TRUE(layers) << layers.error().what();
+            publish(true, *alias, *layers);
+
+            auto unchanged = script->load(R"(
+                local name, portrait = player.teamName(), player.teamPortrait()
+                player.setTeamName(name)
+                player.setTeamPortrait(portrait)
+                player.setTeamName(name .. "x")
+                assert(player.teamName() == name)
+                assert(not pcall(player.setTeamName, false))
+                portrait[33] = portrait[1]
+                assert(not pcall(player.setTeamPortrait, portrait))
+                assert(not pcall(player.setTeamPortrait, portrait[1]))
+                assert(not pcall(player.setTeamPortrait, {portrait[1], {image = 9}}))
+                assert(not pcall(player.setTeamPortrait, {{unrelated = true}}))
+            )");
+            ASSERT_TRUE(unchanged) << unchanged.error().what();
+            EXPECT_EQ(script->eval<String>("return player.teamName()"), *alias);
+            EXPECT_EQ(script->eval<Json>("return player.teamPortrait()"), *layers);
+            publish(false, *alias, *layers);
+
+            ASSERT_TRUE(script->load("player.setTeamName(''); assert(player.teamName() == nil)"));
+            publish(true, *name, *layers);
+            ASSERT_TRUE(script->load(R"(
+                player.setTeamName("Alias")
+                player.setTeamPortrait(jarray())
+                assert(#player.teamPortrait() == 0)
+            )"));
+            publish(true, "Alias", JsonArray{});
+            ASSERT_TRUE(script->load("player.setTeamName(nil); assert(player.teamName() == nil)"));
+            publish(true, *name, JsonArray{});
+            ASSERT_TRUE(script->load("player.setTeamPortrait(nil); "
+                                     "assert(player.teamPortrait() == nil)"));
+            publish(true, *name, *savedPortrait);
+        }
+
         team.force_update();
         auto forced = submit();
         ASSERT_TRUE(forced);
@@ -722,49 +808,50 @@ const GameTestRegistration TEAM_AUTHENTICATED_REPLIES(
         EXPECT_EQ((*manager)->get_team(invitee.uuid), teamId);
     });
 
-const GameTestRegistration TEAM_INVITATION_LIFETIME(
-    "TeamManagerTest", "PollConsumesQueuedInvitationAndReplacementOrExpiryInvalidatesAccept",
-    [](GameTest& fixture) {
-        TestDirectory directory(fixture.root().random());
-        ASSERT_TRUE(directory);
-        auto root = team_root(fixture, *directory);
-        ASSERT_TRUE(root) << root.error().what();
-        auto manager = server_team_manager(**root);
-        ASSERT_TRUE(manager) << manager.error().what();
-        TeamRpcPlayer first(**manager, **root, "First");
-        TeamRpcPlayer second(**manager, **root, "Second");
-        TeamRpcPlayer recipient(**manager, **root, "Recipient");
-        connect_team_players(**manager, {first, second, recipient});
+const GameTestRegistration
+    TEAM_INVITATION_LIFETIME("TeamManagerTest",
+                             "PollConsumesQueuedInvitationAndReplacementOrExpiryInvalidatesAccept",
+                             [](GameTest& fixture) {
+                                 TestDirectory directory(fixture.root().random());
+                                 ASSERT_TRUE(directory);
+                                 auto root = team_root(fixture, *directory);
+                                 ASSERT_TRUE(root) << root.error().what();
+                                 auto manager = server_team_manager(**root);
+                                 ASSERT_TRUE(manager) << manager.error().what();
+                                 TeamRpcPlayer first(**manager, **root, "First");
+                                 TeamRpcPlayer second(**manager, **root, "Second");
+                                 TeamRpcPlayer recipient(**manager, **root, "Recipient");
+                                 connect_team_players(**manager, {first, second, recipient});
 
-        send_team_invitation(first, recipient);
-        expect_team_reply(recipient.accept(first), "noInvitationPending");
-        receive_team_invitation(recipient, first);
-        expect_team_reply(recipient.poll(), {});
-        send_team_invitation(second, recipient);
-        expect_team_reply(recipient.accept(first), "noInvitationPending");
-        receive_team_invitation(recipient, second);
-        expect_team_reply(recipient.poll(), {});
-        expect_team_reply(recipient.accept(first), "noInvitationPending");
-        expect_team_reply(recipient.accept(second), {});
-        expect_team_reply(recipient.accept(second), "noInvitationPending");
+                                 send_team_invitation(first, recipient);
+                                 expect_team_reply(recipient.accept(first), "noInvitationPending");
+                                 receive_team_invitation(recipient, first);
+                                 expect_team_reply(recipient.poll(), {});
+                                 send_team_invitation(second, recipient);
+                                 expect_team_reply(recipient.accept(first), "noInvitationPending");
+                                 receive_team_invitation(recipient, second);
+                                 expect_team_reply(recipient.poll(), {});
+                                 expect_team_reply(recipient.accept(first), "noInvitationPending");
+                                 expect_team_reply(recipient.accept(second), {});
+                                 expect_team_reply(recipient.accept(second), "noInvitationPending");
 
-        send_team_invitation(first, recipient);
-        send_team_invitation(first, second);
-        receive_team_invitation(second, first);
-        (*manager)->player_disconnected(first.uuid);
-        expect_team_reply(recipient.poll(), {});
-        expect_team_reply(second.accept(first), "noInvitationPending");
+                                 send_team_invitation(first, recipient);
+                                 send_team_invitation(first, second);
+                                 receive_team_invitation(second, first);
+                                 (*manager)->player_disconnected(first.uuid);
+                                 expect_team_reply(recipient.poll(), {});
+                                 expect_team_reply(second.accept(first), "noInvitationPending");
 
-        // A zero timeout expires an already-polled invitation without a sleep or test clock.
-        auto expiring = server_team_manager(**root, 0.0);
-        ASSERT_TRUE(expiring) << expiring.error().what();
-        TeamRpcPlayer sender(**expiring, **root, "Sender");
-        TeamRpcPlayer receiver(**expiring, **root, "Receiver");
-        connect_team_players(**expiring, {sender, receiver});
-        send_team_invitation(sender, receiver);
-        receive_team_invitation(receiver, sender);
-        expect_team_reply(receiver.accept(sender), "noInvitationPending");
-        EXPECT_FALSE((*expiring)->get_team(receiver.uuid));
-        EXPECT_FALSE((*expiring)->get_team(sender.uuid));
-    });
+                                 // A zero timeout expires an already-polled invitation without a sleep or test clock.
+                                 auto expiring = server_team_manager(**root, 0.0);
+                                 ASSERT_TRUE(expiring) << expiring.error().what();
+                                 TeamRpcPlayer sender(**expiring, **root, "Sender");
+                                 TeamRpcPlayer receiver(**expiring, **root, "Receiver");
+                                 connect_team_players(**expiring, {sender, receiver});
+                                 send_team_invitation(sender, receiver);
+                                 receive_team_invitation(receiver, sender);
+                                 expect_team_reply(receiver.accept(sender), "noInvitationPending");
+                                 EXPECT_FALSE((*expiring)->get_team(receiver.uuid));
+                                 EXPECT_FALSE((*expiring)->get_team(sender.uuid));
+                             });
 }  // namespace

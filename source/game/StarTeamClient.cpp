@@ -537,7 +537,9 @@ std::expected<void, StarException> TeamClient::status_update() {
         return {};
     auto now = std::chrono::time_point_cast<std::chrono::duration<double>>(
         std::chrono::steady_clock::now());
+    auto const appearanceRevision = mainPlayer_->team_appearance_revision();
     bool fullWrite = !lastFullStatusUpdate_ || fullStatusRequired_ ||
+                     appearanceRevision != sentAppearanceRevision_ ||
                      now - *lastFullStatusUpdate_ >= std::chrono::duration<double>(10.0);
     JsonObject request;
     auto written = write_player_data_(request, mainPlayer_, fullWrite);
@@ -553,6 +555,7 @@ std::expected<void, StarException> TeamClient::status_update() {
         lastFullStatusUpdate_ = std::chrono::time_point_cast<std::chrono::duration<double>>(
             std::chrono::steady_clock::now());
         fullStatusRequired_ = false;
+        sentAppearanceRevision_ = appearanceRevision;
     }
     return {};
 }
@@ -756,14 +759,23 @@ std::expected<void, StarException> TeamClient::write_player_data_(JsonObject& re
     request["warpMode"] = *warp;
 
     if (fullWrite) {
-        auto name = player->name();
-        if (!name)
-            return std::unexpected(std::move(name.error()));
-        request["name"] = *name;
+        if (auto const& name = player->team_name())
+            request["name"] = *name;
+        else {
+            auto actual = player->name();
+            if (!actual)
+                return std::unexpected(std::move(actual.error()));
+            request["name"] = std::move(*actual);
+        }
+        if (auto const& custom = player->team_portrait(); !custom.is_null()) {
+            request["portrait"] = custom;
+            return {};
+        }
         auto portrait = player->portrait(PortraitMode::Head);
         if (!portrait)
             return std::unexpected(std::move(portrait.error()));
         JsonArray images;
+        images.reserve(portrait->size());
         for (auto const& drawable : *portrait) {
             auto json = drawable.to_json();
             if (!json)

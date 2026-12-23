@@ -131,6 +131,7 @@ private:
     std::optional<std::chrono::time_point<std::chrono::steady_clock, std::chrono::duration<double>>>
         lastFullStatusUpdate_;
     bool fullStatusRequired_ = true;
+    std::uint64_t sentAppearanceRevision_ = 0;
 
     std::stop_source rpcLifetime_;
     std::deque<RpcResponseHandler> pendingResponses_;

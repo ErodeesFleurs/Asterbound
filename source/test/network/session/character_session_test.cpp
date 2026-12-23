@@ -22,10 +22,13 @@ import star.lua;
 import star.lua_root;
 import star.map;
 import star.material_database;
+import star.net_packet_socket;
+import star.networked_animator;
 import star.player;
 import star.player_factory;
 import star.player_log;
 import star.player_storage;
+import star.player_types;
 import star.rect;
 import star.root;
 import star.rpc_promise;
@@ -34,6 +37,7 @@ import star.test_universe;
 import star.tile_modification;
 import star.universe_client;
 import star.universe_client_lua_bindings;
+import star.universe_connection;
 import star.universe_server;
 import star.uuid;
 import star.vector;
@@ -409,6 +413,74 @@ const GameTestRegistration CONTROL_TEMPORARY(
         EXPECT_EQ(*storedMetadata, *metadata);
         EXPECT_EQ(saved_marker(universe, originalUuid), String("persistent while secondary"));
         expect_no_saved_character(universe, *id);
+    });
+
+const GameTestRegistration CHARACTER_APPEARANCE(
+    "CharacterSession", "BusyAndTeamOverridesFollowCharacterUntilDisconnect",
+    [](GameTest& fixture) {
+        CharacterSession session;
+        auto started = session.start(fixture.root());
+        ASSERT_TRUE(started) << started.error().what();
+        auto& universe = *session.universe;
+        auto client = universe.client();
+        auto original = client->main_player();
+        auto login = client->client_context()->player_uuid();
+        auto alternate = save_character(*client, "Alternate");
+        ASSERT_TRUE(alternate);
+        ASSERT_TRUE(original->set_team_name(String("Party alias")));
+        ASSERT_TRUE(original->set_team_portrait(JsonArray{}));
+        ASSERT_TRUE(original->set_busy_indicator_hidden(PlayerBusyState::Menu, true));
+        ASSERT_TRUE(original->set_busy_states(true, true));
+        EXPECT_EQ(original->effects_animator()->state("busy"), String("chatting"));
+        auto expectDefault = [](Player& player) {
+            EXPECT_FALSE(player.team_name());
+            EXPECT_TRUE(player.team_portrait().is_null());
+            EXPECT_EQ(player.busy_state(), PlayerBusyState::None);
+            EXPECT_FALSE(player.busy_indicator_hidden(PlayerBusyState::Menu));
+            EXPECT_EQ(player.effects_animator()->state("busy"), String("none"));
+        };
+        ASSERT_TRUE(run_request(universe, Operation::Add, *alternate));
+        ASSERT_TRUE(run_request(universe, Operation::Control, *alternate));
+        expectDefault(*client->main_player());
+        EXPECT_EQ(original->busy_state(), PlayerBusyState::None);
+        EXPECT_EQ(original->effects_animator()->state("busy"), String("none"));
+        ASSERT_TRUE(run_request(universe, Operation::Control, login));
+        ASSERT_EQ(client->main_player(), original);
+        EXPECT_EQ(original->team_name(), String("Party alias"));
+        EXPECT_EQ(original->team_portrait(), Json(JsonArray{}));
+        EXPECT_TRUE(original->busy_indicator_hidden(PlayerBusyState::Menu));
+        auto saved = client->player_storage()->load_player(login);
+        ASSERT_TRUE(saved);
+        expectDefault(**saved);
+
+        ASSERT_TRUE(original->set_busy_states(false, true));
+        ASSERT_TRUE(client->disconnect());
+        auto server = universe.server();
+        auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (server->number_of_clients() && std::chrono::steady_clock::now() < deadline)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        ASSERT_EQ(server->number_of_clients(), 0u);
+        ASSERT_TRUE(client->set_main_player(original));
+        auto pair = LocalPacketSocket::open_pair();
+        ASSERT_TRUE(server->add_client(UniverseConnection(std::move(pair.first))));
+        auto connected =
+            client->connect(UniverseConnection(std::move(pair.second)), true, "", "", false);
+        ASSERT_TRUE(connected) << connected.error().what();
+        ASSERT_FALSE(*connected) << (*connected)->utf8();
+        ASSERT_EQ(client->main_player(), original);
+        expectDefault(*original);
+        ASSERT_TRUE(original->set_team_name(String("Local only")));
+        ASSERT_TRUE(original->set_busy_indicator_hidden(PlayerBusyState::Menu, true));
+        auto arrived = update_until(universe, "login after reconnect", [&] {
+            return original->in_world() && !original->is_teleporting();
+        });
+        ASSERT_TRUE(arrived) << arrived.error().what();
+        auto switched = client->switch_player(*alternate);
+        ASSERT_TRUE(switched) << switched.error().what();
+        ASSERT_TRUE(*switched);
+        ASSERT_EQ(client->main_player(), original);
+        EXPECT_EQ(original->uuid(), *alternate);
+        expectDefault(*original);
     });
 
 const GameTestRegistration ADD_CONTROL_REMOVE(

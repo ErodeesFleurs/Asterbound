@@ -16,7 +16,7 @@ inline constexpr auto PLAYER_MODE_NAMES = sorted_enum_names(
                                                             {PlayerMode::Survival, "survival"},
                                                             {PlayerMode::Hardcore, "hardcore"}}));
 
-enum class PlayerBusyState { None, Chatting, Menu };
+enum class PlayerBusyState : std::uint8_t { None = 0, Chatting = 1, Menu = 2 };
 inline constexpr auto PLAYER_BUSY_STATE_NAMES =
     sorted_enum_names(std::to_array<std::pair<PlayerBusyState, std::string_view>>(
         {{PlayerBusyState::None, "none"},

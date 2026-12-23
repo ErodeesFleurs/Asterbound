@@ -588,7 +588,24 @@ public:
     bool is_deploying() const;
     bool is_deployed() const;
 
-    [[nodiscard]] std::expected<void, StarException> set_busy_state(PlayerBusyState busyState);
+    PlayerBusyState busy_state() const;
+    bool busy_state_active(PlayerBusyState state) const;
+    bool busy_indicator_hidden(PlayerBusyState state) const;
+    [[nodiscard]] std::expected<void, StarException> set_busy_states(bool menu, bool chatting);
+    [[nodiscard]] std::expected<void, StarException>
+    set_busy_indicator_hidden(PlayerBusyState state, bool hidden);
+
+    std::optional<String> const& team_name() const {
+        return teamName_;
+    }
+    Json const& team_portrait() const {
+        return teamPortrait_;
+    }
+    std::uint64_t team_appearance_revision() const {
+        return teamAppearanceRevision_;
+    }
+    [[nodiscard]] std::expected<void, StarException> set_team_name(std::optional<String> name);
+    [[nodiscard]] std::expected<void, StarException> set_team_portrait(Json const& portrait);
 
     // A hard move to a specified location
     [[nodiscard]] std::expected<void, StarException> move_to(Vec2F const& footPosition);
@@ -740,6 +757,9 @@ public:
 private:
     friend class UniverseClient;
     friend class Quest;
+    [[nodiscard]] std::expected<void, StarException> update_busy_indicator_(std::uint8_t active,
+                                                                            std::uint8_t hidden);
+    void reset_team_appearance_();
     [[nodiscard]] std::expected<std::shared_ptr<Item>, StarException>
     pickup_items_impl_(std::shared_ptr<Item> const& items, bool silent,
                        std::optional<std::reference_wrapper<bool>> effectsStarted);
@@ -818,6 +838,11 @@ private:
     std::optional<std::reference_wrapper<UniverseClient>>
         client_;  // local client services for player scripts
     bool temporary_ = false;
+    std::uint8_t busyStates_ = 0;
+    std::uint8_t hiddenBusyIndicators_ = 0;
+    std::optional<String> teamName_;
+    Json teamPortrait_;
+    std::uint64_t teamAppearanceRevision_ = 0;
     StringMap<std::shared_ptr<Player::GenericScriptComponent>> genericScriptContexts_;
     JsonObject genericProperties_;
 

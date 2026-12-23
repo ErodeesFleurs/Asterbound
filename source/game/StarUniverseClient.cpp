@@ -1658,6 +1658,8 @@ UniverseClient::control_character_(std::shared_ptr<Player> const& player, bool r
         return restorePrevious(std::move(saved.error()));
     if (auto mapped = systemWorldClient_->set_universe_map(player->universe_map()); !mapped)
         return restorePrevious(std::move(mapped.error()));
+    if (auto cleared = previous->set_busy_states(false, false); !cleared)
+        return restorePrevious(std::move(cleared.error()));
     if (replace) {
         // Persist teardown changes before publishing a different controlled player.
         if (auto removed = remove_character_(previous, true); !removed)
@@ -2764,6 +2766,7 @@ std::expected<void, StarException> UniverseClient::reset_(ContentSnapshot const&
     universeClock_.reset();
     celestialDatabase_.reset();
     auto retireCharacter = [&](std::shared_ptr<Player> const& player) {
+        remember(player->set_busy_states(false, false));
         player->set_input(std::nullopt);
         player->clear_local_controls();
         player->set_client_context({});

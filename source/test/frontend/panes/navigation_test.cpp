@@ -24,6 +24,9 @@ import star.widget;
 import star.stack_widget;
 import star.button_widget;
 import star.text_box_widget;
+import star.lua;
+import star.lua_converters;
+import star.lua_game_converters;
 import star.map;
 import star.pane;
 import star.pane_manager;
@@ -38,6 +41,8 @@ import star.random;
 import star.algorithm;
 import star.list_widget;
 import star.player;
+import star.player_lua_bindings;
+import star.networked_animator;
 import star.player_factory;
 import star.player_storage;
 import star.item;
@@ -895,6 +900,103 @@ const GameTestRegistration WIRE_CHAINING("WirePane", "KeepsTheOriginalSourceUnti
                                          [](GameTest& fixture) {
                                              run_surface_scenario(fixture, exercise_wire_chaining);
                                          });
+
+void exercise_busy_indicators(GameTest& fixture, Application const& application) {
+    auto& root = fixture.root();
+    auto configuration = root.configuration();
+    ASSERT_TRUE(configuration);
+    ASSERT_TRUE((*configuration)->set("bindings", JsonObject{}));
+    ASSERT_TRUE((*configuration)->set("fullscreenResolution", JsonArray{800, 600}));
+    ASSERT_TRUE((*configuration)->set("fullscreen", false));
+    ASSERT_TRUE((*configuration)->set("borderless", false));
+    ASSERT_TRUE((*configuration)->set("speechBubbles", true));
+    ASSERT_TRUE((*configuration)->set("interactiveHighlight", true));
+    ASSERT_TRUE((*configuration)->set("monochromeLighting", false));
+    auto input = Input::create(root);
+    auto voice = Voice::create(root, application.app_controller());
+    ASSERT_TRUE(input && voice);
+    auto context = make_creation_context(root, application, **input);
+    ASSERT_TRUE(context) << context.error().what();
+    (*context)->bind_voice(**voice);
+
+    auto universe = TestUniverse::create(root, {800, 600});
+    ASSERT_TRUE(universe) << universe.error().what();
+    auto close = make_scope_exit([&] { EXPECT_TRUE((*universe)->close()); });
+    auto client = (*universe)->client();
+    auto player = client->main_player();
+    player->log().set_intro_complete(true);
+    auto id = player->uuid();
+    ASSERT_TRUE(id) << id.error().what();
+    auto warped = (*universe)->warp_player(ClientShipWorldId(*id));
+    ASSERT_TRUE(warped) << warped.error().what();
+    auto painter = WorldPainter::create(root);
+    auto cinema = Cinematic::create(**context);
+    ASSERT_TRUE(painter && cinema);
+    (*painter)->camera().set_screen_size(application.renderer()->screen_size());
+    auto camera = lua_bindings::make_camera_callbacks(root, (*painter)->camera());
+    ASSERT_TRUE(camera && client->set_lua_callbacks("camera", *camera));
+    auto interface = MainInterface::create(**context, client, *painter, *cinema);
+    ASSERT_TRUE(interface) << interface.error().what();
+    auto& ui = **interface;
+    auto& panes = ui.pane_manager();
+
+    auto engine = LuaEngine::create();
+    auto callbacks = lua_bindings::make_player_callbacks(root, *player);
+    ASSERT_TRUE(engine && callbacks);
+    auto lua = (*engine)->create_context();
+    ASSERT_TRUE(lua && lua->set_callbacks("player", *callbacks));
+    auto sample = [&](String const& strongest, JsonArray active, String const& visible,
+                      bool hideMenu = false, bool hideChat = false) {
+        auto updated = ui.pre_update(1.0f / 60);
+        ASSERT_TRUE(updated) << updated.error().what();
+        auto state = lua->eval<Json>(R"LUA(
+            return {player.busyState(), player.busyStates(),
+                    player.busyIndicatorHidden("menu"), player.busyIndicatorHidden("chatting")}
+        )LUA");
+        ASSERT_TRUE(state) << state.error().what();
+        EXPECT_EQ(*state, (JsonArray{strongest, std::move(active), hideMenu, hideChat}));
+        auto indicator = player->effects_animator()->state("busy");
+        ASSERT_TRUE(indicator) << indicator.error().what();
+        EXPECT_EQ(*indicator, visible);
+    };
+    ASSERT_NO_FATAL_FAILURE(sample("none", {}, "none"));
+    ASSERT_TRUE(ui.call_pane("chat", "startChat"));
+    ASSERT_EQ(ui.text_input_active(), true);
+    ASSERT_NO_FATAL_FAILURE(sample("chatting", {"chatting"}, "chatting"));
+
+    ASSERT_EQ(panes.display_registered_pane(MainInterfacePanes::Inventory), true);
+    auto focused = ui.call_pane("chat", "hasFocus");
+    ASSERT_TRUE(focused && *focused && **focused == Json(true));
+    ASSERT_EQ(ui.text_input_active(), true);
+    ASSERT_NO_FATAL_FAILURE(sample("menu", {"menu", "chatting"}, "menu"));
+
+    ASSERT_TRUE(lua->eval<LuaValue>("player.setBusyIndicatorHidden('menu', true)"));
+    ASSERT_NO_FATAL_FAILURE(sample("menu", {"menu", "chatting"}, "chatting", true));
+    auto rejected = lua->eval<bool>(R"LUA(
+        for _, name in ipairs({"none", "unknown"}) do
+            assert(not pcall(player.busyIndicatorHidden, name), name)
+            assert(not pcall(player.setBusyIndicatorHidden, name, true), name)
+        end
+        return true
+    )LUA");
+    ASSERT_TRUE(rejected && *rejected) << (rejected ? "" : rejected.error().what());
+    ASSERT_TRUE(lua->eval<LuaValue>("player.setBusyIndicatorHidden('chatting', true)"));
+    ASSERT_NO_FATAL_FAILURE(sample("menu", {"menu", "chatting"}, "none", true, true));
+    ASSERT_TRUE(lua->eval<LuaValue>("player.setBusyIndicatorHidden('menu', false)"));
+    ASSERT_NO_FATAL_FAILURE(sample("menu", {"menu", "chatting"}, "menu", false, true));
+
+    ASSERT_EQ(panes.dismiss_registered_pane(MainInterfacePanes::Inventory), true);
+    ASSERT_NO_FATAL_FAILURE(sample("chatting", {"chatting"}, "none", false, true));
+    ASSERT_TRUE(lua->eval<LuaValue>("player.setBusyIndicatorHidden('chatting', false)"));
+    ASSERT_NO_FATAL_FAILURE(sample("chatting", {"chatting"}, "chatting"));
+    ASSERT_TRUE(ui.call_pane("chat", "stopChat"));
+    ASSERT_EQ(ui.text_input_active(), false);
+    ASSERT_NO_FATAL_FAILURE(sample("none", {}, "none"));
+}
+
+const GameTestRegistration BUSY_INDICATORS(
+    "MainInterface", "MenuAndChatFocusKeepRawPriorityWhenIndicatorsAreHidden",
+    [](GameTest& fixture) { run_surface_scenario(fixture, exercise_busy_indicators); });
 
 void exercise_character_focus_handoff(GameTest& fixture, Application const& application) {
     auto& root = fixture.root();

@@ -298,6 +298,13 @@ struct LuaConverter<QuestDialogPriority> {
     }
 };
 
+static std::expected<PlayerBusyState, StarException> busy_indicator(String const& name) {
+    auto state = enum_value<PLAYER_BUSY_STATE_NAMES>(name);
+    if (state && *state == PlayerBusyState::None)
+        return std::unexpected(LuaException("Expected a 'menu' or 'chatting' indicator"));
+    return state;
+}
+
 static bool control_name_matches(std::string_view value, std::string_view lowerName) {
     return std::ranges::equal(value, lowerName, {}, [](char byte) {
         return byte >= 'A' && byte <= 'Z' ? static_cast<char>(byte + ('a' - 'A')) : byte;
@@ -352,6 +359,84 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
                                             return lua_bindings::make_networked_animator_callbacks(
                                                 *player.effects_animator());
                                         });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
+
+    if (auto registered =
+            callbacks.register_callback("busyState",
+                                        [&player] {
+                                            return enum_name<PLAYER_BUSY_STATE_NAMES>(
+                                                       player.busy_state())
+                                                .transform([](auto name) { return String(name); });
+                                        });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
+    if (auto registered =
+            callbacks.register_callback("busyStates",
+                                        [&player]() -> std::expected<JsonArray, StarException> {
+                                            // Keep the array marker even when no state is active.
+                                            JsonArray names;
+                                            for (auto state : {PlayerBusyState::Menu,
+                                                               PlayerBusyState::Chatting}) {
+                                                if (!player.busy_state_active(state))
+                                                    continue;
+                                                auto name =
+                                                    enum_name<PLAYER_BUSY_STATE_NAMES>(state);
+                                                if (!name)
+                                                    return std::unexpected(std::move(name.error()));
+                                                names.emplace_back(String(*name));
+                                            }
+                                            return names;
+                                        });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
+    if (auto registered =
+            callbacks.register_callback("busyIndicatorHidden",
+                                        [&player](String const& name) {
+                                            return busy_indicator(name).transform(
+                                                [&player](auto state) {
+                                                    return player.busy_indicator_hidden(state);
+                                                });
+                                        });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
+    if (auto registered =
+            callbacks.register_callback("setBusyIndicatorHidden",
+                                        [&player](String const& name, bool hidden) {
+                                            return busy_indicator(name).and_then([&](auto state) {
+                                                return player.set_busy_indicator_hidden(state,
+                                                                                        hidden);
+                                            });
+                                        });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
+
+    if (auto registered =
+            callbacks.register_callback("teamName", [&player] { return player.team_name(); });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
+    if (auto registered =
+            callbacks.register_callback("setTeamName",
+                                        [&player](std::optional<String> name) {
+                                            return player.set_team_name(std::move(name));
+                                        });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
+    if (auto registered = callbacks.register_callback("teamPortrait",
+                                                      [&player]() -> std::optional<Json> {
+                                                          auto const& portrait =
+                                                              player.team_portrait();
+                                                          if (portrait.is_null())
+                                                              return {};
+                                                          return portrait;
+                                                      });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
+    if (auto registered = callbacks.register_callback("setTeamPortrait",
+                                                      [&player](std::optional<Json> portrait) {
+                                                          return player.set_team_portrait(
+                                                              std::move(portrait).value_or(Json()));
+                                                      });
         !registered)
         return std::unexpected(std::move(registered.error()));
 
@@ -1511,7 +1596,7 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
                                                {"endprimaryfire", &Player::end_primary_fire},
                                                {"beginaltfire", &Player::begin_alt_fire},
                                                {"endaltfire", &Player::end_alt_fire},
-                                           };
+                                       };
                                        auto name = action->utf8();
                                        for (auto const& [key, invoke] : ACTIONS) {
                                            if (control_name_matches(name, key)) {
