@@ -17,14 +17,14 @@ import zipfile
 RAW_ARTIFACTS = (
     "Asterbound-Windows-Client.zip",
     "Asterbound-Windows-Server.zip",
-    "Asterbound-Linux-xclang.tar.lz",
-    "Asterbound-Linux-xclang-Client.tar.lz",
-    "Asterbound-Linux-xclang-Server.tar.lz",
-    "Asterbound-Linux-ARM-xclang.tar.lz",
-    "Asterbound-Linux-ARM-xclang-Client.tar.lz",
-    "Asterbound-Linux-ARM-xclang-Server.tar.lz",
-    "Asterbound-macOS-Silicon.tar.lz",
-    "Asterbound-macOS-Silicon-Client.tar.lz",
+    "Asterbound-Linux-xclang.tar.zst",
+    "Asterbound-Linux-xclang-Client.tar.zst",
+    "Asterbound-Linux-xclang-Server.tar.zst",
+    "Asterbound-Linux-ARM-xclang.tar.zst",
+    "Asterbound-Linux-ARM-xclang-Client.tar.zst",
+    "Asterbound-Linux-ARM-xclang-Server.tar.zst",
+    "Asterbound-macOS-Silicon.tar.zst",
+    "Asterbound-macOS-Silicon-Client.tar.zst",
 )
 UPDATE_TARGETS = {
     "Update-Windows-x64": (("windows", "amd64", False), ("windows", "amd64", True)),

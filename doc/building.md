@@ -91,7 +91,7 @@ sudo apt-get install -y build-essential git curl zip unzip tar python3 cmake nin
   libxkbcommon-dev libdbus-1-dev libibus-1.0-dev libudev-dev libpipewire-0.3-dev \
   libwayland-dev libdecor-0-dev liburing-dev '^libxcb.*-dev' libx11-xcb-dev \
   libxrender-dev libxkbcommon-x11-dev autoconf autoconf-archive automake \
-  libtool libltdl-dev patchelf tarlz
+  libtool libltdl-dev patchelf zstd
 ```
 
 The system compiler supplied by `build-essential` is for dependency bootstrap;
@@ -343,7 +343,7 @@ Bootstrap [vcpkg](https://github.com/microsoft/vcpkg#quick-start) outside this r
 | Linux x86_64 | `linux-release` | Native C SDK (`libc6-dev`) and packages listed in [CI](../.github/workflows/build.yml) |
 | Linux ARM64 | `linux-arm-release` | Same; Steam/Discord disabled |
 | Windows x64 | `windows-release` | MSYS2 UCRT64 `make`; set `MSYS2_ROOT` and add `ucrt64/bin` to `PATH` |
-| macOS Apple Silicon | `macos-arm-release` | Xcode Command Line Tools, macOS 14-capable SDK, Homebrew `autoconf autoconf-archive automake libtool tarlz` |
+| macOS Apple Silicon | `macos-arm-release` | Xcode Command Line Tools, macOS 14-capable SDK, Homebrew `autoconf autoconf-archive automake libtool zstd` |
 
 ### macOS
 

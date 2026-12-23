@@ -253,7 +253,7 @@ jobs:
           libwayland-dev libdecor-0-dev liburing-dev \
           xvfb mesa-vulkan-drivers vulkan-validationlayers \
           '^libxcb.*-dev' libx11-xcb-dev libxrender-dev libxkbcommon-x11-dev \
-          autoconf autoconf-archive automake libtool libltdl-dev patchelf tarlz
+          autoconf autoconf-archive automake libtool libltdl-dev patchelf zstd
 
       - name: Configure and build
         uses: ./.github/actions/native-build
@@ -290,13 +290,13 @@ jobs:
             ctest --preset "$PRESET" -L '^IsolatedDisplay$' --output-junit "$GITHUB_WORKSPACE/build/$PRESET/test-results-renderer.xml"
 
       - name: Prepare Artifacts
-        run: tarlz -c3vf ${{ matrix.artifact }}.tar.lz dist
+        run: bash scripts/ci/archive.sh ${{ matrix.artifact }}.tar.zst dist
 
       - name: Upload Artifacts
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: ${{ matrix.artifact }}
-          path: ${{ matrix.artifact }}.tar.lz
+          path: ${{ matrix.artifact }}.tar.zst
           archive: false
 
 
@@ -309,8 +309,8 @@ jobs:
       - name: Assemble Files
         run: |
           scripts/ci/linux/assemble.sh
-          mv -v client.tar.lz ${{ matrix.artifact }}-Client.tar.lz
-          mv -v server.tar.lz ${{ matrix.artifact }}-Server.tar.lz
+          mv -v client.tar.zst ${{ matrix.artifact }}-Client.tar.zst
+          mv -v server.tar.zst ${{ matrix.artifact }}-Server.tar.zst
 
       - name: Upload unsigned update payload for offline signing
         if: env.ASTERBOUND_UPDATE_PUBLIC_KEY != ''
@@ -325,14 +325,14 @@ jobs:
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: ${{ matrix.artifact }}-Client
-          path: ${{ matrix.artifact }}-Client.tar.lz
+          path: ${{ matrix.artifact }}-Client.tar.zst
           archive: false
 
       - name: Upload Server Files
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: ${{ matrix.artifact }}-Server
-          path: ${{ matrix.artifact }}-Server.tar.lz
+          path: ${{ matrix.artifact }}-Server.tar.zst
           archive: false
 
       - name: Upload Linux test failure diagnostics
@@ -361,7 +361,7 @@ jobs:
           submodules: 'recursive'
 
       - name: Install Packages
-        run: brew install autoconf autoconf-archive automake libtool tarlz
+        run: brew install autoconf autoconf-archive automake libtool zstd
 
       - name: Configure and build
         uses: ./.github/actions/native-build
@@ -379,13 +379,13 @@ jobs:
         run: ctest --preset macos-arm-release --output-junit ../build/macos-arm-release/test-results.xml
 
       - name: Prepare Artifacts
-        run: tarlz -c3vf Asterbound-macOS-Silicon.tar.lz dist
+        run: bash scripts/ci/archive.sh Asterbound-macOS-Silicon.tar.zst dist
 
       - name: Upload Artifacts
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: Asterbound-macOS-Silicon
-          path: Asterbound-macOS-Silicon.tar.lz
+          path: Asterbound-macOS-Silicon.tar.zst
           archive: false
 
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
@@ -397,7 +397,7 @@ jobs:
       - name: Assemble Files
         run: |
           scripts/ci/macos/assemble.sh
-          mv -v client.tar.lz Asterbound-macOS-Silicon-Client.tar.lz
+          mv -v client.tar.zst Asterbound-macOS-Silicon-Client.tar.zst
 
       - name: Upload unsigned update payload for offline signing
         if: env.ASTERBOUND_UPDATE_PUBLIC_KEY != ''
@@ -412,7 +412,7 @@ jobs:
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: Asterbound-macOS-Silicon-Client
-          path: Asterbound-macOS-Silicon-Client.tar.lz
+          path: Asterbound-macOS-Silicon-Client.tar.zst
           archive: false
 
       - name: Upload macOS test failure diagnostics

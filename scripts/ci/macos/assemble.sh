@@ -60,4 +60,4 @@ cp \
   client_distribution/osx/
 
 python3 scripts/ci/package-updater.py client_distribution
-tarlz -c3vf client.tar.lz client_distribution
+bash scripts/ci/archive.sh client.tar.zst client_distribution

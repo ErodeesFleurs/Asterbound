@@ -19,14 +19,14 @@ INSTALLER = "Asterbound-Windows-Installer.exe"
 RAW = (
     "Asterbound-Windows-Client.zip",
     "Asterbound-Windows-Server.zip",
-    "Asterbound-Linux-xclang.tar.lz",
-    "Asterbound-Linux-xclang-Client.tar.lz",
-    "Asterbound-Linux-xclang-Server.tar.lz",
-    "Asterbound-Linux-ARM-xclang.tar.lz",
-    "Asterbound-Linux-ARM-xclang-Client.tar.lz",
-    "Asterbound-Linux-ARM-xclang-Server.tar.lz",
-    "Asterbound-macOS-Silicon.tar.lz",
-    "Asterbound-macOS-Silicon-Client.tar.lz",
+    "Asterbound-Linux-xclang.tar.zst",
+    "Asterbound-Linux-xclang-Client.tar.zst",
+    "Asterbound-Linux-xclang-Server.tar.zst",
+    "Asterbound-Linux-ARM-xclang.tar.zst",
+    "Asterbound-Linux-ARM-xclang-Client.tar.zst",
+    "Asterbound-Linux-ARM-xclang-Server.tar.zst",
+    "Asterbound-macOS-Silicon.tar.zst",
+    "Asterbound-macOS-Silicon-Client.tar.zst",
 )
 WINDOWS_CLIENT = "Asterbound-update-windows-amd64.zip"
 WINDOWS_COMBINED = "Asterbound-update-windows-amd64-combined.zip"
@@ -122,7 +122,7 @@ class ReleaseStaging(unittest.TestCase):
         }
         self.assets = {name: name.encode() for name in RAW}
         self.assets[RAW[0]] = zip_bytes([("do-not-unwrap", b"raw Windows ZIP")])
-        self.assets[RAW[2]] = b"LZIP" + b"x" * (1 << 20)
+        self.assets[RAW[2]] = b"\x28\xb5\x2f\xfd" + b"x" * (1 << 20)
         self.assets[INSTALLER] = b"MZbytes"
         self.wrappers = {
             "Asterbound-Windows-Installer": [(INSTALLER, self.assets[INSTALLER])]

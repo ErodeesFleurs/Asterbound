@@ -16,12 +16,12 @@ DISTRIBUTIONS = (
     "Asterbound-Windows-Server.zip",
     "Asterbound-Windows-Installer.exe",
     *(
-        f"{platform}{suffix}.tar.lz"
+        f"{platform}{suffix}.tar.zst"
         for platform in ("Asterbound-Linux-xclang", "Asterbound-Linux-ARM-xclang")
         for suffix in ("", "-Client", "-Server")
     ),
-    "Asterbound-macOS-Silicon.tar.lz",
-    "Asterbound-macOS-Silicon-Client.tar.lz",
+    "Asterbound-macOS-Silicon.tar.zst",
+    "Asterbound-macOS-Silicon-Client.tar.zst",
 )
 UPDATES = tuple(
     f"Asterbound-update-{platform}.zip{suffix}"
