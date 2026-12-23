@@ -89,6 +89,32 @@ let
     cmakeDir = "../build/cmake";
   });
 
+  curl = pkgs.curl.overrideAttrs (final: _: {
+    version = "8.24.0";
+    src = pkgs.fetchurl {
+      url = "https://curl.se/download/curl-${final.version}.tar.xz";
+      hash = "sha256-/CGGgXo5ZsyZVn2l1yhLzV7QU41lSmNPZm6+7uvksXQ=";
+    };
+  });
+
+  libsodium = pkgs.libsodium.overrideAttrs (final: old: {
+    version = "1.0.23";
+    src = old.src.override {
+      rev = "${final.version}-RELEASE";
+      hash = "sha256-qeM6bRDaLWCpTqdBOnBSSYFnekpflrivI4Knvo31MtQ=";
+    };
+  });
+
+  libjpeg_turbo = pkgs.libjpeg_turbo.overrideAttrs (old: {
+    version = "3.2.2";
+    src = old.src.override {
+      hash = "sha256-/SNCLFh9YsEfT5cVEIMbk2M8quj2AtWT3xDDtYfKi+c=";
+    };
+    nativeBuildInputs = old.nativeBuildInputs ++ [ pkgs.pkg-config ];
+    buildInputs = (old.buildInputs or [ ]) ++ [ pkgs.libspng pkgs.zlib ];
+    cmakeFlags = old.cmakeFlags ++ [ (lib.cmakeBool "WITH_SYSTEM_SPNG" true) ];
+  });
+
   # Test helpers have C++ interfaces too; using nixpkgs' shared gtest here
   # would introduce a second, incompatible C++ runtime into dependency tests.
   gtest = instrument (
@@ -112,6 +138,12 @@ let
   });
   gbenchmark = instrument (
     (pkgs.gbenchmark.override { inherit stdenv gtest; }).overrideAttrs (old: {
+      version = "1.10.0";
+      src = old.src.override {
+        hash = "sha256-yJzrkJxJUtCXmBJK474mu4MHJTT6ZnNnBRNwuCkRHEo=";
+      };
+      # 1.10.0 includes nixpkgs' locale portability fix (#2219).
+      patches = [ ];
       # The structured environment is sourced before LOCALE_ARCHIVE is set.
       # Enter the build in C locale and select the test locale after setup.
       env = (old.env or { }) // {
@@ -393,6 +425,9 @@ in
     instrument
     mimalloc
     xxhash
+    curl
+    libsodium
+    libjpeg_turbo
     gtest
     asterboundGtest
     gbenchmark

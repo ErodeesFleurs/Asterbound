@@ -6,13 +6,13 @@
     "zlib-ng",
     "freetype",
     "libspng",
-    { "name": "libsodium", "version>=": "1.0.21" },
+    { "name": "libsodium", "version>=": "1.0.23" },
     "zstd",
     "xxhash",
     { "name": "mimalloc", "default-features": false },
     "re2",
     { "name": "imgui", "features": ["freetype"] },
-    { "name": "curl", "version>=": "8.8.0", "default-features": false, "features": ["ssl", "idn"] }
+    { "name": "curl", "version>=": "8.24.0", "default-features": false, "features": ["ssl", "idn"] }
   ],
   "features": {
     "client": {
@@ -24,7 +24,7 @@
         { "name": "sdl3", "default-features": false, "features": ["wayland", "x11", "alsa", "ibus", "dbus"], "platform": "linux" },
         { "name": "sdl3", "features": ["vulkan"] },
         { "name": "imgui", "features": ["sdl3-binding", "vulkan-binding"] },
-        "libjpeg-turbo",
+        { "name": "libjpeg-turbo", "features": ["turbojpeg"] },
         { "name": "libwebp", "default-features": false, "features": ["simd"] },
         "opus",
         { "name": "vulkan-loader", "features": ["wayland", "xcb", "xlib"], "platform": "linux" }
@@ -36,7 +36,7 @@
     },
     "benchmarks": {
       "description": "Standalone Google Benchmark performance executables",
-      "dependencies": [{ "name": "benchmark", "version>=": "1.9.5" }]
+      "dependencies": [{ "name": "benchmark", "version>=": "1.10.0" }]
     },
     "qt-tools": {
       "description": "Static Qt6 widgets for json_tool and mod_uploader",

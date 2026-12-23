@@ -10,18 +10,15 @@
   pkg-config,
   autoPatchelfHook,
   zlib-ng,
-  curl,
   dependencies,
   libspng,
   zlib,
-  libjpeg_turbo,
   libwebp,
   freetype,
   libogg,
   libvorbis,
   zstd,
   libopus,
-  libsodium,
   sdl3,
   vulkan-headers,
   vulkan-loader,
@@ -55,6 +52,9 @@ let
   inherit (dependencies)
     mimalloc
     xxhash
+    curl
+    libsodium
+    libjpeg_turbo
     re2
     cpptrace
     qt6
