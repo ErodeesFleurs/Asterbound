@@ -42,6 +42,39 @@ Invoked when a client disconnects from the server.
 
 ---
 
+#### `Maybe<JsonObject>` chatMessage(`ConnectionId` clientId, `String` message, `String` sendMode, `JsonObject` data)
+
+Called for incoming player chat before server routing. Define `chatMessage` in
+a server script context at load or `init` time. Contexts run in ascending,
+case-sensitive context-name order. Each sees the previous context's edits.
+
+Return `nil` to observe without changing anything, or return an object with
+any of these fields:
+
+- `message`: replacement text. A leading `/` stays literal.
+- `sendMode`: `"Broadcast"`, `"Local"` or `"Party"`. Party chat without a
+  team uses the normal local fallback.
+- `data`: replacement metadata object, not a merge. Return the edited `data`
+  object to keep other keys. Older peers may not transmit metadata.
+- `discard`: `true` stops the chain and prevents chat delivery.
+
+An invalid edit is ignored as a whole. A Lua exception disables the failing
+context until reload; other contexts continue with the last valid message.
+The sender cannot be changed. `/` commands (including `/w`), command results
+and server-generated messages bypass this hook. `//` escapes one leading slash
+before the first hook. The hook does not change local speech bubbles.
+
+```lua
+function chatMessage(clientId, message, sendMode, data)
+  if sendMode == "Party" then
+    data.teamMessage = true
+    return {data = data}
+  end
+end
+```
+
+---
+
 #### `Json` overrideWarp(`Json` warpAction, `ConnectionId` clientId, `bool` deploy)
 
 Invoked when a client warps anywhere.

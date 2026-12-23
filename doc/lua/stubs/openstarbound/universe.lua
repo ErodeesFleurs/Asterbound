@@ -1,5 +1,22 @@
 ---@meta
 
+---@alias ChatSendMode "Broadcast"|"Local"|"Party"
+
+---@class ServerChatEdit
+---@field message? string Replacement text, never interpreted as a command.
+---@field sendMode? ChatSendMode
+---@field data? JsonObject Replaces the entire metadata object.
+---@field discard? boolean Stop processing and delivery.
+
+--- UniverseServer script context hook. Commands and server messages bypass it.
+--- Each context receives the previous edit in ascending context-name order.
+---@param clientId ConnectionId
+---@param message string
+---@param sendMode ChatSendMode
+---@param data JsonObject
+---@return ServerChatEdit? edit Nil leaves this message unchanged.
+function chatMessage(clientId, message, sendMode, data) end
+
 --- universe API
 ---@class universe
 universe = {}

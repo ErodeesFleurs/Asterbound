@@ -125,14 +125,18 @@ struct UniverseServerPersistenceTestAccess {
     static ChatProcessor& chat(UniverseServer& server) {
         return server.chatProcessor_;
     }
-    static std::expected<void, StarException> send_party_message(UniverseServer& server,
-                                                                 ConnectionId id, String message) {
-        if (auto received =
-                server.packets_received_(*server.connectionServer_, id,
-                                         {std::make_shared<ChatSendPacket>(std::move(message),
-                                                                           ChatSendMode::Party)});
-            !received)
-            return received;
+    static auto queue_chat(UniverseServer& server, ConnectionId id, String message,
+                           ChatSendMode mode, JsonObject data = {}) {
+        return server.packets_received_(*server.connectionServer_, id,
+                                        {std::make_shared<ChatSendPacket>(std::move(message), mode,
+                                                                          std::move(data))});
+    }
+    static std::expected<void, StarException> send_chat(UniverseServer& server, ConnectionId id,
+                                                        String message, ChatSendMode mode,
+                                                        JsonObject data = {}) {
+        if (auto queued = queue_chat(server, id, std::move(message), mode, std::move(data));
+            !queued)
+            return queued;
         return server.process_chat_();
     }
 };
@@ -1119,6 +1123,36 @@ const GameTestRegistration STALE_CONTEXT_STORAGE(
                       "the replacement loaded the previous session's final revive position");
     });
 
+std::expected<Json, StarException> team_request(JsonRpcHandlers const& handlers,
+                                                String const& method, JsonObject args) {
+    auto handler = handlers.get(method);
+    if (!handler)
+        return std::unexpected(std::move(handler.error()));
+    return handler->get()(Json(std::move(args)));
+}
+
+void form_party(TeamManager& manager, ServerClientContext& leader, ServerClientContext& wing) {
+    auto leaderUuid = leader.player_uuid();
+    auto wingUuid = wing.player_uuid();
+    auto leaderHandlers = manager.authenticated_rpc_handlers(leaderUuid);
+    auto wingHandlers = manager.authenticated_rpc_handlers(wingUuid);
+    auto invited = team_request(leaderHandlers, "team.invite",
+                                {{"inviterUuid", leaderUuid.hex()},
+                                 {"inviterName", leader.player_name()},
+                                 {"inviteeName", wing.player_name()}});
+    ASSERT_TRUE(invited) << invited.error().what();
+    ASSERT_TRUE(invited->is_type(Json::Type::Array));
+    auto polled =
+        team_request(wingHandlers, "team.pollInvitation", {{"playerUuid", wingUuid.hex()}});
+    ASSERT_TRUE(polled) << polled.error().what();
+    EXPECT_EQ(polled->get<String>("inviterUuid"), leaderUuid.hex());
+    auto accepted =
+        team_request(wingHandlers, "team.acceptInvitation",
+                     {{"inviterUuid", leaderUuid.hex()}, {"inviteeUuid", wingUuid.hex()}});
+    ASSERT_TRUE(accepted) << accepted.error().what();
+    ASSERT_TRUE(accepted->is_null());
+}
+
 const GameTestRegistration
     TEAM_SYNC("UniverseServerTest", "SynchronizesPartyChatAndPvpTeams", [](GameTest& fixture) {
         using Access = UniverseServerPersistenceTestAccess;
@@ -1158,29 +1192,7 @@ const GameTestRegistration
 
         // The invitation uses the name directory published by the server update.
         auto& manager = Access::team_manager(server);
-        auto leaderHandlers = manager.authenticated_rpc_handlers(leaderUuid);
-        auto wingHandlers = manager.authenticated_rpc_handlers(wingUuid);
-        auto invoke = [](JsonRpcHandlers const& handlers, String const& method,
-                         JsonObject args) -> std::expected<Json, StarException> {
-            auto handler = handlers.get(method);
-            if (!handler)
-                return std::unexpected(std::move(handler.error()));
-            return handler->get()(Json(std::move(args)));
-        };
-        auto invited = invoke(leaderHandlers, "team.invite",
-                              {{"inviterUuid", leaderUuid.hex()},
-                               {"inviterName", leaderContext->player_name()},
-                               {"inviteeName", wingContext->player_name()}});
-        ASSERT_TRUE(invited) << invited.error().what();
-        ASSERT_TRUE(invited->is_type(Json::Type::Array));
-        auto polled = invoke(wingHandlers, "team.pollInvitation", {{"playerUuid", wingUuid.hex()}});
-        ASSERT_TRUE(polled) << polled.error().what();
-        EXPECT_EQ(polled->get<String>("inviterUuid"), leaderUuid.hex());
-        auto accepted =
-            invoke(wingHandlers, "team.acceptInvitation",
-                   {{"inviterUuid", leaderUuid.hex()}, {"inviteeUuid", wingUuid.hex()}});
-        ASSERT_TRUE(accepted) << accepted.error().what();
-        ASSERT_TRUE(accepted->is_null());
+        ASSERT_NO_FATAL_FAILURE(form_party(manager, *leaderContext, *wingContext));
         auto team = manager.get_team(leaderUuid);
         ASSERT_TRUE(team);
         auto teamChannel = team->hex();
@@ -1201,7 +1213,7 @@ const GameTestRegistration
             EXPECT_TRUE(std::ranges::is_permutation(chat.client_channels(id),
                                                     StringList{*worldChannel, teamChannel}));
         EXPECT_EQ(chat.client_channels(solo->id), StringList{*worldChannel});
-        ASSERT_TRUE(Access::send_party_message(server, leader->id, "party only"));
+        ASSERT_TRUE(Access::send_chat(server, leader->id, "party only", ChatSendMode::Party));
         for (auto id : {leader->id, wing->id}) {
             auto messages = chat.pull_pending_messages(id);
             ASSERT_TRUE(messages) << messages.error().what();
@@ -1214,8 +1226,9 @@ const GameTestRegistration
         ASSERT_TRUE(soloMessages) << soloMessages.error().what();
         EXPECT_TRUE(soloMessages->empty());
 
-        auto removed = invoke(wingHandlers, "team.removeFromTeam",
-                              {{"playerUuid", wingUuid.hex()}, {"teamUuid", teamChannel}});
+        auto removed =
+            team_request(manager.authenticated_rpc_handlers(wingUuid), "team.removeFromTeam",
+                         {{"playerUuid", wingUuid.hex()}, {"teamUuid", teamChannel}});
         ASSERT_TRUE(removed) << removed.error().what();
         ASSERT_TRUE(removed->is_null());
         ASSERT_TRUE(Access::sync_teams(server));
@@ -1224,13 +1237,194 @@ const GameTestRegistration
         EXPECT_EQ(wingContext->team(), EntityDamageTeam(TeamType::Friendly));
         for (auto id : clients)
             EXPECT_EQ(chat.client_channels(id), StringList{*worldChannel});
-        ASSERT_TRUE(Access::send_party_message(server, leader->id, "local fallback"));
+        ASSERT_TRUE(Access::send_chat(server, leader->id, "local fallback", ChatSendMode::Party));
         soloMessages = chat.pull_pending_messages(solo->id);
         ASSERT_TRUE(soloMessages) << soloMessages.error().what();
         ASSERT_EQ(soloMessages->size(), 1u);
         EXPECT_EQ(soloMessages->front().text, "local fallback");
         EXPECT_EQ(soloMessages->front().context.mode, MessageContext::Local);
         EXPECT_EQ(soloMessages->front().context.channelName, *worldChannel);
+    });
+
+const GameTestRegistration SERVER_CHAT_HOOKS(
+    "UniverseServerTest", "ChatHooksChainLiteralEditsAndFenceReusedConnections",
+    [](GameTest& fixture) {
+        using Access = UniverseServerPersistenceTestAccess;
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto overlay = File::relative_to(*directory, "assets");
+        ASSERT_TRUE(File::create_directory(overlay));
+        auto assets = write_test_assets(overlay, {{"universe_server.config.patch", R"([
+                {"op":"add","path":"/scriptContexts","value":{
+                    "zLast":["/last.lua"],"mMiddle":["/middle.lua"],"aFirst":["/first.lua"]
+                }}
+            ])"},
+                                                  {"first.lua", R"lua(
+                function chatMessage(id, text, mode, data)
+                  assert(universe.isConnectedClient(id))
+                  if text == "edit" then
+                    assert(mode == "Local" and data.input == 7)
+                    return {message = universe.clientNick(id), sendMode = "Broadcast",
+                            data = {first = true}}
+                  elseif text == "cancel" then
+                    return {discard = true}
+                  elseif text == "stale" then
+                    universe.adminBroadcast("stale hook fired")
+                  elseif text == "literal" then
+                    return {message = "/nick not-a-command"}
+                  elseif text == "narrow" then
+                    return {sendMode = "Local"}
+                  elseif text == "team" then
+                    return {sendMode = "Party"}
+                  elseif text == "observe" then
+                    data.input = 100
+                    universe.adminWhisper(id, "observed")
+                  elseif text == "bad mode" then
+                    return {message = "partial", sendMode = "Whisper"}
+                  elseif text == "bad data" then
+                    return {message = "partial", sendMode = "Local", data = {1, 2}}
+                  elseif text == "bad text" then
+                    return {message = string.char(255)}
+                  elseif text == "bad result" then
+                    return false
+                  end
+                end
+            )lua"},
+                                                  {"middle.lua", R"lua(
+                function chatMessage(id, text)
+                  if text == "fault" then
+                    universe.adminWhisper(id, "before fault")
+                    error("isolated chat failure")
+                  end
+                  if text == "after" then return {discard = true} end
+                  if text == "cancel" then universe.adminBroadcast("missed cancellation") end
+                end
+            )lua"},
+                                                  {"last.lua", R"lua(
+                function chatMessage(id, text, mode, data)
+                  if text == "Alpha" and mode == "Broadcast" and data.first and not data.input then
+                    data.last = id
+                    return {message = "complete", data = data}
+                  elseif text == "fault" or text == "after" then
+                    return {message = text .. "!"}
+                  elseif text:sub(1, 1) == "/" and text ~= "/nick not-a-command" then
+                    return {message = "literal: " .. text}
+                  end
+                end
+            )lua"}});
+        ASSERT_TRUE(assets) << assets.error().what();
+        auto root = create_private_overlay_root(fixture.root_settings(), *directory, overlay);
+        ASSERT_TRUE(root) << root.error().what();
+        auto universe = UniverseServer::create(**root, (*root)->to_storage_path("universe"));
+        ASSERT_TRUE(universe) << universe.error().what();
+        auto& server = **universe;
+        auto close = make_scope_exit([&] { EXPECT_TRUE(server.close()); });
+        Access::use_two_client_ids(server);
+        auto uuid = Uuid((*root)->random());
+        auto sender = connect_local_peer(server, uuid, "Alpha");
+        auto other = connect_local_peer(server, Uuid((*root)->random()), "Beta");
+        ASSERT_TRUE(sender && other);
+        auto& chat = Access::chat(server);
+        auto id = sender->id;
+        ASSERT_TRUE(Access::sync_teams(server));
+        auto world = print_world_id(Access::context(server, id)->player_world_id());
+        ASSERT_TRUE(world);
+        // These peers have completed login but not warp; only the sender joins this world.
+        ASSERT_TRUE(chat.join_channel(id, *world));
+        ASSERT_TRUE(chat.pull_pending_messages(id));
+        ASSERT_TRUE(chat.pull_pending_messages(other->id));
+        auto send = [&](String text, ChatSendMode mode = ChatSendMode::Broadcast,
+                        JsonObject data = {}) {
+            return Access::send_chat(server, id, std::move(text), mode, std::move(data));
+        };
+        auto expect = [&](ConnectionId recipient, String const& text, MessageContext::Mode mode,
+                          JsonObject const& data = {}) {
+            SCOPED_TRACE(text.utf8());
+            auto messages = chat.pull_pending_messages(recipient);
+            ASSERT_TRUE(messages);
+            ASSERT_EQ(messages->size(), 1u);
+            auto const& message = messages->front();
+            EXPECT_EQ(message.text, text);
+            EXPECT_EQ(message.context.mode, mode);
+            EXPECT_EQ(message.data, data);
+            if (mode != MessageContext::CommandResult)
+                EXPECT_EQ(message.fromConnection, id);
+        };
+        auto empty = [&](ConnectionId recipient) {
+            auto messages = chat.pull_pending_messages(recipient);
+            ASSERT_TRUE(messages);
+            EXPECT_TRUE(messages->empty());
+        };
+
+        ASSERT_TRUE(send("edit", ChatSendMode::Local, {{"input", 7}}));
+        for (auto target : {id, other->id})
+            expect(target, "complete", MessageContext::Broadcast, {{"first", true}, {"last", id}});
+        ASSERT_TRUE(send("cancel"));
+        empty(id);
+        empty(other->id);
+        for (auto const& text : StringList{"narrow", "team"}) {
+            ASSERT_TRUE(send(text));
+            expect(id, text, MessageContext::Local);
+            empty(other->id);
+        }
+        ASSERT_TRUE(send("observe", ChatSendMode::Broadcast, {{"input", 1}}));
+        auto observed = chat.pull_pending_messages(id);
+        ASSERT_TRUE(observed);
+        ASSERT_EQ(observed->size(), 2u);
+        EXPECT_EQ(observed->front().text, "observed");
+        expect(other->id, "observe", MessageContext::Broadcast, {{"input", 1}});
+        for (auto const& text : StringList{"bad mode", "bad data", "bad text", "bad result"}) {
+            ASSERT_TRUE(send(text));
+            expect(id, text, MessageContext::Broadcast);
+            expect(other->id, text, MessageContext::Broadcast);
+        }
+        ASSERT_TRUE(send("literal"));
+        for (auto target : {id, other->id})
+            expect(target, "/nick not-a-command", MessageContext::Broadcast);
+        EXPECT_EQ(chat.connection_nick(id), String("Alpha"));
+        ASSERT_TRUE(send("//nick escaped"));
+        for (auto target : {id, other->id})
+            expect(target, "literal: /nick escaped", MessageContext::Broadcast);
+        ASSERT_TRUE(send("/nick renamed"));
+        expect(id, "Nick changed to renamed", MessageContext::CommandResult);
+        empty(other->id);
+        EXPECT_EQ(chat.connection_nick(id), String("renamed"));
+        ASSERT_NO_FATAL_FAILURE(form_party(Access::team_manager(server),
+                                           *Access::context(server, id),
+                                           *Access::context(server, other->id)));
+        ASSERT_TRUE(Access::sync_teams(server));
+        ASSERT_TRUE(send("team"));
+        for (auto target : {id, other->id})
+            expect(target, "team", MessageContext::Party);
+        ASSERT_TRUE(send("fault"));
+        auto fault = chat.pull_pending_messages(id);
+        ASSERT_TRUE(fault);
+        ASSERT_EQ(fault->size(), 2u);
+        EXPECT_EQ(fault->front().text, "before fault");
+        EXPECT_EQ(fault->back().text, "fault!");
+        expect(other->id, "fault!", MessageContext::Broadcast);
+
+        ASSERT_TRUE(Access::queue_chat(server, id, "stale", ChatSendMode::Broadcast));
+        auto retired = Access::context(server, id);
+        ASSERT_TRUE(Access::disconnect(server, id));
+        auto replacement = connect_local_peer(server, uuid, "New");
+        ASSERT_TRUE(replacement) << replacement.error().what();
+        ASSERT_EQ(replacement->id, id);
+        ASSERT_NE(Access::context(server, id), retired);
+        ASSERT_TRUE(chat.pull_pending_messages(other->id));
+        ASSERT_TRUE(send("after"));
+        for (auto target : {id, other->id})
+            expect(target, "after!", MessageContext::Broadcast);
+
+        ASSERT_TRUE(File::write_file(String("function init() end"),
+                                     File::relative_to(overlay, "last.lua")));
+        ASSERT_TRUE((*root)->hot_reload());
+        ASSERT_TRUE(send("after"));
+        empty(id);
+        empty(other->id);
+        ASSERT_TRUE(send("fault"));
+        ASSERT_TRUE(chat.pull_pending_messages(id));
+        expect(other->id, "fault", MessageContext::Broadcast);
     });
 
 const GameTestRegistration RETIRED_CONTEXT_RETRY(

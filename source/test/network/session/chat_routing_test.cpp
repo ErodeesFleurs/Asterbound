@@ -200,6 +200,30 @@ TEST(ChatRouting, AbandonedCommandsCannotStopLiveRepliesOrReachReusedIds) {
     }
 }
 
+TEST(ChatRouting, InFlightCommandDoesNotBlockSessionRetirementOrReplyToReplacement) {
+    ChatProcessor chat;
+    ASSERT_TRUE(chat.connect_client(1, "old"));
+    std::promise<void> entered;
+    std::promise<void> release;
+    auto resume = release.get_future();
+    chat.set_command_handler([&](ConnectionId, String, String) -> CommandResult {
+        entered.set_value();
+        resume.wait();
+        return String("old reply");
+    });
+    auto command = std::async(std::launch::async, [&] { return chat.broadcast(1, "/delay"); });
+    entered.get_future().wait();
+    auto replace = std::async(std::launch::async, [&] {
+        return chat.disconnect_client(1) && chat.connect_client(1, "new");
+    });
+    auto status = replace.wait_for(std::chrono::seconds(2));
+    release.set_value();
+    EXPECT_EQ(status, std::future_status::ready);
+    ASSERT_TRUE(replace.get());
+    ASSERT_TRUE(command.get());
+    expect_inbox(chat, 1, {});
+}
+
 TEST(ChatRouting, HandlerCanReplaceItselfAndRouteBeforeReturning) {
     ChatProcessor chat;
     ASSERT_TRUE(chat.connect_client(1));

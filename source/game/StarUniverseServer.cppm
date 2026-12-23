@@ -605,6 +605,8 @@ private:
         ChatSendMode sendMode;
         JsonObject data;
     };
+    [[nodiscard]] std::expected<bool, StarException> filter_chat_(ConnectionId clientId,
+                                                                  PendingChat& chat);
     HashMap<ConnectionId, List<PendingChat>> pendingChat_;
     std::optional<TaskFuture<CelestialCoordinate>> nextRandomizedStarterWorld_;
     Map<WorldId, List<WorldRequest<WorldServer>>> pendingWorldMessages_;
@@ -613,8 +615,18 @@ private:
 
     std::shared_ptr<LuaRoot> luaRoot_;
 
+    // Connection workers and the universe loop share one Lua engine. Acquire
+    // before mainLock_ / clientsLock_, never while waiting on either registry.
+    std::recursive_mutex scriptLock_;
     using ScriptComponent = LuaMessageScript;
     StringMap<std::shared_ptr<UniverseServer::ScriptComponent>> scriptContexts_;
+    // Borrow entries only after registration is complete. Reload can add/remove hooks.
+    struct ChatHook {
+        std::string_view name;
+        std::reference_wrapper<ScriptComponent> script;
+    };
+    List<ChatHook> chatHooks_;
+    std::optional<std::pair<std::uint64_t, std::uint64_t>> chatHookGeneration_;
 
     mutable std::recursive_mutex messageLock_;
     List<Universe::Message> universeMessages_;

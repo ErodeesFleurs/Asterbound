@@ -2567,46 +2567,147 @@ std::expected<void, StarException> UniverseServer::respond_to_celestial_requests
     return {};
 }
 
+namespace {
+
+// Validate the entire edit before publishing any field to the next script.
+std::expected<bool, StarException> apply_chat_edit(Json const& edit, String& message,
+                                                   ChatSendMode& mode, JsonObject& data) {
+    auto discard = edit.get<bool>("discard", false);
+    if (!discard || *discard)
+        return discard;
+    auto replacement = edit.opt<String>("message");
+    if (!replacement)
+        return std::unexpected(std::move(replacement.error()));
+    if (*replacement) {
+        if (auto valid = (*replacement)->size(); !valid)
+            return std::unexpected(std::move(valid.error()));
+    }
+    auto channel = edit.opt<String>("sendMode");
+    if (!channel)
+        return std::unexpected(std::move(channel.error()));
+    auto nextMode = mode;
+    if (*channel) {
+        auto parsed = enum_value<CHAT_SEND_MODE_NAMES>(**channel);
+        if (!parsed)
+            return std::unexpected(std::move(parsed.error()));
+        nextMode = *parsed;
+    }
+    auto metadata = edit.opt<JsonObject>("data");
+    if (!metadata)
+        return std::unexpected(std::move(metadata.error()));
+    if (*replacement)
+        message = std::move(**replacement);
+    mode = nextMode;
+    if (*metadata)
+        data = std::move(**metadata);
+    return false;
+}
+
+}  // namespace
+
+std::expected<bool, StarException> UniverseServer::filter_chat_(ConnectionId clientId,
+                                                                PendingChat& chat) {
+    auto text = ChatProcessor::chat_text(chat.message.utf8());
+    if (!text)
+        return false;  // Commands, including private /w, never enter the hook chain.
+
+    auto generation = std::pair{root_.content().publication(), luaRoot_->generation()};
+    if (chatHookGeneration_ != generation) {
+        chatHooks_.clear();
+        for (auto const& entry : scriptContexts_) {
+            auto present = recover_lua_script_error(entry.second->has_method("chatMessage"));
+            if (!present)
+                return std::unexpected(std::move(present.error()));
+            if (*present)
+                chatHooks_.push_back({entry.first.utf8(), *entry.second});
+        }
+        std::ranges::sort(chatHooks_, {}, &ChatHook::name);
+        chatHookGeneration_ = generation;
+    }
+    if (chatHooks_.empty())
+        return false;
+
+    if (text->size() != chat.message.utf8().size())
+        chat.message = String(*text);
+    // Binary peers can send an unknown mode byte. Match the router's local fallback.
+    if (chat.sendMode != ChatSendMode::Broadcast && chat.sendMode != ChatSendMode::Party)
+        chat.sendMode = ChatSendMode::Local;
+    for (auto const& [name, script] : chatHooks_) {
+        auto mode = enum_name<CHAT_SEND_MODE_NAMES>(chat.sendMode);
+        if (!mode)
+            return std::unexpected(std::move(mode.error()));
+        auto result = recover_lua_script_error(script.get().invoke<Json>("chatMessage", clientId,
+                                                                         chat.message,
+                                                                         String(*mode), chat.data));
+        if (!result)
+            return std::unexpected(std::move(result.error()));
+        if (!*result || (**result).is_null())
+            continue;
+        auto discard = apply_chat_edit(**result, chat.message, chat.sendMode, chat.data);
+        if (!discard) {
+            if (auto logged = root_.logger().warn("UniverseServer: Ignoring invalid chatMessage "
+                                                  "result from '{}': {}",
+                                                  name, discard.error().what());
+                !logged)
+                return std::unexpected(std::move(logged.error()));
+        } else if (*discard)
+            return true;
+    }
+    // The router parses leading slashes. Hook output is always literal chat.
+    if (chat.message.utf8().starts_with('/'))
+        chat.message.prepend("/");
+    return false;
+}
+
 std::expected<void, StarException> UniverseServer::process_chat_() {
     std::unique_lock locker(mainLock_, std::defer_lock);
     lock_with_diagnostics(locker);
-    std::shared_lock clientsLocker(clientsLock_);
+    auto batch = std::exchange(pendingChat_, {});
+    locker.unlock();
 
-    for (auto&& [clientId, pending] : std::exchange(pendingChat_, {})) {
-        if (disconnectingClients_.contains(clientId))
+    for (auto&& [clientId, pending] : batch) {
+        // Fence session retirement, not the client registry: Lua and commands
+        // may query clients, route messages or queue more universe work.
+        std::lock_guard scripts(scriptLock_);
+        std::shared_lock clientsLocker(clientsLock_);
+        auto client = clients_.value(clientId);
+        if (!client || disconnectingClients_.contains(clientId))
             continue;
-        if (auto clientContext = clients_.value(clientId)) {
-            for (auto& [origin, message, sendMode, data] : pending) {
-                if (origin.lock() != clientContext)
-                    continue;
-                if (clientContext->remote_address()) {
-                    if (auto logged = root_.logger().info("Chat: <{}> {}",
-                                                          clientContext->player_name(), message);
-                        !logged)
-                        return std::unexpected(std::move(logged.error()));
-                }
-
-                auto team = teamManager_->get_team(clientContext->player_uuid());
-                locker.unlock();
-                auto sent = [&]() -> std::expected<void, StarException> {
-                    if (sendMode == ChatSendMode::Broadcast)
-                        return chatProcessor_.broadcast(clientId, message, std::move(data));
-                    if (sendMode == ChatSendMode::Party && team)
-                        return chatProcessor_.message(clientId, MessageContext::Mode::Party,
-                                                      team->hex(), message, std::move(data));
-                    auto name = Star::print_world_id(clientContext->player_world_id());
-                    if (!name)
-                        return std::unexpected(std::move(name.error()));
-                    return chatProcessor_.message(clientId, MessageContext::Mode::Local, *name,
-                                                  message, std::move(data));
-                }();
-                lock_with_diagnostics(locker);
-                if (!sent)
-                    return std::unexpected(std::move(sent.error()));
+        clientsLocker.unlock();
+        for (auto& chat : pending) {
+            if (chat.origin.lock() != client)
+                continue;
+            if (client->remote_address()) {
+                if (auto logged =
+                        root_.logger().info("Chat: <{}> {}", client->player_name(), chat.message);
+                    !logged)
+                    return std::unexpected(std::move(logged.error()));
             }
+            if (!scriptContexts_.empty()) {
+                auto discard = filter_chat_(clientId, chat);
+                if (!discard)
+                    return std::unexpected(std::move(discard.error()));
+                if (*discard)
+                    continue;
+            }
+            auto sent = [&]() -> std::expected<void, StarException> {
+                if (chat.sendMode == ChatSendMode::Broadcast)
+                    return chatProcessor_.broadcast(clientId, chat.message, std::move(chat.data));
+                if (chat.sendMode == ChatSendMode::Party) {
+                    if (auto team = teamManager_->get_team(client->player_uuid()))
+                        return chatProcessor_.message(clientId, MessageContext::Party, team->hex(),
+                                                      chat.message, std::move(chat.data));
+                }
+                auto world = Star::print_world_id(client->player_world_id());
+                if (!world)
+                    return std::unexpected(std::move(world.error()));
+                return chatProcessor_.message(clientId, MessageContext::Local, *world, chat.message,
+                                              std::move(chat.data));
+            }();
+            if (!sent)
+                return std::unexpected(std::move(sent.error()));
         }
     }
-
     return chatProcessor_.update_promises();
 }
 
@@ -4772,6 +4873,12 @@ UniverseServer::accept_connection_(ContentSnapshot const& content, UniverseConne
                 !sent)
                 return std::unexpected(std::move(sent.error()));
         }
+        std::lock_guard scripts(scriptLock_);
+        {
+            std::shared_lock guard(clientsLock_);
+            if (clients_.value(clientId) != client || disconnectingClients_.contains(clientId))
+                return {};
+        }
         for (auto&& script : scriptContexts_) {
             if (auto invoked =
                     recover_lua_script_error(script.second->invoke("acceptConnection", clientId));
@@ -4917,6 +5024,7 @@ UniverseServer::can_warp_to_ship_(ConnectionId clientId, Uuid const& targetShipU
 std::expected<void, StarException>
 UniverseServer::do_disconnection_(ConnectionId clientId, String const& reason,
                                   std::shared_ptr<ServerClientContext> const& expectedClient) {
+    std::unique_lock scripts(scriptLock_);
     std::unique_lock locker(mainLock_, std::defer_lock);
     lock_with_diagnostics(locker);
     std::unique_lock clientsLocker(clientsLock_);
@@ -4940,14 +5048,18 @@ UniverseServer::do_disconnection_(ConnectionId clientId, String const& reason,
             error = std::move(result.error());
         return false;
     };
-    if (disconnectingClients_.add(clientId)) {
+    bool const first = disconnectingClients_.add(clientId);
+    clientsLocker.unlock();
+    if (first) {
         subWorldChanges_.remove(clientId);
         pendingSubWorlds_.remove(clientId);
+        locker.unlock();
         for (auto&& script : scriptContexts_)
             record(recover_lua_script_error(script.second->invoke("doDisconnection", clientId)));
+        lock_with_diagnostics(locker);
         teamManager_->player_disconnected(client->player_uuid());
     }
-    clientsLocker.unlock();
+    scripts.unlock();
     {
         std::unique_lock messageLocker(messageLock_, std::defer_lock);
         lock_with_diagnostics(messageLocker);
@@ -6247,6 +6359,9 @@ UniverseServer::start_lua_scripts_(ContentSnapshot const& content) {
 }
 
 std::expected<void, StarException> UniverseServer::update_lua_() {
+    if (scriptContexts_.empty())
+        return {};
+    std::lock_guard scripts(scriptLock_);
     for (auto&& context : scriptContexts_) {
         if (auto updated = recover_lua_script_error(context.second->update()); !updated)
             return std::unexpected(std::move(updated.error()));
@@ -6255,6 +6370,9 @@ std::expected<void, StarException> UniverseServer::update_lua_() {
 }
 
 std::expected<void, StarException> UniverseServer::stop_lua_() {
+    std::lock_guard scripts(scriptLock_);
+    chatHooks_.clear();
+    chatHookGeneration_.reset();
     std::optional<StarException> error;
     for (auto&& context : scriptContexts_) {
         if (auto stopped = recover_lua_script_error(context.second->uninit()); !stopped) {
@@ -6319,6 +6437,7 @@ UniverseServer::send_universe_message(ConnectionId const& connectionId, String c
 MessageResponseResult UniverseServer::receive_message(String const& message, bool const& local,
                                                       JsonArray const& args) {
     auto binding = root_.content().pin();
+    std::lock_guard scripts(scriptLock_);
     for (auto&& context : scriptContexts_) {
         auto response =
             recover_lua_script_error(context.second->handle_message(message, local, args));

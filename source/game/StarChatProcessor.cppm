@@ -21,6 +21,16 @@ class ChatProcessor {
 public:
     static constexpr std::string_view SERVER_NICK = "server";
 
+    // Strip the escape from //text. A single leading slash is a command.
+    static std::optional<std::string_view> chat_text(std::string_view bytes) {
+        if (bytes.starts_with('/')) {
+            bytes.remove_prefix(1);
+            if (!bytes.starts_with('/'))
+                return {};
+        }
+        return bytes;
+    }
+
     // CommandHandler is passed the origin connection, the command portion
     // excluding the '/' character, and the remaining command line in full.
     using CommandHandler =
@@ -107,10 +117,12 @@ private:
                               std::string_view channelName);
     void remove_channel_member_(ConnectionId clientId, Channel& channel);
     [[nodiscard]] std::expected<void, StarException>
-    send_locked_(Audience audience, ConnectionId source, ConnectionId target,
-                 MessageContext context, String const& text, JsonObject data);
+    send_locked_(std::unique_lock<std::recursive_mutex>& guard, Audience audience,
+                 ConnectionId source, ConnectionId target, MessageContext context,
+                 String const& text, JsonObject data);
     [[nodiscard]] std::expected<void, StarException>
-    handle_command_(ConnectionId source, std::weak_ptr<ClientInfo> recipient, String commandLine);
+    handle_command_(std::unique_lock<std::recursive_mutex>& guard, ConnectionId source,
+                    std::weak_ptr<ClientInfo> recipient, String commandLine);
 
     // The externally supplied handler can synchronously route another message.
     mutable std::recursive_mutex mutex_;
@@ -118,7 +130,12 @@ private:
     Channels channels_;
     HashMap<ConnectionId, std::shared_ptr<ClientInfo>> clients_;
     StringMap<ConnectionId> nicks_;
-    std::shared_ptr<CommandHandler const> commandHandler_;
+    struct InstalledHandler {
+        explicit InstalledHandler(CommandHandler function) : invoke(std::move(function)) {}
+        CommandHandler invoke;
+        std::recursive_mutex mutex;
+    };
+    std::shared_ptr<InstalledHandler> commandHandler_;
     std::list<PendingCommand> commandPromises_;
     bool polling_ = false;
 };

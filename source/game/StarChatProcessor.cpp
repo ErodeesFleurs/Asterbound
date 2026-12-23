@@ -269,7 +269,7 @@ StringList ChatProcessor::active_channels() const {
 std::expected<void, StarException> ChatProcessor::broadcast(ConnectionId source, String const& text,
                                                             JsonObject data) {
     auto guard = lock_();
-    return send_locked_(Audience::All, source, {}, {MessageContext::Broadcast}, text,
+    return send_locked_(guard, Audience::All, source, {}, {MessageContext::Broadcast}, text,
                         std::move(data));
 }
 
@@ -278,19 +278,21 @@ std::expected<void, StarException> ChatProcessor::message(ConnectionId source,
                                                           String const& channelName,
                                                           String const& text, JsonObject data) {
     auto guard = lock_();
-    return send_locked_(Audience::Channel, source, {}, {mode, channelName}, text, std::move(data));
+    return send_locked_(guard, Audience::Channel, source, {}, {mode, channelName}, text,
+                        std::move(data));
 }
 
 std::expected<void, StarException> ChatProcessor::whisper(ConnectionId source, ConnectionId target,
                                                           String const& text, JsonObject data) {
     auto guard = lock_();
-    return send_locked_(Audience::Whisper, source, target, {MessageContext::Whisper}, text,
+    return send_locked_(guard, Audience::Whisper, source, target, {MessageContext::Whisper}, text,
                         std::move(data));
 }
 
 std::expected<void, StarException>
-ChatProcessor::send_locked_(Audience audience, ConnectionId source, ConnectionId target,
-                            MessageContext context, String const& text, JsonObject data) {
+ChatProcessor::send_locked_(std::unique_lock<std::recursive_mutex>& guard, Audience audience,
+                            ConnectionId source, ConnectionId target, MessageContext context,
+                            String const& text, JsonObject data) {
     auto sender = source == SERVER_CONNECTION_ID ? clients_.end() : clients_.find(source);
     if (source != SERVER_CONNECTION_ID && sender == clients_.end())
         return std::unexpected(StarException(Star::format("Unknown chat sender {}", source)));
@@ -303,21 +305,19 @@ ChatProcessor::send_locked_(Audience audience, ConnectionId source, ConnectionId
     auto length = text.size();
     if (!length)
         return std::unexpected(std::move(length.error()));
-    std::string_view bytes(text.utf8());
-    if (bytes.starts_with('/')) {
-        bytes.remove_prefix(1);
-        if (!bytes.starts_with('/')) {
-            std::weak_ptr<ClientInfo> recipient;
-            if (sender != clients_.end())
-                recipient = sender->second;
-            return handle_command_(source, std::move(recipient), String(bytes));
-        }
+    auto bytes = chat_text(text.utf8());
+    if (!bytes) {
+        std::weak_ptr<ClientInfo> recipient;
+        if (sender != clients_.end())
+            recipient = sender->second;
+        return handle_command_(guard, source, std::move(recipient),
+                               String(std::string_view(text.utf8()).substr(1)));
     }
     ChatReceivedMessage
         received{std::move(context),
                  source,
                  sender == clients_.end() ? String(SERVER_NICK) : sender->second->nick,
-                 String(bytes),
+                 String(*bytes),
                  {},
                  std::move(data)};
     if (audience == Audience::Whisper) {
@@ -370,8 +370,8 @@ ChatProcessor::pull_pending_messages(ConnectionId clientId) {
 }
 
 void ChatProcessor::set_command_handler(CommandHandler handler) {
-    auto next = handler ? std::make_shared<CommandHandler const>(std::move(handler)) : nullptr;
-    std::shared_ptr<CommandHandler const> retired;
+    auto next = handler ? std::make_shared<InstalledHandler>(std::move(handler)) : nullptr;
+    std::shared_ptr<InstalledHandler> retired;
     auto guard = lock_();
     retired = std::exchange(commandHandler_, std::move(next));
 }
@@ -381,8 +381,8 @@ void ChatProcessor::clear_command_handler() {
 }
 
 std::expected<void, StarException>
-ChatProcessor::handle_command_(ConnectionId source, std::weak_ptr<ClientInfo> recipient,
-                               String commandLine) {
+ChatProcessor::handle_command_(std::unique_lock<std::recursive_mutex>& guard, ConnectionId source,
+                               std::weak_ptr<ClientInfo> recipient, String commandLine) {
     auto command = commandLine.extract();
     if (!command)
         return std::unexpected(std::move(command.error()));
@@ -403,14 +403,21 @@ ChatProcessor::handle_command_(ConnectionId source, std::weak_ptr<ClientInfo> re
             auto trimmed = commandLine.trim();
             if (!trimmed)
                 return std::unexpected(std::move(trimmed.error()));
-            return send_locked_(Audience::Whisper, source, *id, {MessageContext::Whisper}, *trimmed,
-                                {});
+            return send_locked_(guard, Audience::Whisper, source, *id, {MessageContext::Whisper},
+                                *trimmed, {});
         }
         response = Star::format("No such nick {}", *target);
     } else if (auto handler = commandHandler_) {
         // Pin the installed callable, not a copy of its mutable captures. It can
         // replace itself, disconnect its caller, and synchronously route messages.
-        auto result = (*handler)(source, std::move(*command), std::move(commandLine));
+        // Login takes the client registry before the chat lock. A command can
+        // query that registry, so never keep the chat lock across its callback.
+        guard.unlock();
+        auto result = [&] {
+            std::lock_guard invocation(handler->mutex);
+            return handler->invoke(source, std::move(*command), std::move(commandLine));
+        }();
+        lock_with_diagnostics(guard);
         if (!result)
             return std::unexpected(std::move(result.error()));
         if (std::holds_alternative<RpcPromise<String>>(*result)) {
