@@ -209,7 +209,7 @@ private:
     append_damage_sources_(List<DamageSource>& sources) const;
 
     [[nodiscard]] std::expected<void, StarException> setup_();
-    void resolve_source_();
+    void resolve_source_(bool initializing);
 
     [[nodiscard]] std::expected<LuaCallbacks, StarException> make_projectile_callbacks_();
 

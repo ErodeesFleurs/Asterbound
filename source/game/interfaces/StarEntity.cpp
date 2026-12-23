@@ -81,6 +81,12 @@ StarException attach_entity(StarException error, EntityType type, std::string_vi
     if (source) {
         auto const& entity = source->get();
         entity.describe_entity(*detail);
+        auto const& origin = entity.operation_origin();
+        if (origin.connection() != SERVER_CONNECTION_ID) {
+            detail->fields.emplace_back("Origin connection", std::to_string(origin.connection()));
+            if (origin.player() != NULL_ENTITY_ID)
+                detail->fields.emplace_back("Origin player ID", std::to_string(origin.player()));
+        }
         detail->name.resize(diagnostic_label(detail->name).size());
         detail->species.resize(diagnostic_label(detail->species).size());
         for (auto& [label, value] : detail->fields)
@@ -107,6 +113,91 @@ StarException attach_entity(StarException error, EntityType type, std::string_vi
     return std::move(error).with_summary(std::move(summary));
 }
 }  // namespace
+
+struct OperationOrigin::Identity {
+    ConnectionId connection;
+    EntityId player;
+    std::shared_ptr<Identity const> admission;
+};
+
+OperationOrigin OperationOrigin::client(ConnectionId connection) {
+    if (connection == SERVER_CONNECTION_ID)
+        return {};
+    return OperationOrigin(std::make_shared<Identity>(connection, NULL_ENTITY_ID, nullptr));
+}
+
+OperationOrigin OperationOrigin::for_player(EntityId player) const {
+    if (!identity_ || connection_for_entity(player) != connection())
+        return *this;
+    return OperationOrigin(
+        std::make_shared<Identity>(connection(), player,
+                                   identity_->admission ? identity_->admission : identity_));
+}
+
+ConnectionId OperationOrigin::connection() const {
+    return identity_ ? identity_->connection : SERVER_CONNECTION_ID;
+}
+
+EntityId OperationOrigin::player() const {
+    return identity_ ? identity_->player : NULL_ENTITY_ID;
+}
+
+bool OperationOrigin::same_session(OperationOrigin const& other) const {
+    auto admission = [](OperationOrigin const& origin) -> auto const& {
+        auto const& id = origin.identity_;
+        return id && id->admission ? id->admission : id;
+    };
+    return admission(*this) == admission(other);
+}
+
+thread_local OperationScope::Link OperationScope::gCurrent;
+
+OperationScope::OperationScope(Context context)
+    : previous_(std::exchange(gCurrent, std::cref(*this))),
+      context_(std::move(context)) {}
+
+OperationScope::OperationScope(World const& world, OperationOrigin origin)
+    : OperationScope(Context{world.operationDomain_, std::move(origin)}) {}
+
+OperationScope::OperationScope(Entity const& entity)
+    : previous_(std::exchange(gCurrent, std::cref(*this))) {
+    if (auto world = entity.maybe_world())
+        context_ = Context{world->get().operationDomain_, entity.operation_origin()};
+}
+
+OperationScope::~OperationScope() {
+    gCurrent = previous_;
+}
+
+OperationScope::Context OperationScope::capture() {
+    return current_(0);
+}
+
+OperationScope::Context OperationScope::current_(std::uint64_t domain) {
+    for (auto frame = gCurrent; frame; frame = frame->get().previous_) {
+        auto const& context = frame->get().context_;
+        if (context.domain && (!domain || context.domain == domain))
+            return context;
+    }
+
+    // Borrow the initiating entity, not a nested call's target. Never infer
+    // authority from diagnostic IDs, serialized fields or truncated history.
+    std::optional<std::reference_wrapper<Entity const>> caller;
+    for (auto frame = EntityTraceScope::gCurrent; frame; frame = frame->get().previous_) {
+        auto const& scope = frame->get();
+        if (scope.operation_.empty())
+            break;
+        if (!scope.entity_)
+            continue;
+        if (auto world = scope.entity_->get().maybe_world()) {
+            if (!domain)
+                domain = world->get().operationDomain_;
+            if (world->get().operationDomain_ == domain)
+                caller = scope.entity_;
+        }
+    }
+    return caller ? Context{domain, caller->get().operation_origin()} : Context{};
+}
 
 thread_local EntityTraceScope::Link EntityTraceScope::gCurrent;
 
@@ -291,6 +382,18 @@ std::expected<void, StarException> Entity::init(World& world, EntityId entityId,
     if (world_)
         return std::unexpected(EntityException("Entity::init called when already initialized"));
 
+    operationOrigin_ = world.operation_origin();
+    if (auto owner = connection_for_entity(entityId); owner && *owner != SERVER_CONNECTION_ID) {
+        auto admission = world.connection_origin(*owner);
+        // A remote replica may not have a local admission. Keep it distinct
+        // from both server work and any future login with this numeric ID.
+        if (admission.connection() != *owner)
+            admission = OperationOrigin::client(*owner);
+        if (entity_type() == EntityType::Player)
+            operationOrigin_ = admission.for_player(entityId);
+        else if (!operationOrigin_.same_session(admission))
+            operationOrigin_ = std::move(admission);
+    }
     spawnTrace_ = capture_entity_trace();
     reset_presentation();
     world_ = std::ref(world);
@@ -304,6 +407,7 @@ std::expected<void, StarException> Entity::uninit() {
     world_.reset();
     entityMode_ = {};
     entityId_ = NULL_ENTITY_ID;
+    operationOrigin_ = {};
     return {};
 }
 

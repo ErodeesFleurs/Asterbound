@@ -198,6 +198,7 @@ public:
     ~WorldClient() override;
 
     ConnectionId connection() const override;
+    OperationOrigin connection_origin(ConnectionId clientId) const override;
     WorldGeometry geometry() const override;
     std::uint64_t current_step() const override;
     TickTrace last_tick() const noexcept {
@@ -849,6 +850,7 @@ private:
         }
 
         std::shared_ptr<WorldClientState> clientState;
+        OperationOrigin origin;
         InterpolationTracker interpolation;
         List<std::shared_ptr<Packet>> packets;
         std::uint64_t requestSequence = 0;

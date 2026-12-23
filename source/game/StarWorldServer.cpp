@@ -590,6 +590,8 @@ WorldServer::spawn_target_valid(SpawnTarget const& spawnTarget) const {
 std::expected<bool, StarException>
 WorldServer::add_client(ConnectionId clientId, SpawnTarget const& spawnTarget, bool isLocal,
                         bool isAdmin, NetCompatibilityRules netRules, ClientSubWorldId subWorldId) {
+    // Template changes may re-admit every client from within one sender's packet.
+    OperationScope admission(*this, {});
     auto binding = services().content.pin();
     // if on a subworld, assumes connection id is the subworld's connectionid
     if (replication_.clients.contains(clientId))
@@ -642,6 +644,7 @@ WorldServer::add_client(ConnectionId clientId, SpawnTarget const& spawnTarget, b
 
 std::expected<List<std::shared_ptr<Packet>>, StarException>
 WorldServer::remove_client(ConnectionId clientId) {
+    OperationScope departure(*this, {});
     auto binding = services().content.pin();
     auto result63 = replication_.clients.get(clientId);
     if (!result63)
@@ -712,6 +715,23 @@ List<EntityId> WorldServer::players() const {
     return playerIds;
 }
 
+OperationOrigin WorldServer::connection_origin(ConnectionId clientId) const {
+    auto client = replication_.clients.find(clientId);
+    return client == replication_.clients.end() ? OperationOrigin{} : client->second->origin;
+}
+
+OperationOrigin WorldServer::client_operation_(WorldReplication::ClientInfo const& client,
+                                               EntityId playerId) const {
+    if (connection_for_entity(playerId) == client.clientId) {
+        if (auto player = get<Player>(playerId)) {
+            auto const& origin = player->operation_origin();
+            if (origin.player() == playerId && origin.same_session(client.origin))
+                return origin;
+        }
+    }
+    return client.origin;
+}
+
 std::expected<void, StarException>
 WorldServer::handle_incoming_packets(ConnectionId clientId,
                                      List<std::shared_ptr<Packet>> const& packets) {
@@ -774,20 +794,40 @@ WorldServer::handle_incoming_packets(ConnectionId clientId,
     };
 
     for (auto const& packet : packets) {
+        if (clientInfo->detached)
+            break;
         if (auto worldStartAcknowledge = as<WorldStartAcknowledgePacket>(packet)) {
             clientInfo->started = true;
+            continue;
         } else if (!clientInfo->started) {
             // clients which have not sent a world start acknowledge are not sending packets intended for this world
             continue;
         } else if (auto heartbeat = as<StepUpdatePacket>(packet)) {
             clientInfo->interpolationTracker.receive_time_update(heartbeat->remoteTime);
+            continue;
         } else if (auto wcsPacket = as<WorldClientStateUpdatePacket>(packet)) {
             if (auto updated =
                     replication_.update_interest(*clientInfo, wcsPacket->worldClientStateDelta,
                                                  *worldState_.entities, *worldState_.tiles);
                 !updated)
                 return updated;
-        } else if (auto mtpacket = as<ModifyTileListPacket>(packet)) {
+            continue;
+        }
+
+        // Focus may change within the batch. Explicit speakers must belong to this
+        // admission; projectile init resolves its own shooter, never the camera.
+        auto entityInteract = as<EntityInteractPacket>(packet);
+        auto entityCreate = as<EntityCreatePacket>(packet);
+        auto spawn = as<SpawnEntityPacket>(packet);
+        auto actor = entityInteract ? entityInteract->interactRequest.sourceId
+                                    : clientInfo->clientState->player_id();
+        if ((entityCreate && (entityCreate->entityType == EntityType::Projectile ||
+                              entityCreate->entityType == EntityType::Player)) ||
+            (spawn && spawn->entityType == EntityType::Projectile))
+            actor = NULL_ENTITY_ID;
+        OperationScope operation(*this, client_operation_(*clientInfo, actor));
+
+        if (auto mtpacket = as<ModifyTileListPacket>(packet)) {
             if (auto loaded = acquire(liquids); !loaded)
                 return loaded;
             if (auto loaded = acquire(materials); !loaded)
@@ -847,7 +887,7 @@ WorldServer::handle_incoming_packets(ConnectionId clientId,
                 return std::unexpected(std::move(result81.error()));
             if (auto item = std::move(*result81))
                 clientInfo->outgoingPackets.push_back(std::make_shared<GiveItemPacket>(item));
-        } else if (auto spawn = as<SpawnEntityPacket>(packet)) {
+        } else if (spawn) {
             if (auto acquired = acquire(entityFactory); !acquired)
                 return std::unexpected(std::move(acquired.error()));
             auto acceptEntity = [&, &world = *this]() -> std::expected<void, StarException> {
@@ -930,7 +970,7 @@ WorldServer::handle_incoming_packets(ConnectionId clientId,
                         std::make_shared<DamageNotificationPacket>(
                             damage->remoteDamageNotification));
             }
-        } else if (auto entityInteract = as<EntityInteractPacket>(packet)) {
+        } else if (entityInteract) {
             auto targetOwner = connection_for_entity(entityInteract->interactRequest.targetId);
             if (!targetOwner)
                 return std::unexpected(
@@ -968,7 +1008,7 @@ WorldServer::handle_incoming_packets(ConnectionId clientId,
                 return std::unexpected(std::move(result93.error()));
             auto const& forwardClientInfo = result93->get();
             forwardClientInfo->outgoingPackets.push_back(interactResult);
-        } else if (auto entityCreate = as<EntityCreatePacket>(packet)) {
+        } else if (entityCreate) {
             EntityDiagnosticBinding origin{std::ref(*this), entityCreate->entityId,
                                            EntityMode::Slave};
             auto legalEntityId = entity_id_in_space(entityCreate->entityId, clientInfo->clientId);
@@ -1387,6 +1427,15 @@ bool WorldServer::send_packet(ConnectionId clientId, std::shared_ptr<Packet> con
 
 MessageResponseResult WorldServer::receive_message(ConnectionId fromConnection,
                                                    String const& message, JsonArray const& args) {
+    // Synchronous forwarding keeps the original actor, even after a disconnect.
+    auto origin = operation_origin();
+    if (fromConnection != SERVER_CONNECTION_ID && origin.connection() == SERVER_CONNECTION_ID) {
+        auto client = replication_.clients.find(fromConnection);
+        origin = client == replication_.clients.end()
+                     ? OperationOrigin::client(fromConnection)
+                     : client_operation_(*client->second, client->second->clientState->player_id());
+    }
+    OperationScope operation(*this, std::move(origin));
     auto binding = services().content.pin();
     for (auto const& entry : scripts_.contexts) {
         auto response = recover_lua_script_error(
@@ -2249,6 +2298,8 @@ WorldServer::replace_tile_(ContentSnapshot const& content, Vec2I pos,
     auto& mod = layer == TileLayer::Foreground ? target.foregroundMod : target.backgroundMod;
     mod = NO_MOD_ID;
     status.reset();
+    if (!lethalOrigins_.empty())
+        lethalOrigins_.remove(std::pair{worldState_.geometry().xwrap(pos), layer});
     if (oceanFill)
         target.liquid = *oceanFill;
     install_material_(target, pos, placement, *prepared);
@@ -2418,7 +2469,13 @@ WorldServer::damage_tiles(List<Vec2I> const& positions, TileLayer layer,
                                 : layer == TileLayer::Background)) {
                     auto& status =
                         foreground ? tile->get().foregroundDamage : tile->get().backgroundDamage;
+                    bool const alreadyDead = status.dead();
                     status.damage(damageParameters->get(), sourcePosition, tileDamage);
+                    if (!alreadyDead && status.dead()) {
+                        auto origin = operation_origin();
+                        if (origin.connection() != SERVER_CONNECTION_ID)
+                            lethalOrigins_[{pos, layer}] = std::move(origin);
+                    }
 
                     if (sourceEntity && status.dead()) {
                         auto name = enum_name<TILE_LAYER_NAMES>(layer);
@@ -3789,6 +3846,8 @@ WorldServer::destroy_block(TileLayer layer, Vec2I const& pos, bool genItems, boo
 
         tile->get().foregroundDamage.reset();
     }
+    if (!lethalOrigins_.empty())
+        lethalOrigins_.remove(std::pair{worldState_.geometry().xwrap(pos), layer});
 
     if (tile->get().background == EMPTY_MATERIAL_ID &&
         tile->get().foreground == EMPTY_MATERIAL_ID) {
@@ -3912,6 +3971,10 @@ WorldServer::update_damaged_blocks_(ContentSnapshot const& content, float dt) {
         auto tile = worldState_.tiles->modify_tile(pos);
         if (!tile) {
             damagedBlocks_.remove(pos);
+            if (!lethalOrigins_.empty()) {
+                lethalOrigins_.remove(std::pair{pos, TileLayer::Foreground});
+                lethalOrigins_.remove(std::pair{pos, TileLayer::Background});
+            }
             continue;
         }
 
@@ -3919,6 +3982,10 @@ WorldServer::update_damaged_blocks_(ContentSnapshot const& content, float dt) {
             auto& damage = layer == TileLayer::Foreground ? tile->get().foregroundDamage
                                                           : tile->get().backgroundDamage;
             if (damage.dead()) {
+                // destroy_block clears the pending hit before invoking scripts.
+                // Hold a copy through re-entry and publication of all item drops.
+                auto origin = lethalOrigins_.find_ref(std::pair{pos, layer});
+                OperationScope operation(*this, origin ? origin->get() : OperationOrigin{});
                 auto drops = destroy_block(layer, pos, damage.harvested(),
                                            !tile_damage_is_penetrating(damage.damage_type()), true);
                 if (!drops)
@@ -4252,6 +4319,9 @@ WorldServer::send_entity_message(std::variant<EntityId, String> const& targetId,
     if (!entity) {
         return RpcPromise<Json>::make_failed("Unknown entity");
     } else if (entity->is_master()) {
+        // A native server call has no initiating entity. Do not let the target's
+        // diagnostic frame supply an actor in its place.
+        OperationScope operation(*this, operation_origin());
         return to_message_promise(entity->dispatch_message(SERVER_CONNECTION_ID, message, args),
                                   "Message not handled by entity");
     } else {
@@ -4479,6 +4549,7 @@ std::expected<bool, StarException> WorldServer::can_reach_entity(Vec2F const& po
 std::expected<RpcPromise<InteractAction>, StarException>
 WorldServer::interact(InteractRequest const& request) {
     if (auto entity = as<InteractiveEntity>(worldState_.entities->entity(request.targetId))) {
+        OperationScope operation(*this, operation_origin());
         auto action = entity->interact(request);
         if (!action)
             return std::unexpected(std::move(action.error()));

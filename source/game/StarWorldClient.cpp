@@ -1338,6 +1338,10 @@ ConnectionId WorldClient::connection() const {
     return worldState_.connection();
 }
 
+OperationOrigin WorldClient::connection_origin(ConnectionId clientId) const {
+    return replication_.origin.connection() == clientId ? replication_.origin : OperationOrigin{};
+}
+
 WorldGeometry WorldClient::geometry() const {
     return worldState_.geometry();
 }
@@ -1648,6 +1652,7 @@ WorldClient::initialize_world_(ContentSnapshot const& content,
     if (!result257)
         return std::unexpected(std::move(result257.error()));
     auto entitySpace = (std::move(*result257));
+    replication_.origin = OperationOrigin::client(startPacket.clientId);
     auto result258 = WorldTemplate::create(this->root(), startPacket.templateData);
     if (!result258)
         return std::unexpected(std::move(result258.error()));
@@ -1881,6 +1886,7 @@ std::expected<void, StarException> WorldClient::clear_world_() {
 
     worldState_.reset_clock();
     worldState_.set_connection(SERVER_CONNECTION_ID);
+    replication_.origin = {};
     inWorld_ = false;
     simulation_.clear();
     replication_.reset_stream();

@@ -888,9 +888,13 @@ const GameTestRegistration LAYERED_TILE_DAMAGE_RECOVERY(
                                      blockish_hit(back->get(), 0.375f)),
                   TileDamageResult::Normal);
         // Submit background first; the recovery tick must still destroy foreground first.
-        ASSERT_EQ(world.damage_tiles({destroyed}, TileLayer::Background, source,
-                                     blockish_hit(back->get(), 2.0f)),
-                  TileDamageResult::Normal);
+        auto actor = OperationOrigin::client(1).for_player(-2);
+        {
+            OperationScope background(world, actor);
+            ASSERT_EQ(world.damage_tiles({destroyed}, TileLayer::Background, source,
+                                         blockish_hit(back->get(), 2.0f)),
+                      TileDamageResult::Normal);
+        }
         ASSERT_EQ(world.damage_tiles({destroyed}, TileLayer::Foreground, source,
                                      blockish_hit(front->get(), 2.0f)),
                   TileDamageResult::Normal);
@@ -927,6 +931,9 @@ const GameTestRegistration LAYERED_TILE_DAMAGE_RECOVERY(
         ASSERT_TRUE(frontDrop && frontDrop->item() && backDrop && backDrop->item());
         EXPECT_EQ(frontDrop->item()->name(), String("dirtmaterial"));
         EXPECT_EQ(backDrop->item()->name(), String("cobblestonematerial"));
+        EXPECT_EQ(frontDrop->operation_origin(), OperationOrigin{});
+        EXPECT_EQ(backDrop->operation_origin(), actor);
+        EXPECT_EQ(world.operation_origin(), OperationOrigin{});
     });
 
 const GameTestRegistration SWAP_MIXED_LAYER_DAMAGE(

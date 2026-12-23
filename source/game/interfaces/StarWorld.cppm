@@ -77,6 +77,15 @@ public:
 
     // Will remain constant throughout the life of the world.
     virtual ConnectionId connection() const = 0;
+
+    // The origin is historical. Resolve it against this world's current
+    // admissions before acting on a connection or addressing a live player.
+    virtual OperationOrigin connection_origin(ConnectionId) const {
+        return {};
+    }
+    OperationOrigin operation_origin() const;
+    bool origin_active(OperationOrigin const& origin) const;
+    EntityId origin_player(OperationOrigin const& origin) const;
     virtual WorldGeometry geometry() const = 0;
 
     // Update frame counter.  Returns the frame that is *currently* being
@@ -302,7 +311,7 @@ public:
     set_property(String const& propertyName, Json const& property) = 0;
 
     virtual void timer(float delay, WorldAction worldAction) = 0;
-    [[nodiscard]] static WorldAction trace_timer(WorldAction action);
+    [[nodiscard]] WorldAction trace_timer(WorldAction action) const;
     virtual double epoch_time() const = 0;
     virtual std::uint32_t day() const = 0;
     virtual float day_length() const = 0;
@@ -406,8 +415,10 @@ public:
     [[nodiscard]] std::expected<List<std::shared_ptr<EntityT>>, StarException>
     at_tile(Vec2I const& pos) const;
 private:
+    friend class OperationScope;
     Root& root_;
     WorldServices services_;
+    std::uint64_t const operationDomain_;
 };
 
 template <typename EntityT>

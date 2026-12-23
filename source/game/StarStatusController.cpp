@@ -745,6 +745,8 @@ StatusController::add_ephemeral_effect(EphemeralStatusEffect const& effect,
                         effect_source(parentEntity_, sourceEntityId, instance.definition.name);
                     metadata.trace = capture_entity_trace();
                 }
+                // A later application may reuse the same numeric source ID.
+                instance.operation = OperationScope::capture();
                 metadata.sourceEntityId.set(sourceEntityId);
                 metadata.duration = duration;
             }
@@ -1249,7 +1251,10 @@ MessageResponseResult StatusController::receive_message(String const& message, b
     for (auto effects = effect_snapshot_(); auto const& instance : effects->members) {
         if (!instance->active || !instance->script)
             continue;
+        // A new message is an operation by its sender, not by the applier.
+        auto sender = OperationScope::capture();
         auto response = dispatch_effect_(*instance, [&] {
+            OperationScope operation(sender);
             return instance->script->handle_message(message, localMessage, args);
         });
         if (!response) {
@@ -1526,6 +1531,7 @@ std::shared_ptr<StatusController::EffectSnapshot const> StatusController::effect
 template <status_effect_call CallType>
 std::invoke_result_t<CallType&> StatusController::dispatch_effect_(UniqueEffectInstance& instance,
                                                                    CallType&& call) {
+    OperationScope operation(instance.operation);
     EntityTraceScope trace(instance.metadata->trace);
     bool nested = std::exchange(instance.executing, true);
     auto result = call();
@@ -1620,6 +1626,7 @@ StatusController::add_unique_effect_(UniqueStatusEffect const& effect, bool ephe
     }
     {
         auto source = effect_source(parentEntity_, sourceId, definition.name);
+        instance->operation = OperationScope::capture();
         instance->metadata->trace = capture_entity_trace();
         instance->metadata->origin = definition.origin;
     }
@@ -1660,6 +1667,7 @@ StatusController::remove_unique_effect_(std::shared_ptr<UniqueEffectInstance> in
         update_tool_suppression_();
     std::optional<StarException> error;
     if (expire && instance->script) {
+        OperationScope operation(instance->operation);
         EntityTraceScope trace(instance->metadata->trace);
         auto expired = instance->script->invoke("onExpire");
         if (!expired && !expired.error().is<LuaScriptError>())
@@ -1781,6 +1789,7 @@ StatusController::init_unique_effect_script_(UniqueEffectInstance& uniqueEffect)
 
 std::expected<void, StarException>
 StatusController::uninit_unique_effect_script_(UniqueEffectInstance& uniqueEffect) {
+    OperationScope operation(uniqueEffect.operation);
     EntityTraceScope trace(uniqueEffect.metadata->trace);
     bool nested = std::exchange(uniqueEffect.executing, true);
     auto reset = make_scope_exit([&] { uniqueEffect.executing = nested; });

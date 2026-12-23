@@ -94,6 +94,25 @@ inline constexpr auto ENTITY_TYPE_NAMES =
 
 using EntityTrace = std::shared_ptr<ExceptionSummary::TriggerChain const>;
 
+// A connection admission and each of its player registrations own distinct
+// identities. Descendants share the identity, never the entity or its world.
+// An empty identity denotes autonomous server work, not a disconnected client.
+class OperationOrigin {
+public:
+    OperationOrigin() = default;
+    static OperationOrigin client(ConnectionId connection);
+    OperationOrigin for_player(EntityId player) const;
+    ConnectionId connection() const;
+    EntityId player() const;
+    bool same_session(OperationOrigin const& other) const;
+    bool operator==(OperationOrigin const&) const = default;
+private:
+    struct Identity;
+    explicit OperationOrigin(std::shared_ptr<Identity const> identity)
+        : identity_(std::move(identity)) {}
+    std::shared_ptr<Identity const> identity_;
+};
+
 class Entity {
 public:
     virtual void query_type(TypeQuery& query) const noexcept {
@@ -125,6 +144,9 @@ public:
     // Only definition identifiers, never player display names or serialized state.
     virtual std::string_view trace_name() const noexcept {
         return {};
+    }
+    OperationOrigin const& operation_origin() const {
+        return operationOrigin_;
     }
     EntityTrace const& spawn_trace() const {
         return spawnTrace_;
@@ -321,6 +343,9 @@ protected:
         float sample(float interpolation, std::optional<float> travel = {}) const;
     };
 
+    void set_operation_origin(OperationOrigin origin) {
+        operationOrigin_ = std::move(origin);
+    }
     void set_persistent(bool persistent);
     void set_keep_alive(bool keepAlive);
     void set_unique_id(std::optional<String> uniqueId);
@@ -334,6 +359,7 @@ protected:
 private:
     Root& root_;
     EntityTrace spawnTrace_;
+    OperationOrigin operationOrigin_;
     EntityId entityId_;
     std::optional<EntityMode> entityMode_;
     bool persistent_;
@@ -342,6 +368,32 @@ private:
     std::optional<std::reference_wrapper<World>> world_;
     DamageState damageState_;
     std::uint64_t presentationEpoch_ = 0;
+};
+
+// Explicit handoffs (packets, timers, script workers) override synchronous
+// entity ownership. Context is a value and can safely cross threads.
+class OperationScope {
+public:
+    struct Context {
+        std::uint64_t domain = 0;
+        OperationOrigin origin;
+    };
+
+    OperationScope(World const& world, OperationOrigin origin);
+    explicit OperationScope(Entity const& entity);
+    explicit OperationScope(Context context);
+    ~OperationScope();
+    OperationScope(OperationScope const&) = delete;
+    OperationScope& operator=(OperationScope const&) = delete;
+
+    static Context capture();
+private:
+    friend class World;
+    static Context current_(std::uint64_t domain);
+    using Link = std::optional<std::reference_wrapper<OperationScope const>>;
+    static thread_local Link gCurrent;
+    Link previous_;
+    Context context_;
 };
 
 // Synchronous frames borrow the owner and labels. Only capture at a failure or
@@ -359,6 +411,7 @@ public:
 
     [[nodiscard]] static EntityTrace capture(EntityTrace const& prefix = {});
 private:
+    friend class OperationScope;
     using Link = std::optional<std::reference_wrapper<EntityTraceScope const>>;
     static thread_local Link gCurrent;
     Link previous_;
@@ -434,6 +487,8 @@ using ::Star::with_entity_context;
 using ::Star::add_entity_asset;
 using ::Star::add_entity_image;
 using ::Star::EntityDiagnosticBinding;
+using ::Star::OperationOrigin;
+using ::Star::OperationScope;
 using ::Star::EntityTrace;
 using ::Star::EntityTraceScope;
 using ::Star::capture_entity_trace;

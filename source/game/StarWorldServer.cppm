@@ -228,6 +228,7 @@ public:
     [[nodiscard]] std::expected<void, StarException> update(float dt);
 
     ConnectionId connection() const override;
+    OperationOrigin connection_origin(ConnectionId clientId) const override;
     WorldGeometry geometry() const override;
     std::uint64_t current_step() const override;
     std::optional<std::reference_wrapper<platformer_a_star::NavigationQueue>>
@@ -625,6 +626,7 @@ private:
             bool needs_damage_notification(RemoteDamageNotification const& rdn) const;
 
             ConnectionId clientId;
+            OperationOrigin const origin;
             ClientSubWorldId subWorldId;
             std::uint64_t skyNetVersion;
             std::uint64_t weatherNetVersion;
@@ -753,6 +755,9 @@ private:
                         bool sendRemoteUpdates, List<RectI> const& monitoringRegions, Batch& batch);
     };
 
+    OperationOrigin client_operation_(WorldReplication::ClientInfo const& client,
+                                      EntityId playerId) const;
+
     using ServerTileGetter =
         std::function<std::expected<std::reference_wrapper<ServerTile const>, StarException>(
             Vec2I)>;
@@ -858,6 +863,8 @@ private:
         processingLimits_;
 
     HashSet<Vec2I> damagedBlocks_;
+    // Only lethal client hits awaiting the block recovery tick, never every tile.
+    HashMap<std::pair<Vec2I, TileLayer>, OperationOrigin> lethalOrigins_;
     struct Repair {
         MaterialId material;
         ModId mod;

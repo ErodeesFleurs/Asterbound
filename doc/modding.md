@@ -241,6 +241,11 @@ position when available. A failed network create may identify the incoming ID
 before it has a position. `ClientSubWorld` identifies a local client world slot,
 not a celestial address. Player UUIDs are omitted from the entity fields.
 
+`Origin connection` and, when known, `Origin player ID` identify the client
+operation that created the entity in this world. These are historical runtime
+IDs, not the current owner or a persistent player identity. A later message can
+come from a different player. Replicas need not know the original creator.
+
 The entity is the innermost one reporting the failure, not necessarily the source
 of damage or the mod responsible. For example, if one NPC calls a second NPC's
 script and that script fails, look for the second NPC. Entity-owned scripts

@@ -15,6 +15,7 @@ import star.net_compatibility;
 import star.set;
 import star.ordered_map;
 import star.casting;
+import star.type_identity;
 import star.list;
 import star.random;
 import star.color;
@@ -39,6 +40,9 @@ import star.tile_damage;
 import star.world_parameters;
 import star.world_tiles;
 import star.interaction_types;
+import star.interactive_entity;
+import star.projectile;
+import star.projectile_database;
 import star.item_descriptor;
 import star.tile_entity;
 import star.world_storage;
@@ -95,6 +99,38 @@ struct EntityIdentityFixture : Entity {
     static void assign(Entity& entity, std::optional<String> id) {
         std::invoke(&EntityIdentityFixture::set_unique_id, entity, std::move(id));
     }
+};
+
+class OperationProbe final : public InteractiveEntity {
+public:
+    explicit OperationProbe(WorldServer& server) : Entity(server.root()), server(server) {}
+
+    void query_type(TypeQuery& query) const noexcept override {
+        query_type_of<OperationProbe, InteractiveEntity>(*this, query);
+    }
+    std::string_view dynamic_type_name() const noexcept override {
+        return Star::type_name<OperationProbe>();
+    }
+    EntityType entity_type() const override {
+        return EntityType::Stagehand;
+    }
+    Vec2F position() const override {
+        return {1024, 1024};
+    }
+    RectF meta_bound_box() const override {
+        return RectF::with_size({}, {1, 1});
+    }
+    MessageResponseResult receive_message(ConnectionId, String const&, JsonArray const&) override {
+        received.push_back(server.operation_origin());
+        return std::optional<ChainableJsonMessageResponse>(Json(true));
+    }
+    std::expected<InteractAction, StarException> interact(InteractRequest const&) override {
+        received.push_back(server.operation_origin());
+        return InteractAction{};
+    }
+
+    WorldServer& server;
+    std::vector<OperationOrigin> received;
 };
 
 class PacketQueueProbe : public Entity {
@@ -400,6 +436,175 @@ const GameTestRegistration WORLD_JOIN_PACKET_RETRY(
         auto central = as<CentralStructureUpdatePacket>((*packets)[1]);
         ASSERT_TRUE(central);
         EXPECT_EQ(central->structureData, *expectedStructure);
+    });
+
+const GameTestRegistration PACKET_OPERATION_ORIGIN(
+    "WorldServerJoin", "PacketOriginsFollowOwnedActorsAndExpireWithTheAdmission",
+    [](GameTest& fixture) {
+        auto& root = fixture.root();
+        auto created = create_scheduling_world(root);
+        ASSERT_TRUE(created) << created.error().what();
+        auto& world = **created;
+        auto probe = std::make_shared<OperationProbe>(world);
+        auto close = make_scope_exit([&] {
+            if (probe->in_world())
+                EXPECT_TRUE(world.remove_entity(probe->entity_id(), false));
+            for (auto client : world.client_ids())
+                EXPECT_TRUE(world.remove_client(client));
+            EXPECT_TRUE(world.close());
+        });
+        constexpr ConnectionId OWNER = MIN_CLIENT_CONNECTION_ID, OTHER = OWNER + 1;
+        SpawnTarget const spawn = SpawnTargetPosition(probe->position());
+        auto join = [&](ConnectionId client) {
+            ASSERT_EQ(world.add_client(client, spawn, true), true);
+            ASSERT_TRUE(
+                world.handle_incoming_packets(client,
+                                              {std::make_shared<WorldStartAcknowledgePacket>()}));
+        };
+        ASSERT_NO_FATAL_FAILURE(join(OWNER));
+        ASSERT_NO_FATAL_FAILURE(join(OTHER));
+        auto const admission = world.connection_origin(OWNER);
+        ASSERT_EQ(admission.connection(), OWNER);
+        EXPECT_EQ(admission.player(), NULL_ENTITY_ID);
+
+        auto const first = connection_entity_space(OWNER).value().first;
+        auto const second = first + 1;
+        auto const foreign = connection_entity_space(OTHER).value().first;
+        auto players = root.content().get<PlayerFactory>().value();
+        auto publishPlayer = [&](ConnectionId owner, EntityId id) {
+            auto player = players->create().value();
+            ASSERT_TRUE(player->finalize_creation());
+            auto packet =
+                std::make_shared<EntityCreatePacket>(EntityType::Player,
+                                                     player->net_store({}).value(),
+                                                     player->write_net_state(0, {}).value().first,
+                                                     id);
+            ASSERT_TRUE(world.handle_incoming_packets(owner, {packet}));
+            auto replica = as<Player>(world.entity(id));
+            ASSERT_TRUE(replica && replica->is_slave());
+            EXPECT_EQ(world.origin_player(replica->operation_origin()), id);
+        };
+        ASSERT_NO_FATAL_FAILURE(publishPlayer(OWNER, first));
+        ASSERT_NO_FATAL_FAILURE(publishPlayer(OWNER, second));
+        ASSERT_NO_FATAL_FAILURE(publishPlayer(OTHER, foreign));
+        auto const original = world.entity(first)->operation_origin();
+        auto const alternate = world.entity(second)->operation_origin();
+        auto const outsider = world.entity(foreign)->operation_origin();
+        {
+            OperationScope creation(world, outsider);
+            ASSERT_TRUE(world.add_entity(probe));
+        }
+        EXPECT_EQ(probe->operation_origin(), outsider);
+        ASSERT_TRUE(world.send_entity_message(probe->entity_id(), "record"));
+
+        auto state = WorldClientState::create(root).value();
+        state->set_window(RectI::with_size({1016, 1016}, {16, 16}));
+        auto select = [&](EntityId id) {
+            state->set_player(id);
+            return std::make_shared<WorldClientStateUpdatePacket>(state->write_delta().value());
+        };
+        auto message = [&] {
+            auto packet = std::make_shared<EntityMessagePacket>(probe->entity_id(), "record",
+                                                                JsonArray{}, Uuid(root.random()));
+            packet->fromConnection = OTHER;
+            return packet;
+        };
+        auto interact = [&](EntityId id) {
+            return std::make_shared<EntityInteractPacket>(InteractRequest{id, probe->position(),
+                                                                          probe->entity_id(),
+                                                                          probe->position()},
+                                                          Uuid(root.random()));
+        };
+        {
+            OperationScope outer(world, outsider);
+            auto delivered =
+                world.handle_incoming_packets(OWNER, {select(first), message(), interact(second),
+                                                      interact(foreign), select(foreign), message(),
+                                                      select(second), message()});
+            ASSERT_TRUE(delivered) << delivered.error().what();
+            EXPECT_EQ(world.operation_origin(), outsider);
+        }
+        EXPECT_EQ(world.operation_origin(), OperationOrigin{});
+        EXPECT_EQ(probe->received, (std::vector<OperationOrigin>{{},
+                                                                 original,
+                                                                 alternate,
+                                                                 admission,
+                                                                 admission,
+                                                                 alternate}));
+
+        auto script = std::make_shared<WorldServer::ScriptComponent>(root);
+        WorldServerTestAccess::install_join_script(world, script);
+        LuaCallbacks callbacks;
+        ASSERT_TRUE(callbacks.register_callback("record", [&world, probe] {
+            probe->received.push_back(world.operation_origin());
+            return true;
+        }));
+        ASSERT_TRUE(script->add_callbacks("probe", std::move(callbacks)));
+        ASSERT_TRUE(script->init(world));
+        ASSERT_TRUE(
+            script->eval("message.setHandler('record', function() return probe.record() end)"));
+        ASSERT_TRUE(world.receive_message(OWNER, "record", {}));
+        EXPECT_EQ(probe->received.back(), alternate);
+
+        // The actual shooter can be an unfocused character, but a foreign
+        // shooter is only gameplay data, even for a server-master spawn.
+        auto projectiles = root.content().get<ProjectileDatabase>().value();
+        auto shot = [&](EntityId source) {
+            auto projectile = projectiles->create_projectile("grenade", JsonObject{}).value();
+            projectile->set_initial_position(probe->position());
+            projectile->set_initial_velocity({});
+            projectile->set_source_entity(source, false);
+            return projectile;
+        };
+        auto owned = shot(first);
+        auto forged = shot(foreign);
+        auto slave =
+            std::make_shared<EntityCreatePacket>(EntityType::Projectile,
+                                                 owned->net_store({}).value(),
+                                                 owned->write_net_state(0, {}).value().first,
+                                                 first + 2);
+        auto master =
+            std::make_shared<SpawnEntityPacket>(EntityType::Projectile,
+                                                forged->net_store({}).value(),
+                                                forged->write_net_state(0, {}).value().first);
+        ASSERT_TRUE(world.handle_incoming_packets(OWNER, {slave, master}));
+        auto replica = as<Projectile>(world.entity(slave->entityId));
+        ASSERT_TRUE(replica && replica->is_slave());
+        EXPECT_EQ(replica->operation_origin(), original);
+        std::shared_ptr<Projectile> spawned;
+        ASSERT_TRUE(world.for_all_entities(
+            [&](std::shared_ptr<Entity> const& entity) -> std::expected<void, StarException> {
+                if (auto projectile = as<Projectile>(entity); projectile && projectile->is_master())
+                    spawned = std::move(projectile);
+                return {};
+            }));
+        ASSERT_TRUE(spawned);
+        EXPECT_EQ(spawned->source_entity(), foreign);
+        EXPECT_EQ(spawned->operation_origin(), admission);
+
+        ASSERT_TRUE(world.remove_entity(first, false));
+        ASSERT_NO_FATAL_FAILURE(publishPlayer(OWNER, first));
+        EXPECT_TRUE(world.origin_active(original));
+        EXPECT_EQ(world.origin_player(original), NULL_ENTITY_ID);
+        EXPECT_NE(world.entity(first)->operation_origin(), original);
+        ASSERT_TRUE(world.remove_client(OWNER));
+        EXPECT_FALSE(world.origin_active(alternate));
+        EXPECT_FALSE(world.origin_active(spawned->operation_origin()));
+        EXPECT_EQ(world.connection_origin(OWNER), OperationOrigin{});
+        ASSERT_TRUE(world.receive_message(OWNER, "record", {}));
+        EXPECT_EQ(probe->received.back().connection(), OWNER);
+        EXPECT_FALSE(world.origin_active(probe->received.back()));
+        ASSERT_NO_FATAL_FAILURE(join(OWNER));
+        ASSERT_NO_FATAL_FAILURE(publishPlayer(OWNER, second));
+        {
+            OperationScope delayed(world, alternate);
+            ASSERT_TRUE(world.receive_message(OWNER, "record", {}));
+            EXPECT_EQ(probe->received.back(), alternate);
+        }
+        EXPECT_FALSE(world.origin_active(alternate));
+        EXPECT_FALSE(world.origin_active(spawned->operation_origin()));
+        EXPECT_EQ(world.origin_player(alternate), NULL_ENTITY_ID);
+        EXPECT_TRUE(world.origin_active(outsider));
     });
 
 const GameTestRegistration WORLD_JOIN_HOOK_FAILURE(

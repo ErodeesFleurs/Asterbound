@@ -726,7 +726,8 @@ void LuaScriptUpdate::destroy() {
                                                 promise.set_trigger_trace(EntityTraceScope::capture(
                                                     promise.trigger_trace()));
                                                 self.completions_.push_back(
-                                                    {std::move(promise), std::move(callback)});
+                                                    {std::move(promise), std::move(callback),
+                                                     OperationScope::capture()});
                                             });
             !result)
             return std::unexpected(std::move(result.error()));
@@ -768,7 +769,8 @@ RpcPromise<Json> LuaScriptUpdate::thread_pass_message(String const& thread, Stri
                                .message = message,
                                .args = args,
                                .promise = pair.second,
-                               .trace = pair.first.trigger_trace()});
+                               .trace = pair.first.trigger_trace(),
+                               .operation = OperationScope::capture()});
     messagesPending_.store(true, std::memory_order_release);
     return pair.first;
 }
@@ -800,6 +802,7 @@ std::expected<void, StarException> LuaScriptUpdate::drain_completions_() {
     };
     auto entry = completions_.begin();
     for (auto remaining = completions_.size(); remaining && !retiring(); --remaining) {
+        OperationScope operation(entry->operation);
         EntityTraceScope parent(entry->promise.trigger_trace());
         auto finished = entry->promise.finished();
         if (!finished)
@@ -820,6 +823,7 @@ std::expected<void, StarException> LuaScriptUpdate::drain_thread_messages_() {
     auto messages = take_messages_();
     std::optional<StarException> error;
     for (auto& message : messages) {
+        OperationScope operation(message.operation);
         EntityTraceScope parent(message.trace);
         auto settled = settle_message_response(message.promise, handle_thread_message_(message),
                                                "Message not handled", error);

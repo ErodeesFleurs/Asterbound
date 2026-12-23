@@ -41,14 +41,45 @@ import star.rect;
 import star.math_common;
 namespace Star {
 
-World::World(Root& root) : root_(root), services_(root) {}
+namespace {
+std::atomic<std::uint64_t> gNextOperationDomain{1};
+}
 
-WorldAction World::trace_timer(WorldAction action) {
-    auto origin = capture_entity_trace();
-    if (!origin || !action)
+World::World(Root& root)
+    : root_(root),
+      services_(root),
+      operationDomain_(gNextOperationDomain.fetch_add(1, std::memory_order_relaxed)) {}
+
+OperationOrigin World::operation_origin() const {
+    return OperationScope::current_(operationDomain_).origin;
+}
+
+bool World::origin_active(OperationOrigin const& origin) const {
+    return origin.connection() == SERVER_CONNECTION_ID ||
+           origin.same_session(connection_origin(origin.connection()));
+}
+
+EntityId World::origin_player(OperationOrigin const& origin) const {
+    if (origin.player() != NULL_ENTITY_ID && origin_active(origin)) {
+        if (auto actor = entity(origin.player()); actor &&
+                                                  actor->entity_type() == EntityType::Player &&
+                                                  actor->operation_origin() == origin)
+            return origin.player();
+    }
+    return NULL_ENTITY_ID;
+}
+
+WorldAction World::trace_timer(WorldAction action) const {
+    if (!action)
         return action;
-    return [origin = std::move(origin), action = std::move(action)](World& world) {
-        EntityTraceScope parent(origin);
+    auto origin = operation_origin();
+    auto trace = capture_entity_trace();
+    if (!trace && origin.connection() == SERVER_CONNECTION_ID)
+        return action;
+    return [origin = std::move(origin), trace = std::move(trace),
+            action = std::move(action)](World& world) {
+        OperationScope operation(world, origin);
+        EntityTraceScope parent(trace);
         EntityTraceScope timer("timer");
         return action(world).transform_error(with_entity_trace);
     };

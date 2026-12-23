@@ -26,12 +26,17 @@ import star.player_universe_map;
 import star.poly;
 import star.projectile;
 import star.projectile_database;
+import star.rect;
 import star.root;
 import star.status_types;
 import star.string;
+import star.test_world_server;
+import star.tile_damage;
+import star.tile_entity;
 import star.uuid;
 import star.vector;
 import star.warping;
+import star.world;
 import star.world_storage;
 import star.world_server;
 #include "gtest/gtest.h"
@@ -51,8 +56,33 @@ const GameTestRegistration PROJECTILE_SOURCE_TRACE(
         auto shooter = (*database)->create_projectile("grenade");
         auto alternate = (*database)->create_projectile("grenade");
         ASSERT_TRUE(shooter && alternate);
-        ASSERT_TRUE((*world)->add_entity(*shooter, 101));
-        ASSERT_TRUE((*world)->add_entity(*alternate, 102));
+        auto ids = connection_entity_space(MIN_CLIENT_CONNECTION_ID);
+        ASSERT_TRUE(ids);
+        auto session = OperationOrigin::client(MIN_CLIENT_CONNECTION_ID);
+        auto first = session.for_player(ids->first);
+        auto second = session.for_player(ids->first + 1);
+        {
+            OperationScope scope(**world, first);
+            ASSERT_TRUE((*world)->add_entity(*shooter, 101));
+        }
+        {
+            OperationScope scope(**world, second);
+            ASSERT_TRUE((*world)->add_entity(*alternate, 102));
+        }
+        // A sender-only packet can identify a secondary player via the shooter.
+        // A nested script cannot switch actors, nor can a reused connection ID.
+        auto reconnected = OperationOrigin::client(MIN_CLIENT_CONNECTION_ID);
+        for (auto const& [sender, actor] : {std::pair{session, second}, std::pair{first, first},
+                                            std::pair{reconnected, reconnected}}) {
+            OperationScope scope(**world, sender);
+            auto replica = (*database)->create_projectile("grenade");
+            ASSERT_TRUE(replica);
+            (*replica)->set_source_entity(102, false);
+            ASSERT_TRUE((*replica)->init(**world, 104, EntityMode::Slave));
+            EXPECT_EQ((*replica)->source_entity(), 102);
+            EXPECT_EQ((*replica)->operation_origin(), actor);
+            ASSERT_TRUE((*replica)->uninit());
+        }
         auto parameters = Json::parse(R"({
           "actionOnReap":[{"action":"projectile","type":"grenade","delaySteps":1,
                            "config":{"periodicActions":[{"time":"invalid"}]}}],
@@ -73,10 +103,14 @@ const GameTestRegistration PROJECTILE_SOURCE_TRACE(
                    });
         };
         EXPECT_TRUE(has((*parent)->spawn_trace(), "shooter", 101));
+        EXPECT_EQ((*parent)->operation_origin(), first);
         (*parent)->set_source_entity(102, true);
+        EXPECT_EQ((*parent)->source_entity(), 102);
+        EXPECT_EQ((*parent)->operation_origin(), first);
         EXPECT_TRUE(has((*parent)->spawn_trace(), "shooter", 102));
         EXPECT_FALSE(has((*parent)->spawn_trace(), "shooter", 101));
         (*parent)->set_source_entity(NULL_ENTITY_ID, false);
+        EXPECT_EQ((*parent)->operation_origin(), first);
         EXPECT_FALSE(has((*parent)->spawn_trace(), "shooter"));
         EXPECT_TRUE(has((*parent)->spawn_trace(), "launcher"));
         (*parent)->set_source_entity(101, false);
@@ -108,6 +142,124 @@ const GameTestRegistration PROJECTILE_SOURCE_TRACE(
             EXPECT_TRUE(has(summary.triggers, "shooter", 101));
             EXPECT_TRUE(has(summary.triggers, "spawnProjectile", 103));
             EXPECT_FALSE(has(summary.triggers, "replacement"));
+        }
+    });
+
+const GameTestRegistration PROJECTILE_ACTION_ORIGIN(
+    "ProjectileLifecycle", "RetriedChildrenAndExplosionsKeepTheLaunchingActor",
+    [](GameTest& fixture) {
+        struct Target final : TileEntity {
+            explicit Target(Root& root) : Entity(root) {
+                set_persistent(false);
+            }
+            EntityType entity_type() const override {
+                return EntityType::Object;
+            }
+            Vec2I tile_position() const override {
+                return tile;
+            }
+            std::expected<void, StarException> set_tile_position(Vec2I const& next) override {
+                tile = next;
+                return {};
+            }
+            List<Vec2I> spaces() const override {
+                return {{0, 0}};
+            }
+            RectF meta_bound_box() const override {
+                return {0, 0, 1, 1};
+            }
+            std::expected<bool, StarException> check_broken() override {
+                return false;
+            }
+            std::expected<bool, StarException> damage_tiles(List<Vec2I> const&, Vec2F const&,
+                                                            TileDamage const&) override {
+                hits.push_back(world().value().get().operation_origin());
+                return false;
+            }
+            Vec2I tile{1024, 1024};
+            List<OperationOrigin> hits;
+        };
+
+        auto& root = fixture.root();
+        auto database = root.content().get<ProjectileDatabase>();
+        ASSERT_TRUE(database);
+        auto ids = connection_entity_space(MIN_CLIENT_CONNECTION_ID);
+        ASSERT_TRUE(ids);
+        auto actor = OperationOrigin::client(MIN_CLIENT_CONNECTION_ID).for_player(ids->first);
+        auto replacement = OperationOrigin::client(MIN_CLIENT_CONNECTION_ID).for_player(ids->first);
+        auto parameters = Json::parse(R"({
+          "uniqueId":"delayed", "actionOnHit":[], "actionOnTimeout":[],
+          "actionOnReap":[
+            {"action":"projectile","type":"grenade","delaySteps":1,"config":{
+              "uniqueId":"delayed","speed":0,"scripts":[],"periodicActions":[],
+              "movementSettings":{"gravityEnabled":false,"collisionEnabled":false},
+              "actionOnHit":[],"actionOnTimeout":[],"actionOnReap":[
+                {"action":"explosion","foregroundRadius":1,"backgroundRadius":0,
+                 "explosiveDamageAmount":1,"delaySteps":1}]}},
+            {"action":"projectile","type":"grenade","config":{
+              "uniqueId":"immediate","speed":0,"scripts":[],"periodicActions":[],
+              "movementSettings":{"gravityEnabled":false,"collisionEnabled":false},
+              "actionOnHit":[],"actionOnTimeout":[],"actionOnReap":[
+                {"action":"explosion","foregroundRadius":1,"backgroundRadius":0,
+                 "explosiveDamageAmount":1}]}}
+          ]
+        })");
+        ASSERT_TRUE(parameters);
+        for (auto const& [origin, reuse] : {std::pair{actor, true}, std::pair{actor, false},
+                                            std::pair{OperationOrigin{}, true}}) {
+            auto created = create_scheduling_world(root);
+            ASSERT_TRUE(created);
+            auto& world = **created;
+            auto close = make_scope_exit([&] { EXPECT_TRUE(world.close()); });
+            ASSERT_TRUE(world.generate_region(RectI(1016, 1016, 1032, 1032)));
+            auto target = std::make_shared<Target>(root);
+            ASSERT_TRUE(world.add_entity(target, 100));
+            auto shooter = (*database)->create_projectile("grenade");
+            auto blocker =
+                (*database)->create_projectile("grenade", JsonObject{{"uniqueId", "immediate"}});
+            auto parent = (*database)->create_projectile("grenade", *parameters);
+            ASSERT_TRUE(shooter && blocker && parent);
+            {
+                OperationScope launch(world, origin);
+                ASSERT_TRUE(world.add_entity(*shooter, 101));
+            }
+            ASSERT_TRUE(world.add_entity(*blocker, 102));
+            (*parent)->set_initial_position({1024.5f, 1024.5f});
+            (*parent)->set_source_entity(101, false);
+            ASSERT_TRUE(world.add_entity(*parent, 103));
+            ASSERT_EQ((*parent)->operation_origin(), origin);
+
+            // Duplicate unique IDs force both dispatch paths to resume. The timer
+            // fires while the parent still holds the delayed child's unique ID.
+            OperationScope unrelated(world, replacement);
+            ASSERT_FALSE(world.remove_entity(103, true));
+            ASSERT_TRUE(world.remove_entity(101, false));
+            if (reuse) {
+                auto next = (*database)->create_projectile("grenade");
+                ASSERT_TRUE(next);
+                (*next)->set_initial_position({1020, 1024});
+                ASSERT_TRUE(world.add_entity(*next, 101));
+            }
+            ASSERT_FALSE(world.update(0.05f));
+            ASSERT_TRUE(world.remove_entity(102, false));
+            ASSERT_TRUE(world.remove_entity(103, true));
+            ASSERT_TRUE(world.update(0.05f));
+            EXPECT_EQ(world.operation_origin(), replacement);
+            for (auto id : world.entity_ids()) {
+                if (id == 101)
+                    continue;
+                if (auto child = world.get<Projectile>(id)) {
+                    EXPECT_EQ(child->source_entity(), reuse ? 101 : NULL_ENTITY_ID);
+                    EXPECT_EQ(child->operation_origin(), origin);
+                    ASSERT_TRUE(world.remove_entity(id, true));
+                }
+            }
+            ASSERT_EQ(target->hits.size(), 1u);
+            EXPECT_EQ(target->hits.front(), origin);
+            ASSERT_TRUE(world.update(0.05f));
+            ASSERT_EQ(target->hits.size(), 2u);
+            EXPECT_EQ(target->hits.back(), origin);
+            EXPECT_EQ(world.operation_origin(), replacement);
         }
     });
 

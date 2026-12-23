@@ -1482,6 +1482,8 @@ WorldGenerator::WorldGenerator(WorldServer& server)
 std::expected<void, StarException>
 WorldGenerator::generate_sector_level(WorldStorage& worldStorage, Sector const& sector,
                                       SectorGenerationLevel generationLevel) {
+    // A client request can synchronously load a sector, not author its contents.
+    OperationScope generation(worldServer_, {});
     auto binding = worldServer_.services().content.pin();
     if (generationLevel == SectorGenerationLevel::BaseTiles) {
         {
@@ -1544,6 +1546,7 @@ std::expected<void, StarException> WorldGenerator::terraform_sector(WorldStorage
 std::expected<void, StarException>
 WorldGenerator::init_entity(WorldStorage&, EntityId entityId,
                             std::shared_ptr<Entity> const& entity) {
+    OperationScope restore(worldServer_, {});
     auto initialized =
         init_entity_with_context(*entity, worldServer_, entityId, EntityMode::Master);
     if (!initialized)

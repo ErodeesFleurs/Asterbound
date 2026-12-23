@@ -397,6 +397,76 @@ const GameTestRegistration THREAD_MESSAGES(
         expect_promise_failure(*destroyed);
     });
 
+const GameTestRegistration SCRIPT_OPERATION_ORIGIN(
+    "LuaComponentLifecycle", "NestedCallsAndDeferredSpawnsKeepTheInitiatingPlayer",
+    [](GameTest& fixture) {
+        auto storage = File::ephemeral_file(fixture.root().random());
+        ASSERT_TRUE(storage);
+        auto created = WorldServer::create(fixture.root(), Vec2U(128, 128), std::move(*storage));
+        ASSERT_TRUE(created) << created.error().what();
+        auto& world = **created;
+        auto close = make_scope_exit([&] { EXPECT_TRUE(world.close()); });
+        auto session = OperationOrigin::client(1);
+        auto first = session.for_player(-1);
+        auto second = session.for_player(-2);
+        auto add = [&](EntityId id, OperationOrigin origin) {
+            OperationScope creation(world, origin);
+            auto stagehand =
+                Stagehand::create(fixture.root(), JsonObject{{"type", "Relay"},
+                                                             {"position", JsonArray{32, 32}},
+                                                             {"scripts", JsonArray{}}});
+            ASSERT_TRUE(stagehand);
+            ASSERT_TRUE(world.add_entity(*stagehand, id));
+        };
+        add(11, first);
+        add(12, second);
+        auto caller = world.entity(11);
+        auto relay = as<Stagehand>(world.entity(12));
+        ASSERT_TRUE(caller && relay);
+        ASSERT_TRUE(relay->eval_script(R"LUA(
+          function drop()
+            return world.spawnItem("dirtmaterial", {32, 32})
+          end
+        )LUA"));
+        LuaStoredEntityScript script(fixture.root());
+        auto stop = make_scope_exit([&] { EXPECT_TRUE(script.uninit()); });
+        ASSERT_TRUE(script.init(world, *caller));
+        auto request = RpcPromise<Json>::make_pair();
+        ASSERT_TRUE(script.context()->set("request", request.first));
+        auto installed = script.eval<LuaValue>(R"LUA(
+          local function drop() return world.callScriptedEntity(12, "drop") end
+          immediate = drop()
+          script.onCompletion(request, function() delayed = drop() end)
+          threads.setMessageHandler("give", function() queued = drop() end)
+        )LUA");
+        ASSERT_TRUE(installed) << installed.error().what();
+        auto checkDrop = [&](String const& variable, OperationOrigin const& expected) {
+            auto id = script.eval<EntityId>("return " + variable);
+            ASSERT_TRUE(id && *id);
+            auto drop = world.entity(**id);
+            ASSERT_TRUE(drop);
+            EXPECT_EQ(drop->operation_origin(), expected);
+        };
+        checkDrop("immediate", first);
+        {
+            OperationScope sender(world, second);
+            std::jthread worker([context = OperationScope::capture(), &script, &request] {
+                OperationScope dispatch(context);
+                (void)script.thread_pass_message("worker", "give", {});
+                EXPECT_TRUE(request.second.fulfill(Json(true)));
+            });
+        }
+        {
+            OperationScope other(world, OperationOrigin::client(2));
+            auto unrelated = world.operation_origin();
+            ASSERT_TRUE(script.update());
+            EXPECT_EQ(world.operation_origin(), unrelated);
+        }
+        checkDrop("queued", second);
+        checkDrop("delayed", first);
+        EXPECT_EQ(world.operation_origin(), OperationOrigin{});
+    });
+
 const GameTestRegistration PROMISE_COMPLETION(
     "LuaComponentLifecycle", "CompletionResumesCoroutineOnlyOnOwnerUpdate", [](GameTest& fixture) {
         auto luaRoot = LuaRoot::create(fixture.root());

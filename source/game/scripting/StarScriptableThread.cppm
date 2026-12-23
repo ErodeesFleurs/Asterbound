@@ -25,6 +25,7 @@ public:
         JsonArray args;
         RpcPromiseKeeper<Json> promise;
         EntityTrace trace = {};
+        OperationScope::Context operation = {};
     };
 
     using ScriptComponent = LuaMessageScript;
@@ -63,6 +64,7 @@ private:
     std::shared_ptr<LuaRoot> luaRoot_;
     std::optional<ContentSnapshot> startupContent_;
     EntityTrace creator_;
+    OperationScope::Context creatorOperation_;
     StringMap<std::shared_ptr<ScriptableThread::ScriptComponent>> scriptContexts_;
 
     Json parameters_;

@@ -344,6 +344,7 @@ private:
         bool toolUsageSuppressed = false;
         bool active = true;
         bool executing = false;
+        OperationScope::Context operation;
     };
 
     // Membership and order are pinned across both passes. Lua can retire a

@@ -234,7 +234,7 @@ std::expected<void, StarException> Projectile::init(World& world, EntityId entit
     if (!result949)
         return std::unexpected(std::move(result949.error()));
     flight_.get().lifetime = std::move(*result949);
-    resolve_source_();
+    resolve_source_(true);
 
     periodicActions_.clear();
     auto result950 = parameters_.contains("periodicActions");
@@ -301,6 +301,7 @@ std::expected<void, StarException> Projectile::init(World& world, EntityId entit
                                                       *movementController_));
                 !result)
                 return result;
+            OperationScope scope(*this);
             if (auto result = recover_lua_script_error(scriptComponent_->init(world, *this));
                 !result)
                 return result;
@@ -343,6 +344,7 @@ std::expected<void, StarException> Projectile::uninit() {
         presentation_->audio->stop();
     movementController_->uninit();
     if (is_master() && scriptComponent_ && !scriptComponent_->scripts().empty()) {
+        OperationScope scope(*this);
         if (auto result = recover_lua_script_error(scriptComponent_->uninit()); !result)
             return result;
         for (std::string_view group : {"projectile", "config", "entity", "mcontroller"}) {
@@ -404,6 +406,7 @@ std::expected<bool, StarException> Projectile::should_destroy() const {
     if (flight_.get().phase != DestroyPhase::Live)
         return true;
     if (scriptComponent_) {
+        OperationScope scope(*this);
         auto decision = recover_lua_script_error(scriptComponent_->invoke<bool>("shouldDestroy"));
         if (!decision)
             return std::unexpected(std::move(decision.error()));
@@ -415,6 +418,7 @@ std::expected<bool, StarException> Projectile::should_destroy() const {
 
 std::expected<void, StarException>
 Projectile::destroy(std::optional<std::reference_wrapper<RenderCallback>> renderCallback) {
+    OperationScope scope(*this);
     // Reacquire after every action: spawning a child can grow or repack the pool.
     if (flight_.get().phase == DestroyPhase::Live)
         flight_.get().phase = DestroyPhase::Collisions;
@@ -574,6 +578,7 @@ std::expected<void, StarException> Projectile::hit_other(EntityId entity, Damage
         }
     }
     if (scriptComponent_) {
+        OperationScope scope(*this);
         auto result = recover_lua_script_error(scriptComponent_->invoke("hit", entity));
         if (!result)
             return std::unexpected(std::move(result.error()));
@@ -603,6 +608,7 @@ std::expected<void, StarException> Projectile::tick_master_(float dt) {
 
     if constexpr (!Native) {
         if (scriptComponent_) {
+            OperationScope scope(*this);
             auto result =
                 recover_lua_script_error(scriptComponent_->update(scriptComponent_->update_dt(dt)));
             if (!result)
@@ -678,6 +684,7 @@ std::expected<void, StarException> Projectile::tick_contacts_() {
             flight_.get().lifetime = 0.0f;
         } else if (flight_.get().bounces != 0) {
             if (scriptComponent_) {
+                OperationScope scope(*this);
                 auto result = recover_lua_script_error(scriptComponent_->invoke("bounce"));
                 if (!result)
                     return std::unexpected(std::move(result.error()));
@@ -906,14 +913,24 @@ void Projectile::set_source_entity(EntityId source, bool trackSource) {
     trackSourceEntity_ = trackSource;
     inheritedSource_ = false;
     set_spawn_trace(spawnerTrace_);
-    resolve_source_();
+    resolve_source_(false);
 }
 
-void Projectile::resolve_source_() {
+void Projectile::resolve_source_(bool initializing) {
     trackedSource_.reset();
     if (auto world = maybe_world()) {
         if (auto sourceEntity = world->get().entity(sourceEntity_)) {
             if (!inheritedSource_) {
+                // Only a new shot can derive its actor from a live shooter. A child
+                // already inherited the generator's origin, even for a server shot.
+                if (initializing) {
+                    auto const& origin = operation_origin();
+                    auto const& shooter = sourceEntity->operation_origin();
+                    if (origin.connection() == SERVER_CONNECTION_ID ||
+                        (origin.player() == NULL_ENTITY_ID && shooter.player() != NULL_ENTITY_ID &&
+                         origin.same_session(shooter)))
+                        set_operation_origin(shooter);
+                }
                 EntityTraceScope spawner(spawnerTrace_);
                 EntityTraceScope shooter(*sourceEntity, "shooter");
                 set_spawn_trace(capture_entity_trace());
@@ -1112,6 +1129,7 @@ bool Projectile::master_only() const {
 }
 
 std::expected<void, StarException> Projectile::process_action_(Json const& action) {
+    OperationScope scope(*this);
     ActionProgress progress;
     ActionStack active;
     return process_action_(action, progress, active);
@@ -2125,6 +2143,7 @@ std::expected<void, StarException> Projectile::tick_shared_(float dt) {
     if (collisionEvent_.pull_occurred())
         ++pendingCollisions_;
     if (pendingCollisions_) {
+        OperationScope scope(*this);
         if (auto result = process_pending_collisions_(); !result)
             return result;
     }
@@ -2135,6 +2154,7 @@ std::expected<void, StarException> Projectile::tick_shared_(float dt) {
 
 std::expected<void, StarException> Projectile::tick_periodic_(float dt) {
     auto dispatch = [&](Json const& action, bool repeat, ActionProgress& progress) {
+        OperationScope scope(*this);
         ActionStack active;
         if (repeat || !presentation_ || !presentation_->hidden)
             return process_action_(action, progress, active);

@@ -28,6 +28,7 @@ ScriptableThread::ScriptableThread(Json parameters, String name, LuaBaseComponen
                                    StringMap<LuaCallbacks> callbacks)
     : Thread("ScriptableThread: " + name),
       creator_(capture_entity_trace()),
+      creatorOperation_(OperationScope::capture()),
       parameters_(std::move(parameters)),
       name_(std::move(name)),
       logMapped_(true),
@@ -173,11 +174,13 @@ std::expected<void, StarException> ScriptableThread::pass_message(Message&& mess
         return message.promise.cancel("Thread is stopped").transform([](bool) {});
     if (!message.trace)
         message.trace = capture_entity_trace();
+    message.operation = OperationScope::capture();
     messages_.push_back(std::move(message));
     return {};
 }
 
 std::expected<void, StarException> ScriptableThread::run() {
+    OperationScope operation(creatorOperation_);
     EntityTraceScope parent(creator_);
     EntityTraceScope worker("thread", name_.utf8());
     auto stopToken = stopSource_.get_token();
@@ -337,6 +340,7 @@ std::expected<void, StarException> ScriptableThread::update_() {
         messages = std::move(messages_);
     }
     for (auto& message : messages) {
+        OperationScope operation(message.operation);
         EntityTraceScope parent(message.trace ? message.trace : creator_);
         EntityTraceScope worker("thread", name_.utf8());
         EntityTraceScope dispatch("threadMessage", message.message.utf8());

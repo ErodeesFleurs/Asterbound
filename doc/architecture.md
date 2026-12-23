@@ -91,6 +91,18 @@ movement can expose new sectors without a camera or ID change. Incomplete
 updates retain the previous window, player and presence list together. Switching
 worlds clears entity IDs but keeps the camera window and negotiated protocol.
 
+### Operation origins
+
+Replication authority and responsibility for an operation are separate. A
+server-owned projectile can act for a player. A client operation identifies
+the admission to this world and, when known, the particular player registration.
+Changing focus does not transfer outstanding work. Disconnecting or reusing
+an ID does not turn old work into server work or grant it to a new player.
+
+Nested scripts, delayed actions and projectile descendants retain the initiating
+origin. A gameplay source ID alone is not proof of a remote sender. These
+origins are local to the running world, not part of saves or replication.
+
 ### Replication and clocks
 
 - `entityUpdateDelta`, `stepLead` and `stepMaxDistance` use legacy 60 Hz steps,

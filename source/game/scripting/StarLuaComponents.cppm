@@ -255,10 +255,12 @@ private:
         LuaVariadic<Json> args;
         RpcPromiseKeeper<Json> promise;
         EntityTrace trace;
+        OperationScope::Context operation;
     };
     struct Completion {
         RpcPromise<Json> promise;
         LuaFunction callback;
+        OperationScope::Context operation;
     };
     std::list<Completion> completions_;
     [[nodiscard]] std::expected<void, StarException> drain_completions_();

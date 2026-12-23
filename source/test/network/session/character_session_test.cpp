@@ -43,6 +43,7 @@ import star.uuid;
 import star.vector;
 import star.versioning_database;
 import star.warping;
+import star.world;
 import star.world_client;
 import star.world_client_state;
 import star.world_tiles;
@@ -354,12 +355,21 @@ const GameTestRegistration CONTROL_TEMPORARY(
         ASSERT_TRUE(id) << id.error().what();
         auto temporary = secondary(*client, *id);
         ASSERT_TRUE(temporary);
+        auto const shipOrigin = temporary->operation_origin();
+        auto const originalOrigin = original->operation_origin();
+        auto const connection = client->client_context()->connection_id();
+        ASSERT_EQ(shipOrigin.connection(), connection);
+        EXPECT_TRUE(shipOrigin.same_session(originalOrigin));
+        EXPECT_NE(shipOrigin, originalOrigin);
+        EXPECT_EQ(universe.world_client()->connection_origin(connection + 1), OperationOrigin{});
         auto controlled = run_request(universe, Operation::Control, *id);
         ASSERT_TRUE(controlled) << controlled.error().what();
         EXPECT_EQ(controlled->get<bool>("controlled"), true);
         EXPECT_EQ(controlled->get<bool>("temporary"), true);
         EXPECT_EQ(client->main_player(), temporary);
         EXPECT_EQ(client->client_context()->player_uuid(), originalUuid);
+        EXPECT_EQ(universe.world_client()->origin_player(shipOrigin), temporary->entity_id());
+        EXPECT_EQ(universe.world_client()->origin_player(originalOrigin), original->entity_id());
         EXPECT_EQ(login(), originalUuid.hex());
         EXPECT_EQ(script->eval<String>("return universe.clientUuid()"), originalUuid.hex());
         EXPECT_EQ(client->switch_player(originalUuid), true);
@@ -378,6 +388,10 @@ const GameTestRegistration CONTROL_TEMPORARY(
         auto arrival = warp_to(universe, InstanceWorldId("outpost"));
         ASSERT_TRUE(arrival) << arrival.error().what();
         EXPECT_EQ(client->main_player(), temporary);
+        auto const outpostOrigin = temporary->operation_origin();
+        EXPECT_EQ(outpostOrigin.connection(), connection);
+        EXPECT_FALSE(universe.world_client()->origin_active(shipOrigin));
+        EXPECT_EQ(universe.world_client()->origin_player(outpostOrigin), temporary->entity_id());
         EXPECT_TRUE(temporary->is_temporary());
         EXPECT_EQ(login(), originalUuid.hex());
         EXPECT_EQ(script->eval<String>("return universe.serverUuid()"),
@@ -406,6 +420,8 @@ const GameTestRegistration CONTROL_TEMPORARY(
         temporary.reset();
         EXPECT_TRUE(retired.expired());
         EXPECT_FALSE(closedWorld->in_world());
+        EXPECT_FALSE(closedWorld->origin_active(outpostOrigin));
+        EXPECT_EQ(closedWorld->connection_origin(connection), OperationOrigin{});
         EXPECT_EQ(storage->player_count(), savedCount);
         EXPECT_EQ(storage->get_metadata("order"), order);
         auto storedMetadata = File::read_file_string(metadataPath);
@@ -512,9 +528,11 @@ const GameTestRegistration ADD_CONTROL_REMOVE(
         EXPECT_NE(alternateEntity, originalEntity);
         EXPECT_TRUE(alternate->is_master());
         EXPECT_EQ(universe.world_client()->entity(alternateEntity), alternate);
+        OperationOrigin serverOriginal;
         auto replicated =
             wait_for_server(universe, "the alternate slave beside the original",
                             [&](WorldServer& world, Player& focused) {
+                                serverOriginal = focused.operation_origin();
                                 return focused.entity_id() == originalEntity &&
                                        has_server_replica(world, alternateEntity, *alternateUuid);
                             });
@@ -534,8 +552,13 @@ const GameTestRegistration ADD_CONTROL_REMOVE(
         auto focused =
             wait_for_server(universe, "the server selecting the alternate entity",
                             [&](WorldServer& world, Player& selected) {
-                                return selected.entity_id() == alternateEntity &&
-                                       has_server_replica(world, originalEntity, originalUuid);
+                                if (selected.entity_id() != alternateEntity ||
+                                    !has_server_replica(world, originalEntity, originalUuid))
+                                    return false;
+                                EXPECT_EQ(world.origin_player(serverOriginal), originalEntity);
+                                EXPECT_EQ(world.origin_player(selected.operation_origin()),
+                                          alternateEntity);
+                                return true;
                             });
         ASSERT_TRUE(focused) << focused.error().what();
 
@@ -553,11 +576,16 @@ const GameTestRegistration ADD_CONTROL_REMOVE(
         ASSERT_TRUE(removed) << removed.error().what();
         EXPECT_FALSE(original->in_world());
         EXPECT_FALSE(universe.world_client()->entity(originalEntity));
-        auto despawned = wait_for_server(universe, "the server removing only the original entity",
-                                         [&](WorldServer& world, Player& selected) {
-                                             return selected.entity_id() == alternateEntity &&
-                                                    !world.entity(originalEntity);
-                                         });
+        auto despawned =
+            wait_for_server(universe, "the server removing only the original entity",
+                            [&](WorldServer& world, Player& selected) {
+                                if (selected.entity_id() != alternateEntity ||
+                                    world.entity(originalEntity))
+                                    return false;
+                                EXPECT_TRUE(world.origin_active(serverOriginal));
+                                EXPECT_EQ(world.origin_player(serverOriginal), NULL_ENTITY_ID);
+                                return true;
+                            });
         ASSERT_TRUE(despawned) << despawned.error().what();
 
         EXPECT_EQ(saved_marker(universe, originalUuid), String("original edit after control"));

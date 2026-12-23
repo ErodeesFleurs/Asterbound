@@ -88,6 +88,7 @@ List<std::shared_ptr<Packet>> wrap_packets(ClientSubWorldId id,
 WorldServer::WorldReplication::ClientInfo::ClientInfo(ConnectionId clientId,
                                                       InterpolationTracker const& tracker)
     : clientId(clientId),
+      origin(OperationOrigin::client(clientId)),
       subWorldId(MAIN_CLIENT_WORLD_ID),
       skyNetVersion(0),
       weatherNetVersion(0),
