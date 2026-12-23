@@ -984,6 +984,73 @@ const GameTestRegistration PHYSICS_REENTRANCY(
         EXPECT_EQ(prefix, (std::vector<EntityHandle>{current[0], current[1]}));
     });
 
+const GameTestRegistration REGIONAL_VISIBILITY(
+    "EntityMap", "RegionVersionsCoverClosedEdgesOldBoundsAndReplacement", [](GameTest& fixture) {
+        auto world = damage_world(fixture.root());
+        ASSERT_TRUE(world);
+        auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
+        Trace trace;
+        EntityMap map({2048, 2048}, 1, 1);
+        auto cleanup = make_scope_exit([&] {
+            if (auto entity = map.remove_entity(1))
+                EXPECT_TRUE(entity->uninit());
+        });
+        auto actor = std::make_shared<TickEntity>(fixture.root(), trace, TeamType::Enemy);
+        actor->bounds = {0, 0, 0, 0};
+        actor->center = {210, 210};
+        ASSERT_TRUE(actor->init(**world, 1, EntityMode::Master));
+        RectF near(120, 120, 300, 300), edge(211, 200, 216, 220);
+        RectF west(0, 201, 3, 211), east(2040, 201, 2048, 211);
+        auto revision = [&](RectF region) { return map.region_revision(region).value(); };
+        auto empty = revision(near);
+        auto seam = revision(east);
+        ASSERT_TRUE(map.add_entity(actor));
+        auto filled = revision(near);
+        EXPECT_NE(filled, empty);
+        auto outside = revision(edge);
+        actor->center = {211, 210};
+        ASSERT_TRUE(map.update_by_type({}));
+        EXPECT_NE(revision(edge), outside);
+        EXPECT_EQ(revision(near), filled);
+        EXPECT_EQ(revision(east), seam);
+        actor->center = {0, 210};
+        ASSERT_TRUE(map.update_by_type({}));
+        EXPECT_NE(revision(near), filled);
+        EXPECT_NE(revision(east), seam);
+        EXPECT_EQ(map.entity_query(east)->size(), 1u);
+        auto wrapped = revision(west);
+        actor->center = {2046, 210};
+        actor->bounds = {0, 0, 4, 0};
+        ASSERT_TRUE(map.update_by_type({}));
+        EXPECT_NE(revision(west), wrapped);
+        EXPECT_EQ(map.entity_query(west)->size(), 1u);
+        wrapped = revision(west);
+        auto old = map.handle(1);
+        ASSERT_TRUE(map.remove_entity(old));
+        EXPECT_NE(revision(west), wrapped);
+        EXPECT_TRUE(map.entity_query(west)->empty());
+        auto vacant = revision(west);
+        ASSERT_TRUE(map.add_entity(actor));
+        EXPECT_FALSE(map.contains(old));
+        EXPECT_NE(revision(west), vacant);
+        EXPECT_EQ(map.entity_query(west)->size(), 1u);
+        auto below = revision({2045, -30, 2050, -10});
+        actor->center[1] = -20;
+        ASSERT_TRUE(map.update_by_type({}));
+        EXPECT_NE(revision({2045, -30, 2050, -10}), below);
+        EXPECT_TRUE(map.entity_query(west)->empty());
+        // Supply runtime infinity and NaN bits, as in SpatialHash2DTest:
+        // fast-math may discard a constant nonfinite float at the call site.
+        for (auto bits : {0x7f800000u, 0x7fc00001u}) {
+            volatile std::uint32_t input = bits;
+            RectF invalid(0, 0, 10, 10);
+            invalid.max()[1] = std::bit_cast<float>(static_cast<std::uint32_t>(input));
+            ASSERT_EQ(std::bit_cast<std::uint32_t>(invalid.max()[1]), bits);
+            EXPECT_FALSE(map.region_revision(invalid));
+            EXPECT_FALSE(map.entity_query(invalid));
+        }
+    });
+
 const GameTestRegistration MOVING_PERCEPTION(
     "EntityMap", "PerceptionWindowsKeepClosedSeamOrderAndLiveSelectors", [](GameTest& fixture) {
         auto world = damage_world(fixture.root());

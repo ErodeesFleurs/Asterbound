@@ -11,6 +11,8 @@ import star.data_stream;
 import star.data_stream_devices;
 import star.entity;
 import star.entity_factory;
+import star.entity_map;
+import star.movement_controller;
 import star.file;
 import star.format;
 import star.game_types;
@@ -44,6 +46,11 @@ import star.world_tiles;
 namespace Star {
 
 struct WorldServerTestAccess {
+    using Replication = WorldServer::WorldReplication;
+    static EntityMap& entities(WorldServer& world) {
+        return *world.worldState_.entities;
+    }
+
     static std::expected<void, StarException>
     seed_snapshot_liquid_engine(Root& root, WorldServer& world, std::uint64_t seed) {
         // A newly created blank world has generated sectors but has never run
@@ -632,6 +639,59 @@ prepare_snapshot_fixture(Root& root, unsigned clientCount, SnapshotScenario scen
     return result;
 }
 
+void snapshot_visibility(benchmark::State& state, PerformanceBenchmarkSession& session,
+                         bool retain) {
+    using Replication = WorldServerTestAccess::Replication;
+    auto prepared = prepare_snapshot_fixture(session.root, 1, SnapshotScenario::Concentrated);
+    if (!prepared)
+        return session.fail(state, prepared.error());
+    auto& world = *prepared->world;
+    auto close = make_scope_exit([&] {
+        if (auto closed = world.close(); !closed)
+            session.fail(state, closed.error());
+    });
+    auto& entities = WorldServerTestAccess::entities(world);
+    auto mover = as<Projectile>(world.entity(prepared->presence.front()));
+    if (!mover)
+        return session.fail(state, "Missing visibility probe");
+    struct Observer {
+        List<RectI> regions;
+        std::shared_ptr<Replication::Visibility const> last;
+    };
+    std::array<Observer, 8> observers;
+    for (int i = 0; auto& observer : observers) {
+        observer.regions = {{940 + i, 940, 1070 + i, 1040}, {1010, 950, 1150, 1030}};
+        ++i;
+    }
+    // Recompute the same membership from scratch or retain the previous
+    // subscriptions. Time index publication too, not transport or scripts.
+    bool odd = false;
+    std::int64_t visible = 0, reused = 0;
+    for (auto _ : state) {
+        odd = !odd;
+        bool inside = state.range(0) && odd;
+        mover->movement_controller().set_position({inside ? 960.f : odd ? 1450.f : 1452.f, 972});
+        if (auto updated = entities.update_by_type({}); !updated)
+            return session.fail(state, updated.error());
+        Replication::Batch batch;
+        for (auto& observer : observers) {
+            auto view = batch.visible_entities(entities, observer.regions, observer.last);
+            if (!view)
+                return session.fail(state, view.error());
+            auto const& selected = view->get();
+            if (selected.live.size() != NETWORK_ENTITIES - 1 + inside ||
+                std::ranges::count(selected.live, mover) != int(inside))
+                return session.fail(state, "Incorrect movement across overlapping windows");
+            visible += selected.live.size();
+            reused += selected.visibility == observer.last;
+            if (retain)
+                observer.last = selected.visibility;
+        }
+    }
+    state.counters["visible"] = double(visible) / state.iterations();
+    state.counters["reused"] = double(reused) / state.iterations();
+}
+
 void snapshot_many_clients(benchmark::State& state, PerformanceBenchmarkSession& session,
                            SnapshotScenario scenario) {
     auto clientCount = static_cast<unsigned>(state.range(0));
@@ -843,6 +903,15 @@ register_network_performance_benchmarks(PerformanceBenchmarkSession& session) {
             ->Arg(64)
             ->Unit(benchmark::kMillisecond);
     };
+    for (bool retain : {false, true})
+        benchmark::RegisterBenchmark(retain ? "Network/Visibility/Regional"
+                                            : "Network/Visibility/Fresh",
+                                     [&session, retain](benchmark::State& state) {
+                                         snapshot_visibility(state, session, retain);
+                                     })
+            ->Arg(0)
+            ->Arg(1)
+            ->Iterations(128);
     registerScenario("Network/SnapshotManyClients", SnapshotScenario::Mixed);
     registerScenario("Network/SnapshotManyClients/Concentrated", SnapshotScenario::Concentrated);
     registerScenario("Network/SnapshotManyClients/Dispersed", SnapshotScenario::Dispersed);

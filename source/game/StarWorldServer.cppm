@@ -600,10 +600,18 @@ private:
             std::weak_ptr<Changes> open;
         };
         // Retain identities, never entities, between simulation steps.
-        struct Visibility {
-            std::optional<RectI> region;
+        struct Window {
+            RectI region;
             std::uint64_t revision;
             std::vector<EntityHandle> handles;
+        };
+        struct Visibility {
+            SmallList<std::shared_ptr<Window const>, 2> windows;
+            std::vector<EntityHandle> merged;
+
+            std::vector<EntityHandle> const& handles() const {
+                return windows.size() == 1 ? windows.front()->handles : merged;
+            }
         };
         struct ClientInfo {
             [[nodiscard]] static std::expected<std::shared_ptr<ClientInfo>, StarException>
@@ -660,9 +668,14 @@ private:
             struct Candidates {
                 std::shared_ptr<Visibility const> visibility;
                 std::vector<std::shared_ptr<Entity>> live;
+                std::uint64_t checked = 0;
             };
-            HashMap<std::pair<Vec2I, Vec2I>, Candidates> candidates;
-            HashMap<List<std::pair<Vec2I, Vec2I>>, Candidates> unions;
+            using WindowKey = std::pair<Vec2I, Vec2I>;
+            HashMap<WindowKey, std::shared_ptr<Window const>> windows;
+            HashMap<SmallList<WindowKey, 2>, Candidates> views;
+            [[nodiscard]] std::expected<std::reference_wrapper<Candidates const>, StarException>
+            visible_entities(EntityMap& entities, List<RectI> const& regions,
+                             std::shared_ptr<Visibility const> const& previous);
             HashMap<
                 NetCompatibilityRules,
                 HashMap<EntityId, std::pair<std::shared_ptr<EntityCreatePacket>, std::uint64_t>>>

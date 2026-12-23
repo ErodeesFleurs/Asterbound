@@ -141,6 +141,9 @@ import star.entity_factory;
 import star.player;
 import star.player_factory;
 import star.test_client_world;
+import star.test_world_server;
+import star.entity_map;
+import star.movement_controller;
 import star.universe_client;
 import star.universe_settings;
 import star.world_client;
@@ -904,16 +907,18 @@ const GameTestRegistration CLIENT_TIMER_TRACE_LIFETIME(
 
         auto catalog = root.content().get<ProjectileDatabase>();
         ASSERT_TRUE(catalog);
-        auto source = (*catalog)->create_projectile("grenade", JsonObject{{"scripts", JsonArray{}}});
+        auto source =
+            (*catalog)->create_projectile("grenade", JsonObject{{"scripts", JsonArray{}}});
         ASSERT_TRUE(source) << source.error().what();
         (*source)->set_initial_position({16, 16});
         ASSERT_TRUE(world.add_entity(*source));
         auto id = (*source)->entity_id();
         std::weak_ptr<Projectile> retired = *source;
-        auto invalid = DataStreamBuffer::serialize(Json(JsonObject{{"clientEntityMode", "invalid"}}));
+        auto invalid =
+            DataStreamBuffer::serialize(Json(JsonObject{{"clientEntityMode", "invalid"}}));
         ASSERT_TRUE(invalid);
-        auto packet = std::make_shared<EntityCreatePacket>(EntityType::Stagehand, *invalid,
-                                                           ByteArray{}, 73);
+        auto packet =
+            std::make_shared<EntityCreatePacket>(EntityType::Stagehand, *invalid, ByteArray{}, 73);
         auto reject = [&](World&) { return world.handle_incoming_packets({packet}); };
         constexpr float DT = 1.0f / 60.0f;
         unsigned staleCalls = 0;
@@ -3011,6 +3016,140 @@ const GameTestRegistration CLIENT_SNAPSHOTS_RETAIN_PRESENCE_ACROSS_CAMERA_TRANSI
                 ASSERT_TRUE(retained.packet->write(wire));
                 EXPECT_EQ(wire.data(), retained.wire);
             }
+        }
+    });
+
+const GameTestRegistration WINDOW_SUBSCRIPTIONS(
+    "WorldSnapshot", "OverlappingWindowsKeepIndependentCursorsAndFinalDeltas",
+    [](GameTest& fixture) {
+        auto& root = fixture.root();
+        auto created = create_scheduling_world(root);
+        ASSERT_TRUE(created);
+        auto& world = **created;
+        auto close = make_scope_exit([&] { EXPECT_TRUE(world.close()); });
+        constexpr ConnectionId A = MIN_CLIENT_CONNECTION_ID, B = A + 1, C = A + 2, D = A + 3;
+        auto protocol = [](ConnectionId id) {
+            return NetCompatibilityRules(id == D ? LEGACY_VERSION : OPEN_PROTOCOL_VERSION)
+                .with_sub_world_retirement(id == B);
+        };
+        for (auto id : {A, B, C, D}) {
+            auto joined = world.add_client(id, SpawnTargetPosition(Vec2F(1024, 1024)), true, false,
+                                           protocol(id));
+            ASSERT_TRUE(joined && *joined);
+            ASSERT_TRUE(
+                world.handle_incoming_packets(id,
+                                              {std::make_shared<WorldStartAcknowledgePacket>()}));
+            ASSERT_TRUE(world.get_outgoing_packets(id));
+        }
+        auto database = root.content().get<ProjectileDatabase>();
+        auto factory = root.content().get<EntityFactory>();
+        ASSERT_TRUE(database && factory);
+        auto make = [&](float x) {
+            auto shot = (*database)
+                            ->create_projectile("grenade", JsonObject{{"scripts", JsonArray{}}})
+                            .value();
+            shot->set_initial_position({x, 1024});
+            shot->set_initial_velocity({});
+            return shot;
+        };
+        auto shot = make(1);
+        constexpr EntityId ID = 4242;
+        ASSERT_TRUE(world.add_entity(shot, ID));
+        auto const& map = WorldServerTestAccess::entity_map(world);
+        List<RectI> windows{{-10, 1016, 6, 1032}, {0, 1016, 20, 1032}};
+        auto publish = [&](std::initializer_list<ConnectionId> observers) {
+            return WorldServerTestAccess::snapshot_regions(world, observers, windows);
+        };
+        std::array<std::shared_ptr<Projectile>, 4> replicas;
+        auto consume = [&](ConnectionId observer, unsigned creates, unsigned deltas,
+                           unsigned exits) {
+            SCOPED_TRACE(observer);
+            auto packets = world.get_outgoing_packets(observer);
+            ASSERT_TRUE(packets);
+            auto& replica = replicas[observer - A];
+            auto rules = protocol(observer);
+            unsigned created = 0, updated = 0, departed = 0;
+            for (auto const& packet : *packets) {
+                if (auto first = as<EntityCreatePacket>(packet); first && first->entityId == ID) {
+                    ASSERT_FALSE(replica);
+                    auto entity =
+                        (*factory)->net_load_entity(first->entityType, first->storeData, rules);
+                    ASSERT_TRUE(entity);
+                    replica = as<Projectile>(*entity);
+                    ASSERT_TRUE(replica);
+                    ASSERT_TRUE(replica->read_net_state(first->firstNetState, 0, rules));
+                    ++created;
+                } else if (auto update = as<EntityUpdateSetPacket>(packet)) {
+                    if (auto delta = update->deltas.find_ref(ID)) {
+                        ASSERT_TRUE(replica);
+                        ASSERT_TRUE(replica->read_net_state(delta->get(), 0, rules));
+                        ++updated;
+                    }
+                } else if (auto exit = as<EntityDestroyPacket>(packet);
+                           exit && exit->entityId == ID) {
+                    ASSERT_TRUE(replica);
+                    EXPECT_TRUE(exit->finalNetState.empty());
+                    EXPECT_FALSE(exit->death);
+                    replica.reset();
+                    ++departed;
+                }
+            }
+            EXPECT_EQ(created, creates);
+            EXPECT_EQ(updated, deltas);
+            EXPECT_EQ(departed, exits);
+            if (replica) {
+                EXPECT_EQ(replica->position(), shot->position());
+                EXPECT_EQ(replica->velocity(), shot->velocity());
+            }
+        };
+        ASSERT_TRUE(publish({A, B, C, D}));
+        for (auto id : {A, B, C, D})
+            ASSERT_NO_FATAL_FAILURE(consume(id, 1, 0, 0));
+
+        // No geometry change. C and D deliberately keep the first cursor.
+        shot->movement_controller().set_velocity({4, 0});
+        ASSERT_TRUE(publish({A, B}));
+        for (auto id : {A, B})
+            ASSERT_NO_FATAL_FAILURE(consume(id, 0, 1, 0));
+        for (float x : {15.f, 2047.f, 40.f, 1.f}) {
+            shot->movement_controller().set_position({x, 1024});
+            ASSERT_TRUE(map->update_by_type({}));
+            ASSERT_TRUE(publish({A, B}));
+            for (auto id : {A, B})
+                ASSERT_NO_FATAL_FAILURE(consume(id, x == 1, x == 15 || x == 2047, x == 40));
+        }
+        shot->movement_controller().set_velocity({8, 0});
+        ASSERT_TRUE(world.remove_entity(ID, false));
+        std::array<std::shared_ptr<EntityDestroyPacket>, 4> finals;
+        for (auto id : {A, B, C, D}) {
+            auto packets = world.get_outgoing_packets(id);
+            ASSERT_TRUE(packets);
+            auto& final = finals[id - A];
+            for (auto const& packet : *packets)
+                if (auto exit = as<EntityDestroyPacket>(packet); exit && exit->entityId == ID) {
+                    ASSERT_FALSE(final);
+                    final = std::move(exit);
+                }
+            ASSERT_TRUE(final);
+            auto& replica = replicas[id - A];
+            ASSERT_TRUE(replica->read_net_state(final->finalNetState, 0, protocol(id)));
+            EXPECT_EQ(replica->velocity(), Vec2F(8, 0));
+            EXPECT_EQ(replica->position(), Vec2F(1, 1024));
+            replica.reset();
+        }
+        EXPECT_EQ(finals[0], finals[1]);
+        EXPECT_NE(finals[0], finals[2]);
+        EXPECT_NE(finals[2], finals[3]);
+        shot = make(3);
+        ASSERT_TRUE(world.add_entity(shot, ID));
+        ASSERT_TRUE(publish({A, B, C, D}));
+        for (auto id : {A, B, C, D})
+            ASSERT_NO_FATAL_FAILURE(consume(id, 1, 0, 0));
+        windows.clear();
+        for (unsigned pass = 0; pass < 2; ++pass) {
+            ASSERT_TRUE(publish({A, B}));
+            for (auto id : {A, B})
+                ASSERT_NO_FATAL_FAILURE(consume(id, 0, 0, pass == 0));
         }
     });
 

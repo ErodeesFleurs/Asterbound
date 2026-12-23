@@ -51,10 +51,9 @@ struct WorldServerTestAccess {
     }
 
     static std::expected<void, StarException>
-    snapshot_region(WorldServer& world, std::initializer_list<ConnectionId> observers,
-                    Vec2F position) {
+    snapshot_regions(WorldServer& world, std::initializer_list<ConnectionId> observers,
+                     List<RectI> const& regions) {
         WorldServer::WorldReplication::Batch batch;
-        List<RectI> const regions{RectI::with_center(Vec2I::floor(position), {16, 16})};
         auto content = world.root().content().capture();
         for (auto observer : observers) {
             if (auto queued =
@@ -63,6 +62,13 @@ struct WorldServerTestAccess {
                 return queued;
         }
         return {};
+    }
+
+    static std::expected<void, StarException>
+    snapshot_region(WorldServer& world, std::initializer_list<ConnectionId> observers,
+                    Vec2F position) {
+        return snapshot_regions(world, observers,
+                                {RectI::with_center(Vec2I::floor(position), {16, 16})});
     }
 
     static std::expected<void, StarException>
@@ -135,8 +141,9 @@ export namespace Star {
 using ::Star::WorldServerTestAccess;
 
 auto limit_entity_ids(WorldServer& world, EntityId first, EntityId last) {
-    auto original = std::exchange(WorldServerTestAccess::entity_map(world),
-                                  std::make_shared<EntityMap>(world.geometry().size(), first, last));
+    auto original =
+        std::exchange(WorldServerTestAccess::entity_map(world),
+                      std::make_shared<EntityMap>(world.geometry().size(), first, last));
     return make_scope_exit([&world, original = std::move(original)]() mutable {
         WorldServerTestAccess::entity_map(world) = std::move(original);
     });

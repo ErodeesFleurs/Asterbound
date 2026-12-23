@@ -103,6 +103,9 @@ public:
     std::uint64_t spatial_revision() const noexcept {
         return spatialRevision_;
     }
+    // For repeated queries of the same closed window. Tracking starts on
+    // first use; client-only maps and unobserved worlds need no grid.
+    [[nodiscard]] std::expected<std::uint64_t, StarException> region_revision(RectF const& bounds);
     [[nodiscard]] std::expected<void, StarException>
     for_each_live_in(RectF const& bounds, LiveCallback const& callback,
                      Capability required = Capability::Any) const;
@@ -280,6 +283,16 @@ private:
     // Last successfully indexed, untranslated-by-wrap box for each registry slot.
     std::vector<RectF> rawBounds_;
     std::uint64_t spatialRevision_ = 0;
+    struct RegionStamp {
+        std::uint64_t membership = 0;
+        std::uint64_t motion = 0;
+    };
+    std::vector<RegionStamp> regionStamps_;
+    Vec2I lastCell_;
+    float cellScale_;
+    RectI stamp_cells_(RectF const& bounds) const;
+    void stamp_bounds_(RectI const& cells, bool motionOnly);
+    void spatial_change_(std::span<RectF const> previous, std::span<RectF const> current);
 
     EntityRegistry registry_;
 

@@ -92,7 +92,8 @@ bool matches_capability(std::uint8_t mask, EntityMap::Capability required) {
 }
 
 bool valid_spatial_bounds(RectF const& rect) {
-    auto finite = classify_finite(rect.x_min(), rect.x_max(), rect.y_min(), rect.y_max());
+    // Fast-math can assume by-value float accessor results are finite.
+    auto finite = classify_finite(rect.min()[0], rect.min()[1], rect.max()[0], rect.max()[1]);
     return std::ranges::all_of(finite, std::identity{}) && !rect.is_negative();
 }
 
@@ -233,6 +234,78 @@ EntityMap::EntityMap(Vec2U const& worldSize, EntityId beginIdSpace, EntityId end
       beginIdSpace_(beginIdSpace),
       endIdSpace_(endIdSpace) {}
 
+RectI EntityMap::stamp_cells_(RectF const& bounds) const {
+    // Out-of-world coordinates share the edge cells. Clamp before converting
+    // to integers; the spatial index can reject a proposed move afterwards.
+    auto cell = [&](float value, int last) {
+        return int(std::clamp(value * cellScale_, 0.f, float(last)));
+    };
+    return {cell(bounds.x_min(), lastCell_.x()), cell(bounds.y_min(), lastCell_.y()),
+            cell(bounds.x_max(), lastCell_.x()), cell(bounds.y_max(), lastCell_.y())};
+}
+
+void EntityMap::stamp_bounds_(RectI const& cells, bool motionOnly) {
+    for (int y = cells.y_min(); y <= cells.y_max(); ++y) {
+        auto row = y * (lastCell_.x() + 1);
+        for (int x = cells.x_min(); x <= cells.x_max(); ++x) {
+            auto& stamp = regionStamps_[row + x];
+            (motionOnly ? stamp.motion : stamp.membership) = spatialRevision_;
+        }
+    }
+}
+
+void EntityMap::spatial_change_(std::span<RectF const> previous, std::span<RectF const> current) {
+    ++spatialRevision_;
+    if (regionStamps_.empty())
+        return;
+    if (previous.size() == 1 && current.size() == 1) {
+        auto from = stamp_cells_(previous.front());
+        auto to = stamp_cells_(current.front());
+        if (from == to) {
+            stamp_bounds_(to, true);
+            return;
+        }
+        stamp_bounds_(from, false);
+        stamp_bounds_(to, false);
+        return;
+    }
+    for (auto const& piece : previous)
+        stamp_bounds_(stamp_cells_(piece), false);
+    for (auto const& piece : current)
+        stamp_bounds_(stamp_cells_(piece), false);
+}
+
+std::expected<std::uint64_t, StarException> EntityMap::region_revision(RectF const& bounds) {
+    auto pieces = closed_query_bounds(bounds);
+    if (!pieces)
+        return std::unexpected(std::move(pieces.error()));
+    if (regionStamps_.empty()) {
+        // 32 tiles normally, at most 256 cells per axis even on oversized worlds.
+        auto size = geometry_.size();
+        auto shift = std::max(13, std::bit_width(std::max(size.x(), size.y()))) - 8;
+        cellScale_ = 1.f / float(1u << shift);
+        lastCell_ = Vec2I(size.x() >> shift, size.y() >> shift);
+        regionStamps_.resize((lastCell_.x() + 1) * (lastCell_.y() + 1));
+    }
+    std::uint64_t revision = 0;
+    for (auto const& piece : *pieces) {
+        auto cells = stamp_cells_(piece);
+        for (int y = cells.y_min(); y <= cells.y_max(); ++y) {
+            auto row = y * (lastCell_.x() + 1);
+            for (int x = cells.x_min(); x <= cells.x_max(); ++x) {
+                auto const& stamp = regionStamps_[row + x];
+                revision = std::max(revision, stamp.membership);
+                // A rectangle retaining the same cell coverage cannot enter
+                // or leave a query through one of its fully enclosed cells.
+                if (x == cells.x_min() || x == cells.x_max() || y == cells.y_min() ||
+                    y == cells.y_max())
+                    revision = std::max(revision, stamp.motion);
+            }
+        }
+    }
+    return revision;
+}
+
 std::expected<EntityId, StarException> EntityMap::reserve_entity_id() {
     for (auto id = nextId_; id <= endIdSpace_;) {
         auto nextId = cycle_increment(id, beginIdSpace_, endIdSpace_);
@@ -369,7 +442,7 @@ std::expected<void, StarException> EntityMap::add_entity(std::shared_ptr<Entity>
         }
     }
     membership_.mark();
-    ++spatialRevision_;
+    spatial_change_({}, *rects);
     auto index = slot->get().handle.slot;
     if (index >= rawBounds_.size())
         rawBounds_.resize(std::size_t(index) + 1);
@@ -423,12 +496,18 @@ std::shared_ptr<Entity> EntityMap::resolve(EntityHandle handle) const {
 std::shared_ptr<Entity> EntityMap::remove_entity(EntityId entityId) {
     if (physicsMap_.size())
         physicsMap_.remove(entityId);
+    if (!regionStamps_.empty()) {
+        auto const& entries = spatialMap_.entries();
+        if (auto it = entries.find(entityId); it != entries.end())
+            spatial_change_(it->second.rects, {});
+    }
     auto removed = spatialMap_.remove(entityId);
     if (!removed)
         return {};
     uniqueMap_.erase_right(entityId);
     membership_.mark();
-    ++spatialRevision_;
+    if (regionStamps_.empty())
+        ++spatialRevision_;
     // The node is gone; erase its registration from every cached window before reuse.
     change_neighborhoods_(*removed, (1u << neighborhoods_.size()) - 1, 0);
     return registry_.retire_(removed->get());
@@ -508,7 +587,7 @@ EntityMap::update_entries_(LiveCallback const& callback, SortOrder const& sortOr
         if (!rects->empty()) {
             auto const& previous = entry.indexed.get().rects;
             if (!std::ranges::equal(*rects, previous)) {
-                ++spatialRevision_;
+                spatial_change_(previous, *rects);
                 auto before = neighborhood_mask_(slot.capabilities, previous);
                 auto refreshed = entry.indexed.set(*rects);
                 if (!refreshed)
