@@ -213,26 +213,32 @@ function build(identity, humanoidParameters, humanoidConfig, npcHumanoidConfig)
     vecTilePixels(humanoidConfig.feetOffset)
   )
 
-  setPath(parts, {
-    humanoidConfig.headArmorOffsetPart or "headCosmetic",
-    "properties",
-    humanoidConfig.headArmorOffsetPartPoint or "armorOffset",
-  }, vecTilePixels(humanoidConfig.headArmorOffset))
-  setPath(parts, {
-    humanoidConfig.chestArmorOffsetPart or "chestCosmetic",
-    "properties",
-    humanoidConfig.chestArmorOffsetPartPoint or "armorOffset",
-  }, vecTilePixels(humanoidConfig.chestArmorOffset))
-  setPath(parts, {
-    humanoidConfig.legsArmorOffsetPart or "legsCosmetic",
-    "properties",
-    humanoidConfig.legsArmorOffsetPartPoint or "armorOffset",
-  }, vecTilePixels(humanoidConfig.legsArmorOffset))
-  setPath(parts, {
-    humanoidConfig.backArmorOffsetPart or "backCosmetic",
-    "properties",
-    humanoidConfig.backArmorOffsetPartPoint or "armorOffset",
-  }, vecTilePixels(humanoidConfig.backArmorOffset))
+  -- Do not invent split parts over a custom animation include. Its own
+  -- properties are resolved by the animator after merging the includes.
+  local nativeLayout = false
+  for _, path in ipairs(humanoidConfig.animation.includes or {}) do
+    if path == "/humanoid/asterbound/humanoid.animation" then
+      nativeLayout = true
+      break
+    end
+  end
+  local sharedLayout = parts.chestLegsCosmetic
+    or (nativeLayout and (humanoidConfig.chestArmorOffsetPart == "chestLegsCosmetic"
+      or humanoidConfig.legsArmorOffsetPart == "chestLegsCosmetic"))
+  local function armorPoint(slot, canShare)
+    local key = slot .. "ArmorOffset"
+    local split = slot .. "Cosmetic"
+    local part = humanoidConfig[key .. "Part"] or (canShare and sharedLayout and "chestLegsCosmetic" or split)
+    if not nativeLayout and not parts[part] then return end
+    local properties = parts[part] and parts[part].properties
+    local named = canShare and part ~= split and (sharedLayout or (properties and properties[key]))
+    local point = humanoidConfig[key .. "PartPoint"] or (named and key or "armorOffset")
+    setPath(parts, { part, "properties", point }, vecTilePixels(humanoidConfig[key]))
+  end
+  armorPoint("head", false)
+  armorPoint("chest", true)
+  armorPoint("legs", true)
+  armorPoint("back", false)
 
   setPath(parts, {
     humanoidConfig.frontArmRotationPart or "frontArm",

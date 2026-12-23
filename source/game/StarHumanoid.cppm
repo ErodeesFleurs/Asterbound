@@ -453,7 +453,6 @@ private:
     explicit Humanoid(Root& root);
     Humanoid(Humanoid const&) = default;
     Root& root_;
-    String genderName_ = "male";
     struct HandDrawingInfo {
         List<Drawable> itemDrawables;
         List<Drawable> nonRotatedDrawables;
@@ -569,18 +568,25 @@ private:
     Json baseConfig_;
     Json mergeConfig_;
 
-    String headFrameset_;
-    String bodyFrameset_;
-    String bodyMaskFrameset_;
-    String bodyHeadMaskFrameset_;
-    String backArmFrameset_;
-    String frontArmFrameset_;
-    String emoteFrameset_;
-    String hairFrameset_;
-    String facialHairFrameset_;
-    String facialMaskFrameset_;
-
-    String vaporTrailFrameset_;
+    struct Framesets {
+        String head, body, bodyMask, bodyHeadMask, backArm, frontArm;
+        String emote, hair, facialHair, facialMask, vaporTrail;
+    };
+    struct DirectionalTag {
+        String name, right, left;
+    };
+    struct IdentityTemplates {
+        StringMap<String> tags;
+        StringMap<String> framesets;
+    };
+    [[nodiscard]] std::expected<void, StarException>
+    resolve_identity_(HumanoidIdentity const& identity, IdentityTemplates const& templates);
+    IdentityTemplates templates_;
+    Framesets framesets_;
+    std::shared_ptr<Framesets const> flippedFramesets_;
+    List<DirectionalTag> directionalTags_;
+    String animationDirectory_;
+    bool identityReady_ = false;
 
     std::shared_ptr<Fashion> fashion_;
 
@@ -662,8 +668,6 @@ private:
     HashMap<Humanoid::State, HashMap<String, AnimationStateArgs>> animationStatesBackwards_;
     HashMap<HumanoidEmote, HashMap<String, AnimationStateArgs>> emoteAnimationStates_;
     HashMap<PortraitMode, HashMap<String, AnimationStateArgs>> portraitAnimationStates_;
-
-    HashMap<String, String> identityFramesetTags_;
 
     std::pair<String, String> headRotationPoint_;
     std::pair<String, String> frontArmRotationPoint_;

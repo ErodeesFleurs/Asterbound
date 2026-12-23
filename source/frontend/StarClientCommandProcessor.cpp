@@ -1111,6 +1111,8 @@ std::expected<String, StarException> ClientCommandProcessor::render_(String cons
             outputSheet = false;
             outputName = "render";
         }
+        if (outputName != "render" && assetPath.basePath.empty())
+            return Star::format("No image is set for '{}'.", outputName);
     }
     if (assetPath == AssetPath()) {
         assetPath = AssetPath::split(path);

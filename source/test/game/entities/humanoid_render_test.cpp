@@ -314,6 +314,156 @@ const GameTestRegistration EMOTE_TRANSACTION(
         }
     });
 
+const GameTestRegistration HUMANOID_DIRECTIONAL_FRAMESETS(
+    "HumanoidRenderTest", "DirectionalIdentityLayersAndMasksFollowWorldButNotPortraits",
+    [](GameTest& fixture) {
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto root = human_animation_root(fixture, *directory);
+        ASSERT_TRUE(root) << root.error().what();
+
+        // Compare the actual sprite frames and mask operands, not animator tags. The two
+        // masked body pieces share a z level, so their relative order isn't contractual.
+        auto check = [](auto const& drawn, std::initializer_list<AssetPath> expected) {
+            ASSERT_TRUE(drawn) << drawn.error().what();
+            EXPECT_EQ(drawn->size(), expected.size());
+            for (auto const& path : expected) {
+                EXPECT_EQ(std::ranges::count_if(*drawn,
+                                                [&](Drawable const& d) {
+                                                    return d.is_image() &&
+                                                           d.image_part().image == path;
+                                                }),
+                          1)
+                    << AssetPath::join(path).utf8();
+            }
+        };
+        std::initializer_list<AssetPath> const right{"/humanoid/human/femalebody.png:idle.1",
+                                                     "/humanoid/human/femalehead.png:normal",
+                                                     "/humanoid/human/frontarm.png:idle.1",
+                                                     "/humanoid/human/backarm.png:idle.1",
+                                                     "/humanoid/human/emote.png:idle.1",
+                                                     "/humanoid/human/hair/male1.png:normal",
+                                                     "/humanoid/human/hair/male2.png:normal",
+                                                     "/humanoid/human/hair/male3.png:normal"};
+        std::initializer_list<AssetPath> const left{"/humanoid/human/malebody.png:idle.1",
+                                                    "/humanoid/human/malehead.png:normal",
+                                                    "/humanoid/human/backarm.png:idle.1",
+                                                    "/humanoid/human/hair/male2.png:normal",
+                                                    "/humanoid/human/hair/male3.png:normal"};
+        for (bool animated : {false, true}) {
+            SCOPED_TRACE(animated ? "animator" : "legacy");
+            HumanoidIdentity identity;
+            identity.name = "malehead";
+            identity.facialHairGroup = "hair";
+            identity.facialHairType = "male2";
+            identity.facialMaskGroup = "human";
+            identity.facialMaskType = "male3";
+            JsonObject layers{{"bodyFrameset", "<variant>body.png"},
+                              {"bodyFlippedFrameset", "/humanoid/human/<gender>body.png"},
+                              {"headFrameset", "<variant>head.png"},
+                              {"headFlippedFrameset", "<name>.png"},
+                              {"frontArmFlippedFrameset", "/humanoid/human/backarm.png"},
+                              {"backArmFlippedFrameset", ""},
+                              {"emoteFlippedFrameset", ""},
+                              {"hairFlippedFrameset", ""},
+                              {"facialHairFrameset",
+                               "/humanoid/human/<facialHairGroup>/<facialHairType>.png"},
+                              {"facialMaskFrameset",
+                               "/humanoid/<facialMaskGroup>/hair/<facialMaskType>.png"}};
+            auto made =
+                Humanoid::create(**root, identity,
+                                 JsonObject{{"useAnimation", animated},
+                                            {"identityTags", JsonObject{{"variant", "female"}}},
+                                            {"identityFramesetTags", std::move(layers)}});
+            ASSERT_TRUE(made) << made.error().what();
+            auto& model = **made;
+            model.set_facing_direction(Direction::Right);
+            check(model.render(), right);
+            auto portrait = model.render_portrait(PortraitMode::Full);
+            ASSERT_TRUE(portrait) << portrait.error().what();
+            check(portrait, right);
+            model.set_facing_direction(Direction::Left);
+            check(model.render(), left);
+            EXPECT_EQ(model.render_portrait(PortraitMode::Full), *portrait);
+            check(model.render(), left);
+
+            // Change the root without rebuilding the animator. Only the head is relative
+            // on this side; the two inherited facial layers must retain absolute paths.
+            auto other = identity;
+            other.imagePath = "human/hair";
+            other.name = "male1";
+            ASSERT_TRUE(model.set_identity(other));
+            check(model.render(),
+                  {"/humanoid/human/malebody.png:idle.1", "/humanoid/human/hair/male1.png:normal",
+                   "/humanoid/human/backarm.png:idle.1", "/humanoid/human/hair/male2.png:normal",
+                   "/humanoid/human/hair/male3.png:normal"});
+            ASSERT_TRUE(model.set_identity(identity));
+            check(model.render(), left);
+            model.set_facing_direction(Direction::Right);
+            check(model.render(), right);
+
+            ASSERT_TRUE(
+                model.load_config(JsonObject{{"identityTags", JsonObject{{"variant", "male"}}}}));
+            EXPECT_EQ(model.get_head_from_identity(), "/humanoid/human/malehead.png");
+            EXPECT_FALSE(
+                model.load_config(JsonObject{{"identityTags", JsonObject{{"variant", false}}}}));
+            EXPECT_EQ(model.get_body_from_identity(), "/humanoid/human/malebody.png");
+            ASSERT_TRUE(model.load_config(JsonObject{}));
+            check(model.render(), right);
+            identity.imagePath = "";
+            identity.hairType = "";
+            ASSERT_TRUE(model.set_identity(identity));
+            EXPECT_TRUE(model.get_hair_from_identity().empty());
+            EXPECT_EQ(model.get_head_from_identity(), "/humanoid/human/femalehead.png");
+
+            JsonObject masks{{"hairFrameset", ""},
+                             {"emoteFrameset", ""},
+                             {"headFrameset", ""},
+                             {"frontArmFrameset", ""},
+                             {"backArmFrameset", ""},
+                             {"bodyMaskFrameset", "frontarm.png"},
+                             {"bodyHeadMaskFrameset", "/humanoid/human/femalebody.png"},
+                             {"bodyMaskFlippedFrameset", "/humanoid/human/backarm.png"},
+                             {"bodyHeadMaskFlippedFrameset", "frontarm.png"}};
+            auto masked = [&] {
+                return Humanoid::create(**root, HumanoidIdentity{},
+                                        JsonObject{{"useAnimation", animated},
+                                                   {"useBodyMask", true},
+                                                   {"useBodyHeadMask", true},
+                                                   {"identityFramesetTags", masks}});
+            };
+            auto body = masked();
+            ASSERT_TRUE(body) << body.error().what();
+            (*body)->set_facing_direction(Direction::Right);
+            check((*body)->render(), {"/humanoid/human/malebody.png:idle.1"
+                                      "?addmask=/humanoid/human/frontarm.png:idle.1;0;0",
+                                      "/humanoid/human/malebody.png:idle.1"
+                                      "?addmask=/humanoid/human/femalebody.png:idle.1;0;0"});
+            auto maskedPortrait = (*body)->render_portrait(PortraitMode::Full);
+            ASSERT_TRUE(maskedPortrait) << maskedPortrait.error().what();
+            (*body)->set_facing_direction(Direction::Left);
+            EXPECT_EQ((*body)->render_portrait(PortraitMode::Full), *maskedPortrait);
+            check((*body)->render(), {"/humanoid/human/malebody.png:idle.1"
+                                      "?addmask=/humanoid/human/backarm.png:idle.1;0;0",
+                                      "/humanoid/human/malebody.png:idle.1"
+                                      "?addmask=/humanoid/human/frontarm.png:idle.1;0;0"});
+
+            masks.set("bodyFrameset", "");
+            masks.set("bodyFlippedFrameset", "malebody.png");
+            masks.set("bodyMaskFlippedFrameset", "");
+            masks.set("bodyHeadMaskFlippedFrameset", "");
+            auto sparse = masked();
+            ASSERT_TRUE(sparse) << sparse.error().what();
+            // The held-arm route must not manufacture a bare ":rotation" image either.
+            (*sparse)->set_hand_frame_overrides(ToolHand::Primary, "rotation", "rotation");
+            (*sparse)->set_hand_parameters(ToolHand::Primary, true, 0, 0, false, false, false);
+            (*sparse)->set_facing_direction(Direction::Right);
+            check((*sparse)->render(), {});
+            (*sparse)->set_facing_direction(Direction::Left);
+            check((*sparse)->render(), {"/humanoid/human/malebody.png:idle.1"});
+        }
+    });
+
 const GameTestRegistration HUMANOID_ANIMATED_PORTRAITS(
     "HumanoidRenderTest", "AnimatedPortraitModesMatchIsolatedZeroTickAndPreserveLivePose",
     [](GameTest& fixture) {

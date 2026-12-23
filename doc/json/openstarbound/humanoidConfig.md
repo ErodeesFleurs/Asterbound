@@ -97,13 +97,36 @@ These are never triggered on the player/npc in world, but instead in the animato
 
 ---
 
+## `JsonObject` identityTags
+Additional string substitutions for character images. Built-in identity fields take
+precedence: `name`, `species`, `gender`, `personalityIdle`, `personalityArmIdle`,
+`bodyDirectives`, `emoteDirectives`, and the `Group`, `Type` and `Directives` fields
+of `hair`, `facialHair` and `facialMask`. Substitution is single-pass. Wearable
+`humanoidAnimationTags` can also use `<slot>` in keys and `<directory>` in values.
+
 ## `JsonObject` identityFramesetTags
-Key Value pairs of strings where the key is an animation tag and value is a string containing tags that will be replaced with active animation tags, these are set after identity has been set, so you could for example do
+Both renderers accept framesets for `body`, `head`, `emote`, `hair`, `facialHair`,
+`facialMask`, `frontArm`, `backArm`, `bodyMask`, `bodyHeadMask` and `vaporTrail`.
+Use `Frameset` for the normal image, and `FlippedFrameset` for an optional
+left-facing alternative. The left-facing sprite is still mirrored. Portraits use
+the normal image. Custom animator parts can also use these tags.
+
 ```json
+"identityTags" : { "style" : "winter" },
 "identityFramesetTags" : {
-    "bodyFrameset" : "<gender>body.png"
+    "bodyFrameset" : "<style>/<gender>body.png",
+    "bodyFlippedFrameset" : "<style>/<gender>body-left.png",
+    "headFrameset" : "/humanoid/human/<gender>head.png",
+    "hairFlippedFrameset" : ""
 }
 ```
+
+Paths beginning with `/` are absolute. Others are relative to `/humanoid/<imagePath>/`
+(or the species directory when `imagePath` is missing or empty). An empty path
+or an empty identity field used in a path disables that layer. Omit a left-facing
+key to reuse the normal image. Set `useBodyMask` or `useBodyHeadMask` to enable
+a body mask or a separate head-following layer, respectively. Both masks use the
+current body frame. An empty mask leaves the body unmasked or omits the extra layer.
 
 ---
 
@@ -139,23 +162,32 @@ Defaults are `body` and `feetOffset`
 
 ## `String` headArmorOffsetPart
 ## `String` headArmorOffsetPartPoint
-When using the animator, the part point used as the head armor offset.
-Defaults are `headCosmetic` and `armorOffset`
+The head armor point defaults to `headCosmetic` → `armorOffset`.
 
 ## `String` chestArmorOffsetPart
 ## `String` chestArmorOffsetPartPoint
-When using the animator, the part point used as the head chest offset.
-Defaults are `chestCosmetic` and `armorOffset`
+The chest armor point defaults to `chestCosmetic` → `armorOffset`.
 
 ## `String` legsArmorOffsetPart
 ## `String` legsArmorOffsetPartPoint
-When using the animator, the part point used as the head legs offset.
-Defaults are `legsCosmetic` and `armorOffset`
+The leg armor point defaults to `legsCosmetic` → `armorOffset`.
 
 ## `String` backArmorOffsetPart
 ## `String` backArmorOffsetPartPoint
-When using the animator, the part point used as the head back offset.
-Defaults are `backCosmetic` and `armorOffset`
+The back armor point defaults to `backCosmetic` → `armorOffset`.
+
+If the animation defines `chestLegsCosmetic`, the chest and legs default to
+that shared part and its `chestArmorOffset` and `legsArmorOffset` points.
+Set `…Part` and `…PartPoint` to override the part and point independently.
+For example, `"chestArmorOffsetPart": "torso"` and
+`"chestArmorOffsetPartPoint": "badge"` select the `badge` point on `torso`.
+
+A point is in tiles, relative to its animated part. If the part or the current
+frame's point is absent, the corresponding `headArmorOffset`, `chestArmorOffset`,
+`legsArmorOffset` or `backArmorOffset` from the humanoid config (in pixels)
+is used instead. Both results follow the humanoid's rotation. Equipment
+`humanoidAnimationTags` use the selected part even when its point is absent,
+or `anchor` if the selected part is absent.
 
 ---
 

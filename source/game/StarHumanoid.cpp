@@ -645,13 +645,121 @@ Humanoid::create(Root& root, HumanoidIdentity const& identity, JsonObject parame
 }
 
 std::expected<void, StarException> Humanoid::set_identity(HumanoidIdentity const& identity) {
+    auto result = resolve_identity_(identity, templates_);
+    if (!result)
+        return result;
+    identity_ = identity;
+    identityReady_ = true;
+    return {};
+}
+
+namespace {
+String humanoid_directory(HumanoidIdentity const& identity) {
+    auto const& path =
+        identity.imagePath && !identity.imagePath->empty() ? *identity.imagePath : identity.species;
+    return Star::format("/humanoid/{}/", path);
+}
+}  // namespace
+
+std::expected<void, StarException> Humanoid::resolve_identity_(HumanoidIdentity const& identity,
+                                                               IdentityTemplates const& templates) {
     auto gender = enum_name<GENDER_NAMES>(identity.gender);
     if (!gender)
         return std::unexpected(std::move(gender.error()));
     String genderName(*gender);
+    auto directory = humanoid_directory(identity);
+    StringMap<String> tags = templates.tags;
+    tags.set("name", identity.name);
+    tags.set("species", identity.species);
+    tags.set("gender", genderName);
+    tags.set("hairGroup", identity.hairGroup);
+    tags.set("hairType", identity.hairType);
+    tags.set("hairDirectives", identity.hairDirectives.string());
+    tags.set("bodyDirectives", identity.bodyDirectives.string());
+    tags.set("emoteDirectives", identity.emoteDirectives.string());
+    tags.set("facialHairGroup", identity.facialHairGroup);
+    tags.set("facialHairType", identity.facialHairType);
+    tags.set("facialHairDirectives", identity.facialHairDirectives.string());
+    tags.set("facialMaskGroup", identity.facialMaskGroup);
+    tags.set("facialMaskType", identity.facialMaskType);
+    tags.set("facialMaskDirectives", identity.facialMaskDirectives.string());
+    tags.set("personalityIdle", identity.personality.idle);
+    tags.set("personalityArmIdle", identity.personality.armIdle);
+
+    // An empty identity component disables the whole template, not just the
+    // substring (e.g. a bald character must not request "hair/.png").
+    auto expand = [&](String const& text) {
+        bool valid = true;
+        auto resolved = text.maybe_lookup_tags_view([&](StringView key) -> StringView {
+            auto value = tags.find_ref(key);
+            if (!value)
+                return StringView("default");
+            valid &= !value->get().empty();
+            return StringView(value->get());
+        });
+        if (!valid)
+            return String{};
+        return resolved ? std::move(*resolved) : text;
+    };
+    auto absolute = [&](String value) {
+        if (value.empty() || value.utf8().front() == '/')
+            return value;
+        return directory + value;
+    };
+
+    // Keep authored relative tags for custom animators unless this identity
+    // moved to another asset directory without rebuilding the animator.
+    bool const rebase = useAnimation_ && directory != animationDirectory_;
+    Framesets normal;
+    std::shared_ptr<Framesets> flipped;
+    List<DirectionalTag> directions;
+    auto resolve = [&](String const& name, String const& leftName, String const& fallback,
+                       String Framesets::* field) {
+        auto entry = templates.framesets.find_ref(name);
+        auto value = expand(entry ? entry->get() : fallback);
+        normal.*field = absolute(value);
+        if (rebase)
+            value = normal.*field;
+        if (flipped)
+            (*flipped).*field = normal.*field;
+        auto alternate = templates.framesets.find_ref(leftName);
+        if (alternate) {
+            auto left = expand(alternate->get());
+            auto path = absolute(left);
+            if (rebase)
+                left = path;
+            if (path != normal.*field) {
+                if (!flipped)
+                    flipped = std::make_shared<Framesets>(normal);
+                (*flipped).*field = std::move(path);
+            }
+            if (useAnimation_) {
+                tags.set(leftName, left);
+                if (left != value)
+                    directions.push_back({name, value, std::move(left)});
+            }
+        }
+        if (useAnimation_)
+            tags.set(name, std::move(value));
+    };
+    resolve("bodyFrameset", "bodyFlippedFrameset", "<gender>body.png", &Framesets::body);
+    resolve("headFrameset", "headFlippedFrameset", "<gender>head.png", &Framesets::head);
+    resolve("emoteFrameset", "emoteFlippedFrameset", "emote.png", &Framesets::emote);
+    resolve("frontArmFrameset", "frontArmFlippedFrameset", "frontarm.png", &Framesets::frontArm);
+    resolve("backArmFrameset", "backArmFlippedFrameset", "backarm.png", &Framesets::backArm);
+    resolve("hairFrameset", "hairFlippedFrameset", "<hairGroup>/<hairType>.png", &Framesets::hair);
+    resolve("facialHairFrameset", "facialHairFlippedFrameset",
+            "<facialHairGroup>/<facialHairType>.png", &Framesets::facialHair);
+    resolve("facialMaskFrameset", "facialMaskFlippedFrameset",
+            "<facialMaskGroup>/<facialMaskType>.png", &Framesets::facialMask);
+    resolve("bodyMaskFrameset", "bodyMaskFlippedFrameset", "mask/<gender>body.png",
+            &Framesets::bodyMask);
+    resolve("bodyHeadMaskFrameset", "bodyHeadMaskFlippedFrameset", "headmask/<gender>body.png",
+            &Framesets::bodyHeadMask);
+    resolve("vaporTrailFrameset", "vaporTrailFlippedFrameset", "/humanoid/any/flames.png",
+            &Framesets::vaporTrail);
+
     if (useAnimation_) {
-        // Stage tag resolution: authored tags can fail to parse, and later
-        // frameset tags can refer to ones already resolved in this update.
         auto& animator = *networkedAnimator_;
         auto head = animator.get_local_transformation_group("personalityHeadOffset");
         if (!head)
@@ -659,84 +767,68 @@ std::expected<void, StarException> Humanoid::set_identity(HumanoidIdentity const
         auto arm = animator.get_local_transformation_group("personalityArmOffset");
         if (!arm)
             return std::unexpected(std::move(arm.error()));
-
-        auto installBaseTags = [&](auto& target) {
-            target.set_local_tag("name", identity.name);
-            target.set_local_tag("species", identity.species);
-            target.set_local_tag("gender", genderName);
-            target.set_local_tag("hairGroup", identity.hairGroup);
-            target.set_local_tag("hairType", identity.hairType);
-            target.set_local_tag("hairDirectives", identity.hairDirectives.string());
-            target.set_local_tag("bodyDirectives", identity.bodyDirectives.string());
-            target.set_local_tag("emoteDirectives", identity.emoteDirectives.string());
-            target.set_local_tag("facialHairGroup", identity.facialHairGroup);
-            target.set_local_tag("facialHairType", identity.facialHairType);
-            target.set_local_tag("facialHairDirectives", identity.facialHairDirectives.string());
-            target.set_local_tag("facialMaskGroup", identity.facialHairGroup);
-            target.set_local_tag("facialMaskType", identity.facialHairType);
-            target.set_local_tag("facialMaskDirectives", identity.facialMaskDirectives.string());
-            target.set_local_tag("personalityIdle", identity.personality.idle);
-            target.set_local_tag("personalityArmIdle", identity.personality.armIdle);
-            auto frameset = [](String const& group, String const& type) {
-                return type.empty() ? String{} : String(Star::format("{}/{}.png", group, type));
-            };
-            target.set_local_tag("hairFrameset", frameset(identity.hairGroup, identity.hairType));
-            target.set_local_tag("facialHairFrameset",
-                                 frameset(identity.facialHairGroup, identity.facialHairType));
-            target.set_local_tag("facialMaskFrameset",
-                                 frameset(identity.facialMaskGroup, identity.facialMaskType));
+        auto const& left = flipped ? *flipped : normal;
+        auto maskTag = [&](String const& name, String const& rightValue, String const& leftValue) {
+            tags.set(name, rightValue);
+            if (rightValue != leftValue)
+                directions.push_back({name, rightValue, leftValue});
         };
-        List<std::pair<String, String>> framesetTags;
-        if (!identityFramesetTags_.empty()) {
-            framesetTags.reserve(identityFramesetTags_.size());
-            auto sample = animator.sample(1.0f);
-            installBaseTags(sample);
-            for (auto const& [name, value] : identityFramesetTags_) {
-                auto resolvedName = sample.apply_part_tags("anchor", name);
-                if (!resolvedName)
-                    return std::unexpected(std::move(resolvedName.error()));
-                auto resolvedValue = sample.apply_part_tags("anchor", value);
-                if (!resolvedValue)
-                    return std::unexpected(std::move(resolvedValue.error()));
-                sample.set_local_tag(*resolvedName, *resolvedValue);
-                framesetTags.emplace_back(std::move(*resolvedName), std::move(*resolvedValue));
-            }
+        if (animator.const_parts().contains("bodyHead")) {
+            maskTag("bodyHeadMaskPath", normal.bodyHeadMask, left.bodyHeadMask);
+            maskTag("bodyHeadSource", normal.bodyHeadMask.empty() ? String{} : normal.body,
+                    left.bodyHeadMask.empty() ? String{} : left.body);
         }
-
+        maskTag("bodyMaskPath", normal.bodyMask, left.bodyMask);
+        // Custom animation tags can also depend on the animator's own global,
+        // part and state tags. Stage them before changing the live pose.
+        auto sample = animator.sample(1.f);
+        bool staged = false;
+        for (auto const& [name, value] : templates.framesets) {
+            if (tags.contains(name))
+                continue;
+            if (!staged) {
+                for (auto const& [key, text] : tags)
+                    sample.set_local_tag(key, text);
+                staged = true;
+            }
+            auto key = sample.apply_part_tags("anchor", name);
+            if (!key)
+                return std::unexpected(std::move(key.error()));
+            auto text = sample.apply_part_tags("anchor", value);
+            if (!text)
+                return std::unexpected(std::move(text.error()));
+            sample.set_local_tag(*key, *text);
+            tags.set(std::move(*key), std::move(*text));
+        }
         if (auto result =
                 animator.set_local_transformation_group("personalityHeadOffset",
                                                         Mat3F::translation(
                                                             identity.personality.headOffset /
                                                             TILE_PIXELS));
             !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
         if (auto result =
                 animator.set_local_transformation_group("personalityArmOffset",
                                                         Mat3F::translation(
                                                             identity.personality.armOffset /
                                                             TILE_PIXELS));
             !result)
-            return std::unexpected(std::move(result.error()));
-        installBaseTags(animator);
-        for (auto& [name, value] : framesetTags)
-            animator.set_local_tag(std::move(name), std::move(value));
+            return result;
+        for (auto const& [name, value] : templates_.tags)
+            if (!tags.contains(name))
+                animator.set_local_tag(name);
+        for (auto const& [name, value] : templates_.framesets)
+            if (!tags.contains(name))
+                animator.set_local_tag(name);
+        for (auto const& [key, value] : tags)
+            animator.set_local_tag(key, value);
+        if (facingDirection_ == Direction::Left)
+            for (auto const& tag : directions)
+                animator.set_local_tag(tag.name, tag.left);
     }
-
-    genderName_ = std::move(genderName);
-    identity_ = identity;
-    headFrameset_ = get_head_from_identity();
-    bodyFrameset_ = get_body_from_identity();
-    emoteFrameset_ = get_facial_emotes_from_identity();
-    hairFrameset_ = get_hair_from_identity();
-    facialHairFrameset_ = get_facial_hair_from_identity();
-    facialMaskFrameset_ = get_facial_mask_from_identity();
-    backArmFrameset_ = get_back_arm_from_identity();
-    frontArmFrameset_ = get_front_arm_from_identity();
-    vaporTrailFrameset_ = get_vapor_trail_frameset();
-    if (config_.useBodyMask)
-        bodyMaskFrameset_ = get_body_mask_from_identity();
-    if (config_.useBodyHeadMask)
-        bodyHeadMaskFrameset_ = get_body_head_mask_from_identity();
+    directionalTags_ = std::move(directions);
+    framesets_ = std::move(normal);
+    flippedFramesets_ = std::move(flipped);
     return {};
 }
 
@@ -829,6 +921,20 @@ std::expected<bool, StarException> Humanoid::apply_config_(Json const& config) {
     if (!fields)
         return std::unexpected(std::move(fields.error()));
 
+    IdentityTemplates templates;
+    auto parsed = read_fields(config, defaulted("identityTags", templates.tags, {}),
+                              defaulted("identityFramesetTags", templates.framesets, {}));
+    if (!parsed)
+        return std::unexpected(std::move(parsed.error()));
+    if (templates.tags != templates_.tags || templates.framesets != templates_.framesets) {
+        if (identityReady_) {
+            auto resolved = resolve_identity_(identity_, templates);
+            if (!resolved)
+                return std::unexpected(std::move(resolved.error()));
+        }
+        templates_ = std::move(templates);
+    }
+
     bool movementChanged = next.defaultMovementParameters != config_.defaultMovementParameters ||
                            next.playerMovementParameters != config_.playerMovementParameters;
     config_ = std::move(next);
@@ -860,7 +966,7 @@ std::expected<void, StarException> Humanoid::load_animation() {
         return {};
     }
 
-    auto animationPath = "/humanoid/" + identity_.imagePath.value_or(identity_.species) + "/";
+    auto animationPath = humanoid_directory(identity_);
     auto animator = NetworkedAnimator::create(root_, **animation, animationPath);
     if (!animator)
         return std::unexpected(std::move(animator.error())
@@ -868,6 +974,8 @@ std::expected<void, StarException> Humanoid::load_animation() {
                                                                             identity_.species)),
                                                  "Loading humanoid animation"));
     networkedAnimator_ = std::move(*animator);
+    animationDirectory_ = std::move(animationPath);
+    networkedAnimator_->set_flipped(facingDirection_ == Direction::Left);
 
     auto hands =
         read_fields(baseConfig_, defaulted("frontHandItemPart", frontItemPart_, "frontHandItem"),
@@ -888,14 +996,6 @@ std::expected<void, StarException> Humanoid::load_animation() {
                            {backArmRotationPoint_, "backArmRotationPart", "backArm",
                             "rotationCenter"},
                            {mouthOffsetPoint_, "mouthOffsetPart", "head", "mouthOffset"},
-                           {headArmorOffsetPoint_, "headArmorOffsetPart", "headCosmetic",
-                            "armorOffset"},
-                           {chestArmorOffsetPoint_, "chestArmorOffsetPart", "chestCosmetic",
-                            "armorOffset"},
-                           {legsArmorOffsetPoint_, "legsArmorOffsetPart", "legsCosmetic",
-                            "armorOffset"},
-                           {backArmorOffsetPoint_, "backArmorOffsetPart", "backCosmetic",
-                            "armorOffset"},
                            {feetOffsetPoint_, "feetOffsetPart", "body", "feetOffset"},
                            {throwPoint_, "throwPart", "head", "mouthOffset"},
                            {interactPoint_, "interactPart", "body", "interact"}}) {
@@ -908,10 +1008,39 @@ std::expected<void, StarException> Humanoid::load_animation() {
         target = std::move(binding);
     }
 
-    auto tags = baseConfig_.get<StringMap<String>>("identityFramesetTags", StringMap<String>{});
-    if (!tags)
-        return std::unexpected(std::move(tags.error()));
-    identityFramesetTags_ = std::move(*tags);
+    // Select the layout after resolving includes. Bind names, not the current frame's
+    // point value: a part can supply a point only in some states.
+    auto const& parts = networkedAnimator_->const_parts();
+    constexpr std::string_view SHARED_PART = "chestLegsCosmetic";
+    bool const shared = parts.contains(SHARED_PART);
+    for (auto const& [target, key, part, sharedPoint] : std::initializer_list<
+             PointBinding>{{headArmorOffsetPoint_, "headArmorOffsetPart", "headCosmetic", {}},
+                           {chestArmorOffsetPoint_, "chestArmorOffsetPart", "chestCosmetic",
+                            "chestArmorOffset"},
+                           {legsArmorOffsetPoint_, "legsArmorOffsetPart", "legsCosmetic",
+                            "legsArmorOffset"},
+                           {backArmorOffsetPoint_, "backArmorOffsetPart", "backCosmetic", {}}}) {
+        std::pair<String, String> binding;
+        std::optional<String> point;
+        auto defaultPart = shared && !sharedPoint.empty() ? SHARED_PART : part;
+        auto fields = read_fields(baseConfig_, defaulted(key, binding.first, defaultPart),
+                                  optional(String(key) + "Point", point));
+        if (!fields)
+            return std::unexpected(std::move(fields.error()));
+        auto definition = parts.find_ref(binding.first);
+        if (!definition) {
+            target = {};
+            continue;
+        }
+        if (point)
+            binding.second = std::move(*point);
+        else if (!sharedPoint.empty() && binding.first != part &&
+                 (shared || definition->get().partProperties.contains(sharedPoint)))
+            binding.second = sharedPoint;
+        else
+            binding.second = "armorOffset";
+        target = std::move(binding);
+    }
 
     auto readArgs = [](Json const& value) -> std::expected<AnimationStateArgs, StarException> {
         auto args = value.array_ref();
@@ -960,8 +1089,13 @@ std::expected<void, StarException> Humanoid::load_animation() {
             readStates("emoteAnimations", emoteAnimationStates_, enum_value<EMOTE_FRAME_NAMES>);
         !result)
         return result;
-    return readStates("portraitAnimations", portraitAnimationStates_,
-                      enum_value<PORTRAIT_MODE_NAMES>);
+    if (auto result = readStates("portraitAnimations", portraitAnimationStates_,
+                                 enum_value<PORTRAIT_MODE_NAMES>);
+        !result)
+        return result;
+    if (identityReady_)
+        return resolve_identity_(identity_, templates_);
+    return {};
 }
 
 void Humanoid::wearable_removed_(Wearable const& wearable) {
@@ -1016,18 +1150,27 @@ std::expected<void, StarException> load_wearable_tags(Humanoid::WornAny& worn,
         return std::unexpected(std::move(entries.error()));
     if (entries->get().empty())
         return {};
+    // A part without a position still supplies its own frame and tags. With no
+    // such part, use the same global tag context as identity framesets.
+    static String const ANCHOR = "anchor";
+    if (part.empty() && !animator.const_parts().contains(ANCHOR))
+        return {};
+    auto const& tagPart = part.empty() ? ANCHOR : part;
     auto slotName = Star::to_string(slot + 1);
     for (auto const& [key, value] : entries->get()) {
         auto name = key.replace("<slot>", slotName);
         if (!name)
             return std::unexpected(std::move(name.error()));
-        auto resolvedName = animator.apply_part_tags(part, std::move(*name));
+        auto resolvedName = animator.apply_part_tags(tagPart, std::move(*name));
         if (!resolvedName)
             return std::unexpected(std::move(resolvedName.error()));
         auto text = value.as<String>();
         if (!text)
             return std::unexpected(std::move(text.error()));
-        auto resolvedValue = animator.apply_part_tags(part, std::move(*text));
+        auto expanded = text->replace("<directory>", armor.directory());
+        if (!expanded)
+            return std::unexpected(std::move(expanded.error()));
+        auto resolvedValue = animator.apply_part_tags(tagPart, std::move(*expanded));
         if (!resolvedValue)
             return std::unexpected(std::move(resolvedValue.error()));
         worn.animationTags.set(std::move(*resolvedName), std::move(*resolvedValue));
@@ -1373,6 +1516,11 @@ std::expected<void, StarException> Humanoid::set_dance(std::optional<String> con
 }
 
 void Humanoid::set_facing_direction(Direction facingDirection) {
+    if (useAnimation_ && facingDirection_ != facingDirection)
+        for (auto const& tag : directionalTags_)
+            networkedAnimator_->set_local_tag(tag.name, facingDirection == Direction::Left
+                                                            ? tag.left
+                                                            : tag.right);
     facingDirection_ = facingDirection;
     if (useAnimation_)
         networkedAnimator_->set_flipped(facingDirection_ == Direction::Left);
@@ -1920,6 +2068,8 @@ Humanoid::render_pose_(bool withItems, bool withRotationAndScale, float interpol
         return result;
     }
 
+    auto const& paths =
+        facingDirection_ == Direction::Left && flippedFramesets_ ? *flippedFramesets_ : framesets_;
     float timer = lerp(interpolation, previousAnimationTimer_, animationTimer_);
     int baseFrame = config_.timing.state_seq(timer, state_);
     auto armFrame = arm_frame_for_(baseFrame);
@@ -2045,8 +2195,8 @@ Humanoid::render_pose_(bool withItems, bool withRotationAndScale, float interpol
             }
             return {};
         };
-        auto const& arm = front ? frontArmFrameset_ : backArmFrameset_;
-        if (!config_.bodyHidden && (holding || !arm.empty())) {
+        auto const& arm = front ? paths.frontArm : paths.backArm;
+        if (!config_.bodyHidden && !arm.empty()) {
             if (auto placed = armLayer(arm, get_body_directives_(), config_.bodyFullbright);
                 !placed)
                 return placed;
@@ -2082,22 +2232,21 @@ Humanoid::render_pose_(bool withItems, bool withRotationAndScale, float interpol
     if (backHolding && !twoHanded_ && !backHand.outsideOfHand)
         drawBackItem();
 
-    if (!headFrameset_.empty() && !config_.bodyHidden) {
-        auto placed = addLayer(images.make(Star::format("{}:normal", headFrameset_), headPosition,
+    if (!paths.head.empty() && !config_.bodyHidden) {
+        auto placed = addLayer(images.make(Star::format("{}:normal", paths.head), headPosition,
                                            {get_body_directives_()}),
                                config_.bodyFullbright, true);
         if (!placed)
             return std::unexpected(std::move(placed.error()));
     }
-    if (!emoteFrameset_.empty() && !config_.bodyHidden) {
+    if (!paths.emote.empty() && !config_.bodyHidden) {
         auto const& directives = get_emote_directives_();
         auto frame = EMOTE_DESCRIPTIONS[static_cast<std::size_t>(emoteState_)].frame;
         int sequence =
             config_.timing.emote_state_seq(lerp(interpolation, previousEmoteAnimationTimer_,
                                                 emoteAnimationTimer_),
                                            emoteState_);
-        auto image =
-            Star::format("{}:{}.{}{}", emoteFrameset_, frame, sequence, directives.prefix());
+        auto image = Star::format("{}:{}.{}{}", paths.emote, frame, sequence, directives.prefix());
         auto placed =
             addLayer(images.make(image, headPosition, {directives}), config_.bodyFullbright, true);
         if (!placed)
@@ -2111,27 +2260,27 @@ Humanoid::render_pose_(bool withItems, bool withRotationAndScale, float interpol
                                     fashion.helmetMaskDirectivesGroup),
                         fullbright, true);
     };
-    if (auto placed = maskedFace(hairFrameset_, get_hair_directives_(), config_.bodyFullbright);
+    if (auto placed = maskedFace(paths.hair, get_hair_directives_(), config_.bodyFullbright);
         !placed)
         return std::unexpected(std::move(placed.error()));
 
-    if (!bodyFrameset_.empty() && !config_.bodyHidden) {
+    if (!paths.body.empty() && !config_.bodyHidden) {
         auto const& directives = get_body_directives_();
-        auto image = bodyImage(bodyFrameset_, directives);
+        auto image = bodyImage(paths.body, directives);
         auto body = images.make(image, {}, {directives});
         if (!body)
             return std::unexpected(std::move(body.error()));
-        if (config_.useBodyMask && !bodyMaskFrameset_.empty()) {
+        if (config_.useBodyMask && !paths.bodyMask.empty()) {
             Directives mask{
-                String("?addmask=" + bodyImage(bodyMaskFrameset_, directives) + ";0;0")};
+                String("?addmask=" + bodyImage(paths.bodyMask, NULL_DIRECTIVES) + ";0;0")};
             auto applied = body->image_part().add_directives(*images.metadata, mask, true);
             if (!applied)
                 return std::unexpected(std::move(applied.error()));
         }
         addDrawable(std::move(*body), config_.bodyFullbright);
-        if (config_.useBodyHeadMask && !bodyHeadMaskFrameset_.empty()) {
+        if (config_.useBodyHeadMask && !paths.bodyHeadMask.empty()) {
             Directives mask{
-                String("?addmask=" + bodyImage(bodyHeadMaskFrameset_, directives) + ";0;0")};
+                String("?addmask=" + bodyImage(paths.bodyHeadMask, NULL_DIRECTIVES) + ";0;0")};
             auto placed =
                 addLayer(images.make(image, {}, {directives, mask}), config_.bodyFullbright, true);
             if (!placed)
@@ -2177,11 +2326,10 @@ Humanoid::render_pose_(bool withItems, bool withRotationAndScale, float interpol
         }
     }
     if (auto placed =
-            maskedFace(facialHairFrameset_, get_facial_hair_directives_(), config_.bodyFullbright);
+            maskedFace(paths.facialHair, get_facial_hair_directives_(), config_.bodyFullbright);
         !placed)
         return std::unexpected(std::move(placed.error()));
-    if (auto placed = maskedFace(facialMaskFrameset_, get_facial_mask_directives_(), false);
-        !placed)
+    if (auto placed = maskedFace(paths.facialMask, get_facial_mask_directives_(), false); !placed)
         return std::unexpected(std::move(placed.error()));
     for (std::uint8_t i : fashion.wornHeads) {
         if (i == 0)
@@ -2211,11 +2359,11 @@ Humanoid::render_pose_(bool withItems, bool withRotationAndScale, float interpol
         return std::unexpected(std::move(placed.error()));
     if (frontHolding && frontHand.outsideOfHand)
         drawFrontItem();
-    if (drawVaporTrail_) {
+    if (drawVaporTrail_ && !paths.vaporTrail.empty()) {
         auto sequence = config_.timing.generic_seq(timer, config_.vaporTrailCycle,
                                                    config_.vaporTrailFrames, true);
         auto placed =
-            addLayer(images.make(Star::format("{}:{}", vaporTrailFrameset_, sequence), {}), false);
+            addLayer(images.make(Star::format("{}:{}", paths.vaporTrail, sequence), {}), false);
         if (!placed)
             return std::unexpected(std::move(placed.error()));
     }
@@ -2257,6 +2405,8 @@ std::expected<List<Drawable>, StarException> Humanoid::render_portrait(PortraitM
     auto const& personality = selected.get();
     if (useAnimation_) {
         auto pose = [&](auto& animator) -> std::expected<void, StarException> {
+            for (auto const& tag : directionalTags_)
+                animator.set_local_tag(tag.name, tag.right);
             animator.set_part_drawables(frontItemPart_, {});
             animator.set_part_drawables(backItemPart_, {});
             if (auto reset = animator.reset_local_transformation_group("headRotation"); !reset)
@@ -2367,7 +2517,7 @@ std::expected<List<Drawable>, StarException> Humanoid::render_portrait(PortraitM
         return {};
     };
     if (mode != PortraitMode::Head) {
-        if (auto placed = addLayer(backArmFrameset_, personality.armIdle, personality.armOffset,
+        if (auto placed = addLayer(framesets_.backArm, personality.armIdle, personality.armOffset,
                                    get_body_directives_());
             !placed)
             return std::unexpected(std::move(placed.error()));
@@ -2388,25 +2538,42 @@ std::expected<List<Drawable>, StarException> Humanoid::render_portrait(PortraitM
         }
     }
     if (auto placed =
-            addLayer(headFrameset_, "normal", personality.headOffset, get_body_directives_());
+            addLayer(framesets_.head, "normal", personality.headOffset, get_body_directives_());
         !placed)
         return std::unexpected(std::move(placed.error()));
-    if (!emoteFrameset_.empty()) {
+    if (!framesets_.emote.empty()) {
         auto frame = EMOTE_DESCRIPTIONS[static_cast<std::size_t>(emoteState_)].frame;
         auto sequence = config_.timing.emote_state_seq(emoteAnimationTimer_, emoteState_);
         auto name = Star::format("{}.{}", frame, sequence);
         if (auto placed =
-                addLayer(emoteFrameset_, name, personality.headOffset, get_emote_directives_());
+                addLayer(framesets_.emote, name, personality.headOffset, get_emote_directives_());
             !placed)
             return std::unexpected(std::move(placed.error()));
     }
-    if (auto placed =
-            addLayer(hairFrameset_, "normal", personality.headOffset, get_hair_directives_(), true);
+    if (auto placed = addLayer(framesets_.hair, "normal", personality.headOffset,
+                               get_hair_directives_(), true);
         !placed)
         return std::unexpected(std::move(placed.error()));
-    if (auto placed = addLayer(bodyFrameset_, personality.idle, {}, get_body_directives_());
+    auto addBody = [&](String const& mask, bool head) -> std::expected<void, StarException> {
+        if (framesets_.body.empty() || (head && mask.empty()))
+            return {};
+        auto added = addLayer(framesets_.body, personality.idle, {}, get_body_directives_());
+        if (!added || mask.empty())
+            return added;
+        Directives directive{String(Star::format("?addmask={}:{};0;0", mask, personality.idle))};
+        auto applied =
+            drawables.back().image_part().add_directives(*images.metadata, directive, true);
+        if (!applied)
+            return std::unexpected(std::move(applied.error()));
+        return {};
+    };
+    if (auto placed = addBody(config_.useBodyMask ? framesets_.bodyMask : NULL_FRAMESET, false);
         !placed)
         return std::unexpected(std::move(placed.error()));
+    if (config_.useBodyHeadMask) {
+        if (auto placed = addBody(framesets_.bodyHeadMask, true); !placed)
+            return std::unexpected(std::move(placed.error()));
+    }
     if (mode != PortraitMode::Head && dressed) {
         for (std::uint8_t i : fashion.wornChestsLegs) {
             if (i == 0)
@@ -2425,11 +2592,11 @@ std::expected<List<Drawable>, StarException> Humanoid::render_portrait(PortraitM
             }
         }
     }
-    if (auto placed = addLayer(facialHairFrameset_, "normal", personality.headOffset,
+    if (auto placed = addLayer(framesets_.facialHair, "normal", personality.headOffset,
                                get_facial_hair_directives_(), true);
         !placed)
         return std::unexpected(std::move(placed.error()));
-    if (auto placed = addLayer(facialMaskFrameset_, "normal", personality.headOffset,
+    if (auto placed = addLayer(framesets_.facialMask, "normal", personality.headOffset,
                                get_facial_mask_directives_(), true);
         !placed)
         return std::unexpected(std::move(placed.error()));
@@ -2445,7 +2612,7 @@ std::expected<List<Drawable>, StarException> Humanoid::render_portrait(PortraitM
         }
     }
     if (mode != PortraitMode::Head) {
-        if (auto placed = addLayer(frontArmFrameset_, personality.armIdle, personality.armOffset,
+        if (auto placed = addLayer(framesets_.frontArm, personality.armIdle, personality.armOffset,
                                    get_body_directives_());
             !placed)
             return std::unexpected(std::move(placed.error()));
@@ -2488,10 +2655,9 @@ std::expected<std::shared_ptr<Humanoid>, StarException> Humanoid::make_dummy(Roo
     Direction direction;
     auto fields = (*assets)->read_json("/humanoid/any/dummy.config", [&](Json const& dummy) {
         using namespace json_fields;
-        return read_fields(dummy, required("head", (*humanoid)->headFrameset_),
-                           required("body", (*humanoid)->bodyFrameset_),
-                           required("frontArm", (*humanoid)->frontArmFrameset_),
-                           required("backArm", (*humanoid)->backArmFrameset_),
+        auto& paths = (*humanoid)->framesets_;
+        return read_fields(dummy, required("head", paths.head), required("body", paths.body),
+                           required("frontArm", paths.frontArm), required("backArm", paths.backArm),
                            required("direction", direction, read_humanoid_enum<DIRECTION_NAMES>));
     });
     if (!fields)
@@ -2662,70 +2828,47 @@ Humanoid::HandDrawingInfo const& Humanoid::get_hand_(ToolHand hand) const {
 }
 
 String Humanoid::get_head_from_identity() const {
-    return Star::format("/humanoid/{}/{}head.png",
-                        identity_.imagePath ? *identity_.imagePath : identity_.species,
-                        genderName_);
+    return framesets_.head;
 }
 
 String Humanoid::get_body_from_identity() const {
-    return Star::format("/humanoid/{}/{}body.png",
-                        identity_.imagePath ? *identity_.imagePath : identity_.species,
-                        genderName_);
+    return framesets_.body;
 }
 
 String Humanoid::get_body_mask_from_identity() const {
-    return Star::format("/humanoid/{}/mask/{}body.png",
-                        identity_.imagePath ? *identity_.imagePath : identity_.species,
-                        genderName_);
+    return framesets_.bodyMask;
 }
 
 String Humanoid::get_body_head_mask_from_identity() const {
-    return Star::format("/humanoid/{}/headmask/{}body.png",
-                        identity_.imagePath ? *identity_.imagePath : identity_.species,
-                        genderName_);
+    return framesets_.bodyHeadMask;
 }
 
 String Humanoid::get_facial_emotes_from_identity() const {
-    return Star::format("/humanoid/{}/emote.png",
-                        identity_.imagePath ? *identity_.imagePath : identity_.species);
+    return framesets_.emote;
 }
 
 String Humanoid::get_hair_from_identity() const {
-    if (identity_.hairType.empty())
-        return "";
-    return Star::format("/humanoid/{}/{}/{}.png",
-                        identity_.imagePath ? *identity_.imagePath : identity_.species,
-                        identity_.hairGroup, identity_.hairType);
+    return framesets_.hair;
 }
 
 String Humanoid::get_facial_hair_from_identity() const {
-    if (identity_.facialHairType.empty())
-        return "";
-    return Star::format("/humanoid/{}/{}/{}.png",
-                        identity_.imagePath ? *identity_.imagePath : identity_.species,
-                        identity_.facialHairGroup, identity_.facialHairType);
+    return framesets_.facialHair;
 }
 
 String Humanoid::get_facial_mask_from_identity() const {
-    if (identity_.facialMaskType.empty())
-        return "";
-    return Star::format("/humanoid/{}/{}/{}.png",
-                        identity_.imagePath ? *identity_.imagePath : identity_.species,
-                        identity_.facialMaskGroup, identity_.facialMaskType);
+    return framesets_.facialMask;
 }
 
 String Humanoid::get_back_arm_from_identity() const {
-    return Star::format("/humanoid/{}/backarm.png",
-                        identity_.imagePath ? *identity_.imagePath : identity_.species);
+    return framesets_.backArm;
 }
 
 String Humanoid::get_front_arm_from_identity() const {
-    return Star::format("/humanoid/{}/frontarm.png",
-                        identity_.imagePath ? *identity_.imagePath : identity_.species);
+    return framesets_.frontArm;
 }
 
 String Humanoid::get_vapor_trail_frameset() const {
-    return "/humanoid/any/flames.png";
+    return framesets_.vaporTrail;
 }
 
 Directives const& Humanoid::get_body_directives_() const {
@@ -2903,14 +3046,23 @@ std::expected<Vec2F, StarException> Humanoid::feet_offset() const {
     return config_.feetOffset.rotate(rotation_);
 }
 
+namespace {
+std::expected<Vec2F, StarException> armor_offset(NetworkedAnimator const& animator,
+                                                 std::pair<String, String> const& binding,
+                                                 Vec2F fallback, float rotation) {
+    if (binding.first.empty())
+        return fallback.rotate(rotation);
+    auto point = animator.part_point(binding.first, binding.second);
+    if (!point)
+        return std::unexpected(std::move(point.error()));
+    return point->value_or(fallback).rotate(rotation);
+}
+}  // namespace
+
 std::expected<Vec2F, StarException> Humanoid::head_armor_offset() const {
-    if (useAnimation_) {
-        auto checked643 = networkedAnimator_->part_point(headArmorOffsetPoint_.first,
-                                                         headArmorOffsetPoint_.second);
-        if (!checked643)
-            return std::unexpected(std::move(checked643.error()));
-        return std::move(*checked643).value_or(config_.headArmorOffset).rotate(rotation_);
-    }
+    if (useAnimation_)
+        return armor_offset(*networkedAnimator_, headArmorOffsetPoint_, config_.headArmorOffset,
+                            rotation_);
 
     auto checked644 = bob_y_offset(1.f);
     if (!checked644)
@@ -2922,13 +3074,9 @@ std::expected<Vec2F, StarException> Humanoid::head_armor_offset() const {
 }
 
 std::expected<Vec2F, StarException> Humanoid::chest_armor_offset() const {
-    if (useAnimation_) {
-        auto checked645 = networkedAnimator_->part_point(chestArmorOffsetPoint_.first,
-                                                         chestArmorOffsetPoint_.second);
-        if (!checked645)
-            return std::unexpected(std::move(checked645.error()));
-        return std::move(*checked645).value_or(config_.chestArmorOffset).rotate(rotation_);
-    }
+    if (useAnimation_)
+        return armor_offset(*networkedAnimator_, chestArmorOffsetPoint_, config_.chestArmorOffset,
+                            rotation_);
 
     auto checked646 = bob_y_offset(1.f);
     if (!checked646)
@@ -2938,24 +3086,16 @@ std::expected<Vec2F, StarException> Humanoid::chest_armor_offset() const {
 }
 
 std::expected<Vec2F, StarException> Humanoid::legs_armor_offset() const {
-    if (useAnimation_) {
-        auto checked647 = networkedAnimator_->part_point(legsArmorOffsetPoint_.first,
-                                                         legsArmorOffsetPoint_.second);
-        if (!checked647)
-            return std::unexpected(std::move(checked647.error()));
-        return std::move(*checked647).value_or(config_.legsArmorOffset).rotate(rotation_);
-    }
+    if (useAnimation_)
+        return armor_offset(*networkedAnimator_, legsArmorOffsetPoint_, config_.legsArmorOffset,
+                            rotation_);
     return config_.legsArmorOffset.rotate(rotation_);
 }
 
 std::expected<Vec2F, StarException> Humanoid::back_armor_offset() const {
-    if (useAnimation_) {
-        auto checked648 = networkedAnimator_->part_point(backArmorOffsetPoint_.first,
-                                                         backArmorOffsetPoint_.second);
-        if (!checked648)
-            return std::unexpected(std::move(checked648.error()));
-        return std::move(*checked648).value_or(config_.backArmorOffset).rotate(rotation_);
-    }
+    if (useAnimation_)
+        return armor_offset(*networkedAnimator_, backArmorOffsetPoint_, config_.backArmorOffset,
+                            rotation_);
     auto checked649 = bob_y_offset(1.f);
     if (!checked649)
         return std::unexpected(std::move(checked649.error()));

@@ -4,6 +4,7 @@ import std;
 import star.active_item;
 import star.actor_movement_controller;
 import star.algorithm;
+import star.armors;
 import star.asset_path;
 import star.assets;
 import star.color;
@@ -82,6 +83,122 @@ const GameTestRegistration REFRESHED_MOVEMENT_CYCLES(
                     }
                 }
             }
+        }
+    });
+
+const GameTestRegistration ARMOR_ANCHORS(
+    "HumanoidRenderTest", "ArmorAnchorsResolveLayoutsOverridesAndWearerTags",
+    [](GameTest& fixture) {
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto overlay = File::relative_to(*directory, "assets");
+        ASSERT_TRUE(File::create_directories(File::relative_to(overlay, "species")));
+        ASSERT_TRUE(File::write_file(String(R"([
+          {"op":"add","path":"/buildScripts","value":["/humanoid/asterbound/build.lua"]}
+        ])"),
+                                     File::relative_to(overlay, "species/human.species.patch")));
+        ASSERT_TRUE(File::write_file(String(R"({
+          "version":1, "includes":["/humanoid/asterbound/humanoid.animation"],
+          "partTagDefaults":{"chestLegsCosmetic":{"fabric":"shared"},"anchor":{"fabric":"base"}},
+          "animatedParts":{"parts":{
+            "chestLegsCosmetic":{"properties":{
+              "offset":[3,4],"chestArmorOffset":[1,2],"legsArmorOffset":[-1,-2]}},
+            "rack":{"properties":{"offset":[1,2],"hat":[1,0],"badge":[2,0],
+                                  "belt":[3,0],"pack":[4,0],"broken":"bad"}}
+          }}
+        })"),
+                                     File::relative_to(overlay, "armor-anchors.animation")));
+        auto root = create_private_overlay_root(fixture.root_settings(), *directory, overlay);
+        ASSERT_TRUE(root) << root.error().what();
+        HumanoidIdentity identity;
+        JsonObject parameters{{"useAnimation", true},
+                              {"globalOffset", JsonArray{0, 0}},
+                              {"identityTags", JsonObject{{"style", "coat"}}},
+                              {"chestArmorOffset", JsonArray{8, 16}},
+                              {"legsArmorOffset", JsonArray{16, -8}}};
+        auto native = Humanoid::create(**root, identity, parameters);
+        ASSERT_TRUE(native) << native.error().what();
+        auto nativeAnimator = (*native)->networked_animator();
+        ASSERT_TRUE(nativeAnimator);
+        ASSERT_TRUE(
+            nativeAnimator->get().translate_transformation_group("globalTransformation", {3, 4}));
+        auto expectNative = [&](String const& part, auto actual) {
+            auto expected = nativeAnimator->get().part_point(part, "armorOffset");
+            ASSERT_TRUE(expected && *expected);
+            ASSERT_TRUE(actual) << actual.error().what();
+            EXPECT_EQ(*actual, **expected);
+        };
+        expectNative("chestCosmetic", (*native)->chest_armor_offset());
+        expectNative("legsCosmetic", (*native)->legs_armor_offset());
+
+        parameters.set("animation", "/armor-anchors.animation");
+        auto shared = Humanoid::create(**root, identity, parameters);
+        ASSERT_TRUE(shared) << shared.error().what();
+        auto& model = **shared;
+        model.set_facing_direction(Direction::Left);
+        EXPECT_EQ(model.chest_armor_offset().value(), Vec2F(-4, 6));
+        EXPECT_EQ(model.legs_armor_offset().value(), Vec2F(-2, 2));
+        model.set_facing_direction(Direction::Right);
+        EXPECT_EQ(model.chest_armor_offset().value(), Vec2F(4, 6));
+        EXPECT_EQ(model.legs_armor_offset().value(), Vec2F(2, 2));
+
+        auto config = model.humanoid_config(false);
+        ASSERT_TRUE(config);
+        auto custom =
+            Humanoid::create(**root,
+                             json_merge(*config, JsonObject{{"headArmorOffsetPart", "rack"},
+                                                            {"headArmorOffsetPartPoint", "hat"},
+                                                            {"chestArmorOffsetPart", "rack"},
+                                                            {"chestArmorOffsetPartPoint", "badge"},
+                                                            {"legsArmorOffsetPart", "rack"},
+                                                            {"legsArmorOffsetPartPoint", "belt"},
+                                                            {"backArmorOffsetPart", "rack"},
+                                                            {"backArmorOffsetPartPoint", "pack"}}));
+        ASSERT_TRUE(custom) << custom.error().what();
+        (*custom)->set_facing_direction(Direction::Right);
+        EXPECT_EQ((*custom)->head_armor_offset().value(), Vec2F(2, 2));
+        EXPECT_EQ((*custom)->chest_armor_offset().value(), Vec2F(3, 2));
+        EXPECT_EQ((*custom)->legs_armor_offset().value(), Vec2F(4, 2));
+        EXPECT_EQ((*custom)->back_armor_offset().value(), Vec2F(5, 2));
+        ASSERT_TRUE(
+            (*custom)->set_humanoid_parameters(JsonObject{{"backArmorOffsetPartPoint", "broken"}}));
+        ASSERT_TRUE((*custom)->load_animation());
+        EXPECT_FALSE((*custom)->back_armor_offset());
+
+        String const icon = "/interface/inventory/portrait.png";
+        JsonObject frames{{"body", icon}, {"frontSleeve", icon}, {"backSleeve", icon}};
+        auto chest =
+            ChestArmor::create(**root,
+                               JsonObject{{"itemName", "anchored-chest"},
+                                          {"rarity", "common"},
+                                          {"inventoryIcon", icon},
+                                          {"maleFrames", frames},
+                                          {"femaleFrames", frames}},
+                               "/items/",
+                               JsonObject{{"humanoidAnimationTags",
+                                           JsonObject{{"fabric<slot>", "<fabric>"},
+                                                      {"file<slot>",
+                                                       "<directory><style>-<gender>.png"}}}});
+        ASSERT_TRUE(chest) << chest.error().what();
+        for (bool missingPart : {false, true}) {
+            JsonObject override{{"chestArmorOffsetPartPoint", "absent"}};
+            if (missingPart)
+                override.set("chestArmorOffsetPart", "absent");
+            ASSERT_TRUE(model.set_humanoid_parameters(std::move(override)));
+            ASSERT_TRUE(model.load_animation());
+            ASSERT_TRUE(model.set_identity(identity));
+            constexpr float ANGLE = std::numbers::pi_v<float> / 2;
+            model.set_rotation(ANGLE);
+            EXPECT_EQ(model.chest_armor_offset().value(), Vec2F(1, 2).rotate(ANGLE));
+            ASSERT_TRUE(model.set_wearable_from_chest(0, **chest, identity.gender));
+            ASSERT_TRUE(model.prepare_animator_pose());
+            auto animator = model.networked_animator();
+            ASSERT_TRUE(animator);
+            EXPECT_EQ(animator->get().apply_part_tags("anchor", "<fabric1>").value(),
+                      missingPart ? String("base") : String("shared"));
+            EXPECT_EQ(animator->get().apply_part_tags("anchor", "<file1>").value(),
+                      "/items/coat-male.png");
+            ASSERT_TRUE(model.remove_wearable(0));
         }
     });
 

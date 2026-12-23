@@ -2264,12 +2264,26 @@ NetworkedAnimator::collect_drawables_(Vec2F const& position, SampleView sample) 
                         auto loaded = ensureMetadata();
                         if (!loaded)
                             return std::unexpected(std::move(loaded.error()));
+                        // A tagged mask can be disabled independently of the base
+                        // sprite. Keep the unmodified expansion as the cache key.
                         String resolved;
-                        if (*initial != '/')
-                            resolved = AssetPath::relative_to(relativePath_, usedImage);
-                        auto created =
-                            Drawable::make_image(*metadata, *initial == '/' ? usedImage : resolved,
-                                                 1.0f / TILE_PIXELS, centered, Vec2F());
+                        auto path = std::cref(usedImage);
+                        if (processed) {
+                            auto const& bytes = usedImage.utf8();
+                            auto mask = bytes.rfind("?addmask=:");
+                            if (mask != std::string::npos &&
+                                bytes.find('?', mask + 1) == std::string::npos &&
+                                image->get().utf8().contains("?addmask=<")) {
+                                resolved = String(std::string_view(bytes).substr(0, mask));
+                                path = std::cref(resolved);
+                            }
+                        }
+                        if (*initial != '/') {
+                            resolved = AssetPath::relative_to(relativePath_, path.get());
+                            path = std::cref(resolved);
+                        }
+                        auto created = Drawable::make_image(*metadata, path.get(),
+                                                            1.0f / TILE_PIXELS, centered, Vec2F());
                         if (!created)
                             return std::unexpected(std::move(created.error()));
                         CachedPartDrawable next{processed ? std::move(*processed)
