@@ -97,10 +97,11 @@ TEST_F(VulkanRendererRegression, WorldShaderAppliesMetadataOnlyToTerrainWithoutS
     // transmission is enabled, for both background and foreground layers.
     auto red = draw(true, 1, {255, 255, 255, 255}, absorbRed, backgroundChromatic);
     auto green = draw(true, 1, {255, 255, 255, 255}, absorbGreen, backgroundChromatic);
-    expect_pixel(red, WIDTH, 40, 32, {240, 255, 255, 255}, 1);
-    expect_pixel(green, WIDTH, 40, 32, {255, 240, 255, 255}, 1);
+    // Legacy display gain is sqrt(0.85 + 0.15 * exp(-0.5)).
+    expect_pixel(red, WIDTH, 40, 32, {247, 255, 255, 255}, 1);
+    expect_pixel(green, WIDTH, 40, 32, {255, 247, 255, 255}, 1);
     auto foreground = draw(true, 2, {255, 255, 255, 255}, absorbRed, foregroundChromatic);
-    expect_pixel(foreground, WIDTH, 40, 32, {240, 255, 255, 255}, 1);
+    expect_pixel(foreground, WIDTH, 40, 32, {247, 255, 255, 255}, 1);
 
     // Base color is multiplied exactly once: doubling the vertex color doubles
     // the shaped result instead of quadrupling it.
@@ -112,7 +113,7 @@ TEST_F(VulkanRendererRegression, WorldShaderAppliesMetadataOnlyToTerrainWithoutS
     // artwork must retain its color instead of turning black or milky grey.
     auto wall =
         draw(true, 2, {80, 60, 40, 255}, {1.18f, 1.52f, 1.94f, 0.38f}, {0, 0.52f, 0, 0}, true);
-    expect_pixel(wall, WIDTH, 40, 32, {73, 54, 36, 255}, 1);
+    expect_pixel(wall, WIDTH, 40, 32, {76, 57, 38, 255}, 1);
 }
 
 TEST_F(VulkanRendererRegression, WaterShaderGatesMapsOpticsReflectionRefractionAndWaves) {

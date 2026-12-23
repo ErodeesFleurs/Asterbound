@@ -22,8 +22,12 @@ void main() {
   if (!local && waterDaylight <= 0.0) return;
   // The receiver never occludes itself: the first cell is either open or
   // a solid whose own contribution would be skipped.
-  float daylight = receiverDaylightVisibility(materialForeground, true, true, coordinate,
-                                               receiverDaylightDirection(), 0.0);
+  vec2 sun = receiverDaylightDirection();
+  float daylight = receiverDaylightVisibility(materialForeground, true, true, coordinate, sun, 0.0);
+  // The light map already contains diffuse skylight and terrain attenuation.
+  // Only the direct share casts a second shadow, less at grazing incidence.
+  float directShare = 0.30 + 0.25 * max(sun.y, 0.0);
+  daylight = mix(1.0, daylight, directShare);
   outColor.rgb = vec3(daylight);
   if (local) {
     vec2 uv = (pixel - lightMapOffset) / (lightMapScale * vec2(textureSize(lightMap, 0)));

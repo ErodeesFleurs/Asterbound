@@ -43,7 +43,9 @@ uses half resolution, and **HIGH** (2) uses full resolution. Try **LOW** in
 busy cities before turning off shadows or **INDIRECT LIGHT**.
 **REFLECTIONS** controls surface tint and sheen. These switches do not
 disable ordinary world lighting or water effects. Shadows are filtered at terrain
-boundaries and may look softer on fine details.
+boundaries and may look softer on fine details. Sunlight shadows on terrain
+and submerged surfaces preserve diffuse skylight, especially near sunrise and
+sunset. This does not raise the brightness of unlit caves.
 
 With `/debug` and the debug HUD visible, `gpu_surface_ms` reports indirect
 light, shadows and sprite coverage; `gpu_frame_ms` reports the frame and other

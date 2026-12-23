@@ -238,7 +238,7 @@ void main() {
   else if (localEnabled)
     directVisibility = receiverLocalVisibility(occlusionMap, false, false, regionCoordinate,
                                                visibility, lightColor, lightMapMultiplier);
-  refracted *= directVisibility;
+  refracted *= diffuseGain(directVisibility);
 
   vec3 color = mix(refracted, reflectionColor, reflectionWeight);
   if (specularEnabled) {

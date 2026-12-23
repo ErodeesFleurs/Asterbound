@@ -105,7 +105,7 @@ void applyOpticalShading(inout vec4 finalColor, in vec4 texColor, vec3 lighting,
   float illumination = dot(lighting, vec3(0.299, 0.587, 0.114));
   float specularity = materialLayer == 2 && material.a >= 2.0 ? material.a - 2.0 : material.a;
   float sheen = lit ? smoothstep(0.45, 1.0, illumination) * reflectivity * specularity : 0.0;
-  finalColor.rgb *= gain + 0.08 * sheen;
+  finalColor.rgb *= diffuseGain(gain + 0.08 * sheen);
 }
 
 bool terrainDefersToWater(vec2 mapCoord, ivec2 texel, bool foreground) {
@@ -151,7 +151,8 @@ void main() {
         // Do not repeat its per-emitter distance loop on every terrain layer.
         if (lit && terrainShadowEnabled && (waterDaylight > 0.0 || waterEmitterCount > 0) &&
             !terrainDefersToWater(mapCoord, texel, foreground)) {
-          lighting *= filteredShadow(shadowMap, materialForeground, true, fragmentScreenCoordinate, texel);
+          vec3 visibility = filteredShadow(shadowMap, materialForeground, true, fragmentScreenCoordinate, texel);
+          lighting *= diffuseGain(visibility);
         }
         finalColor.rgb *= lighting + bounce;
         if (materialReflectionEnabled) {

@@ -67,6 +67,46 @@ TEST_F(VulkanRendererRegression, ShadowUpsamplingRejectsSamplesAcrossSolidEdges)
     expect_pixel(frame, ODD.x(), 94, 62, {255, 255, 255, 255}, 0);
 }
 
+TEST_F(VulkanRendererRegression, SunShadowSkipsContinuousSoilButNotAnOverhang) {
+    load_water_surface_config(1);
+    bundled_effect("terrainShadow", bundled_effect_config("terrainShadow"));
+    effect("inspectShadow", json(R"({
+        "includeVBTextures": false,
+        "frameBufferTextures": [{"framebuffer":"terrainShadow", "texture":"rawMap"}],
+        "effectTextures": {"rawMap":{"textureUniform":"rawMap"}}
+    })"),
+           "outColor = texelFetch(rawMap, ivec2(gl_FragCoord.xy), 0);");
+    constexpr Vec2U SIZE{12, 8};
+    std::vector<RgbaF> geometry(SIZE.x() * SIZE.y(), RgbaF{0, 0, 0, -1});
+    for (unsigned y = 0; y < SIZE.y(); ++y)
+        for (unsigned x = 0; x < SIZE.x(); ++x)
+            if (y < 4 || (y == 5 && x >= 6))
+                geometry[y * SIZE.x() + x][3] = -2;
+    auto map = float_image(SIZE, std::span<RgbaF const>(geometry));
+    checked(renderer->start_frame());
+    select("terrainShadow");
+    checked(renderer->set_effect_texture("materialForeground", ImageView(map)));
+    checked(renderer->set_effect_parameter("surfaceScreenSize", Vec2F(WIDTH, HEIGHT)));
+    checked(renderer->set_effect_parameter("surfaceMapScale", Vec2F(8, 8)));
+    checked(renderer->set_effect_parameter("waterDaylight", 1.0f));
+    checked(renderer->set_effect_parameter("waterShadowDirection", Vec2F(0, 1)));
+    checked(renderer->set_effect_parameter("waterShadowStrength", 1.0f));
+    quad(WIDTH, HEIGHT);
+    select("inspectShadow");
+    quad(WIDTH, HEIGHT);
+    auto frame = pixels();
+
+    // Crossing the first buried tile must not add a stripe to the light map.
+    for (unsigned y = 16; y < 32; ++y)
+        expect_pixel(frame, WIDTH, 20, y, {255, 255, 255, 255}, 0);
+    // A separate roof shadows both depths without removing diffuse skylight.
+    for (unsigned y : {20u, 28u}) {
+        auto shade = frame[y * WIDTH + 76][0];
+        EXPECT_GT(shade, 0);
+        EXPECT_LT(shade, 255);
+    }
+}
+
 TEST_F(VulkanRendererRegression, SparseBounceDispatchMatchesRasterAndPreservesCleanPatches) {
     load_water_surface_config();
     auto config = bundled_effect_config("terrainBounce");

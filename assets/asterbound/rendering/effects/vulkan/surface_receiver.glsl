@@ -46,6 +46,12 @@ int localLightMask(vec2 position, float margin) {
 }
 
 #ifndef STAR_BOUNCE_PREPASS
+// Visibility and material transmission are linear energy ratios. Legacy
+// multiplies display-encoded pixels, so approximate the transfer with gamma 2.
+vec3 diffuseGain(vec3 ratio) {
+  return starColorState.x == 0.0 ? sqrt(ratio) : ratio;
+}
+
 bool acceptsShadowTap(sampler2D geometryMap, bool materialGeometry, ivec2 tap, ivec2 cell,
                       bool open) {
   if (all(equal(tap, cell))) return true;
@@ -115,7 +121,7 @@ float spriteCoverage(vec2 regionPosition) {
 // Traverse exact tile intervals so even a subpixel grazing hit varies
 // continuously. A foreground fragment does not cast against its own cell.
 float rayVisibility(sampler2D geometryMap, bool materialGeometry, bool skipReceiverCell,
-                    vec2 start, vec2 segment) {
+                    vec2 start, vec2 segment, float raySpacing, bool sunlight) {
   ivec2 size = textureSize(geometryMap, 0);
   ivec2 cell = ivec2(floor(start));
   ivec2 stride = ivec2(sign(segment));
@@ -124,8 +130,10 @@ float rayVisibility(sampler2D geometryMap, bool materialGeometry, bool skipRecei
   if (stride.x == 0) next.x = 2.0;
   if (stride.y == 0) next.y = 2.0;
   float entry = 0.0;
-  float lengthInPixels = length(segment * surfaceMapScale);
+  float segmentLength = length(segment);
+  float pixelWidth = 1.0 / min(surfaceMapScale.x, surfaceMapScale.y);
   float visibility = 1.0;
+  bool insideReceiver = skipReceiverCell;
   for (int i = 0; i < 24; ++i) {
     if (any(lessThan(cell, ivec2(0))) || any(greaterThanEqual(cell, size))) break;
     float end = min(1.0, min(next.x, next.y));
@@ -139,7 +147,14 @@ float rayVisibility(sampler2D geometryMap, bool materialGeometry, bool skipRecei
 #else
       bool solid = materialGeometry ? !foregroundOpen(geometry.a) : geometry.r >= 0.5;
 #endif
-      solid = solid && (i != 0 || !skipReceiverCell);
+      // The light map already attenuates daylight inside the bank. Starting
+      // a new shadow at the next tile creates a false seam one tile down.
+      // Trace sunlight from the first opening; a nearby lamp must still
+      // respect a wall immediately next to its receiver.
+      if (insideReceiver) {
+        insideReceiver = sunlight && solid;
+        solid = false;
+      }
       if (solid || sampleSprite) {
         float fade = 1.0 - smoothstep(0.55, 1.0, entry);
         // Fade decreases along the ray. Even an opaque hit farther on
@@ -147,7 +162,11 @@ float rayVisibility(sampler2D geometryMap, bool materialGeometry, bool skipRecei
         float floorVisibility = 1.0 - fade;
         if (visibility <= floorVisibility) break;
         if (solid) {
-          float coverage = min((end - entry) * lengthInPixels, 1.0);
+          // The ray represents a growing slice of the emitter, not a point.
+          // Integrate short corner crossings over that slice to avoid steps
+          // between the five rays. Keep contact shadows one pixel wide.
+          float width = max(pixelWidth, raySpacing * entry);
+          float coverage = smoothstep(0.0, width, (end - entry) * segmentLength);
           visibility = min(visibility, 1.0 - coverage * fade);
           if (visibility <= floorVisibility) break;
         }
@@ -190,9 +209,10 @@ bool emptyRayFan(sampler2D grid, vec2 start, vec2 axis, vec2 span) {
 #endif
 
 float areaVisibility(sampler2D geometryMap, bool materialGeometry, bool skipReceiverCell,
-                     vec2 start, vec2 direction, float reach, float radius) {
+                     vec2 start, vec2 direction, float reach, float radius, bool sunlight) {
   vec2 axis = direction * min(reach, 12.0);
-  vec2 span = vec2(-direction.y, direction.x) * min(radius, 2.0);
+  float extent = min(radius, 2.0);
+  vec2 span = vec2(-direction.y, direction.x) * extent;
 #ifdef STAR_SHADOW_GRID
   if (shadowGridEnabled && emptyRayFan(geometryMap, start, axis, span)) return 1.0;
 #endif
@@ -200,7 +220,7 @@ float areaVisibility(sampler2D geometryMap, bool materialGeometry, bool skipRece
   // Fixed world-space stratification: no per-frame or per-pixel jitter.
   for (int ray = -2; ray <= 2; ++ray)
     total += rayVisibility(geometryMap, materialGeometry, skipReceiverCell,
-                           start, axis + span * (0.4 * float(ray)));
+                           start, axis + span * (0.4 * float(ray)), 0.4 * extent, sunlight);
   return total * 0.2;
 }
 
@@ -214,7 +234,7 @@ float receiverDaylightVisibility(sampler2D geometryMap, bool materialGeometry,
                                  float contactOcclusion) {
   float sunOcclusion = waterDaylight > 0.0
       ? waterDaylight * (1.0 - areaVisibility(geometryMap, materialGeometry, skipReceiverCell,
-                                            coordinate, direction, 4.0, 1.4))
+                                            coordinate, direction, 4.0, 1.4, true))
       : 0.0;
   return clamp(1.0 - waterShadowStrength * max(contactOcclusion, sunOcclusion), 0.0, 1.0);
 }
@@ -244,7 +264,7 @@ vec3 receiverLocalVisibility(sampler2D geometryMap, bool materialGeometry, bool 
     float visibility = 1.0;
     if (distanceToLight > 1.0e-5)
       visibility = mix(1.0, areaVisibility(geometryMap, materialGeometry, skipReceiverCell,
-                                           coordinate, direction, distanceToLight, source.w),
+                                           coordinate, direction, distanceToLight, source.w, false),
                        waterShadowStrength);
     visible += contribution * visibility;
   }
