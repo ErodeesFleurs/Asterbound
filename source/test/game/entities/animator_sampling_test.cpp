@@ -1066,6 +1066,159 @@ const GameTestRegistration AUTHORED_ANIMATION_GROUP_SAMPLING(
         EXPECT_NEAR(*timer, .6f, 1e-5f);
     });
 
+const GameTestRegistration ANIMATOR_IMAGE_LAYERS(
+    "AnimatorTest", "ImagePartsSortInsideParentAndFollowPortraitFacing", [](GameTest& fixture) {
+        auto config = Json::parse(R"({
+          "version":1,
+          "animatedParts":{"parts":{
+            "body":{"properties":{
+              "image":"malehead.png","zLevel":-2,"centered":false,"fullbright":true,
+              "processingDirectives":"?flipx",
+              "imageParts":{
+                "glow":{"image":"<sprite>","flippedImage":"femalehead.png",
+                        "zLevel":20,"flippedZLevel":-20,"centered":true,
+                        "processingDirectives":"?multiply=<tint>"},
+                "trim":{"image":"frontarm.png","fullbright":false,"zLevel":-10},
+                "badge":{"image":"backarm.png","flippedImage":"","zLevel":-10},
+                "absent":{"image":"<missing>:normal"}
+              }
+            }},
+            "body.imageParts.glow":{"properties":{"image":"emote.png","zLevel":1}}
+          }}
+        })");
+        ASSERT_TRUE(config);
+        auto created =
+            NetworkedAnimator::create(fixture.root(), *config, "/humanoid/human/test.animation");
+        ASSERT_TRUE(created) << created.error().what();
+        auto& animator = **created;
+        animator.set_global_tag("tint", "112233");
+        animator.set_part_tag("body", "sprite", "malehead.png");
+        animator.set_local_tag("missing", "");
+        auto line = Drawable::make_line(Line2F({0, 0}, {1, 0}), 1, Color::PALETTE_WHITE);
+        animator.set_part_drawables("body", {line});
+        auto right = animator.drawables_with_z_level();
+        ASSERT_TRUE(right) << right.error().what();
+        ASSERT_EQ(right->size(), 6u);
+        for (std::size_t i = 0; i < 5; ++i)
+            EXPECT_EQ((*right)[i].second, -2.f);
+        EXPECT_EQ((*right)[5].second, 1.f);
+        auto image = [](Drawable const& d) { return AssetPath::join(d.image_part().image); };
+        EXPECT_EQ(image((*right)[0].first), "/humanoid/human/malehead.png?flipx");
+        EXPECT_EQ(image((*right)[1].first), "/humanoid/human/backarm.png?flipx");
+        EXPECT_EQ(image((*right)[2].first), "/humanoid/human/frontarm.png?flipx");
+        EXPECT_EQ(image((*right)[3].first), "/humanoid/human/malehead.png?flipx?multiply=112233");
+        EXPECT_EQ((*right)[4].first, line);
+        EXPECT_EQ(image((*right)[5].first), "/humanoid/human/emote.png");
+        EXPECT_TRUE((*right)[1].first.fullbright);
+        EXPECT_FALSE((*right)[2].first.fullbright);
+        EXPECT_TRUE((*right)[3].first.fullbright);
+        auto origin = [](Drawable const& d) {
+            return d.image_part().transformation.transform_point(Vec2F{}) + d.position;
+        };
+        EXPECT_EQ(origin((*right)[0].first), Vec2F{});
+        EXPECT_LT(origin((*right)[3].first)[0], 0.f);
+
+        auto portrait = animator.portrait_drawables(true);
+        ASSERT_TRUE(portrait) << portrait.error().what();
+        ASSERT_EQ(portrait->size(), 5u);
+        EXPECT_EQ(image((*portrait)[1]), "/humanoid/human/femalehead.png?flipx?multiply=112233");
+        EXPECT_EQ(image((*portrait)[2]), "/humanoid/human/frontarm.png?flipx");
+        EXPECT_TRUE((*portrait)[3].is_line());
+        EXPECT_FALSE(animator.flipped());
+        EXPECT_EQ(animator.drawables_with_z_level(), *right);
+        animator.set_flipped(true);
+        EXPECT_EQ(animator.sample(1.f).drawables(), *portrait);
+
+        auto retail = config->set_path("version", 0);
+        ASSERT_TRUE(retail);
+        auto old =
+            NetworkedAnimator::create(fixture.root(), *retail, "/humanoid/human/test.animation");
+        ASSERT_TRUE(old);
+        auto plain = (*old)->drawables();
+        ASSERT_TRUE(plain);
+        ASSERT_EQ(plain->size(), 2u);
+        EXPECT_EQ(image(plain->front()), "/humanoid/human/malehead.png?flipx");
+        EXPECT_EQ(image(plain->back()), "/humanoid/human/emote.png");
+    });
+
+const GameTestRegistration ANIMATOR_LAYER_POSES(
+    "AnimatorTest", "ImagePartsUseSampledFramesGroupsAndScopedTags", [](GameTest& fixture) {
+        auto config = Json::parse(R"({
+          "version":1, "transformationGroups":{"slide":{}},
+          "animatedParts":{
+            "stateTypes":{"pose":{"default":"walk","states":{
+              "walk":{"frames":2,"cycle":1,"mode":"loop","properties":{"processingDirectives":"?flipy"}},
+              "still":{},"broken":{},"badList":{},"off":{}
+            }}},
+            "parts":{"arm":{
+              "properties":{"offset":[2,1],"centered":false,"imageParts":{
+                "base":{"image":"/humanoid/human/backarm.png:idle.1"}}},
+              "partStates":{"pose":{
+                "walk":{"frameProperties":{"imageParts":[
+                  {"beam":{"image":"/humanoid/human/<arm>.png:walk.<frame>",
+                           "transformationGroups":["slide"],"processingDirectives":"?multiply=<color>"}},
+                  {"beam":{"image":"/humanoid/human/backarm.png:walk.<frameIndex>","fullbright":true}}
+                ]}},
+                "still":{},
+                "broken":{"properties":{"imageParts":{"beam":{"image":"<arm>.png","transformationGroups":["missing"]}}}},
+                "badList":{"properties":{"imageParts":{"beam":{"image":"<arm>.png","transformationGroups":[42]}}}},
+                "off":{"properties":{"imageParts":{}}}
+              }}
+            }}
+          }
+        })");
+        ASSERT_TRUE(config);
+        auto created =
+            NetworkedAnimator::create(fixture.root(), *config, "/humanoid/human/test.animation");
+        ASSERT_TRUE(created) << created.error().what();
+        auto& animator = **created;
+        animator.set_part_tag("arm", "arm", "frontarm");
+        animator.set_global_tag("color", "ff0000");
+        ASSERT_TRUE(animator.update(0.f, {}));
+        ASSERT_TRUE(animator.translate_transformation_group("slide", {4, 0}));
+        ASSERT_TRUE(animator.update(.75f, {}));
+        auto early = animator.sample(.5f);
+        auto late = animator.sample(1.f);
+        early.set_local_tag("color", "00ff00");
+        Vec2F const location{10, 20};
+        auto check = [&](NetworkedAnimator::Sample const& view, String const& path, Vec2F expected,
+                         bool lit) {
+            auto drawn = view.drawables(location);
+            ASSERT_TRUE(drawn) << drawn.error().what();
+            ASSERT_EQ(drawn->size(), 1u);
+            auto const& image = drawn->front().image_part();
+            EXPECT_EQ(AssetPath::join(image.image), path);
+            EXPECT_EQ(image.transformation.transform_point(Vec2F{}) + drawn->front().position,
+                      expected);
+            EXPECT_EQ(drawn->front().fullbright, lit);
+        };
+        auto checkWalk = [&] {
+            check(early, "/humanoid/human/frontarm.png:walk.1?flipy?multiply=00ff00", {14, 21},
+                  false);
+            check(late, "/humanoid/human/backarm.png:walk.1?flipy", {12, 21}, true);
+        };
+        checkWalk();
+        auto independent = animator.sample(.5f);
+        check(independent, "/humanoid/human/frontarm.png:walk.1?flipy?multiply=ff0000", {14, 21},
+              false);
+        ASSERT_TRUE(early.translate_local_transformation_group("slide", {1, 2}));
+        check(early, "/humanoid/human/frontarm.png:walk.1?flipy?multiply=00ff00", {15, 23}, false);
+        ASSERT_TRUE(early.reset_local_transformation_group("slide"));
+        checkWalk();
+        for (String const& state : std::array<String, 2>{"broken", "badList"}) {
+            ASSERT_TRUE(independent.set_local_state("pose", state));
+            EXPECT_FALSE(independent.drawables());
+            EXPECT_FALSE(independent.drawables_with_z_level());
+            checkWalk();
+        }
+        ASSERT_TRUE(independent.set_local_state("pose", "off"));
+        EXPECT_EQ(independent.drawables(), List<Drawable>{});
+        ASSERT_TRUE(independent.set_local_state("pose", "still"));
+        check(independent, "/humanoid/human/backarm.png:idle.1", {12, 21}, false);
+        EXPECT_EQ(animator.state_timer("pose").value(), .75f);
+        EXPECT_EQ(animator.drawables(), late.drawables().value());
+    });
+
 const GameTestRegistration ANIMATOR_DRAWABLE_CACHE(
     "HumanoidRenderTest", "AnimatorDrawableCacheRespectsCenterAndLiteralDirectivesInBothOrders",
     [](GameTest& fixture) {

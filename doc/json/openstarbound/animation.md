@@ -71,4 +71,43 @@ These are also available in part state `properties` and `frameProperties` by def
 The `properties` or `frameProperties` of a stateType's state can define an `animationTags` JsonObject, where each key : value pair is a tag that gets set while it is active.
 
 ## flipped image property
-`properties` or `frameProperties` can contain a `flippedImage` property that gets used for the image when the animator is flipped, much like how there is a `flippedZlevel` property
+Use `flippedImage` and `flippedZLevel` in `properties` or `frameProperties` to
+override the image and draw order when the animator is flipped.
+
+## imageParts
+
+In a version 1 animation, a part can draw several named images on the same
+animation clock. For example, put this inside the part's `properties`:
+
+```json
+"imageParts": {
+  "base": {
+    "image": "body.png:<frame>",
+    "flippedImage": "body-left.png:<frame>"
+  },
+  "glow": {
+    "image": "glow.png:<frame>",
+    "zLevel": 1,
+    "flippedZLevel": -1,
+    "fullbright": true,
+    "transformationGroups": ["pulse"],
+    "processingDirectives": "?multiply=<tint>"
+  }
+}
+```
+
+Define `pulse` in the animator's `transformationGroups` and set the `tint`
+tag to a color such as `ff8800`. Layer groups act in part-local coordinates
+before the parent transform. Layers inherit `centered` and `fullbright` unless
+overridden. They use the same frame and tag substitutions as the main image.
+Layer `processingDirectives` run after the animator, effect, part and state
+directives. An empty image path hides only that layer.
+
+The main `image`, if present, draws first. Layers follow in ascending `zLevel`
+(default `0`), breaking ties by layer name. Scripted part drawables come last.
+Layer Z values never move an image in front of or behind a different part:
+the whole stack uses the part's Z for that purpose.
+
+A part state's `properties.imageParts` replaces the part's whole layer set.
+`frameProperties.imageParts` takes an array of such objects, one per frame;
+use `{}` to hide the layers on a frame. Omit the override to keep the part's set.

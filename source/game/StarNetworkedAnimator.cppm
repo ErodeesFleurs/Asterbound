@@ -730,10 +730,29 @@ private:
         // Keep the whole tag-expanded path, including frames and directives.
         // Relative paths resolve against the animator's fixed source path.
         String path;
-        bool centered;
+        bool centered = true;
         Drawable drawable;
     };
     mutable StringMap<CachedPartDrawable> cachedPartDrawables_;
+
+    struct ImageLayer {
+        std::reference_wrapper<String const> name;
+        std::reference_wrapper<JsonObject const> properties;
+        std::reference_wrapper<String const> image;
+        float z;
+        std::optional<bool> centered, fullbright;
+        SmallList<std::reference_wrapper<String const>, 2> groups;
+        CachedPartDrawable cached;
+    };
+    struct ImageLayers {
+        // Own the immutable properties borrowed by the ordered entries.
+        std::shared_ptr<JsonObject const> source;
+        bool flipped = false;
+        std::vector<ImageLayer> ordered;
+    };
+    mutable std::unique_ptr<StableStringMap<ImageLayers>> imageLayers_;
+    [[nodiscard]] std::expected<std::span<ImageLayer>, StarException>
+    image_layers_(String const& part, Json const& source, bool flipped) const;
     struct Presentation {
         struct Group {
             Mat3F& local_transform(TransformationGroup const& group, float interpolation);

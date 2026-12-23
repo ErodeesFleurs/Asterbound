@@ -1325,6 +1325,24 @@ NetworkedAnimator::animation_group_transformation_(String const& name,
     return base;
 }
 
+namespace {
+// Check all names before resolving any group. The caller retains the JSON
+// array for the entire lifetime of the borrowed names.
+std::expected<void, StarException> read_groups(Json const& value, auto& groups) {
+    auto entries = value.array_ref();
+    if (!entries)
+        return std::unexpected(std::move(entries.error()));
+    groups.reserve(entries->get().size());
+    for (auto const& entry : entries->get()) {
+        auto name = entry.string_ref();
+        if (!name)
+            return std::unexpected(std::move(name.error()));
+        groups.push_back(*name);
+    }
+    return {};
+}
+}  // namespace
+
 template <typename Groups>
 std::expected<Mat3F, StarException>
 NetworkedAnimator::query_group_transformation_(Groups const& groups, SampleView sample) const {
@@ -1413,19 +1431,9 @@ std::expected<Mat3F, StarException> NetworkedAnimator::query_part_transformation
     transformation = part.animation_affine_transform() * transformation;
     auto groupTransform = Mat3F::identity();
     if (auto groupsJson = part.properties.find_ref("transformationGroups")) {
-        auto entries = groupsJson->get().array_ref();
-        if (!entries)
-            return std::unexpected(std::move(entries.error()));
-        // Check the entire list before resolving even the first group. The
-        // active part owns the strings for the duration of this query.
         SmallList<std::reference_wrapper<String const>, 4> groups;
-        groups.reserve(entries->get().size());
-        for (auto const& entry : entries->get()) {
-            auto name = entry.string_ref();
-            if (!name)
-                return std::unexpected(std::move(name.error()));
-            groups.push_back(*name);
-        }
+        if (auto read = read_groups(groupsJson->get(), groups); !read)
+            return std::unexpected(std::move(read.error()));
         auto group = query_group_transformation_(groups, sample);
         if (!group)
             return std::unexpected(std::move(group.error()));
@@ -2086,6 +2094,88 @@ NetworkedAnimator::query_drawables_with_z_level_(Vec2F const& position, SampleVi
     return collect_drawables_<std::pair<Drawable, float>>(position, sample);
 }
 
+namespace {
+std::expected<float, StarException> image_z(JsonObject const& properties, bool flipped) {
+    if (flipped) {
+        auto z = properties.value("flippedZLevel").opt<float>();
+        if (!z)
+            return std::unexpected(std::move(z.error()));
+        if (*z)
+            return **z;
+    }
+    return properties.value("zLevel").opt<float>().transform(
+        [](auto z) { return z.value_or(0.f); });
+}
+
+std::expected<std::optional<std::reference_wrapper<String const>>, StarException>
+image_template(JsonObject const& properties, bool flipped) {
+    auto alternate = flipped ? properties.find_ref("flippedImage") : std::nullopt;
+    if (alternate && !alternate->get().is_null())
+        return alternate->get().string_ref();
+    auto image = properties.find_ref("image");
+    if (!image || !image->get().is_type(Json::Type::String))
+        return std::nullopt;
+    return image->get().string_ref();
+}
+
+}  // namespace
+
+std::expected<std::span<NetworkedAnimator::ImageLayer>, StarException>
+NetworkedAnimator::image_layers_(String const& part, Json const& source, bool flipped) const {
+    auto object = source.object_ref();
+    if (!object)
+        return std::unexpected(std::move(object.error()));
+    if (object->get().empty())
+        return std::span<ImageLayer>{};
+    if (!imageLayers_)
+        imageLayers_ = std::make_unique<StableStringMap<ImageLayers>>();
+    auto& cache = (*imageLayers_)[part];
+    if (cache.source.get() == std::addressof(object->get()) && cache.flipped == flipped)
+        return cache.ordered;
+
+    // A frame/state may replace imageParts. Publish only a complete list; tags,
+    // inherited defaults and group poses are evaluated at draw time.
+    auto owner = source.object_ptr();
+    if (!owner)
+        return std::unexpected(std::move(owner.error()));
+    ImageLayers next{std::move(*owner), flipped, {}};
+    next.ordered.reserve(next.source->size());
+    for (auto const& [name, value] : *next.source) {
+        if (value.is_null())
+            continue;
+        auto properties = value.object_ref();
+        if (!properties)
+            return std::unexpected(std::move(properties.error()));
+        auto const& props = properties->get();
+        auto image = image_template(props, flipped);
+        if (!image)
+            return std::unexpected(std::move(image.error()));
+        if (!*image || (**image).get().empty())
+            continue;
+        auto z = image_z(props, flipped);
+        if (!z)
+            return std::unexpected(std::move(z.error()));
+        auto centered = props.value("centered").opt<bool>();
+        if (!centered)
+            return std::unexpected(std::move(centered.error()));
+        auto fullbright = props.value("fullbright").opt<bool>();
+        if (!fullbright)
+            return std::unexpected(std::move(fullbright.error()));
+        auto& layer = next.ordered.emplace_back(std::cref(name), *properties, **image, *z,
+                                                *centered, *fullbright);
+        if (auto groups = props.find_ref("transformationGroups")) {
+            if (auto read = read_groups(groups->get(), layer.groups); !read)
+                return std::unexpected(std::move(read.error()));
+        }
+    }
+    std::sort(next.ordered.begin(), next.ordered.end(),
+              [](ImageLayer const& a, ImageLayer const& b) {
+                  return a.z == b.z ? a.name.get() < b.name.get() : a.z < b.z;
+              });
+    cache = std::move(next);
+    return cache.ordered;
+}
+
 template <typename Output>
 requires(std::same_as<Output, Drawable> || std::same_as<Output, std::pair<Drawable, float>>)
 std::expected<List<Output>, StarException>
@@ -2118,6 +2208,7 @@ NetworkedAnimator::collect_drawables_(Vec2F const& position, SampleView sample) 
         std::reference_wrapper<String const> name;
         std::span<Drawable const> attachments;
         float z;
+        std::span<ImageLayer> layers;
     };
     SmallList<Part, 16> parts;
     parts.reserve(partCount);
@@ -2141,22 +2232,26 @@ NetworkedAnimator::collect_drawables_(Vec2F const& position, SampleView sample) 
     };
     auto collectPart = [&](String const& name, AnimatedPartSet::ActivePartInformation const& active)
         -> std::expected<void, StarException> {
-        std::optional<float> z;
-        if (flipped) {
-            auto flippedZ = active.properties.value("flippedZLevel").opt<float>();
-            if (!flippedZ)
-                return std::unexpected(std::move(flippedZ.error()));
-            z = *flippedZ;
-        }
-        if (!z) {
-            auto normalZ = active.properties.value("zLevel").opt<float>();
-            if (!normalZ)
-                return std::unexpected(std::move(normalZ.error()));
-            z = *normalZ;
-        }
+        auto z = image_z(active.properties, flipped);
+        if (!z)
+            return std::unexpected(std::move(z.error()));
         auto attachments = attachmentsFor(name);
         drawableCount += attachments.size();
-        parts.push_back({std::cref(active), std::cref(name), attachments, z.value_or(0.0f)});
+        std::span<ImageLayer> layers;
+        if (hasAnimationTags) {
+            auto source = active.properties.find_ref("imageParts");
+            if (source && !source->get().is_null()) {
+                auto resolved = image_layers_(name, source->get(), flipped);
+                if (!resolved)
+                    return std::unexpected(
+                        std::move(resolved.error())
+                            .with_related(NetworkedAnimatorException::format("Part '{}'", name),
+                                          "Reading imageParts"));
+                layers = *resolved;
+                drawableCount += layers.size();
+            }
+        }
+        parts.push_back({std::cref(active), std::cref(name), attachments, *z, layers});
         return {};
     };
     auto collected =
@@ -2191,25 +2286,17 @@ NetworkedAnimator::collect_drawables_(Vec2F const& position, SampleView sample) 
     for (auto const& entry : parts) {
         auto const& active = entry.active.get();
         auto const& name = entry.name.get();
-        auto flippedImage =
-            hasAnimationTags && flipped ? active.properties.find_ref("flippedImage") : std::nullopt;
-        bool const useFlippedImage = flippedImage && !flippedImage->get().is_null();
-        auto imageProperty = useFlippedImage ? flippedImage : active.properties.find_ref("image");
-        std::optional<std::reference_wrapper<String const>> image;
-        if (imageProperty &&
-            (useFlippedImage || imageProperty->get().is_type(Json::Type::String))) {
-            auto checked = imageProperty->get().string_ref();
-            if (!checked)
-                return std::unexpected(std::move(checked.error()));
-            image = *checked;
-        }
+        auto image = image_template(active.properties, hasAnimationTags && flipped);
+        if (!image)
+            return std::unexpected(std::move(image.error()));
         auto centeredValue = active.properties.value("centered").template opt<bool>();
         if (!centeredValue)
             return std::unexpected(std::move(centeredValue.error()));
         auto fullbright = active.properties.value("fullbright").template opt<bool>();
         if (!fullbright)
             return std::unexpected(std::move(fullbright.error()));
-        bool const centered = centeredValue->value_or(true);
+        bool const partCentered = centeredValue->value_or(true);
+        bool const partFullbright = fullbright->value_or(false);
 
         auto partTags = partTags_.get(name);
         if (!partTags)
@@ -2249,88 +2336,114 @@ NetworkedAnimator::collect_drawables_(Vec2F const& position, SampleView sample) 
         auto transform = globalTransform * *partTransform;
         transform.translate(position);
 
-        if (image) {
-            auto processed = image->get().maybe_lookup_tags_view(
+        auto drawImage = [&](String const& text,
+                             std::optional<std::reference_wrapper<ImageLayer>> layer)
+            -> std::expected<void, StarException> {
+            auto processed = text.maybe_lookup_tags_view(
                 [&](StringView tag) { return context.lookup_image(tag); });
-            String const& usedImage = processed ? *processed : image->get();
-            if (!usedImage.empty()) {
-                auto initial = usedImage.at(0);
-                if (!initial)
-                    return std::unexpected(std::move(initial.error()));
-                if (*initial != ':' && *initial != '?') {
-                    auto cached = cachedPartDrawables_.find(name);
-                    if (cached == cachedPartDrawables_.end() || cached->second.path != usedImage ||
-                        cached->second.centered != centered) {
-                        auto loaded = ensureMetadata();
-                        if (!loaded)
-                            return std::unexpected(std::move(loaded.error()));
-                        // A tagged mask can be disabled independently of the base
-                        // sprite. Keep the unmodified expansion as the cache key.
-                        String resolved;
-                        auto path = std::cref(usedImage);
-                        if (processed) {
-                            auto const& bytes = usedImage.utf8();
-                            auto mask = bytes.rfind("?addmask=:");
-                            if (mask != std::string::npos &&
-                                bytes.find('?', mask + 1) == std::string::npos &&
-                                image->get().utf8().contains("?addmask=<")) {
-                                resolved = String(std::string_view(bytes).substr(0, mask));
-                                path = std::cref(resolved);
-                            }
-                        }
-                        if (*initial != '/') {
-                            resolved = AssetPath::relative_to(relativePath_, path.get());
-                            path = std::cref(resolved);
-                        }
-                        auto created = Drawable::make_image(*metadata, path.get(),
-                                                            1.0f / TILE_PIXELS, centered, Vec2F());
-                        if (!created)
-                            return std::unexpected(std::move(created.error()));
-                        CachedPartDrawable next{processed ? std::move(*processed)
-                                                          : String(usedImage),
-                                                centered, std::move(*created)};
-                        if (cached == cachedPartDrawables_.end())
-                            cached = cachedPartDrawables_.emplace(name, std::move(next)).first;
-                        else
-                            cached->second = std::move(next);
+            String const& usedImage = processed ? *processed : text;
+            if (usedImage.empty())
+                return {};
+            auto initial = usedImage.at(0);
+            if (!initial)
+                return std::unexpected(std::move(initial.error()));
+            if (*initial == ':' || *initial == '?')
+                return {};
+            bool centered = layer ? layer->get().centered.value_or(partCentered) : partCentered;
+            auto& cached = layer ? layer->get().cached : cachedPartDrawables_[name];
+            if (cached.path != usedImage || cached.centered != centered) {
+                auto loaded = ensureMetadata();
+                if (!loaded)
+                    return std::unexpected(std::move(loaded.error()));
+                // A tagged mask can be disabled independently of the base
+                // sprite. Keep the unmodified expansion as the cache key.
+                String resolved;
+                auto path = std::cref(usedImage);
+                if (processed) {
+                    auto const& bytes = usedImage.utf8();
+                    auto mask = bytes.rfind("?addmask=:");
+                    if (mask != std::string::npos &&
+                        bytes.find('?', mask + 1) == std::string::npos &&
+                        text.utf8().contains("?addmask=<")) {
+                        resolved = String(std::string_view(bytes).substr(0, mask));
+                        path = std::cref(resolved);
                     }
+                }
+                if (*initial != '/') {
+                    resolved = AssetPath::relative_to(relativePath_, path.get());
+                    path = std::cref(resolved);
+                }
+                auto created = Drawable::make_image(*metadata, path.get(), 1.0f / TILE_PIXELS,
+                                                    centered, Vec2F());
+                if (!created)
+                    return std::unexpected(std::move(created.error()));
+                cached = {processed ? std::move(*processed) : String(usedImage), centered,
+                          std::move(*created)};
+            }
 
-                    Drawable drawable = cached->second.drawable;
-                    auto& imagePart = drawable.image_part();
-                    auto append =
-                        [&](Directives const& directives) -> std::expected<void, StarException> {
-                        if (directives.empty())
-                            return {};
-                        if (!centered) {
-                            imagePart.image.directives += directives;
-                            return {};
-                        }
-                        auto loaded = ensureMetadata();
-                        if (!loaded)
-                            return std::unexpected(std::move(loaded.error()));
-                        auto added = imagePart.add_directives(*metadata, directives, true);
-                        if (!added)
-                            return std::unexpected(std::move(added.error()));
-                        return {};
-                    };
-                    auto addedBase = append(processingDirectives_.get());
-                    if (!addedBase)
-                        return std::unexpected(std::move(addedBase.error()));
-                    for (Directives const& directives : effectDirectives) {
-                        auto added = append(directives);
-                        if (!added)
-                            return std::unexpected(std::move(added.error()));
-                    }
-                    auto addedPart = append(*partDirectives);
-                    if (!addedPart)
-                        return std::unexpected(std::move(addedPart.error()));
-                    auto addedState = append(*stateDirectives);
-                    if (!addedState)
-                        return std::unexpected(std::move(addedState.error()));
-                    drawable.fullbright = fullbright->value_or(false);
-                    emit(std::move(drawable), transform, entry.z);
+            Drawable drawable = cached.drawable;
+            auto& imagePart = drawable.image_part();
+            auto append = [&](Directives const& directives) -> std::expected<void, StarException> {
+                if (directives.empty())
+                    return {};
+                if (!centered) {
+                    imagePart.image.directives += directives;
+                    return {};
+                }
+                auto loaded = ensureMetadata();
+                if (!loaded)
+                    return std::unexpected(std::move(loaded.error()));
+                auto added = imagePart.add_directives(*metadata, directives, true);
+                if (!added)
+                    return std::unexpected(std::move(added.error()));
+                return {};
+            };
+            auto addedBase = append(processingDirectives_.get());
+            if (!addedBase)
+                return std::unexpected(std::move(addedBase.error()));
+            for (Directives const& directives : effectDirectives) {
+                auto added = append(directives);
+                if (!added)
+                    return std::unexpected(std::move(added.error()));
+            }
+            auto addedPart = append(*partDirectives);
+            if (!addedPart)
+                return std::unexpected(std::move(addedPart.error()));
+            auto addedState = append(*stateDirectives);
+            if (!addedState)
+                return std::unexpected(std::move(addedState.error()));
+            drawable.fullbright =
+                layer ? layer->get().fullbright.value_or(partFullbright) : partFullbright;
+            if (layer) {
+                auto extra = processing(layer->get().properties);
+                if (!extra)
+                    return std::unexpected(std::move(extra.error()));
+                if (auto added = append(*extra); !added)
+                    return added;
+                if (!layer->get().groups.empty()) {
+                    auto groups = query_group_transformation_(layer->get().groups, sample);
+                    if (!groups)
+                        return std::unexpected(std::move(groups.error()));
+                    emit(std::move(drawable), transform * *groups, entry.z);
+                    return {};
                 }
             }
+            emit(std::move(drawable), transform, entry.z);
+            return {};
+        };
+        if (*image) {
+            if (auto drawn = drawImage((**image).get(), {}); !drawn)
+                return std::unexpected(std::move(drawn.error()));
+        }
+        // Image z is part-local; vehicles and techs still route the entire
+        // stack by its parent's z. Scripted attachments come last.
+        for (auto& layer : entry.layers) {
+            if (auto drawn = drawImage(layer.image, std::ref(layer)); !drawn)
+                return std::unexpected(
+                    std::move(drawn.error())
+                        .with_related(NetworkedAnimatorException::format("Part '{}', layer '{}'",
+                                                                         name, layer.name.get()),
+                                      "Drawing imageParts"));
         }
         for (auto const& attached : entry.attachments)
             emit(attached, transform, entry.z);
