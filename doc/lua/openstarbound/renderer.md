@@ -41,6 +41,29 @@ Returns the specified scriptable parameter of the specified shader effect.
 
 ---
 
+#### `void` renderer.setTexture(`String` name, `Variant<Image, String>` imageOrPath)
+
+Replaces the pixels and dimensions of a [shared Vulkan texture](../../json/README.md#shared-vulkan-textures)
+for all effects that bind it. Set `"scriptable": true` on the entry in
+`/rendering/vulkan.config` under `textures`, not on the individual effect.
+Names are case-sensitive. An unknown, private or non-scriptable texture (including
+`lightMap`) raises a Lua error before any asset lookup.
+
+```lua
+renderer.setTexture("myMod.mask", "/textures/mask.png?flipx")
+local image = root.assetImage("/textures/mask.png")
+image:set(0, 0, {255, 0, 0, 255})
+renderer.setTexture("myMod.mask", image)
+```
+
+Paths use the same asset lookup, frames, directives and configured missing-image
+fallback as `root.assetImage`. The renderer snapshots the image at the call;
+editing it later has no effect until the next upload. The write is ordered with
+draws, not a wait for GPU completion. Upload only when pixels change and
+republish after an asset reload.
+
+---
+
 #### `unsigned` renderer.framesSkipped()
 
 Returns the number of update ticks processed since the last rendered frame. The counter resets to `0` at the start of each render, so a non-zero value means rendering is falling behind simulation.

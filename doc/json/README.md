@@ -92,8 +92,10 @@ the pixels and dimensions for subsequent draws, including the size uniform.
 Use a mod prefix and no whitespace. Undeclared slots stay private. Explicit
 `frameBufferTextures` and the `worldSurfaceInput` terrain slot take precedence.
 `lightMap` is the engine's shared lighting input; material, liquid, occlusion and
-water emitter maps are reserved. `scriptable` defaults to `false` and cannot
-be enabled for `lightMap`. This flag does not itself supply pixels or a Lua API.
+water emitter maps are reserved. Set `"scriptable": true` in the shared
+declaration to allow client scripts to upload an image or asset path with
+[`renderer.setTexture`](../lua/openstarbound/renderer.md). This permission
+defaults to `false` and cannot be enabled for `lightMap`.
 
 Graphics setting changes preserve compatible bindings. Reloading assets resets
 them, so producers must republish their data.

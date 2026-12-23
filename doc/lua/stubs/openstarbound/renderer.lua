@@ -33,6 +33,12 @@ function renderer.setEffectParameter(effectName, parameterName, value) end
 ---@return Json
 function renderer.getEffectParameter(effectName, parameterName) end
 
+--- Replaces a scriptable shared texture for subsequent draws. Snapshots the pixels at the call.
+--- Unknown, private and non-scriptable names raise an error. Republish after asset reload.
+---@param name string Case-sensitive key in /rendering/vulkan.config textures.
+---@param imageOrPath Image|string Image or image asset path, including frames and directives.
+function renderer.setTexture(name, imageOrPath) end
+
 ---@return unsigned
 function renderer.framesSkipped() end
 

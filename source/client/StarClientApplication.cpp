@@ -1774,7 +1774,8 @@ std::expected<void, StarException> ClientApplication::prepare_title_services_() 
         !installed)
         return installed;
     if (auto installed =
-            install_lua_callbacks_("renderer", lua_bindings::make_rendering_callbacks(*this));
+            install_lua_callbacks_("renderer",
+                                   lua_bindings::make_rendering_callbacks(*this, *root_));
         !installed)
         return installed;
     auto config = root_->configuration();
