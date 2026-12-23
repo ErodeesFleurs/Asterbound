@@ -1,22 +1,34 @@
 -- Workshop 3208917628 builds its pane in a Lua patch of the vanilla layout.
 -- Keep that builder (including third-party plugins) as the sole layout owner.
-global AsterCompat, assets, jarray, sb
-local name <const>, version <const> = "starcustomchat", "2.3.0"
+global AsterCompat, assets, jarray, sb, table
+local name <const> = "starcustomchat"
 if not AsterCompat.sources[name] then return end
 
 local opener <const> = "/scripts/starcustomchat/chatopener.lua"
-local source <const> = AsterCompat.provider(opener, name, version)
-if not source then return end
+local source <const> = assets.origin(opener)
+local meta <const> = AsterCompat.metadata[source]
+if not meta or meta.name ~= name then return end
+
+local guiSize, guiHash
+if meta.version == "2.3.0" then
+  guiSize, guiHash = 46440, "4b61c98de1cd745d"
+elseif meta.version == "2.3.1" then
+  guiSize, guiHash = 47146, "dd90fd85079d6b8c"
+else
+  return
+end
 local text = AsterCompat.verified(source, opener, 1319, "9e75a582474acd21")
 local config <const> = "/interface/chat/chat.config"
+local hideVanilla <const> = AsterCompat.verified(source, config .. ".patch", 326, "7f74be2a8f91af5e")
 local base <const> = "/interface/scripted/starcustomchat/base/"
 local script <const> = base .. "starcustomchatgui.lua"
 local managed <const> = "/interface/asterbound/chat/chat.config"
 if
   not text
+  or not hideVanilla
   or not AsterCompat.verified(source, config .. ".patch.lua", 363, "32fb3f9739bcaf79")
   or assets.origin(script) ~= source
-  or not AsterCompat.verified(source, script, 46440, "4b61c98de1cd745d")
+  or not AsterCompat.verified(source, script, guiSize, guiHash)
   or assets.origin(base .. "chat_class.lua") ~= source
   or not AsterCompat.verified(source, base .. "chat_class.lua", 32397, "060bbd007625201e")
   or not AsterCompat.known(managed, "asterbound_base", nil, 780, "f323ebd4adf21dd3")
@@ -38,12 +50,21 @@ then
 end
 local scripts = assets.json(managed).scripts
 if not scripts or #scripts ~= 1 or scripts[1] ~= "/interface/asterbound/chat/chat.lua" then return end
-local layout = assets.json(config)
-if not layout.scripts or layout.scripts[1] ~= script or not layout.gui or not layout.gui.imgTextbox then return end
 text = AsterCompat.replaceExact(text, "/opensb/coconut.png", "/asterbound/coconut.png", 1)
 if not text then return end
 
+-- The Workshop pack can run the layout builder first. Keep the entire
+-- off-screen move and hide transaction exclusive to the vanilla editor.
 local prefix <const> = "/scripts/asterbound/compat/"
+local hidePatch <const> = prefix .. "scc-hide-vanilla.patch"
+local ops = sb.parseJson(hideVanilla)
+table.insert(ops, 1, { op = "test", path = "/gui/textBox" })
+table.insert(ops, 2, { op = "test", path = "/gui/imgTextbox", inverse = true })
+assets.add(hidePatch, ops)
+if not assets.patchReplace(config, config .. ".patch", source, hidePatch) then return end
+
+local layout = assets.json(config)
+if not layout.scripts or layout.scripts[1] ~= script or not layout.gui or not layout.gui.imgTextbox then return end
 local panePatch <const> = prefix .. "scc-pane.patch"
 assets.add(
   panePatch,

@@ -165,7 +165,7 @@ Examples, not a guarantee for an entire mod or collection:
 | [Classic Quickbar](https://steamcommunity.com/sharedfiles/filedetails/?id=2957136802) 1.3.1 / Quickbar Plus 2.3 | Repeatable script loading | Install a listed prerequisite such as Stardust Core Lite. The original keybind starts unassigned. |
 | [RPG Growth](https://steamcommunity.com/sharedfiles/filedetails/?id=1115920474) 2.01HF | Finite effect renewal | RPG Growth AI 1.1 separately allows projectile discovery to lag one tick. |
 | OpenUI 1.1.2 / 1.1.3, Cyberpunk 77 UI and HUD 1.1 | Settings and theme adapters | Changed layouts are not assumed compatible. |
-| Star Custom Chat 2.3.0 | Managed pane uses the mod's layout, plugins and editor | No old upstream pack or server installation needed. |
+| [Star Custom Chat](https://steamcommunity.com/sharedfiles/filedetails/?id=3208917628) 2.3.0 / 2.3.1 | Managed pane uses the mod's layout, plugins and editor | No old upstream pack or server installation needed. |
 | The Forge: Blade Dance 0.7.1 | Absolute image paths for crafted weapons | Does not migrate previously saved descriptors. |
 
 **Keep GIC and FU characters and universes separate.** The repairs do not make
