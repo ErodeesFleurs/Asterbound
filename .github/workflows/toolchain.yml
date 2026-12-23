@@ -21,8 +21,8 @@ jobs:
           - runner: macos-15
             target: aarch64-apple-darwin
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-      - uses: lukka/get-cmake@30aea713799f46b5b60e60f5fa83f849abd52c22
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: lukka/get-cmake@bfa51c43844b33e09e8759b33b95d6b66f879944 # v4.5.2
         with:
           cmakeVersion: 3.29.2
           ninjaVersion: 1.13.2

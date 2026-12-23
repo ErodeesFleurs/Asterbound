@@ -72,8 +72,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Checkout
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: scripts/updater/go.mod
           cache: false
@@ -104,7 +104,7 @@ jobs:
           python3 scripts/ci/smoke-stage-release.py
           python3 scripts/ci/smoke-publish-release.py
       - name: Install CMake and Ninja
-        uses: lukka/get-cmake@30aea713799f46b5b60e60f5fa83f849abd52c22
+        uses: lukka/get-cmake@bfa51c43844b33e09e8759b33b95d6b66f879944 # v4.5.2
         with:
           cmakeVersion: 3.29.2
           ninjaVersion: 1.13.2
@@ -112,7 +112,7 @@ jobs:
         run: cmake -S scripts/ci/lua-preflight -B build/lua-preflight -G Ninja
       - name: Upload failed source preflight diagnostics
         if: failure()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Source-Preflight-Diagnostics
           path: build/lua-preflight/
@@ -127,7 +127,7 @@ jobs:
     if: ${{ (github.event_name != 'pull_request') && ((github.event_name != 'workflow_dispatch') || (inputs.windows == true)) }}
     steps:
       - name: Checkout
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: 'recursive'
 
@@ -152,7 +152,7 @@ jobs:
 
       - name: Upload Windows test failure logs
         if: ${{ failure() }}
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Asterbound-Windows-Test-Failure-Logs
           path: |
@@ -160,7 +160,7 @@ jobs:
             build/windows-release/test-results.xml
           if-no-files-found: ignore
 
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         if: env.ASTERBOUND_UPDATE_PUBLIC_KEY != ''
         with:
           go-version-file: scripts/updater/go.mod
@@ -176,7 +176,7 @@ jobs:
 
       - name: Upload unsigned update payloads for offline signing
         if: env.ASTERBOUND_UPDATE_PUBLIC_KEY != ''
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Update-Windows-x64
           path: Asterbound-update-windows-*.zip
@@ -184,35 +184,39 @@ jobs:
           compression-level: 0
 
       - name: Upload Client
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Asterbound-Windows-Client
           path: Asterbound-Windows-Client.zip
           archive: false
 
       - name: Upload Server
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Asterbound-Windows-Server
           path: Asterbound-Windows-Server.zip
           archive: false
 
-      - name: Install Inno Setup
-        shell: cmd
+      - name: Install Inno Setup 7.1.1
+        shell: pwsh
         run: |
-          set "ISCC_PATH=%programfiles%\Inno Setup 7\ISCC.exe"
-          if exist "%ISCC_PATH%" exit /b 0
-          curl -fL --connect-timeout 20 --max-time 180 -o "%tmp%\innosetup.exe" https://github.com/jrsoftware/issrc/releases/download/is-7_0_2/innosetup-7.0.2-x64.exe
-          if errorlevel 1 exit /b 1
-          "%tmp%\innosetup.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-
-          if not exist "%ISCC_PATH%" exit /b 1
+          $installer = "$env:RUNNER_TEMP\innosetup.exe"
+          $url = 'https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe'
+          $sha256 = '8a5a6711c3766a6e5fb74f280ba0e3551e719ce94538d901fdbd1f8f9920b3f0'
+          Invoke-WebRequest -Uri $url -OutFile $installer -TimeoutSec 180
+          if ((Get-FileHash $installer -Algorithm SHA256).Hash -ne $sha256) {
+            throw 'Inno Setup installer SHA-256 mismatch'
+          }
+          $options = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /DIR="{0}\inno"' -f $env:RUNNER_TEMP
+          $install = Start-Process $installer -ArgumentList $options -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "Inno Setup installer exited with $($install.ExitCode)" }
 
       - name: Create Installer
         shell: pwsh
-        run: scripts/ci/windows/create-installer.ps1
+        run: scripts/ci/windows/create-installer.ps1 -Compiler "$env:RUNNER_TEMP\inno\ISCC.exe"
 
       - name: Upload Installer
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Asterbound-Windows-Installer
           path: installer/Asterbound-Windows-Installer.exe
@@ -239,7 +243,7 @@ jobs:
             artifact: Asterbound-Linux-ARM-xclang
     steps:
       - name: Checkout
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: 'recursive'
 
@@ -293,14 +297,14 @@ jobs:
         run: bash scripts/ci/archive.sh ${{ matrix.artifact }}.tar.zst dist
 
       - name: Upload Artifacts
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.artifact }}
           path: ${{ matrix.artifact }}.tar.zst
           archive: false
 
 
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         if: env.ASTERBOUND_UPDATE_PUBLIC_KEY != ''
         with:
           go-version-file: scripts/updater/go.mod
@@ -314,7 +318,7 @@ jobs:
 
       - name: Upload unsigned update payload for offline signing
         if: env.ASTERBOUND_UPDATE_PUBLIC_KEY != ''
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Update-Linux-${{ matrix.arch }}
           path: Asterbound-update-linux-*.zip
@@ -322,14 +326,14 @@ jobs:
           compression-level: 0
 
       - name: Upload Client Files
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.artifact }}-Client
           path: ${{ matrix.artifact }}-Client.tar.zst
           archive: false
 
       - name: Upload Server Files
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.artifact }}-Server
           path: ${{ matrix.artifact }}-Server.tar.zst
@@ -337,7 +341,7 @@ jobs:
 
       - name: Upload Linux test failure diagnostics
         if: failure()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Test-Diagnostics-${{ matrix.preset }}
           path: |
@@ -356,7 +360,7 @@ jobs:
       MACOSX_DEPLOYMENT_TARGET: '14.0'
     steps:
       - name: Checkout
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: 'recursive'
 
@@ -382,13 +386,13 @@ jobs:
         run: bash scripts/ci/archive.sh Asterbound-macOS-Silicon.tar.zst dist
 
       - name: Upload Artifacts
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Asterbound-macOS-Silicon
           path: Asterbound-macOS-Silicon.tar.zst
           archive: false
 
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         if: env.ASTERBOUND_UPDATE_PUBLIC_KEY != ''
         with:
           go-version-file: scripts/updater/go.mod
@@ -401,7 +405,7 @@ jobs:
 
       - name: Upload unsigned update payload for offline signing
         if: env.ASTERBOUND_UPDATE_PUBLIC_KEY != ''
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Update-macOS-arm64
           path: Asterbound-update-darwin-*.zip
@@ -409,7 +413,7 @@ jobs:
           compression-level: 0
 
       - name: Upload Client Files
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Asterbound-macOS-Silicon-Client
           path: Asterbound-macOS-Silicon-Client.tar.zst
@@ -417,7 +421,7 @@ jobs:
 
       - name: Upload macOS test failure diagnostics
         if: failure()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Test-Diagnostics-macos-arm-release
           path: |
