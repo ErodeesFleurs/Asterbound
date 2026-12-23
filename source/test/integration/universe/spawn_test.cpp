@@ -55,7 +55,14 @@ import star.universe_client;
 import star.player;
 import star.player_log;
 import star.entity;
+import star.entity_map;
+import star.entity_registry;
 import star.entity_rendering;
+import star.mobile_entity;
+import star.motion_storage;
+import star.movement_controller;
+import star.simulation_batches;
+import star.simulation_boundary;
 import star.tile_entity;
 import star.rect;
 import star.net_packets;
@@ -84,6 +91,8 @@ import star.game_test;
 
 namespace Star {
 struct WorldClientTestAccess {
+    using Presentation = WorldClient::WorldPresentation;
+
     static PredictedTile::Time age_foreground(WorldClient& world, Vec2I position,
                                               std::chrono::milliseconds age) {
         auto& paint =
@@ -825,6 +834,120 @@ const GameTestRegistration PRESENTATION_HISTORY(
         ASSERT_TRUE(world.render(display, 0, std::nullopt, PresentationContext(0.5f)));
         EXPECT_EQ(draws, (List<EntityId>{second->entity_id(), id}));
         EXPECT_EQ(replacement->collections, 0u);
+    });
+
+const GameTestRegistration DENSE_PRESENTATION_HISTORY(
+    "WorldClientTest", "DenseDisplayJoinsSpeedsWithWrappedCorrectionsAndNewRegistrations",
+    [](GameTest& fixture) {
+        struct Mobile final : MobileEntity {
+            Mobile(Root& root, std::shared_ptr<MovementController> body)
+                : Entity(root), body(std::move(body)) {}
+            EntityType entity_type() const override {
+                return EntityType::Stagehand;
+            }
+            MovementController& movement_controller() override {
+                return *body;
+            }
+            Vec2F position() const override {
+                // This pose is independent of the physical controller, like a seat.
+                EXPECT_EQ(std::this_thread::get_id(), owner);
+                return pose;
+            }
+            RectF meta_bound_box() const override {
+                return {0, 0, 1, 1};
+            }
+            std::shared_ptr<MovementController> body;
+            std::thread::id owner = std::this_thread::get_id();
+            Vec2F pose{127, 20};
+        };
+
+        auto& root = fixture.root();
+        TestClientWorld scene(root);
+        auto started = scene.start();
+        ASSERT_TRUE(started) << started.error().what();
+        auto geometry = scene.world()->geometry();
+        WorldClientTestAccess::Presentation display(root);
+        ASSERT_TRUE(
+            display.configure_timers(JsonObject{{"worldDimTime", 1}, {"parallaxFadeTime", 1}}));
+        // Two full velocity partitions and a partial activity word.
+        constexpr EntityId COUNT = 8195;
+        constexpr float DT = 0.125f;
+        EntityMap map({128, 128}, 1, COUNT);
+        auto& registry = map.registry();
+        auto const& motion = registry.motion();
+        std::vector<std::shared_ptr<Mobile>> actors;
+        actors.reserve(COUNT);
+        auto cleanup = make_scope_exit([&] {
+            for (auto const& actor : actors) {
+                map.remove_entity(actor->entity_id());
+                EXPECT_TRUE(actor->uninit());
+            }
+        });
+        auto prototype = MovementController::create(root);
+        ASSERT_TRUE(prototype);
+        auto parameters = std::make_shared<MovementParameters const>((*prototype)->parameters());
+        auto make = [&](EntityId id) -> std::expected<std::shared_ptr<Mobile>, StarException> {
+            auto body = MovementController::from_template(root, parameters);
+            if (!body)
+                return std::unexpected(std::move(body.error()));
+            auto actor = std::make_shared<Mobile>(root, std::move(*body));
+            if (auto init = actor->init(*scene.world(), id, EntityMode::Slave); !init)
+                return std::unexpected(std::move(init.error()));
+            if (auto added = map.add_entity(actor); !added)
+                return std::unexpected(std::move(added.error()));
+            return actor;
+        };
+        for (EntityId id = 1; id <= COUNT; ++id) {
+            auto actor = make(id);
+            ASSERT_TRUE(actor) << actor.error().what();
+            actors.push_back(std::move(*actor));
+        }
+
+        auto sample = [&](Mobile const& actor) {
+            return display.visible_sample(geometry, registry, map.handle(actor.entity_id()), actor,
+                                          PresentationContext(0.5f));
+        };
+        ASSERT_TRUE(display.begin_update(map, DT));
+        ASSERT_TRUE(display.finish_update(map, geometry, DT, root.simulation_batches()));
+        ASSERT_TRUE(display.begin_update(map, DT));
+        for (auto const& actor : actors) {
+            actor->pose = {1, 20};
+            actor->body->set_velocity(actor->entity_id() % 2 ? Vec2F(12, 16) : Vec2F(1, 0));
+        }
+        actors[0]->pose = actors[1]->pose = {9, 20}; // wrapped distance 10
+        actors[2]->reset_presentation();
+        auto old = map.handle(actors[63]->entity_id());
+        ASSERT_EQ(map.remove_entity(old), actors[63]);
+        ASSERT_TRUE(actors[63]->uninit());
+        auto replacement = make(old.id);
+        ASSERT_TRUE(replacement);
+        actors[63] = *replacement;
+        (*replacement)->body->set_velocity({12, 16});
+        auto fresh = map.handle(old.id);
+        ASSERT_NE(fresh, old);
+        ASSERT_TRUE(display.finish_update(map, geometry, DT, root.simulation_batches()));
+        for (auto const& actor : actors) {
+            auto id = actor->entity_id();
+            auto shown = sample(*actor);
+            ASSERT_TRUE(shown);
+            bool snap = id == 2 || id == 3 || id == old.id;
+            EXPECT_EQ(shown->context.interpolation(), snap ? 1.f : 0.5f) << id;
+            EXPECT_EQ(shown->offset, Vec2F(snap ? 0.f : id == 1 ? -5.f : -1.f, 0)) << id;
+        }
+        auto row = motion.index(fresh);
+        ASSERT_TRUE(row);
+        EXPECT_TRUE(motion.revisions()[*row].changed(MotionChange::Velocity));
+        auto version = motion.revisions()[*row].version;
+        ASSERT_TRUE(display.begin_update(map, DT));
+        (*replacement)->pose = {9, 20};
+        ASSERT_TRUE(display.finish_update(map, geometry, DT, root.simulation_batches()));
+        EXPECT_EQ(motion.revisions()[*row].version, version);
+        EXPECT_FALSE(motion.revisions()[*row].changed(MotionChange::Velocity));
+        auto born = sample(**replacement);
+        auto stopped = sample(*actors[0]);
+        ASSERT_TRUE(born && stopped);
+        EXPECT_EQ(born->offset, Vec2F(-5, 0));
+        EXPECT_EQ(stopped->offset, Vec2F());
     });
 
 const GameTestRegistration CLIENT_ENTITY_FAILURES(

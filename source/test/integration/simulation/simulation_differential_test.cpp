@@ -204,6 +204,54 @@ TEST(SimulationDifferential, WorkerWaveStopSkipsUnstartedJobsAndPreservesErrors)
     EXPECT_EQ(cancelled.error().what(), StarException("Simulation wave cancelled").what());
 }
 
+TEST(SimulationDifferential, SparseSystemsJoinBeforePublicationAndKeepGraphErrorOrder) {
+    enum class Job { Actors, Motion, Damage, Collect, Publish, Count };
+    using G = SystemGraph<Job>;
+    using R = TickResource;
+    constexpr G graph{{Job::Collect, 0, resources<R::Spatial>, resources<R::Entries>, WORKER},
+                      {Job::Damage, 0, resources<R::Spatial>, resources<R::DamageView>, WORKER},
+                      {Job::Motion, 0, resources<R::Motion>, resources<R::Plans>, WORKER},
+                      {Job::Actors, 0, resources<R::Spatial>, resources<R::ActorView>, WORKER},
+                      {Job::Publish, 0, resources<R::DamageView, R::ActorView>, resources<R::World>,
+                       SystemThread::Owner, true}};
+    auto const owner = std::this_thread::get_id();
+    ExecutionRuntime runtime("sparse systems", 4);
+    auto batches = SimulationBatches(runtime).shared_world();
+    std::array<std::thread::id, G::COUNT> lanes{};
+    unsigned published = 0;
+    bool fail = true;
+    auto execute = [&](Job job) -> std::expected<void, StarException> {
+        lanes[std::size_t(job)] = std::this_thread::get_id();
+        if (job == Job::Publish) {
+            EXPECT_EQ(std::this_thread::get_id(), owner);
+            ++published;
+        } else if (fail) {
+            return std::unexpected(StarException(job == Job::Damage ? "damage" : "later"));
+        }
+        return {};
+    };
+    constexpr auto BOTH = G::bit(Job::Actors) | G::bit(Job::Damage);
+    auto result = graph.run(batches, execute, {}, BOTH);
+    ASSERT_FALSE(result);
+    EXPECT_EQ(result.error().what(), StarException("damage").what());
+    EXPECT_EQ(published, 0u);
+    fail = false;
+    lanes = {};
+    ASSERT_TRUE(graph.run(batches, execute, {}, BOTH));
+    EXPECT_EQ(lanes[std::size_t(Job::Damage)], owner);
+    EXPECT_NE(lanes[std::size_t(Job::Actors)], std::thread::id{});
+    EXPECT_NE(lanes[std::size_t(Job::Actors)], owner);
+    EXPECT_EQ(lanes[std::size_t(Job::Motion)], std::thread::id{});
+    EXPECT_EQ(lanes[std::size_t(Job::Collect)], std::thread::id{});
+    ASSERT_TRUE(runtime.finish());
+    // Skipping the fork is observable: a retired runtime cannot admit work.
+    lanes = {};
+    ASSERT_TRUE(graph.run(batches, execute, {}, G::bit(Job::Motion)));
+    EXPECT_EQ(lanes[std::size_t(Job::Motion)], owner);
+    ASSERT_TRUE(graph.run(batches, execute, {}, 0));
+    EXPECT_EQ(published, 3u);
+}
+
 TEST(SimulationDifferential, ConcurrentWorldsDrainNestedWorkWithoutSharingResults) {
     ExecutionRuntime runtime("shared worlds", 2);
     auto batches = SimulationBatches(runtime).shared_world();

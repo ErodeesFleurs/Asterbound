@@ -152,6 +152,7 @@ class EntityRegistry {
     std::size_t liveCount_ = 0;
     std::vector<std::unique_ptr<Storage>> pools_;
     MotionStorage motion_;
+    std::vector<float> projectedSpeeds_;
 public:
     EntityRegistry(EntityRegistry const&) = delete;
     EntityRegistry& operator=(EntityRegistry const&) = delete;
@@ -240,71 +241,117 @@ public:
                 if (slot.handle.generation && pool.sparse[slot.handle.slot] == NONE)
                     attach_(pool, slot.handle);
         }
-        each<T>([&](EntityHandle handle, T& value) {
-            std::invoke(visit, *slots_[handle.slot].owner, value);
+        each_attached<T>([&](EntityHandle handle, Entity& entity, T& value) {
+            if constexpr (std::invocable<Visit&, Entity&, T&>)
+                std::invoke(visit, entity, value);
+            else
+                std::invoke(visit, handle, entity, value);
         });
         return {};
     }
 
-    // One presentation sink consumes the velocity mask. A partition owns
-    // whole activity words and their unique destinations until the join.
-    template <entity_component T, float T::* Speed>
-    void refresh_speeds(SimulationBatches batches = {}) & {
-        auto found = pool_<T>();
-        if (!found)
-            return;
-        auto& pool = found->get();
-        pool.projectsVelocity = true;
-        auto project = [&](std::size_t first, std::size_t end,
-                           std::size_t) -> std::expected<void, StarException> {
-            for (auto word = first; word < end; ++word) {
-                auto& pending = motion_.activity_[word].velocity;
-                if (!pending)
-                    continue;
-                auto base = word * 64;
-                auto const& tile = motion_.tile_(base);
-                auto const& vx = tile.scalars[std::to_underlying(MotionScalar::Vx)];
-                auto const& vy = tile.scalars[std::to_underlying(MotionScalar::Vy)];
-                auto publish = [&](std::size_t lane, float speed) {
-                    auto row = base + lane;
-                    auto index = pool.index(motion_.handles_[row]);
-                    if (index == NONE)
-                        return;
-                    pool.values[index].*Speed = speed;
-                    motion_.revisions_[row].mask &= ~std::to_underlying(MotionChange::Velocity);
-                    pending &= ~MotionStorage::bit_(row);
-                };
-                if (pending == ~std::uint64_t{}) {
-                    using Four = float __attribute__((vector_size(16)));
-                    for (std::size_t lane = 0; lane < 64; lane += 4) {
-                        Four x, y;
-                        std::memcpy(&x, std::addressof(vx[lane]), sizeof(x));
-                        std::memcpy(&y, std::addressof(vy[lane]), sizeof(y));
-                        auto speeds = __builtin_elementwise_sqrt(x * x + y * y);
-                        for (unsigned j = 0; j < 4; ++j)
-                            publish(lane + j, speeds[j]);
-                    }
-                } else {
-                    for (auto bits = pending; bits; bits &= bits - 1) {
-                        auto lane = std::countr_zero(bits);
-                        publish(lane, Vec2F(vx[lane], vy[lane]).magnitude());
-                    }
+    // Sample only existing sinks. A birth during the tick still needs its
+    // initial velocity after each_registered attaches the missing component.
+    template <entity_component T, typename Visit>
+    void each_attached(Visit&& visit) & {
+        each<T>([&](EntityHandle handle, T& value) {
+            std::invoke(visit, handle, *slots_[handle.slot].owner, value);
+        });
+    }
+
+private:
+    static constexpr std::size_t SPEED_GRAIN = 64;
+    static void project_speeds_(MotionStorage const& motion, std::size_t first, std::size_t end,
+                                auto&& emit) {
+        for (auto word = first; word < end; ++word) {
+            auto pending = motion.activity_[word].velocity;
+            if (!pending)
+                continue;
+            auto base = word * 64;
+            auto const& tile = motion.tile_(base);
+            auto const& vx = tile.scalars[std::to_underlying(MotionScalar::Vx)];
+            auto const& vy = tile.scalars[std::to_underlying(MotionScalar::Vy)];
+            if (pending == ~std::uint64_t{}) {
+                using Four = float __attribute__((vector_size(16)));
+                for (std::size_t lane = 0; lane < 64; lane += 4) {
+                    Four x, y;
+                    std::memcpy(&x, std::addressof(vx[lane]), sizeof(x));
+                    std::memcpy(&y, std::addressof(vy[lane]), sizeof(y));
+                    auto speeds = __builtin_elementwise_sqrt(x * x + y * y);
+                    for (unsigned j = 0; j < 4; ++j)
+                        emit(base + lane + j, speeds[j]);
+                }
+            } else {
+                for (auto bits = pending; bits; bits &= bits - 1) {
+                    auto lane = std::countr_zero(bits);
+                    emit(base + lane, Vec2F(vx[lane], vy[lane]).magnitude());
                 }
             }
+        }
+    }
+
+public:
+    bool dense_speeds(SimulationBatches batches) const {
+        if (denseDepth_ || !batches.parallel(motion_.activity_.size(), SPEED_GRAIN))
+            return false;
+        std::size_t dirty = 0;
+        for (auto const& word : motion_.activity_) {
+            dirty += std::popcount(word.velocity);
+            if (dirty >= 2 * SPEED_GRAIN * 64)
+                return true;
+        }
+        return false;
+    }
+
+    // One sink consumes the velocity mask. The join may only run pure work:
+    // motion rows, revisions and activity words are frozen until it returns.
+    template <entity_component T, float T::* Speed, typename Join = std::nullptr_t>
+    [[nodiscard]] std::expected<void, StarException> project_speeds(Join join = nullptr) & {
+        auto found = pool_<T>();
+        if (!found)
             return {};
+        auto& pool = found->get();
+        pool.projectsVelocity = true;
+        auto publish = [&](std::size_t row, float speed) {
+            auto index = pool.index(motion_.handles_[row]);
+            if (index == NONE)
+                return;
+            pool.values[index].*Speed = speed;
+            motion_.revisions_[row].mask &= ~std::to_underlying(MotionChange::Velocity);
+            motion_.activity_[row / 64].velocity &= ~MotionStorage::bit_(row);
         };
         auto words = motion_.activity_.size();
-        constexpr std::size_t GRAIN = 64;
-        if (batches.parallel(words, GRAIN)) {
-            std::size_t dirty = 0;
-            for (auto const& word : motion_.activity_)
-                dirty += std::popcount(word.velocity);
-            if (dirty >= 2 * GRAIN * 64 && batches.run(words, GRAIN, project))
-                return;
+        if constexpr (std::same_as<Join, std::nullptr_t>) {
+            project_speeds_(motion_, 0, words, publish);
+        } else {
+            projectedSpeeds_.resize(motion_.handles_.size());
+            auto project = [&motion = std::as_const(motion_), output = std::span(projectedSpeeds_)](
+                               std::size_t first, std::size_t end,
+                               std::size_t) -> std::expected<void, StarException> {
+                project_speeds_(motion, first, end,
+                                [&](std::size_t row, float speed) { output[row] = speed; });
+                return {};
+            };
+            if (auto result = join(words, project); !result)
+                return result;
+            for (std::size_t word = 0; word < words; ++word) {
+                for (auto bits = motion_.activity_[word].velocity; bits; bits &= bits - 1) {
+                    auto row = word * 64 + std::countr_zero(bits);
+                    publish(row, projectedSpeeds_[row]);
+                }
+            }
         }
-        // A rejected partition leaves its bits pending. Successful partitions
-        // have joined and are skipped by the serial pass.
-        (void)project(0, words, 0);
+        return {};
+    }
+
+    template <entity_component T, float T::* Speed>
+    void refresh_speeds(SimulationBatches batches = {}) & {
+        if (dense_speeds(batches) &&
+            project_speeds<T, Speed>([&](std::size_t words, auto& project) {
+                return batches.run(words, SPEED_GRAIN, project);
+            }))
+            return;
+        (void)project_speeds<T, Speed>();
     }
 
     template <entity_component... T>

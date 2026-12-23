@@ -278,6 +278,17 @@ private:
     };
     mutable SmallList<Neighborhood, NEIGHBORHOOD_COUNT> neighborhoods_;
     mutable std::uint64_t neighborhoodClock_ = 0;
+    // A repeated dense actor or polygon-damage window is too large for the
+    // incremental LRU. Keep one per consumer; never cache a selector result.
+    struct DenseWindow {
+        RectF bounds;
+        StaticList<RectF, 2> pieces;
+        std::shared_ptr<List<SlotRef>> hits;
+        bool requested = false;
+        bool ready = false;
+    };
+    mutable DenseWindow actors_;
+    mutable DenseWindow receivers_;
     SpatialMap::Entry const& indexed_entry_(SlotRef slot) const;
     unsigned neighborhood_mask_(std::uint16_t capabilities, auto const& indexed) const;
     void change_neighborhoods_(SlotRef slot, unsigned previous, unsigned current);
@@ -295,7 +306,8 @@ private:
     float cellScale_;
     RectI stamp_cells_(RectF const& bounds) const;
     void stamp_bounds_(RectI const& cells, bool motionOnly);
-    void spatial_change_(std::span<RectF const> previous, std::span<RectF const> current);
+    void spatial_change_(std::uint16_t capabilities, std::span<RectF const> previous,
+                         std::span<RectF const> current);
 
     EntityRegistry registry_;
 
@@ -325,6 +337,7 @@ private:
     // Index zero is the exhaustive view. Only queried capabilities allocate rows.
     static constexpr auto VIEW_COUNT = 1 + std::bit_width(std::to_underlying(Capability::Actor));
     mutable std::array<LiveView, VIEW_COUNT> liveViews_;
+    void collect_live_(List<SlotRef>& entries, Capability required) const;
 };
 
 template <entity_query_target EntityT>

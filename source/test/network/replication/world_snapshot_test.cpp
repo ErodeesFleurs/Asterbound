@@ -3276,6 +3276,115 @@ const GameTestRegistration WINDOW_SUBSCRIPTIONS(
         }
     });
 
+const GameTestRegistration LARGE_WINDOW_REPLACEMENT(
+    "WorldSnapshot", "LargeWindowsRetireBeforeRecreatingAndKeepObserverOrder",
+    [](GameTest& fixture) {
+        auto& root = fixture.root();
+        auto created = create_scheduling_world(root);
+        ASSERT_TRUE(created);
+        auto& world = **created;
+        auto close = make_scope_exit([&] { EXPECT_TRUE(world.close()); });
+        constexpr ConnectionId A = MIN_CLIENT_CONNECTION_ID, B = A + 1;
+        for (auto id : {A, B}) {
+            auto joined = world.add_client(id, SpawnTargetPosition(Vec2F(1024, 1024)), true);
+            ASSERT_TRUE(joined && *joined);
+            ASSERT_TRUE(
+                world.handle_incoming_packets(id,
+                                              {std::make_shared<WorldStartAcknowledgePacket>()}));
+            ASSERT_TRUE(world.get_outgoing_packets(id));
+        }
+        auto database = root.content().get<ProjectileDatabase>();
+        ASSERT_TRUE(database);
+        auto add = [&](EntityId id, float x) {
+            auto shot =
+                (*database)->create_projectile("grenade", JsonObject{{"scripts", JsonArray{}}});
+            ASSERT_TRUE(shot);
+            (*shot)->set_initial_position({x, 1024});
+            (*shot)->set_initial_velocity({});
+            ASSERT_TRUE(world.add_entity(*shot, id));
+            ASSERT_EQ((*shot)->entity_id(), id);
+        };
+        constexpr EntityId CENTER = 4000, LEFT = CENTER + 1024, RIGHT = LEFT + 16;
+        for (auto id = CENTER; id < LEFT; ++id)
+            ASSERT_NO_FATAL_FAILURE(add(id, 1024));
+        for (int i = 0; i < 16; ++i) {
+            ASSERT_NO_FATAL_FAILURE(add(LEFT + i, 960));
+            ASSERT_NO_FATAL_FAILURE(add(RIGHT + i, 1088));
+        }
+        RectI const left{944, 1008, 1040, 1040}, right{1008, 1008, 1104, 1040};
+        auto publish = [&](List<RectI> const& regions) {
+            return WorldServerTestAccess::snapshot_regions(world, {A, B}, regions);
+        };
+        ASSERT_TRUE(publish({left}));
+        for (auto id : {A, B})
+            ASSERT_TRUE(world.get_outgoing_packets(id));
+
+        // A prepares a fresh view, B uses the shared result. Both must see the
+        // old generation retire before the step, then exits, creates and deltas.
+        ASSERT_TRUE(world.remove_entity(CENTER, false));
+        ASSERT_NO_FATAL_FAILURE(add(CENTER, 1028));
+        auto replacement = as<Projectile>(world.entity(CENTER));
+        ASSERT_TRUE(replacement);
+        auto transition = [&](List<RectI> const& regions, EntityId leaving, EntityId entering,
+                              bool replaced) {
+            ASSERT_TRUE(publish(regions));
+            std::vector<EntityId> firstExits, firstCreates;
+            for (auto observer : {A, B}) {
+                auto packets = world.get_outgoing_packets(observer);
+                ASSERT_TRUE(packets);
+                bool step = false, update = false, retired = false;
+                std::vector<EntityId> exits, creates;
+                for (auto const& packet : *packets) {
+                    if (packet->type() == PacketType::StepUpdate) {
+                        EXPECT_EQ(retired, replaced);
+                        step = true;
+                    } else if (auto exit = as<EntityDestroyPacket>(packet)) {
+                        EXPECT_FALSE(update);
+                        EXPECT_TRUE(creates.empty());
+                        EXPECT_FALSE(exit->death);
+                        if (!step) {
+                            EXPECT_FALSE(retired);
+                            EXPECT_EQ(exit->entityId, CENTER);
+                            retired = true;
+                        } else {
+                            EXPECT_TRUE(exit->finalNetState.empty());
+                            exits.push_back(exit->entityId);
+                        }
+                    } else if (auto create = as<EntityCreatePacket>(packet)) {
+                        EXPECT_TRUE(step);
+                        EXPECT_FALSE(update);
+                        creates.push_back(create->entityId);
+                    } else if (auto delta = as<EntityUpdateSetPacket>(packet)) {
+                        EXPECT_EQ(delta->deltas.contains(CENTER), !replaced);
+                        update = true;
+                    }
+                }
+                EXPECT_TRUE(step && update);
+                if (observer == A) {
+                    firstExits = exits;
+                    firstCreates = creates;
+                } else {
+                    EXPECT_EQ(exits, firstExits);
+                    EXPECT_EQ(creates, firstCreates);
+                }
+                std::ranges::sort(exits);
+                std::ranges::sort(creates);
+                ASSERT_EQ(exits.size(), 16u);
+                ASSERT_EQ(creates.size(), 16u + replaced);
+                if (replaced)
+                    EXPECT_EQ(creates.front(), CENTER);
+                for (int i = 0; i < 16; ++i) {
+                    EXPECT_EQ(exits[i], leaving + i);
+                    EXPECT_EQ(creates[i + replaced], entering + i);
+                }
+            }
+        };
+        ASSERT_NO_FATAL_FAILURE(transition({right}, LEFT, RIGHT, true));
+        replacement->movement_controller().set_velocity({8, 0});
+        ASSERT_NO_FATAL_FAILURE(
+            transition({left, RectI(1008, 1008, 1056, 1040)}, RIGHT, LEFT, false));
+    });
+
 const GameTestRegistration ENTITY_DELTA_SNAPSHOT_DISCARDS_FAILED_TICK(
     "WorldSnapshot", "EntityDeltaSnapshotDiscardsFailedTick", [](GameTest& fixture) {
         auto& root = fixture.root();

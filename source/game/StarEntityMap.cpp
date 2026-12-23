@@ -254,8 +254,16 @@ void EntityMap::stamp_bounds_(RectI const& cells, bool motionOnly) {
     }
 }
 
-void EntityMap::spatial_change_(std::span<RectF const> previous, std::span<RectF const> current) {
+void EntityMap::spatial_change_(std::uint16_t capabilities, std::span<RectF const> previous,
+                                std::span<RectF const> current) {
     ++spatialRevision_;
+    auto invalidate = [&](DenseWindow& window, Capability required) {
+        if (window.ready && matches_capability(capabilities, required) &&
+            intersects_region(window.pieces, previous) != intersects_region(window.pieces, current))
+            window.ready = false;
+    };
+    invalidate(actors_, Capability::Actor);
+    invalidate(receivers_, Capability::DamageReceiver);
     if (regionStamps_.empty())
         return;
     if (previous.size() == 1 && current.size() == 1) {
@@ -445,7 +453,7 @@ std::expected<void, StarException> EntityMap::add_entity(std::shared_ptr<Entity>
         }
     }
     membership_.mark();
-    spatial_change_({}, *rects);
+    spatial_change_(mask, {}, *rects);
     auto index = slot->get().handle.slot;
     if (index >= rawBounds_.size())
         rawBounds_.resize(std::size_t(index) + 1);
@@ -500,17 +508,18 @@ std::shared_ptr<Entity> EntityMap::resolve(EntityHandle handle) const {
 std::shared_ptr<Entity> EntityMap::remove_entity(EntityId entityId) {
     if (physicsMap_.size())
         physicsMap_.remove(entityId);
-    if (!regionStamps_.empty()) {
+    bool const observed = !regionStamps_.empty() || actors_.ready || receivers_.ready;
+    if (observed) {
         auto const& entries = spatialMap_.entries();
         if (auto it = entries.find(entityId); it != entries.end())
-            spatial_change_(it->second.rects, {});
+            spatial_change_(it->second.value.get().capabilities, it->second.rects, {});
     }
     auto removed = spatialMap_.remove(entityId);
     if (!removed)
         return {};
     uniqueMap_.erase_right(entityId);
     membership_.mark();
-    if (regionStamps_.empty())
+    if (!observed)
         ++spatialRevision_;
     // The node is gone; erase its registration from every cached window before reuse.
     change_neighborhoods_(*removed, (1u << neighborhoods_.size()) - 1, 0);
@@ -591,7 +600,7 @@ EntityMap::update_entries_(LiveCallback const& callback, SortOrder const& sortOr
         if (!rects->empty()) {
             auto const& previous = entry.indexed.get().rects;
             if (!std::ranges::equal(*rects, previous)) {
-                spatial_change_(previous, *rects);
+                spatial_change_(slot.capabilities, previous, *rects);
                 auto before = neighborhood_mask_(slot.capabilities, previous);
                 auto refreshed = entry.indexed.set(*rects);
                 if (!refreshed)
@@ -745,9 +754,9 @@ EntityMap::update_entries_(LiveCallback const& callback, SortOrder const& sortOr
         return commit();
     }
 
-    // Only private preparation may overlap collection. Even the comparison
-    // in order() can invoke entity code; it must follow the joined wave.
-    enum class Job { Collect, Integrate, Sample, Order, Commit, Count };
+    // Workers read the same stable spatial nodes, never the owner-only LRU,
+    // virtual getters or selectors. Publish cursors only after the whole join.
+    enum class Job { Collect, Integrate, Actors, Damage, Sample, Order, Commit, Count };
     using R = TickResource;
     using G = SystemGraph<Job>;
     static constexpr G pipeline{{Job::Collect, 0, resources<R::Spatial>, resources<R::Entries>,
@@ -755,6 +764,10 @@ EntityMap::update_entries_(LiveCallback const& callback, SortOrder const& sortOr
                                 {Job::Integrate, 0,
                                  resources<R::Motion, R::FlightState, R::Classification>,
                                  resources<R::Plans, R::LocalBounds>, SystemThread::Worker},
+                                {Job::Actors, 0, resources<R::Spatial>, resources<R::ActorView>,
+                                 SystemThread::Worker},
+                                {Job::Damage, 0, resources<R::Spatial>, resources<R::DamageView>,
+                                 SystemThread::Worker},
                                 {Job::Sample, 0, resources<R::Plans, R::Tiles, R::LocalBounds>,
                                  resources<R::EnvironmentSamples>},
                                 {Job::Order, 0, resources<R::Entities>, resources<R::Entries>,
@@ -763,78 +776,141 @@ EntityMap::update_entries_(LiveCallback const& callback, SortOrder const& sortOr
                                  resources<R::Entries, R::EnvironmentSamples, R::Plans>,
                                  (1u << unsigned(R::Count)) - 1, SystemThread::Owner, true}};
     auto& storage = registry_.motion();
-    bool overlap = !sorted && storage.worth_staging_() &&
-                   motion->batches.parallel(storage.handles().size(), 1024);
-    return pipeline
-        .run(overlap ? motion->batches : SimulationBatches{},
-             [&](Job job) -> std::expected<void, StarException> {
-                 switch (job) {
-                     case Job::Collect:
-                         if (!sorted)
-                             collect();
-                         break;
-                     case Job::Integrate:
-                         return storage.prepare(motion->dt, motion->batches, motion->geometry);
-                     case Job::Sample:
-                         {
-                             storage.sample_(motion->sample);
-                             // Preparing contacts is legal only for native master rows.
-                             // Resolve the owner on this thread; workers touch separate
-                             // private buffers, never entity maps or live terrain.
-                             constexpr std::size_t GRAIN = 64;
-                             if (!motion->removals || storage.predictions_.empty() ||
-                                 !motion->batches.parallel(storage.rows_.size(), GRAIN))
-                                 break;
-                             struct Island {
-                                 std::reference_wrapper<MovementController> controller;
-                                 Vec2F movement;
-                                 float dt;
-                             };
-                             SmallList<Island, 16> islands;
-                             for (std::size_t w = 0; w < storage.activity_.size(); ++w) {
-                                 auto bits = storage.activity_[w].collision;
-                                 for (; bits; bits &= bits - 1) {
-                                     auto i = w * 64 + std::countr_zero(bits);
-                                     if (i >= storage.predictions_.size() ||
-                                         storage.predictions_[i].handle != storage.handles_[i])
-                                         continue;
-                                     auto const& plan = storage.predictions_[i].integration;
-                                     if (!plan.steps || !std::holds_alternative<RectF>(plan.path))
-                                         continue;
-                                     auto& slot = registry_.slots_[storage.handles_[i].slot];
-                                     auto shot = as_ref<Projectile>(*slot.owner);
-                                     if (!shot)
-                                         continue;
-                                     auto& body = *shot->get().movementController_;
-                                     if (body.workingCollisions_.size() == 1)
-                                         islands.emplace_back(
-                                             Island{body, plan.movement, motion->dt / plan.steps});
-                                 }
-                             }
-                             if (!motion->batches.parallel(islands.size(), GRAIN))
-                                 break;
-                             return motion->batches
-                                 .run(islands.size(), GRAIN,
-                                      [&](std::size_t first, std::size_t end,
-                                          std::size_t) -> std::expected<void, StarException> {
-                                          for (auto i = first; i < end; ++i) {
-                                              auto const& job = islands[i];
-                                              job.controller.get().solve_island_(job.movement,
-                                                                                 job.dt);
-                                          }
-                                          return {};
-                                      });
-                         }
-                     case Job::Order:
-                         order();
-                         break;
-                     case Job::Commit:
-                         return commit();
-                     case Job::Count:
-                         std::abort();
-                 }
-                 return {};
-             });
+    struct Preparation {
+        LiveView& view;
+        DenseWindow& window;
+        bool rebuild;
+        bool query;
+    };
+    auto select = [&](Capability capability, DenseWindow& window) {
+        auto& view = liveViews_[std::bit_width(std::to_underlying(capability))];
+        // A cold view or one detached by an enclosing traversal stays lazy.
+        bool rebuild =
+            size() >= 2048 && view.entries.capacity() && membership_.pending(view.revision);
+        bool query = std::exchange(window.requested, false) && !window.ready;
+        return Preparation{view, window, rebuild, query};
+    };
+    auto actors = select(Capability::Actor, actors_);
+    auto damage = select(Capability::Damage, receivers_);
+    auto prepare = [&](Preparation& work, Capability live,
+                       Capability spatial) -> std::expected<void, StarException> {
+        if (work.rebuild)
+            collect_live_(work.view.entries, live);
+        if (!work.query)
+            return {};
+        auto& window = work.window;
+        // A nested turn may replace a snapshot still visited by its caller.
+        // The world owner is joined here; only enclosing borrows can exist.
+        if (window.hits.use_count() != 1)
+            window.hits = std::make_shared<List<SlotRef>>();
+        else
+            window.hits->clear();
+        return spatialMap_.for_each(window.pieces, [&](SlotRef slot) {
+            if (matches_capability(slot.get().capabilities, spatial))
+                window.hits->emplace_back(slot);
+        });
+    };
+    auto publish = [&](Preparation& work) {
+        if (work.rebuild)
+            (void)membership_.acknowledge(work.view.revision, revision);
+        if (work.query)
+            work.window.ready = true;
+    };
+    auto active = sorted ? 0u : G::bit(Job::Collect);
+    if (actors.rebuild || actors.query)
+        active |= G::bit(Job::Actors);
+    if (damage.rebuild || damage.query)
+        active |= G::bit(Job::Damage);
+    // With no competing work, leave the range fork to MotionStorage. Even
+    // scalar turns must advance its epoch and discard the previous plans.
+    if (!active ||
+        (motion->batches.parallel(storage.handles().size(), 512) && storage.worth_staging_()))
+        active |= G::bit(Job::Integrate);
+    // A view-only fork needs substantially more registrations to amortize
+    // helper wakeup than a wave that also computes flight trajectories.
+    constexpr std::size_t VIEW_FORK_SIZE = 8192;
+    bool const share = (active & G::bit(Job::Integrate)) || size() >= VIEW_FORK_SIZE;
+    return pipeline.run(
+        share ? motion->batches.shared_world() : SimulationBatches{},
+        [&](Job job) -> std::expected<void, StarException> {
+            switch (job) {
+                case Job::Collect:
+                    collect();
+                    break;
+                case Job::Integrate:
+                    return storage.prepare(motion->dt, motion->batches, motion->geometry);
+                case Job::Actors:
+                    return prepare(actors, Capability::Actor, Capability::Actor);
+                case Job::Damage:
+                    return prepare(damage, Capability::Damage, Capability::DamageReceiver);
+                case Job::Sample:
+                    {
+                        if (!(active & G::bit(Job::Integrate))) {
+                            auto result =
+                                storage.prepare(motion->dt, motion->batches, motion->geometry);
+                            if (!result)
+                                return result;
+                        }
+                        publish(actors);
+                        publish(damage);
+                        storage.sample_(motion->sample);
+                        // Preparing contacts is legal only for native master rows.
+                        // Resolve the owner on this thread; workers touch separate
+                        // private buffers, never entity maps or live terrain.
+                        constexpr std::size_t GRAIN = 64;
+                        if (!motion->removals || storage.predictions_.empty() ||
+                            !motion->batches.parallel(storage.rows_.size(), GRAIN))
+                            break;
+                        struct Island {
+                            std::reference_wrapper<MovementController> controller;
+                            Vec2F movement;
+                            float dt;
+                        };
+                        SmallList<Island, 16> islands;
+                        for (std::size_t w = 0; w < storage.activity_.size(); ++w) {
+                            auto bits = storage.activity_[w].collision;
+                            for (; bits; bits &= bits - 1) {
+                                auto i = w * 64 + std::countr_zero(bits);
+                                if (i >= storage.predictions_.size() ||
+                                    storage.predictions_[i].handle != storage.handles_[i])
+                                    continue;
+                                auto const& plan = storage.predictions_[i].integration;
+                                if (!plan.steps || !std::holds_alternative<RectF>(plan.path))
+                                    continue;
+                                auto& slot = registry_.slots_[storage.handles_[i].slot];
+                                auto shot = as_ref<Projectile>(*slot.owner);
+                                if (!shot)
+                                    continue;
+                                auto& body = *shot->get().movementController_;
+                                if (body.workingCollisions_.size() == 1)
+                                    islands.emplace_back(
+                                        Island{body, plan.movement, motion->dt / plan.steps});
+                            }
+                        }
+                        if (!motion->batches.parallel(islands.size(), GRAIN))
+                            break;
+                        return motion->batches
+                            .run(islands.size(), GRAIN,
+                                 [&](std::size_t first, std::size_t end,
+                                     std::size_t) -> std::expected<void, StarException> {
+                                     for (auto i = first; i < end; ++i) {
+                                         auto const& job = islands[i];
+                                         job.controller.get().solve_island_(job.movement, job.dt);
+                                     }
+                                     return {};
+                                 });
+                    }
+                case Job::Order:
+                    order();
+                    break;
+                case Job::Commit:
+                    return commit();
+                case Job::Count:
+                    std::abort();
+            }
+            return {};
+        },
+        {}, active);
 }
 
 EntityId EntityMap::unique_entity_id(String const& uniqueId) const {
@@ -1100,6 +1176,19 @@ EntityMap::collect_region_(RectF const& bounds, Capability required, RegionHits&
     }
     for (; next != retained.end(); ++next)
         hits.emplace_back(next->get().value);
+    // Learn only repeated, expensive queries. A moving or one-off window
+    // must not create speculative work on every subsequent tick.
+    if (hits.size() >= 256 &&
+        (required == Capability::Actor || required == Capability::DamageReceiver)) {
+        auto& window = required == Capability::Actor ? actors_ : receivers_;
+        if (!window.pieces.empty() && same_bounds(window.bounds, bounds))
+            window.requested = true;
+        else if (!window.requested) {
+            window.bounds = bounds;
+            window.pieces = *rects;
+            window.ready = false;
+        }
+    }
     if (hits.size() <= NEIGHBORHOOD_LIMIT) {
         // Recycle only after collecting both streams: the victim may be the source.
         auto& region = neighborhoods_.size() < NEIGHBORHOOD_COUNT
@@ -1125,20 +1214,30 @@ EntityMap::visit_region_(RectF const& bounds, Filter const& filter, Capability r
             return std::unexpected(EntityMapException("Invalid spatial bounds"));
         return false;
     }
-    // Each traversal owns its snapshot: nested selectors may replace the cache.
+    auto visit = [&](std::span<SlotRef const> hits) -> std::expected<bool, StarException> {
+        auto borrow = registry_.borrow_();
+        for (auto hit : hits) {
+            auto const& slot = hit.get();
+            if (!slot.handle.generation)
+                continue;
+            auto matched = filter(slot.handle, slot.owner);
+            if (!matched || (*matched && slot.handle.generation))
+                return matched;
+        }
+        return false;
+    };
+    if (required == Capability::Actor || required == Capability::DamageReceiver) {
+        auto& window = required == Capability::Actor ? actors_ : receivers_;
+        if (window.ready && same_bounds(window.bounds, bounds)) {
+            window.requested = true;
+            auto snapshot = window.hits;
+            return visit(*snapshot);
+        }
+    }
     RegionHits hits;
     if (auto collected = collect_region_(bounds, required, hits); !collected)
         return std::unexpected(std::move(collected.error()));
-    auto borrow = registry_.borrow_();
-    for (auto hit : hits) {
-        auto const& slot = hit.get();
-        if (!slot.handle.generation)
-            continue;
-        auto matched = filter(slot.handle, slot.owner);
-        if (!matched || (*matched && slot.handle.generation))
-            return matched;
-    }
-    return false;
+    return visit({hits.data(), hits.size()});
 }
 
 std::expected<void, StarException>
@@ -1238,6 +1337,14 @@ std::expected<void, StarException> EntityMap::for_each_checked(LiveCallback cons
         sortOrder, required);
 }
 
+void EntityMap::collect_live_(List<SlotRef>& entries, Capability required) const {
+    entries.clear();
+    entries.reserve(spatialMap_.size());
+    for (auto const& [id, entry] : spatialMap_.entries())
+        if (matches_capability(entry.value.get().capabilities, required))
+            entries.push_back(entry.value);
+}
+
 std::expected<void, StarException> EntityMap::for_each_live(LiveCallback const& callback,
                                                             SortOrder const& sortOrder,
                                                             Capability required) const {
@@ -1263,11 +1370,7 @@ std::expected<void, StarException> EntityMap::for_each_live(LiveCallback const& 
         view.entries = std::move(entries);
     });
     if (rebuild) {
-        entries.clear();
-        entries.reserve(spatialMap_.size());
-        for (auto const& [id, entry] : spatialMap_.entries())
-            if (matches_capability(entry.value.get().capabilities, required))
-                entries.push_back(entry.value);
+        collect_live_(entries, required);
         if (required == Capability::Drawables && !sortOrder)
             entries.sort(
                 [](SlotRef a, SlotRef b) { return a.get().handle.id < b.get().handle.id; });

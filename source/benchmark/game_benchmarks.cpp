@@ -231,6 +231,87 @@ void benchmark_activity(benchmark::State& state, BenchmarkSession& session, bool
     state.SetLabel(std::format("digest={}", reference.digest));
 }
 
+// Drive the production graph with identical active jobs in both cases. Reinsert
+// one registration between turns to invalidate both dense windows and live views.
+void benchmark_system_wave(benchmark::State& state, BenchmarkSession& session, bool parallel) {
+    auto file = File::ephemeral_file(session.root.random());
+    if (!file)
+        return session.fail(state, file.error());
+    auto world = WorldServer::create(session.root, {2048, 2048}, std::move(*file));
+    if (!world)
+        return session.fail(state, world.error());
+    struct Participant final : Entity {
+        explicit Participant(Root& root) : Entity(root) {}
+        EntityType entity_type() const override {
+            return entity_id() % 3 ? EntityType::Monster : EntityType::Stagehand;
+        }
+        TickActivity tick_activity() const noexcept override {
+            return {entity_id() % 5 != 0, false, entity_id() % 4 != 0};
+        }
+        Vec2F position() const override {
+            return {float(1000 + entity_id() % 32), 1000};
+        }
+        RectF meta_bound_box() const override {
+            return {-1, -1, 1, 1};
+        }
+    };
+    auto count = static_cast<EntityId>(state.range(0));
+    EntityMap map({2048, 2048}, 1, count);
+    auto cleanup = make_scope_exit([&] {
+        for (auto id : map.entity_ids())
+            if (auto closed = map.remove_entity(id)->uninit(); !closed)
+                session.fail(state, closed.error());
+        if (auto closed = (*world)->close(); !closed)
+            session.fail(state, closed.error());
+    });
+    for (EntityId id = 1; id <= count; ++id) {
+        auto entity = std::make_shared<Participant>(session.root);
+        if (auto init = entity->init(**world, id, EntityMode::Master); !init)
+            return session.fail(state, init.error());
+        if (auto added = map.add_entity(entity); !added)
+            return session.fail(state, added.error());
+    }
+    using C = EntityMap::Capability;
+    RectF bounds(995, 995, 1040, 1005);
+    auto scan = [&](bool reference) {
+        std::array<std::uint64_t, 4> digest{};
+        for (std::size_t i = 0; i != digest.size(); ++i) {
+            auto record = [&](EntityHandle h, auto const&) -> std::expected<void, StarException> {
+                if (!reference || (i % 2 == 0 ? h.id % 3 : i == 1 ? h.id % 4 : h.id % 5))
+                    digest[i] = digest[i] * 31 + h.id;
+                return {};
+            };
+            auto filter = reference    ? C::Any
+                          : i % 2 == 0 ? C::Actor
+                          : i == 1     ? C::DamageReceiver
+                                       : C::Damage;
+            auto result = i < 2 ? map.for_each_live_in(bounds, record, filter)
+                                : map.for_each_live(record, {}, filter);
+            if (!result)
+                session.fail(state, result.error());
+        }
+        return digest;
+    };
+    auto batches =
+        parallel ? session.root.simulation_batches().shared_world() : SimulationBatches{};
+    EntityMap::MotionUpdate motion{1.f / 60, batches, (*world)->geometry()};
+    auto expected = scan(true);
+    if (scan(false) != expected || scan(false) != expected)
+        return session.fail(state, "Invalid activity or spatial order");
+    for (auto _ : state) {
+        state.PauseTiming();
+        if (auto added = map.add_entity(map.remove_entity(1)); !added)
+            return session.fail(state, added.error());
+        expected = scan(true);
+        state.ResumeTiming();
+        if (auto updated = map.update_by_type({}, motion); !updated)
+            return session.fail(state, updated.error());
+        if (scan(false) != expected)
+            return session.fail(state, "Stale or reordered system wave");
+    }
+    state.SetItemsProcessed(state.iterations() * count);
+}
+
 // A hundred independent cells: one receiver and nine potential emitters per
 // cell. Both paths use DamageManager, including team checks and group expiry.
 void benchmark_damage_density(benchmark::State& state, BenchmarkSession& session, bool filtered) {
@@ -2832,6 +2913,15 @@ int main(int argc, char** argv) {
             ->Arg(8)
             ->Arg(64)
             ->Iterations(4096);
+    for (bool parallel : {false, true})
+        benchmark::RegisterBenchmark(parallel ? "Game/SystemWave/Shared" : "Game/SystemWave/Serial",
+                                     [&, parallel](benchmark::State& state) {
+                                         benchmark_system_wave(state, session, parallel);
+                                     })
+            ->Arg(2048)
+            ->Arg(8192)
+            ->Iterations(12)
+            ->UseRealTime();
     for (bool indexed : {false, true})
         benchmark::RegisterBenchmark(indexed ? "Game/Activity/Indexed" : "Game/Activity/Exhaustive",
                                      [&, indexed](benchmark::State& state) {

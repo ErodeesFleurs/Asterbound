@@ -656,8 +656,8 @@ private:
     highlight_settings_(std::shared_ptr<Assets const> const& assets,
                         HighlightSettings<count>& cached, std::array<String, count> const& keys);
 
-    // Display history and frame scratch are owned by the logic thread. Only a
-    // prepared lighting frame crosses to the worker. Events are drained on ticks.
+    // Display history and events stay on the logic thread. Workers prepare
+    // lighting and display intervals without accessing live entities.
     class WorldPresentation {
     public:
         explicit WorldPresentation(Root& root);
@@ -744,6 +744,14 @@ private:
         gather_tiles_(WorldServices const& services, ContentSnapshot const& content,
                       ClientScene const& scene);
 
+        struct DisplayInterval {
+            EntityHandle handle;
+            std::uint64_t epoch;
+            Vec2F previous;
+            Vec2F current;
+            float distanceSquared = 0;
+        };
+        std::vector<DisplayInterval> intervals_;
         std::uint64_t lightingContentPublication_ = 0;
         List<LightSource> gatherLights_;
         HighlightSettings<1> inspectionFlickerSettings_;

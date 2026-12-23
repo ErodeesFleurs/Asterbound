@@ -7,6 +7,7 @@ import star.damage_manager;
 import star.damage_types;
 import star.byte_array;
 import star.client_context;
+import star.content_runtime;
 import star.data_stream;
 import star.data_stream_devices;
 import star.status_types;
@@ -31,8 +32,11 @@ import star.net_packets;
 import star.particle;
 import star.physics_entity;
 import star.poly;
+import star.projectile;
+import star.projectile_database;
 import star.rect;
 import star.root;
+import star.simulation_batches;
 import star.sky;
 import star.string;
 import star.test_universe;
@@ -1117,6 +1121,141 @@ const GameTestRegistration MOVING_PERCEPTION(
         line = map.entity_line_query({1, 1024}, {5, 1024});
         ASSERT_TRUE(line);
         EXPECT_NE(std::ranges::find(*line, actors[4]), line->end());
+    });
+
+const GameTestRegistration PREPARED_WINDOWS(
+    "EntityMap", "JoinedPerceptionAndDamageRespectSeamsReentryAndReplacement",
+    [](GameTest& fixture) {
+        auto world = damage_world(fixture.root());
+        ASSERT_TRUE(world);
+        auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
+        Trace trace;
+        struct Participant final : TickEntity {
+            using TickEntity::TickEntity;
+            EntityType entity_type() const override {
+                return entity_id() % 3 ? EntityType::Monster : EntityType::Stagehand;
+            }
+            TickActivity tick_activity() const noexcept override {
+                return {entity_id() % 5 != 0, false, entity_id() % 4 != 0};
+            }
+        };
+        using C = EntityMap::Capability;
+        EntityMap map({2048, 2048}, 1, 4096);
+        auto cleanup = make_scope_exit([&] {
+            for (auto id : map.entity_ids())
+                EXPECT_TRUE(map.remove_entity(id)->uninit());
+        });
+        auto make = [&](EntityId id, float x) {
+            auto entity = std::make_shared<Participant>(fixture.root(), trace, TeamType::Friendly);
+            entity->center[0] = x;
+            EXPECT_TRUE(entity->init(**world, id, EntityMode::Master));
+            EXPECT_TRUE(map.add_entity(entity));
+            return entity;
+        };
+        for (EntityId id = 1; id <= 2048; ++id)
+            make(id, id % 2 ? 2047 : 3);
+        auto const owner = std::this_thread::get_id();
+        RectF bounds(0, 1023, 2, 1025);
+        auto scan = [&](C required, bool spatial, bool exhaustive) {
+            std::vector<EntityHandle> result;
+            auto collect = [&](EntityHandle handle,
+                               auto const& entity) -> std::expected<void, StarException> {
+                auto active = entity->tick_activity();
+                if (required == C::Actor ? is_actor_type(entity->entity_type())
+                    : spatial            ? active.hitTarget
+                                         : active.damage)
+                    result.push_back(handle);
+                else
+                    EXPECT_TRUE(exhaustive);
+                return {};
+            };
+            auto capability = exhaustive ? C::Any : required;
+            EXPECT_TRUE(spatial ? map.for_each_live_in(bounds, collect, capability)
+                                : map.for_each_live(collect, {}, capability));
+            return result;
+        };
+        auto check = [&] {
+            for (bool spatial : {true, false})
+                for (auto capability : {C::Actor, spatial ? C::DamageReceiver : C::Damage})
+                    EXPECT_EQ(scan(capability, spatial, false), scan(capability, spatial, true));
+        };
+        check();
+        check();
+        // Invalidate the two global views and force the motion job into
+        // the same wave. The detached shot is the sequential reference.
+        auto db = fixture.root().content().get<ProjectileDatabase>();
+        ASSERT_TRUE(db);
+        Json options = JsonObject{{"scripts", JsonArray{}},
+                                  {"periodicActions", JsonArray{}},
+                                  {"acceleration", 4.f},
+                                  {"movementSettings", JsonObject{{"collisionEnabled", false},
+                                                                  {"gravityEnabled", false},
+                                                                  {"frictionEnabled", false}}}};
+        std::shared_ptr<Projectile> reference;
+        auto release = make_scope_exit([&] {
+            if (reference)
+                EXPECT_TRUE(reference->uninit());
+        });
+        for (EntityId id = 3072; id <= 4096; ++id) {
+            auto shot = (*db)->create_projectile("grenade", options);
+            ASSERT_TRUE(shot);
+            (*shot)->set_initial_position({2047.99f, 800});
+            (*shot)->set_initial_velocity({4, 2});
+            ASSERT_TRUE((*shot)->init(**world, id, EntityMode::Master));
+            if (id == 3072)
+                reference = *shot;
+            else
+                ASSERT_TRUE(map.add_entity(*shot));
+        }
+        constexpr float DT = 1.f / 60;
+        ASSERT_TRUE(reference->update(DT, 1));
+        EntityMap::MotionUpdate motion{DT, fixture.root().simulation_batches(),
+                                       (*world)->geometry()};
+        bool first = true;
+        auto update = map.update_by_type(
+            [&](EntityHandle handle, auto const& entity) -> std::expected<void, StarException> {
+                EXPECT_EQ(std::this_thread::get_id(), owner);
+                if (std::exchange(first, false))
+                    check();
+                if (handle.id == 4096)
+                    return entity->update(DT, 1);
+                return {};
+            },
+            motion);
+        ASSERT_TRUE(update) << update.error().what();
+        EXPECT_EQ(map.entity(4096)->position(), reference->position());
+        auto before = scan(C::Actor, true, false);
+        ASSERT_GT(before.size(), 256u);
+        auto victim = before.back();
+        std::vector<EntityHandle> outer;
+        ASSERT_TRUE(map.for_each_live_in(
+            bounds,
+            [&](EntityHandle handle, auto const&) -> std::expected<void, StarException> {
+                outer.push_back(handle);
+                if (outer.size() == 1) {
+                    EXPECT_TRUE(map.remove_entity(victim)->uninit());
+                    make(victim.id, 3);
+                    EXPECT_NE(map.handle(victim.id), victim);
+                    check();
+                    if (auto nested = map.update_by_type({}, motion); !nested)
+                        return nested;
+                    check();
+                }
+                return {};
+            },
+            C::Actor));
+        before.pop_back();
+        EXPECT_EQ(outer, before);
+        // A spatial edit without a membership change must invalidate both
+        // prepared windows, then restore the closed seam on the return trip.
+        auto moving = make(2051, 2047);
+        for (float x : {99.f, 2047.f}) {
+            moving->center[0] = x;
+            ASSERT_TRUE(map.update_by_type({}, motion));
+            check();
+            auto receivers = scan(C::DamageReceiver, true, false);
+            EXPECT_EQ(std::ranges::contains(receivers, map.handle(2051)), x == 2047.f);
+        }
     });
 
 const GameTestRegistration SHARED_PERCEPTION(

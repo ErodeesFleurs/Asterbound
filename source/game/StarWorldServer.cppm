@@ -677,9 +677,14 @@ private:
             using WindowKey = std::pair<Vec2I, Vec2I>;
             HashMap<WindowKey, std::shared_ptr<Window const>> windows;
             HashMap<SmallList<WindowKey, 2>, Candidates> views;
+            struct DepartureQuery {
+                HashMap<EntityId, std::uint64_t> const& versions;
+                HashSet<EntityId>& ids;
+            };
             [[nodiscard]] std::expected<std::reference_wrapper<Candidates const>, StarException>
             visible_entities(EntityMap& entities, List<RectI> const& regions,
-                             std::shared_ptr<Visibility const> const& previous);
+                             std::shared_ptr<Visibility const> const& previous,
+                             std::optional<DepartureQuery> departures = {});
             HashMap<
                 NetCompatibilityRules,
                 HashMap<EntityId, std::pair<std::shared_ptr<EntityCreatePacket>, std::uint64_t>>>

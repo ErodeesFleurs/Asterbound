@@ -93,6 +93,13 @@ import star.world_client;
 namespace Star {
 
 namespace {
+enum class DisplayJob { Speeds, Intervals, Count };
+constexpr SystemGraph<DisplayJob> DISPLAY_GRAPH{
+    {DisplayJob::Speeds, 0, resources<TickResource::Motion>, resources<TickResource::DisplaySpeeds>,
+     SystemThread::Worker},
+    {DisplayJob::Intervals, 0, resources<TickResource::Presentation>,
+     resources<TickResource::DisplayIntervals>, SystemThread::Worker}};
+
 std::optional<std::reference_wrapper<Directives const>>
 select_directive(std::shared_ptr<VisitableWorldParameters const> const& parameters,
                  EntityId entityId) {
@@ -269,23 +276,80 @@ std::expected<void, StarException>
 WorldClient::WorldPresentation::finish_update(EntityMap& entities, WorldGeometry const& geometry,
                                               float dt, SimulationBatches batches) {
     auto& registry = entities.registry();
-    registry.refresh_speeds<EntityPresentation, &EntityPresentation::speed>(batches);
-    return registry.each_registered<EntityPresentation>(
-        [&](Entity& entity, EntityPresentation& state) {
-            if (state.continues(entity) && !state.unchanged()) {
-                // Script-authored setPosition/translate may be continuous movement.
-                // Only unusually large unmarked corrections snap; high-speed entities
-                // retain an allowance derived from their actual velocity.
-                // Non-mobile registrations retain the default zero speed.
-                float continuityDistance = std::max(8.0f, 4.0f * dt * state.speed);
-                if (!state.position.finish(entity.position(), geometry, continuityDistance)) {
+    auto publish = [&](std::span<DisplayInterval const> prepared) {
+        return registry.each_registered<EntityPresentation>(
+            [&](EntityHandle handle, Entity& entity, EntityPresentation& state) {
+                if (!state.continues(entity) || state.unchanged())
+                    return;
+                // Script-authored movement can be continuous. Only unusually large
+                // corrections snap, with extra allowance for high-speed entities.
+                float limit = std::max(8.0f, 4.0f * dt * state.speed);
+                bool continuous;
+                if (!prepared.empty() && prepared.front().handle == handle &&
+                    prepared.front().epoch == state.epoch) {
+                    auto const& interval = prepared.front();
+                    prepared = prepared.subspan(1);
+                    continuous = !(interval.distanceSquared > limit * limit);
+                    state.position.current = interval.current;
+                    if (!continuous)
+                        state.position.previous = interval.current;
+                } else {
+                    continuous = state.position.finish(entity.position(), geometry, limit);
+                }
+                if (!continuous) {
                     entity.reset_presentation();
                     state.epoch = entity.presentation_epoch();
                     state.continuous = false;
                 }
                 state.acknowledge();
-            }
+            });
+    };
+
+    if (!registry.dense_speeds(batches)) {
+        registry.refresh_speeds<EntityPresentation, &EntityPresentation::speed>();
+        return publish({});
+    }
+
+    // The display pose may differ from the controller (e.g. a seated actor).
+    // Sample virtual getters on the owner. Leave tracked tiles, births and
+    // discontinuities on the direct path; no geometry cursor is consumed here.
+    auto intervals = std::move(intervals_);
+    auto release = make_scope_exit([&] { intervals_ = std::move(intervals); });
+    intervals.clear();
+    auto rows = registry.motion().handles().size();
+    if (rows > intervals.capacity())
+        intervals.reserve(std::max(rows, 2 * intervals.capacity()));
+    registry.each_attached<EntityPresentation>(
+        [&](EntityHandle handle, Entity const& entity, EntityPresentation const& state) {
+            if (!state.geometry && state.epoch && *state.epoch == entity.presentation_epoch())
+                intervals.push_back(
+                    {handle, *state.epoch, state.position.previous, entity.position()});
         });
+
+    auto prepare = [&](std::size_t words, auto& project) {
+        auto compute = [&project, words, &geometry, samples = std::span(intervals)](
+                           DisplayJob job) -> std::expected<void, StarException> {
+            if (job == DisplayJob::Speeds)
+                return project(0, words, 0);
+            for (auto& sample : samples)
+                sample.distanceSquared =
+                    geometry.diff(sample.current, sample.previous).magnitude_squared();
+            return {};
+        };
+        // A mass reset or birth may leave little interval work despite a
+        // dense velocity mask. Do not wake a helper for that tail.
+        if (intervals.size() < 4096) {
+            if (auto result = compute(DisplayJob::Speeds); !result)
+                return result;
+            return compute(DisplayJob::Intervals);
+        }
+        return DISPLAY_GRAPH.run(batches.shared_world(), compute);
+    };
+    if (auto result = registry.project_speeds<EntityPresentation, &EntityPresentation::speed>(
+            prepare);
+        !result)
+        return result;
+    return publish(intervals);
 }
 
 WorldClient::EntityRenderSample

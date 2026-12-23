@@ -63,6 +63,12 @@ enum class TickResource : std::uint32_t {
     EnvironmentSamples,
     ContactCandidates,
     FlightState,
+    ActorView,
+    DamageView,
+    Visibility,
+    Departures,
+    DisplaySpeeds,
+    DisplayIntervals,
     Count
 };
 
@@ -99,7 +105,9 @@ struct SystemGraph {
         constexpr auto outputs =
             resources<TickResource::Plans, TickResource::Entries, TickResource::Classification,
                       TickResource::LocalBounds, TickResource::EnvironmentSamples,
-                      TickResource::ContactCandidates>;
+                      TickResource::ContactCandidates, TickResource::ActorView,
+                      TickResource::DamageView, TickResource::Visibility, TickResource::Departures,
+                      TickResource::DisplaySpeeds, TickResource::DisplayIntervals>;
         return !node.callbacks && node.writes && !(node.writes & ~outputs) &&
                !(node.reads & resources<TickResource::World, TickResource::Scripts,
                                         TickResource::Network, TickResource::Storage>);
@@ -163,24 +171,40 @@ struct SystemGraph {
         };
     }
 
+    // Omitted worker outputs are already current or not required this turn.
+    // Compact within each wave, never across a hazard or an owner barrier. A
+    // lone remaining system can use the full batch budget for its own ranges.
     [[nodiscard]] std::expected<void, StarException> run(SimulationBatches batches, auto&& compute,
-                                                         std::stop_token stop = {}) const {
+                                                         std::stop_token stop = {},
+                                                         std::uint32_t activeWorkers = ~0u) const {
         for (std::size_t w = 0; w < waves; ++w) {
-            auto count = offsets[w + 1] - offsets[w];
-            if (count == 1 || !batches.parallel(count, 1)) {
-                for (auto i = offsets[w]; i < offsets[w + 1]; ++i) {
+            std::array<Phase, SimulationBatches::MAX_PARTITIONS> selected;
+            auto jobs = std::span(order).subspan(offsets[w], offsets[w + 1] - offsets[w]);
+            if (activeWorkers != ~0u && worker_wave(w)) {
+                std::size_t n = 0;
+                for (auto job : jobs)
+                    if (activeWorkers & bit(job))
+                        selected[n++] = job;
+                jobs = std::span(selected).first(n);
+            }
+            auto count = jobs.size();
+            if (count <= 1 || !batches.parallel(count, 1)) {
+                for (auto job : jobs) {
                     if (stop.stop_requested())
                         return std::unexpected(StarException("Simulation wave cancelled"));
-                    if (auto result = compute(order[i]); !result)
+                    if (auto result = compute(job); !result)
                         return result;
                 }
                 continue;
             }
+            // A wave fits in MAX_PARTITIONS; grain one assigns exactly one job per slot.
+            auto dispatch = [&](std::size_t slot, std::size_t, std::size_t) {
+                return compute(jobs[slot]);
+            };
             // Two jobs have no later helper to suppress on failure. Both
             // are joined before error selection, with slot zero taking priority.
             if (count == 2) {
-                if (auto result = batches.run(count, 1, partition(w, std::ref(compute)), stop);
-                    !result)
+                if (auto result = batches.run(count, 1, dispatch, stop); !result)
                     return result;
                 continue;
             }
@@ -189,7 +213,7 @@ struct SystemGraph {
                               std::size_t slot) -> std::expected<void, StarException> {
                 if (slot > cutoff.load(std::memory_order_relaxed))
                     return {};
-                auto result = partition(w, std::ref(compute))(first, end, slot);
+                auto result = dispatch(first, end, slot);
                 if (!result) {
                     auto limit = cutoff.load(std::memory_order_relaxed);
                     while (slot < limit &&

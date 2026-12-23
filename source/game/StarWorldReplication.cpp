@@ -39,6 +39,7 @@ import star.multi_array;
 import star.net_packets;
 import star.root;
 import star.simulation_batches;
+import star.simulation_graph;
 import star.sky;
 import star.tile_damage;
 import star.tile_sector_array;
@@ -465,7 +466,6 @@ WorldServer::WorldReplication::flush(WorldServer& world, ContentSnapshot const& 
         // only queues future generation and refreshes sector TTLs.
         if (world.generatingDungeon_)
             batch = Batch{};
-        batch.batches = world.motionBatches_;
         if (auto queued = queue_update(world, content, id, sendRemoteUpdates, regions, batch);
             !queued)
             return queued;
@@ -486,6 +486,7 @@ WorldServer::WorldReplication::queue_update(WorldServer& world, ContentSnapshot 
         return std::unexpected(std::move(result394.error()));
     auto const& clientInfo = result394->get();
     if (!batch.step) {
+        batch.batches = world.motionBatches_;
         batch.step = std::make_shared<StepUpdatePacket>(world.worldState_.elapsed());
         for (auto const& [id, sender] : clients)
             if (sender->pendingForward)
@@ -624,7 +625,7 @@ WorldServer::WorldReplication::queue_tiles_(ClientInfo& client, WorldStorage con
 
 auto WorldServer::WorldReplication::Batch::visible_entities(
     EntityMap& entities, List<RectI> const& regions,
-    std::shared_ptr<Visibility const> const& previous)
+    std::shared_ptr<Visibility const> const& previous, std::optional<DepartureQuery> departures)
     -> std::expected<std::reference_wrapper<Candidates const>, StarException> {
     // Window order determines hash insertion order, hence create order and
     // the prefix admitted under a remote observer's byte budget.
@@ -634,8 +635,26 @@ auto WorldServer::WorldReplication::Batch::visible_entities(
         key.emplace_back(region.min(), region.max());
     auto& view = views[key];
     auto serial = entities.spatial_revision();
-    if (view.visibility && view.checked == serial)
+    auto changed = [&](Visibility const& current) {
+        return departures && !departures->versions.empty() &&
+               (!previous || current.handles() != previous->handles());
+    };
+    auto collectDepartures = [&](Visibility const& current) {
+        // Keep the old set's reservation, insertion and erasure order without
+        // copying the version map's keys into a temporary list.
+        auto& [versions, ids] = *departures;
+        ids.reserve(versions.size());
+        for (auto id : versions.key_view())
+            ids.add(id);
+        for (auto handle : current.handles())
+            ids.remove(handle.id);
+    };
+    if (view.visibility && view.checked == serial) {
+        // Live owners are shared for this step, but admission is per observer.
+        if (view.visibility != previous && changed(*view.visibility))
+            collectDepartures(*view.visibility);
         return std::cref(view);
+    }
 
     // Reuse individual camera, player and presence queries even if another
     // window moved. Only a changed ordered set needs another union.
@@ -677,22 +696,60 @@ auto WorldServer::WorldReplication::Batch::visible_entities(
         next.windows.emplace_back(window);
     }
 
-    view.live.clear();
-    if (!same && regions.size() > 1) {
-        HashSet<std::shared_ptr<Entity>> combined;
+    // An invalidated union needs the original pointer-hash traversal, including
+    // overlap removal. Finish it on the owner before either reader starts.
+    bool const merge = !same && regions.size() > 1;
+    HashSet<std::shared_ptr<Entity>> combined;
+    if (merge) {
         for (auto const& window : next.windows)
             for (auto handle : window->handles)
                 combined.add(entities.resolve(handle));
-        view.live.assign(combined.begin(), combined.end());
-        next.merged.reserve(view.live.size());
-        for (auto const& entity : view.live)
+        next.merged.reserve(combined.size());
+        for (auto const& entity : combined)
             next.merged.push_back(entities.handle(entity->entity_id()));
-    } else {
-        auto const& handles = same ? previous->handles() : next.handles();
-        view.live.reserve(handles.size());
-        for (auto handle : handles)
-            view.live.push_back(entities.resolve(handle));
     }
+
+    auto const& current = same ? *previous : next;
+    auto const& handles = current.handles();
+    auto live = std::move(view.live);
+    live.clear();
+    live.reserve(handles.size());
+    auto resolve = [&] {
+        if (merge) {
+            for (auto const& entity : std::as_const(combined))
+                live.push_back(entity);
+        } else {
+            for (auto handle : handles)
+                live.push_back(std::as_const(entities).resolve(handle));
+        }
+    };
+    bool const diff = !same && changed(current);
+    constexpr std::size_t MIN_WAVE = 1024;
+    if (diff && handles.size() >= MIN_WAVE && departures->versions.size() >= MIN_WAVE) {
+        // Both jobs borrow frozen entries. No registry changes, entity calls,
+        // packet assembly or cursor writes until the world owner rejoins.
+        enum class Job { Departures, Resolve, Count };
+        using R = TickResource;
+        static constexpr SystemGraph<Job> graph{
+            {Job::Departures, 0, resources<R::Entries>, resources<R::Departures>,
+             SystemThread::Worker},
+            {Job::Resolve, 0, resources<R::Entries, R::Entities>, resources<R::Visibility>,
+             SystemThread::Worker}};
+        auto prepared = graph.run(batches, [&](Job job) -> std::expected<void, StarException> {
+            if (job == Job::Departures)
+                collectDepartures(current);
+            else
+                resolve();
+            return {};
+        });
+        if (!prepared)
+            return std::unexpected(std::move(prepared.error()));
+    } else {
+        resolve();
+        if (diff)
+            collectDepartures(current);
+    }
+    view.live = std::move(live);
     view.visibility = same ? previous : std::make_shared<Visibility>(std::move(next));
     view.checked = serial;
     return std::cref(view);
@@ -702,23 +759,20 @@ std::expected<void, StarException>
 WorldServer::WorldReplication::queue_entities_(ClientInfo& client, ContentSnapshot const& content,
                                                EntityMap& entities, bool sendRemoteUpdates,
                                                List<RectI> const& monitoringRegions, Batch& batch) {
-    auto selected = batch.visible_entities(entities, monitoringRegions, client.visibility);
+    HashSet<EntityId> departed;
+    auto selected = batch.visible_entities(entities, monitoringRegions, client.visibility,
+                                           Batch::DepartureQuery{client.clientSlavesNetVersion,
+                                                                 departed});
     if (!selected)
         return std::unexpected(std::move(selected.error()));
     auto const& current = selected->get().visibility;
     auto const& monitoredEntities = selected->get().live;
     // Subscription membership does not imply a successful create, or that
     // the entity's network fields are unchanged. Always run the cursor pass.
-    if (!client.clientSlavesNetVersion.empty() && current != client.visibility &&
-        (!client.visibility || current->handles() != client.visibility->handles())) {
-        auto departed = HashSet<EntityId>::from(client.clientSlavesNetVersion.keys());
-        for (auto const& entity : monitoredEntities)
-            departed.remove(entity->entity_id());
-        for (auto id : departed) {
-            client.outgoingPackets.push_back(
-                std::make_shared<EntityDestroyPacket>(id, ByteArray(), false));
-            client.clientSlavesNetVersion.remove(id);
-        }
+    for (auto id : departed) {
+        client.outgoingPackets.push_back(
+            std::make_shared<EntityDestroyPacket>(id, ByteArray(), false));
+        client.clientSlavesNetVersion.remove(id);
     }
     client.visibility = current;
 
