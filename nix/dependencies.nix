@@ -80,6 +80,15 @@ let
     })
   );
 
+  # The pinned nixpkgs still uses 0.8.3 and its cmake_unofficial directory.
+  xxhash = pkgs.xxhash.overrideAttrs (old: {
+    version = "0.8.4";
+    src = old.src.override {
+      hash = "sha256-YbWK23lU2/DiKQFPWioMHLgEt8vBtDpjBakT9ds3XpI=";
+    };
+    cmakeDir = "../build/cmake";
+  });
+
   # Test helpers have C++ interfaces too; using nixpkgs' shared gtest here
   # would introduce a second, incompatible C++ runtime into dependency tests.
   gtest = instrument (
@@ -383,6 +392,7 @@ in
     stdenv
     instrument
     mimalloc
+    xxhash
     gtest
     asterboundGtest
     gbenchmark

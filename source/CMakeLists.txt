@@ -455,7 +455,7 @@ target_link_libraries(star_core_dependencies INTERFACE mimalloc-static)
 
 # Only the headers are used: the engine and direct benchmark consumer inline
 # xxHash, including streaming state, without linking the package's library.
-find_package(xxHash 0.8.3 EXACT CONFIG REQUIRED)
+find_package(xxHash 0.8.4 EXACT CONFIG REQUIRED)
 get_target_property(
   STAR_XXHASH_INCLUDE_DIRS
   xxHash::xxhash

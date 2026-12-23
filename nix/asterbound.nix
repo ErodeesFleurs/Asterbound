@@ -20,7 +20,6 @@
   libogg,
   libvorbis,
   zstd,
-  xxhash,
   libopus,
   libsodium,
   sdl3,
@@ -55,6 +54,7 @@
 let
   inherit (dependencies)
     mimalloc
+    xxhash
     re2
     cpptrace
     qt6

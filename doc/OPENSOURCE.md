@@ -382,7 +382,7 @@ Historical PNG Reference Library License version 1:
 > OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 > SOFTWARE.
 
-[xxHash 0.8.3 by Yann Collet](https://github.com/Cyan4973/xxHash/tree/v0.8.3)
+[xxHash 0.8.4 by Yann Collet](https://github.com/Cyan4973/xxHash/tree/v0.8.4)
 --------------------------------------------------------------------------------
 The engine compiles the BSD-2-Clause `xxhash.h` inline. It does not link
 `libxxhash` or ship the separately licensed `xxhsum` program.
