@@ -513,13 +513,17 @@ TEST(CellularLightingParameters, InvalidConfigurationAndBoundsPreservePreviousSt
     reject("spreadMaxAir", 0);
     reject("spreadMaxObstacle", -1);
     reject("pointMaxAir", 0x1p31);
-    reject("pointMaxObstacle", std::numeric_limits<double>::infinity());
-    // Supply a runtime IEEE payload even in builds that assume finite FP operands.
-    volatile std::uint64_t nanBits = 0x7ff8000000000001ull;
-    Json nan = std::bit_cast<double>(std::uint64_t(nanBits));
-    auto payload = nan.as<double>();
-    ASSERT_TRUE(payload);
-    ASSERT_EQ(std::bit_cast<std::uint64_t>(*payload), std::uint64_t(nanBits));
+    // Supply runtime IEEE payloads even in builds that assume finite FP operands.
+    auto nonfinite = [](std::uint64_t bits) {
+        volatile std::uint64_t input = bits;
+        Json value = std::bit_cast<double>(std::uint64_t(input));
+        auto payload = value.as<double>();
+        EXPECT_TRUE(payload);
+        EXPECT_EQ(std::bit_cast<std::uint64_t>(payload.value_or(0.0)), bits);
+        return value;
+    };
+    reject("pointMaxObstacle", nonfinite(0x7ff0000000000000ull));
+    Json nan = nonfinite(0x7ff8000000000001ull);
     for (auto const& key : StringList{"pointMaxValue", "spreadMaxValue"}) {
         reject(key, nan);
         reject(key, -1);
