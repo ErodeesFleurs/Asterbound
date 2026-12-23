@@ -690,12 +690,7 @@ void LuaScriptUpdate::destroy() {
     if (auto stopped = host_.stop_threads(); !stopped)
         EmergencyLog::error("Error stopping Lua component threads: {}",
                             Star::output_exception(stopped.error(), true));
-    List<ThreadMessage> messages;
-    {
-        std::unique_lock locker(threadMessageMutex_, std::defer_lock);
-        lock_with_diagnostics(locker);
-        messages = std::move(threadMessages_);
-    }
+    auto messages = take_messages_();
     for (auto& message : messages) {
         if (auto failed = message.promise.cancel("Lua component destroyed"); !failed)
             EmergencyLog::error("Error settling destroyed Lua component message: {}",
@@ -774,7 +769,27 @@ RpcPromise<Json> LuaScriptUpdate::thread_pass_message(String const& thread, Stri
                                .args = args,
                                .promise = pair.second,
                                .trace = pair.first.trigger_trace()});
+    messagesPending_.store(true, std::memory_order_release);
     return pair.first;
+}
+
+List<LuaScriptUpdate::ThreadMessage> LuaScriptUpdate::take_messages_() {
+    std::unique_lock locker(threadMessageMutex_, std::defer_lock);
+    lock_with_diagnostics(locker);
+    messagesPending_.store(false, std::memory_order_release);
+    return std::exchange(threadMessages_, {});
+}
+
+bool LuaScriptUpdate::sleep_until_due_() {
+    // Only skip a quiet, current outer session. A reload, promise or worker
+    // message can change the period before this very tick consumes its phase.
+    if (host_.activeCalls_ || host_.initPending_ || !host_.context_ || !completions_.empty() ||
+        messagesPending_.load(std::memory_order_acquire) ||
+        (host_.luaRoot_ && host_.rootGeneration_ != host_.luaRoot_->generation()) ||
+        host_.publication_ != host_.content().publication())
+        return false;
+    (void)updatePeriodic_.tick();
+    return true;
 }
 
 std::expected<void, StarException> LuaScriptUpdate::drain_completions_() {
@@ -802,12 +817,7 @@ std::expected<void, StarException> LuaScriptUpdate::drain_completions_() {
 }
 
 std::expected<void, StarException> LuaScriptUpdate::drain_thread_messages_() {
-    List<ThreadMessage> messages;
-    {
-        std::unique_lock locker(threadMessageMutex_, std::defer_lock);
-        lock_with_diagnostics(locker);
-        messages = std::move(threadMessages_);
-    }
+    auto messages = take_messages_();
     std::optional<StarException> error;
     for (auto& message : messages) {
         EntityTraceScope parent(message.trace);
@@ -874,12 +884,7 @@ LuaScriptUpdate::add_threads_callbacks(LuaCallbacks& callbacks) {
     // Stop producers before draining, so child uninit cannot enqueue a late,
     // permanently pending parent message.
     auto stopped = host_.stop_threads();
-    List<ThreadMessage> messages;
-    {
-        std::unique_lock locker(threadMessageMutex_, std::defer_lock);
-        lock_with_diagnostics(locker);
-        messages = std::move(threadMessages_);
-    }
+    auto messages = take_messages_();
     std::optional<StarException> error;
     if (!stopped)
         error = std::move(stopped.error());

@@ -1580,6 +1580,22 @@ MessageResponseResult Object::receive_message(ConnectionId sendingConnection, St
 }
 
 std::expected<Json, StarException> Object::config_value(String const& name, Json const& def) const {
+    // A literal key can probe the live net map without converting the entire
+    // inventory/configuration override map to JSON. Keep path parsing and
+    // recursive object merges on the general path.
+    auto const& parameters = parameters_.base_map();
+    if (!name.empty() && std::ranges::none_of(name.utf8(), [](unsigned char c) {
+            return c >= 128 || c == '.' || c == '[';
+        })) {
+        auto entry = parameters.find(name);
+        if (entry == parameters.end() || entry->second.is_null()) {
+            if (auto orientation = current_orientation())
+                return json_merge_query_def(name, def, config_->config, orientation->config);
+            return json_merge_query_def(name, def, config_->config);
+        }
+        if (!entry->second.is_type(Json::Type::Object))
+            return entry->second;
+    }
     if (auto orientation = current_orientation())
         return json_merge_query_def(name, def, config_->config, orientation->config,
                                     parameters_.base_map());

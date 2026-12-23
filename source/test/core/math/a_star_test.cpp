@@ -296,6 +296,43 @@ TEST(AStar, ClosestFallbackUsesNodeOrderForEqualHeuristicsAndFiltersInvalidEnds)
     }
 }
 
+TEST(AStar, HashedSearchKeepsWinningPayloadAndOrderedValidationAcrossGrowth) {
+    struct ById {
+        std::size_t operator()(Node const& node) const {
+            return node.id;
+        }
+    };
+    std::vector<int> validated;
+    using Indexed = a_star::Search<Edge, Node, ById>;
+    Indexed search([](Node const& node, Node const&) { return node.id ? 1.0 : 2.0; },
+                   [](Node const& node, List<Edge>& edges) -> std::expected<void, StarException> {
+                       if (node.id == 0) {
+                           for (int id = 200; id > 0; --id)
+                               edges.push_back({10, node, Node(id, 1)});
+                           edges.push_back({1, node, Node(2, 9)});
+                       }
+                       return {};
+                   },
+                   [](Node const&) { return false; }, true,
+                   [&](Edge const& edge) {
+                       validated.push_back(edge.target.id);
+                       return edge.target.id != 1;
+                   });
+    ASSERT_TRUE(search.start(Node(0), Node(201)));
+    ASSERT_TRUE(search.explore(1));
+    auto copy = search;
+    ASSERT_TRUE(search.start(Node(1), Node(201)));
+    auto result = copy.explore();
+    ASSERT_TRUE(result);
+    EXPECT_EQ(*result, false);
+    std::vector<int> order(200);
+    std::iota(order.begin(), order.end(), 1);
+    EXPECT_EQ(validated, order);
+    ASSERT_TRUE(copy.result());
+    ASSERT_EQ(copy.result()->size(), 1u);
+    EXPECT_EQ(copy.result()->front().target, Node(2, 9));
+}
+
 TEST(AStar, LegacyClosedLimitAllowsEqualCountAndStopsOnlyAfterItIsExceeded) {
     for (unsigned limit : {0u, 1u}) {
         auto graph = std::make_shared<Graph>();

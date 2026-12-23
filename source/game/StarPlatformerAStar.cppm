@@ -108,9 +108,11 @@ private:
 
     struct Probe {
         RectI bounds;
-        bool blocked;
+        std::optional<bool> blocked;
+        std::optional<bool> grounded;
     };
-    mutable std::array<std::optional<Probe>, 16> solid_;
+    Probe& probe_(RectI const& bounds) const;
+    mutable std::array<std::optional<Probe>, 16> terrain_;
     mutable unsigned expanded_ = 0;
     bool submitted_ = false;
     bool started_ = false;
@@ -122,7 +124,11 @@ private:
     Vec2F searchTo_;
     ActorMovementParameters movementParams_;
     Parameters searchParams_;
-    std::optional<a_star::Search<Edge, Node>> astar_;
+    struct NodeHash {
+        std::size_t operator()(Node const& node) const noexcept;
+    };
+    using Search = a_star::Search<Edge, Node, NodeHash>;
+    std::optional<Search> astar_;
     std::optional<LocalBounds> localBounds_;
     mutable std::optional<RectF> standingBounds_;
 };

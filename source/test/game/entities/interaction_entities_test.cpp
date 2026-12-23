@@ -95,6 +95,17 @@ const GameTestRegistration
         ASSERT_TRUE((*object)->set_tile_position({126, 53}));
         ASSERT_TRUE((*object)->init(**world, 1, EntityMode::Master));
         auto releaseObject = make_scope_exit([&] { EXPECT_TRUE((*object)->uninit()); });
+        ASSERT_TRUE((*object)->eval_script(R"LUA(
+          object.setConfigParameter("ageItemsEvery", 0)
+          object.setConfigParameter("sample", {values = {false, 2}})
+          object.setConfigParameter("sample.values", "not a path")
+        )LUA"));
+        EXPECT_EQ((*object)->config_value("ageItemsEvery", 10), Json(0));
+        EXPECT_EQ((*object)->config_value("sample.values[0]", true), Json(false));
+        EXPECT_EQ((*object)->config_value("sample"),
+                  Json(JsonObject{{"values", JsonArray{false, 2}}}));
+        ASSERT_TRUE((*object)->eval_script("object.setConfigParameter('ageItemsEvery', nil)"));
+        EXPECT_EQ((*object)->config_value("ageItemsEvery", 17), Json(17));
         // A second insert must report the live binding, not the requested new ID.
         auto rejected = (*world)->add_entity(*object, 99);
         ASSERT_FALSE(rejected);
@@ -223,6 +234,16 @@ const GameTestRegistration ACTOR_PERCEPTION(
             assert(world.monsterQuery(origin, 5)[1] == 71)
             assert(#world.entities({includedTypes={'creature'}}) == 3)
             assert(#world.entityQuery(origin, 5, {includedTypes={'mobile'}}) == 4)
+            local all = world.entityLineQuery(origin, {4,1024}, {boundMode='MetaBoundBox'})
+            local actorsOnLine = world.entityLineQuery(origin, {4,1024},
+              {includedTypes={'creature'}, boundMode='MetaBoundBox'})
+            local expected = {}
+            for _, id in ipairs(all) do
+              if id ~= 73 then expected[#expected+1] = id end
+            end
+            assert(#expected == #all - 1 and #expected >= 2)
+            assert(table.concat(actorsOnLine, ',') == table.concat(expected, ','))
+            assert(#world.npcQuery(origin, 5, {includedTypes={'monster'}}) == 0)
             assert(world.entityAggressive(71) and not world.entityAggressive(72))
             assert(not world.entityCanDamage(71,72) and world.entityCanDamage(71,player))
             local chosen = world.entityQuery(origin, 5, {includedTypes={'monster'},callScript='choose'})

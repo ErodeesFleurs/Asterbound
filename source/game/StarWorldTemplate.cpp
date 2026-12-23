@@ -312,8 +312,7 @@ WorldTemplate::set_world_parameters(std::shared_ptr<VisitableWorldParameters con
 
 void WorldTemplate::set_world_layout(std::shared_ptr<WorldLayout> newLayout) {
     layout_ = std::exchange(newLayout, {});
-    std::lock_guard lock(blockCacheMutex_);
-    blockCache_.clear();
+    clear_block_cache_();
 }
 
 std::uint64_t WorldTemplate::world_seed() const {
@@ -398,14 +397,12 @@ WorldTemplate::find_sensible_player_start() const {
 
 void WorldTemplate::add_custom_terrain_region(PolyF poly) {
     append_custom_terrain_region_(std::move(poly), true);
-    std::lock_guard lock(blockCacheMutex_);
-    blockCache_.clear();
+    clear_block_cache_();
 }
 
 void WorldTemplate::add_custom_space_region(PolyF poly) {
     append_custom_terrain_region_(std::move(poly), false);
-    std::lock_guard lock(blockCacheMutex_);
-    blockCache_.clear();
+    clear_block_cache_();
 }
 
 void WorldTemplate::append_custom_terrain_region_(PolyF&& poly, bool solid) {
@@ -416,8 +413,7 @@ void WorldTemplate::append_custom_terrain_region_(PolyF&& poly, bool solid) {
 
 void WorldTemplate::clear_custom_terrains() {
     customTerrainRegions_.clear();
-    std::lock_guard lock(blockCacheMutex_);
-    blockCache_.clear();
+    clear_block_cache_();
 }
 
 std::expected<List<RectI>, StarException>
@@ -471,8 +467,7 @@ std::expected<void, StarException> WorldTemplate::add_biome_region(Vec2I const& 
                                                subBlockSelector, width);
         if (!added)
             return std::unexpected(std::move(added.error()));
-        std::lock_guard lock(blockCacheMutex_);
-        blockCache_.clear();
+        clear_block_cache_();
         return {};
     }
     return this->get_root_().logger().error("Cannot add biome region to non-terrestrial world!");
@@ -486,8 +481,7 @@ std::expected<void, StarException> WorldTemplate::expand_biome_region(Vec2I cons
         auto expanded = layout_->expand_biome_region(position, newWidth);
         if (!expanded)
             return std::unexpected(std::move(expanded.error()));
-        std::lock_guard lock(blockCacheMutex_);
-        blockCache_.clear();
+        clear_block_cache_();
         return {};
     }
     return this->get_root_().logger().error("Cannot expand biome region on non-terrestrial world!");
@@ -500,8 +494,7 @@ WorldTemplate::set_layer_environment_biome(Vec2I const& position) {
     auto changed = layout_->set_layer_environment_biome(position);
     if (!changed)
         return std::unexpected(std::move(changed.error()));
-    std::lock_guard lock(blockCacheMutex_);
-    blockCache_.clear();
+    clear_block_cache_();
     return {};
 }
 
@@ -1118,10 +1111,12 @@ std::expected<void, StarException> WorldTemplate::initialize_() {
     auto cacheSize = templateConfig_.get<std::int64_t>("blockCacheSize");
     if (!cacheSize)
         return std::unexpected(std::move(cacheSize.error()));
-    {
-        std::lock_guard lock(blockCacheMutex_);
-        blockCache_.set_capacity(*cacheSize);
-    }
+    // Preserve the total entry budget, including the LRU's minimum of one.
+    auto capacity = std::max<std::size_t>(1, *cacheSize);
+    auto stripes = capacity >= blockCaches_.size() ? blockCaches_.size() : std::size_t{1};
+    blockCacheMask_ = stripes - 1;
+    for (std::size_t i = 0; i < stripes; ++i)
+        blockCaches_[i].samples.set_capacity(capacity / stripes + (i < capacity % stripes));
     biomeTransitionThreshold_ = templateConfig_.get<float>("biomeTransitionThreshold", 0);
     surfaceCaveAttenuationDist_ = templateConfig_.get<float>("surfaceCaveAttenuationDist", 0);
     surfaceCaveAttenuationFactor_ = templateConfig_.get<float>("surfaceCaveAttenuationFactor", 1);
@@ -1298,16 +1293,26 @@ WorldTemplate::custom_terrain_weighting_(int x, int y) const {
                      1.0f - minimumDistance / customTerrainBlendSize_);
 }
 
+void WorldTemplate::clear_block_cache_() {
+    for (auto& cache : blockCaches_) {
+        std::lock_guard lock(cache.mutex);
+        cache.samples.clear();
+    }
+}
+
 std::expected<WorldTemplate::BlockInfo, StarException>
 WorldTemplate::get_block_info_(std::uint32_t x, std::uint32_t y) const {
     auto layout = layout_;
     if (!layout)
         return BlockInfo{};
 
+    // A full generation partition walks four adjacent columns. Neighbour
+    // probes in the same column stay local without serializing all readers.
+    auto& cache = blockCaches_[((x >> 2) ^ (y >> 5)) & blockCacheMask_];
     auto key = Vector<std::uint32_t, 2>(x, y);
     {
-        std::lock_guard lock(blockCacheMutex_);
-        if (auto cached = blockCache_.find_ref(key))
+        std::lock_guard lock(cache.mutex);
+        if (auto cached = cache.samples.find_ref(key))
             return cached->get();
     }
 
@@ -1317,8 +1322,8 @@ WorldTemplate::get_block_info_(std::uint32_t x, std::uint32_t y) const {
     {
         // Values are pure for an immutable template; publish this sample after
         // releasing compute so parallel readers do not hold the cache lock.
-        std::lock_guard lock(blockCacheMutex_);
-        (void)blockCache_.get(key, [&computed](auto const&) { return *computed; });
+        std::lock_guard lock(cache.mutex);
+        (void)cache.samples.get(key, [&computed](auto const&) { return *computed; });
     }
     return computed;
 }

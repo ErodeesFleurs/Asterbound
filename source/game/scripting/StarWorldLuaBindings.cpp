@@ -736,6 +736,16 @@ std::expected<LuaTable, StarException> EntityQuery::run(World& world, LuaEngine&
     auto geometry = world.geometry();
     auto batches = world.root().simulation_batches();
 
+    // Line traversal checks every live bound before filtering, even for actors.
+    // Only the actor view itself can discharge a complete creature mask.
+    constexpr bool typedActor = std::same_as<EntityT, Monster> || std::same_as<EntityT, Npc> ||
+                                std::same_as<EntityT, Player>;
+    bool const actorView = !lineQuery && (typedActor || (actorsOnly && !selector));
+    if (actorView && includedTypes && (*includedTypes)[std::to_underlying(EntityType::Monster)] &&
+        (*includedTypes)[std::to_underlying(EntityType::Npc)] &&
+        (*includedTypes)[std::to_underlying(EntityType::Player)])
+        includedTypes.reset();
+
     auto ownerAccepts = [&](EntityT& entity) -> std::expected<bool, StarException> {
         if (selector) {
             auto selectedResult = selector(entity);
@@ -825,18 +835,19 @@ std::expected<LuaTable, StarException> EntityQuery::run(World& world, LuaEngine&
     // The traversal pins each candidate through the callback, even on reentry.
     // Retain only accepted entities. Script selectors must run in encounter order
     // before geometry and may remove future candidates or fail mid-traversal.
-    bool const defer = !globalQuery && !selector && !callScript &&
-                       (boundMode != EntityBoundMode::MetaBoundBox || radiusQuery);
+    bool const testGeometry = !globalQuery &&
+                              (boundMode != EntityBoundMode::MetaBoundBox || radiusQuery);
+    bool const defer = testGeometry && !selector && !callScript;
     auto accepts = [&](Entity& entity) -> std::expected<bool, StarException> {
         auto typed = as_ref<EntityT>(entity);
         if (!typed)
             return false;
         auto accepted = ownerAccepts(typed->get());
-        if (!accepted || !*accepted || globalQuery || defer)
+        if (!accepted || !*accepted || !testGeometry || defer)
             return accepted;
         return geometryMatches(snapshotGeometry(entity));
     };
-    List<std::shared_ptr<Entity>> entities;
+    SmallList<std::shared_ptr<Entity>, 16> entities;
     auto collect =
         [&](std::shared_ptr<Entity> const& entity) -> std::expected<void, StarException> {
         auto accepted = accepts(*entity);
@@ -857,11 +868,11 @@ std::expected<LuaTable, StarException> EntityQuery::run(World& world, LuaEngine&
         return radiusQuery ? radiusQuery->first : Vec2F{};
     };
 
-    // An arbitrary native selector runs before includedTypes and can have
-    // side effects. callScript runs after the mask, in primary index order.
-    constexpr bool typedActor = std::same_as<EntityT, Monster> || std::same_as<EntityT, Npc> ||
-                                std::same_as<EntityT, Player>;
-    bool const actorView = typedActor || (actorsOnly && !selector);
+    // Project the sorted indices directly into Lua. Keep the same key/index
+    // type, input order and distance-only std::sort as sort_by_key for ties.
+    using DistanceIndex = std::pair<float, std::size_t>;
+    SmallList<DistanceIndex, 16> nearestKeys;
+    bool const nearest = order && *order == "nearest";
     if (globalQuery) {
         auto result =
             actorView ? world.for_each_actor({}, collect) : world.for_all_entities(collect);
@@ -885,15 +896,19 @@ std::expected<LuaTable, StarException> EntityQuery::run(World& world, LuaEngine&
         if (auto result = query(); !result)
             return std::unexpected(std::move(result.error()));
         if (defer) {
+            bool const needKeys = nearest && entities.size() > 1;
+            if (needKeys)
+                nearestKeys.reserve(entities.size());
+            auto const center = needKeys ? nearestCenter() : Vec2F{};
             auto kept = entities.begin();
-            auto keep = [&](auto current) {
+            auto keep = [&](auto current, float distance) {
+                if (needKeys)
+                    nearestKeys.emplace_back(distance, nearestKeys.size());
                 if (kept != current)
                     *kept = std::move(*current);
                 ++kept;
             };
             if (batches.parallel(entities.size(), ENTITY_QUERY_BATCH_GRAIN)) {
-                bool const nearest = order && *order == "nearest";
-                auto const center = nearest ? nearestCenter() : Vec2F{};
                 List<EntityQueryGeometrySnapshot> snapshots;
                 snapshots.reserve(entities.size());
                 for (auto const& entity : entities)
@@ -905,7 +920,7 @@ std::expected<LuaTable, StarException> EntityQuery::run(World& world, LuaEngine&
                         if (!match)
                             return std::unexpected(std::move(match.error()));
                         snapshots[i].matched = *match;
-                        if (nearest && *match)
+                        if (needKeys && *match)
                             snapshots[i].distance =
                                 geometry.diff(snapshots[i].position, center).magnitude();
                     }
@@ -915,76 +930,66 @@ std::expected<LuaTable, StarException> EntityQuery::run(World& world, LuaEngine&
                     !result)
                     return std::unexpected(std::move(result.error()));
                 auto current = entities.begin();
-                std::size_t keyCount = 0;
                 for (auto const& snapshot : snapshots) {
-                    if (snapshot.matched) {
-                        if (nearest)
-                            snapshots[keyCount++].distance = snapshot.distance;
-                        keep(current);
-                    }
+                    if (snapshot.matched)
+                        keep(current, snapshot.distance);
                     ++current;
-                }
-                entities.erase(kept, entities.end());
-                if (nearest) {
-                    sort_by_key(entities, [&, index = std::size_t{0}](auto const&) mutable {
-                        return snapshots[index++].distance;
-                    });
-                    order.reset();
                 }
             } else {
                 for (auto it = entities.begin(); it != entities.end(); ++it) {
-                    auto match = geometryMatches(snapshotGeometry(**it));
+                    auto snapshot = snapshotGeometry(**it);
+                    auto match = geometryMatches(snapshot);
                     if (!match)
                         return std::unexpected(std::move(match.error()));
                     if (*match)
-                        keep(it);
+                        keep(it, needKeys ? geometry.diff(snapshot.position, center).magnitude()
+                                          : 0.f);
                 }
-                entities.erase(kept, entities.end());
             }
+            entities.erase(kept, entities.end());
         }
     }
 
-    if (order) {
-        if (*order == "nearest") {
-            auto const nearestPosition = nearestCenter();
-            auto const orderGeometry = world.geometry();
-            if (!globalQuery && batches.parallel(entities.size(), DISTANCE_BATCH_GRAIN)) {
-                struct DistanceKey {
-                    Vec2F position;
-                    float distance;
-                };
-                List<DistanceKey> keys;
-                keys.reserve(entities.size());
-                for (auto const& entity : entities)
-                    keys.push_back({entity->position(), 0.f});
-                auto compute = [&](std::size_t first, std::size_t last,
-                                   std::size_t) -> std::expected<void, StarException> {
-                    for (auto i = first; i < last; ++i)
-                        keys[i].distance =
-                            orderGeometry.diff(keys[i].position, nearestPosition).magnitude();
-                    return {};
-                };
-                if (auto result = batches.run(keys.size(), DISTANCE_BATCH_GRAIN, compute); !result)
-                    return std::unexpected(std::move(result.error()));
-                // The existing key sort reads once in input order and determines tie order.
-                sort_by_key(entities, [&, index = std::size_t{0}](auto const&) mutable {
-                    return keys[index++].distance;
-                });
-            } else {
-                sort_by_key(entities, [&](auto const& entity) {
-                    return orderGeometry.diff(entity->position(), nearestPosition).magnitude();
-                });
-            }
-        } else if (*order == "random") {
-            world.services().random.shuffle(entities);
+    if (nearest && !defer && entities.size() > 1) {
+        // A later selector can move an earlier match. Only sample these keys
+        // once every callback (including nested queries) has returned.
+        auto const center = nearestCenter();
+        auto const orderGeometry = world.geometry();
+        nearestKeys.reserve(entities.size());
+        if (!globalQuery && batches.parallel(entities.size(), DISTANCE_BATCH_GRAIN)) {
+            List<Vec2F> positions;
+            positions.reserve(entities.size());
+            for (auto const& entity : entities)
+                positions.push_back(entity->position());
+            nearestKeys.resize(entities.size());
+            auto compute = [&](std::size_t first, std::size_t last,
+                               std::size_t) -> std::expected<void, StarException> {
+                for (auto i = first; i < last; ++i)
+                    nearestKeys[i] = {orderGeometry.diff(positions[i], center).magnitude(), i};
+                return {};
+            };
+            if (auto result = batches.run(positions.size(), DISTANCE_BATCH_GRAIN, compute); !result)
+                return std::unexpected(std::move(result.error()));
         } else {
+            for (auto const& entity : entities)
+                nearestKeys.emplace_back(orderGeometry.diff(entity->position(), center).magnitude(),
+                                         nearestKeys.size());
+        }
+    } else if (order && !nearest) {
+        if (*order != "random")
             return std::unexpected(
                 StarException(Star::format("Unsupported query order {}", order->view())));
-        }
+        world.services().random.shuffle(entities);
     }
 
     if (entities.size() > static_cast<std::size_t>(std::numeric_limits<int>::max()))
         return std::unexpected(LuaException("Too many entries for a Lua entity query table"));
+    if (nearestKeys.size() > 1) {
+        std::sort(nearestKeys.begin(), nearestKeys.end(),
+                  [](DistanceIndex const& a, DistanceIndex const& b) { return a.first < b.first; });
+        return engine.create_array_table(nearestKeys | std::views::transform(
+            [&](DistanceIndex const& key) { return entities[key.second]->entity_id(); }));
+    }
     return engine.create_array_table(
         entities | std::views::transform([](auto const& entity) { return entity->entity_id(); }));
 }
@@ -4401,18 +4406,16 @@ world_entity_callbacks::object_query(World& world, LuaEngine& engine, Vec2F cons
         objectName = std::move(name).value_or(String{});
     }
 
-    return lua_bindings::entity_query<Object>(world, engine, pos1, pos2, std::move(options),
-                                              [&objectName](Object& entity)
-                                                  -> std::expected<bool, StarException> {
-                                                  if (objectName.empty())
-                                                      return true;
-                                                  auto nameResult = entity.name();
-                                                  if (!nameResult)
-                                                      return std::unexpected(
-                                                          std::move(nameResult.error()));
-                                                  auto name = std::move(*nameResult);
-                                                  return name == objectName;
-                                              });
+    if (objectName.empty())
+        return lua_bindings::entity_query<Object>(world, engine, pos1, pos2, std::move(options));
+
+    auto matches = [&](Object& entity) -> std::expected<bool, StarException> {
+        auto name = entity.name();
+        if (!name)
+            return std::unexpected(std::move(name.error()));
+        return *name == objectName;
+    };
+    return lua_bindings::entity_query<Object>(world, engine, pos1, pos2, std::move(options), matches);
 }
 
 std::expected<LuaTable, StarException>

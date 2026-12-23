@@ -685,20 +685,30 @@ private:
             visible_entities(EntityMap& entities, List<RectI> const& regions,
                              std::shared_ptr<Visibility const> const& previous,
                              std::optional<DepartureQuery> departures = {});
-            HashMap<
-                NetCompatibilityRules,
-                HashMap<EntityId, std::pair<std::shared_ptr<EntityCreatePacket>, std::uint64_t>>>
-                creates;
             using Cursor = std::pair<EntityId, std::uint64_t>;
-            HashMap<NetCompatibilityRules,
-                    HashMap<ConnectionId, HashMap<List<Cursor>, std::shared_ptr<Packet>>>>
-                updates;
+            struct Advance {
+                EntityId id;
+                bool changed;
+                std::uint64_t from;
+                std::uint64_t to;
+            };
+            struct OwnerUpdates {
+                // The first observer's ordered writes, including empty deltas.
+                std::vector<Advance> advances;
+                std::shared_ptr<Packet> first;
+                HashMap<List<Cursor>, std::shared_ptr<Packet>> groups;
+            };
+            struct Protocol {
+                HashMap<EntityId, std::pair<std::shared_ptr<EntityCreatePacket>, std::uint64_t>>
+                    creates;
+                HashMap<Cursor, std::pair<ByteArray, std::uint64_t>> states;
+                OwnerUpdates server;
+                HashMap<ConnectionId, OwnerUpdates> forwarded;
+            };
+            HashMap<NetCompatibilityRules, Protocol> protocols;
             List<ConnectionId> forwarding;
             std::shared_ptr<Packet> step;
             HashMap<ServerTileSectorArray::Sector, std::shared_ptr<TileArrayUpdatePacket>> sectors;
-            HashMap<NetCompatibilityRules, HashMap<std::pair<EntityId, std::uint64_t>,
-                                                   std::pair<ByteArray, std::uint64_t>>>
-                netStates;
             std::shared_ptr<EntityFactory const> entityFactory;
         };
 

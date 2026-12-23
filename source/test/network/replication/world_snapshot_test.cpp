@@ -3276,6 +3276,83 @@ const GameTestRegistration WINDOW_SUBSCRIPTIONS(
         }
     });
 
+const GameTestRegistration PARTIAL_WINDOW_REENTRY(
+    "WorldSnapshot", "ReentrySplitsSharedDeltasAtMiddleAndTail", [](GameTest& fixture) {
+        auto& root = fixture.root();
+        auto created = create_scheduling_world(root);
+        ASSERT_TRUE(created);
+        auto& world = **created;
+        auto close = make_scope_exit([&] { EXPECT_TRUE(world.close()); });
+        constexpr ConnectionId A = MIN_CLIENT_CONNECTION_ID, B = A + 1, C = A + 2;
+        for (auto id : {A, B, C}) {
+            auto joined = world.add_client(id, SpawnTargetPosition(Vec2F(1024, 1024)), true);
+            ASSERT_TRUE(joined && *joined);
+            ASSERT_TRUE(
+                world.handle_incoming_packets(id,
+                                              {std::make_shared<WorldStartAcknowledgePacket>()}));
+            ASSERT_TRUE(world.get_outgoing_packets(id));
+        }
+        auto database = root.content().get<ProjectileDatabase>();
+        ASSERT_TRUE(database);
+        for (int i = 0; i < 3; ++i) {
+            auto shot =
+                (*database)->create_projectile("grenade", JsonObject{{"scripts", JsonArray{}}});
+            ASSERT_TRUE(shot);
+            (*shot)->set_initial_position({992.f + 32 * i, 1024});
+            (*shot)->set_initial_velocity({});
+            ASSERT_TRUE(world.add_entity(*shot));
+        }
+        List<RectI> const full{{976, 1008, 1072, 1040}};
+        ASSERT_TRUE(WorldServerTestAccess::snapshot_regions(world, {A, B, C}, full));
+        // Learn the actual wire order rather than relying on pointer hashes.
+        std::vector<EntityId> order;
+        auto initial = world.get_outgoing_packets(A);
+        ASSERT_TRUE(initial);
+        for (auto const& packet : *initial)
+            if (auto first = as<EntityCreatePacket>(packet))
+                order.push_back(first->entityId);
+        ASSERT_EQ(order.size(), 3u);
+        for (auto observer : {B, C}) {
+            ASSERT_TRUE(world.get_outgoing_packets(observer));
+            List<RectI> keep;
+            for (auto id : order)
+                if (id != order[observer - A])
+                    keep.push_back(RectI::with_center(Vec2I::floor(world.entity(id)->position()),
+                                                      {16, 16}));
+            ASSERT_TRUE(WorldServerTestAccess::snapshot_regions(world, {observer}, keep));
+            auto exits = world.get_outgoing_packets(observer);
+            ASSERT_TRUE(exits);
+            ASSERT_TRUE(std::ranges::any_of(*exits, [&](auto const& packet) {
+                auto exit = as<EntityDestroyPacket>(packet);
+                return exit && exit->entityId == order[observer - A];
+            }));
+        }
+        for (auto id : order)
+            as<Projectile>(world.entity(id))->movement_controller().set_velocity({8, 0});
+        ASSERT_TRUE(WorldServerTestAccess::snapshot_regions(world, {A, B, C}, full));
+        for (auto observer : {A, B, C}) {
+            auto packets = world.get_outgoing_packets(observer);
+            ASSERT_TRUE(packets);
+            bool created = false, updated = false;
+            for (auto const& packet : *packets) {
+                if (auto first = as<EntityCreatePacket>(packet)) {
+                    EXPECT_FALSE(created || updated);
+                    EXPECT_NE(observer, A);
+                    EXPECT_EQ(first->entityId, order[observer - A]);
+                    created = true;
+                } else if (auto delta = as<EntityUpdateSetPacket>(packet)) {
+                    EXPECT_FALSE(updated);
+                    EXPECT_EQ(created, observer != A);
+                    for (auto id : order)
+                        EXPECT_EQ(delta->deltas.contains(id),
+                                  observer == A || id != order[observer - A]);
+                    updated = true;
+                }
+            }
+            EXPECT_TRUE(updated);
+        }
+    });
+
 const GameTestRegistration LARGE_WINDOW_REPLACEMENT(
     "WorldSnapshot", "LargeWindowsRetireBeforeRecreatingAndKeepObserverOrder",
     [](GameTest& fixture) {

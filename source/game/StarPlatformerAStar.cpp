@@ -3,6 +3,7 @@ import star.format;
 import star.performance;
 import star.simulation_batches;
 import star.a_star;
+import star.hash;
 import star.list;
 import star.vector;
 import star.rect;
@@ -53,6 +54,15 @@ CollisionSet const COLLISION_ANY{CollisionKind::Null, CollisionKind::Platform,
                                  CollisionKind::Dynamic, CollisionKind::Slippery,
                                  CollisionKind::Block};
 
+std::size_t PathFinder::NodeHash::operator()(Node const& node) const noexcept {
+    auto hash = ValueHash<Vec2F>{}(node.position);
+    if (node.velocity)
+        hash_combine(hash, ValueHash<Vec2F>{}(*node.velocity));
+    // Grid-aligned floats share low mantissa bits. Fold in high bits for
+    // power-of-two buckets, keeping +0 and -0 equivalent.
+    return hash ^ (hash >> 16);
+}
+
 PathFinder::PathFinder(ConstructionKey, World& world, Vec2F searchFrom, Vec2F searchTo,
                        ActorMovementParameters movementParameters, Parameters searchParameters)
     : world_(world),
@@ -93,7 +103,7 @@ PathFinder::explore(std::optional<unsigned> maxExploreNodes) {
     Performance::Span timing(Performance::Metric::NavigationSearch);
     // No callbacks into scripts during a slice. Between slices, even in the
     // same tick, terrain may have been edited or a sector replaced.
-    for (auto& entry : solid_)
+    for (auto& entry : terrain_)
         entry.reset();
     expanded_ = 0;
     auto outcome = astar_->explore(maxExploreNodes);
@@ -161,7 +171,7 @@ std::expected<void, StarException> PathFinder::init_a_star_() {
     if (!roundedTo)
         return std::unexpected(std::move(roundedTo.error()));
     astar_.emplace(heuristicCostFn, neighborsFn, goalReachedFn, searchParams_.returnBest,
-                   std::optional<a_star::Search<Edge, Node>::ValidateEndFunction>{validateEndFn},
+                   std::optional<Search::ValidateEndFunction>{validateEndFn},
                    searchParams_.maxFScore, searchParams_.maxNodesToSearch);
     return astar_->start(Node{*roundedFrom, {}}, Node{*roundedTo, {}});
 }
@@ -691,18 +701,25 @@ std::expected<bool, StarException> PathFinder::valid_position_(Vec2F pos,
     return valid_position_(RectI::integral(*bounds));
 }
 
+PathFinder::Probe& PathFinder::probe_(RectI const& bounds) const {
+    auto hash = unsigned(bounds.x_min()) * 5u + unsigned(bounds.y_min());
+    auto& probe = terrain_[hash % terrain_.size()];
+    if (!probe || probe->bounds != bounds)
+        probe.emplace(Probe{bounds, {}, {}});
+    return *probe;
+}
+
 std::expected<bool, StarException> PathFinder::valid_position_(RectI const& tileBounds) const {
-    auto hash = unsigned(tileBounds.x_min()) * 5u + unsigned(tileBounds.y_min());
-    auto& probe = solid_[hash % solid_.size()];
-    if (probe && probe->bounds == tileBounds) {
+    auto& probe = probe_(tileBounds);
+    if (probe.blocked) {
         if (Performance::enabled)
             Performance::counter(Performance::Metric::NavigationCacheHit, 1);
-        return !probe->blocked;
+        return !*probe.blocked;
     }
     auto collision = world_.get().rect_tile_collision(tileBounds, COLLISION_SOLID);
     if (!collision)
         return std::unexpected(std::move(collision.error()));
-    probe = Probe{tileBounds, *collision};
+    probe.blocked = *collision;
     return !*collision;
 }
 
@@ -714,18 +731,24 @@ std::expected<bool, StarException> PathFinder::on_ground_(Vec2F pos, BoundBoxKin
 }
 
 std::expected<bool, StarException> PathFinder::on_ground_(RectI const& tileBounds) const {
-    RectI const groundRect = ground_collision_rect_(tileBounds);
-    auto insideObject = world_.get().rect_tile_collision(tileBounds, COLLISION_DYNAMIC);
+    auto& probe = probe_(tileBounds);
+    if (probe.grounded) {
+        if (Performance::enabled)
+            Performance::counter(Performance::Metric::NavigationCacheHit, 1);
+        return *probe.grounded;
+    }
+    auto const groundRect = ground_collision_rect_(tileBounds);
+    auto& world = world_.get();
+    auto insideObject = world.rect_tile_collision(tileBounds, COLLISION_DYNAMIC);
     if (!insideObject)
         return std::unexpected(std::move(insideObject.error()));
-    if (*insideObject)
-        return world_.get().rect_tile_collision(groundRect, COLLISION_FLOOR_ONLY);
-    auto grounded = world_.get().rect_tile_collision(groundRect, COLLISION_ANY);
-    if (!grounded)
-        return std::unexpected(std::move(grounded.error()));
-    if (*grounded)
-        return true;
-    return world_.get().rect_tile_collision(groundRect.translated(Vec2I(0, 1)), COLLISION_SOLID);
+    auto grounded =
+        world.rect_tile_collision(groundRect, *insideObject ? COLLISION_FLOOR_ONLY : COLLISION_ANY);
+    if (grounded && !*grounded && !*insideObject)
+        grounded = world.rect_tile_collision(groundRect.translated(Vec2I(0, 1)), COLLISION_SOLID);
+    if (grounded)
+        probe.grounded = *grounded;
+    return grounded;
 }
 
 std::expected<bool, StarException> PathFinder::on_solid_ground_(Vec2F pos) const {
@@ -941,7 +964,7 @@ void NavigationQueue::advance(SimulationBatches batches, std::span<RectF const> 
         };
         if (!dry(*start))
             continue;
-        for (auto& entry : f.solid_)
+        for (auto& entry : f.terrain_)
             entry.reset();
         for (unsigned i = 1; i <= grid.length; ++i) {
             for (int lane = -1; lane <= 1; ++lane) {

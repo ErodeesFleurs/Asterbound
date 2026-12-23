@@ -529,6 +529,39 @@ const GameTestRegistration DEFERRED_ACTOR_UPDATE(
         EXPECT_EQ(**paused, **last);
     });
 
+const GameTestRegistration
+    QUIET_SCRIPT_WAKE("LuaComponentLifecycle", "QuietTicksAdvancePhaseAndNoticeRootReplacement",
+                      [](GameTest& fixture) {
+                          auto root = LuaRoot::create(fixture.root());
+                          ASSERT_TRUE(root);
+                          LuaMessageScript component(fixture.root());
+                          ASSERT_TRUE(component.set_lua_root(*root));
+                          auto cleanup = make_scope_exit([&] { EXPECT_TRUE(component.uninit()); });
+                          ASSERT_TRUE(component.init());
+                          ASSERT_TRUE(component.eval<LuaValue>(R"LUA(
+          calls = 0
+          script.setUpdateDelta(3)
+          function update()
+            calls = calls + 1
+            return calls
+          end
+        )LUA"));
+                          auto tick = [&](std::optional<int> expected) {
+                              auto result = component.update<int>();
+                              ASSERT_TRUE(result) << result.error().what();
+                              EXPECT_EQ(*result, expected);
+                          };
+                          tick(1);
+                          tick({});
+                          tick({});
+                          tick(2);
+                          ASSERT_TRUE((*root)->restart());
+                          ASSERT_TRUE(component.update<int>());
+                          // Read the context directly; component.eval would itself trigger reload.
+                          ASSERT_TRUE(component.context());
+                          EXPECT_EQ(component.context()->eval<bool>("return calls == nil"), true);
+                      });
+
 const GameTestRegistration RELOAD_FIRST_MESSAGE(
     "LuaComponentLifecycle", "FirstMessageConsumesPendingReloadBeforeSelectingHandlers",
     [](GameTest& fixture) {

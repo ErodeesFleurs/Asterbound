@@ -776,41 +776,126 @@ WorldServer::WorldReplication::queue_entities_(ClientInfo& client, ContentSnapsh
     }
     client.visibility = current;
 
-    // An empty set is a heartbeat, not a missing update.
-    HashMap<ConnectionId, List<Batch::Cursor>> updates;
-    if (sendRemoteUpdates || client.local)
-        updates[SERVER_CONNECTION_ID];
-    for (auto id : batch.forwarding)
-        if (id != client.clientId)
-            updates[id];
-
     // Retirement is negotiated at the universe layer; it does not change entity bytes.
     auto netRules = client.clientState->net_compatibility_rules().with_sub_world_retirement(false);
+    auto& protocol = batch.protocols[netRules];
+    bool const sharing = clients.size() > 1;
+
+    struct Pending {
+        Batch::OwnerUpdates& shared;
+        std::shared_ptr<EntityUpdateSetPacket> packet;
+        List<Batch::Cursor> cursors;
+        std::size_t matched = 0;
+        bool diverged = false;
+
+        explicit Pending(Batch::OwnerUpdates& owner) : shared(owner) {}
+
+        EntityUpdateSetPacket& assembling(ConnectionId owner) {
+            if (!packet)
+                packet = std::make_shared<EntityUpdateSetPacket>(owner);
+            return *packet;
+        }
+
+        // Only a divergent observer needs the group index. Empty writes
+        // advanced its cursor but contribute no bytes to either key.
+        void diverge() {
+            auto prefix = [&](std::size_t count) {
+                List<Batch::Cursor> key;
+                for (std::size_t i = 0; i < count; ++i) {
+                    auto const& row = shared.advances[i];
+                    if (row.changed)
+                        key.emplace_back(row.id, row.from);
+                }
+                return key;
+            };
+            if (shared.groups.empty())
+                shared.groups.insert(prefix(shared.advances.size()), shared.first);
+            cursors = prefix(matched);
+            diverged = true;
+        }
+
+        bool replay(EntityId id, std::uint64_t& version) {
+            if (!shared.first || diverged)
+                return false;
+            if (matched < shared.advances.size()) {
+                auto const& row = shared.advances[matched];
+                if (row.id == id && row.from == version) {
+                    ++matched;
+                    version = row.to;
+                    return true;
+                }
+            }
+            diverge();
+            return false;
+        }
+    };
+
+    // Keep the original map insertion/iteration order for multiple senders.
+    // Populate the flat owner table before borrowing any of its entries.
+    bool const sendServer = sendRemoteUpdates || client.local;
+    Pending server(protocol.server);
+    HashMap<ConnectionId, Pending> updates;
+    if (!batch.forwarding.empty()) {
+        if (protocol.forwarded.empty())
+            for (auto id : batch.forwarding)
+                protocol.forwarded[id];
+        if (sendServer)
+            updates.try_emplace(SERVER_CONNECTION_ID, protocol.server);
+        for (auto id : batch.forwarding)
+            if (id != client.clientId)
+                updates.try_emplace(id, protocol.forwarded[id]);
+    }
+    auto recipient = [&](ConnectionId owner) -> std::optional<std::reference_wrapper<Pending>> {
+        if (batch.forwarding.empty()) {
+            if (sendServer && owner == SERVER_CONNECTION_ID)
+                return std::ref(server);
+            return {};
+        }
+        return updates.find_ref(owner);
+    };
     // Admit only a bounded prefix of new replicas per remote tick. Deferred
     // entities have no baseline; the next live view retries their full state.
     constexpr std::size_t CREATE_BUDGET = 4u << 20;
     std::size_t createBytes = 0;
-    auto& cache = batch.netStates[netRules];
+    auto& cache = protocol.states;
     for (auto const& monitoredEntity : monitoredEntities) {
         EntityId entityId = monitoredEntity->entity_id();
         auto owner = connection_for_entity(entityId);
         if (owner && *owner != client.clientId) {
             if (auto version = client.clientSlavesNetVersion.find_ref(entityId)) {
-                if (auto cursors = updates.find_ref(*owner)) {
+                if (auto pending = recipient(*owner)) {
+                    auto& update = pending->get();
+                    if (update.replay(entityId, version->get()))
+                        continue;
                     auto pair = std::make_pair(entityId, version->get());
-                    auto i = cache.find(pair);
+                    auto i = sharing ? cache.find(pair) : cache.end();
                     if (i == cache.end()) {
-                        auto result407 = monitoredEntity->write_net_state(version->get(), netRules);
-                        if (!result407)
-                            return std::unexpected(with_entity_context(std::move(result407.error()),
+                        auto written = monitoredEntity->write_net_state(pair.second, netRules);
+                        if (!written)
+                            return std::unexpected(with_entity_context(std::move(written.error()),
                                                                        *monitoredEntity,
                                                                        "writeNetState"));
-                        i = cache.insert(pair, std::move(*result407)).first;
+                        if (!sharing) {
+                            if (!written->first.empty())
+                                update.assembling(*owner).deltas[entityId] =
+                                    std::move(written->first);
+                            version->get() = written->second;
+                            continue;
+                        }
+                        i = cache.insert(pair, std::move(*written)).first;
                     }
-                    const auto& netState = i->second;
-                    if (!netState.first.empty())
-                        cursors->get().push_back(pair);
-                    version->get() = netState.second;
+                    auto const& [bytes, next] = i->second;
+                    if (!update.shared.first) {
+                        auto& advances = update.shared.advances;
+                        if (advances.empty() && *owner == SERVER_CONNECTION_ID)
+                            advances.reserve(client.clientSlavesNetVersion.size());
+                        advances.push_back({entityId, !bytes.empty(), pair.second, next});
+                        if (!bytes.empty())
+                            update.assembling(*owner).deltas[entityId] = bytes;
+                    } else if (!bytes.empty()) {
+                        update.cursors.push_back(pair);
+                    }
+                    version->get() = next;
                 }
             } else if ((client.local || createBytes < CREATE_BUDGET) &&
                        !monitoredEntity->master_only()) {
@@ -821,7 +906,7 @@ WorldServer::WorldReplication::queue_entities_(ClientInfo& client, ContentSnapsh
                     batch.entityFactory = std::move(*loaded);
                 }
 
-                auto& creates = batch.creates[netRules];
+                auto& creates = protocol.creates;
                 auto created = creates.find(entityId);
                 if (created == creates.end()) {
                     // A failed store must neither publish a partial create nor
@@ -861,10 +946,29 @@ WorldServer::WorldReplication::queue_entities_(ClientInfo& client, ContentSnapsh
         }
     }
 
-    for (auto&& [owner, cursors] : updates) {
+    auto publish = [&](ConnectionId owner, Pending& update) {
+        auto& shared = update.shared;
+        if (!shared.first) {
+            auto& packet = update.assembling(owner);
+            if (!client.local)
+                packet.prepare_snapshot(batch.batches);
+            if (sharing)
+                shared.first = update.packet;
+            client.outgoingPackets.push_back(std::move(update.packet));
+            return;
+        }
+        if (!update.diverged) {
+            if (update.matched == shared.advances.size()) {
+                client.outgoingPackets.push_back(shared.first);
+                return;
+            }
+            // A shorter sequence must not receive the first observer's suffix.
+            update.diverge();
+        }
         // Equal owner, protocol and ordered nonempty baselines imply identical
         // bytes. Never share mutable packet assembly with another observer.
-        auto& groups = batch.updates[netRules][owner];
+        auto& groups = shared.groups;
+        auto& cursors = update.cursors;
         auto group = groups.find(cursors);
         if (group == groups.end()) {
             auto packet = std::make_shared<EntityUpdateSetPacket>(owner);
@@ -875,6 +979,14 @@ WorldServer::WorldReplication::queue_entities_(ClientInfo& client, ContentSnapsh
             group = groups.insert(std::move(cursors), std::move(packet)).first;
         }
         client.outgoingPackets.push_back(group->second);
+    };
+    // An empty set is a heartbeat, not a missing update.
+    if (batch.forwarding.empty()) {
+        if (sendServer)
+            publish(SERVER_CONNECTION_ID, server);
+    } else {
+        for (auto&& [owner, update] : updates)
+            publish(owner, update);
     }
     return {};
 }

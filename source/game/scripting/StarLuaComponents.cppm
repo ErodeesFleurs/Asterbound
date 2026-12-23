@@ -268,7 +268,10 @@ private:
     Periodic updatePeriodic_;
     mutable float lastDt_;
     List<ThreadMessage> threadMessages_;
+    std::atomic<bool> messagesPending_{false};
     mutable std::recursive_mutex threadMessageMutex_;
+    List<ThreadMessage> take_messages_();
+    bool sleep_until_due_();
     StringMap<LuaFunction> threadMessageHandlers_;
 };
 
@@ -428,11 +431,15 @@ LuaScriptUpdate::update_with_deferred_arg(MakeArg&& makeArg) {
 template <typename Ret, bool deferred, typename... V>
 [[nodiscard]] std::expected<std::optional<Ret>, StarException>
 LuaScriptUpdate::update_(V&&... args) {
+    if (!updatePeriodic_.ready() && sleep_until_due_())
+        return std::optional<Ret>{};
     return host_.execute<Ret>(
         "update", LuaBaseComponent::Operation::Update, LuaBaseComponent::ErrorPolicy::KeepContext,
         [&]() -> std::expected<std::optional<Ret>, StarException> {
-            if (auto drained = drain_thread_messages_(); !drained)
-                return std::unexpected(std::move(drained.error()));
+            if (messagesPending_.load(std::memory_order_acquire)) {
+                if (auto drained = drain_thread_messages_(); !drained)
+                    return std::unexpected(std::move(drained.error()));
+            }
             if (!completions_.empty() && host_.activeCalls_ == 1) {
                 if (auto drained = drain_completions_(); !drained)
                     return std::unexpected(std::move(drained.error()));
@@ -441,8 +448,10 @@ LuaScriptUpdate::update_(V&&... args) {
             }
             if (!updatePeriodic_.tick())
                 return std::optional<Ret>{};
-            if (auto cleaned = host_.clean_threads(); !cleaned)
-                return std::unexpected(std::move(cleaned.error()));
+            if (!host_.threads_.empty()) {
+                if (auto cleaned = host_.clean_threads(); !cleaned)
+                    return std::unexpected(std::move(cleaned.error()));
+            }
             if constexpr (deferred)
                 return host_.template invoke<Ret>("update", std::invoke(std::forward<V>(args)...));
             else

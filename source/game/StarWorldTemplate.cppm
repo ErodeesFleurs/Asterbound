@@ -413,8 +413,13 @@ private:
 
     List<CustomTerrainRegion> customTerrainRegions_;
 
-    mutable HashLruCache<Vector<std::uint32_t, 2>, BlockInfo> blockCache_;
-    mutable std::mutex blockCacheMutex_;
+    struct BlockCache {
+        std::mutex mutex;
+        HashLruCache<Vector<std::uint32_t, 2>, BlockInfo> samples;
+    };
+    mutable std::array<BlockCache, 8> blockCaches_;
+    std::size_t blockCacheMask_ = 0;
+    void clear_block_cache_();
 };
 
 }  // namespace Star

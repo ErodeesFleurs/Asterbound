@@ -2154,9 +2154,17 @@ WorldGenerator::collect_micro_dungeon_trials_(WorldTemplate const& worldTemplate
                                               MicroDungeonProgress& progress) const {
     progress.queue = queuedPlacements_;
 
-    WorldTemplate::PotentialMicroDungeonItems scratch;
-    for (int x = sectorTiles.x_min(); x < sectorTiles.x_max(); ++x) {
-        for (int y = sectorTiles.y_min(); y < sectorTiles.y_max(); ++y) {
+    // Only sample immutable distributions here. Placement, callbacks, retries
+    // and queue settlement stay on the owner, after the complete ordered join.
+    GenerationTileRange range(sectorTiles);
+    std::array<List<MicroDungeonTrial>, SimulationBatches::MAX_PARTITIONS> partitions;
+    auto sample = [&](std::size_t first, std::size_t last,
+                      std::size_t slot) -> std::expected<void, StarException> {
+        WorldTemplate::PotentialMicroDungeonItems scratch;
+        auto& output = partitions[slot];
+        for (std::size_t i = first; i < last; ++i) {
+            auto position = range.at(i);
+            int x = position[0], y = position[1];
             auto potential = worldTemplate.potential_micro_dungeon_items_at(x, y, scratch);
             if (!potential)
                 return std::unexpected(std::move(potential.error()));
@@ -2165,7 +2173,7 @@ WorldGenerator::collect_micro_dungeon_trials_(WorldTemplate const& worldTemplate
                 return std::unexpected(std::move(validity.error()));
             auto appendValid = [&](std::size_t queueOrder) {
                 scratch.append_valid(*validity, [&](WorldTemplate::MicroDungeonItem&& item) {
-                    progress.trials.push_back({std::move(item), queueOrder});
+                    output.push_back({std::move(item), queueOrder});
                 });
             };
             appendValid(0);
@@ -2180,7 +2188,18 @@ WorldGenerator::collect_micro_dungeon_trials_(WorldTemplate const& worldTemplate
                 appendValid(index + 1);
             }
         }
-    }
+        return {};
+    };
+    auto batches = worldServer_.root().simulation_batches();
+    if (auto ran = batches.run(range.count(), GENERATION_TILE_GRAIN, sample); !ran)
+        return ran;
+    std::size_t total = 0;
+    for (auto const& part : partitions)
+        total += part.size();
+    progress.trials.reserve(total);
+    for (auto& part : partitions)
+        for (auto& trial : part)
+            progress.trials.push_back(std::move(trial));
 
     // Non-dungeon candidates must participate in this non-stable sort: their
     // equal keys can affect the order of otherwise indistinguishable anchors.

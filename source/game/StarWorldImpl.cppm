@@ -364,11 +364,42 @@ tile_is_occupied(std::shared_ptr<TileSectorArray> const& tileSectorArray,
     return tile.background != EMPTY_MATERIAL_ID;
 }
 
+// Small actor probes usually fit in one resident sector. Borrow the block
+// once, without allocating a traversal or rounding a partial edge sector up.
+// Only pure predicates may use this path: no mutations or nested callbacks.
+template <world_tile_array Tiles, typename Predicate>
+std::optional<bool> local_tile_match(Tiles const& tiles, RectI const& region, Predicate matches) {
+    constexpr auto SIDE = Tiles::SECTOR_SIZE;
+    auto size = tiles.size();
+    if (region.is_empty() || region.x_min() < 0 || region.y_min() < 0 ||
+        unsigned(region.x_max()) > size[0] || unsigned(region.y_max()) > size[1])
+        return {};
+    auto x = unsigned(region.x_min()), y = unsigned(region.y_min());
+    auto width = unsigned(region.width()), height = unsigned(region.height());
+    auto left = x % SIDE, bottom = y % SIDE;
+    if (width > 4 || height > 6 || left + width > SIDE || bottom + height > SIDE)
+        return {};
+    auto block = tiles.sector_array({x / SIDE, y / SIDE});
+    if (!block)
+        return {};
+    for (auto i = left; i < left + width; ++i)
+        for (auto j = bottom; j < bottom + height; ++j)
+            if (matches(block->get()(i, j)))
+                return true;
+    return false;
+}
+
 template <typename TileSectorArray>
 [[nodiscard]]
 std::expected<bool, StarException>
 rect_tile_collision(std::shared_ptr<TileSectorArray> const& tileSectorArray, RectI const& region,
                     CollisionSet const& collisionSet) {
+    if constexpr (world_tile_array<TileSectorArray>) {
+        if (auto hit = local_tile_match(*tileSectorArray, region, [&](auto const& tile) {
+                return is_colliding(tile.get_collision(), collisionSet);
+            }))
+            return *hit;
+    }
     return tileSectorArray
         ->tile_satisfies(region,
                          [&collisionSet](Vec2I const&, typename TileSectorArray::Tile const& tile)
@@ -486,22 +517,13 @@ std::expected<LiquidLevel, StarException> liquid_level(Tiles const& tiles, RectF
         return LiquidLevel();
 
     auto cells = RectI::integral(region);
-    // Small bodies normally touch only dry tiles. Probe directly, retaining
-    // the sector traversal's exact summation order for any wet footprint.
-    if (std::int64_t(cells.x_max()) - cells.x_min() <= 2 &&
-        std::int64_t(cells.y_max()) - cells.y_min() <= 2) {
-        bool dry = true;
-        for (int x = cells.x_min(); dry && x < cells.x_max(); ++x) {
-            for (int y = cells.y_min(); y < cells.y_max(); ++y) {
-                if (tiles.tile({x, y}).liquid.liquid != EMPTY_LIQUID_ID) {
-                    dry = false;
-                    break;
-                }
-            }
-        }
-        if (dry)
-            return LiquidLevel();
-    }
+    // Wet footprints must retain the sector traversal's exact summation order.
+    if (auto wet = local_tile_match(tiles, cells,
+                                    [](auto const& tile) {
+                                        return tile.liquid.liquid != EMPTY_LIQUID_ID;
+                                    });
+        wet && !*wet)
+        return LiquidLevel();
 
     float totalSpace = 0.0f;
     LiquidId firstId = EMPTY_LIQUID_ID;

@@ -237,6 +237,25 @@ static_assert(world_impl::collision_tile_source<ClientTileSectorArray>);
 static_assert(world_impl::collision_tile_source<ServerTileSectorArray>);
 static_assert(!world_impl::collision_tile_source<TileSectorArray<int, 2>>);
 
+TEST(TileSectorArrayTest, ActorRectangleHonorsPartialSectorsAndMissingRows) {
+    ClientTile air;
+    air.collision = CollisionKind::None;
+    auto tiles = std::make_shared<TileSectorArray<ClientTile, 4>>(Vec2U(6, 3), air);
+    tiles->load_default_sector({0, 0});
+    tiles->load_default_sector({1, 0});
+    CollisionSet const solids{CollisionKind::Block};
+    auto hit = [&](RectI region) { return world_impl::rect_tile_collision(tiles, region, solids); };
+    tiles->modify_tile({0, 1})->get().collision = CollisionKind::Block;
+    tiles->modify_tile({5, 2})->get().collision = CollisionKind::Block;
+    EXPECT_EQ(hit({4, 1, 6, 3}), true);
+    EXPECT_EQ(hit({4, 1, 6, 2}), false);
+    EXPECT_EQ(hit({5, 1, 7, 2}), true);
+    EXPECT_EQ(hit({-1, 2, 1, 4}), true);
+    EXPECT_EQ(hit({3, -1, 5, 1}), false);
+    tiles->unload_sector({1, 0});
+    EXPECT_EQ(hit({4, 1, 6, 3}), false);
+}
+
 TEST(TileSectorArrayTest, WrappedLineCollisions) {
     WorldGeometry geometry(16, 16);
     ClientTileSectorArray tiles(geometry.size());
@@ -267,8 +286,7 @@ TEST(TileSectorArrayTest, WrappedLineCollisions) {
     EXPECT_FLOAT_EQ((*reverse)->first[1], 4.5f);
 
     // Only the floored endpoint collides, even though the segment approaches its corner from above.
-    EXPECT_EQ(world_impl::line_tile_collision(geometry, tiles, {4.5f, 7.5f}, {5, 7}, solids),
-              true);
+    EXPECT_EQ(world_impl::line_tile_collision(geometry, tiles, {4.5f, 7.5f}, {5, 7}, solids), true);
     EXPECT_EQ(world_impl::line_tile_collision(geometry, tiles, {4.5f, 7.5f}, {4.75f, 7.25f},
                                               solids),
               false);
@@ -314,8 +332,8 @@ TEST(TileSectorArrayTest, NearCornerLineCollisions) {
     for (float direction : {1.0f, -1.0f}) {
         Vec2F const end(2 * direction, 2);
         EXPECT_EQ(world_impl::line_tile_collision(geometry, tiles, {0, 0}, end, solids), false);
-        EXPECT_EQ(world_impl::line_tile_collision(geometry, tiles, {0x1p-60f * direction, 0},
-                                                  end, solids),
+        EXPECT_EQ(world_impl::line_tile_collision(geometry, tiles, {0x1p-60f * direction, 0}, end,
+                                                  solids),
                   true);
     }
 }
@@ -355,8 +373,7 @@ TEST(InspectionSight, StopsAtFirstNonTargetTile) {
         auto collisions =
             world_impl::colliding_tiles_along_line(geometry, tiles, begin, end,
                                                    DEFAULT_COLLISION_SET,
-                                                   std::numeric_limits<std::size_t>::max(),
-                                                   true);
+                                                   std::numeric_limits<std::size_t>::max(), true);
         ASSERT_TRUE(collisions) << collisions.error().what();
         auto legacyBlocked = std::ranges::any_of(*collisions, [&](Vec2I const& collision) {
             return collision != position && !targetSpaces.contains(collision);
@@ -365,9 +382,8 @@ TEST(InspectionSight, StopsAtFirstNonTargetTile) {
         EXPECT_EQ(tiles.reads, listReads);
 
         tiles.reads = 0;
-        auto hit =
-            world_impl::line_tile_collision_excluding(geometry, tiles, begin, end, position,
-                                                      targetSpaces, DEFAULT_COLLISION_SET);
+        auto hit = world_impl::line_tile_collision_excluding(geometry, tiles, begin, end, position,
+                                                             targetSpaces, DEFAULT_COLLISION_SET);
         EXPECT_EQ(hit, blocked);
         EXPECT_EQ(tiles.reads, earlyReads);
     };
@@ -387,12 +403,12 @@ TEST(TileSectorArrayTest, WrappedCollisionCacheRebuild) {
     TileSectorArray<ServerTile, 4> tiles({12, 4});
     tiles.load_default_sector({0, 0});
     tiles.load_default_sector({2, 0});
-    ASSERT_TRUE(tiles.tile_eval({0, 0, 12, 4},
-                                [](Vec2I const&,
-                                   ServerTile& tile) -> std::expected<void, StarException> {
-                                    tile.update_collision(CollisionKind::Platform);
-                                    return {};
-                                }));
+    ASSERT_TRUE(
+        tiles.tile_eval({0, 0, 12, 4},
+                        [](Vec2I const&, ServerTile& tile) -> std::expected<void, StarException> {
+                            tile.update_collision(CollisionKind::Platform);
+                            return {};
+                        }));
     bool fail = false;
     int samples = 0;
     CollisionGenerator generator;
@@ -496,9 +512,8 @@ TEST(TileSectorArrayTest, SparseCollisionEditsRetryWithoutSamplingCleanGaps) {
     ASSERT_TRUE(world_impl::refresh_collision_cache(tiles, region, generator));
     for (Vec2I pos : {Vec2I(4, 4), Vec2I(4, 26), Vec2I(26, 4)}) {
         auto& tile = tiles.modify_tile(pos)->get();
-        tile.update_collision(tile.get_collision() == CollisionKind::Block
-                                  ? CollisionKind::None
-                                  : CollisionKind::Block);
+        tile.update_collision(tile.get_collision() == CollisionKind::Block ? CollisionKind::None
+                                                                           : CollisionKind::Block);
         world_impl::invalidate_collision_cache(tiles, RectI::with_size(pos, {1, 1}));
     }
     auto expected = generator.get_blocks(region);

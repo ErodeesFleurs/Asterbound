@@ -29,7 +29,9 @@ concept search_edge_for = search_node<Node> && std::copyable<Edge> && requires(E
 template <std::copyable Edge>
 using Path = List<Edge>;
 
-template <typename Edge, typename Node>
+// Opt in only when hashing respects ordering equivalence. Search still uses
+// the winning edge payload, and partial-path validators observe node order.
+template <typename Edge, typename Node, typename NodeHash = void>
 requires search_edge_for<Edge, Node>
 class Search {
 public:
@@ -273,7 +275,7 @@ private:
         }
         double fScore;
         std::size_t revision;
-        // Ordered map insertions preserve entries, and NodeAllocator propagates
+        // Both indices preserve entries on growth, and NodeAllocator propagates
         // on move assignment. Only the score and revision are snapshots.
         std::reference_wrapper<NodeEntry> entry;
     };
@@ -311,23 +313,42 @@ private:
         if (returnBestIfFailed_) {
             double bestScore = std::numeric_limits<double>::max();
             std::optional<std::reference_wrapper<NodeMeta>> bestNode;
-            for (auto& [node, metadata] : nodes_) {
-                if (metadata.state != NodeState::Closed)
-                    continue;
+            auto consider = [&](NodeMeta& metadata) -> std::expected<void, StarException> {
                 if (validateEnd_ && metadata.cameFrom) {
                     if (!*validateEnd_)
-                        return fail_(
+                        return std::unexpected(
                             StarException("AStar search requires a callable end validator"));
                     auto valid = (*validateEnd_)(*metadata.cameFrom);
                     if (!valid)
-                        return fail_(std::move(valid.error()));
+                        return std::unexpected(std::move(valid.error()));
                     if (!*valid)
-                        continue;
+                        return {};
                 }
                 if (metadata.score.hScore < bestScore) {
                     bestScore = metadata.score.hScore;
                     bestNode = std::ref(metadata);
                 }
+                return {};
+            };
+            if constexpr (std::is_void_v<NodeHash>) {
+                for (auto& [node, metadata] : nodes_) {
+                    if (metadata.state == NodeState::Closed)
+                        if (auto result = consider(metadata); !result)
+                            return fail_(std::move(result.error()));
+                }
+            } else {
+                // Pay for ordering only on exhausted searches requesting a
+                // partial result. Never let hash iteration select a tied end.
+                std::vector<std::reference_wrapper<NodeEntry>> closed;
+                closed.reserve(closedCount_);
+                for (auto& entry : nodes_)
+                    if (entry.second.state == NodeState::Closed)
+                        closed.emplace_back(entry);
+                std::sort(closed.begin(), closed.end(),
+                          [](auto a, auto b) { return a.get().first < b.get().first; });
+                for (NodeEntry& entry : closed)
+                    if (auto result = consider(entry.second); !result)
+                        return fail_(std::move(result.error()));
             }
             if (bestNode)
                 result_ = reconstruct_path_(bestNode->get());
@@ -361,7 +382,15 @@ private:
     std::optional<double> maxFScore_;
     std::optional<unsigned> maxNodesToSearch_;
     std::optional<Node> goal_;
-    Map<Node, NodeMeta, std::less<Node>, NodeAllocator> nodes_;
+    struct Equivalent {
+        bool operator()(Node const& a, Node const& b) const {
+            return !(a < b) && !(b < a);
+        }
+    };
+    std::conditional_t<std::is_void_v<NodeHash>,
+                       Map<Node, NodeMeta, std::less<Node>, NodeAllocator>,
+                       StableHashMap<Node, NodeMeta, NodeHash, Equivalent, NodeAllocator>>
+        nodes_;
     std::vector<ScoredNode> openHeap_;
     List<Edge> neighbors_;
     std::size_t closedCount_ = 0;

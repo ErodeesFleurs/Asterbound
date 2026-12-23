@@ -481,6 +481,20 @@ const GameTestRegistration WORLD_QUERY_CALL_SCRIPT(
           return "matched"
         end
       end
+      function moveQueryTarget(position)
+        stagehand.setPosition(position)
+      end
+      function moveEarlierMatch(ids)
+        if stagehand.id() == ids[1] then
+          stagehand.setPosition({32, 32})
+          return true
+        elseif stagehand.id() == ids[2] then
+          world.callScriptedEntity(ids[1], "moveQueryTarget", {42, 32})
+          stagehand.setPosition({33, 32})
+          return true
+        end
+        return false
+      end
     )LUA"),
                          "install the real Stagehand selector"))
                 return;
@@ -563,6 +577,14 @@ const GameTestRegistration WORLD_QUERY_CALL_SCRIPT(
     local bounds = {includedTypes = types, boundMode = "Position"}
     local candidates = world.entityQuery({27, 27}, {37, 37}, bounds)
     assert(#candidates == 3 and bounds.rect[1] == 27 and bounds.rect[4] == 37)
+    -- The broad phase includes the corner; the compacted nearest keys must
+    -- still refer to the two circle matches, in order, without a selector.
+    checkIds(world.entityQuery({32, 32}, 5, {
+      includedTypes = types, boundMode = "Position", order = "nearest"
+    }), {12, 11})
+    checkIds(world.entityQuery({32, 32}, 3, {
+      includedTypes = types, boundMode = "Position", order = "nearest"
+    }), {12})
     local shared = {}
     local args = {"payload", 17, shared}
     local options = {includedTypes = types, boundMode = "Position", order = "nearest",
@@ -582,6 +604,12 @@ const GameTestRegistration WORLD_QUERY_CALL_SCRIPT(
       order = "invalid-query-order"})
     assert(not ok and err:find("Unsupported query order invalid-query-order", 1, true))
     checkTrace(allIds, 0)
+    -- The first candidate matched before it moved out of range; the distance
+    -- sort, unlike the filter, must observe the second callback's mutation.
+    checkIds(world.entityQuery({32, 32}, 5, {
+      includedTypes = types, boundMode = "Position", order = "nearest",
+      callScript = "moveEarlierMatch", callScriptArgs = {candidates}
+    }), {candidates[2], candidates[1]})
     return true
   )LUA");
         if (checked(result, "run queries from the real Lua world context"))
