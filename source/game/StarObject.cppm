@@ -288,8 +288,9 @@ protected:
 
     NetElementTopGroup netGroup;
     NetElementBool interactive;
-    NetElementData<List<MaterialSpace>> materialSpaces;
 private:
+    NetElementData<List<MaterialSpace>> materialSpaces;
+    void set_material_spaces_(List<MaterialSpace> const& spaces);
     struct Node {
         [[nodiscard]] static std::expected<Node, StarException>
         create(Json const& positionConfig, Json const& config, WireDirection direction);
@@ -356,8 +357,6 @@ private:
     Directives colorDirectives_;
     String colorSuffix_;
 
-    std::optional<PeriodicFunction<float>> lightFlickering_;
-
     std::shared_ptr<EntityTileDamageStatus> tileDamageStatus_;
 
     bool broken_;
@@ -370,13 +369,18 @@ private:
     StringMap<String> imageKeys_;
 
     void reset_emission_timers_();
-    // An unrepresentable reciprocal (including an exactly zero sampled rate)
-    // retains the legacy infinite cooldown until the orientation resets it.
-    List<std::optional<GameTimer>> emissionTimers_;
-    std::size_t emissionTimerRevision_ = 0;
+    // Local clocks and the playing loop are independent of tile publication
+    // and of the network fields controlling light color and sound.
+    struct ObjectEmission {
+        std::optional<PeriodicFunction<float>> flicker;
+        // A missing timer denotes infinite cooldown until orientation reset.
+        List<std::optional<GameTimer>> timers;
+        std::size_t revision = 0;
+        std::shared_ptr<AudioInstance> loop;
+        void advance(float dt);
+    } emission_;
 
     NetElementBool soundEffectEnabled_;
-    std::shared_ptr<AudioInstance> soundEffect_;
 
     NetElementData<Color> lightSourceColor_;
 

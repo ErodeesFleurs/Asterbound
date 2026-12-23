@@ -1603,26 +1603,34 @@ WorldServer::update_entities_(float dt, std::pmr::vector<EntityHandle>& toRemove
             if (!world.worldState_.entities->contains(handle))
                 return {};
 
-            if (auto tileEntity = as<TileEntity>(entity)) {
+            auto& registry = world.worldState_.entities->registry();
+            if (auto activity = registry.get<TileEntity::Activity>(handle)) {
+                auto& tile = activity->get().owner.get();
                 // Only do break checks on objects if all sectors the object touches
                 // *and surrounding sectors* are active.  Objects that this object
                 // rests on can be up to an entire sector large in any direction.
                 if (doBreakChecks) {
-                    auto active =
-                        world.region_active(RectI::integral(tileEntity->meta_bound_box().translated(
-                                                                tileEntity->position()))
-                                                .padded(WORLD_SECTOR_SIZE));
+                    auto active = world.region_active(
+                        RectI::integral(tile.meta_bound_box().translated(tile.position()))
+                            .padded(WORLD_SECTOR_SIZE));
                     if (!active)
                         return std::unexpected(std::move(active.error()));
                     if (*active) {
-                        auto broken = tileEntity->check_broken();
+                        auto broken = tile.check_broken();
                         if (!broken)
                             return std::unexpected(std::move(broken.error()));
                     }
+                    // Break checks can spawn drops and repack the dense pool.
+                    activity = registry.get<TileEntity::Activity>(handle);
+                    if (!activity)
+                        return {};
                 }
-                auto result159 = world.update_tile_entity_tiles(tileEntity);
-                if (!result159)
-                    return std::unexpected(std::move(result159.error()));
+                if (activity->get().pending()) {
+                    if (auto result = world.update_tile_entity_tiles(tile); !result)
+                        return result;
+                    if (!registry.contains(handle))
+                        return {};
+                }
             }
 
             auto result161 = entity->should_destroy();
@@ -1886,7 +1894,7 @@ std::expected<void, StarException> WorldServer::add_entity(std::shared_ptr<Entit
         return reject(std::move(result.error()));
 
     if (auto tileEntity = as<TileEntity>(entity)) {
-        if (auto result = update_tile_entity_tiles(tileEntity); !result) {
+        if (auto result = update_tile_entity_tiles(*tileEntity); !result) {
             worldState_.entities->remove_entity(*reservedId);
             return reject(std::move(result.error()));
         }
@@ -3373,8 +3381,7 @@ std::expected<TileModificationList, StarException> WorldServer::do_apply_tile_mo
 }
 
 std::expected<void, StarException>
-WorldServer::update_tile_entity_tiles(std::shared_ptr<TileEntity> const& entity, bool removing,
-                                      bool checkBreaks) {
+WorldServer::update_tile_entity_tiles(TileEntity& entity, bool removing, bool checkBreaks) {
     // This method of updating tile entity collision only works if each tile
     // entity's collision spaces are a subset of their normal spaces, and thus no
     // two tile entities can have collision spaces that overlap.
@@ -3382,17 +3389,33 @@ WorldServer::update_tile_entity_tiles(std::shared_ptr<TileEntity> const& entity,
     // for and maybe we shouldn't allow tile entity configurations to specify
     // material spaces outside of their spaces
 
-    auto const id = entity->entity_id();
-    auto [entry, inserted] = tileEntitySpaces_.try_emplace(id);
-    auto& spaces = entry->second;
+    auto& map = *worldState_.entities;
+    auto handle = map.handle(entity.entity_id());
+    auto activity = map.registry().get<TileEntity::Activity>(handle);
+    if (activity && !map.matches(handle, entity))
+        activity.reset();
+    if (!removing && activity && !activity->get().pending())
+        return {};
 
-    List<MaterialSpace> newMaterialSpaces =
-        removing ? List<MaterialSpace>() : entity->material_spaces();
-    List<Vec2I> newRoots = removing || entity->ephemeral() ? List<Vec2I>() : entity->roots();
-
-    if (!removing && spaces.materials == newMaterialSpaces && spaces.roots == newRoots) {
+    auto const version = entity.geometry_.version();
+    auto const origin = entity.tile_position();
+    auto& applied = entity.footprint_;
+    bool const adding = !applied && !removing;
+    if (removing && !applied)
+        return {};
+    auto newMaterials = removing ? List<MaterialSpace>{} : entity.material_spaces();
+    auto newRoots = removing || entity.ephemeral() ? List<Vec2I>{} : entity.roots();
+    if (!applied)
+        applied.emplace(origin, List<MaterialSpace>{}, List<Vec2I>{});
+    auto& spaces = *applied;
+    if (!removing && spaces.origin == origin && spaces.materials == newMaterials &&
+        spaces.roots == newRoots) {
+        if (activity)
+            (void)entity.geometry_.acknowledge(activity->get().published, version);
         return {};
     }
+    if (activity)
+        activity->get().published.invalidate();
 
     // Adding an entity has no old footprint to remove. On rejection, restore
     // only the fields this operation wrote, including preexisting terrain.
@@ -3403,7 +3426,6 @@ WorldServer::update_tile_entity_tiles(std::shared_ptr<TileEntity> const& entity,
         std::optional<Vec2I> rootSource;
         CollisionKind objectCollision;
     };
-    bool const adding = inserted && !removing;
     SmallVector<PreviousTile, 4> previousTiles;
     auto rememberTile = [&](Vec2I const& position, ServerTile const& tile) {
         if (adding)
@@ -3427,7 +3449,7 @@ WorldServer::update_tile_entity_tiles(std::shared_ptr<TileEntity> const& entity,
                 }
             }
         }
-        tileEntitySpaces_.remove(id);
+        applied.reset();
     });
 
     auto result355 = services().content.get<MaterialDatabase>();
@@ -3437,13 +3459,13 @@ WorldServer::update_tile_entity_tiles(std::shared_ptr<TileEntity> const& entity,
 
     // remove all old roots
     for (auto const& rootPos : spaces.roots) {
-        if (auto tile = worldState_.tiles->modify_tile(rootPos + entity->tile_position()))
+        if (auto tile = worldState_.tiles->modify_tile(rootPos + spaces.origin))
             tile->get().rootSource = {};
     }
 
     // remove all old material spaces
     for (auto const& materialSpace : spaces.materials) {
-        Vec2I pos = materialSpace.space + entity->tile_position();
+        Vec2I pos = materialSpace.space + spaces.origin;
 
         auto tile = worldState_.tiles->modify_tile(pos);
         if (tile) {
@@ -3471,13 +3493,16 @@ WorldServer::update_tile_entity_tiles(std::shared_ptr<TileEntity> const& entity,
         }
     }
 
+    bool complete = true;
     if (removing) {
-        tileEntitySpaces_.remove(entity->entity_id());
+        applied.reset();
     } else {
-        // add new material spaces and update the known material spaces entry
-        List<MaterialSpace> passedSpaces;
-        for (auto const& materialSpace : newMaterialSpaces) {
-            Vec2I pos = materialSpace.space + entity->tile_position();
+        // Compact the owned input in place. Only installed cells can be removed
+        // later; missing sectors leave the registration pending for another turn.
+        spaces.origin = origin;
+        std::size_t installed = 0;
+        for (auto const& materialSpace : newMaterials) {
+            Vec2I pos = materialSpace.space + origin;
 
             bool updatedTile = false;
             bool collisionChanged = false;
@@ -3493,8 +3518,8 @@ WorldServer::update_tile_entity_tiles(std::shared_ptr<TileEntity> const& entity,
                     updatedTile = true;
                 }
                 if (is_real_material(materialSpace.material))
-                    tile->get().rootSource = entity->tile_position();
-                passedSpaces.emplace_back(materialSpace);
+                    tile->get().rootSource = origin;
+                newMaterials[installed++] = materialSpace;
                 collisionChanged = tile->get().update_object_collision(*kind);
                 updatedTile |= collisionChanged;
             }
@@ -3507,26 +3532,34 @@ WorldServer::update_tile_entity_tiles(std::shared_ptr<TileEntity> const& entity,
             if (updatedTile)
                 replication_.queue_tile(*worldState_.tiles, pos);
         }
-        spaces.materials = std::move(passedSpaces);
+        complete = installed == newMaterials.size();
+        newMaterials.resize(installed);
+        spaces.materials = std::move(newMaterials);
 
-        // add new roots and update known roots entry
+        installed = 0;
         for (auto const& rootPos : newRoots) {
-            Vec2I const pos = rootPos + entity->tile_position();
+            Vec2I const pos = rootPos + origin;
             if (auto tile = worldState_.tiles->modify_tile(pos)) {
                 rememberTile(pos, tile->get());
-                tile->get().rootSource = entity->tile_position();
+                tile->get().rootSource = origin;
+                newRoots[installed++] = rootPos;
             }
         }
+        complete &= installed == newRoots.size();
+        newRoots.resize(installed);
         spaces.roots = std::move(newRoots);
     }
 
     // check whether we've broken any other nearby entities
     if (checkBreaks) {
         auto result361 =
-            check_entity_breaks_(entity->meta_bound_box().translated(entity->position()));
+            check_entity_breaks_(entity.meta_bound_box().translated(entity.position()));
         if (!result361)
             return std::unexpected(std::move(result361.error()));
     }
+    if (!removing && complete && activity)
+        if (auto current = map.registry().get<TileEntity::Activity>(handle))
+            (void)entity.geometry_.acknowledge(current->get().published, version);
     rollback.release();
     return {};
 }
@@ -3932,7 +3965,7 @@ std::expected<void, StarException> WorldServer::remove_entity(EntityId entityId,
         return {};
 
     if (auto tileEntity = as<TileEntity>(entity)) {
-        auto result440 = update_tile_entity_tiles(tileEntity, true, true);
+        auto result440 = update_tile_entity_tiles(*tileEntity, true, true);
         if (!result440)
             return std::unexpected(
                 with_entity_context(std::move(result440.error()), *entity, "remove"));

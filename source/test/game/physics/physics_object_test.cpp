@@ -17,6 +17,7 @@ import star.game_types;
 import star.interactive_entity;
 import star.json;
 import star.list;
+import star.lua;
 import star.material_types;
 import star.movement_controller;
 import star.collision_block;
@@ -697,6 +698,56 @@ const GameTestRegistration WRAPPED_VEHICLE_REACH(
         expectReach(6.f, false);
         ASSERT_NO_FATAL_FAILURE(set_interaction_collision(world, {0, 60}, CollisionKind::None));
         expectReach(6.f, true);
+    });
+
+const GameTestRegistration TILE_FOOTPRINT_MOVES(
+    "TileFootprint", "SameShapeMovesScriptEditsAndUnpublishedRemovalUseInstalledOrigin",
+    [](GameTest& fixture) {
+        auto& root = fixture.root();
+        auto storage = File::ephemeral_file(root.random());
+        ASSERT_TRUE(storage);
+        auto created = WorldServer::create(root, {128, 128}, std::move(*storage));
+        ASSERT_TRUE(created);
+        auto& world = **created;
+        auto close = make_scope_exit([&] { EXPECT_TRUE(world.close()); });
+        world.set_tile_protection_enabled(false);
+        world.set_spawning_enabled(false);
+        ASSERT_TRUE(world.generate_region(RectI(-8, 60, 9, 68)));
+        auto config = unanchored_physics_config();
+        auto& orientation = *config->orientations.front();
+        orientation.spaces = {{0, 0}};
+        orientation.materialSpaces = {{{0, 0}, OBJECT_SOLID_MATERIAL_ID}};
+        auto createdObject = Object::create(root, config, JsonObject{{"scripts", JsonArray{}}});
+        ASSERT_TRUE(createdObject);
+        auto& object = **createdObject;
+        Vec2I const a{124, 64}, b{4, 64};
+        auto collision = [&](Vec2I position) {
+            return world.get_server_tile(position).value().get().get_collision();
+        };
+        ASSERT_TRUE(object.set_tile_position(a));
+        ASSERT_TRUE(world.add_entity(*createdObject));
+        ASSERT_EQ(collision(a), CollisionKind::Block);
+        ASSERT_EQ(collision(b), CollisionKind::None);
+        ASSERT_TRUE(world.update(1.f / 60));
+        ASSERT_TRUE(object.set_tile_position(b));
+        ASSERT_TRUE(world.update(1.f / 60));
+        EXPECT_EQ(collision(a), CollisionKind::None);
+        EXPECT_EQ(collision(b), CollisionKind::Block);
+        ASSERT_TRUE(object.eval_script("object.setMaterialSpaces({})"));
+        ASSERT_TRUE(world.update(1.f / 60));
+        EXPECT_EQ(collision(b), CollisionKind::None);
+        ASSERT_TRUE(object.eval_script("object.setMaterialSpaces({{{0, 0}, 'dirt'}})"));
+        ASSERT_TRUE(world.update(1.f / 60));
+        EXPECT_EQ(collision(b), CollisionKind::Block);
+        EXPECT_EQ(world.get_server_tile(b).value().get().rootSource, b);
+        // Removal before the next turn must not clear a newly occupied destination.
+        ASSERT_TRUE(object.set_tile_position(a));
+        auto& destination = world.modify_server_tile(a).value().value().get();
+        destination.update_object_collision(CollisionKind::Block);
+        ASSERT_TRUE(world.remove_entity(object.entity_id(), false));
+        EXPECT_EQ(collision(a), CollisionKind::Block);
+        EXPECT_EQ(collision(b), CollisionKind::None);
+        EXPECT_FALSE(world.get_server_tile(b).value().get().rootSource);
     });
 
 const GameTestRegistration WRAPPED_DOOR_REACH(

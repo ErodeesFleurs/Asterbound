@@ -325,7 +325,8 @@ std::expected<void, StarException> EntityMap::add_entity(std::shared_ptr<Entity>
     auto physics = as_ref<PhysicsEntity>(*entity);
     bool source = physics && physics->get().can_affect_motion();
     std::uint8_t mask = source ? std::to_underlying(Capability::Physics) : 0;
-    if (as_ref<TileEntity>(*entity))
+    auto tile = as_ref<TileEntity>(*entity);
+    if (tile)
         mask |= std::to_underlying(Capability::Tile);
     if (as_ref<InteractiveEntity>(*entity))
         mask |= std::to_underlying(Capability::Interactive);
@@ -337,6 +338,17 @@ std::expected<void, StarException> EntityMap::add_entity(std::shared_ptr<Entity>
     auto slot = registry_.insert_(entityId, std::move(entity));
     if (!slot)
         return std::unexpected(std::move(slot.error()));
+    if (tile) {
+        auto world = tile->get().maybe_world();
+        if (world && world->get().is_server()) {
+            auto attached = registry_.ensure<TileEntity::Activity>(slot->get().handle,
+                                                                   TileEntity::Activity{*tile, {}});
+            if (!attached) {
+                registry_.retire_(slot->get());
+                return std::unexpected(std::move(attached.error()));
+            }
+        }
+    }
     auto indexed = spatialMap_.set(entityId, *rects, *slot);
     if (!indexed) {
         registry_.retire_(slot->get());

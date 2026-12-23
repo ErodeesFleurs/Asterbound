@@ -1549,7 +1549,7 @@ WorldGenerator::init_entity(WorldStorage&, EntityId entityId,
     if (!initialized)
         return std::unexpected(std::move(initialized.error()));
     if (auto tileEntity = as<TileEntity>(entity)) {
-        auto tiles = worldServer_.update_tile_entity_tiles(tileEntity, false, false);
+        auto tiles = worldServer_.update_tile_entity_tiles(*tileEntity, false, false);
         if (!tiles)
             return std::unexpected(with_entity_context(std::move(tiles.error()), *entity, "init"));
     }
@@ -1565,7 +1565,7 @@ WorldGenerator::destruct_entity(WorldStorage&, std::shared_ptr<Entity> const& en
                                               "something has gone wrong!"),
                                 *entity, "uninit"));
     if (auto tileEntity = as<TileEntity>(entity)) {
-        auto tiles = worldServer_.update_tile_entity_tiles(tileEntity, true, false);
+        auto tiles = worldServer_.update_tile_entity_tiles(*tileEntity, true, false);
         if (!tiles)
             return std::unexpected(
                 with_entity_context(std::move(tiles.error()), *entity, "uninit"));

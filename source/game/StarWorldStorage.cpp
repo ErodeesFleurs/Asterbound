@@ -2557,11 +2557,8 @@ WorldStorage::load_sector_to_level_(SectorResources& resources, Sector const& se
                     if (!indexed) {
                         indexed.error() =
                             with_entity_context(std::move(indexed.error()), *entity, "register");
-                        // initEntity registers tiles by id, not by object identity. If
-                        // initialization reentered the world and the id is now in use,
-                        // destructEntity could erase the other entity's tile record.
-                        if (entityMap_->entity(entity->entity_id()))
-                            return indexed;
+                        // The rejected owner retains its own applied footprint even
+                        // if initialization reentered and another entity took its ID.
                         auto cleaned = generatorFacade_->destruct_entity(*this, entity);
                         if (!cleaned)
                             return std::unexpected(

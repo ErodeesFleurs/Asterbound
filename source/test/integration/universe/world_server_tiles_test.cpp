@@ -30,6 +30,7 @@ import star.world_geometry;
 import star.status_types;
 import star.entity;
 import star.entity_map;
+import star.entity_registry;
 import star.collision_block;
 import star.liquid_types;
 import star.tile_damage;
@@ -679,6 +680,58 @@ const GameTestRegistration FOREGROUND_TILE_DAMAGE_BATCH(
         EXPECT_TRUE(protectedTile.foregroundDamage.damage_protected());
         EXPECT_FALSE(protectedTile.foregroundDamage.dead());
         EXPECT_TRUE(protectedTile.backgroundDamage.healthy());
+    });
+
+const GameTestRegistration ROOTED_PLANT_RELOCATION(
+    "TileFootprint", "PlantRootsFollowRelocationAndDetachedStorageCleanup", [](GameTest& fixture) {
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto root = plant_felling_test_root(fixture, *directory);
+        ASSERT_TRUE(root);
+        auto created = create_scheduling_world(**root);
+        ASSERT_TRUE(created);
+        auto& world = **created;
+        auto close = make_scope_exit([&] { EXPECT_TRUE(world.close()); });
+        ASSERT_TRUE(world.generate_region(RectI(1008, 1008, 1040, 1040)));
+        auto dirt = (*root)->content().get<MaterialDatabase>().value()->material_id("dirt");
+        ASSERT_TRUE(dirt);
+        Vec2I const a{1024, 1024}, b{1030, 1024}, below{0, -1};
+        for (auto origin : {a, b}) {
+            auto& support = world.modify_server_tile(origin + below).value().value().get();
+            support.foreground = *dirt;
+            support.update_collision(CollisionKind::Block);
+        }
+        auto plant = create_felling_plant(**root, a, false, {plant_felling_piece({0, 0}, 0, true)});
+        ASSERT_TRUE(plant);
+        auto& map = *WorldServerTestAccess::entity_map(world);
+        auto id = map.reserve_entity_id();
+        ASSERT_TRUE(id);
+        ASSERT_TRUE((*plant)->init(world, *id, EntityMode::Master));
+        auto cleanup = make_scope_exit([&] {
+            map.remove_entity(*id);
+            EXPECT_TRUE((*plant)->uninit());
+        });
+        // Storage publishes before indexing and retires before clearing tiles.
+        ASSERT_TRUE(world.update_tile_entity_tiles(**plant, false, false));
+        auto source = [&](Vec2I pos) {
+            return world.get_server_tile(pos + below).value().get().rootSource;
+        };
+        ASSERT_EQ(source(a), a);
+        ASSERT_TRUE(map.add_entity(*plant));
+        ASSERT_TRUE(world.update_tile_entity_tiles(**plant));
+        auto handle = map.handle(*id);
+        auto activity = map.registry().get<TileEntity::Activity>(handle);
+        ASSERT_TRUE(activity);
+        EXPECT_FALSE(activity->get().pending());
+        ASSERT_TRUE((*plant)->set_tile_position(b));
+        EXPECT_TRUE(activity->get().pending());
+        ASSERT_TRUE(world.update_tile_entity_tiles(**plant));
+        EXPECT_FALSE(source(a));
+        EXPECT_EQ(source(b), b);
+        ASSERT_TRUE(map.remove_entity(handle));
+        EXPECT_FALSE(map.registry().get<TileEntity::Activity>(handle));
+        ASSERT_TRUE(world.update_tile_entity_tiles(**plant, true, false));
+        EXPECT_FALSE(source(b));
     });
 
 const GameTestRegistration ROOTED_TILE_DAMAGE_BATCH(

@@ -22,6 +22,7 @@ import star.damage;
 import star.light_source;
 
 import star.entity;
+import star.entity_registry;
 import star.tile_damage;
 
 import star.interaction_types;
@@ -57,6 +58,16 @@ operator>>(DataStream& ds, MaterialSpace& materialSpace);
 // tile grid, and occupy tile spaces, possibly affecting collision.
 class TileEntity : public virtual InteractiveEntity {
 public:
+    // Hot server view. Keep the applied footprint on its owner: storage publishes
+    // before registration and removes it after the registration has retired.
+    struct Activity {
+        std::reference_wrapper<TileEntity> owner;
+        EntityChanges::Cursor published;
+        bool pending() const {
+            auto& tile = owner.get();
+            return !tile.tracked_ || tile.geometry_.pending(published);
+        }
+    };
     void query_type(TypeQuery& query) const noexcept override {
         query_type_of<TileEntity, InteractiveEntity>(*this, query);
     }
@@ -112,6 +123,15 @@ public:
     [[nodiscard]] std::expected<StringSet, StarException> turn_in_quests() const override;
     [[nodiscard]] std::expected<Vec2F, StarException> quest_indicator_position() const override;
 protected:
+    // Only opt in when every geometry writer participates. Other tile types
+    // keep the value comparison on their original turn.
+    void track_footprint() {
+        tracked_ = true;
+    }
+    void footprint_changed() {
+        geometry_.mark();
+    }
+
     // Checks whether any of a given spaces list (relative to current tile
     // position) is occupied by a real material.  (Does not include tile
     // entities).
@@ -124,6 +144,16 @@ protected:
 
     [[nodiscard]] std::expected<float, StarException>
     spaces_liquid_fill_level(List<Vec2I> const& relativeSpaces) const;
+private:
+    friend class WorldServer;
+    struct Footprint {
+        Vec2I origin;
+        List<MaterialSpace> materials;
+        List<Vec2I> roots;
+    };
+    EntityChanges geometry_;
+    bool tracked_ = false;
+    std::optional<Footprint> footprint_;
 };
 
 inline MaterialSpace::MaterialSpace() : material(NULL_MATERIAL_ID) {}

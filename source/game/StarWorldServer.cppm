@@ -432,8 +432,7 @@ public:
     [[nodiscard]] std::expected<void, StarException> remove_entity(EntityId entityId, bool andDie);
 
     [[nodiscard]] std::expected<void, StarException>
-    update_tile_entity_tiles(std::shared_ptr<TileEntity> const& object, bool removing = false,
-                             bool checkBreaks = true);
+    update_tile_entity_tiles(TileEntity& entity, bool removing = false, bool checkBreaks = true);
 
     [[nodiscard]] std::expected<bool, StarException>
     is_visible_to_player(RectF const& region) const;
@@ -722,11 +721,6 @@ private:
                         bool sendRemoteUpdates, List<RectI> const& monitoringRegions, Batch& batch);
     };
 
-    struct TileEntitySpaces {
-        List<MaterialSpace> materials;
-        List<Vec2I> roots;
-    };
-
     using ServerTileGetter =
         std::function<std::expected<std::reference_wrapper<ServerTile const>, StarException>(
             Vec2I)>;
@@ -861,11 +855,6 @@ private:
     std::shared_ptr<LiquidCellEngine<LiquidId>> liquidEngine_;
     std::shared_ptr<FallingBlocksAgent> fallingBlocksAgent_;
     std::shared_ptr<Spawner> spawner_;
-
-    // Keep track of material spaces and roots registered by tile entities to
-    // make sure we can cleanly remove them when they change or when the entity
-    // is removed / uninitialized
-    HashMap<EntityId, TileEntitySpaces> tileEntitySpaces_;
 
     WorldSimulation simulation_;
     SimulationBatches motionBatches_;

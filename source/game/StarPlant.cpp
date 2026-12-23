@@ -712,7 +712,9 @@ std::expected<void, StarException> Plant::initialize_(ByteArray const& netStore,
     return setup_net_states_();
 }
 
-Plant::Plant(Root& root) : Entity(root) {}
+Plant::Plant(Root& root) : Entity(root) {
+    track_footprint();
+}
 
 EntityType Plant::entity_type() const {
     return EntityType::Plant;
@@ -727,7 +729,7 @@ void Plant::describe_definition_(ExceptionSummary::EntityDetail& detail,
             detail.name = definition->name.utf8();
             detail.fields.emplace_back("Plant type",
                                        definition->kind == PlantDefinition::Kind::Grass ? "Grass"
-                                                                                       : "Bush");
+                                                                                        : "Bush");
             if (!definition->modName.empty())
                 detail.fields.emplace_back("Bush mod", definition->modName.utf8());
             return;
@@ -808,7 +810,10 @@ Vec2I Plant::tile_position() const {
 }
 
 std::expected<void, StarException> Plant::set_tile_position(Vec2I const& tilePosition) {
-    tilePosition_ = tilePosition;
+    if (tilePosition_ != tilePosition) {
+        tilePosition_ = tilePosition;
+        footprint_changed();
+    }
     return {};
 }
 
@@ -926,6 +931,8 @@ Plant::PieceGeometry Plant::derive_piece_geometry_(List<PlantPiece> const& piece
 }
 
 void Plant::commit_piece_geometry_(PieceGeometry&& geometry) {
+    if (pieceGeometry_.roots != geometry.roots)
+        footprint_changed();
     pieceGeometry_ = std::move(geometry);
 }
 

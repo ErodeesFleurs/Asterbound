@@ -172,7 +172,9 @@ Object::Object(Root& rootContext)
       unbreakable_(false),
       orientationIndex_(npos),
       animationCenterLine_(0),
-      clientEntityMode_(ClientEntityMode::ClientSlaveOnly) {}
+      clientEntityMode_(ClientEntityMode::ClientSlaveOnly) {
+    track_footprint();
+}
 
 Object::Object(ConstructionKey, Root& root) : Object(root) {}
 
@@ -201,7 +203,7 @@ std::expected<void, StarException> Object::initialize(std::shared_ptr<ObjectConf
     if (!custom)
         return std::unexpected(std::move(custom.error()));
     orientations_ = std::move(*custom);
-    lightFlickering_ = config_->lightFlickering;
+    emission_.flicker = config_->lightFlickering;
     auto tileDamageStatus = EntityTileDamageStatus::create();
     if (!tileDamageStatus)
         return std::unexpected(std::move(tileDamageStatus.error()));
@@ -489,7 +491,7 @@ std::expected<void, StarException> Object::init(World& world, EntityId entityId,
         } else if (auto orientation = current_orientation()) {
             if (orientation->directionAffinity)
                 direction_.set(*orientation->directionAffinity);
-            materialSpaces.set(orientation->materialSpaces);
+            set_material_spaces_(orientation->materialSpaces);
         }
         orientationDrawablesCache_.reset();
         // Preserve the legacy color/directive split, including its byte offsets.
@@ -763,8 +765,8 @@ std::expected<void, StarException> Object::uninit() {
         remember(scriptedAnimator.remove_callbacks("config"));
         remember(scriptedAnimator.remove_callbacks("entity"));
     }
-    if (soundEffect_)
-        soundEffect_->stop();
+    if (emission_.loop)
+        emission_.loop->stop();
     renderEventCollection_.reset();
     remember(Entity::uninit());
     if (error)
@@ -784,9 +786,9 @@ void Object::append_configured_light_source_(List<LightSource>& lights) const {
     auto orientation = current_orientation();
     if (!lightSourceColor_.get().is_clear() && orientation) {
         Color color = lightSourceColor_.get();
-        if (lightFlickering_)
+        if (emission_.flicker)
             color.set_value(
-                std::clamp(color.value() * lightFlickering_->value(SinWeightOperator<float>()),
+                std::clamp(color.value() * emission_.flicker->value(SinWeightOperator<float>()),
                            0.0f, 1.0f));
 
         lights.push_back(
@@ -823,7 +825,12 @@ Object::write_net_state(std::uint64_t fromVersion, NetCompatibilityRules rules) 
 std::expected<void, StarException> Object::read_net_state(ByteArray const& data,
                                                           float interpolationTime,
                                                           NetCompatibilityRules rules) {
-    return netGroup.read_net_state(data, interpolationTime, rules);
+    auto result = netGroup.read_net_state(data, interpolationTime, rules);
+    // Even a rejected full read can leave a partially decoded material list.
+    if (!result || materialSpaces.pull_updated() || xTilePosition_.pull_updated() ||
+        yTilePosition_.pull_updated())
+        footprint_changed();
+    return result;
 }
 
 Vec2I Object::tile_position() const {
@@ -834,6 +841,7 @@ std::expected<void, StarException> Object::set_tile_position(Vec2I const& pos) {
     if (xTilePosition_.get() != pos[0] || yTilePosition_.get() != pos[1]) {
         xTilePosition_.set(pos[0]);
         yTilePosition_.set(pos[1]);
+        footprint_changed();
         if (in_world())
             return update_orientation();
     }
@@ -864,9 +872,9 @@ std::expected<void, StarException> Object::update_orientation() {
     if (auto orientation = current_orientation()) {
         if (orientation->directionAffinity)
             direction_.set(*orientation->directionAffinity);
-        materialSpaces.set(orientation->materialSpaces);
+        set_material_spaces_(orientation->materialSpaces);
     } else {
-        materialSpaces.set({});
+        set_material_spaces_({});
     }
     reset_emission_timers_();
     return {};
@@ -888,6 +896,12 @@ List<Vec2I> Object::spaces() const {
         return orientation->spaces;
     else
         return {};
+}
+
+void Object::set_material_spaces_(List<MaterialSpace> const& spaces) {
+    materialSpaces.set(spaces);
+    if (materialSpaces.pull_updated())
+        footprint_changed();
 }
 
 List<MaterialSpace> Object::material_spaces() const {
@@ -934,6 +948,14 @@ float advance_object_animation(float timer, float elapsed, float cycle) {
 
 }  // namespace
 
+void Object::ObjectEmission::advance(float dt) {
+    if (flicker)
+        flicker->update(dt);
+    for (auto& timer : timers)
+        if (timer)
+            timer->tick(dt);
+}
+
 std::expected<void, StarException> Object::update(float dt, std::uint64_t) {
     if (!in_world())
         return {};
@@ -943,7 +965,8 @@ std::expected<void, StarException> Object::update(float dt, std::uint64_t) {
     auto& currentWorld = currentWorldResult->get();
     if (is_master()) {
         tileDamageStatus_->recover(config_->tileDamageParameters, dt);
-        if (liquidCheckTimer_.wrap_tick(root().timing().time_step())) {
+        if ((config_->minimumLiquidLevel || config_->maximumLiquidLevel) &&
+            liquidCheckTimer_.wrap_tick(root().timing().time_step())) {
             auto operation1 = check_liquid_broken_();
             if (!operation1)
                 return std::unexpected(std::move(operation1.error()));
@@ -972,11 +995,7 @@ std::expected<void, StarException> Object::update(float dt, std::uint64_t) {
             return std::unexpected(std::move(operation4.error()));
         networkedAnimatorDynamicTarget_.update_position(position() + animationPosition_);
     }
-    if (lightFlickering_)
-        lightFlickering_->update(dt);
-    for (auto& timer : emissionTimers_)
-        if (timer)
-            timer->tick(dt);
+    emission_.advance(dt);
     if (currentWorld.is_client()) {
         auto operation5 = recover_lua_script_error(scriptedAnimator.update());
         if (!operation5)
@@ -1347,8 +1366,8 @@ Object::destroy(std::optional<std::reference_wrapper<RenderCallback>> renderCall
         if (!operation10)
             return std::unexpected(std::move(operation10.error()));
     }
-    if (soundEffect_)
-        soundEffect_->stop(1.0f);
+    if (emission_.loop)
+        emission_.loop->stop(1.0f);
     return {};
 }
 
@@ -1857,10 +1876,10 @@ void Object::set_image_key(String const& name, String const& value) {
 }
 
 void Object::reset_emission_timers_() {
-    ++emissionTimerRevision_;
-    emissionTimers_.clear();
+    ++emission_.revision;
+    emission_.timers.clear();
     if (auto orientation = current_orientation())
-        emissionTimers_.resize(orientation->particleEmitters.size(), std::optional{GameTimer{}});
+        emission_.timers.resize(orientation->particleEmitters.size(), std::optional{GameTimer{}});
 }
 
 std::size_t Object::orientation_index() const {
@@ -1871,8 +1890,10 @@ std::expected<void, StarException> Object::set_orientation_index(std::size_t ori
     if (orientationIndex != npos && orientationIndex >= get_orientations_().size())
         return std::unexpected(ObjectException::format("Invalid orientation {} for object '{}'",
                                                        orientationIndex, config_->name));
-    if (orientationIndex_ != orientationIndex)
-        ++emissionTimerRevision_;
+    if (orientationIndex_ != orientationIndex) {
+        ++emission_.revision;
+        footprint_changed();
+    }
     orientationIndex_ = orientationIndex;
     return {};
 }
@@ -2179,7 +2200,7 @@ std::expected<LuaCallbacks, StarException> Object::make_object_callbacks_() {
                                             auto material = std::move(*materialResult);
                                             spaces.push_back({position, material});
                                         }
-                                        materialSpaces.set(std::move(spaces));
+                                        set_material_spaces_(spaces);
                                         return {};
                                     });
     if (!operation37)
@@ -2529,7 +2550,7 @@ std::expected<void, StarException> Object::collect_particles_(RenderCallback& re
     if (!in_world())
         return {};
     auto orientation = current_orientation();
-    if (orientation && emissionTimers_.size() != orientation->particleEmitters.size())
+    if (orientation && emission_.timers.size() != orientation->particleEmitters.size())
         reset_emission_timers_();
 
     using Emission = RenderEventCollection::Emission;
@@ -2539,22 +2560,22 @@ std::expected<void, StarException> Object::collect_particles_(RenderCallback& re
             return submitted;
         // A reposition or orientation change can replace timers while a born
         // particle is in flight. Publish it, but never overwrite the new timers.
-        if (events.emissionTimerRevision != emissionTimerRevision_) {
+        if (events.emissionTimerRevision != emission_.revision) {
             events.pending.emplace<std::monostate>();
             events.nextItem = 0;
             return {};
         }
-        emissionTimers_[events.nextItem++] = emission.cooldown;
+        emission_.timers[events.nextItem++] = emission.cooldown;
         events.pending.emplace<std::monostate>();
     }
-    if (events.emissionTimerRevision != emissionTimerRevision_) {
-        events.emissionTimerRevision = emissionTimerRevision_;
+    if (events.emissionTimerRevision != emission_.revision) {
+        events.emissionTimerRevision = emission_.revision;
         events.nextItem = 0;
     }
     if (orientation) {
         for (; events.nextItem < orientation->particleEmitters.size(); ++events.nextItem) {
             auto const& emitter = orientation->particleEmitters[events.nextItem];
-            auto const& timer = emissionTimers_[events.nextItem];
+            auto const& timer = emission_.timers[events.nextItem];
             if (emitter.particleEmissionRate <= 0.0f || !timer || !timer->ready())
                 continue;
             if (emitter.placeInSpaces && orientation->spaces.empty())
@@ -2583,7 +2604,7 @@ std::expected<void, StarException> Object::collect_particles_(RenderCallback& re
                 events.pending.emplace<Emission>(std::move(particle), cooldown);
                 return submitted;
             }
-            emissionTimers_[events.nextItem] = cooldown;
+            emission_.timers[events.nextItem] = cooldown;
         }
     }
     events.nextItem = 0;
@@ -2594,8 +2615,8 @@ std::expected<void, StarException> Object::collect_sounds_(RenderCallback& rende
                                                            RenderEventCollection& events) {
     using Audio = RenderEventCollection::Audio;
     if (!soundEffectEnabled_.get()) {
-        if (soundEffect_)
-            soundEffect_->stop();
+        if (emission_.loop)
+            emission_.loop->stop();
         if (std::holds_alternative<Audio>(events.pending))
             events.pending.emplace<std::monostate>();
         return {};
@@ -2604,11 +2625,11 @@ std::expected<void, StarException> Object::collect_sounds_(RenderCallback& rende
         auto& sound = std::get<Audio>(events.pending);
         if (auto submitted = renderCallback.add_audio(sound); !submitted)
             return submitted;
-        soundEffect_ = std::move(sound);
+        emission_.loop = std::move(sound);
         events.pending.emplace<std::monostate>();
         return {};
     }
-    if (config_->soundEffect.empty() || (soundEffect_ && !soundEffect_->finished()))
+    if (config_->soundEffect.empty() || (emission_.loop && !emission_.loop->finished()))
         return {};
     auto assets = root().assets();
     if (!assets)
@@ -2634,7 +2655,7 @@ std::expected<void, StarException> Object::collect_sounds_(RenderCallback& rende
         events.pending.emplace<Audio>(std::move(sound));
         return submitted;
     }
-    soundEffect_ = std::move(sound);
+    emission_.loop = std::move(sound);
     return {};
 }
 
@@ -2663,16 +2684,12 @@ std::expected<Vec2F, StarException> Object::compute_damage_shake_() const {
 }
 
 std::expected<void, StarException> Object::check_liquid_broken_() {
-    if (config_->minimumLiquidLevel || config_->maximumLiquidLevel) {
-        auto levelResult = liquid_fill_level();
-        if (!levelResult)
-            return std::unexpected(std::move(levelResult.error()));
-        auto level = std::move(*levelResult);
-        if (config_->minimumLiquidLevel && level < *config_->minimumLiquidLevel)
-            broken_ = true;
-        if (config_->maximumLiquidLevel && level > *config_->maximumLiquidLevel)
-            broken_ = true;
-    }
+    auto level = liquid_fill_level();
+    if (!level)
+        return std::unexpected(std::move(level.error()));
+    if ((config_->minimumLiquidLevel && *level < *config_->minimumLiquidLevel) ||
+        (config_->maximumLiquidLevel && *level > *config_->maximumLiquidLevel))
+        broken_ = true;
     return {};
 }
 

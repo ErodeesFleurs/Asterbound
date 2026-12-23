@@ -57,6 +57,8 @@ import star.monster_database;
 import star.npc;
 import star.npc_database;
 import star.object_database;
+import star.object;
+import star.tile_entity;
 import star.projectile_database;
 import star.root;
 import star.content_runtime;
@@ -216,6 +218,89 @@ void benchmark_activity(benchmark::State& state, BenchmarkSession& session, bool
     state.counters["events"] = double(reference.events);
     state.counters["candidates"] = indexed ? count / 4 + count / 2 : 2 * count;
     state.SetLabel(std::format("digest={}", reference.digest));
+}
+
+// Reconcile the same real server objects with and without a valid publication
+// cursor. Position changes, world generation and verification are untimed.
+void benchmark_tile_footprints(benchmark::State& state, BenchmarkSession& session, bool force) {
+    auto file = File::ephemeral_file(session.root.random());
+    if (!file)
+        return session.fail(state, file.error());
+    auto created = WorldServer::create(session.root, {256, 256}, std::move(*file));
+    if (!created)
+        return session.fail(state, created.error());
+    auto& world = **created;
+    auto close = make_scope_exit([&] {
+        if (auto result = world.close(); !result)
+            session.fail(state, result.error());
+    });
+    world.set_tile_protection_enabled(false);
+    if (auto ready = world.generate_region(RectI(60, 60, 160, 160)); !ready)
+        return session.fail(state, ready.error());
+    auto config = std::make_shared<ObjectConfig>();
+    config->name = "footprint-benchmark";
+    config->path = "/";
+    config->config = JsonObject();
+    config->health = 1;
+    auto orientation = std::make_shared<ObjectOrientation>();
+    orientation->config = JsonObject();
+    orientation->spaces = {{0, 0}, {0, 1}};
+    orientation->boundBox = RectI(0, 0, 0, 1);
+    orientation->materialSpaces = {{{0, 0}, OBJECT_SOLID_MATERIAL_ID},
+                                   {{0, 1}, OBJECT_SOLID_MATERIAL_ID}};
+    config->orientations.push_back(orientation);
+    auto& map = *WorldServerTestAccess::world_storage(world).entity_map();
+    std::array<EntityHandle, 100> handles;
+    auto position = [](int i, bool shifted) {
+        return Vec2I(64 + 6 * (i % 10) + (shifted ? 3 : 0), 64 + 6 * (i / 10));
+    };
+    for (int i = 0; i < int(handles.size()); ++i) {
+        auto object = Object::create(session.root, config);
+        if (!object)
+            return session.fail(state, object.error());
+        if (auto placed = (*object)->set_tile_position(position(i, false)); !placed)
+            return session.fail(state, placed.error());
+        if (auto added = world.add_entity(*object); !added)
+            return session.fail(state, added.error());
+        handles[i] = map.handle((*object)->entity_id());
+    }
+    auto& registry = map.registry();
+    bool shifted = false;
+    std::size_t visits = 0;
+    for (auto _ : state) {
+        state.PauseTiming();
+        if (state.range(0)) {
+            shifted = !shifted;
+            auto& moving = registry.get<TileEntity::Activity>(handles.front())->get().owner.get();
+            if (auto moved = moving.set_tile_position(position(0, shifted)); !moved)
+                return session.fail(state, moved.error());
+        }
+        if (force)
+            for (auto h : handles)
+                registry.get<TileEntity::Activity>(h)->get().published.invalidate();
+        state.ResumeTiming();
+        for (auto h : handles) {
+            auto& activity = registry.get<TileEntity::Activity>(h)->get();
+            if (activity.pending()) {
+                ++visits;
+                if (auto applied =
+                        world.update_tile_entity_tiles(activity.owner.get(), false, false);
+                    !applied)
+                    return session.fail(state, applied.error());
+            }
+        }
+    }
+    for (int i = 0; i < int(handles.size()); ++i)
+        for (bool offset : {false, true})
+            for (int y : {0, 1}) {
+                auto tile = world.get_server_tile(position(i, offset) + Vec2I(0, y));
+                auto expected =
+                    offset == (i == 0 && shifted) ? CollisionKind::Block : CollisionKind::None;
+                if (!tile || tile->get().get_collision() != expected)
+                    return session.fail(state, "Static tile collision mismatch");
+            }
+    state.counters["published_checks"] = double(visits) / state.iterations();
+    state.SetItemsProcessed(state.iterations() * handles.size());
 }
 
 enum class ComponentAccess {
@@ -2342,6 +2427,15 @@ int main(int argc, char** argv) {
             ->Arg(100)
             ->Arg(1000)
             ->Arg(10000);
+    for (bool force : {false, true})
+        benchmark::RegisterBenchmark(force ? "Game/TileFootprint/Rescan"
+                                           : "Game/TileFootprint/Tracked",
+                                     [&, force](benchmark::State& state) {
+                                         benchmark_tile_footprints(state, session, force);
+                                     })
+            ->Arg(0)
+            ->Arg(1)
+            ->Iterations(201);
     for (bool indexed : {false, true})
         benchmark::RegisterBenchmark(indexed ? "Game/Activity/Indexed" : "Game/Activity/Exhaustive",
                                      [&, indexed](benchmark::State& state) {
