@@ -6,6 +6,7 @@ permissions:
 env:
   ASTERBOUND_UPDATE_PUBLIC_KEY: ${{ vars.ASTERBOUND_UPDATE_PUBLIC_KEY }}
   DISCORD_APPLICATION_ID: ${{ vars.DISCORD_APPLICATION_ID }}
+  GO_VERSION: '1.27.5'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.head_ref || github.ref }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || 'latest' }}
@@ -75,11 +76,16 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version-file: scripts/updater/go.mod
+          go-version: ${{ env.GO_VERSION }}
           cache: false
       - name: Test signed updater
         working-directory: scripts/updater
         run: go test ./...
+      - name: Install CMake and Ninja
+        uses: lukka/get-cmake@bfa51c43844b33e09e8759b33b95d6b66f879944 # v4.5.2
+        with:
+          cmakeVersion: 4.5.2
+          ninjaVersion: 1.13.2
       - name: Check bundled asset versions
         run: cmake -P cmake/AsterboundVersion.cmake
       - name: Check compatibility rules
@@ -103,11 +109,6 @@ jobs:
         run: |
           python3 scripts/ci/smoke-stage-release.py
           python3 scripts/ci/smoke-publish-release.py
-      - name: Install CMake and Ninja
-        uses: lukka/get-cmake@bfa51c43844b33e09e8759b33b95d6b66f879944 # v4.5.2
-        with:
-          cmakeVersion: 3.29.2
-          ninjaVersion: 1.13.2
       - name: Check Lua download and project patch
         run: cmake -S scripts/ci/lua-preflight -B build/lua-preflight -G Ninja
       - name: Upload failed source preflight diagnostics
@@ -163,7 +164,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         if: env.ASTERBOUND_UPDATE_PUBLIC_KEY != ''
         with:
-          go-version-file: scripts/updater/go.mod
+          go-version: ${{ env.GO_VERSION }}
           cache: false
 
       - name: Assemble Files
@@ -307,7 +308,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         if: env.ASTERBOUND_UPDATE_PUBLIC_KEY != ''
         with:
-          go-version-file: scripts/updater/go.mod
+          go-version: ${{ env.GO_VERSION }}
           cache: false
 
       - name: Assemble Files
@@ -395,7 +396,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         if: env.ASTERBOUND_UPDATE_PUBLIC_KEY != ''
         with:
-          go-version-file: scripts/updater/go.mod
+          go-version: ${{ env.GO_VERSION }}
           cache: false
 
       - name: Assemble Files

@@ -10,7 +10,7 @@ runs:
     - name: Install CMake and Ninja
       uses: lukka/get-cmake@bfa51c43844b33e09e8759b33b95d6b66f879944 # v4.5.2
       with:
-        cmakeVersion: 3.29.2
+        cmakeVersion: 4.5.2
         ninjaVersion: 1.13.2
 
     - name: Preflight Lua download and patch

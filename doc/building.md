@@ -17,7 +17,8 @@ Run from the repository root unless a step changes directories.
 |---|---|
 | Language | C++26 with named modules and `import std`; C++23 is available for comparison |
 | Compiler | [xclang 23.1.7.1](https://github.com/clice-io/xclang/releases/tag/23.1.7.1), LLVM 23.1.7, bundled libc++; Nix uses the [official flake](https://github.com/clice-io/nix) |
-| Build tools | CMake 3.28+, Ninja 1.11+ |
+| Build tools | CMake 3.28+, Ninja 1.11+ (native CI: CMake 4.5.2 and Ninja 1.13.2) |
+| [Signed updater](releasing.md#publishing-signed-client-updates) | Go 1.25+ (CI: Go 1.27.5); not required to build the engine |
 | Dependencies | Nix, or vcpkg with this repository's overlay ports/triplets |
 | Game assets | `packed.pak` from an owned Starbound installation; never redistributed |
 

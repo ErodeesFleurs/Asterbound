@@ -24,7 +24,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: lukka/get-cmake@bfa51c43844b33e09e8759b33b95d6b66f879944 # v4.5.2
         with:
-          cmakeVersion: 3.29.2
+          cmakeVersion: 4.5.2
           ninjaVersion: 1.13.2
       - name: Install pinned xclang
         shell: bash
