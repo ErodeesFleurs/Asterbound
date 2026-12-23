@@ -47,7 +47,7 @@ public:
         return Star::type_name<ItemDrop>();
     }
     TickActivity tick_activity() const noexcept override {
-        return {.damage = false, .renderEvents = false};
+        return {.damage = false, .renderEvents = false, .hitTarget = false};
     }
 
     // Randomizes the creation position and initial velocity using itemdrop.config.

@@ -40,7 +40,7 @@ public:
         return Star::type_name<Stagehand>();
     }
     TickActivity tick_activity() const noexcept override {
-        return {.damage = false, .renderEvents = false};
+        return {.damage = false, .renderEvents = false, .hitTarget = false};
     }
 
     [[nodiscard]] static std::expected<std::shared_ptr<Stagehand>, StarException>

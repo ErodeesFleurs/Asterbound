@@ -110,6 +110,7 @@ public:
     struct TickActivity {
         bool damage = true;  // Includes self_damage_notifications, not hit eligibility.
         bool renderEvents = true;
+        bool hitTarget = true;  // query_hit and hit_poly, independent of damage emission.
     };
     virtual TickActivity tick_activity() const noexcept {
         return {};
@@ -259,6 +260,17 @@ public:
 
     EntityDamageTeam get_team() const;
 
+    // Unlike TickActivity these values can change during another entity's turn.
+    // Read at the point of use, never copy them into a spatial snapshot.
+    struct DamageState {
+        EntityDamageTeam team;
+        bool emitter = true;
+        bool selfNotifications = true;
+    };
+    DamageState const& damage_state() const& noexcept {
+        return damageState_;
+    }
+
     // Returns true if an entity is initialized in a world, and thus has a valid
     // world binding, entity id, and entity mode.
     bool in_world() const;
@@ -308,6 +320,12 @@ protected:
     void set_keep_alive(bool keepAlive);
     void set_unique_id(std::optional<String> uniqueId);
     void set_team(EntityDamageTeam newTeam);
+    void set_damage_emitter(bool active) noexcept {
+        damageState_.emitter = active;
+    }
+    void disable_self_damage_notifications() noexcept {
+        damageState_.selfNotifications = false;
+    }
 private:
     Root& root_;
     EntityTrace spawnTrace_;
@@ -317,7 +335,7 @@ private:
     bool keepAlive_;
     std::optional<String> uniqueId_;
     std::optional<std::reference_wrapper<World>> world_;
-    EntityDamageTeam team_;
+    DamageState damageState_;
     std::uint64_t presentationEpoch_ = 0;
 };
 

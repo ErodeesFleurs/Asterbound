@@ -22,6 +22,9 @@ import star.json;
 import star.line;
 import star.list;
 import star.logging;
+import star.lua;
+import star.object;
+import star.object_database;
 import star.message_types;
 import star.mixer;
 import star.net_packets;
@@ -1487,6 +1490,127 @@ const GameTestRegistration NESTED_DAMAGE_QUERY(
                                 {Phase::Hit, 101, first}}));
     });
 
+const GameTestRegistration DAMAGE_ROLES(
+    "DamageManagerTest", "ReceiversAndSelfNotificationsAreIndependentOfEmission",
+    [](GameTest& fixture) {
+        auto world = damage_world(fixture.root());
+        ASSERT_TRUE(world);
+        Trace trace;
+        auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
+        DamageManager manager(**world, WorldReplayAccess::entities(**world), SERVER_CONNECTION_ID);
+        struct Passive final : TickEntity {
+            using TickEntity::TickEntity;
+            TickActivity tick_activity() const noexcept override {
+                return {.damage = false, .hitTarget = false};
+            }
+        };
+        struct Receiver final : TickEntity {
+            using TickEntity::TickEntity;
+            TickActivity tick_activity() const noexcept override {
+                return {.damage = false};
+            }
+        };
+        struct Internal final : TickEntity {
+            Internal(Root& root, Trace& trace) : TickEntity(root, trace, TeamType::Friendly) {
+                set_damage_emitter(false);
+            }
+            std::expected<List<DamageSource>, StarException> damage_sources() const override {
+                return std::unexpected(EntityException("inactive emitter queried"));
+            }
+            std::expected<List<DamageNotification>, StarException>
+            self_damage_notifications() override {
+                return List<DamageNotification>{{entity_id(), entity_id(), position(), 1, 1,
+                                                 HitType::Hit, "internal", "flesh"}};
+            }
+        };
+        auto attacker = std::make_shared<TickEntity>(fixture.root(), trace, TeamType::Friendly);
+        auto passive = std::make_shared<Passive>(fixture.root(), trace, TeamType::Enemy);
+        auto receiver = std::make_shared<Receiver>(fixture.root(), trace, TeamType::Enemy);
+        ASSERT_TRUE((*world)->add_entity(attacker, 101));
+        ASSERT_TRUE((*world)->add_entity(passive, 102));
+        ASSERT_TRUE((*world)->add_entity(receiver, 103));
+        ASSERT_TRUE((*world)->add_entity(std::make_shared<Internal>(fixture.root(), trace), 104));
+        auto poly = damage_source(101);
+        poly.damageType = NoDamage;
+        auto line = poly;
+        line.damageArea = Line2F({-1, -1}, {1, 1});
+        line.damageRepeatGroup = "line";
+        attacker->sources = {poly, line};
+        ASSERT_TRUE(manager.update(0));
+        EXPECT_EQ(trace, (Trace{{Phase::Query, 103, 101},
+                                {Phase::Hit, 101, 103},
+                                {Phase::Query, 103, 101},
+                                {Phase::Hit, 101, 103}}));
+        auto internal = manager.pull_pending_notifications();
+        ASSERT_EQ(internal.size(), 1u);
+        EXPECT_EQ(internal.front().targetEntityId, 104);
+        EXPECT_EQ(internal.front().damageSourceKind, "internal");
+
+        // The polygon and line have identical bounds. The line still validates
+        // the passive entity's live box, before dispatching any of its hits.
+        passive->bounds = RectF(1, 0, -1, 1);
+        trace.clear();
+        auto error = manager.update(1);
+        ASSERT_FALSE(error);
+        EXPECT_EQ(error.error().diagnostic_summary()->entity->id, 102);
+        EXPECT_EQ(trace, (Trace{{Phase::Query, 103, 101}, {Phase::Hit, 101, 103}}));
+    });
+
+const GameTestRegistration OBJECT_DAMAGE_ACTIVITY(
+    "DamageManagerTest", "ScriptAndReplicaCanReactivateAnIdleObject", [](GameTest& fixture) {
+        auto& root = fixture.root();
+        auto world = damage_world(root);
+        ASSERT_TRUE(world);
+        Trace trace;
+        auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
+        auto config = std::make_shared<ObjectConfig>();
+        config->name = "damage-activity";
+        config->path = "/";
+        config->config = JsonObject{};
+        config->health = 1;
+        auto orientation = std::make_shared<ObjectOrientation>();
+        orientation->config = JsonObject{};
+        orientation->boundBox = RectI(0, 0, 0, 0);
+        orientation->metaBoundBox = RectF(-1, -1, 1, 1);
+        config->orientations.push_back(orientation);
+        auto object = Object::create(root, config, JsonObject{{"scripts", JsonArray{}}});
+        auto replica = Object::create(root, config);
+        ASSERT_TRUE(object && replica);
+        ASSERT_TRUE((*object)->set_tile_position({1024, 1024}));
+        ASSERT_TRUE((*world)->add_entity(*object, 101));
+        auto victim = std::make_shared<TickEntity>(root, trace, TeamType::Enemy);
+        ASSERT_TRUE((*world)->add_entity(victim, 102));
+        DamageManager manager(**world, WorldReplayAccess::entities(**world), SERVER_CONNECTION_ID);
+        ASSERT_TRUE(manager.update(1));
+        EXPECT_TRUE(trace.empty());
+        std::uint64_t version = 0;
+        String const enable = R"(
+            object.setDamageSources({{damage=4, line={{-1,0},{1,0}}, teamType="friendly",
+                sourceEntityId=101, damageSourceKind="trap"}})
+        )";
+        String const disable = "object.setDamageSources()";
+        for (bool active : {true, false, true}) {
+            ASSERT_TRUE((*object)->eval_script(active ? enable : disable));
+            auto packet = (*object)->write_net_state(version);
+            ASSERT_TRUE(packet) << packet.error().what();
+            version = packet->second;
+            auto read = (*replica)->read_net_state(packet->first);
+            ASSERT_TRUE(read) << read.error().what();
+            EXPECT_EQ((*replica)->damage_state().emitter, active);
+            trace.clear();
+            ASSERT_TRUE(manager.update(1));
+            auto events = manager.pull_pending_notifications();
+            if (active) {
+                ASSERT_EQ(events.size(), 1u);
+                EXPECT_EQ(events.front().targetEntityId, 102);
+                EXPECT_EQ(events.front().damageSourceKind, "trap");
+            } else {
+                EXPECT_TRUE(events.empty());
+                EXPECT_TRUE(trace.empty());
+            }
+        }
+    });
+
 const GameTestRegistration LINE_CANDIDATES(
     "DamageManagerTest", "DenseLinePreservesSeamOrderLiveBoundsAndValidation",
     [](GameTest& fixture) {
@@ -1582,6 +1706,51 @@ const GameTestRegistration LINE_CANDIDATES(
         causing->sources = {source};
         ASSERT_TRUE(manager.update(0));
         EXPECT_EQ(trace, (Trace{{Phase::Query, SEAM_ID, 101}, {Phase::Hit, 101, SEAM_ID}}));
+    });
+
+const GameTestRegistration COOLDOWN_COMPACTION(
+    "DamageManagerTest", "SharedGroupRetainsSurvivorsAcrossSwapAndTargetReuse",
+    [](GameTest& fixture) {
+        auto world = damage_world(fixture.root());
+        ASSERT_TRUE(world);
+        Trace trace;
+        auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
+        DamageManager manager(**world, WorldReplayAccess::entities(**world), SERVER_CONNECTION_ID);
+        auto first = std::make_shared<TickEntity>(fixture.root(), trace, TeamType::Friendly);
+        auto second = std::make_shared<TickEntity>(fixture.root(), trace, TeamType::Friendly);
+        ASSERT_TRUE((*world)->add_entity(first, 101));
+        ASSERT_TRUE((*world)->add_entity(second, 102));
+        for (auto id : {103, 104, 105})
+            ASSERT_TRUE((*world)->add_entity(std::make_shared<TickEntity>(fixture.root(), trace,
+                                                                          TeamType::Enemy),
+                                             id));
+        auto pulse = damage_source(101);
+        pulse.damageRepeatGroup = "pulse";
+        pulse.damageRepeatTimeout = 2;
+        first->sources = {pulse};
+        ASSERT_TRUE(manager.update(0));
+        auto hits = manager.pull_pending_notifications();
+        ASSERT_EQ(hits.size(), 3u);
+        auto removed = hits.front().targetEntityId;
+        ASSERT_TRUE((*world)->remove_entity(removed, false));
+        ASSERT_TRUE((*world)->remove_entity(101, false));
+        pulse.sourceEntityId = 102;
+        second->sources = {pulse};
+        ASSERT_TRUE(manager.update(1));
+        EXPECT_TRUE(manager.pull_pending_notifications().empty());
+        ASSERT_TRUE((*world)->add_entity(std::make_shared<TickEntity>(fixture.root(), trace,
+                                                                      TeamType::Enemy),
+                                         removed));
+        ASSERT_TRUE(manager.update(0));
+        auto replacement = manager.pull_pending_notifications();
+        ASSERT_EQ(replacement.size(), 1u);
+        EXPECT_EQ(replacement.front().targetEntityId, removed);
+        ASSERT_TRUE(manager.update(1));
+        auto expired = manager.pull_pending_notifications();
+        ASSERT_EQ(expired.size(), 2u);
+        EXPECT_NE(expired[0].targetEntityId, removed);
+        EXPECT_NE(expired[1].targetEntityId, removed);
+        EXPECT_NE(expired[0].targetEntityId, expired[1].targetEntityId);
     });
 
 const GameTestRegistration COOLDOWN_IDENTITY(

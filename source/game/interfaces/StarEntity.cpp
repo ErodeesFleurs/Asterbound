@@ -446,7 +446,7 @@ EntityId Entity::entity_id() const {
 }
 
 EntityDamageTeam Entity::get_team() const {
-    return team_;
+    return damageState_.team;
 }
 
 bool Entity::in_world() const {
@@ -522,7 +522,7 @@ void Entity::set_unique_id(std::optional<String> uniqueId) {
 }
 
 void Entity::set_team(EntityDamageTeam newTeam) {
-    team_ = newTeam;
+    damageState_.team = newTeam;
 }
 
 }  // namespace Star

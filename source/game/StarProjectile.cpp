@@ -129,7 +129,9 @@ Projectile::Projectile(ConstructionKey, Root& root, std::shared_ptr<ProjectileCo
     : Entity(root),
       config_(std::move(config)),
       hasEmitters_(!config_->emitters.empty()),
-      orientationLocked_(config_->orientationLocked) {}
+      orientationLocked_(config_->orientationLocked) {
+    disable_self_damage_notifications();
+}
 
 std::expected<std::shared_ptr<Projectile>, StarException>
 Projectile::create(Root& root, std::shared_ptr<ProjectileConfig const> const& config,
@@ -1188,7 +1190,8 @@ Projectile::process_action_(Json const& action, ActionProgress& progress, Action
         }
         auto result = operation(currentWorld->get());
         if (!result) {
-            progress.worldAction = [operation = std::move(operation), trace = capture_entity_trace()](
+            progress.worldAction = [operation = std::move(operation),
+                                    trace = capture_entity_trace()](
                                        World& world) mutable -> std::expected<void, StarException> {
                 EntityTraceScope resume(trace);
                 auto retried = operation(world);

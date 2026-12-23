@@ -406,6 +406,7 @@ private:
 
     NetElementHashMap<String, Json> scriptedAnimationParameters_;
 
+    void refresh_damage_emitter_();
     NetElementData<List<DamageSource>> damageSources_;
     // Only successfully parsed templates are cached, by effective orientation index.
     mutable HashMap<std::size_t, DamageSource> touchDamageTemplates_;

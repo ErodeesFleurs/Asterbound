@@ -174,6 +174,8 @@ Object::Object(Root& rootContext)
       animationCenterLine_(0),
       clientEntityMode_(ClientEntityMode::ClientSlaveOnly) {
     track_footprint();
+    disable_self_damage_notifications();
+    set_damage_emitter(false);
 }
 
 Object::Object(ConstructionKey, Root& root) : Object(root) {}
@@ -826,6 +828,8 @@ std::expected<void, StarException> Object::read_net_state(ByteArray const& data,
                                                           float interpolationTime,
                                                           NetCompatibilityRules rules) {
     auto result = netGroup.read_net_state(data, interpolationTime, rules);
+    if (!result || damageSources_.pull_updated())
+        refresh_damage_emitter_();
     // Even a rejected full read can leave a partially decoded material list.
     if (!result || materialSpaces.pull_updated() || xTilePosition_.pull_updated() ||
         yTilePosition_.pull_updated())
@@ -1895,6 +1899,7 @@ std::expected<void, StarException> Object::set_orientation_index(std::size_t ori
         footprint_changed();
     }
     orientationIndex_ = orientationIndex;
+    refresh_damage_emitter_();
     return {};
 }
 
@@ -2220,6 +2225,7 @@ std::expected<LuaCallbacks, StarException> Object::make_object_callbacks_() {
                                                            sources.push_back(std::move(source));
                                                        }
                                                        damageSources_.set(std::move(sources));
+                                                       refresh_damage_emitter_();
                                                        return {};
                                                    });
     if (!operation38)
@@ -2244,6 +2250,13 @@ std::expected<LuaCallbacks, StarException> Object::make_animator_object_callback
     if (!operation3)
         return std::unexpected(std::move(operation3.error()));
     return callbacks;
+}
+
+void Object::refresh_damage_emitter_() {
+    auto orientation = current_orientation();
+    set_damage_emitter(!damageSources_.get().empty() ||
+                       (orientation && (!config_->touchDamageConfig.is_null() ||
+                                        !orientation->touchDamageConfig.is_null())));
 }
 
 std::expected<List<DamageSource>, StarException> Object::damage_sources() const {

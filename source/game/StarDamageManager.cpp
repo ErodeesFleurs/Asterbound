@@ -128,37 +128,46 @@ DamageManager::DamageManager(World& world, EntityMap const& entities, Connection
       entities_(entities),
       connectionId_(connectionId) {}
 
-std::expected<void, StarException> DamageManager::update(float dt) {
-    auto const& entities = entities_.get();
-    for (auto it = recentEntityDamages_.begin(); it != recentEntityDamages_.end();) {
+void DamageManager::DamageCooldowns::advance(EntityMap const& entities, float dt) {
+    for (auto it = pairs.begin(); it != pairs.end();) {
         it->second -= dt;
         if (it->second <= 0.0f || !entities.contains(it->first.target) ||
             !entities.contains(it->first.causing))
-            it = recentEntityDamages_.erase(it);
+            it = pairs.erase(it);
         else
             ++it;
     }
-    for (auto bucket = recentGroupDamages_.begin(); bucket != recentGroupDamages_.end();) {
-        if (!entities.contains(bucket->second.target)) {
-            bucket = recentGroupDamages_.erase(bucket);
-            continue;
-        }
-        auto& events = bucket->second.events;
-        auto kept = events.begin();
-        for (auto it = events.begin(); it != events.end(); ++it) {
-            it->timeout -= dt;
-            if (it->timeout <= 0.0f)
+    for (std::size_t i = 0; i < groups.size();) {
+        auto& row = groups[i];
+        if (entities.contains(row.target)) {
+            auto& events = row.events;
+            auto kept = events.begin();
+            for (auto it = events.begin(); it != events.end(); ++it) {
+                it->timeout -= dt;
+                if (it->timeout <= 0.0f)
+                    continue;
+                if (kept != it)
+                    *kept = std::move(*it);
+                ++kept;
+            }
+            events.erase(kept, events.end());
+            if (!events.empty()) {
+                ++i;
                 continue;
-            if (kept != it)
-                *kept = std::move(*it);
-            ++kept;
+            }
         }
-        events.erase(kept, events.end());
-        if (events.empty())
-            bucket = recentGroupDamages_.erase(bucket);
-        else
-            ++bucket;
+        bySlot[row.target.slot] = 0;
+        if (i + 1 != groups.size()) {
+            row = std::move(groups.back());
+            bySlot[row.target.slot] = static_cast<std::uint32_t>(i + 1);
+        }
+        groups.pop_back();
     }
+}
+
+std::expected<void, StarException> DamageManager::update(float dt) {
+    auto const& entities = entities_.get();
+    cooldowns_.advance(entities, dt);
 
     // Detach even the spill buffers: a nested damage pass must not invalidate
     // the outer query or its ordered hit list. Retain capacity, never borrows.
@@ -166,24 +175,36 @@ std::expected<void, StarException> DamageManager::update(float dt) {
     auto recycle = make_scope_exit([&] {
         buffer.bounds.reset();
         buffer.candidates.clear();
-        buffer.hits.clear();
+        buffer.inbox.hits.clear();
         buffer.intersections.clear();
         buffer.tests.clear();
         queryBuffer_ = std::move(buffer);
     });
-    return entities
-        .for_each_live([&](EntityHandle handle,
-                           auto const& entity) { return update_entity_(handle, *entity, buffer); },
-                       {}, EntityMap::Capability::Damage);
+    return entities.for_each_live(
+        [&](EntityHandle handle, auto const& entity) -> std::expected<void, StarException> {
+            auto const& activity = entity->damage_state();
+            if (!activity.emitter && !activity.selfNotifications)
+                return {};
+            return update_entity_(handle, *entity, buffer);
+        },
+        {}, EntityMap::Capability::Damage);
 }
 
-bool DamageManager::begin_cooldown_(EntityHandle target, EntityHandle causing,
-                                    DamageSource const& source) {
+bool DamageManager::DamageCooldowns::begin(EntityHandle target, EntityHandle causing,
+                                           DamageSource const& source) {
     auto timeout = source.damageRepeatTimeout.value_or(1.0f);
     if (!source.damageRepeatGroup)
-        return recentEntityDamages_.try_emplace(DamagePair{target, causing}, timeout).second;
+        return pairs.try_emplace(DamagePair{target, causing}, timeout).second;
 
-    auto& history = recentGroupDamages_[target.id];
+    // Zero is absent; a recycled slot need not have seen an expiry pass yet.
+    if (target.slot >= bySlot.size())
+        bySlot.resize(std::size_t(target.slot) + 1);
+    auto& index = bySlot[target.slot];
+    if (!index) {
+        groups.emplace_back();
+        index = static_cast<std::uint32_t>(groups.size());
+    }
+    auto& history = groups[index - 1];
     if (history.target != target) {
         history.target = target;
         history.events.clear();
@@ -199,8 +220,10 @@ std::expected<void, StarException>
 DamageManager::update_entity_(EntityHandle causing, Entity& causingEntity, QueryBuffer& buffer) {
     auto& world = world_.get();
     auto const causingId = causing.id;
-    auto sources = damage_callback(causingEntity, "damageSources",
-                                   [&] { return causingEntity.damage_sources(); });
+    auto sources = causingEntity.damage_state().emitter
+                       ? damage_callback(causingEntity, "damageSources",
+                                         [&] { return causingEntity.damage_sources(); })
+                       : std::expected<List<DamageSource>, StarException>{};
     if (!sources)
         return std::unexpected(std::move(sources.error()));
     for (auto& source : *sources) {
@@ -225,37 +248,13 @@ DamageManager::update_entity_(EntityHandle causing, Entity& causingEntity, Query
                 return std::unexpected(
                     with_entity_context(std::move(queried.error()), causingEntity, "queryHit"));
         }
-        // Query callbacks have finished. The source's payload can now be reused
-        // for every target; only queued requests need their own copy.
-        std::optional<DamageRequest> request;
-        auto remaining = buffer.hits.size();
-        for (auto const& hit : buffer.hits) {
-            --remaining;
-            if (!entities_.get().contains(causing))
-                return {};
-            auto const& candidate = buffer.candidates[hit.index];
-            if (!entities_.get().contains(candidate.handle) ||
-                !is_authoritative_(causingEntity, candidate.target.get()) ||
-                !begin_cooldown_(candidate.handle, causing, source))
-                continue;
-
-            auto momentum =
-                source.knockback_momentum(world.geometry(), candidate.target.get().position());
-            if (!request)
-                request.emplace(hit.hitType, source.damageType, source.damage, momentum,
-                                source.sourceEntityId, std::move(source.damageSourceKind),
-                                std::move(source.statusEffects));
-            else {
-                request->hitType = hit.hitType;
-                request->knockbackMomentum = momentum;
-            }
-            auto result = dispatch_hit_(causingEntity, candidate, *request, remaining == 0);
-            if (!result)
-                return std::unexpected(std::move(result.error()));
-        }
+        if (auto result =
+                buffer.inbox.dispatch(*this, causing, causingEntity, source, buffer.candidates);
+            !result)
+            return result;
     }
 
-    if (!entities_.get().contains(causing))
+    if (!causingEntity.damage_state().selfNotifications || !entities_.get().contains(causing))
         return {};
     auto notifications = damage_callback(causingEntity, "selfDamageNotifications",
                                          [&] { return causingEntity.self_damage_notifications(); });
@@ -265,6 +264,40 @@ DamageManager::update_entity_(EntityHandle causing, Entity& causingEntity, Query
         auto result = add_damage_notification_(causingId, std::move(notification));
         if (!result)
             return std::unexpected(std::move(result.error()));
+    }
+    return {};
+}
+
+std::expected<void, StarException>
+DamageManager::DamageInbox::dispatch(DamageManager& manager, EntityHandle causing, Entity& owner,
+                                     DamageSource& source,
+                                     std::span<Candidate const> candidates) const {
+    auto const& entities = manager.entities_.get();
+    std::optional<DamageRequest> request;
+    auto remaining = hits.size();
+    for (auto const& hit : hits) {
+        --remaining;
+        if (!entities.contains(causing))
+            return {};
+        auto const& candidate = candidates[hit.index];
+        if (!entities.contains(candidate.handle) ||
+            !manager.is_authoritative_(owner, candidate.target.get()) ||
+            !manager.cooldowns_.begin(candidate.handle, causing, source))
+            continue;
+
+        auto momentum = source.knockback_momentum(manager.world_.get().geometry(),
+                                                  candidate.target.get().position());
+        if (!request)
+            request.emplace(hit.hitType, source.damageType, source.damage, momentum,
+                            source.sourceEntityId, std::move(source.damageSourceKind),
+                            std::move(source.statusEffects));
+        else {
+            request->hitType = hit.hitType;
+            request->knockbackMomentum = momentum;
+        }
+        if (auto result = manager.dispatch_hit_(owner, candidate, *request, remaining == 0);
+            !result)
+            return result;
     }
     return {};
 }
@@ -426,30 +459,32 @@ std::expected<void, StarException> DamageManager::select_line_(StaticList<Line2F
     return {};
 }
 
-std::expected<void, StarException> DamageManager::query_hit_(DamageSource const& source,
-                                                             EntityId causingId,
-                                                             QueryBuffer& buffer) const {
+std::expected<void, StarException> DamageManager::prepare_shapes_(DamageSource const& source,
+                                                                  QueryBuffer& buffer) const {
     auto& world = world_.get();
     auto const& entities = entities_.get();
-    buffer.hits.clear();
+    // Line validation must see even non-receivers. Never reuse a filtered
+    // polygon snapshot for a line with the same enclosing rectangle.
+    bool const polygon = std::holds_alternative<PolyF>(source.damageArea);
     auto collect = [&](RectF const& bounds) -> std::expected<void, StarException> {
-        if (buffer.bounds == bounds && buffer.revision == entities.spatial_revision())
+        if (buffer.receiversOnly == polygon && buffer.bounds == bounds &&
+            buffer.revision == entities.spatial_revision())
             return {};
         buffer.candidates.clear();
-        auto result =
-            entities.for_each_live_in(bounds,
-                                      [&](EntityHandle handle, auto const& target)
-                                          -> std::expected<void, StarException> {
-                                          buffer.candidates.emplace_back(std::ref(*target), handle);
-                                          return {};
-                                      });
+        auto result = entities.for_each_live_in(
+            bounds,
+            [&](EntityHandle handle, auto const& target) -> std::expected<void, StarException> {
+                buffer.candidates.emplace_back(std::ref(*target), handle);
+                return {};
+            },
+            polygon ? EntityMap::Capability::DamageReceiver : EntityMap::Capability::Any);
         if (!result)
             return result;
         buffer.bounds = bounds;
         buffer.revision = entities.spatial_revision();
+        buffer.receiversOnly = polygon;
         return {};
     };
-    bool const polygon = std::holds_alternative<PolyF>(source.damageArea);
     if (polygon) {
         if (auto result = collect(std::get<PolyF>(source.damageArea).bounding_box()); !result)
             return result;
@@ -466,11 +501,22 @@ std::expected<void, StarException> DamageManager::query_hit_(DamageSource const&
         auto batches = buffer.candidates.size() >= 4 * LINE_GRAIN
                            ? SimulationBatches(world.services().execution)
                            : SimulationBatches{};
-        if (auto result = select_line_(*lines, buffer, batches, LINE_GRAIN); !result)
-            return result;
-    } else {
-        return {};
+        return select_line_(*lines, buffer, batches, LINE_GRAIN);
     }
+    return {};
+}
+
+std::expected<void, StarException> DamageManager::query_hit_(DamageSource const& source,
+                                                             EntityId causingId,
+                                                             QueryBuffer& buffer) const {
+    buffer.inbox.hits.clear();
+    if (std::holds_alternative<std::monostate>(source.damageArea))
+        return {};
+    if (auto result = prepare_shapes_(source, buffer); !result)
+        return result;
+    auto& world = world_.get();
+    auto const& entities = entities_.get();
+    bool const polygon = std::holds_alternative<PolyF>(source.damageArea);
 
     // The outer traversal pins storage, not membership. Even re-registering the
     // same object with the same ID invalidates an earlier candidate.
@@ -523,15 +569,16 @@ std::expected<void, StarException> DamageManager::query_hit_(DamageSource const&
         auto index = polygon ? i : buffer.intersections[i];
         auto const& candidate = buffer.candidates[index];
         auto& target = candidate.target.get();
-        if (candidate.handle.id == causingId || !entities.contains(candidate.handle) ||
-            !source.team.can_damage(target.get_team(),
+        if (candidate.handle.id == causingId ||
+            !entities.contains(candidate.handle, EntityMap::Capability::DamageReceiver) ||
+            !source.team.can_damage(target.damage_state().team,
                                     candidate.handle.id == source.sourceEntityId))
             continue;
         auto hit = damage_callback(target, "queryHit", [&] { return query(candidate); });
         if (!hit)
             return std::unexpected(std::move(hit.error()));
         if (*hit)
-            buffer.hits.emplace_back(index, **hit);
+            buffer.inbox.hits.emplace_back(index, **hit);
     }
     return {};
 }

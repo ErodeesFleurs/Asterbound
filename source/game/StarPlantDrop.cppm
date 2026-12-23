@@ -37,7 +37,7 @@ public:
         return Star::type_name<PlantDrop>();
     }
     TickActivity tick_activity() const noexcept override {
-        return {.damage = false};
+        return {.damage = false, .hitTarget = false};
     }
 
     [[nodiscard]] static std::expected<std::shared_ptr<PlantDrop>, StarException>

@@ -96,6 +96,9 @@ public:
     bool ephemeral() const override;
     ClientEntityMode client_entity_mode() const override;
     bool master_only() const override;
+    TickActivity tick_activity() const noexcept override {
+        return {.damage = !onlyHitTerrain_, .hitTarget = false};
+    }
 
     [[nodiscard]] std::expected<std::pair<ByteArray, std::uint64_t>, StarException>
     write_net_state(std::uint64_t fromVersion = 0, NetCompatibilityRules rules = {}) override;

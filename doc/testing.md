@@ -214,6 +214,7 @@ stress_benchmarks -bootconfig "$BOOT" \
 | --- | --- | --- |
 | Storage or simulation? | `Game/Components/`, `Game/Motion/` vs `Stress/World/LongEntityTick/10000/` | Projection cost is not server tick or rendered frame time. |
 | Entity activity filtering? | `Game/Activity/Exhaustive` vs `Indexed` at the same entity and queued death counts. Compare ordered digests, damage and event counts first. | Synthetic mixed capabilities, including index construction; not a full world tick. |
+| Damage density? | `Game/DamageDensity/Exhaustive` vs `Filtered` at 0, 1, 10 and 50 percent active emitters among 1,000 registrations. Compare source calls, queries and accepted hits. | Same damage manager and shared cooldowns in both runs. Synthetic polygon sources, no scripts, networking or world update. |
 | Static object collision? | `Game/TileFootprint/Rescan` vs `Tracked`, with 0 or 1 of 100 objects moving. Both check final collision at both positions. | Only footprint reconciliation, not object scripts, neighbor checks, or a whole tick. |
 | Entity diagnostics overhead? | `Game/EntityDiagnostic/` on the same projectile; compare median CPU time for `Receive` and `Dispatch` | `Snapshot` times a retained trigger chain, not an ordinary update. |
 | Network under contention? | `Stress/Network/` with active background worlds; check delivery and slowest-world progress | A final drain outside timing is not sustained throughput. |

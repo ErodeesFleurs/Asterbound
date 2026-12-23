@@ -60,7 +60,8 @@ public:
         Tile = 2,
         Interactive = 4,
         Damage = 8,
-        RenderEvents = 16
+        RenderEvents = 16,
+        DamageReceiver = 32
     };
 
     // begin_id_space and end_id_space is the *inclusive* range for new entity IDs.
@@ -82,6 +83,7 @@ public:
     }
     [[nodiscard]] EntityHandle handle(EntityId id) const;
     [[nodiscard]] bool contains(EntityHandle handle) const noexcept;
+    [[nodiscard]] bool contains(EntityHandle handle, Capability required) const noexcept;
     [[nodiscard]] bool matches(EntityHandle handle, Entity const& entity) const noexcept;
     // Acquire ownership only when the object must escape the current borrow.
     [[nodiscard]] std::shared_ptr<Entity> resolve(EntityHandle handle) const;
@@ -95,7 +97,8 @@ public:
         return spatialRevision_;
     }
     [[nodiscard]] std::expected<void, StarException>
-    for_each_live_in(RectF const& bounds, LiveCallback const& callback) const;
+    for_each_live_in(RectF const& bounds, LiveCallback const& callback,
+                     Capability required = Capability::Any) const;
 
     // Prepare the same closed, wrapped pieces used by entity_line_query before
     // submitting independent intersection tests. Only the last step is pure.
@@ -298,7 +301,7 @@ private:
     };
     // Index zero is the exhaustive view. Only queried capabilities allocate rows.
     static constexpr auto VIEW_COUNT =
-        1 + std::bit_width(std::to_underlying(Capability::RenderEvents));
+        1 + std::bit_width(std::to_underlying(Capability::DamageReceiver));
     mutable std::array<LiveView, VIEW_COUNT> liveViews_;
 };
 

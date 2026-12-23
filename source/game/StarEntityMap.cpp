@@ -335,6 +335,8 @@ std::expected<void, StarException> EntityMap::add_entity(std::shared_ptr<Entity>
         mask |= std::to_underlying(Capability::Damage);
     if (activity.renderEvents)
         mask |= std::to_underlying(Capability::RenderEvents);
+    if (activity.hitTarget)
+        mask |= std::to_underlying(Capability::DamageReceiver);
     auto slot = registry_.insert_(entityId, std::move(entity));
     if (!slot)
         return std::unexpected(std::move(slot.error()));
@@ -399,6 +401,11 @@ EntityHandle EntityMap::handle(EntityId id) const {
 
 bool EntityMap::contains(EntityHandle handle) const noexcept {
     return registry_.contains(handle);
+}
+
+bool EntityMap::contains(EntityHandle handle, Capability required) const noexcept {
+    return contains(handle) &&
+           matches_capability(registry_.slots_[handle.slot].capabilities, required);
 }
 
 bool EntityMap::matches(EntityHandle handle, Entity const& entity) const noexcept {
@@ -836,7 +843,8 @@ std::expected<void, StarException> EntityMap::for_each_entity(RectF const& bound
 }
 
 std::expected<void, StarException> EntityMap::for_each_live_in(RectF const& bounds,
-                                                               LiveCallback const& callback) const {
+                                                               LiveCallback const& callback,
+                                                               Capability required) const {
     if (!callback)
         return std::unexpected(EntityMapException("Missing EntityMap::for_each_live_in callback"));
     auto result = visit_region_(
@@ -846,7 +854,7 @@ std::expected<void, StarException> EntityMap::for_each_live_in(RectF const& boun
                 return std::unexpected(std::move(visited.error()));
             return false;
         },
-        Capability::Any);
+        required);
     if (!result)
         return std::unexpected(std::move(result.error()));
     return {};

@@ -132,6 +132,18 @@ private:
         SmallList<GroupCooldown, 1> events;
     };
 
+    // Manager-local: different authorities may observe the same registrations.
+    // A pair lookup must not scan all attackers of a heavily contested target.
+    // Named groups instead share a dense per-victim row across causing entities.
+    struct DamageCooldowns {
+        HashMap<DamagePair, float, DamagePairHash> pairs;
+        std::vector<std::uint32_t> bySlot;
+        std::vector<GroupHistory> groups;
+
+        void advance(EntityMap const& entities, float dt);
+        bool begin(EntityHandle target, EntityHandle causing, DamageSource const& source);
+    };
+
     // These borrows never escape for_each_live. A spatial snapshot contains
     // at most one entry per uint32_t registry slot, even across the seam.
     struct Candidate {
@@ -142,7 +154,15 @@ private:
         std::uint32_t index;
         HitType hitType;
     };
-    struct LineTest {
+    // One inbox per source, detached with the spatial query on reentry. Keep
+    // the payload on the source until the first authoritative, accepted hit.
+    struct DamageInbox {
+        SmallList<PendingHit, 4> hits;
+        [[nodiscard]] std::expected<void, StarException>
+        dispatch(DamageManager& manager, EntityHandle causing, Entity& owner, DamageSource& source,
+                 std::span<Candidate const> candidates) const;
+    };
+    struct HitShape {
         StaticList<RectF, 2> boxes;
         std::uint32_t index;
         bool intersects;
@@ -150,20 +170,22 @@ private:
     struct QueryBuffer {
         std::optional<RectF> bounds;
         std::uint64_t revision = 0;
+        bool receiversOnly = false;
         SmallList<Candidate, 8> candidates;
-        SmallList<PendingHit, 4> hits;
+        DamageInbox inbox;
         SmallList<std::uint32_t, 8> intersections;
-        std::vector<LineTest> tests;
+        std::vector<HitShape> tests;
     };
 
     [[nodiscard]] std::expected<void, StarException>
     update_entity_(EntityHandle causing, Entity& causingEntity, QueryBuffer& buffer);
+    [[nodiscard]] std::expected<void, StarException> prepare_shapes_(DamageSource const& source,
+                                                                     QueryBuffer& buffer) const;
     [[nodiscard]] std::expected<void, StarException>
     query_hit_(DamageSource const& source, EntityId causingId, QueryBuffer& buffer) const;
     [[nodiscard]] std::expected<void, StarException>
     select_line_(StaticList<Line2F, 2> const& lines, QueryBuffer& buffer,
                  SimulationBatches const& batches, std::size_t grain) const;
-    bool begin_cooldown_(EntityHandle target, EntityHandle causing, DamageSource const& source);
     bool is_authoritative_(Entity const& causingEntity, Entity const& targetEntity) const;
     [[nodiscard]] std::expected<void, StarException> dispatch_hit_(Entity& causingEntity,
                                                                    Candidate const& hit,
@@ -181,10 +203,7 @@ private:
     ConnectionId connectionId_;
 
     QueryBuffer queryBuffer_;
-    // Implicit cooldowns need both registrations. Named groups can outlive
-    // their causing entity and are shared by all sources targeting a victim.
-    HashMap<DamagePair, float, DamagePairHash> recentEntityDamages_;
-    HashMap<EntityId, GroupHistory> recentGroupDamages_;
+    DamageCooldowns cooldowns_;
 
     List<RemoteHitRequest> pendingRemoteHitRequests_;
     List<RemoteDamageRequest> pendingRemoteDamageRequests_;
