@@ -261,6 +261,11 @@ does not identify the current occupant of that ID. Repeated steps are folded;
 the log marks cycles and omissions beyond the last 12 steps. The chain does
 not include message arguments, travel in network packets or persist in saves.
 
+`Status effect duration` warnings identify an ignored or clamped timer, the
+effect name, requested duration, maximum and source ID. The `.statuseffect`
+provider defines the effect; another mod may have supplied the timer. Check
+the trigger chain before attributing the request to that provider.
+
 ### Troubleshooting an entity failure
 
 1. Start at the first error after reproducing the problem. Note the reason,

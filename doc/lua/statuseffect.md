@@ -16,6 +16,9 @@ Returns the remaining duration of the status effect.
 
 Adds the specified duration to the current remaining duration.
 
+The resulting timer follows the [temporary effect limits](statuscontroller.md#void-statusaddephemeraleffectstring-effectname-float-duration-entityid-sourceentity).
+NaN leaves the timer unchanged. Persistent effects have no timer to change.
+
 ---
 
 #### `void` effect.expire()

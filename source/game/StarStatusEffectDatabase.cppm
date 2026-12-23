@@ -10,6 +10,7 @@ import star.status_types;
 namespace Star {
 
 class Assets;
+struct AssetOrigin;
 
 struct StatusEffectDatabaseExceptionTag {
     static constexpr std::string_view name() {
@@ -31,6 +32,7 @@ struct UniqueStatusEffectConfig {
     String label;
     String description;
     std::optional<String> icon;
+    std::shared_ptr<AssetOrigin const> origin;
 
     JsonObject to_json() const;
 };

@@ -9,6 +9,7 @@ effect = {}
 function effect.duration() end
 
 --- Adds the specified duration to the current remaining duration. ---
+--- Overflow is bounded to a finite timer; NaN leaves the timer unchanged.
 ---@param duration number
 function effect.modifyDuration(duration) end
 

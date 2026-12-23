@@ -844,6 +844,17 @@ const GameTestRegistration STATUS_TRIGGER_HISTORY(
                 function init()
                   probe("init")
                   message.setHandler("observeHistory", function() probe("message") end)
+                  message.setHandler("changeTimer", function()
+                    effect.setDuration(math.huge)
+                    local capped = effect.duration()
+                    effect.modifyDuration(0/0)
+                    assert(effect.duration() == capped and capped > 0 and capped < math.huge)
+                    effect.setDuration(2)
+                    effect.modifyDuration(math.huge)
+                    assert(effect.duration() == capped)
+                    effect.modifyDuration(-math.huge)
+                    status.setStatusProperty("expires", effect.duration())
+                  end)
                 end
                 function update() probe("update") end
                 function onExpire() probe("expiry") end
@@ -862,12 +873,15 @@ const GameTestRegistration STATUS_TRIGGER_HISTORY(
             std::expected<void, StarException> log(std::string_view message, LogLevel) override {
                 if (message.contains("effect-history-fault:"))
                     failure.assign(message);
+                if (message.contains("Status effect duration:"))
+                    durationLog.append(message);
                 return {};
             }
             std::string failure;
+            std::string durationLog;
         };
         auto sink = std::make_shared<EffectLog>();
-        sink->set_level(LogLevel::Error);
+        sink->set_level(LogLevel::Warn);
         (*root)->logger().add_sink(sink);
         auto storage = File::ephemeral_file((*root)->random());
         ASSERT_TRUE(storage) << storage.error().what();
@@ -940,6 +954,20 @@ const GameTestRegistration STATUS_TRIGGER_HISTORY(
         expectFault("expiry", "#755: statusEffect");
         EXPECT_FALSE(status.unique_status_effect_active("trace-burn"));
 
+        status.set_status_property("faultAt", Json());
+        hit.damageSourceKind = "timer-origin";
+        hit.sourceEntityId = 756;
+        ASSERT_TRUE(status.apply_damage_request(hit));
+        ASSERT_TRUE(status.receive_message("changeTimer", true));
+        EXPECT_EQ(status.status_property("expires"), Json(0));
+        EXPECT_TRUE(status.unique_status_effect_active("trace-burn"));
+        ASSERT_TRUE(status.tick_master(0.25f));
+        EXPECT_FALSE(status.unique_status_effect_active("trace-burn"));
+        for (auto field : {"effect.setDuration", "effect.modifyDuration", "Ignored NaN",
+                           "duration=inf", "sourceEntityId=756", "timer-origin", "Entity: npc #750",
+                           "/history.statuseffect", "Asset provider:"})
+            EXPECT_TRUE(sink->durationLog.contains(field)) << field << ": " << sink->durationLog;
+
         status.set_status_property("faultAt", "shutdown");
         ASSERT_TRUE(status.add_ephemeral_effect({"trace-burn", 1}));
         ASSERT_TRUE(status.uninit());
@@ -982,6 +1010,124 @@ const GameTestRegistration STATUS_GENERATION(
         ASSERT_TRUE((*status)->add_persistent_effect("equipment", UniqueStatusEffect("probe")));
         ASSERT_TRUE((*status)->add_ephemeral_effect({"probe", 100}));
         EXPECT_EQ((*status)->remove_ephemeral_effect("probe"), false);
+    });
+
+const GameTestRegistration STATUS_DURATION_LIMITS(
+    "StatusControllerTest", "AbnormalDurationsStayEphemeralAcrossSaveAndReplication",
+    [](GameTest& fixture) {
+        with_status_catalog_root(fixture,
+                                 {{"limit.statuseffect",
+                                   R"({"name":"lease","defaultDuration":1e30})"}},
+                                 [](Root& root, String const&) {
+                                     class DurationLog final : public LogSink {
+                                     public:
+                                         std::expected<void, StarException>
+                                         log(std::string_view text, LogLevel level) override {
+                                             if (level == LogLevel::Warn &&
+                                                 text.contains("Status effect duration:"))
+                                                 messages.emplace_back(text);
+                                             return {};
+                                         }
+                                         std::vector<std::string> messages;
+                                     };
+                                     auto sink = std::make_shared<DurationLog>();
+                                     sink->set_level(LogLevel::Warn);
+                                     root.logger().add_sink(sink);
+                                     Json config =
+                                         JsonObject{{"minimumLiquidStatusEffectPercentage", 1},
+                                                    {"appliesEnvironmentStatusEffects", false},
+                                                    {"appliesWeatherStatusEffects", false}};
+                                     auto sender = StatusController::create(root, config);
+                                     auto receiver = StatusController::create(root, config);
+                                     ASSERT_TRUE(sender && receiver);
+                                     auto& status = **sender;
+                                     NetElementVersion clock;
+                                     status.init_net_version(std::cref(clock));
+                                     clock.increment();
+                                     constexpr auto nan = std::numeric_limits<float>::quiet_NaN();
+                                     constexpr auto inf = std::numeric_limits<float>::infinity();
+                                     constexpr auto boundary = 0x1p63f * 0.01f;
+                                     ASSERT_TRUE(status.add_ephemeral_effect({"lease", nan}, 31));
+                                     EXPECT_FALSE(status.unique_status_effect_active("lease"));
+                                     ASSERT_TRUE(status.add_ephemeral_effect({"lease", {}}, 32));
+                                     auto saved = status.disk_store();
+                                     ASSERT_TRUE(saved);
+                                     auto entries = saved->get<JsonArray>("ephemeralEffects");
+                                     ASSERT_TRUE(entries && entries->size() == 1);
+                                     auto duration = entries->front().get<float>("duration");
+                                     ASSERT_TRUE(duration && *duration > 0 && *duration < boundary);
+                                     ASSERT_TRUE(status.disk_load(*saved));
+                                     EXPECT_EQ(status.remove_ephemeral_effect("lease"), true);
+                                     ASSERT_TRUE(status.disk_load(
+                                         JsonObject{{"statusProperties", JsonObject{}},
+                                                    {"ephemeralEffects",
+                                                     JsonArray{JsonObject{{"effect", "lease"},
+                                                                          {"duration", inf}}}}}));
+                                     ASSERT_FALSE(sink->messages.empty());
+                                     EXPECT_TRUE(sink->messages.back().contains("diskLoad"))
+                                         << sink->messages.back();
+                                     auto rules = NetCompatibilityRules(OPEN_PROTOCOL_VERSION)
+                                                      .with_status_effect_names(true);
+                                     auto exchange = [&](std::optional<std::uint64_t> since,
+                                                         float progress) {
+                                         DataStreamBuffer packet;
+                                         packet.set_stream_compatibility_version(rules);
+                                         if (since)
+                                             ASSERT_EQ(status.write_net_delta(packet, *since,
+                                                                              rules),
+                                                       true);
+                                         else
+                                             ASSERT_TRUE(status.net_store(packet, rules));
+                                         ASSERT_TRUE(packet.seek(0));
+                                         if (since)
+                                             ASSERT_TRUE(
+                                                 (*receiver)->read_net_delta(packet, 0, rules));
+                                         else
+                                             ASSERT_TRUE((*receiver)->net_load(packet, rules));
+                                         EXPECT_EQ(packet.at_end(), true);
+                                         auto summary =
+                                             (*receiver)->active_unique_status_effect_summary();
+                                         ASSERT_EQ(summary.size(), 1u);
+                                         EXPECT_EQ(summary.front().first, "lease");
+                                         ASSERT_TRUE(summary.front().second);
+                                         EXPECT_FLOAT_EQ(*summary.front().second, progress);
+                                     };
+                                     exchange({}, 1.0f);
+                                     auto replace = clock.increment();
+                                     ASSERT_EQ(status.remove_ephemeral_effect("lease"), true);
+                                     ASSERT_TRUE(status.add_ephemeral_effect({"lease", -inf}, 33));
+                                     exchange(replace, 0.0f);
+                                     auto renew = clock.increment();
+                                     ASSERT_TRUE(status.add_ephemeral_effect({"lease", 4}, 34));
+                                     ASSERT_TRUE(status.add_ephemeral_effect({"lease", nan}, 35));
+                                     auto unchanged = status.disk_store();
+                                     ASSERT_TRUE(unchanged);
+                                     EXPECT_EQ(unchanged->query("ephemeralEffects[0].duration"),
+                                               Json(4));
+                                     auto before = sink->messages.size();
+                                     for (int i = 0; i != 3; ++i)
+                                         ASSERT_TRUE(
+                                             status.add_ephemeral_effect({"lease", boundary}, 36));
+                                     ASSERT_EQ(sink->messages.size(), before + 1);
+                                     auto const& warning = sink->messages.back();
+                                     for (auto field :
+                                          {"refreshEphemeralEffect", "maxDuration=4",
+                                           "sourceEntityId=36", "/limit.statuseffect",
+                                           "StatusCatalogFixture", "#36: statusEffect"})
+                                         EXPECT_TRUE(warning.contains(field))
+                                             << field << ": " << warning;
+                                     exchange(renew, 1.0f);
+                                     auto add = clock.increment();
+                                     ASSERT_EQ(status.remove_ephemeral_effect("lease"), true);
+                                     ASSERT_TRUE(status.add_ephemeral_effect({"lease", inf}, 37));
+                                     exchange(add, 1.0f);
+                                     exchange({}, 1.0f);
+                                     ASSERT_TRUE(
+                                         status.add_persistent_effect("equipment",
+                                                                      UniqueStatusEffect("lease")));
+                                     ASSERT_TRUE(status.add_ephemeral_effect({"lease", inf}));
+                                     EXPECT_EQ(status.remove_ephemeral_effect("lease"), false);
+                                 });
     });
 
 const GameTestRegistration STATUS_METADATA_WIRE(

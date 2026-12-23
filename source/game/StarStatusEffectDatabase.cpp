@@ -122,6 +122,7 @@ std::expected<void, StarException> StatusEffectDatabase::register_file_(Assets c
     if (!effect)
         return std::unexpected(StatusEffectDatabaseException("Error reading StatusEffect config",
                                                              ExceptionDiagnostic(effect.error())));
+    effect->origin = assets.origin(path);
     auto [entry, inserted] = uniqueEffects_.try_emplace(effect->name, std::move(*effect));
     if (!inserted)
         return std::unexpected(

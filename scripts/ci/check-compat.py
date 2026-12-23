@@ -16,20 +16,6 @@ LUA55 = {
     "local": "before",
     "global": "before rename",
 }
-EFFECT = {
-    "bindHeld": "before afterRequire adjacent deferred",
-    "bindFinite": "before afterRequire adjacent",
-    "tickHeld": "before indent",
-    "tickMonster": "",
-    "tickTech": "",
-    "resumeOwn": "",
-    "resumeSaved": "name expression storage",
-    "renewAfterExpiry": "below",
-    "start": "name expression compact indent",
-    "stop": "name expression indent",
-    "default": "name expression compact indent",
-    "renew": "name expression compact indent source duration",
-}
 
 
 def check(condition, message):
@@ -103,7 +89,7 @@ def literal(edit):
 
 def check_edit(edit, templates, used):
     check(positive(edit.get("count")), "expected positive edit count")
-    selectors = edit.keys() & {"template", "lua55", "effect"}
+    selectors = edit.keys() & {"template", "lua55"}
     if not selectors:
         literal(edit)
         check(edit.keys() == {"before", "after", "count"}, "unknown literal argument")
@@ -118,18 +104,13 @@ def check_edit(edit, templates, used):
         )
         used.add(mode)
         return
-    modes = LUA55 if key == "lua55" else EFFECT
-    check(mode in modes, f"unknown {key} mode {mode}")
+    check(mode in LUA55, f"unknown {key} mode {mode}")
     args = edit.keys() - {key, "count"}
-    check(args <= set(modes[mode].split()), f"invalid {mode} arguments: {sorted(args)}")
+    check(args <= set(LUA55[mode].split()), f"invalid {mode} arguments: {sorted(args)}")
     for arg in args:
         value = edit[arg]
-        if arg in {"deferred", "adjacent", "compact"}:
-            ok = isinstance(value, bool)
-        elif arg == "step" or (arg == "indent" and key == "lua55"):
+        if arg in {"step", "indent"}:
             ok = type(value) is int and value >= 0
-        elif arg == "below":
-            ok = type(value) in (float, int) and value > 0
         else:
             ok = text(value)
         check(ok, f"bad {mode}.{arg}")
@@ -140,20 +121,6 @@ def check_edit(edit, templates, used):
             else r"[ \t]*[a-zA-Z_]"
         )
         check(re.match(pattern, edit.get("before", "")), f"bad {mode} before")
-    if "name" in modes[mode].split():
-        check(
-            len(args & {"name", "expression"}) == 1,
-            f"{mode} needs exactly one name or expression",
-        )
-    if mode == "resumeSaved" or mode == "renewAfterExpiry":
-        check(
-            ("storage" if mode == "resumeSaved" else "below") in args,
-            f"missing {mode} argument",
-        )
-    check(
-        not ("afterRequire" in args and args & {"before", "adjacent"}),
-        "ambiguous effect binding",
-    )
 
 
 def check_operations(ops):

@@ -137,6 +137,7 @@ function status.clearPersistentEffects(effectCategory) end
 function status.clearAllPersistentEffects() end
 
 --- Adds the specified unique status effect. Optionally with a custom duration, and optionally with a source entity id accessible in the status effect. ---
+--- Overflow is bounded to a finite timer; NaN requests are ignored, including in batches.
 ---@param effectName string
 ---@param duration? number
 ---@param sourceEntity? EntityId

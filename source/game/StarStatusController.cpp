@@ -333,8 +333,11 @@ std::expected<void, StarException> StatusController::disk_load(Json const& store
         if (auto result = add_persistent_effects(name.get(), effects); !result)
             return std::unexpected(std::move(result.error()));
     }
-    if (auto result = add_ephemeral_effects(*ephemeralEffects); !result)
-        return std::unexpected(std::move(result.error()));
+    if (!ephemeralEffects->empty()) {
+        EntityTraceScope loading("diskLoad", "ephemeralEffects");
+        if (auto result = add_ephemeral_effects(*ephemeralEffects); !result)
+            return std::unexpected(std::move(result.error()));
+    }
     for (auto const& [name, amount] : resourceValues) {
         if (auto result = set_resource(name.get(), amount); !result)
             return std::unexpected(std::move(result.error()));
@@ -614,16 +617,95 @@ std::expected<void, StarException> StatusController::clear_all_persistent_effect
 
 namespace {
 
+constexpr float DURATION_STEP = 0.01f;
+// The float conversion of INT64_MAX rounds up to 2^63. Exclude that endpoint
+// before dividing by the step, including when forwarding a decoded peer value.
+constexpr float DURATION_LIMIT = 0x1p63f * DURATION_STEP;
+
+float capped_duration(float value) {
+    return value >= DURATION_LIMIT ? std::nextafter(DURATION_LIMIT, 0.0f) : 0.0f;
+}
+
+std::string effect_detail(std::string_view operation, std::string_view name, float duration,
+                          float maximum, std::optional<EntityId> source) {
+    return Star::format("{} '{}' (duration={}, maxDuration={}, sourceEntityId={})", operation, name,
+                        duration, maximum, source ? std::to_string(*source) : "owner");
+}
+
+StarException with_effect_detail(StarException error, std::string detail,
+                                 std::shared_ptr<AssetOrigin const> const& origin,
+                                 EntityTrace const& trace = {}) {
+    auto summary = *error.diagnostic_summary();
+    if (!summary.triggers)
+        summary.triggers = trace;
+    if (summary.operation.empty())
+        summary.operation = detail;
+    if (origin) {
+        auto provider = origin->provider_diagnostic();
+        detail += Star::format("\n  Status effect: {} from {}", origin->path, provider);
+        if (summary.asset.empty()) {
+            summary.asset = origin->path.utf8();
+            summary.assetProvider = std::move(provider);
+        }
+    }
+    return std::move(error).with_context(std::move(detail)).with_summary(std::move(summary));
+}
+
 // Only an omitted source guarantees the owner. Explicit IDs may be stale by
 // the time damage arrives; retain any live shooter identity from the caller.
 EntityTraceScope effect_source(std::optional<std::reference_wrapper<Entity>> const& owner,
-                                std::optional<EntityId> sourceId, UniqueStatusEffect const& name) {
+                               std::optional<EntityId> sourceId, UniqueStatusEffect const& name) {
     if (owner && !sourceId)
         return EntityTraceScope(owner->get(), "statusEffect", name.utf8());
     return EntityTraceScope(sourceId.value_or(NULL_ENTITY_ID), "statusEffect", name.utf8());
 }
 
 }  // namespace
+
+std::expected<std::optional<float>, StarException>
+StatusController::checked_duration_(float value, float maximum,
+                                    UniqueStatusEffectConfig const& definition,
+                                    std::optional<EntityId> source, std::string_view operation) {
+    if (value >= -DURATION_LIMIT && value < DURATION_LIMIT)
+        return value;
+
+    // NaN is not a request to expire or to grant a permanent effect. A negative
+    // overflow expires normally; positive overflow remains a removable lease.
+    auto const sign = value <=> 0.0f;
+    bool const ignored = sign == std::partial_ordering::unordered;
+    std::optional<float> result;
+    if (!ignored)
+        result = capped_duration(value);
+
+    // A held item may renew every tick. Retain only a bounded set of failures,
+    // never a reference to the applying script, entity or catalog definition.
+    if (durationWarnings_.size() < 32 &&
+        !std::ranges::any_of(durationWarnings_, [&](DurationWarning const& warning) {
+            return warning.operation == operation && warning.sign == sign &&
+                   warning.source == source && warning.name == definition.name;
+        })) {
+        auto frame = effect_source(parentEntity_, source, definition.name);
+        auto diagnostic =
+            with_effect_detail(StarException(ignored ? "Ignored NaN status effect duration"
+                                                     : Star::format("Clamped status effect "
+                                                                    "duration to {}",
+                                                                    *result),
+                                             false),
+                               effect_detail(operation, definition.name.utf8(), value, maximum,
+                                             source),
+                               definition.origin);
+        if (parentEntity_)
+            diagnostic =
+                with_entity_context(std::move(diagnostic), parentEntity_->get(), operation);
+        else
+            diagnostic = with_entity_trace(std::move(diagnostic));
+        if (auto logged = root_.logger().warn_exception("Status effect duration", diagnostic);
+            !logged)
+            return std::unexpected(std::move(logged.error()));
+        durationWarnings_.push_back({definition.name, source, operation, sign});
+    }
+    return result;
+}
 
 std::expected<void, StarException>
 StatusController::add_ephemeral_effect(EphemeralStatusEffect const& effect,
@@ -632,11 +714,19 @@ StatusController::add_ephemeral_effect(EphemeralStatusEffect const& effect,
         auto& instance = *existing->get();
         auto& metadata = *instance.metadata;
         if (metadata.duration) {
-            float duration = effect.duration.value_or(instance.definition.defaultDuration);
+            auto value = effect.duration.value_or(instance.definition.defaultDuration);
+            auto checked = checked_duration_(value, metadata.maxDuration.get(), instance.definition,
+                                             sourceEntityId, "refreshEphemeralEffect");
+            if (!checked)
+                return std::unexpected(std::move(checked.error()));
+            if (!*checked)
+                return {};
+            float duration = **checked;
             if (duration > *metadata.duration) {
                 if (metadata.sourceEntityId.get() != sourceEntityId) {
-                    auto source = effect_source(parentEntity_, sourceEntityId, instance.definition.name);
-                    instance.trace = capture_entity_trace();
+                    auto source =
+                        effect_source(parentEntity_, sourceEntityId, instance.definition.name);
+                    metadata.trace = capture_entity_trace();
                 }
                 metadata.sourceEntityId.set(sourceEntityId);
                 metadata.duration = duration;
@@ -1215,7 +1305,7 @@ StatusController::EffectAnimator::blank_net_delta(float interpolationTime) {
 }
 
 StatusController::UniqueEffectMetadata::UniqueEffectMetadata() {
-    durationNetState.set_fixed_point_base(0.01f);
+    durationNetState.set_fixed_point_base(DURATION_STEP);
     durationNetState.set_interpolator(lerp<float, float>);
 }
 
@@ -1241,11 +1331,29 @@ std::expected<void, StarException>
 StatusController::UniqueEffectMetadata::net_store(DataStream& ds,
                                                   NetCompatibilityRules rules) const {
     if (auto stored = NetElementSyncGroup::net_store(ds, rules); !stored)
-        return std::unexpected(std::move(stored.error()));
+        return std::unexpected(write_error(std::move(stored.error()), "storeStatusEffect"));
     // Dynamic Add deltas also use this full record. An existing ID never changes its name.
-    if (rules.supports_status_effect_names())
-        return ds.write(name);
+    if (rules.supports_status_effect_names()) {
+        if (auto stored = ds.write(name); !stored)
+            return std::unexpected(write_error(std::move(stored.error()), "storeStatusEffect"));
+    }
     return {};
+}
+
+std::expected<bool, StarException>
+StatusController::UniqueEffectMetadata::write_net_delta(DataStream& ds, std::uint64_t fromVersion,
+                                                        NetCompatibilityRules rules) const {
+    auto written = NetElementSyncGroup::write_net_delta(ds, fromVersion, rules);
+    if (!written)
+        return std::unexpected(write_error(std::move(written.error()), "writeStatusEffectDelta"));
+    return *written;
+}
+
+StarException StatusController::UniqueEffectMetadata::write_error(StarException error,
+                                                                  std::string_view stage) const {
+    auto detail = effect_detail(stage, name ? std::string_view(name->utf8()) : "<unnamed>",
+                                duration.value_or(-1.0f), maxDuration.get(), sourceEntityId.get());
+    return with_effect_detail(std::move(error), std::move(detail), origin, trace);
 }
 
 std::expected<void, StarException>
@@ -1265,8 +1373,12 @@ StatusController::UniqueEffectMetadata::net_load(DataStream& ds, NetCompatibilit
 
 std::expected<void, StarException>
 StatusController::UniqueEffectMetadata::net_elements_need_load(bool) {
-    duration = durationNetState.get() >= 0.0f ? std::optional<float>(durationNetState.get())
-                                              : std::optional<float>();
+    auto remaining = durationNetState.get();
+    if (remaining >= DURATION_LIMIT) {
+        remaining = capped_duration(remaining);
+        durationNetState.set(remaining);
+    }
+    duration = remaining >= 0.0f ? std::optional<float>(remaining) : std::nullopt;
     return {};
 }
 
@@ -1357,7 +1469,7 @@ std::shared_ptr<StatusController::EffectSnapshot const> StatusController::effect
 template <status_effect_call CallType>
 std::invoke_result_t<CallType&> StatusController::dispatch_effect_(UniqueEffectInstance& instance,
                                                                    CallType&& call) {
-    EntityTraceScope trace(instance.trace);
+    EntityTraceScope trace(instance.metadata->trace);
     bool nested = std::exchange(instance.executing, true);
     auto result = call();
     instance.executing = nested;
@@ -1409,8 +1521,16 @@ StatusController::add_unique_effect_(UniqueStatusEffect const& effect, bool ephe
     if ((ephemeral && stat_positive("statusImmunity")) ||
         (definition.blockingStat && stat_positive(*definition.blockingStat)))
         return false;
-    if (ephemeral && !duration)
-        duration = definition.defaultDuration;
+    if (ephemeral) {
+        auto value = duration.value_or(definition.defaultDuration);
+        auto checked = checked_duration_(value, value, definition, sourceId,
+                                         duration ? "addEphemeralEffect" : "defaultDuration");
+        if (!checked)
+            return failed(std::move(checked.error()));
+        if (!*checked)
+            return false;
+        duration = *checked;
+    }
     auto metadata = UniqueEffectMetadata::create(effect, duration, sourceId);
     if (!metadata)
         return failed(std::move(metadata.error()));
@@ -1439,7 +1559,8 @@ StatusController::add_unique_effect_(UniqueStatusEffect const& effect, bool ephe
     }
     {
         auto source = effect_source(parentEntity_, sourceId, definition.name);
-        instance->trace = capture_entity_trace();
+        instance->metadata->trace = capture_entity_trace();
+        instance->metadata->origin = definition.origin;
     }
     uniqueEffects_.try_emplace(effect, instance);
     effectSnapshot_.reset();
@@ -1478,7 +1599,7 @@ StatusController::remove_unique_effect_(std::shared_ptr<UniqueEffectInstance> in
         update_tool_suppression_();
     std::optional<StarException> error;
     if (expire) {
-        EntityTraceScope trace(instance->trace);
+        EntityTraceScope trace(instance->metadata->trace);
         auto expired = instance->script.invoke("onExpire");
         if (!expired && !expired.error().is<LuaScriptError>())
             error = with_entity_trace(std::move(expired.error()));
@@ -1604,7 +1725,7 @@ StatusController::init_unique_effect_script_(UniqueEffectInstance& uniqueEffect)
 
 std::expected<void, StarException>
 StatusController::uninit_unique_effect_script_(UniqueEffectInstance& uniqueEffect) {
-    EntityTraceScope trace(uniqueEffect.trace);
+    EntityTraceScope trace(uniqueEffect.metadata->trace);
     bool nested = std::exchange(uniqueEffect.executing, true);
     auto reset = make_scope_exit([&] { uniqueEffect.executing = nested; });
     auto uninitialized = uniqueEffect.script.uninit();
@@ -1645,19 +1766,33 @@ StatusController::make_unique_effect_callbacks_(UniqueEffectInstance& uniqueEffe
                                                   });
         !result)
         return std::unexpected(std::move(result.error()));
+    auto changeDuration =
+        [this, &uniqueEffect](float amount, bool relative) -> std::expected<void, StarException> {
+        auto& metadata = *uniqueEffect.metadata;
+        if (!metadata.duration)
+            return {};
+        float value = relative ? *metadata.duration + amount : amount;
+        auto checked = checked_duration_(value, metadata.maxDuration.get(), uniqueEffect.definition,
+                                         metadata.sourceEntityId.get(),
+                                         relative ? "effect.modifyDuration" : "effect.setDuration");
+        if (!checked)
+            return std::unexpected(std::move(checked.error()));
+        if (*checked) {
+            metadata.duration = *checked;
+            if (value >= DURATION_LIMIT)
+                metadata.maxDuration.set(**checked);
+        }
+        return {};
+    };
     if (auto result = callbacks.register_callback("modifyDuration",
-                                                  [&uniqueEffect](float duration) -> void {
-                                                      if (uniqueEffect.metadata->duration)
-                                                          *uniqueEffect.metadata->duration +=
-                                                              duration;
+                                                  [changeDuration](float delta) {
+                                                      return changeDuration(delta, true);
                                                   });
         !result)
         return std::unexpected(std::move(result.error()));
     if (auto result = callbacks.register_callback("setDuration",
-                                                  [&uniqueEffect](float duration) -> void {
-                                                      if (uniqueEffect.metadata->duration)
-                                                          uniqueEffect.metadata->duration =
-                                                              duration;
+                                                  [changeDuration](float duration) {
+                                                      return changeDuration(duration, false);
                                                   });
         !result)
         return std::unexpected(std::move(result.error()));

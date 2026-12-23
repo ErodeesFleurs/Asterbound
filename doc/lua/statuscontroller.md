@@ -180,6 +180,12 @@ Clears all persistent status effects from all effect categories.
 
 Adds the specified unique status effect. Optionally with a custom duration, and optionally with a source entity id accessible in the status effect.
 
+Use finite seconds for temporary effects. Positive infinity and durations too large
+to synchronize become a long **finite** timer, not a persistent effect. Negative
+overflow becomes zero. A NaN request is ignored, leaving any existing timer
+unchanged. The same rules apply to batches, defaults and saved timers. For an
+equipment bonus that lasts until explicitly removed, use a persistent category.
+
 ---
 
 #### `void` status.addEphemeralEffects(`JsonArray` effects, [`EntityId` sourceEntity])

@@ -58,6 +58,7 @@ namespace Star {
 
 class Root;
 class ActorMovementController;
+struct AssetOrigin;
 
 template <typename CallType>
 concept status_effect_call =
@@ -285,6 +286,10 @@ private:
         net_store(DataStream& ds, NetCompatibilityRules rules) const override;
         [[nodiscard]] std::expected<void, StarException>
         net_load(DataStream& ds, NetCompatibilityRules rules) override;
+        [[nodiscard]] std::expected<bool, StarException>
+        write_net_delta(DataStream& ds, std::uint64_t fromVersion,
+                        NetCompatibilityRules rules) const override;
+        [[nodiscard]] StarException write_error(StarException error, std::string_view stage) const;
 
         [[nodiscard]] std::expected<void, StarException> net_elements_need_load(bool full) override;
         [[nodiscard]] std::expected<void, StarException> net_elements_need_store() override;
@@ -294,6 +299,10 @@ private:
         std::optional<float> duration;
         NetElementFloat durationNetState;
         NetElementFloat maxDuration;
+
+        // Local only: a write can fail long after the source and its asset generation retired.
+        EntityTrace trace;
+        std::shared_ptr<AssetOrigin const> origin;
 
         // If the source_entity_id is not set here, this implies that the cause of
         // the unique effect was the owning entity.
@@ -326,8 +335,6 @@ private:
         std::shared_ptr<StatusEffectDatabase const> database;
         UniqueStatusEffectConfig const& definition;
         std::shared_ptr<UniqueEffectMetadata> metadata;
-        // Runtime-only attribution; the source may be gone before the next script call.
-        EntityTrace trace;
         std::shared_ptr<EffectAnimator> animator;
         Directives parentDirectives;
         HashSet<StatModifierGroupId> modifierGroups;
@@ -339,6 +346,16 @@ private:
         bool executing = false;
     };
     using EffectSnapshot = List<std::shared_ptr<UniqueEffectInstance>>;
+
+    struct DurationWarning {
+        String name;
+        std::optional<EntityId> source;
+        std::string_view operation;
+        std::partial_ordering sign;
+    };
+    [[nodiscard]] std::expected<std::optional<float>, StarException>
+    checked_duration_(float value, float maximum, UniqueStatusEffectConfig const& definition,
+                      std::optional<EntityId> source, std::string_view operation);
 
     [[nodiscard]] std::expected<void, StarException> update_animators_(float dt);
     [[nodiscard]] std::expected<void, StarException> update_persistent_unique_effects_();
@@ -391,6 +408,7 @@ private:
     StringMap<PersistentEffectCategory> persistentEffects_;
     StableHashMap<UniqueStatusEffect, std::shared_ptr<UniqueEffectInstance>> uniqueEffects_;
     std::shared_ptr<EffectSnapshot const> effectSnapshot_;
+    std::vector<DurationWarning> durationWarnings_;
     std::uint64_t persistentRevision_ = 0;
     bool persistentEffectsCurrent_ = true;
     bool runEffectScripts_ = false;
