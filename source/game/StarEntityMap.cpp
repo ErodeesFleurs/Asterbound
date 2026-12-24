@@ -411,6 +411,8 @@ std::expected<void, StarException> EntityMap::add_entity(std::shared_ptr<Entity>
     auto const type = entity->entity_type();
     if (is_actor_type(type))
         mask |= std::to_underlying(Capability::Actor);
+    if (entity->is_master())
+        mask |= std::to_underlying(Capability::Master);
     auto tile = as_ref<TileEntity>(*entity);
     if (tile)
         mask |= std::to_underlying(Capability::Tile);
@@ -455,6 +457,8 @@ std::expected<void, StarException> EntityMap::add_entity(std::shared_ptr<Entity>
         }
     }
     membership_.mark();
+    if (matches_capability(mask, Capability::Master))
+        masterBirths_.mark();
     spatial_change_(mask, {}, *rects);
     auto index = slot->get().handle.slot;
     if (index >= publications_.size())
@@ -790,21 +794,21 @@ EntityMap::update_entries_(LiveCallback const& callback, SortOrder const& sortOr
     enum class Job { Collect, Integrate, Actors, Damage, Sample, Order, Commit, Count };
     using R = TickResource;
     using G = SystemGraph<Job>;
-    static constexpr G PIPELINE{{Job::Collect, 0, resources<R::Spatial>, resources<R::Entries>,
+    static constexpr G PIPELINE{{Job::Collect, 0, RESOURCES<R::Spatial>, RESOURCES<R::Entries>,
                                  SystemThread::Worker},
                                 {Job::Integrate, 0,
-                                 resources<R::Motion, R::FlightState, R::Classification>,
-                                 resources<R::Plans, R::LocalBounds>, SystemThread::Worker},
-                                {Job::Actors, 0, resources<R::Spatial>, resources<R::ActorView>,
+                                 RESOURCES<R::Motion, R::FlightState, R::Classification>,
+                                 RESOURCES<R::Plans, R::LocalBounds>, SystemThread::Worker},
+                                {Job::Actors, 0, RESOURCES<R::Spatial>, RESOURCES<R::ActorView>,
                                  SystemThread::Worker},
-                                {Job::Damage, 0, resources<R::Spatial>, resources<R::DamageView>,
+                                {Job::Damage, 0, RESOURCES<R::Spatial>, RESOURCES<R::DamageView>,
                                  SystemThread::Worker},
-                                {Job::Sample, 0, resources<R::Plans, R::Tiles, R::LocalBounds>,
-                                 resources<R::EnvironmentSamples>},
-                                {Job::Order, 0, resources<R::Entities>, resources<R::Entries>,
+                                {Job::Sample, 0, RESOURCES<R::Plans, R::Tiles, R::LocalBounds>,
+                                 RESOURCES<R::EnvironmentSamples>},
+                                {Job::Order, 0, RESOURCES<R::Entities>, RESOURCES<R::Entries>,
                                  SystemThread::Owner, true},
                                 {Job::Commit, G::bit(Job::Order) | G::bit(Job::Sample),
-                                 resources<R::Entries, R::EnvironmentSamples, R::Plans>,
+                                 RESOURCES<R::Entries, R::EnvironmentSamples, R::Plans>,
                                  (1u << unsigned(R::Count)) - 1, SystemThread::Owner, true}};
     auto& storage = registry_.motion();
     struct Preparation {

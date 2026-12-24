@@ -96,10 +96,10 @@ namespace Star {
 namespace {
 enum class DisplayJob { Speeds, Intervals, Count };
 constexpr SystemGraph<DisplayJob>
-    DISPLAY_GRAPH{{DisplayJob::Speeds, 0, resources<TickResource::Motion>,
-                   resources<TickResource::DisplaySpeeds>, SystemThread::Worker},
-                  {DisplayJob::Intervals, 0, resources<TickResource::Presentation>,
-                   resources<TickResource::DisplayIntervals>, SystemThread::Worker}};
+    DISPLAY_GRAPH{{DisplayJob::Speeds, 0, RESOURCES<TickResource::Motion>,
+                   RESOURCES<TickResource::DisplaySpeeds>, SystemThread::Worker},
+                  {DisplayJob::Intervals, 0, RESOURCES<TickResource::Presentation>,
+                   RESOURCES<TickResource::DisplayIntervals>, SystemThread::Worker}};
 
 std::optional<std::reference_wrapper<Directives const>>
 select_directive(std::shared_ptr<VisitableWorldParameters const> const& parameters,
@@ -480,7 +480,7 @@ std::expected<void, StarException> WorldClient::retire_entity_(EntityId entityId
 
     if (!worldState_.entities->contains(handle))
         return {};
-    if (auto notified = replication_.notify_destroy(*entity, entityId, andDie); !notified)
+    if (auto notified = replication_.notify_destroy(*entity, handle, andDie); !notified)
         return notified;
 
     if (!worldState_.entities->remove_entity(handle))

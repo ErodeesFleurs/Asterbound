@@ -48,18 +48,18 @@ enum class Stage { Plan, Gather, Reduce, Publish, Count };
 using Graph = SystemGraph<Stage>;
 using Resource = TickResource;
 constexpr auto WORKER = SystemThread::Worker;
-constexpr Graph PREPARE{{Stage::Plan, 0, resources<Resource::Motion>, resources<Resource::Plans>,
+constexpr Graph PREPARE{{Stage::Plan, 0, RESOURCES<Resource::Motion>, RESOURCES<Resource::Plans>,
                          WORKER},
-                        {Stage::Gather, 0, resources<Resource::Spatial>,
-                         resources<Resource::Entries>, WORKER},
-                        {Stage::Reduce, 0, resources<Resource::Plans>, resources<Resource::Entries>,
+                        {Stage::Gather, 0, RESOURCES<Resource::Spatial>,
+                         RESOURCES<Resource::Entries>, WORKER},
+                        {Stage::Reduce, 0, RESOURCES<Resource::Plans>, RESOURCES<Resource::Entries>,
                          WORKER},
-                        {Stage::Publish, 0, resources<Resource::Entries>,
-                         resources<Resource::World>, SystemThread::Owner, true}};
+                        {Stage::Publish, 0, RESOURCES<Resource::Entries>,
+                         RESOURCES<Resource::World>, SystemThread::Owner, true}};
 static_assert(PREPARE.waves == 3 && PREPARE.offsets[1] == 2 && !PREPARE.worker_wave(2));
-static_assert(!Graph::valid({Stage::Plan, 0, 0, resources<Resource::World>, WORKER}));
-static_assert(!Graph::valid({Stage::Plan, 0, 0, resources<Resource::FlightState>, WORKER}));
-static_assert(!Graph::valid({Stage::Gather, 0, 0, resources<Resource::Entries>, WORKER, true}));
+static_assert(!Graph::valid({Stage::Plan, 0, 0, RESOURCES<Resource::World>, WORKER}));
+static_assert(!Graph::valid({Stage::Plan, 0, 0, RESOURCES<Resource::FlightState>, WORKER}));
+static_assert(!Graph::valid({Stage::Gather, 0, 0, RESOURCES<Resource::Entries>, WORKER, true}));
 
 TEST(SimulationDifferential, RemovalMembershipMatchesOrderedQueueAcrossSlotAndIdReuse) {
     for (unsigned count : {0u, 1u, 8u, 9u, 256u}) {
@@ -137,18 +137,18 @@ TEST(SimulationDifferential, JoinedWavesPublishOnOwnerAndRecoverAfterFailureAndS
 TEST(SimulationDifferential, WorkerWaveStopSkipsUnstartedJobsAndPreservesErrors) {
     enum class Job { Classify, Bounds, Sample, Contacts, Commit, Count };
     constexpr SystemGraph<Job>
-        graph{{Job::Classify, 0, resources<Resource::Motion>, resources<Resource::Classification>,
+        graph{{Job::Classify, 0, RESOURCES<Resource::Motion>, RESOURCES<Resource::Classification>,
                WORKER},
-              {Job::Bounds, 0, resources<Resource::Motion>, resources<Resource::LocalBounds>,
+              {Job::Bounds, 0, RESOURCES<Resource::Motion>, RESOURCES<Resource::LocalBounds>,
                WORKER},
-              {Job::Sample, 0, resources<Resource::Tiles>, resources<Resource::EnvironmentSamples>,
+              {Job::Sample, 0, RESOURCES<Resource::Tiles>, RESOURCES<Resource::EnvironmentSamples>,
                WORKER},
-              {Job::Contacts, 0, resources<Resource::Spatial>,
-               resources<Resource::ContactCandidates>, WORKER},
+              {Job::Contacts, 0, RESOURCES<Resource::Spatial>,
+               RESOURCES<Resource::ContactCandidates>, WORKER},
               {Job::Commit, 0,
-               resources<Resource::Classification, Resource::LocalBounds,
+               RESOURCES<Resource::Classification, Resource::LocalBounds,
                          Resource::EnvironmentSamples, Resource::ContactCandidates>,
-               resources<Resource::FlightState>}};
+               RESOURCES<Resource::FlightState>}};
     static_assert(graph.waves == 2 && graph.offsets[1] == 4);
 
     ExecutionRuntime runtime("wave stop", 1);
@@ -208,11 +208,11 @@ TEST(SimulationDifferential, SparseSystemsJoinBeforePublicationAndKeepGraphError
     enum class Job { Actors, Motion, Damage, Collect, Publish, Count };
     using G = SystemGraph<Job>;
     using R = TickResource;
-    constexpr G graph{{Job::Collect, 0, resources<R::Spatial>, resources<R::Entries>, WORKER},
-                      {Job::Damage, 0, resources<R::Spatial>, resources<R::DamageView>, WORKER},
-                      {Job::Motion, 0, resources<R::Motion>, resources<R::Plans>, WORKER},
-                      {Job::Actors, 0, resources<R::Spatial>, resources<R::ActorView>, WORKER},
-                      {Job::Publish, 0, resources<R::DamageView, R::ActorView>, resources<R::World>,
+    constexpr G graph{{Job::Collect, 0, RESOURCES<R::Spatial>, RESOURCES<R::Entries>, WORKER},
+                      {Job::Damage, 0, RESOURCES<R::Spatial>, RESOURCES<R::DamageView>, WORKER},
+                      {Job::Motion, 0, RESOURCES<R::Motion>, RESOURCES<R::Plans>, WORKER},
+                      {Job::Actors, 0, RESOURCES<R::Spatial>, RESOURCES<R::ActorView>, WORKER},
+                      {Job::Publish, 0, RESOURCES<R::DamageView, R::ActorView>, RESOURCES<R::World>,
                        SystemThread::Owner, true}};
     auto const owner = std::this_thread::get_id();
     ExecutionRuntime runtime("sparse systems", 4);

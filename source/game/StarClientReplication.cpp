@@ -35,6 +35,7 @@ import star.tile_damage;
 import star.game_timers;
 import star.entity;
 import star.entity_map;
+import star.simulation_boundary;
 import star.entity_registry;
 import star.world_parameters;
 import star.world_template;
@@ -104,7 +105,8 @@ void WorldClient::ClientReplication::reset_stream() {
 
     interpolation = InterpolationTracker();
 
-    masterEntitiesNetVersion_.clear();
+    masterVersions_.clear();
+    publishedBirths_.invalidate();
     packets.clear();
 
     pingTime_.reset();
@@ -266,15 +268,19 @@ std::expected<void, StarException> WorldClient::resend_entity(EntityId entityId)
     auto entity = worldState_.entities->entity(entityId);
     if (!has_world_permission(WorldPermissionType::Build) && is<TileEntity>(entity))
         return {};
-    return replication_.resend(binding.snapshot(), entity);
+    if (!entity)
+        return {};
+    return replication_.resend(binding.snapshot(), worldState_.entities->handle(entityId), entity);
 }
 
 std::expected<void, StarException>
-WorldClient::ClientReplication::resend(ContentSnapshot const& content,
+WorldClient::ClientReplication::resend(ContentSnapshot const& content, EntityHandle handle,
                                        std::shared_ptr<Entity> const& entity) {
-    if (!entity || !entity->is_master() || !masterEntitiesNetVersion_.contains(entity->entity_id()))
+    if (!entity->is_master() || !masterVersions_.contains(handle.generation))
         return {};
-    auto fromVersion = masterEntitiesNetVersion_.extract_value(entity->entity_id());
+    // Extraction can leave a live registration without a baseline on failure.
+    publishedBirths_.invalidate();
+    auto fromVersion = masterVersions_.extract_value(handle.generation);
     if (!fromVersion)
         return std::unexpected(std::move(fromVersion.error()));
     auto netRules = clientState->net_compatibility_rules();
@@ -285,16 +291,16 @@ WorldClient::ClientReplication::resend(ContentSnapshot const& content,
     packets.push_back(
         std::make_shared<EntityDestroyPacket>(entity->entity_id(), std::move(state->first), false));
     Births births{content, {}};
-    return notify_create(entity, births);
+    return notify_create(handle, entity, births);
 }
 
 std::expected<void, StarException>
-WorldClient::ClientReplication::notify_create(std::shared_ptr<Entity> const& entity,
-                                              Births& births) {
+WorldClient::ClientReplication::notify_create(EntityHandle handle,
+                                              std::shared_ptr<Entity> const& entity, Births& births) {
     if (!entity->is_master())
         return {};
-    auto const entityId = entity->entity_id();
-    if (masterEntitiesNetVersion_.contains(entityId))
+    auto const entityId = handle.id;
+    if (masterVersions_.contains(handle.generation))
         return {};
 
     auto const rules = clientState->net_compatibility_rules();
@@ -313,13 +319,13 @@ WorldClient::ClientReplication::notify_create(std::shared_ptr<Entity> const& ent
         return std::unexpected(with_entity_context(std::move(store.error()), *entity, "netStore"));
     packets.push_back(std::make_shared<EntityCreatePacket>(entity->entity_type(), std::move(*store),
                                                            std::move(firstState->first), entityId));
-    masterEntitiesNetVersion_[entityId] = firstState->second;
+    masterVersions_[handle.generation] = firstState->second;
     return {};
 }
 
 std::expected<void, StarException>
-WorldClient::ClientReplication::notify_destroy(Entity& entity, EntityId entityId, bool andDie) {
-    if (auto version = masterEntitiesNetVersion_.find_ref(entityId)) {
+WorldClient::ClientReplication::notify_destroy(Entity& entity, EntityHandle handle, bool andDie) {
+    if (auto version = masterVersions_.find_ref(handle.generation)) {
         auto netRules = clientState->net_compatibility_rules();
         auto state = entity.write_net_state(version->get(), netRules);
         if (!state)
@@ -327,7 +333,7 @@ WorldClient::ClientReplication::notify_destroy(Entity& entity, EntityId entityId
                 with_entity_context(std::move(state.error()), entity, "finalNetState"));
         packets.push_back(std::make_shared<EntityDestroyPacket>(entity.entity_id(),
                                                                 std::move(state->first), andDie));
-        masterEntitiesNetVersion_.erase(entityId);
+        masterVersions_.erase(handle.generation);
     }
     return {};
 }
@@ -355,39 +361,46 @@ std::expected<void, StarException> WorldClient::ClientReplication::queue_updates
         mainPlayerStatePending_ = false;
     }
 
-    Births births{content, {}};
-    auto created =
-        scene.entities->for_all_entities([this, &births](std::shared_ptr<Entity> const& entity) {
-            if (performance::ENABLED)
-                ++performance::gEntityWork.candidates;
-            return notify_create(entity, births);
-        });
-    if (!created)
-        return created;
+    // Player births are deferred, while ordinary additions can already have a
+    // baseline. Keep primary map order and retry an incomplete pass next tick.
+    auto const& changes = scene.entities->master_births();
+    if (changes.pending(publishedBirths_)) {
+        auto observed = changes.version();
+        Births births{content, {}};
+        auto created = scene.entities->for_each_checked(
+            [&](EntityHandle handle, auto const& entity) {
+                if (performance::ENABLED)
+                    ++performance::gEntityWork.candidates;
+                return notify_create(handle, entity, births);
+            },
+            EntityMap::Capability::Master);
+        if (!created)
+            return created;
+        (void)changes.acknowledge(publishedBirths_, observed);
+    }
 
     if (sendEntityUpdates) {
         auto entityUpdateSet = std::make_shared<EntityUpdateSetPacket>();
         entityUpdateSet->forConnection = scene.connection();
         auto netRules = clientState->net_compatibility_rules();
-        auto result210 = scene.entities->for_all_entities(
-            [&, &self = *this](
-                std::shared_ptr<Entity> const& entity) -> std::expected<void, StarException> {
+        auto result210 = scene.entities->for_each_checked(
+            [&](EntityHandle handle, auto const& entity) -> std::expected<void, StarException> {
                 if (performance::ENABLED)
                     ++performance::gEntityWork.candidates;
-                if (auto version = self.masterEntitiesNetVersion_.find_ref(entity->entity_id())) {
+                if (auto version = masterVersions_.find_ref(handle.generation)) {
                     auto result209 = entity->write_net_state(version->get(), netRules);
                     if (!result209)
                         return std::unexpected(with_entity_context(std::move(result209.error()),
                                                                    *entity, "writeNetState"));
                     auto updateAndVersion = (std::move(*result209));
                     if (!updateAndVersion.first.empty()) {
-                        entityUpdateSet->deltas[entity->entity_id()] =
-                            std::move(updateAndVersion.first);
+                        entityUpdateSet->deltas[handle.id] = std::move(updateAndVersion.first);
                     }
                     version->get() = updateAndVersion.second;
                 }
                 return {};
-            });
+            },
+            EntityMap::Capability::Master);
         if (!result210)
             return std::unexpected(std::move(result210.error()));
         packets.push_back(std::move(entityUpdateSet));

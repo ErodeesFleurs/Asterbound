@@ -1449,8 +1449,10 @@ std::expected<void, StarException> WorldClient::add_entity(std::shared_ptr<Entit
         if (auto added = worldState_.entities->add_entity(entity); !added)
             return reject(std::move(added.error()));
         ClientReplication::Births births{binding.snapshot(), {}};
-        if (auto notified = replication_.notify_create(entity, births); !notified) {
-            worldState_.entities->remove_entity(*reserved);
+        auto handle = worldState_.entities->handle(*reserved);
+        if (auto notified = replication_.notify_create(handle, entity, births); !notified) {
+            if (!worldState_.entities->remove_entity(handle))
+                return notified;
             return reject(std::move(notified.error()));
         }
         return {};

@@ -273,8 +273,9 @@ index moves, excluding births and removals. `activity.woken` counts registered
 zero-to-nonzero velocity transitions, not unique actors or script wakeups.
 `view.rebuild` counts live membership view rebuilds, including worker results.
 `component.lookups` counts registry `get` attempts including misses, not dense joins.
-`replication.candidates` counts server visits per recipient or client visits across
-both creation and delta scans, not packets. Nested ticks have their own counters.
+`replication.candidates` counts server visits per recipient or client master visits
+across deferred creation and delta scans, not packets. Replica churn alone does
+not trigger a creation scan. Nested ticks have their own counters.
 Use separate trace and untraced runs; long traces may retain only a suffix.
 
 `damage.candidates` and `events.candidates` count eligible registrations at

@@ -64,7 +64,8 @@ public:
         DamageReceiver = 32,
         Lights = 64,
         Drawables = 128,
-        Actor = 256
+        Actor = 256,
+        Master = 512
     };
 
     // begin_id_space and end_id_space is the *inclusive* range for new entity IDs.
@@ -78,6 +79,9 @@ public:
     using SortOrder =
         std::function<bool(std::shared_ptr<Entity> const&, std::shared_ptr<Entity> const&)>;
 
+    EntityChanges const& master_births() const noexcept {
+        return masterBirths_;
+    }
     EntityRegistry& registry() noexcept {
         return registry_;
     }
@@ -333,6 +337,7 @@ private:
     update_entries_(LiveCallback const& callback, SortOrder const& sortOrder, bool byType,
                     std::optional<MotionUpdate> const& motion = {});
     EntityChanges membership_;
+    EntityChanges masterBirths_;
     EntityChanges::Cursor sortedRevision_;
     List<UpdateEntry> entrySortBuffer_;
     struct LiveView {
@@ -340,7 +345,7 @@ private:
         List<SlotRef> entries;
     };
     // Index zero is the exhaustive view. Only queried capabilities allocate rows.
-    static constexpr auto VIEW_COUNT = 1 + std::bit_width(std::to_underlying(Capability::Actor));
+    static constexpr auto VIEW_COUNT = 1 + std::bit_width(std::to_underlying(Capability::Master));
     mutable std::array<LiveView, VIEW_COUNT> liveViews_;
     void collect_live_(List<SlotRef>& entries, Capability required) const;
 };

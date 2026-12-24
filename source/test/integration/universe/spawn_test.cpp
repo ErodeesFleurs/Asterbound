@@ -66,6 +66,7 @@ import star.simulation_boundary;
 import star.tile_entity;
 import star.rect;
 import star.net_packets;
+import star.casting;
 import star.world_client;
 import star.simulation_graph;
 import star.plant;
@@ -1015,6 +1016,52 @@ const GameTestRegistration CLIENT_ENTITY_FAILURES(
         EXPECT_EQ(detail->mode, "Master");
         EXPECT_EQ(sink->reports.size(), 2u);
         ASSERT_TRUE(world->remove_entity(id, false));
+    });
+
+const GameTestRegistration MASTER_REPLICATION(
+    "WorldClientTest", "DeferredPlayerBirthResendAndReplicaChurn", [](GameTest& fixture) {
+        TestClientWorld scene(fixture.root());
+        ASSERT_TRUE(scene.start());
+        auto& world = *scene.world();
+        auto id = scene.player().entity_id();
+        constexpr float DT = 1.0f / 60;
+        auto replica = std::make_shared<PresentationLifecycleEntity>(fixture.root());
+        ASSERT_TRUE(world.add_entity(replica));
+        ASSERT_TRUE(replica->is_slave());
+        auto replicaId = replica->entity_id();
+        ASSERT_TRUE(world.update(DT));
+        unsigned births = 0, updates = 0;
+        auto drain = [&] {
+            for (auto const& packet : world.get_outgoing_packets()) {
+                if (auto create = as<EntityCreatePacket>(packet)) {
+                    EXPECT_EQ(create->entityId, id);
+                    ++births;
+                }
+                if (auto delta = as<EntityUpdateSetPacket>(packet)) {
+                    EXPECT_FALSE(delta->deltas.contains(replicaId));
+                    ++updates;
+                }
+            }
+        };
+        drain();
+        EXPECT_EQ(births, 1u);
+        ASSERT_TRUE(world.resend_entity(id));
+        auto packets = world.get_outgoing_packets();
+        ASSERT_EQ(packets.size(), 2u);
+        auto destroy = as<EntityDestroyPacket>(packets[0]);
+        auto create = as<EntityCreatePacket>(packets[1]);
+        ASSERT_TRUE(destroy && create);
+        EXPECT_EQ(destroy->entityId, id);
+        EXPECT_FALSE(destroy->death);
+        EXPECT_EQ(create->entityId, id);
+        ASSERT_TRUE(world.remove_entity(replicaId, false));
+        ASSERT_TRUE(world.add_entity(replica, replicaId));
+        for (unsigned i = 0; i < 12; ++i) {
+            ASSERT_TRUE(world.update(DT));
+            drain();
+        }
+        EXPECT_EQ(births, 1u);
+        EXPECT_GT(updates, 0u);
     });
 
 const GameTestRegistration WORLD_ACTION_LIFETIMES(

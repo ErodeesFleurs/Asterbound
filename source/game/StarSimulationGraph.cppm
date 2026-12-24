@@ -412,7 +412,7 @@ using ::Star::SimulationGraph;
 using ::Star::SystemGraph;
 using ::Star::SystemThread;
 using ::Star::TickResource;
-using ::Star::resources;
+using ::Star::RESOURCES;
 using ::Star::world_graph;
 using ::Star::TickTrace;
 using ::Star::TickEntitySet;

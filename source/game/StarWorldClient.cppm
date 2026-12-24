@@ -810,11 +810,12 @@ private:
             std::shared_ptr<EntityFactory const> factory;
         };
         [[nodiscard]] std::expected<void, StarException>
-        notify_create(std::shared_ptr<Entity> const& entity, Births& births);
-        [[nodiscard]] std::expected<void, StarException> notify_destroy(Entity& entity, EntityId id,
-                                                                        bool andDie);
+        notify_create(EntityHandle handle, std::shared_ptr<Entity> const& entity, Births& births);
         [[nodiscard]] std::expected<void, StarException>
-        resend(ContentSnapshot const& content, std::shared_ptr<Entity> const& entity);
+        notify_destroy(Entity& entity, EntityHandle handle, bool andDie);
+        [[nodiscard]] std::expected<void, StarException>
+        resend(ContentSnapshot const& content, EntityHandle handle,
+               std::shared_ptr<Entity> const& entity);
         [[nodiscard]] std::expected<void, StarException>
         queue_updates(ContentSnapshot const& content, ClientScene const& scene, Json const& config,
                       std::shared_ptr<DamageManager> const& damageManager, float dt);
@@ -875,7 +876,9 @@ private:
 
         std::uint64_t clientStateUpdatePeriod_ = 0;  // Validated on first send.
         bool mainPlayerStatePending_ = false;
-        HashMap<EntityId, std::uint64_t> masterEntitiesNetVersion_;
+        EntityChanges::Cursor publishedBirths_;
+        // Generations are unique across registrations, even when an ID is reused.
+        HashMap<std::uint64_t, std::uint64_t> masterVersions_;
 
         GameTimer entityUpdateTimer_;
 
