@@ -13,10 +13,10 @@ extern "C" {
 #pragma clang diagnostic ignored "-Wformat-security"
 #endif
 
-static thread_local bool imguiPresentationActive = false;
+static thread_local bool gImguiPresentationActive = false;
 
-void setImguiPresentationActive(bool active) {
-  imguiPresentationActive = active;
+void set_imgui_presentation_active(bool active) {
+  gImguiPresentationActive = active;
 }
 
 #define REQUIRE_IMGUI_PRESENTATION() \
@@ -214,7 +214,7 @@ static int impl_##name(lua_State *L) { \
 #include "imgui_iterator.inl"
 
 
-static const struct luaL_Reg imguilib [] = {
+static const struct luaL_Reg IMGUILIB [] = {
 #undef IMGUI_FUNCTION
 #define IMGUI_FUNCTION(name) {#name, impl_##name},
 #undef IMGUI_FUNCTION_DRAW_LIST
@@ -301,7 +301,7 @@ static const struct luaL_Reg imguilib [] = {
   {NULL, NULL}
 };
 
-static void pushImguiEnums(lua_State* lState, const char* tableName) {
+static void push_imgui_enums(lua_State* lState, const char* tableName) {
   lua_pushstring(lState, tableName);
   lua_newtable(lState);
 
@@ -397,10 +397,10 @@ static void pushImguiEnums(lua_State* lState, const char* tableName) {
 };
 
 
-int installImguiBindings(lua_State* lState) {
+int install_imgui_bindings(lua_State* lState) {
   lua_newtable(lState);
   luaL_setfuncs(lState, imguilib, 0);
-  pushImguiEnums(lState, "constant");
+  push_imgui_enums(lState, "constant");
   lua_setfield(lState, 1, "imgui");
   return 0;
 }
