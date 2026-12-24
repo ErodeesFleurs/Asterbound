@@ -158,7 +158,7 @@ storage. Multi-process runs also record `cases.list` and `cases.txt`.
 
 Modes repeat asset initialization differently; their durations are not
 comparable engine-speed measurements. Sanitized builds enable mimalloc
-`MI_TRACK_ASAN` and `MI_DEBUG`: small overruns may be detected on free, not at the
+`MI_TRACK=ASAN` and `MI_DEBUG=ON`: small overruns may be detected on free, not at the
 write. LSan checks intercepted system allocations, **not individual mimalloc
 allocations**, so a pass does not prove engine/Lua allocations leak-free.
 

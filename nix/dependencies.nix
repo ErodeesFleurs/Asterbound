@@ -37,11 +37,14 @@ let
         + (old.preConfigure or "");
     });
 
-  # nixpkgs pins mimalloc 3.4.5 and exports the mimalloc-static CMake target.
-  # Keep it in the same xclang/runtime closure, without C malloc interposition
-  # or a second set of global C++ operators (StarMemory owns those).
+  # Match the vcpkg overlay without C malloc interposition or a second set of
+  # global C++ operators (StarMemory owns those).
   mimalloc = instrument (
     (pkgs.mimalloc.override { inherit stdenv; }).overrideAttrs (old: {
+      version = "3.7.3";
+      src = old.src.override {
+        hash = "sha256-2cRFNsg4HcFOGjC35hu8TKrJb36a/3j94n/WYGpLx1g=";
+      };
       dontDisableStatic = true;
       # Keep optimization and all ASan pointer/padding checks, but do not mix
       # MI_DEBUG with Release's contradictory NDEBUG definition.
@@ -57,13 +60,13 @@ let
           (lib.cmakeBool "MI_BUILD_SHARED" false)
           (lib.cmakeBool "MI_BUILD_OBJECT" false)
           (lib.cmakeBool "MI_OVERRIDE" false)
-          (lib.cmakeBool "MI_USE_CXX" false)
-          (lib.cmakeBool "MI_TRACK_ASAN" sanitizers)
+          (lib.cmakeFeature "MI_USE_CXX" "OFF")
         ]
         # Tracking enables padding; validate pointers before reading that metadata.
         # Without MI_DEBUG, upstream's invalid-realloc API test corrupts free lists.
         ++ lib.optionals sanitizers [
-          (lib.cmakeBool "MI_DEBUG" true)
+          (lib.cmakeFeature "MI_TRACK" "ASAN")
+          (lib.cmakeFeature "MI_DEBUG" "ON")
           (lib.cmakeFeature "CMAKE_C_FLAGS_RELWITHASSERTS" "-O3")
         ];
       # Upstream otherwise silently drops tracking if ASan headers are absent.
@@ -76,6 +79,11 @@ let
             --replace-fail \
               "message(WARNING \"Cannot find the 'sanitizer/asan_interface.h' -- install address sanitizer support first\")" \
               'message(FATAL_ERROR "Asterbound requires mimalloc ASan tracking; sanitizer/asan_interface.h is missing")'
+          # 3.7.3 disables in-place growth under tracking. Give test-api the
+          # same MI_TRACK_ENABLED definition as the allocator for its RSS check.
+          substituteInPlace test/test-api.c \
+            --replace-fail '#include "mimalloc/types.h"' \
+              $'#include "mimalloc/types.h"\n#include "mimalloc/track.h"'
         '';
     })
   );
