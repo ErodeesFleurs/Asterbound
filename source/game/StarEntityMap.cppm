@@ -70,6 +70,7 @@ public:
 
     // begin_id_space and end_id_space is the *inclusive* range for new entity IDs.
     EntityMap(Vec2U const& worldSize, EntityId beginIdSpace, EntityId endIdSpace);
+    ~EntityMap();
     EntityMap(EntityMap const&) = delete;
     EntityMap& operator=(EntityMap const&) = delete;
 
@@ -99,6 +100,8 @@ public:
     [[nodiscard]] std::expected<void, StarException>
     for_each_live(LiveCallback const& callback, SortOrder const& sortOrder = {},
                   Capability required = Capability::Any) const;
+    [[nodiscard]] std::expected<void, StarException>
+    for_each_active_damage(LiveCallback const& callback) const;
     [[nodiscard]] std::expected<void, StarException>
     for_each_checked(LiveCallback const& callback, Capability required,
                      SortOrder const& sortOrder = {}) const;
@@ -347,6 +350,13 @@ private:
     // Index zero is the exhaustive view. Only queried capabilities allocate rows.
     static constexpr auto VIEW_COUNT = 1 + std::bit_width(std::to_underlying(Capability::Master));
     mutable std::array<LiveView, VIEW_COUNT> liveViews_;
+    mutable EntityChanges::Cursor damageRevision_;
+    mutable Entity::ActivityWords damageWords_;
+    void detach_damage_(Entity& entity) const;
+    void bind_damage_(List<SlotRef> const& entries) const;
+    [[nodiscard]] std::expected<void, StarException>
+    visit_live_(LiveCallback const& callback, SortOrder const& sortOrder, Capability required,
+                bool activeDamage) const;
     void collect_live_(List<SlotRef>& entries, Capability required) const;
 };
 

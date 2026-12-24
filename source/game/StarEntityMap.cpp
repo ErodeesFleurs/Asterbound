@@ -234,6 +234,38 @@ EntityMap::EntityMap(Vec2U const& worldSize, EntityId beginIdSpace, EntityId end
       beginIdSpace_(beginIdSpace),
       endIdSpace_(endIdSpace) {}
 
+EntityMap::~EntityMap() {
+    if (!damageWords_.empty())
+        for (auto const& slot : registry_.slots_)
+            if (slot.handle.generation)
+                detach_damage_(*slot.owner);
+}
+
+void EntityMap::detach_damage_(Entity& entity) const {
+    if (entity.damageWords_ &&
+        std::addressof(entity.damageWords_->get()) == std::addressof(damageWords_))
+        entity.damageWords_.reset();
+}
+
+void EntityMap::bind_damage_(List<SlotRef> const& entries) const {
+    if (!membership_.pending(damageRevision_))
+        return;
+    damageWords_.assign((entries.size() + 63) / 64, 0);
+    for (std::size_t i = 0; i < entries.size(); ++i) {
+        auto& entity = *entries[i].get().owner;
+        if (entity.damageWords_ &&
+            std::addressof(entity.damageWords_->get()) != std::addressof(damageWords_)) {
+            // A second map borrowing the same owner checks it live.
+            damageWords_[i / 64] |= std::uint64_t{1} << (i % 64);
+            continue;
+        }
+        entity.damageWords_ = std::ref(damageWords_);
+        entity.damageOrdinal_ = static_cast<std::uint32_t>(i);
+        entity.publish_damage_activity_();
+    }
+    (void)membership_.acknowledge(damageRevision_, membership_.version());
+}
+
 RectI EntityMap::stamp_cells_(RectF const& bounds) const {
     // Out-of-world coordinates share the edge cells. Clamp before converting
     // to integers; the spatial index can reject a proposed move afterwards.
@@ -529,6 +561,7 @@ std::shared_ptr<Entity> EntityMap::remove_entity(EntityId entityId) {
         ++spatialRevision_;
     // The node is gone; erase its registration from every cached window before reuse.
     change_neighborhoods_(*removed, (1u << neighborhoods_.size()) - 1, 0);
+    detach_damage_(*removed->get().owner);
     return registry_.retire_(removed->get());
 }
 
@@ -1385,6 +1418,17 @@ void EntityMap::collect_live_(List<SlotRef>& entries, Capability required) const
 std::expected<void, StarException> EntityMap::for_each_live(LiveCallback const& callback,
                                                             SortOrder const& sortOrder,
                                                             Capability required) const {
+    return visit_live_(callback, sortOrder, required, false);
+}
+
+std::expected<void, StarException>
+EntityMap::for_each_active_damage(LiveCallback const& callback) const {
+    return visit_live_(callback, {}, Capability::Damage, true);
+}
+
+std::expected<void, StarException>
+EntityMap::visit_live_(LiveCallback const& callback, SortOrder const& sortOrder,
+                       Capability required, bool activeDamage) const {
     if (!callback)
         return std::unexpected(EntityMapException("Missing EntityMap::for_each_live callback"));
     auto mask = std::to_underlying(required);
@@ -1421,6 +1465,40 @@ std::expected<void, StarException> EntityMap::for_each_live(LiveCallback const& 
         performance::counter(damage ? DamageCandidates : EventCandidates, entries.size());
         performance::counter(damage ? DamageSkipped : EventSkipped,
                              spatialMap_.size() - entries.size());
+    }
+    if (activeDamage) {
+        std::size_t dispatched = 0;
+        auto report = make_scope_exit([&] {
+            performance::counter(performance::Metric::DamageActive, dispatched);
+        });
+        auto dispatch = [&](SlotRef entry) -> std::expected<void, StarException> {
+            auto const& slot = entry.get();
+            if (!slot.handle.generation || !slot.owner->damage_state().active())
+                return {};
+            ++dispatched;
+            return callback(slot.handle, slot.owner);
+        };
+        // An enclosing pass may still be using the old ordinals. Never rebind
+        // its words after a nested insertion or removal.
+        if (registry_.borrowDepth_ > 1) {
+            for (auto entry : entries)
+                if (auto result = dispatch(entry); !result)
+                    return result;
+            return {};
+        }
+        bind_damage_(entries);
+        for (std::size_t w = 0; w < damageWords_.size(); ++w) {
+            auto remaining = ~std::uint64_t{};
+            while (auto bits = damageWords_[w] & remaining) {
+                auto lane = std::countr_zero(bits);
+                // Reload after every callback. A later lane can wake or sleep
+                // immediately; a lane already passed must wait for next tick.
+                remaining = (~std::uint64_t{} << lane) << 1;
+                if (auto result = dispatch(entries[w * 64 + lane]); !result)
+                    return result;
+            }
+        }
+        return {};
     }
     if (sortOrder)
         entries.sort([&](SlotRef a, SlotRef b) { return sortOrder(a.get().owner, b.get().owner); });

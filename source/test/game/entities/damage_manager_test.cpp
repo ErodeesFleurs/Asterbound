@@ -1741,6 +1741,82 @@ const GameTestRegistration NESTED_DAMAGE_QUERY(
                                 {Phase::Hit, 101, first}}));
     });
 
+const GameTestRegistration DAMAGE_WAKE_ORDER(
+    "DamageManagerTest", "ActivityTracksLiveChangesAcrossWordsAndNestedReplacement",
+    [](GameTest& fixture) {
+        struct Source final : TickEntity {
+            Source(Root& root, Trace& trace) : TickEntity(root, trace, TeamType::Friendly) {
+                disable_self_damage_notifications();
+                set_damage_emitter(false);
+            }
+            using Entity::set_damage_emitter;
+        };
+        auto world = damage_world(fixture.root());
+        ASSERT_TRUE(world);
+        auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
+        Trace trace;
+        EntityMap map({2048, 2048}, 1, 66);
+        auto cleanup = make_scope_exit([&] {
+            for (auto id : map.entity_ids())
+                EXPECT_TRUE(map.remove_entity(id)->uninit());
+        });
+        std::array<std::shared_ptr<Source>, 67> owners;
+        for (EntityId id = 1; id <= 66; ++id) {
+            auto& owner = owners[id];
+            owner = std::make_shared<Source>(fixture.root(), trace);
+            ASSERT_TRUE(owner->init(**world, id, EntityMode::Master));
+            ASSERT_TRUE(map.add_entity(owner));
+        }
+        auto ids = map.entity_ids();
+        auto toggle = [&](unsigned lane, bool active) {
+            owners[ids[lane]]->set_damage_emitter(active);
+        };
+        std::vector<EntityId> outer, nested;
+        auto record = [&](EntityHandle h, auto const&) -> std::expected<void, StarException> {
+            nested.push_back(h.id);
+            return {};
+        };
+        ASSERT_TRUE(map.for_each_active_damage(record));
+        EXPECT_TRUE(nested.empty());
+        toggle(1, true);
+        toggle(2, true);
+        toggle(65, true);
+        auto result = map.for_each_active_damage(
+            [&](EntityHandle h, auto const&) -> std::expected<void, StarException> {
+                outer.push_back(h.id);
+                if (h.id != ids[1])
+                    return {};
+                toggle(0, true);  // Already passed.
+                toggle(2, false);
+                toggle(63, true);
+                toggle(64, true);
+                auto removed = map.remove_entity(ids[65]);
+                if (auto detached = removed->uninit(); !detached)
+                    return detached;
+                auto replacement = std::make_shared<Source>(fixture.root(), trace);
+                if (auto init = replacement->init(**world, ids[65], EntityMode::Master); !init)
+                    return init;
+                replacement->set_damage_emitter(true);
+                if (auto added = map.add_entity(replacement); !added)
+                    return added;
+                return map.for_each_active_damage(record);
+            });
+        ASSERT_TRUE(result) << result.error().what();
+        EXPECT_EQ(outer, (std::vector<EntityId>{ids[1], ids[63], ids[64]}));
+        std::vector<EntityId> expected;
+        for (auto id : map.entity_ids())
+            if (map.entity(id)->damage_state().active())
+                expected.push_back(id);
+        EXPECT_EQ(nested, expected);
+        nested.clear();
+        ASSERT_TRUE(map.for_each_active_damage(record));
+        EXPECT_EQ(nested, expected);
+        owners[ids[65]]->set_damage_emitter(false);
+        nested.clear();
+        ASSERT_TRUE(map.for_each_active_damage(record));
+        EXPECT_EQ(nested, expected);
+    });
+
 const GameTestRegistration DAMAGE_ROLES(
     "DamageManagerTest", "ReceiversAndSelfNotificationsAreIndependentOfEmission",
     [](GameTest& fixture) {

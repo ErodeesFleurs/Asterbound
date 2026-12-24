@@ -955,9 +955,12 @@ float advance_object_animation(float timer, float elapsed, float cycle) {
 void Object::ObjectEmission::advance(float dt) {
     if (flicker)
         flicker->update(dt);
+    if (!cooling)
+        return;
+    cooling = false;
     for (auto& timer : timers)
-        if (timer)
-            timer->tick(dt);
+        if (timer && !timer->ready())
+            cooling |= !timer->tick(dt);
 }
 
 std::expected<void, StarException> Object::update(float dt, std::uint64_t) {
@@ -975,7 +978,8 @@ std::expected<void, StarException> Object::update(float dt, std::uint64_t) {
             if (!operation1)
                 return std::unexpected(std::move(operation1.error()));
         }
-        if (auto orientation = current_orientation()) {
+        if (frameClockActive_) {
+            auto orientation = current_orientation();
             // Sample before advancing the clock, as with the legacy object frames.
             int frame = object_animation_frame(animationTimer_, *orientation);
             if (currentFrame_ != frame) {
@@ -984,6 +988,8 @@ std::expected<void, StarException> Object::update(float dt, std::uint64_t) {
             }
             animationTimer_ =
                 advance_object_animation(animationTimer_, dt, orientation->animationCycle);
+            // Positive single-frame cycles still carry phase across orientations.
+            frameClockActive_ = orientation->animationCycle > 0.0f;
         }
         auto operation2 = networkedAnimator_->update(dt, std::nullopt);
         if (!operation2)
@@ -1898,6 +1904,7 @@ void Object::set_image_key(String const& name, String const& value) {
 void Object::reset_emission_timers_() {
     ++emission_.revision;
     emission_.timers.clear();
+    emission_.cooling = false;
     if (auto orientation = current_orientation())
         emission_.timers.resize(orientation->particleEmitters.size(), std::optional{GameTimer{}});
 }
@@ -1912,6 +1919,7 @@ std::expected<void, StarException> Object::set_orientation_index(std::size_t ori
                                                        orientationIndex, config_->name));
     if (orientationIndex_ != orientationIndex) {
         ++emission_.revision;
+        frameClockActive_ = orientationIndex != npos;
         footprint_changed();
     }
     orientationIndex_ = orientationIndex;
@@ -2608,7 +2616,7 @@ std::expected<void, StarException> Object::collect_particles_(RenderCallback& re
             events.nextItem = 0;
             return {};
         }
-        emission_.timers[events.nextItem++] = emission.cooldown;
+        emission_.arm(events.nextItem++, emission.cooldown);
         events.pending.emplace<std::monostate>();
     }
     if (events.emissionTimerRevision != emission_.revision) {
@@ -2647,7 +2655,7 @@ std::expected<void, StarException> Object::collect_particles_(RenderCallback& re
                 events.pending.emplace<Emission>(std::move(particle), cooldown);
                 return submitted;
             }
-            emission_.timers[events.nextItem] = cooldown;
+            emission_.arm(events.nextItem, cooldown);
         }
     }
     events.nextItem = 0;

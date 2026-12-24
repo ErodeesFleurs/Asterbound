@@ -302,6 +302,9 @@ public:
         EntityDamageTeam team;
         bool emitter = true;
         bool selfNotifications = true;
+        bool active() const noexcept {
+            return emitter || selfNotifications;
+        }
     };
     DamageState const& damage_state() const& noexcept {
         return damageState_;
@@ -360,12 +363,29 @@ protected:
     void set_unique_id(std::optional<String> uniqueId);
     void set_team(EntityDamageTeam newTeam);
     void set_damage_emitter(bool active) noexcept {
-        damageState_.emitter = active;
+        if (damageState_.emitter != active) {
+            damageState_.emitter = active;
+            publish_damage_activity_();
+        }
     }
     void disable_self_damage_notifications() noexcept {
         damageState_.selfNotifications = false;
+        publish_damage_activity_();
     }
 private:
+    friend class EntityMap;
+    // Bound only after the ordered view is built. Borrow the vector, not a
+    // word: the next membership rebuild can relocate its backing storage.
+    using ActivityWords = std::vector<std::uint64_t>;
+    std::optional<std::reference_wrapper<ActivityWords>> damageWords_;
+    std::uint32_t damageOrdinal_ = 0;
+    void publish_damage_activity_() const noexcept {
+        if (!damageWords_)
+            return;
+        auto& word = damageWords_->get()[damageOrdinal_ / 64];
+        auto bit = std::uint64_t{1} << (damageOrdinal_ % 64);
+        word = (word & ~bit) | (damageState_.active() ? bit : 0);
+    }
     Root& root_;
     EntityTrace spawnTrace_;
     OperationOrigin operationOrigin_;

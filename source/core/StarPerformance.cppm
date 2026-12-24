@@ -74,6 +74,7 @@ enum class Metric : std::uint8_t {
     BatchUtilization,
     SnapshotHit,
     DamageCandidates,
+    DamageActive,
     DamageSkipped,
     EventCandidates,
     EventSkipped,

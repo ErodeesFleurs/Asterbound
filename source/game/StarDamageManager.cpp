@@ -181,14 +181,9 @@ std::expected<void, StarException> DamageManager::update(float dt) {
         buffer.tests.clear();
         queryBuffer_ = std::move(buffer);
     });
-    return entities.for_each_live(
-        [&](EntityHandle handle, auto const& entity) -> std::expected<void, StarException> {
-            auto const& activity = entity->damage_state();
-            if (!activity.emitter && !activity.selfNotifications)
-                return {};
-            return update_entity_(handle, *entity, buffer);
-        },
-        {}, EntityMap::Capability::Damage);
+    return entities.for_each_active_damage([&](EntityHandle handle, auto const& entity) {
+        return update_entity_(handle, *entity, buffer);
+    });
 }
 
 bool DamageManager::DamageCooldowns::begin(EntityHandle target, EntityHandle causing,
