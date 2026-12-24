@@ -738,7 +738,35 @@ private:
         return {};
     }
 
+    // A closed rectangle touching the upper edge also occupies the next
+    // sector. For binary32 and power-of-two sectors the edge products below
+    // are exact in double, including negative cells and INT_MAX + 1.
+    bool stays_in_cell_(Entry const& entry, Rect const& rect) const
+    requires std::same_as<Scalar, float> && (std::numeric_limits<IntT>::digits < 53)
+    {
+#pragma float_control(precise, on)
+        auto range = std::get_if<SectorRange>(&entry.coverage_);
+        if (!scale_.multiplier || !range || range->min() != range->max())
+            return false;
+        auto finite = classify_finite(rect.min()[0], rect.min()[1], rect.max()[0], rect.max()[1]);
+        if (!std::ranges::all_of(finite, std::identity{}) || rect.is_negative())
+            return false;
+        for (std::size_t axis = 0; axis < 2; ++axis) {
+            double cell = range->min()[axis];
+            if (rect.min()[axis] < cell * scale_.size ||
+                rect.max()[axis] >= (cell + 1) * scale_.size)
+                return false;
+        }
+        return true;
+    }
+
     std::expected<void, StarException> set_single_bounds_(Entry& entry, Rect const& rect) {
+        if constexpr (std::same_as<Scalar, float> && std::numeric_limits<IntT>::digits < 53) {
+            if (entry.rects.size() == 1 && stays_in_cell_(entry, rect)) {
+                entry.rects.front() = rect;
+                return {};
+            }
+        }
         auto range = sector_range_(rect, scale_);
         if (!range)
             return std::unexpected(std::move(range.error()));

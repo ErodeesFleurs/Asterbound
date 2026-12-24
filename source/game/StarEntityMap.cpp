@@ -293,6 +293,8 @@ void EntityMap::stamp_bounds_(RectI const& cells, bool motionOnly) {
 void EntityMap::spatial_change_(std::uint16_t capabilities, std::span<RectF const> previous,
                                 std::span<RectF const> current) {
     ++spatialRevision_;
+    if (!actors_.ready && !receivers_.ready && regionStamps_.empty())
+        return;
     auto invalidate = [&](DenseWindow& window, Capability required) {
         if (window.ready && matches_capability(capabilities, required) &&
             intersects_region(window.pieces, previous) != intersects_region(window.pieces, current))
@@ -530,6 +532,7 @@ std::expected<void, StarException> EntityMap::add_entity(std::shared_ptr<Entity>
             else {
                 role = MotionStorage::Role::Flight;
                 slot->get().native = *shot;
+                publications_[index].bounds = boundBox;
                 flight.emplace(shot->get().flight_, *shot->get().movementController_);
             }
         }
@@ -569,10 +572,7 @@ std::shared_ptr<Entity> EntityMap::remove_entity(EntityId entityId) {
         auto mask = entry.value.get().capabilities;
         if (matches_capability(mask, Capability::Physics))
             physicsMap_.remove(entityId);
-        if (regionStamps_.empty() && !actors_.ready && !receivers_.ready)
-            ++spatialRevision_;
-        else
-            spatial_change_(mask, entry.rects, {});
+        spatial_change_(mask, entry.rects, {});
         if (!neighborhoods_.empty())
             change_neighborhoods_(entry.value, neighborhood_mask_(mask, entry.rects), 0);
     });
@@ -632,30 +632,31 @@ EntityMap::update_entries_(LiveCallback const& callback, SortOrder const& sortOr
 
         RectF raw;
         StaticList<RectF, 2> rects;
+        // Generic traversals also visit native registrations. Select the
+        // cache interpretation by slot, never by the traversal's static type.
+        bool const fixed = std::holds_alternative<std::reference_wrapper<Projectile>>(slot.native);
         if (refresh) {
             if (performance::ENABLED)
                 ++performance::gEntityWork.checked;
-            auto [position, boundBox] = [&] {
-                if constexpr (std::same_as<std::remove_cvref_t<decltype(object)>, Projectile>)
-                    return std::pair{object.Projectile::position(),
-                                     object.Projectile::meta_bound_box()};
-                else
-                    return std::pair{object.position(), object.meta_bound_box()};
-            }();
-
-            if (boundBox.is_negative() || boundBox.width() > MAXIMUM_ENTITY_BOUND_BOX ||
-                boundBox.height() > MAXIMUM_ENTITY_BOUND_BOX) {
-                return std::unexpected(
-                    EntityMapException::format(
-                        "Entity id: {} type: {} bound box is negative or beyond the "
-                        "maximum entity bound box size during refresh",
-                        entity->entity_id(), static_cast<int>(entity->entity_type())));
+            if (fixed) {
+                auto& shot = std::get<std::reference_wrapper<Projectile>>(slot.native).get();
+                raw = publications_[index].bounds.translated(shot.Projectile::position());
+            } else {
+                auto position = object.position();
+                auto boundBox = object.meta_bound_box();
+                if (boundBox.is_negative() || boundBox.width() > MAXIMUM_ENTITY_BOUND_BOX ||
+                    boundBox.height() > MAXIMUM_ENTITY_BOUND_BOX) {
+                    return std::unexpected(
+                        EntityMapException::format(
+                            "Entity id: {} type: {} bound box is negative or beyond the "
+                            "maximum entity bound box size during refresh",
+                            entity->entity_id(), static_cast<int>(entity->entity_type())));
+                }
+                raw = boundBox.translated(position);
             }
-
             if (!slot.handle.generation)
                 return {};
-            raw = boundBox.translated(position);
-            if (!same_bounds(publications_[index].rawBounds, raw)) {
+            if (fixed || !same_bounds(publications_[index].bounds, raw)) {
                 auto pieces = split_entity_bounds(geometry_, raw);
                 if (!pieces)
                     return std::unexpected(std::move(pieces.error()));
@@ -675,7 +676,17 @@ EntityMap::update_entries_(LiveCallback const& callback, SortOrder const& sortOr
             auto const& previous = entry.indexed.get().rects;
             if (!std::ranges::equal(rects, previous)) {
                 spatial_change_(slot.capabilities, previous, rects);
-                auto before = neighborhood_mask_(slot.capabilities, previous);
+                // set() replaces previous. Capture only membership transitions
+                // now, and publish them after both spatial indices succeed.
+                unsigned entered = 0, left = 0;
+                for (std::size_t i = 0; i < neighborhoods_.size(); ++i) {
+                    auto const& region = neighborhoods_[i];
+                    if (!matches_capability(slot.capabilities, region.required))
+                        continue;
+                    bool was = intersects_region(region.pieces, previous);
+                    if (was != intersects_region(region.pieces, rects))
+                        (was ? left : entered) |= 1u << i;
+                }
                 auto refreshed = entry.indexed.set(rects);
                 if (!refreshed)
                     return std::unexpected(std::move(refreshed.error()));
@@ -687,11 +698,11 @@ EntityMap::update_entries_(LiveCallback const& callback, SortOrder const& sortOr
                     if (auto moved = physicsMap_.set(entityId, rects); !moved)
                         return std::unexpected(std::move(moved.error()));
                 }
-                auto after = neighborhood_mask_(slot.capabilities, rects);
-                if (before != after)
-                    change_neighborhoods_(entry.slot, before, after);
+                if (entered || left)
+                    change_neighborhoods_(entry.slot, left, entered);
             }
-            publications_[index].rawBounds = raw;
+            if (!fixed)
+                publications_[index].bounds = raw;
         }
         if (rename) {
             if (!uniqueId)

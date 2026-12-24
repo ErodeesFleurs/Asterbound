@@ -305,7 +305,9 @@ private:
     collect_region_(RectF const& bounds, Capability required, RegionHits& hits) const;
     // Per-registration acknowledgements, independent of presentation and tiles.
     struct Publication {
-        RectF rawBounds;
+        // Native shots have immutable local bounds and a position version.
+        // Other registrations cache the last translated bounds instead.
+        RectF bounds;
         std::uint64_t spatial;
         std::uint64_t identity;
     };

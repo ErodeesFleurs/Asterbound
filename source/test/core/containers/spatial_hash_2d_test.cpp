@@ -297,6 +297,26 @@ TEST(SpatialHash2DTest, MoveOnlyPayloadAndLvalueVisitorSurviveOwnerTransfer) {
     EXPECT_EQ(visitor.sum, 11);
 }
 
+TEST(SpatialHash2DTest, NegativeCellMotionPublishesExactBoundsAndCrossesClosedEdge) {
+    PayloadGrid grid(std::integral_constant<int, 16>{});
+    auto probe = [&](float x) {
+        PayloadVisitor hits;
+        EXPECT_TRUE(grid.for_each(RectF(x, 1, x, 1), hits));
+        return hits.sum;
+    };
+    ASSERT_TRUE(grid.set(7, RectF(-15, 0, -12, 2), Payload(1)));
+    ASSERT_TRUE(grid.set(7, RectF(-8, 0, -1, 2)));
+    EXPECT_EQ(probe(-14), 0);
+    EXPECT_EQ(probe(-1), 1);
+    EXPECT_FALSE(grid.set(7, RectF(-1, 0, -8, 2)));
+    EXPECT_EQ(probe(-8), 1);
+    ASSERT_TRUE(grid.set(7, RectF(-8, 0, 0, 2)));
+    EXPECT_EQ(probe(0), 1);
+    ASSERT_TRUE(grid.set(7, RectF(15, 0, 16, 2)));
+    EXPECT_EQ(probe(0), 0);
+    EXPECT_EQ(probe(16), 1);
+}
+
 TEST(SpatialHash2DTest, BoundsEditsRetainTheirOwnerAndReindexAfterGrowth) {
     PayloadGrid first(std::integral_constant<int, 2>{});
     PayloadGrid second(std::integral_constant<int, 4>{});
