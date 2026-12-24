@@ -434,9 +434,6 @@ stdenv.mkDerivation {
     runHook preInstall
     mkdir -p "$out/bin" "$out/libexec" "$out/share/asterbound/assets"
     install -Dm644 ../doc/OPENSOURCE.md "$out/share/doc/asterbound/OPENSOURCE.md"
-    install -m755 ${./import-openstarbound.py} "$out/bin/asterbound-import-openstarbound"
-    substituteInPlace "$out/bin/asterbound-import-openstarbound" \
-      --replace-fail '@python@' '${python3}/bin/python3'
 
     for binary in ${lib.escapeShellArgs distBinaries}; do
       install -m755 "../dist/$binary" "$out/libexec/$binary"

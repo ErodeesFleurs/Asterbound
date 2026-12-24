@@ -108,6 +108,14 @@
         {
           inherit asterbound;
           default = asterbound;
+          import-openstarbound = pkgs.replaceVarsWith {
+            name = "asterbound-import-openstarbound";
+            src = ./nix/import-openstarbound.py;
+            replacements.python = "${pkgs.python3}/bin/python3";
+            dir = "bin";
+            isExecutable = true;
+            meta.description = "Copy OpenStarbound data into an empty Asterbound runtime";
+          };
           tests = tested;
           # Headless server: no SDL3, Vulkan, or client.
           server = asterbound.override { guiSupport = false; };

@@ -168,6 +168,7 @@ ASTERBOUND_ASSETS=/path/to/Starbound/assets ./result/bin/asterbound
 |---|---|
 | `.#default` / `.#asterbound` | Client, server and asset tools; Steam enabled on x86_64 |
 | `.#server` | Headless server without GUI/vendor SDK dependencies |
+| `.#import-openstarbound` | Standalone [OpenStarbound data importer](#import-openstarbound-data) |
 | `.#full` | Steam and Qt tools; requires x86_64 |
 | `.#tests` | The default distribution plus asset-free test executables |
 | `.#full-tests` | Steam and Qt tools plus test executables; requires x86_64 |
@@ -317,10 +318,11 @@ The boot setting `logFileSizeLimit` limits each active log to 33554432 bytes (32
 
 ### Import OpenStarbound data
 
+The importer is a separate Nix package. You can run it without building the game.
 Stop both games and servers, keep a backup, then copy into an absent or completely empty target:
 
 ```sh
-./result/bin/asterbound-import-openstarbound \
+nix run .#import-openstarbound -- \
   "$HOME/.local/share/openstarbound" "$HOME/.local/share/asterbound"
 ```
 
