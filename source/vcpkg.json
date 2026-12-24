@@ -9,7 +9,8 @@
     { "name": "zstd", "version>=": "1.6.0" },
     "xxhash",
     { "name": "mimalloc", "default-features": false },
-    "re2"
+    { "name": "abseil", "version>=": "20260817.0" },
+    { "name": "re2", "version>=": "2026-12-08" }
   ],
   "features": {
     "client": {

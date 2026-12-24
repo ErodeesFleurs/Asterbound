@@ -193,13 +193,20 @@ let
       cxxStandard = "20";
     }).overrideAttrs
       (old: {
-        patches = (old.patches or [ ]) ++ [ ./patches/abseil-lifetime-capture-this.patch ];
+        version = "20260817.0";
+        src = old.src.override {
+          hash = "sha256-CEtLO4il9/jk+bFDDV0rXeX1OkirA0u6nxrSiWq0NPM=";
+        };
         cmakeFlags = (old.cmakeFlags or [ ]) ++ [ "-UCMAKE_C_COMPILER" ];
       })
   );
 
   re2 = instrument (
     (pkgs.re2.override { inherit stdenv abseil-cpp; }).overrideAttrs (old: {
+      version = "2026-12-08";
+      src = old.src.override {
+        hash = "sha256-Tuvh+nslBPM40lTozwyCaqgbb7lNCwgEsMfspcF1a6w=";
+      };
       buildInputs = [ gtest ];
       propagatedBuildInputs = [ abseil-cpp ];
       # Match vcpkg's built-in Unicode tables. RE2_BUILD_TESTING also builds benchmarks.
@@ -211,20 +218,6 @@ let
         (lib.cmakeBool "RE2_BENCHMARK" false)
         "-UCMAKE_C_COMPILER"
       ];
-      postPatch = (old.postPatch or "") + ''
-        # Abseil's lowercase locking APIs and reference-taking guards have
-        # identical synchronization semantics to the retired pointer APIs.
-        substituteInPlace re2/dfa.cc \
-          --replace-fail 'absl::MutexLock l(&mutex_);' 'absl::MutexLock l(mutex_);' \
-          --replace-fail 'absl::MutexLock l(&dfa_->mutex_);' 'absl::MutexLock l(dfa_->mutex_);' \
-          --replace-fail 'absl::MutexLock lock(&mutex_);' 'absl::MutexLock lock(mutex_);' \
-          --replace-fail 'mu_->ReaderLock()' 'mu_->lock_shared()' \
-          --replace-fail 'mu_->ReaderUnlock()' 'mu_->unlock_shared()' \
-          --replace-fail 'mu_->WriterLock()' 'mu_->lock()' \
-          --replace-fail 'mu_->WriterUnlock()' 'mu_->unlock()'
-        substituteInPlace re2/regexp.cc \
-          --replace-fail 'absl::MutexLock l(ref_mutex());' 'absl::MutexLock l(*ref_mutex());'
-      '';
     })
   );
 

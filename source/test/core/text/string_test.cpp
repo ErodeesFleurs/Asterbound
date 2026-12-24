@@ -919,6 +919,18 @@ TEST(StringTest, RegexSearch) {
     EXPECT_EQ(String("0123456").regex_match("\\d{0,9}", true, true), true);
 }
 
+TEST(StringTest, RegexUnicodePropertiesAndCaseFolding) {
+    auto pattern = CompiledRegex::compile(R"(\p{Han}+\.txt)", false);
+    ASSERT_TRUE(pattern) << pattern.error().what();
+    EXPECT_TRUE(pattern->matches("文𠀀.TXT", true));
+    EXPECT_FALSE(pattern->matches("かな.txt", true));
+    EXPECT_TRUE(pattern->matches("/目录/文𠀀.TXT", false));
+    EXPECT_FALSE(pattern->matches("/目录/文𠀀.TXT", true));
+
+    EXPECT_EQ(String("Σς").regex_match("σ+", true, false), true);
+    EXPECT_EQ(String("Σς").regex_match("σ+", true, true), false);
+}
+
 TEST(StringTest, CompactUtf8FailuresPreserveOutputsAndCursorState) {
     for (std::string_view bytes : {"\xff", "\xc2",
                                    "\xe0"

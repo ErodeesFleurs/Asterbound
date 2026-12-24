@@ -61,6 +61,11 @@ list(APPEND VCPKG_CMAKE_CONFIGURE_OPTIONS "-UCMAKE_SYSTEM_NAME")
 # CMake's COMPILER_TARGET (for example libpng's genout.cmake preprocessing).
 string(APPEND VCPKG_C_FLAGS " --target=${XCLANG_TARGET}")
 string(APPEND VCPKG_CXX_FLAGS " --target=${XCLANG_TARGET}")
+if(VCPKG_CMAKE_SYSTEM_NAME STREQUAL "MinGW" AND PORT STREQUAL "abseil")
+  # Abseil 20260817.0's CCTZ assumes POSIX open flags outside MSVC.
+  # Match upstream's zero fallback for the flag missing from MinGW.
+  string(APPEND VCPKG_CXX_FLAGS " -DO_NONBLOCK=0")
+endif()
 # The official chainloaded toolchain does not consume vcpkg's flag variables.
 # Forward them explicitly for CMake ports as well as autotools probes.
 list(
