@@ -18,7 +18,6 @@ namespace Star {
 std::expected<void, StarException> MotionStorage::prepare(float dt, SimulationBatches batches,
                                                           WorldGeometry const& geometry) {
     passive_.clear();
-    ++planEpoch_;
     reusedPredictions_ = 0;
     acceptedPredictions_ = 0;
     acceptedIslands_ = 0;
@@ -40,6 +39,7 @@ std::expected<void, StarException> MotionStorage::prepare(float dt, SimulationBa
         tracked && trackChanges_ && !predictions_.empty() && predictionGeometry_ == geometry &&
         std::bit_cast<std::uint32_t>(predictionDt_) == std::bit_cast<std::uint32_t>(dt);
     predictions_.resize(rows_.size());
+    pendingImpulses_.resize(activity_.size());
     predictionDt_ = dt;
     predictionGeometry_ = geometry;
     // Only integration inputs can sleep. World collision, liquids, forces,
@@ -58,6 +58,7 @@ std::expected<void, StarException> MotionStorage::prepare(float dt, SimulationBa
             reusedPredictions_ = rows_.size() - active;
             for (std::size_t w = 0; w < activity_.size() && active; ++w) {
                 auto& word = activity_[w];
+                pendingImpulses_[w] = word.accelerated;
                 auto bits = std::exchange(word.changed, 0) | word.accelerated;
                 while (bits) {
                     auto offset = std::countr_zero(bits);
@@ -72,19 +73,22 @@ std::expected<void, StarException> MotionStorage::prepare(float dt, SimulationBa
             return {};
         }
     }
-    if (trackChanges_)
-        for (auto& word : activity_)
-            word.changed = 0;
-    // Exact class counts cost one popcount per 64 rows. Scripted masters
-    // and replicas stay on their original owner paths.
+    // Snapshot impulses while classifying, before workers split a word.
+    // Sparse turns above visit every accelerated word, even at zero speed.
     std::size_t grain = COAST_GRAIN;
-    if (rows_.size() >= 2048) {
+    {
         performance::Span timing(performance::Metric::MotionClassify);
         std::size_t heavy = 0;
-        for (auto const& word : activity_)
+        for (std::size_t w = 0; w < activity_.size(); ++w) {
+            auto& word = activity_[w];
+            pendingImpulses_[w] = word.accelerated;
+            if (trackChanges_)
+                word.changed = 0;
             heavy += std::popcount(word.accelerated | word.collision);
-        grain =
-            (COAST_GRAIN * flights_.size() / (flights_.size() + 7 * heavy) + 3) & ~std::size_t{3};
+        }
+        if (rows_.size() >= 2048)
+            grain = (COAST_GRAIN * flights_.size() / (flights_.size() + 7 * heavy) + 3) &
+                    ~std::size_t{3};
     }
     auto result = batches.run(rows_.size(), grain,
                               [&](std::size_t first, std::size_t end,
@@ -340,15 +344,17 @@ MotionRow::~MotionRow() {
 }
 
 void MotionStorage::bind_(EntityHandle handle, MotionRow& row,
-                          std::optional<std::reference_wrapper<ProjectileRow>> projectile,
+                          std::optional<FlightBinding> projectile,
                           Role role) {
     auto i = static_cast<std::uint32_t>(rows_.size());
     auto index = ABSENT;
     if (projectile) {
-        auto& location = projectile->get().location_;
+        auto& location = projectile->owner.location_;
+        auto const& detached = std::get<ProjectileRow::Local>(location);
         index = static_cast<std::uint32_t>(flights_.size());
-        flightStates_.push_back(std::get<ProjectileRow::State>(location));
-        flights_.push_back({*projectile, i});
+        lifetimes_.push_back(detached.lifetime);
+        flightStates_.push_back(detached.state);
+        flights_.push_back({projectile->owner, projectile->controller, i});
         location.emplace<ProjectileRow::Bound>(ProjectileRow::Bound{*this, index});
     }
     auto const& local = std::get<MotionRow::Local>(row.location_);
@@ -366,8 +372,10 @@ void MotionStorage::bind_(EntityHandle handle, MotionRow& row,
     for (std::size_t j = 0; j < FLAGS; ++j)
         tile.flags[j][i % 64] = local.flags[j];
     row.location_.emplace<MotionRow::Bound>(*this, i);
-    if (i % 64 == 0)
+    if (i % 64 == 0) {
         activity_.emplace_back();
+        islandCandidates_.push_back(0);
+    }
     track_(i);
 }
 
@@ -390,6 +398,8 @@ void MotionStorage::track_(std::uint32_t i) {
         word.changed |= bit;
     classify_(i);
     track_velocity_(i);
+    if (rows_[i].owner.get().islandCandidate_)
+        islandCandidates_[i / 64] |= bit;
     if (revisions_[i].changed(MotionChange::Velocity))
         word.velocity |= bit;
     auto const& row = rows_[i];
@@ -412,8 +422,9 @@ void MotionStorage::detach_(std::uint32_t i) {
     auto& row = rows_[i].owner.get();
     if (auto index = rows_[i].flight; index != ABSENT) {
         auto& location = flights_[index].owner.get().location_;
-        location.emplace<ProjectileRow::State>(flightStates_[index]);
+        location.emplace<ProjectileRow::Local>(flightStates_[index], lifetimes_[index]);
         if (index + 1 != flights_.size()) {
+            lifetimes_[index] = lifetimes_.back();
             flightStates_[index] = flightStates_.back();
             flights_[index] = flights_.back();
             rows_[flights_[index].row].flight = index;
@@ -422,6 +433,7 @@ void MotionStorage::detach_(std::uint32_t i) {
         }
         flights_.pop_back();
         flightStates_.pop_back();
+        lifetimes_.pop_back();
     }
     auto& local = row.location_.emplace<MotionRow::Local>();
     auto pop = [i](auto& column) {
@@ -456,11 +468,14 @@ void MotionStorage::detach_(std::uint32_t i) {
         word.accelerated &= keep;
         word.flights &= keep;
         word.collision &= keep;
+        islandCandidates_[index / 64] &= keep;
         word.passive &= keep;
     };
     forget(rows_.size());
-    if (rows_.size() % 64 == 0)
+    if (rows_.size() % 64 == 0) {
         activity_.pop_back();
+        islandCandidates_.pop_back();
+    }
     if (i < rows_.size()) {
         sparse_[handles_[i].slot] = i;
         std::get<MotionRow::Bound>(rows_[i].owner.get().location_).index = i;

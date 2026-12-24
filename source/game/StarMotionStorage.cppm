@@ -90,7 +90,6 @@ public:
     enum class Effects : std::uint8_t { Pending, Published, Collecting };
 
     struct State {
-        float lifetime = 0;
         float elapsed = 0;
         float power = 0;
         float multiplier = 1;
@@ -102,11 +101,6 @@ public:
         bool collided = false;
         Line2F travel;
 
-        // Commit only at the owner's turn. Earlier actions can kill a flight
-        // between motion preparation and publication.
-        void advance_lifetime(float dt) {
-            lifetime = std::max(lifetime - dt, 0.0f);
-        }
         void publish_motion(Vec2F position, float dt) {
             travel.min() = travel.max();
             travel.max() = position;
@@ -115,16 +109,9 @@ public:
         bool contact_edge(bool solid) {
             return !std::exchange(touching, solid) && solid;
         }
-        void impact() {
-            collided = true;
-            lifetime = 0;
-        }
         void invalidate_effects() {
             if (effects == Effects::Published)
                 effects = Effects::Pending;
-        }
-        bool expired() const {
-            return phase != Phase::Live || lifetime <= 0;
         }
     };
 
@@ -133,12 +120,19 @@ public:
     ProjectileRow& operator=(ProjectileRow const&) = delete;
     template <typename Self>
     auto& get(this Self& self);
+    float lifetime() const;
+    void set_lifetime(float value);
+    void advance_lifetime(float dt);
 private:
     struct Bound {
         MotionStorage& storage;
         std::uint32_t index;
     };
-    std::variant<State, Bound> location_{State{}};
+    struct Local {
+        State state;
+        float lifetime;
+    };
+    std::variant<Local, Bound> location_{Local{}};
 };
 
 class MotionStorage {
@@ -201,6 +195,12 @@ private:
         std::uint64_t moving = 0;
     };
     std::vector<Activity> activity_;
+    // Indexed like predictions, not live rows. Only the owner consumes bits
+    // after staged_ validates the row's handle, revision and time step.
+    std::vector<std::uint64_t> pendingImpulses_;
+    // Keep the collision-only scan off the common 64-byte activity rows.
+    std::vector<std::uint64_t> islandCandidates_;
+    std::vector<std::uint32_t> islandRows_;
     bool trackChanges_ = false;
     static constexpr std::uint64_t bit_(std::size_t i) {
         return std::uint64_t{1} << (i % 64);
@@ -218,14 +218,13 @@ private:
     mutable bool dirtyBounds_ = false;
     struct Flight {
         std::reference_wrapper<ProjectileRow> owner;
+        std::reference_wrapper<MovementController> controller;
         std::uint32_t row;
-        std::uint64_t consumedEpoch = 0;
     };
     std::vector<Flight> flights_;
-    // Indexed by dense flight, not motion row. Registration metadata is cold
-    // during lifetime, elapsed time and damage reads.
+    // One authoritative column. Debit only at commit, after earlier hits.
+    std::vector<float> lifetimes_;
     std::vector<ProjectileRow::State> flightStates_;
-    std::uint64_t planEpoch_ = 0;
     // Only this value crosses the controller's callback boundary. Never borrow
     // a prediction across a world query that may grow or repack the storage.
     struct Integration {
@@ -278,8 +277,12 @@ private:
     WorldGeometry predictionGeometry_;
 
     [[nodiscard]] std::size_t prepare_range_(std::size_t first, std::size_t end, bool packed);
-    void bind_(EntityHandle handle, MotionRow& row,
-               std::optional<std::reference_wrapper<ProjectileRow>> projectile, Role role);
+    struct FlightBinding {
+        ProjectileRow& owner;
+        MovementController& controller;
+    };
+    void bind_(EntityHandle handle, MotionRow& row, std::optional<FlightBinding> projectile,
+               Role role);
     void release_(EntityHandle handle);
     void detach_(std::uint32_t index);
     void refresh_bounds_() const;
@@ -354,13 +357,33 @@ public:
 template <typename Self>
 auto& ProjectileRow::get(this Self& self) {
     if (self.location_.index() == 0)
-        return std::get<State>(self.location_);
+        return std::get<Local>(self.location_).state;
     auto const& link = std::get<Bound>(self.location_);
     auto& state = link.storage.flightStates_[link.index];
     if constexpr (std::is_const_v<Self>)
         return std::as_const(state);
     else
         return state;
+}
+
+inline float ProjectileRow::lifetime() const {
+    if (auto local = std::get_if<Local>(&location_))
+        return local->lifetime;
+    auto const& [storage, i] = std::get<Bound>(location_);
+    return storage.lifetimes_[i];
+}
+
+inline void ProjectileRow::set_lifetime(float value) {
+    if (auto local = std::get_if<Local>(&location_)) {
+        local->lifetime = value;
+        return;
+    }
+    auto const& [storage, i] = std::get<Bound>(location_);
+    storage.lifetimes_[i] = value;
+}
+
+inline void ProjectileRow::advance_lifetime(float dt) {
+    set_lifetime(std::max(lifetime() - dt, 0.0f));
 }
 
 class MotionRow {
@@ -378,6 +401,17 @@ class MotionRow {
     std::variant<Local, Bound> location_{Local{}};
     PolyF shape_;
     bool boundsDirty_ = true;
+    bool islandCandidate_ = false;
+    void set_island_candidate_(bool eligible) {
+        if (islandCandidate_ == eligible)
+            return;
+        islandCandidate_ = eligible;
+        if (auto link = std::get_if<Bound>(&location_)) {
+            auto& word = link->storage.islandCandidates_[link->index / 64];
+            auto bit = MotionStorage::bit_(link->index);
+            word = (word & ~bit) | (eligible ? bit : 0);
+        }
+    }
     std::uint64_t positionVersion_ = 1;
 
     void changed_(MotionChange change) {
@@ -427,6 +461,10 @@ class MotionRow {
     }
 
     RectF local_bounds_(float angle);
+    bool native_flight_() const {
+        auto link = std::get_if<Bound>(&location_);
+        return link && link->storage.rows_[link->index].role == MotionStorage::Role::Flight;
+    }
     void record_direct_commit_(bool moving) {
         auto& storage = std::get<Bound>(location_).storage;
         ++storage.directCommits_;
@@ -459,14 +497,11 @@ class MotionRow {
         if (!staged)
             return false;
         auto const& [storage, i] = std::get<Bound>(location_);
-        auto flight = storage.rows_[i].flight;
-        if (flight == MotionStorage::ABSENT)
+        auto& pending = storage.pendingImpulses_[i / 64];
+        auto bit = MotionStorage::bit_(i);
+        if (!(pending & bit))
             return false;
-        auto& impulse = storage.flights_[flight];
-        if (storage.flightStates_[flight].acceleration == 0 ||
-            impulse.consumedEpoch == storage.planEpoch_)
-            return false;
-        impulse.consumedEpoch = storage.planEpoch_;
+        pending &= ~bit;
         auto& prediction = staged->get();
         setVelocity(prediction.velocity);
         prediction.version = storage.revisions_[i].version;

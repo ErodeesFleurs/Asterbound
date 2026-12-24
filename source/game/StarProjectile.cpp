@@ -233,7 +233,7 @@ std::expected<void, StarException> Projectile::init(World& world, EntityId entit
     auto result949 = parameters_.get<float>("timeToLive", config_->timeToLive);
     if (!result949)
         return std::unexpected(std::move(result949.error()));
-    flight_.get().lifetime = std::move(*result949);
+    set_lifetime_(*result949);
     resolve_source_(true);
 
     periodicActions_.clear();
@@ -413,7 +413,7 @@ std::expected<bool, StarException> Projectile::should_destroy() const {
         if (*decision)
             return **decision;
     }
-    return flight_.get().lifetime <= 0.0f;
+    return flight_.lifetime() <= 0.0f;
 }
 
 std::expected<void, StarException>
@@ -478,6 +478,22 @@ Projectile::destroy(std::optional<std::reference_wrapper<RenderCallback>> render
     return {};
 }
 
+void Projectile::refresh_damage_window_() {
+    if (phasedDamage_)
+        set_damage_emitter(!(config_->intangibleWindup && flight_.get().elapsed < windupDuration_) &&
+                           !(config_->intangibleWinddown && flight_.lifetime() < winddownDuration_));
+}
+
+void Projectile::set_lifetime_(float value) {
+    flight_.set_lifetime(value);
+    refresh_damage_window_();
+}
+
+void Projectile::impact_() {
+    flight_.get().collided = true;
+    set_lifetime_(0.0f);
+}
+
 std::expected<List<DamageSource>, StarException> Projectile::damage_sources() const {
     List<DamageSource> sources;
     if (auto result = append_damage_sources_(sources); !result)
@@ -487,13 +503,10 @@ std::expected<List<DamageSource>, StarException> Projectile::damage_sources() co
 
 std::expected<void, StarException>
 Projectile::append_damage_sources_(List<DamageSource>& sources) const {
-    if (onlyHitTerrain_)
+    if (!damage_state().emitter)
         return {};
 
     auto const& state = flight_.get();
-    if ((config_->intangibleWindup && state.elapsed < windupDuration_) ||
-        (config_->intangibleWinddown && state.lifetime < winddownDuration_))
-        return {};
 
     if (!damageParameters_)
         return std::unexpected(damageParameters_.error());
@@ -514,7 +527,7 @@ Projectile::append_damage_sources_(List<DamageSource>& sources) const {
     float power = state.power * state.multiplier;
     constexpr float MINIMUM_DAMAGE_LINE_DELTA = 0.1f;
     auto geometry = worldResult->get().geometry();
-    auto const& travel = flight_.get().travel;
+    auto const& travel = state.travel;
     Vec2F positionDelta = geometry.diff(travel.min(), travel.max());
     bool useDamageLine = positionDelta.magnitude_squared() >= square(MINIMUM_DAMAGE_LINE_DELTA);
     bool useDamagePoly = !config_->damagePoly.empty();
@@ -574,7 +587,7 @@ std::expected<void, StarException> Projectile::hit_other(EntityId entity, Damage
                 }
             }
             movementController_->set_velocity({0, 0});
-            flight_.get().impact();
+            impact_();
         }
     }
     if (scriptComponent_) {
@@ -593,13 +606,15 @@ std::expected<bool, StarException> Projectile::tick_native_(float dt) {
         return std::unexpected(std::move(result.error()));
     if (auto current = world(); !current)
         return std::unexpected(std::move(current.error()));
-    return flight_.get().expired();
+    return flight_.get().phase != DestroyPhase::Live || flight_.lifetime() <= 0;
 }
 
 template <bool Native>
 std::expected<void, StarException> Projectile::tick_master_(float dt) {
     movementController_->set_timestep(dt);
-    flight_.get().advance_lifetime(dt);
+    flight_.advance_lifetime(dt);
+    // Script and movement callbacks can query damage before motion publishes.
+    refresh_damage_window_();
     if (hasEmitters_ && (!Native || flight_.get().effects != ProjectileRow::Effects::Published))
         effectEmitter_->add_effect_sources("normal", config_->emitters);
 
@@ -669,19 +684,20 @@ std::expected<void, StarException> Projectile::tick_master_(float dt) {
 
 std::expected<void, StarException> Projectile::tick_contacts_() {
     if (movementController_->at_world_limit())
-        flight_.get().lifetime = 0.0f;
+        set_lifetime_(0.0f);
 
     bool colliding = movementController_->is_colliding();
     bool sticking = movementController_->sticking_direction().has_value();
-    bool solidContact = (colliding || sticking) && !movementController_->is_null_colliding();
-    if (flight_.get().contact_edge(solidContact))
+    bool contact = colliding || sticking;
+    bool nullContact = contact && movementController_->is_null_colliding();
+    if (flight_.get().contact_edge(contact && !nullContact))
         collisionEvent_.trigger();
 
     if (colliding) {
-        if (movementController_->is_null_colliding()) {
+        if (nullContact) {
             // Don't trigger collision action, just silently die if we collide with a
             // null block.
-            flight_.get().lifetime = 0.0f;
+            set_lifetime_(0.0f);
         } else if (flight_.get().bounces != 0) {
             if (scriptComponent_) {
                 OperationScope scope(*this);
@@ -694,7 +710,7 @@ std::expected<void, StarException> Projectile::tick_contacts_() {
                 --bounces;
         } else if (!sticking && (!falldown_ || movementController_->on_ground() ||
                                  movementController_->is_collision_stuck())) {
-            flight_.get().impact();
+            impact_();
             // Move slightly less than one tile unit in the direction that the projectile
             // has most recently moved to find the collision tile.  This is *not* perfect by any means.
             auto contact = position();
@@ -720,7 +736,7 @@ std::expected<void, StarException> Projectile::tick_contacts_() {
             return std::unexpected(std::move(currentWorld.error()));
         auto tile = Vec2I::floor(position());
         if (currentWorld->get().liquid_level(tile).level > 0.5f) {
-            flight_.get().impact();
+            impact_();
             collisionTile_ = tile;
             lastNonCollidingTile_ = tile;
         }
@@ -735,7 +751,7 @@ std::expected<void, StarException> Projectile::update(float dt, std::uint64_t) {
     auto const initialRotation = movementController_->rotation();
     auto const initialFrame = frame_;
     auto const initialTime = flight_.get().elapsed;
-    auto const initialLifetime = flight_.get().lifetime;
+    auto const initialLifetime = flight_.lifetime();
 
     if (is_master()) {
         if (auto result = tick_master_<false>(dt); !result)
@@ -747,7 +763,7 @@ std::expected<void, StarException> Projectile::update(float dt, std::uint64_t) {
         if (auto result = movementController_->tick_slave(dt); !result)
             return result;
 
-        flight_.get().lifetime -= dt;
+        set_lifetime_(flight_.lifetime() - dt);
 
         if (auto result = tick_shared_<false>(dt); !result)
             return result;
@@ -814,9 +830,10 @@ std::expected<void, StarException> Projectile::render(RenderCallback& renderCall
             frame = previousFrame_;
         } else if (!singleFrame_) {
             auto const& state = flight_.get();
-            if (frame == frame_at_(state.elapsed, state.lifetime))
+            auto const lifetime = flight_.lifetime();
+            if (frame == frame_at_(state.elapsed, lifetime))
                 frame = frame_at_(std::lerp(previousAnimationTime_, state.elapsed, alpha),
-                                  std::lerp(previousTimeToLive_, state.lifetime, alpha));
+                                  std::lerp(previousTimeToLive_, lifetime, alpha));
         }
     }
 
@@ -2118,7 +2135,8 @@ std::expected<void, StarException> Projectile::tick_shared_(float dt) {
     {
         auto& state = flight_.get();
         state.publish_motion(movementController_->position(), dt);
-        frame_ = singleFrame_ ? 0 : frame_at_(state.elapsed, state.lifetime);
+        refresh_damage_window_();
+        frame_ = singleFrame_ ? 0 : frame_at_(state.elapsed, flight_.lifetime());
     }
 
     using performance::Clock;
@@ -2388,6 +2406,9 @@ std::expected<void, StarException> Projectile::setup_() {
     timePerFrame_ = timing->timePerFrame;
     windupDuration_ = timing->windupDuration;
     winddownDuration_ = timing->winddownDuration;
+    phasedDamage_ = !onlyHitTerrain_ && (config_->intangibleWindup || config_->intangibleWinddown);
+    set_damage_emitter(!onlyHitTerrain_);
+    refresh_damage_window_();
 
     auto const& templates = config_->physicsTemplates;
     if (!templates)
@@ -2427,7 +2448,7 @@ std::expected<LuaCallbacks, StarException> Projectile::make_projectile_callbacks
     if (!result670)
         return std::unexpected(std::move(result670.error()));
     auto result671 = callbacks.register_callback("die", [&self = *this]() {
-        self.flight_.get().lifetime = 0.0f;
+        self.set_lifetime_(0.0f);
     });
     if (!result671)
         return std::unexpected(std::move(result671.error()));
@@ -2446,13 +2467,14 @@ std::expected<LuaCallbacks, StarException> Projectile::make_projectile_callbacks
     if (!result673)
         return std::unexpected(std::move(result673.error()));
     auto result674 = callbacks.register_callback("timeToLive", [&self = *this]() {
-        return self.flight_.get().lifetime;
+        return self.flight_.lifetime();
     });
     if (!result674)
         return std::unexpected(std::move(result674.error()));
     auto result675 =
         callbacks.register_callback("setTimeToLive", [&self = *this](float const& timeToLive) {
-            return self.flight_.get().lifetime = timeToLive;
+            self.set_lifetime_(timeToLive);
+            return timeToLive;
         });
     if (!result675)
         return std::unexpected(std::move(result675.error()));

@@ -881,7 +881,6 @@ std::expected<void, StarException> MovementController::tick_master(float dt) {
         return collision_poly().empty() ? RectF(pos, pos) : local_bound_box().translated(pos);
     };
     auto commitFlight = [&](Vec2F target) -> std::expected<void, StarException> {
-        motion_.record_direct_commit_(initialVelocity != Vec2F{});
         resting_ = false;
         collisionCorrection_ = {};
         surfaceSlope_ = Vec2F(1, 0);
@@ -917,8 +916,10 @@ std::expected<void, StarException> MovementController::tick_master(float dt) {
     };
     if (predicted && zeroGravity && !*parameters().frictionEnabled &&
         std::holds_alternative<Vec2F>(predicted->path) &&
-        initialVelocity.magnitude() <= motion_.scalar_(MotionScalar::SpeedLimit))
+        initialVelocity.magnitude() <= motion_.scalar_(MotionScalar::SpeedLimit)) {
+        motion_.record_direct_commit_(initialVelocity != Vec2F{});
         return commitFlight(std::get<Vec2F>(predicted->path));
+    }
 
     auto previousSurfacePos = surface_position(worldRef, previousSurfaceId);
     if (!previousSurfacePos)
@@ -966,6 +967,14 @@ std::expected<void, StarException> MovementController::tick_master(float dt) {
         }
     }
 
+    // Small worlds skip planning. A single free step needs no platform
+    // reconciliation or velocity writeback. Count only staged commits above.
+    if (!predicted && steps == 1 && !previousSurfaceId && zeroGravity &&
+        !motion_.flag_(MotionFlag::CollisionEnabled) && !*parameters().frictionEnabled &&
+        motion_.native_flight_() &&
+        initialVelocity.magnitude() <= motion_.scalar_(MotionScalar::SpeedLimit))
+        return commitFlight(geometry.limit(position() + originalMovement));
+
     collisionCorrection_ = {};
     surfaceSlope_ = Vec2F(1, 0);
     std::optional<MovingCollisionId> currentSurfaceId;
@@ -995,17 +1004,15 @@ std::expected<void, StarException> MovementController::tick_master(float dt) {
             // only within this query, even when two substeps have identical bounds.
             if (auto query = query_collisions_(queryBounds); !query)
                 return std::unexpected(std::move(query.error()));
+            motion_.set_island_candidate_(
+                workingCollisions_.size() == 1 && !workingCollisions_.front().movingCollisionId &&
+                workingCollisions_.front().collisionKind == CollisionKind::Block);
             CollisionResult result{movement,           Vec2F(), {}, false, false, Vec2F(1, 0),
                                    CollisionKind::None};
             float velocityMagnitude = 0;
             if (!workingCollisions_.empty()) {
                 auto body = collision_body();
                 velocityMagnitude = vmag(relativeVelocity);
-                bool ignorePlatforms =
-                    *parameters().ignorePlatformCollision || relativeVelocity[1] > 0;
-                float maximumPlatformCorrection =
-                    *parameters().maximumPlatformCorrection +
-                    *parameters().maximumPlatformCorrectionVelocityFactor * velocityMagnitude;
                 bool slope = *parameters().enableSurfaceSlopeCorrection && !zero_g();
                 auto staged = i == 0 && !slope && island_
                                   ? take_island_(body, movement, stepDt, maximumCorrection)
@@ -1015,6 +1022,11 @@ std::expected<void, StarException> MovementController::tick_master(float dt) {
                     if (motion_.bound())
                         ++std::get<MotionRow::Bound>(motion_.location_).storage.acceptedIslands_;
                 } else {
+                    bool ignorePlatforms =
+                        *parameters().ignorePlatformCollision || relativeVelocity[1] > 0;
+                    float maximumPlatformCorrection =
+                        *parameters().maximumPlatformCorrection +
+                        *parameters().maximumPlatformCorrectionVelocityFactor * velocityMagnitude;
                     auto resolved =
                         collision_move_(workingCollisions_, body, movement, ignorePlatforms, slope,
                                         maximumCorrection, maximumPlatformCorrection, body.center(),

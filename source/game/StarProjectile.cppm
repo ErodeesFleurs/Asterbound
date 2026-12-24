@@ -196,6 +196,9 @@ private:
     [[nodiscard]] static std::expected<List<Particle>, StarException>
     spark_block_(Root& rootContext, World& world, Vec2I const& position, Vec2F const& damageSource);
 
+    void refresh_damage_window_();
+    void set_lifetime_(float value);
+    void impact_();
     int frame_at_(float animationTime, float timeToLive) const;
     AssetPath const& drawable_frame_path_(int frame);
 
@@ -245,6 +248,7 @@ private:
     bool falldown_;
     bool hydrophobic_;
     bool onlyHitTerrain_;
+    bool phasedDamage_ = false;
 
     String persistentAudioFile_;
 

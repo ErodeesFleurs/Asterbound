@@ -288,9 +288,10 @@ Use separate trace and untraced runs; long traces may retain only a suffix.
 the start of each pass. The corresponding `.skipped` counters count exclusions
 by capability. `damage.active` counts actual damage dispatches, including
 self-notification-only entities. A callback can wake or disable later entries
-in the same pass; earlier entries wait for the next pass. `events.deferred`
-counts queued deaths left for the final event
-drain. A candidate can retire before its turn or be skipped after an error.
+in the same pass; earlier entries wait for the next pass. Projectiles in
+intangible windup or winddown remain damage candidates but do not dispatch.
+`events.deferred` counts queued deaths left for the final event drain.
+A candidate can retire before its turn or be skipped after an error.
 
 Set `ASTERBOUND_TRACE` to a fresh writable JSON path for one process. On normal
 exit, open the trace in Perfetto. The `summary` object reports nearest-rank

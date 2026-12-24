@@ -516,7 +516,7 @@ std::expected<void, StarException> EntityMap::add_entity(std::shared_ptr<Entity>
         ++scriptedDrops_;
     change_neighborhoods_(*slot, 0, neighborhood_mask_(mask, *rects));
     if (motion) {
-        std::optional<std::reference_wrapper<ProjectileRow>> flight;
+        std::optional<MotionStorage::FlightBinding> flight;
         auto role = MotionStorage::Role::Controller;
         if (auto shot = as_ref<Projectile>(*slot->get().owner)) {
             if (!shot->get().is_master())
@@ -525,7 +525,7 @@ std::expected<void, StarException> EntityMap::add_entity(std::shared_ptr<Entity>
                 role = MotionStorage::Role::Script;
             else {
                 role = MotionStorage::Role::Flight;
-                flight = shot->get().flight_;
+                flight.emplace(shot->get().flight_, *shot->get().movementController_);
             }
         }
         registry_.motion_.bind_(slot->get().handle, motion->get(), flight, role);
@@ -938,7 +938,7 @@ EntityMap::update_entries_(LiveCallback const& callback, SortOrder const& sortOr
     if (damage.rebuild || damage.query)
         active |= G::bit(Job::Damage);
     // With no competing work, leave the range fork to MotionStorage. Even
-    // scalar turns must advance its epoch and discard the previous plans.
+    // scalar turns must discard the previous plans.
     if (!active ||
         (motion->batches.parallel(storage.handles().size(), 512) && storage.worth_staging_()))
         active |= G::bit(Job::Integrate);
@@ -970,51 +970,43 @@ EntityMap::update_entries_(LiveCallback const& callback, SortOrder const& sortOr
                         publish(actors);
                         publish(damage);
                         storage.sample_(motion->sample);
-                        // Preparing contacts is legal only for native master rows.
-                        // Resolve the owner on this thread; workers touch separate
-                        // private buffers, never entity maps or live terrain.
+                        // Pack only previous singleton contacts. Partition by
+                        // candidate count even when all contacts share a few
+                        // words. Commit rechecks the body and live terrain.
                         constexpr std::size_t GRAIN = 64;
                         if (!motion->removals || storage.predictions_.empty() ||
                             !motion->batches.parallel(storage.rows_.size(), GRAIN))
                             break;
-                        struct Island {
-                            std::reference_wrapper<MovementController> controller;
-                            Vec2F movement;
-                            float dt;
-                        };
-                        SmallList<Island, 16> islands;
-                        for (std::size_t w = 0; w < storage.activity_.size(); ++w) {
-                            auto bits = storage.activity_[w].collision;
+                        auto& rows = storage.islandRows_;
+                        rows.clear();
+                        for (std::size_t w = 0; w < storage.islandCandidates_.size(); ++w) {
+                            auto bits = storage.islandCandidates_[w] & storage.activity_[w].collision;
                             for (; bits; bits &= bits - 1) {
                                 auto i = w * 64 + std::countr_zero(bits);
-                                if (i >= storage.predictions_.size() ||
-                                    storage.predictions_[i].handle != storage.handles_[i])
-                                    continue;
-                                auto const& plan = storage.predictions_[i].integration;
-                                if (!plan.steps || !std::holds_alternative<RectF>(plan.path))
-                                    continue;
-                                auto& slot = registry_.slots_[storage.handles_[i].slot];
-                                auto shot = as_ref<Projectile>(*slot.owner);
-                                if (!shot)
-                                    continue;
-                                auto& body = *shot->get().movementController_;
-                                if (body.workingCollisions_.size() == 1)
-                                    islands.emplace_back(
-                                        Island{body, plan.movement, motion->dt / plan.steps});
+                                if (i >= storage.predictions_.size())
+                                    break;
+                                auto const& prediction = storage.predictions_[i];
+                                auto const& plan = prediction.integration;
+                                if (prediction.handle == storage.handles_[i] && plan.steps &&
+                                    std::holds_alternative<RectF>(plan.path))
+                                    rows.push_back(static_cast<std::uint32_t>(i));
                             }
                         }
-                        if (!motion->batches.parallel(islands.size(), GRAIN))
+                        if (!motion->batches.parallel(rows.size(), GRAIN))
                             break;
-                        return motion->batches
-                            .run(islands.size(), GRAIN,
-                                 [&](std::size_t first, std::size_t end,
-                                     std::size_t) -> std::expected<void, StarException> {
-                                     for (auto i = first; i < end; ++i) {
-                                         auto const& job = islands[i];
-                                         job.controller.get().solve_island_(job.movement, job.dt);
-                                     }
-                                     return {};
-                                 });
+                        return motion->batches.run(
+                            rows.size(), GRAIN,
+                            [&](std::size_t first, std::size_t end,
+                                std::size_t) -> std::expected<void, StarException> {
+                                for (auto j = first; j < end; ++j) {
+                                    auto i = rows[j];
+                                    auto const& plan = storage.predictions_[i].integration;
+                                    auto flight = storage.rows_[i].flight;
+                                    auto& body = storage.flights_[flight].controller.get();
+                                    body.solve_island_(plan.movement, motion->dt / plan.steps);
+                                }
+                                return {};
+                            });
                     }
                 case Job::Order:
                     order();

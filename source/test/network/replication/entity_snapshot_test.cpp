@@ -709,6 +709,7 @@ const GameTestRegistration PROJECTILE_FLIGHT_BATCH(
         Json settings = JsonObject{{"scripts", JsonArray{}},
                                    {"periodicActions", JsonArray{}},
                                    {"timeToLive", 0.75f},
+                                   {"piercing", false},
                                    {"acceleration", 4.0f},
                                    {"movementSettings", JsonObject{{"collisionEnabled", false},
                                                                    {"gravityEnabled", false},
@@ -752,6 +753,29 @@ const GameTestRegistration PROJECTILE_FLIGHT_BATCH(
         for (unsigned tick = 1; tick <= 3; ++tick) {
             ASSERT_TRUE(
                 motion.prepare(DT, fixture.root().simulation_batches(), setup.world->geometry()));
+            if (tick == 1) {
+                // An earlier hit wins. Reusing a motion plan must not freeze
+                // the clock or replay the same accelerated velocity.
+                auto& hit = *shots[64];
+                ASSERT_TRUE(hit.hit_other(3999, DamageRequest{}));
+                ASSERT_TRUE(hit.update(DT, tick));
+                EXPECT_EQ(hit.should_destroy(), true);
+                auto& changed = *shots[65];
+                ASSERT_TRUE(changed.update(0.5f, tick));
+                EXPECT_EQ(changed.should_destroy(), false);
+                ASSERT_TRUE(changed.update(DT, tick));
+                EXPECT_EQ(changed.should_destroy(), true);
+                auto& repeated = *shots[66];
+                ASSERT_TRUE(add(4095, false));
+                auto oracle = shots.back();
+                for (unsigned turn = 1; turn <= 3; ++turn) {
+                    ASSERT_TRUE(repeated.update(DT, turn));
+                    ASSERT_TRUE(oracle->update(DT, turn));
+                    EXPECT_EQ(repeated.velocity(), oracle->velocity());
+                    EXPECT_EQ(repeated.position(), oracle->position());
+                    EXPECT_EQ(repeated.should_destroy(), turn == 3);
+                }
+            }
             if (tick == 2) {
                 for (auto const& shot : {batched, scalar})
                     shot->movement_controller().set_velocity({-5, 1});

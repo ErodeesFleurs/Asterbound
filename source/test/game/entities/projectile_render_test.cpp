@@ -10,6 +10,7 @@ import star.damage;
 import star.directives;
 import star.drawable;
 import star.entity;
+import star.entity_map;
 import star.entity_rendering;
 import star.entity_rendering_types;
 import star.file;
@@ -202,6 +203,36 @@ const GameTestRegistration PROJECTILE_PRESENTATION(
             return GameTest::check(damage && damage->empty() != expected,
                                    "damage follows the logical animation phase");
         };
+
+        // The cached damage view follows logical clocks, not interpolated frames.
+        {
+            EntityMap map({512, 512}, 1, 4096);
+            auto phased = makeProjectile("display-stages", EntityMode::Master,
+                                         {{"animationCycle", 0.5}, {"onlyHitTerrain", false}});
+            ASSERT_TRUE(phased);
+            ASSERT_TRUE(map.add_entity(*phased));
+            auto check = [&](bool expected) {
+                unsigned visits = 0;
+                ASSERT_TRUE(map.for_each_active_damage(
+                    [&](auto, auto const&) -> std::expected<void, StarException> {
+                        ++visits;
+                        return {};
+                    }));
+                EXPECT_EQ(visits, unsigned(expected));
+                EXPECT_TRUE(damageEnabled(**phased, expected));
+            };
+            check(false);
+            ASSERT_TRUE((*phased)->update(0.25f, 1));
+            check(true);
+            ASSERT_TRUE((*phased)->update(0.25f, 2));
+            check(true);
+            ASSERT_TRUE((*phased)->update(0.125f, 3));
+            check(false);
+            ASSERT_EQ(map.remove_entity((*phased)->entity_id()), *phased);
+            EXPECT_EQ((*phased)->should_destroy(), false);
+            ASSERT_TRUE((*phased)->update(0.375f, 4));
+            EXPECT_EQ((*phased)->should_destroy(), true);
+        }
 
         auto held = makeProjectile("display-static", EntityMode::Master);
         ASSERT_TRUE(held) << held.error().what();
