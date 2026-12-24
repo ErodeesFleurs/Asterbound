@@ -55,7 +55,7 @@ const GameTestRegistration ACTOR_REGISTRATION(
             EXPECT_FALSE(registry.get<Activity>(old));
             auto binding = registry.get<Activity>(handle);
             ASSERT_TRUE(binding);
-            auto& owner = std::get<std::reference_wrapper<Npc>>(binding->get().owner).get();
+            auto& owner = binding->get().owner.get();
             auto& controller = owner.movement_controller();
             auto const& commands = binding->get().intent.get().current;
             controller.control_jump(true);

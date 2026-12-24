@@ -20,17 +20,12 @@ namespace Star {
 class StatusController;
 class ActorMovementController;
 
-class Player;
-class Npc;
-class Monster;
 class ActorEntity : public virtual MobileEntity {
 public:
     // The registry owns the entity. Copy this binding, not the dense row,
     // before calling scripts that may add or remove other actors.
     struct Activity {
-        using Owner = std::variant<std::reference_wrapper<Player>, std::reference_wrapper<Npc>,
-                                   std::reference_wrapper<Monster>>;
-        Owner owner;
+        std::reference_wrapper<ActorEntity> owner;
         std::reference_wrapper<ActorMovementController::MotionIntent const> intent;
     };
 

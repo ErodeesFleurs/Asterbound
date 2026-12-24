@@ -75,9 +75,6 @@ import star.plant;
 import star.performance;
 import star.object_database;
 import star.player;
-import star.actor_entity;
-import star.npc;
-import star.monster;
 import star.projectile;
 import star.radio_message_database;
 import star.root;
@@ -1729,30 +1726,10 @@ WorldServer::update_entities_(float dt, std::pmr::vector<EntityHandle>& toRemove
         Vec2I gravityTile;
         Vec2I liquidTile;
     } point;
-    auto lookupActor = worldState_.entities->registry().snapshot_lookup<ActorEntity::Activity>();
     auto result162 = worldState_.entities->update_by_type(
         [&, &world = *this](EntityHandle handle, std::shared_ptr<Entity> const& entity)
             -> std::expected<void, StarException> {
             auto& registry = world.worldState_.entities->registry();
-            if (auto actor = lookupActor(handle)) {
-                // Copy before entering Lua: component storage may be repacked.
-                auto owner = actor->get().owner;
-                return std::visit([&](auto ref) -> std::expected<void, StarException> {
-                    using T = typename decltype(ref)::type;
-                    auto& target = ref.get();
-                    if (auto tick = target.T::update(dt, world.worldState_.current_step()); !tick)
-                        return tick;
-                    if (!registry.contains(handle))
-                        return {};
-                    auto destroy = target.T::should_destroy();
-                    if (!destroy)
-                        return std::unexpected(with_entity_context(std::move(destroy.error()),
-                                                                   *entity, "shouldDestroy"));
-                    if (*destroy && entity->entity_mode() == EntityMode::Master)
-                        toRemove.push_back(handle);
-                    return {};
-                }, owner);
-            }
             // Copy the owner binding, never a dense row across Lua or felling.
             using Activity = TileEntity::Activity;
             auto row = registry.get<Activity>(handle);

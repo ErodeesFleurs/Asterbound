@@ -40,8 +40,44 @@ patchVanilla(
     local scripts = config.getParameter("scripts")
     if scripts and #scripts == 1 and scripts[1] == "/monsters/monster.lua" then
       script.setUpdatePhase(entity.id() %% 5)
+      -- Monster variant parameters are fixed for this controller lifetime.
+      -- Never share mutable JSON tables or cache a replacement Lua getter.
+      if type(config.getParameter) == "function" then
+        local owner = config.getParameter("ownerUuid")
+        local liquid = config.getParameter("seeThroughLiquid", true)
+        if (owner == nil or type(owner) == "string") and type(liquid) == "boolean" then
+          __asterboundTargetConfig = {get = config.getParameter, owner = owner, liquid = liquid}
+        end
+      end
     end
   end]]
+)
+
+-- Shared helpers also run outside monsters. Only the guarded host above
+-- provides these values; other hosts retain the original callbacks.
+patchVanilla(
+  "/scripts/companions/capturable.lua",
+  8714,
+  0xaaf432e1c0ca6b8c,
+  'return config%.getParameter%("ownerUuid"%)',
+  [[local cached = __asterboundTargetConfig
+  if cached and cached.get == config.getParameter then return cached.owner end
+  %0]]
+)
+
+patchVanilla(
+  "/scripts/actions/entity.lua",
+  2104,
+  0x1c386f8aaffbd92c,
+  'if not config%.getParameter%("seeThroughLiquid", true%) then',
+  [[local cached = __asterboundTargetConfig
+  local throughLiquid
+  if cached and cached.get == config.getParameter then
+    throughLiquid = cached.liquid
+  else
+    throughLiquid = config.getParameter("seeThroughLiquid", true)
+  end
+  if not throughLiquid then]]
 )
 
 -- Select just the requested section, still returning fresh tables from the
