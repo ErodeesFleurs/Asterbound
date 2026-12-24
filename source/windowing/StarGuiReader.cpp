@@ -49,7 +49,7 @@ GuiReader::dispatch(String const& type, String const& name, Json const& config) 
 
 std::expected<WidgetConstructResult, StarException> GuiReader::title_handler(String const&,
                                                                              Json const& config) {
-    auto pane = ownerPane_.lock();
+    auto pane = ownerPane.lock();
     if (!pane)
         return std::unexpected(StarException("Only Pane controls support the 'title' command"));
     auto title = config.get<String>("title", "");
@@ -86,7 +86,7 @@ std::expected<WidgetConstructResult, StarException> GuiReader::title_handler(Str
 
 std::expected<WidgetConstructResult, StarException>
 GuiReader::pane_feature_handler(String const&, Json const& config) {
-    auto pane = ownerPane_.lock();
+    auto pane = ownerPane.lock();
     if (!pane)
         return std::unexpected(
             StarException("Only Pane controls support the 'panefeature' command"));
@@ -119,7 +119,7 @@ GuiReader::pane_feature_handler(String const&, Json const& config) {
 
 std::expected<WidgetConstructResult, StarException>
 GuiReader::background_handler(String const&, Json const& config) {
-    auto pane = ownerPane_.lock();
+    auto pane = ownerPane.lock();
     if (!pane)
         return std::unexpected(
             StarException("Only Pane controls support the 'background' command"));

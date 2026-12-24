@@ -4,15 +4,16 @@
 import contextlib
 import importlib.util
 import os
-from pathlib import Path
 import subprocess
 import tarfile
 import tempfile
-
+from pathlib import Path
 
 spec = importlib.util.spec_from_file_location(
     "cache_state", Path(__file__).resolve().with_name("cache-state.py")
 )
+if spec is None or spec.loader is None:
+    raise ImportError("Cannot load cache-state.py")
 cache_state = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(cache_state)
 
@@ -70,8 +71,8 @@ def main():
                 command,
                 cwd=work,
                 env=environment,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
+                capture_output=True,
+                check=False,
             )
 
         assert pack().returncode != 0, "Unreadable locks unexpectedly archived"
@@ -89,7 +90,10 @@ def main():
             members = {Path(member.name).name: member for member in saved.getmembers()}
             assert all(lock.name not in members for lock in locks)
             for path in (complete / "data", registered_lock, neighbor):
-                assert saved.extractfile(members[path.name]).read() == path.read_bytes()
+                stream = saved.extractfile(members[path.name])
+                assert stream is not None
+                with stream:
+                    assert stream.read() == path.read_bytes()
             assert members[registered_lock.name].mode == 0o444
         unreadable = complete / "unreadable"
         unreadable.write_bytes(b"a real store output must not be ignored")

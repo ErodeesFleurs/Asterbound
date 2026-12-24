@@ -1620,7 +1620,7 @@ private:
 
         [[nodiscard]] std::expected<void, StarException>
         set_fullscreen_window(Vec2U fullScreenResolution) override {
-            return change_window_mode_(
+            return change_window_mode(
                 WindowMode::Fullscreen, fullScreenResolution,
                 [&]() -> std::expected<Vec2U, StarException> {
                     auto* window = parent.sdlWindow_.get();
@@ -1633,28 +1633,28 @@ private:
                                                              static_cast<int>(
                                                                  fullScreenResolution[1]),
                                                              0.f, true, &closestDisplayMode))
-                        return window_change_error_("find a fullscreen display mode");
+                        return window_change_error("find a fullscreen display mode");
 
                     switch (parent.windowMode_) {
                         case WindowMode::Fullscreen:
                             if (!SDL_SetWindowFullscreen(window, false))
-                                return window_change_error_("leave fullscreen");
+                                return window_change_error("leave fullscreen");
                             break;
                         case WindowMode::Borderless:
                             if (!SDL_SetWindowBordered(window, true))
-                                return window_change_error_("restore the window border");
+                                return window_change_error("restore the window border");
                             break;
                         case WindowMode::Maximized:
                             if (!SDL_RestoreWindow(window))
-                                return window_change_error_("restore the window");
+                                return window_change_error("restore the window");
                             break;
                         case WindowMode::Normal:
                             break;
                     }
                     if (!SDL_SetWindowFullscreenMode(window, &closestDisplayMode))
-                        return window_change_error_("set the fullscreen display mode");
+                        return window_change_error("set the fullscreen display mode");
                     if (!SDL_SetWindowFullscreen(window, true))
-                        return window_change_error_("enter fullscreen");
+                        return window_change_error("enter fullscreen");
                     return Vec2U(closestDisplayMode.w, closestDisplayMode.h);
                 });
         }
@@ -1663,28 +1663,28 @@ private:
         set_normal_window(Vec2U windowSize) override {
             // Leaving fullscreen can restore the requested size without SDL
             // emitting a resize. Publish it to the owner just as on entry.
-            return change_window_mode_(WindowMode::Normal, windowSize,
-                                       [&]() -> std::expected<Vec2U, StarException> {
-                                           auto const& window = parent.sdlWindow_;
-                                           if (parent.windowMode_ == WindowMode::Fullscreen &&
-                                               !SDL_SetWindowFullscreen(window.get(), false))
-                                               return window_change_error_("leave fullscreen");
-                                           if (parent.windowMode_ == WindowMode::Maximized &&
-                                               !SDL_RestoreWindow(window.get()))
-                                               return window_change_error_("restore the window");
-                                           if (parent.windowMode_ == WindowMode::Borderless &&
-                                               !SDL_SetWindowBordered(window.get(), true))
-                                               return window_change_error_(
-                                                   "restore the window border");
-                                           if (!SDL_SetWindowSize(window.get(), windowSize[0],
-                                                                  windowSize[1]))
-                                               return window_change_error_("resize the window");
-                                           // Positioning is advisory on compositors such as Wayland.
-                                           SDL_SetWindowPosition(window.get(),
-                                                                 SDL_WINDOWPOS_CENTERED,
-                                                                 SDL_WINDOWPOS_CENTERED);
-                                           return windowSize;
-                                       });
+            return change_window_mode(WindowMode::Normal, windowSize,
+                                      [&]() -> std::expected<Vec2U, StarException> {
+                                          auto const& window = parent.sdlWindow_;
+                                          if (parent.windowMode_ == WindowMode::Fullscreen &&
+                                              !SDL_SetWindowFullscreen(window.get(), false))
+                                              return window_change_error("leave fullscreen");
+                                          if (parent.windowMode_ == WindowMode::Maximized &&
+                                              !SDL_RestoreWindow(window.get()))
+                                              return window_change_error("restore the window");
+                                          if (parent.windowMode_ == WindowMode::Borderless &&
+                                              !SDL_SetWindowBordered(window.get(), true))
+                                              return window_change_error(
+                                                  "restore the window border");
+                                          if (!SDL_SetWindowSize(window.get(), windowSize[0],
+                                                                 windowSize[1]))
+                                              return window_change_error("resize the window");
+                                          // Positioning is advisory on compositors such as Wayland.
+                                          SDL_SetWindowPosition(window.get(),
+                                                                SDL_WINDOWPOS_CENTERED,
+                                                                SDL_WINDOWPOS_CENTERED);
+                                          return windowSize;
+                                      });
         }
 
         void set_maximized_window() override {
@@ -1703,23 +1703,23 @@ private:
         }
 
         [[nodiscard]] std::expected<void, StarException> set_borderless_window() override {
-            return change_window_mode_(
+            return change_window_mode(
                 WindowMode::Borderless, std::nullopt, [&]() -> std::expected<Vec2U, StarException> {
                     auto* window = parent.sdlWindow_.get();
                     auto display = SDL_GetDisplayForWindow(window);
                     auto const* mode = display ? SDL_GetDesktopDisplayMode(display) : nullptr;
                     if (!mode)
-                        return window_change_error_("find the desktop display mode");
+                        return window_change_error("find the desktop display mode");
                     auto width = mode->w;
                     auto height = mode->h;
 
                     if (parent.windowMode_ == WindowMode::Fullscreen &&
                         !SDL_SetWindowFullscreen(window, false))
-                        return window_change_error_("leave fullscreen");
+                        return window_change_error("leave fullscreen");
                     if (parent.windowMode_ == WindowMode::Maximized && !SDL_RestoreWindow(window))
-                        return window_change_error_("restore the window");
+                        return window_change_error("restore the window");
                     if (!SDL_SetWindowBordered(window, false))
-                        return window_change_error_("remove the window border");
+                        return window_change_error("remove the window border");
 #ifdef STAR_SYSTEM_WINDOWS
                     if (borderlessWorkaround) {
                         auto handle = static_cast<HWND>(
@@ -1743,22 +1743,22 @@ private:
                     // Wayland does not let clients position ordinary top-level windows.
                     if (std::string_view(SDL_GetCurrentVideoDriver()) != "wayland" &&
                         !SDL_SetWindowPosition(window, 0, 0))
-                        return window_change_error_("position the borderless window");
+                        return window_change_error("position the borderless window");
                     if (!SDL_SetWindowSize(window, width, height))
-                        return window_change_error_("resize the borderless window");
+                        return window_change_error("resize the borderless window");
                     return Vec2U(width, height);
                 });
         }
 
-        static std::unexpected<StarException> window_change_error_(std::string_view operation) {
+        static std::unexpected<StarException> window_change_error(std::string_view operation) {
             return std::unexpected<StarException>(
                 ApplicationException::format("Couldn't {}: {}", operation, SDL_GetError()));
         }
 
         template <typename Apply>
         [[nodiscard]] std::expected<void, StarException>
-        change_window_mode_(WindowMode requestedMode, std::optional<Vec2U> requestedSize,
-                            Apply&& apply) {
+        change_window_mode(WindowMode requestedMode, std::optional<Vec2U> requestedSize,
+                           Apply&& apply) {
             std::optional<std::pair<WindowMode, Vec2U>> changed;
             auto result = parent.dispatcher_.invoke([&]() -> std::expected<void, StarException> {
                 if (!windowModeRequestFailed && parent.windowMode_ == requestedMode &&

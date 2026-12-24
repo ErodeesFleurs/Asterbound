@@ -20,6 +20,12 @@ INTERVAL = 0.25
 class WindowsJob:
     """A gated launcher joins a kill-on-close job before it can spawn CMake."""
 
+    @staticmethod
+    def kernel32():
+        if os.name != "nt":
+            raise NotImplementedError("Job objects require Windows")
+        return ctypes.WinDLL("kernel32", use_last_error=True)
+
     def __init__(self):
         from ctypes import wintypes as w
 
@@ -61,25 +67,17 @@ class WindowsJob:
 
         class Accounting(ctypes.Structure):
             _fields_ = [
-                (name, ctypes.c_longlong)
-                for name in (
-                    "TotalUserTime",
-                    "TotalKernelTime",
-                    "ThisPeriodTotalUserTime",
-                    "ThisPeriodTotalKernelTime",
-                )
-            ]
-            _fields_ += [
-                (name, w.DWORD)
-                for name in (
-                    "TotalPageFaultCount",
-                    "TotalProcesses",
-                    "ActiveProcesses",
-                    "TotalTerminatedProcesses",
-                )
+                ("TotalUserTime", ctypes.c_longlong),
+                ("TotalKernelTime", ctypes.c_longlong),
+                ("ThisPeriodTotalUserTime", ctypes.c_longlong),
+                ("ThisPeriodTotalKernelTime", ctypes.c_longlong),
+                ("TotalPageFaultCount", w.DWORD),
+                ("TotalProcesses", w.DWORD),
+                ("ActiveProcesses", w.DWORD),
+                ("TotalTerminatedProcesses", w.DWORD),
             ]
 
-        self.api = ctypes.WinDLL("kernel32", use_last_error=True)
+        self.api = self.kernel32()
         self.api.CreateJobObjectW.argtypes = [ctypes.c_void_p, w.LPCWSTR]
         self.api.CreateJobObjectW.restype = w.HANDLE
         self.api.SetInformationJobObject.argtypes = [
@@ -99,8 +97,7 @@ class WindowsJob:
         self.api.TerminateJobObject.argtypes = [w.HANDLE, w.UINT]
         self.api.CloseHandle.argtypes = [w.HANDLE]
         self.handle = self.api.CreateJobObjectW(None, None)
-        if not self.handle:
-            raise ctypes.WinError(ctypes.get_last_error())
+        self.check(self.handle)
         self.limits_type, self.accounting_type = Limits, Accounting
         limits = Limits()
         limits.BasicLimitInformation.LimitFlags = (
@@ -118,7 +115,7 @@ class WindowsJob:
 
     @staticmethod
     def check(result):
-        if not result:
+        if os.name == "nt" and not result:
             raise ctypes.WinError(ctypes.get_last_error())
 
     def assign(self, process):
@@ -488,6 +485,7 @@ def run_build(command, cwd, sample_file, managed_sccache=False):
                 creationflags=subprocess.CREATE_NEW_PROCESS_GROUP,
             )
             job.assign(process)
+            assert process.stdin is not None
             process.stdin.write(b"1")
             process.stdin.close()
         else:
@@ -515,7 +513,8 @@ def run_build(command, cwd, sample_file, managed_sccache=False):
             if cancellation:
                 if job:
                     job.terminate()
-                else:
+                elif os.name != "nt":
+                    assert first_cancel is not None
                     try:
                         if not sent_signal:
                             os.killpg(process.pid, cancellation)
@@ -543,7 +542,9 @@ def run_build(command, cwd, sample_file, managed_sccache=False):
             # exited before all of its children acknowledged cancellation.
             if job:
                 job.close()
-            elif process.poll() is None or cancellation or managed_sccache:
+            elif os.name != "nt" and (
+                process.poll() is None or cancellation or managed_sccache
+            ):
                 try:
                     os.killpg(process.pid, signal.SIGKILL)
                 except ProcessLookupError:

@@ -8,7 +8,7 @@ import star.layout;
 
 namespace Star {
 
-std::expected<void, StarException> Layout::refresh_labels_() {
+std::expected<void, StarException> Layout::refresh_labels() {
     // Attach/detach invalidates borrowed labels, including equal-size replacements.
     if (childStructureChanged) {
         labels_.clear();

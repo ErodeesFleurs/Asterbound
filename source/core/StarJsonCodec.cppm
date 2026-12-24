@@ -85,23 +85,23 @@ struct JsonCodec<WeightedPool<T>> {
 
 namespace json_codec_detail {
 // Existing domain readers retain their shape, numeric and error-order rules.
-template <typename T, auto& Read, auto& Write>
+template <typename T, auto& read, auto& write>
 // Geometry and color readers never invoke an extension decoder. Their
 // component borrows are valid without acquiring another shared owner.
 struct Domain : json_detail::NativeCodec {
     static std::expected<T, StarException> decode(Json const& value) {
-        return Read(value);
+        return read(value);
     }
     static std::expected<Json, StarException> encode(T const& value) {
-        return Write(value);
+        return write(value);
     }
 };
 
-template <typename T, std::size_t N>
-Json encode_vector(Vector<T, N> const& value) {
+template <typename T, std::size_t n>
+Json encode_vector(Vector<T, n> const& value) {
     JsonArray result;
-    result.reserve(N);
-    for (std::size_t i = 0; i < N; ++i)
+    result.reserve(n);
+    for (std::size_t i = 0; i < n; ++i)
         result.emplace_back(value[i]);
     return result;
 }
@@ -185,18 +185,18 @@ struct JsonCodec<Mat3F>
 template <>
 struct JsonCodec<Color>
     : json_codec_detail::Domain<Color, json_extra_detail::json_to_color, json_from_color> {};
-template <typename T, std::size_t N>
-struct JsonCodec<Array<T, N>> {
-    static std::expected<Array<T, N>, StarException> decode(Json const& value)
+template <typename T, std::size_t n>
+struct JsonCodec<Array<T, n>> {
+    static std::expected<Array<T, n>, StarException> decode(Json const& value)
     requires json_decodable<T> && std::default_initializable<T> && std::is_move_assignable_v<T>
     {
         auto array = value.array_ref();
         if (!array)
             return std::unexpected(std::move(array.error()));
-        if (array->get().size() != N)
-            return std::unexpected(JsonException::format("Json array not of size {}", N));
-        Array<T, N> result;
-        for (std::size_t i = 0; i < N; ++i) {
+        if (array->get().size() != n)
+            return std::unexpected(JsonException::format("Json array not of size {}", n));
+        Array<T, n> result;
+        for (std::size_t i = 0; i < n; ++i) {
             auto element = json_decode<T>(array->get()[i]);
             if (!element)
                 return std::unexpected(json_diagnostic::at(std::move(element.error()), i));
@@ -205,7 +205,7 @@ struct JsonCodec<Array<T, N>> {
         return result;
     }
 
-    static std::expected<Json, StarException> encode(Array<T, N> const& values)
+    static std::expected<Json, StarException> encode(Array<T, n> const& values)
     requires json_encodable<T>
     {
         return json_extra_detail::encode_array(values, json_encode<T>);

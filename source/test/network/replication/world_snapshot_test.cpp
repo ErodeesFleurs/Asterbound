@@ -3169,7 +3169,7 @@ const GameTestRegistration MIXED_PROTOCOL_STATUS_ANIMATORS(
         Vec2F const center(1024, 1024);
         constexpr ConnectionId A = MIN_CLIENT_CONNECTION_ID;
         std::initializer_list<ConnectionId> const observers{A, A + 1, A + 2, A + 3, A + 4, A + 5};
-        constexpr std::array protocols{NetCompatibilityRules(18u),
+        constexpr std::array PROTOCOLS{NetCompatibilityRules(18u),
                                        NetCompatibilityRules(19u),
                                        NetCompatibilityRules(20u),
                                        NetCompatibilityRules(21u),
@@ -3177,7 +3177,7 @@ const GameTestRegistration MIXED_PROTOCOL_STATUS_ANIMATORS(
                                        NetCompatibilityRules(21u).with_sub_world_retirement(true)};
         for (auto id : observers) {
             auto joined =
-                world.add_client(id, SpawnTargetPosition(center), true, false, protocols[id - A]);
+                world.add_client(id, SpawnTargetPosition(center), true, false, PROTOCOLS[id - A]);
             ASSERT_TRUE(joined && *joined);
             ASSERT_TRUE(
                 world.handle_incoming_packets(id,
@@ -3199,18 +3199,18 @@ const GameTestRegistration MIXED_PROTOCOL_STATUS_ANIMATORS(
         String const config = "/snapshot.animation";
         auto animator = NetworkedAnimator::create(**root, config);
         ASSERT_TRUE(animator) << animator.error().what();
-        std::array<std::shared_ptr<Npc>, protocols.size()> replicas;
+        std::array<std::shared_ptr<Npc>, PROTOCOLS.size()> replicas;
         auto publish = [&](String const& effect, bool full, bool includeBack) {
             SCOPED_TRACE(effect.utf8());
             ASSERT_TRUE(status.add_ephemeral_effect({effect, 60}));
             auto count = status.active_unique_status_effect_summary().size();
             auto sent = WorldServerTestAccess::snapshot_region(world, observers, center);
             ASSERT_TRUE(sent) << sent.error().what();
-            std::array<std::shared_ptr<Packet>, protocols.size()> deliveries;
+            std::array<std::shared_ptr<Packet>, PROTOCOLS.size()> deliveries;
             for (auto id : observers) {
                 SCOPED_TRACE(id);
                 std::size_t const i = id - A;
-                auto rules = protocols[i];
+                auto rules = PROTOCOLS[i];
                 auto packets = world.get_outgoing_packets(id);
                 ASSERT_TRUE(packets) << packets.error().what();
                 std::optional<std::reference_wrapper<ByteArray const>> state;
@@ -3238,9 +3238,9 @@ const GameTestRegistration MIXED_PROTOCOL_STATUS_ANIMATORS(
                 ASSERT_TRUE(state && replicas[i]);
                 for (std::size_t j = 0; j < i; ++j) {
                     // Retirement is universe-only. Status names change the entity wire.
-                    bool compatible = rules.version() == protocols[j].version() &&
+                    bool compatible = rules.version() == PROTOCOLS[j].version() &&
                                       rules.supports_status_effect_names() ==
-                                          protocols[j].supports_status_effect_names();
+                                          PROTOCOLS[j].supports_status_effect_names();
                     EXPECT_EQ(deliveries[i] == deliveries[j], compatible);
                 }
 
@@ -3921,8 +3921,8 @@ const GameTestRegistration ENTITY_UPDATE_SET_BORROWS_PACKET(
         ASSERT_TRUE(created) << created.error().what();
         auto const& client = *created;
         auto closeClient = make_scope_exit([&] { EXPECT_TRUE(client->close()); });
-        constexpr ConnectionId observer = MIN_CLIENT_CONNECTION_ID;
-        ConnectionId const owner = observer + 1;
+        constexpr ConnectionId OBSERVER = MIN_CLIENT_CONNECTION_ID;
+        ConnectionId const owner = OBSERVER + 1;
         NetCompatibilityRules const rules;
 
         auto storage = File::ephemeral_file(root.random());
@@ -3935,22 +3935,22 @@ const GameTestRegistration ENTITY_UPDATE_SET_BORROWS_PACKET(
         auto closeServer = make_scope_exit(
             [&] { fixture.check((*server)->close().has_value(), "close world server"); });
         (*server)->set_spawning_enabled(false);
-        for (auto connection : {owner, observer}) {
+        for (auto connection : {owner, OBSERVER}) {
             auto added = (*server)->add_client(connection, SpawnTargetPosition(Vec2F(1024, 1024)),
                                                true, false, rules);
             ASSERT_TRUE(added && *added);
-            if (connection == observer) {
-                auto packets = (*server)->get_outgoing_packets(observer);
+            if (connection == OBSERVER) {
+                auto packets = (*server)->get_outgoing_packets(OBSERVER);
                 ASSERT_TRUE(packets && !packets->empty());
                 ASSERT_TRUE(as<WorldStartPacket>(packets->front()));
                 ASSERT_TRUE(client->handle_incoming_packets(*packets));
                 ASSERT_TRUE(client->in_world());
-                ASSERT_EQ(client->connection(), observer);
+                ASSERT_EQ(client->connection(), OBSERVER);
                 auto replies = client->get_outgoing_packets();
                 ASSERT_TRUE(std::ranges::any_of(replies, [](auto const& packet) {
                     return is<WorldStartAcknowledgePacket>(packet);
                 }));
-                ASSERT_TRUE((*server)->handle_incoming_packets(observer, replies));
+                ASSERT_TRUE((*server)->handle_incoming_packets(OBSERVER, replies));
             } else {
                 ASSERT_TRUE(
                     (*server)->handle_incoming_packets(owner, {std::make_shared<
@@ -4031,7 +4031,7 @@ const GameTestRegistration ENTITY_UPDATE_SET_BORROWS_PACKET(
         // Drain the prior relay so the next tick can only forward the blank set.
         if (!fixture.check((*server)->update(1.0f / 60.0f).has_value(),
                            "tick server after applying a delta") ||
-            !fixture.check((*server)->get_outgoing_packets(observer).has_value(),
+            !fixture.check((*server)->get_outgoing_packets(OBSERVER).has_value(),
                            "drain initial relay"))
             return;
         auto blank = std::make_shared<EntityUpdateSetPacket>(owner);
@@ -4040,7 +4040,7 @@ const GameTestRegistration ENTITY_UPDATE_SET_BORROWS_PACKET(
             !fixture.check((*server)->update(1.0f / 60.0f).has_value(),
                            "tick server to forward empty update set"))
             return;
-        auto forwarded = (*server)->get_outgoing_packets(observer);
+        auto forwarded = (*server)->get_outgoing_packets(OBSERVER);
         if (!fixture.check(forwarded.has_value(), "collect forwarded packets"))
             return;
         unsigned forwards = 0;
@@ -4057,7 +4057,7 @@ const GameTestRegistration ENTITY_UPDATE_SET_BORROWS_PACKET(
         if (!fixture.check((*server)->update(1.0f / 60.0f).has_value(),
                            "tick without a new owner update"))
             return;
-        auto idle = (*server)->get_outgoing_packets(observer);
+        auto idle = (*server)->get_outgoing_packets(OBSERVER);
         if (!fixture.check(idle.has_value(), "collect idle outgoing packets"))
             return;
         fixture.check(std::ranges::none_of(*idle,

@@ -58,7 +58,7 @@ public:
     [[nodiscard]] std::expected<void, StarException> cancel_pointer_input() override;
 private:
     friend class PaneManager;
-    void reset_focus_state_() noexcept override;
+    void reset_focus_state() noexcept override;
     void cancel_drag_();
     struct Drag {
         std::int64_t grab;

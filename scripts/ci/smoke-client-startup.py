@@ -3,11 +3,10 @@
 
 import argparse
 import os
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
-
+from pathlib import Path
 
 TIMEOUT_SECONDS = 30
 CASES = (
@@ -19,19 +18,22 @@ CASES = (
 
 
 def launch_posix(client, cwd, stdout, stderr, absent):
-    # Popen installs the explicit destinations first; close only the requested
-    # descriptors immediately before exec, not in the smoke runner itself.
-    def close_outputs():
-        for descriptor in absent:
-            os.close(descriptor)
-
+    command = [str(client), "-version"]
+    if absent:
+        # Close descriptors after redirection in a fresh interpreter, then
+        # replace it so timeout handling still targets the client directly.
+        launcher = (
+            "import os, sys\n"
+            "for fd in sys.argv[1:-2]: os.close(int(fd))\n"
+            "os.execv(sys.argv[-2], sys.argv[-2:])"
+        )
+        command = [sys.executable, "-c", launcher, *map(str, absent), *command]
     process = subprocess.Popen(
-        [str(client), "-version"],
+        command,
         cwd=cwd,
         stdin=subprocess.DEVNULL,
         stdout=stdout,
         stderr=stderr,
-        preexec_fn=close_outputs,
     )
     try:
         return process.wait(timeout=TIMEOUT_SECONDS)
@@ -44,9 +46,11 @@ def launch_posix(client, cwd, stdout, stderr, absent):
 
 
 def launch_windows(client, cwd, stdout, stderr, absent):
+    if os.name != "nt":
+        raise NotImplementedError("CreateProcessW requires Windows")
     import ctypes
-    from ctypes import wintypes
     import msvcrt
+    from ctypes import wintypes
 
     class StartupInfo(ctypes.Structure):
         _fields_ = [

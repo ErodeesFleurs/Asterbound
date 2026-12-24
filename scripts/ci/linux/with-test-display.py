@@ -2,12 +2,12 @@
 """Run a command on a fresh authenticated Xvfb, never the invoking desktop."""
 
 import os
-from pathlib import Path
 import select
 import signal
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 
 
 def run(command, root):
@@ -66,6 +66,7 @@ def run(command, root):
         env=env,
         stdout=subprocess.PIPE,
     )
+    assert server.stdout is not None
     try:
         if not select.select([server.stdout], [], [], 30)[0]:
             raise SystemExit("Xvfb did not publish a display within 30 seconds")
@@ -93,7 +94,7 @@ def run(command, root):
             )
             if layers := env.get("ASTERBOUND_TEST_VK_LAYER_PATH"):
                 env["VK_LAYER_PATH"] = layers
-        result = subprocess.run(command, env=env).returncode
+        result = subprocess.run(command, env=env, check=False).returncode
         return result if result >= 0 else 128 - result
     finally:
         server.stdout.close()

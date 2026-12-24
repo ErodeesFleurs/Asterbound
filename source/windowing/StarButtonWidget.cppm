@@ -141,7 +141,7 @@ protected:
 
     RectI get_scissor_rect() const override;
     [[nodiscard]] std::expected<void, StarException> render_impl() override;
-    void reset_pointer_state_() noexcept override;
+    void reset_pointer_state() noexcept override;
 private:
     friend class ButtonGroup;
     friend class TabSetWidget;
@@ -164,28 +164,28 @@ private:
     int buttonGroupId_ = ButtonGroup::NO_BUTTON;
     std::uint32_t pressId_{};
     PressState pressState_ = PressState::Released;
-    bool checked{};
-    bool hovered{};
-    bool checkable{};
-    bool disabled{};
-    bool highlighted{};
-    bool sustain{};
-    bool invisible{};
+    bool checked_{};
+    bool hovered_{};
+    bool checkable_{};
+    bool disabled_{};
+    bool highlighted_{};
+    bool sustain_{};
+    bool invisible_{};
 
     std::uint64_t imageRevision_{};
     Images images_;
     Images checkedImages_;
-    String overlayImage;
-    Vec2I pressedOffset{};
-    Vec2U buttonBoundSize{};
+    String overlayImage_;
+    Vec2I pressedOffset_{};
+    Vec2U buttonBoundSize_{};
     bool imageSized_ = true;
     bool autoDisabled_{};
     bool autoDisabledChecked_{};
 
     HorizontalAnchor hTextAnchor_ = HorizontalAnchor::HMidAnchor;
-    TextStyle textStyle;
-    String text;
-    Vec2I textOffset{};
+    TextStyle textStyle_;
+    String text_;
+    Vec2I textOffset_{};
     Vec4B fontColor_ = Color::PALETTE_WHITE.to_rgba();
     Vec4B fontColorDisabled_ = Color::PALETTE_GRAY.to_rgba();
     std::optional<Vec4B> fontColorChecked_;

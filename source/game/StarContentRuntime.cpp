@@ -1243,7 +1243,7 @@ ContentRuntime::resolve_(ContentSnapshot const& content, Construction mode) {
     return loaded;
 }
 
-constinit ContentRuntime::Resolvers const ContentRuntime::resolvers_ =
+constinit ContentRuntime::Resolvers const ContentRuntime::RESOLVERS =
     RESOURCE_REGISTRY.make_storage<Resolver>([]<typename T> { return std::ref(resolve_<T>); });
 
 }  // namespace Star

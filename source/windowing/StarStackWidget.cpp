@@ -33,7 +33,7 @@ std::expected<void, StarException> StackWidget::select_page_(std::shared_ptr<Wid
     auto owner = weak_from_this().lock();
     switching_ = true;
     auto finish = make_scope_exit([this] { switching_ = false; });
-    auto const attachment = page->attachment_;
+    auto const attachment = page->attachment;
     bool const wasVisible = page->visibility();
     auto previous = shownPage_;
     bool const hide = previous && previous != page && previous->visibility();
@@ -46,17 +46,17 @@ std::expected<void, StarException> StackWidget::select_page_(std::shared_ptr<Wid
                     pane->get().detach_input_(*previous);
         }
         // A virtual hide or show can remove and reinsert the same object.
-        if (attachment == page->attachment_) {
+        if (attachment == page->attachment) {
             if (auto shown = page->show(); !shown)
                 return shown;
-            if (attachment == page->attachment_)
+            if (attachment == page->attachment)
                 return {};
         }
         return std::unexpected(GuiException("Stack page detached during selection"));
     };
     auto result = transition();
     if (!result) {
-        if (!wasVisible && attachment == page->attachment_ && page->visibility()) {
+        if (!wasVisible && attachment == page->attachment && page->visibility()) {
             if (auto hidden = page->hide(); !hidden)
                 result = std::unexpected(
                     result.error().with_related(hidden.error(), "Hiding failed stack page"));
@@ -77,9 +77,9 @@ std::expected<void, StarException> StackWidget::added_(std::shared_ptr<Widget> p
         shownPage_ = std::move(page);
         return {};
     }
-    auto const attachment = page->attachment_;
+    auto const attachment = page->attachment;
     auto result = members.size() == 1 ? select_page_(page) : page->hide();
-    if (!result && page->attachment_ == attachment)
+    if (!result && page->attachment == attachment)
         remove_child(*page);
     return result;
 }

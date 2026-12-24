@@ -865,12 +865,12 @@ auto WorldServer::WorldReplication::Batch::visible_entities(
         // packet assembly or cursor writes until the world owner rejoins.
         enum class Job { Departures, Resolve, Count };
         using R = TickResource;
-        static constexpr SystemGraph<Job> graph{{Job::Departures, 0, RESOURCES<R::Entries>,
+        static constexpr SystemGraph<Job> GRAPH{{Job::Departures, 0, RESOURCES<R::Entries>,
                                                  RESOURCES<R::Departures>, SystemThread::Worker},
                                                 {Job::Resolve, 0,
                                                  RESOURCES<R::Entries, R::Entities>,
                                                  RESOURCES<R::Visibility>, SystemThread::Worker}};
-        auto prepared = graph.run(batches, [&](Job job) -> std::expected<void, StarException> {
+        auto prepared = GRAPH.run(batches, [&](Job job) -> std::expected<void, StarException> {
             if (job == Job::Departures)
                 collectDepartures(current);
             else

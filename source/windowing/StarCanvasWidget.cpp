@@ -312,19 +312,19 @@ std::expected<void, StarException> CanvasWidget::render_impl() {
         bool restoreClip{};
 
         auto operator()(ImageOp const& op) const {
-            return canvas.render_image(offset, op.image, op.position, op.scale, op.color,
-                                       op.centered, scale);
+            return canvas.render_image_(offset, op.image, op.position, op.scale, op.color,
+                                        op.centered, scale);
         }
         auto operator()(ImageRectOp const& op) const {
-            return canvas.render_image_rect(offset, op.image, op.texCoords, op.screenCoords,
-                                            op.color, scale);
+            return canvas.render_image_rect_(offset, op.image, op.texCoords, op.screenCoords,
+                                             op.color, scale);
         }
         auto operator()(TiledImageOp const& op) const {
-            return canvas.render_tiled_image(offset, op.image, op.textureScale, op.offset,
-                                             op.screenCoords, op.color, scale);
+            return canvas.render_tiled_image_(offset, op.image, op.textureScale, op.offset,
+                                              op.screenCoords, op.color, scale);
         }
         auto operator()(TextOp const& op) const {
-            return canvas.render_text(offset, op.text, op.position, op.style);
+            return canvas.render_text_(offset, op.text, op.position, op.style);
         }
         auto operator()(RectOp const& op) const {
             return gui.draw_quad(op.coords.scaled(scale).translated(scaledOffset), op.color);
@@ -477,11 +477,11 @@ void append_canvas_image(List<RenderPrimitive>& draws, TexturePtr texture, RectF
 }
 }  // namespace
 
-std::expected<void, StarException> CanvasWidget::render_image(Vec2F const& renderingOffset,
-                                                              AssetPath const& texName,
-                                                              Vec2F const& position, float scale,
-                                                              Vec4B const& color, bool centered,
-                                                              float interfaceScale) {
+std::expected<void, StarException> CanvasWidget::render_image_(Vec2F const& renderingOffset,
+                                                               AssetPath const& texName,
+                                                               Vec2F const& position, float scale,
+                                                               Vec4B const& color, bool centered,
+                                                               float interfaceScale) {
     auto target = context().renderer();
     if (!target)
         return std::unexpected(std::move(target.error()));
@@ -499,9 +499,9 @@ std::expected<void, StarException> CanvasWidget::render_image(Vec2F const& rende
 }
 
 std::expected<void, StarException>
-CanvasWidget::render_image_rect(Vec2F const& renderingOffset, AssetPath const& texName,
-                                RectF const& texCoords, RectF const& screenCoords,
-                                Vec4B const& color, float interfaceScale) {
+CanvasWidget::render_image_rect_(Vec2F const& renderingOffset, AssetPath const& texName,
+                                 RectF const& texCoords, RectF const& screenCoords,
+                                 Vec4B const& color, float interfaceScale) {
     auto target = context().renderer();
     if (!target)
         return std::unexpected(std::move(target.error()));
@@ -514,10 +514,9 @@ CanvasWidget::render_image_rect(Vec2F const& renderingOffset, AssetPath const& t
     return {};
 }
 
-std::expected<void, StarException>
-CanvasWidget::render_tiled_image(Vec2F const& renderingOffset, AssetPath const& texName,
-                                 float textureScale, Vec2D const& offset, RectF const& screenCoords,
-                                 Vec4B const& color, float interfaceScale) {
+std::expected<void, StarException> CanvasWidget::render_tiled_image_(
+    Vec2F const& renderingOffset, AssetPath const& texName, float textureScale, Vec2D const& offset,
+    RectF const& screenCoords, Vec4B const& color, float interfaceScale) {
     auto finite =
         classify_finite(textureScale, interfaceScale, offset[0], offset[1], screenCoords.x_min(),
                         screenCoords.y_min(), screenCoords.x_max(), screenCoords.y_max());
@@ -589,10 +588,10 @@ CanvasWidget::render_tiled_image(Vec2F const& renderingOffset, AssetPath const& 
     return {};
 }
 
-std::expected<void, StarException> CanvasWidget::render_text(Vec2F const& renderingOffset,
-                                                             String const& s,
-                                                             TextPositioning const& position,
-                                                             TextStyle const& style) {
+std::expected<void, StarException> CanvasWidget::render_text_(Vec2F const& renderingOffset,
+                                                              String const& s,
+                                                              TextPositioning const& position,
+                                                              TextStyle const& style) {
     auto& context = this->context();
     return with_canvas_text_style(context, style, ignoreInterfaceScale_,
                                   [&] {

@@ -1,14 +1,13 @@
 #!/usr/bin/env python3
 """Exercise release publisher gates without GitHub credentials or network access."""
 
-from contextlib import redirect_stdout
 import hashlib
+import unittest
+from contextlib import redirect_stdout
 from io import StringIO
 from pathlib import Path
 from runpy import run_path
 from tempfile import TemporaryDirectory
-import unittest
-
 
 publisher = run_path(str(Path(__file__).with_name("publish-release.py")))
 Release = publisher["Release"]
@@ -88,6 +87,8 @@ class ReleaseFixture:
             del self.assets[name]
             return None
         if (method, path) == ("PATCH", "releases/42"):
+            if self.release is None:
+                raise AssertionError("Cannot publish a missing release")
             self.release["draft"] = False
             self.latest = self.release
             self.ref = self.ref or tag_ref()
@@ -141,7 +142,7 @@ class PublishTests(unittest.TestCase):
             ("PATCH", "releases/42", ("-F", "draft=false", "-f", "make_latest=true")),
         )
         self.assertEqual(api.ref, tag_ref())
-        self.assertEqual(api.latest["body"], "Generated notes")
+        self.assertEqual(api.latest, draft(body="Generated notes", draft=False))
         self.assertEqual(api.latest_requests, 3)
 
     def test_resume_keeps_uploaded_asset_and_custom_notes(self):
@@ -163,7 +164,7 @@ class PublishTests(unittest.TestCase):
                 ),
             ],
         )
-        self.assertEqual(api.latest["body"], "Maintainer's notes")
+        self.assertEqual(api.latest, draft(draft=False))
         self.assertEqual(api.assets[ARCHIVE]["id"], 9)
 
     def test_interrupted_upload_is_retried_after_checking_starter(self):

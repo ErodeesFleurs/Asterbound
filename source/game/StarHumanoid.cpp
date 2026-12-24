@@ -1152,10 +1152,10 @@ std::expected<void, StarException> load_wearable_tags(Humanoid::WornAny& worn,
         return {};
     // A part without a position still supplies its own frame and tags. With no
     // such part, use the same global tag context as identity framesets.
-    static String const ANCHOR = "anchor";
-    if (part.empty() && !animator.const_parts().contains(ANCHOR))
+    static String const anchor = "anchor";
+    if (part.empty() && !animator.const_parts().contains(anchor))
         return {};
-    auto const& tagPart = part.empty() ? ANCHOR : part;
+    auto const& tagPart = part.empty() ? anchor : part;
     auto slotName = Star::to_string(slot + 1);
     for (auto const& [key, value] : entries->get()) {
         auto name = key.replace("<slot>", slotName);

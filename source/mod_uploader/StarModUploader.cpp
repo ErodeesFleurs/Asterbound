@@ -139,8 +139,8 @@ private:
         selection_ = reply->get_future();
         selectingPreview_ = preview;
         if (preview) {
-            static constexpr SDL_DialogFileFilter filters[] = {{"Images", "png;jpg;jpeg"}};
-            SDL_ShowOpenFileDialog(selected, reply.release(), nullptr, filters, 1, nullptr, false);
+            static constexpr SDL_DialogFileFilter FILTERS[] = {{"Images", "png;jpg;jpeg"}};
+            SDL_ShowOpenFileDialog(selected, reply.release(), nullptr, FILTERS, 1, nullptr, false);
         } else {
             SDL_ShowOpenFolderDialog(selected, reply.release(), nullptr, nullptr, false);
         }

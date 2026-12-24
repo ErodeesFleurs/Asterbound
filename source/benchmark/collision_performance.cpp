@@ -82,11 +82,12 @@ struct DamageLineBenchmarkAccess {
             return session.fail(state, lines.error());
         DamageManager manager(**world, entities, SERVER_CONNECTION_ID);
         auto& buffer = manager.queryBuffer_;
+        auto& candidates = buffer.lines.candidates;
         auto collected =
             entities.for_each_live_in(RectF::bound_box_of(line.min(), line.max()),
                                       [&](auto handle, auto const& entity)
                                           -> std::expected<void, StarException> {
-                                          buffer.candidates.emplace_back(std::ref(*entity), handle);
+                                          candidates.emplace_back(std::ref(*entity), handle);
                                           return {};
                                       });
         if (!collected)
@@ -100,8 +101,8 @@ struct DamageLineBenchmarkAccess {
                                                        });
         if (!reference)
             return session.fail(state, reference.error());
-        if (buffer.candidates.size() != static_cast<std::size_t>(count) || expected.empty() ||
-            expected.size() == buffer.candidates.size())
+        if (candidates.size() != static_cast<std::size_t>(count) || expected.empty() ||
+            expected.size() == candidates.size())
             return session.fail(state, "Expected both line crossings and misses");
 
         auto batches = scheduled ? session.root.simulation_batches() : SimulationBatches{};
@@ -115,7 +116,7 @@ struct DamageLineBenchmarkAccess {
             benchmark::DoNotOptimize(buffer.intersections);
         }
         if (!std::ranges::equal(buffer.intersections, expected, std::ranges::equal_to{},
-                                [&](auto index) { return buffer.candidates[index].handle.id; }))
+                                [&](auto index) { return candidates[index].handle.id; }))
             return session.fail(state, "Damage line hit order differs from EntityMap");
         state.SetItemsProcessed(state.iterations() * count);
         state.counters["hits"] = double(expected.size());

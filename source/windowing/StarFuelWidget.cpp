@@ -79,16 +79,16 @@ void FuelWidget::set_fuel(std::uint64_t current, std::uint64_t capacity, std::ui
 }
 
 std::expected<void, StarException> FuelWidget::render_impl() {
-    static AssetPath const GAUGE{"/interface/fuel/fuelgauge.png"};
-    static AssetPath const BACKGROUND{"/interface/fuel/fuelgaugebackground.png"};
-    static AssetPath const GREEN{"/interface/fuel/fuelgaugegreen.png"};
-    static AssetPath const MARKINGS{"/interface/fuel/fuelgaugemarkings.png"};
+    static AssetPath const gaugePath{"/interface/fuel/fuelgauge.png"};
+    static AssetPath const background{"/interface/fuel/fuelgaugebackground.png"};
+    static AssetPath const green{"/interface/fuel/fuelgaugegreen.png"};
+    static AssetPath const markings{"/interface/fuel/fuelgaugemarkings.png"};
 
     auto& gui = context();
     auto textures = gui.asset_texture_group();
     if (!textures)
         return std::unexpected(std::move(textures.error()));
-    auto gauge = textures->get().load_texture(GAUGE);
+    auto gauge = textures->get().load_texture(gaugePath);
     if (!gauge)
         return std::unexpected(std::move(gauge.error()));
     auto target = gui.renderer();
@@ -101,7 +101,7 @@ std::expected<void, StarException> FuelWidget::render_impl() {
     auto const bounds = RectF::with_size(Vec2F(screen_position()), size);
     auto const screen = bounds.scaled(scale);
     auto const uv = RectF::with_size({}, size);
-    if (auto drawn = gui.draw_quad(BACKGROUND, uv, screen); !drawn)
+    if (auto drawn = gui.draw_quad(background, uv, screen); !drawn)
         return drawn;
 
     auto edge = [&](float ratio) { return lerp(ratio, bounds.x_min(), bounds.x_max()) * scale; };
@@ -110,7 +110,7 @@ std::expected<void, StarException> FuelWidget::render_impl() {
     if (previewRatio_ > currentRatio_) {
         RectF const greenUv(u, 0, previewRatio_ * size.x(), size.y());
         RectF const greenScreen(x, screen.y_min(), edge(previewRatio_), screen.y_max());
-        if (auto drawn = gui.draw_quad(GREEN, greenUv, greenScreen); !drawn)
+        if (auto drawn = gui.draw_quad(green, greenUv, greenScreen); !drawn)
             return drawn;
     }
     if (currentRatio_ > 0) {
@@ -122,7 +122,7 @@ std::expected<void, StarException> FuelWidget::render_impl() {
                                                           Vec2F(screen.x_min(), screen.y_max()),
                                                           Vec2F(0, size.y()));
     }
-    if (auto drawn = gui.draw_quad(MARKINGS, uv, screen); !drawn)
+    if (auto drawn = gui.draw_quad(markings, uv, screen); !drawn)
         return drawn;
 
     auto applied = gui.set_text_style(textStyle_, scale);

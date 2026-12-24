@@ -84,7 +84,7 @@ TEST(PerformanceTrace, ScratchPeakIncludesRetainedArenaSpills) {
 
 TEST(PerformanceTrace, InterruptionPublishesOnlyExecutedPhases) {
     using P = TickPhase;
-    static constexpr SimulationGraph graph{{P::Entities, 0}, {P::Scripts, 0}};
+    static constexpr SimulationGraph GRAPH{{P::Entities, 0}, {P::Scripts, 0}};
     SimulationExecutor executor;
     TickContext tick(73, 19, 0.125f);
     std::vector<P> observed;
@@ -93,7 +93,7 @@ TEST(PerformanceTrace, InterruptionPublishesOnlyExecutedPhases) {
         EXPECT_TRUE(trace.interrupted);
         observed.push_back(phase);
     };
-    auto result = executor.execute(graph, tick, [&](P) -> std::expected<void, StarException> {
+    auto result = executor.execute(GRAPH, tick, [&](P) -> std::expected<void, StarException> {
         tick.interrupt();
         return {};
     });
@@ -152,7 +152,7 @@ TEST(WorldState, ReconfiguresPublishedMetadata) {
 
 TEST(SimulationGraph, StableOrderStopsAtFailureAndResetsOnNextTurn) {
     using P = TickPhase;
-    static constexpr SimulationGraph graph{{P::Finish, SimulationGraph::bit(P::Scripts) |
+    static constexpr SimulationGraph GRAPH{{P::Finish, SimulationGraph::bit(P::Scripts) |
                                                            SimulationGraph::bit(P::Damage)},
                                            {P::Entities, 0},
                                            {P::Scripts, SimulationGraph::bit(P::Entities)},
@@ -161,7 +161,7 @@ TEST(SimulationGraph, StableOrderStopsAtFailureAndResetsOnNextTurn) {
     TickContext first(12, 7, 0.125f);
     std::vector<P> calls;
     auto failed =
-        executor.execute(graph, first, [&](P phase) -> std::expected<void, StarException> {
+        executor.execute(GRAPH, first, [&](P phase) -> std::expected<void, StarException> {
             calls.push_back(phase);
             if (phase == P::Scripts)
                 return std::unexpected(StarException("script failed"));
@@ -172,7 +172,7 @@ TEST(SimulationGraph, StableOrderStopsAtFailureAndResetsOnNextTurn) {
     EXPECT_EQ(executor.last_tick().failed, P::Scripts);
     TickContext second(13, 8, 0.125f);
     calls.clear();
-    ASSERT_TRUE(executor.execute(graph, second, [&](P phase) -> std::expected<void, StarException> {
+    ASSERT_TRUE(executor.execute(GRAPH, second, [&](P phase) -> std::expected<void, StarException> {
         calls.push_back(phase);
         return {};
     }));

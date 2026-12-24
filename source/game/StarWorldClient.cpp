@@ -1046,10 +1046,10 @@ std::expected<void, StarException> WorldClient::update(float dt) {
     auto& toRemove = tick.scratch.removals;
     RectI particleRegion;
     using P = TickPhase;
-    static constexpr auto graph =
+    static constexpr auto GRAPH =
         world_graph({P::Timers, P::Entities, P::Scripts, P::Damage, P::Environment, P::Effects,
                      P::Removal, P::Replies, P::Replication, P::Finish});
-    return executor_.execute(graph, tick, [&](P phase) -> std::expected<void, StarException> {
+    return executor_.execute(GRAPH, tick, [&](P phase) -> std::expected<void, StarException> {
         switch (phase) {
             case P::Timers:
                 {

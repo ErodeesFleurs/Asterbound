@@ -218,9 +218,9 @@ struct WorldStorage::SaveState {
     using M = performance::Metric;
     struct Image {
         SectorGenerationLevel level = SectorGenerationLevel::None;
-        std::vector<ServerTile::Snapshot> tiles;
-        ByteArray raw;
-        UniqueIndexStore uniques;
+        std::vector<ServerTile::Snapshot> tiles{};
+        ByteArray raw{};
+        UniqueIndexStore uniques{};
         std::size_t indexBytes = 0;
 
         std::size_t bytes() const {

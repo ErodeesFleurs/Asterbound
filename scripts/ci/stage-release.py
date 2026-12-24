@@ -4,13 +4,12 @@ import argparse
 import hashlib
 import json
 import os
-from pathlib import Path
 import re
 import stat
 import subprocess
 import tempfile
 import zipfile
-
+from pathlib import Path
 
 # upload-artifact with archive: false uses the source basename, including its
 # extension, as the API name. The /zip download route still returns raw bytes.
@@ -187,6 +186,7 @@ def download(repo, token, name, metadata, target):
         command, stdin=subprocess.PIPE, stdout=subprocess.PIPE
     ) as request:
         try:
+            assert request.stdin is not None and request.stdout is not None
             with request.stdin as config:
                 config.write(
                     f'header = "Authorization: Bearer {token}"\n'.encode("ascii")
@@ -281,6 +281,7 @@ def verify_signature(name, signature_path, digest, key_path, digest_path):
             "-sigfile",
             str(signature_path),
         ],
+        check=False,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )

@@ -112,12 +112,12 @@ Pane::~Pane() {
     remove_focus();
     stop_looping_sounds_();
     if (paneTitleIcon)
-        paneTitleIcon->set_parent(std::nullopt);
+        paneTitleIcon->set_parent_(std::nullopt);
 }
 
 bool Pane::remove_child(Widget& member) {
     if (paneTitleIcon && std::addressof(*paneTitleIcon) == std::addressof(member)) {
-        paneTitleIcon->set_parent(std::nullopt);
+        paneTitleIcon->set_parent_(std::nullopt);
         paneTitleIcon.reset();
         return true;
     }
@@ -215,9 +215,9 @@ std::expected<bool, StarException> Pane::send_event(InputEvent const& event) {
         ChildTraversal children(*this, true);
         while (auto child = children.next()) {
             auto& widget = child->get();
-            auto const attachment = widget.attachment_;
+            auto const attachment = widget.attachment;
             if (!widget.in_member(*mouse) || !widget.active() || !widget.interactive() ||
-                attachment != widget.attachment_)
+                attachment != widget.attachment)
                 continue;
             ChildHandle hit{children.current_child(), attachment};
             if (!first.widget)
@@ -245,13 +245,13 @@ std::expected<bool, StarException> Pane::send_event(InputEvent const& event) {
     if (mouseOver_ != target) {
         clickDown_.reset();
         if (auto old = std::move(mouseOver_)) {
-            auto const attachment = target ? target->attachment_ : 0;
+            auto const attachment = target ? target->attachment : 0;
             if (auto out = old->mouse_out(); !out)
                 return std::unexpected(std::move(out.error()));
             if (interrupted())
                 return false;
             if (target &&
-                (target->attachment_ != attachment || !first.current() || !accepts_input_(*target)))
+                (target->attachment != attachment || !first.current() || !accepts_input_(*target)))
                 target.reset();
         }
         if (target) {
@@ -284,7 +284,7 @@ std::expected<bool, StarException> Pane::send_event(InputEvent const& event) {
         auto dispatch = [&](ChildHandle const& hit) -> std::expected<bool, StarException> {
             if (!hit.current() || !hit.widget->active() || !hit.widget->interactive())
                 return false;
-            return dispatch_child_event_(*hit.widget, event);
+            return dispatch_child_event(*hit.widget, event);
         };
         // Keep the outer delivery marker intact if a child sends a nested event.
         bool const previous = std::exchange(focusReceived_, false);
@@ -339,11 +339,11 @@ void Pane::detach_input_(Widget const& subtree) {
     };
     if (detached(clickDown_)) {
         if (clickDown_ != mouseOver_)
-            clickDown_->reset_pointer_state_();
+            clickDown_->reset_pointer_state();
         clickDown_.reset();
     }
     if (detached(mouseOver_)) {
-        mouseOver_->reset_pointer_state_();
+        mouseOver_->reset_pointer_state();
         mouseOver_.reset();
     }
     if (detached(focusWidget_))
@@ -363,13 +363,13 @@ std::expected<void, StarException> Pane::set_focus(Widget const& focus) {
             GuiException("Cannot set focus on a widget which is not a child of this pane"));
     auto const revision = ++focusRevision_;
     if (auto previous = std::move(focusWidget_)) {
-        auto const attachment = child->attachment_;
+        auto const attachment = child->attachment;
         auto blurred = previous->blur();
         if (!blurred)
             return std::unexpected(std::move(blurred.error()));
         // An onBlur callback may have selected a different widget or replaced the tree.
         auto owner = child->window();
-        if (revision != focusRevision_ || attachment != child->attachment_ || !owner ||
+        if (revision != focusRevision_ || attachment != child->attachment || !owner ||
             &owner->get() != this)
             return {};
     }
@@ -386,7 +386,7 @@ void Pane::remove_focus(Widget const& focus) {
 void Pane::remove_focus() {
     ++focusRevision_;
     if (auto previous = std::move(focusWidget_))
-        previous->reset_focus_state_();
+        previous->reset_focus_state();
 }
 
 std::optional<std::reference_wrapper<Pane const>> Pane::window() const {
@@ -617,7 +617,7 @@ void Pane::set_title_string(String const& title, String const& subTitle) {
 
 std::expected<void, StarException> Pane::set_title_icon(std::shared_ptr<Widget> icon) {
     if (icon) {
-        if (auto valid = check_attachment_(*icon); !valid)
+        if (auto valid = check_attachment(*icon); !valid)
             return valid;
         auto shown = icon->show();
         if (!shown)
@@ -626,9 +626,9 @@ std::expected<void, StarException> Pane::set_title_icon(std::shared_ptr<Widget> 
             previous->get().remove_child(*icon);
     }
     if (paneTitleIcon)
-        paneTitleIcon->set_parent(std::nullopt);
+        paneTitleIcon->set_parent_(std::nullopt);
     if (icon)
-        icon->set_parent(std::ref(*this));
+        icon->set_parent_(std::ref(*this));
     paneTitleIcon = std::move(icon);
     return {};
 }
@@ -947,7 +947,7 @@ std::shared_ptr<GuiReader> Pane::reader() {
 }
 
 std::expected<void, StarException> Pane::render_impl() {
-    if (!render_active_() || !backgroundRevision_)
+    if (!render_active() || !backgroundRevision_)
         return {};
 
     auto const origin = Vec2F(screen_position());
@@ -980,7 +980,7 @@ std::expected<void, StarException> Pane::render_impl() {
     };
     if (auto icon = paneTitleIcon) {
         icon->set_position_if_changed(Vec2I(0, headerOffset) + iconOffset);
-        if (!render_active_() || icon != paneTitleIcon)
+        if (!render_active() || icon != paneTitleIcon)
             return {};
         auto const parentClip = drawingArea;
         auto rendered = icon->render(parentClip);
@@ -988,7 +988,7 @@ std::expected<void, StarException> Pane::render_impl() {
         auto result =
             finish(std::move(rendered), widgetContext.set_interface_scissor_rect(parentClip),
                    "Restoring pane scissor also failed");
-        if (!result || !render_active_() || icon != paneTitleIcon)
+        if (!result || !render_active() || icon != paneTitleIcon)
             return result;
     }
 

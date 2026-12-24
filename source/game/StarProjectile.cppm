@@ -204,9 +204,9 @@ private:
 
     // Only EntityMap's ordered, scriptless server runs use this entry.
     [[nodiscard]] std::expected<bool, StarException> tick_native_(float dt);
-    template <bool Native>
+    template <bool native>
     [[nodiscard]] std::expected<void, StarException> tick_master_(float dt);
-    template <bool Native, bool Trace = false>
+    template <bool native, bool trace = false>
     [[nodiscard]] std::expected<void, StarException> tick_shared_(float dt);
     [[nodiscard]] std::expected<void, StarException> tick_effects_(float dt);
     [[nodiscard]] std::expected<void, StarException> tick_contacts_();

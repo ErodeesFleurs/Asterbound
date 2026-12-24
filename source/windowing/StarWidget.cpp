@@ -121,7 +121,7 @@ void Widget::changing_children_() {
         auto const first = walk.reverse_ ? 0 : done;
         snapshot.reserve(remaining);
         for (auto i = first; i < first + remaining; ++i)
-            snapshot.push_back({members[i], members[i]->attachment_});
+            snapshot.push_back({members[i], members[i]->attachment});
         walk.visited_ = 1;
     }
 }
@@ -146,7 +146,7 @@ void Widget::stop_traversals_() noexcept {
     }
 }
 
-bool Widget::render_active_() const noexcept {
+bool Widget::render_active() const noexcept {
     return visible && !ChildTraversal::gActive->get().stopped_;
 }
 
@@ -162,7 +162,7 @@ std::expected<void, StarException> Widget::render(RectI const& region) {
 
     ChildTraversal children(*this, false);
     auto rendered = render_impl();
-    if (!rendered || !render_active_())
+    if (!rendered || !render_active())
         return rendered;
     return draw_children(children);
 }
@@ -348,8 +348,8 @@ bool Widget::in_member(Vec2I const& position) const {
     return false;
 }
 
-std::expected<bool, StarException> Widget::dispatch_child_event_(Widget& child,
-                                                                 InputEvent const& event) {
+std::expected<bool, StarException> Widget::dispatch_child_event(Widget& child,
+                                                                InputEvent const& event) {
     // An ancestor can decline an event without forwarding it to its focused descendant.
     if (child.focused) {
         if (auto pane = child.window(); pane && pane->get().focusWidget_.get() == &child)
@@ -364,7 +364,7 @@ std::expected<bool, StarException> Widget::send_event(InputEvent const& event) {
 
     ChildTraversal children(*this, true);
     while (auto child = children.next()) {
-        auto handled = dispatch_child_event_(child->get(), event);
+        auto handled = dispatch_child_event(child->get(), event);
         if (!handled)
             return std::unexpected(std::move(handled.error()));
         if (*handled)
@@ -409,10 +409,10 @@ std::optional<std::reference_wrapper<Widget>> Widget::parent() const {
     return parentWidget;
 }
 
-void Widget::set_parent(std::optional<std::reference_wrapper<Widget>> parent) {
+void Widget::set_parent_(std::optional<std::reference_wrapper<Widget>> parent) {
     if (parentWidget && (!parent || &parent->get() != &parentWidget->get())) {
         stop_traversals_();
-        ++attachment_;
+        ++attachment;
         if (auto pane = parentWidget->get().window())
             pane->get().detach_input_(*this);
     }
@@ -468,7 +468,7 @@ std::expected<void, StarException> Widget::blur() {
     if (auto pane = window())
         pane->get().remove_focus(*this);
     if (focused)
-        reset_focus_state_();
+        reset_focus_state();
     return {};
 }
 
@@ -509,15 +509,15 @@ Widget::add_child_at(String const& name, std::shared_ptr<Widget> member, std::si
     return attach_(name, std::move(member), at);
 }
 
-std::expected<void, StarException> Widget::check_attachment_(Widget const& child) const {
+std::expected<void, StarException> Widget::check_attachment(Widget const& child) const {
     for (auto node = std::optional{std::cref(*this)}; node; node = node->get().parentWidget)
         if (&node->get() == &child)
             return std::unexpected(GuiException("Cannot attach a widget to its own subtree"));
     return {};
 }
 
-std::expected<void, StarException> Widget::check_name_(String const& name,
-                                                       Widget const& child) const {
+std::expected<void, StarException> Widget::check_name(String const& name,
+                                                      Widget const& child) const {
     if (auto existing = memberHash.find_ref(name); existing && existing->get().get() != &child)
         return std::unexpected(GuiException::format("Duplicate child widget '{}'", name));
     return {};
@@ -527,9 +527,9 @@ std::expected<void, StarException> Widget::attach_(String const& name,
                                                    std::shared_ptr<Widget> member, std::size_t at) {
     if (!member)
         return std::unexpected(GuiException("Cannot attach a null widget"));
-    if (auto valid = check_attachment_(*member); !valid)
+    if (auto valid = check_attachment(*member); !valid)
         return valid;
-    if (auto valid = check_name_(name, *member); !valid)
+    if (auto valid = check_name(name, *member); !valid)
         return valid;
     if (at > members.size())
         return std::unexpected(GuiException("Attempted to insert item after the end of the list."));
@@ -548,7 +548,7 @@ std::expected<void, StarException> Widget::attach_(String const& name,
 
     changing_children_();
     member->widgetName = name;
-    member->set_parent(std::ref(*this));
+    member->set_parent_(std::ref(*this));
     memberHash[name] = member;
     if (at == members.size())
         members.push_back(std::move(member));
@@ -581,7 +581,7 @@ bool Widget::remove_child_at(std::size_t at) {
     changing_children_();
     memberHash.erase(members[at]->name());
 
-    members[at]->set_parent(std::nullopt);
+    members[at]->set_parent_(std::nullopt);
     members.erase(members.begin() + at);
     return true;
 }
@@ -591,7 +591,7 @@ void Widget::remove_all_children() {
         return;
     changing_children_();
     for (auto const& child : members)
-        child->set_parent(std::nullopt);
+        child->set_parent_(std::nullopt);
 
     members.clear();
     memberHash.clear();
@@ -701,7 +701,7 @@ String Widget::full_name() const {
     return result;
 }
 
-void Widget::write_tree_(TextBuffer& buffer, int indentLevel) const {
+void Widget::write_tree(TextBuffer& buffer, int indentLevel) const {
     auto leader = String(" ") * indentLevel;
     append_text(buffer, Star::format(R"OUTPUT({}{} : {{
 {}  address : {},
@@ -714,7 +714,7 @@ void Widget::write_tree_(TextBuffer& buffer, int indentLevel) const {
                                      leader, visible ? "true" : "false", leader, localPosition,
                                      leader, widgetSize, leader));
     for (auto const& child : members)
-        child->write_tree_(buffer, indentLevel + 4);
+        child->write_tree(buffer, indentLevel + 4);
     append_text(buffer, Star::format("\n{}  }}\n{}}}\n", leader, leader));
 }
 
@@ -732,7 +732,7 @@ std::expected<bool, StarException> Widget::set_label(String const& name, String 
 }
 
 void write_text(TextBuffer& buffer, Widget const& widget) {
-    widget.write_tree_(buffer, 0);
+    widget.write_tree(buffer, 0);
 }
 
 }  // namespace Star

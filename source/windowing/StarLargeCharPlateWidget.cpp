@@ -168,7 +168,7 @@ std::expected<void, StarException> LargeCharPlateWidget::render_impl() {
     if (delete_)
         delete_->set_position_if_changed(deleteOffset_ + pressedOffset);
 
-    if (auto rendered = ButtonWidget::render_impl(); !rendered || !render_active_())
+    if (auto rendered = ButtonWidget::render_impl(); !rendered || !render_active())
         return rendered;
     auto index = mode_index(player_);
     if (index != displayedMode_ || (image_revision() && image_revision() != resourceRevision_)) {

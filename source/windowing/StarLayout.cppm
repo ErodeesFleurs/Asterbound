@@ -22,11 +22,11 @@ public:
         mark_as_container();
     }
 protected:
-    [[nodiscard]] std::expected<void, StarException> refresh_labels_();
-    bool needs_layout_() const noexcept {
+    [[nodiscard]] std::expected<void, StarException> refresh_labels();
+    bool needs_layout() const noexcept {
         return childGeometryChanged || childPositionChanged;
     }
-    void layout_complete_() noexcept {
+    void layout_complete() noexcept {
         childGeometryChanged = false;
         childPositionChanged = false;
     }

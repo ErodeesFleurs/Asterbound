@@ -94,6 +94,17 @@ public:
         return height_;
     }
 
+    void fill(LiquidId water) {
+        for (int y = 0; y < height_; ++y) {
+            for (int x = 0; x < width_; ++x) {
+                float const level = 0.75f + static_cast<float>((x * 13 + y * 7) % 9) / 32.0f;
+                cells_[static_cast<std::size_t>(y * width_ + x)] = {water, level,
+                                                                    static_cast<float>(height_ -
+                                                                                       y)};
+            }
+        }
+    }
+private:
     int width_;
     int height_;
     std::vector<CellularLiquidFlowCell<LiquidId>> cells_;
@@ -173,13 +184,7 @@ struct LiquidStressRun {
                     LiquidId water, SimulationBatches batches)
         : basin(std::make_shared<StressLiquidBasin>(scenario.width, scenario.height)),
           engine(0x5354524553534c51ULL, parameters, basin, batches) {
-        for (int y = 0; y < scenario.height; ++y) {
-            for (int x = 0; x < scenario.width; ++x) {
-                float const level = 0.75f + static_cast<float>((x * 13 + y * 7) % 9) / 32.0f;
-                basin->cells_[static_cast<std::size_t>(y * scenario.width + x)] =
-                    {water, level, static_cast<float>(scenario.height - y)};
-            }
-        }
+        basin->fill(water);
         engine.visit_region(RectI(0, 0, scenario.width, scenario.height));
     }
 

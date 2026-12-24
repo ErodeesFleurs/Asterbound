@@ -17,6 +17,7 @@ import hashlib
 import html
 import io
 import json
+import logging
 import math
 import os
 import platform
@@ -1186,18 +1187,14 @@ def merge_history(history, report, max_entries=MAX_HISTORY_ENTRIES):
     if not isinstance(max_entries, int) or max_entries < 1:
         raise PerformanceError("max_entries must be a positive integer")
     try:
-        clean = (
-            validate_history_shape(history)
-            if history is not None
-            else {"schema_version": SCHEMA_VERSION, "entries": []}
-        )
+        entries = validate_history_shape(history)["entries"] if history is not None else []
     except PerformanceError:
-        clean = {"schema_version": SCHEMA_VERSION, "entries": []}
+        entries = []
     entry = summarize_report_for_history(report=report)
     identity = (entry["run_id"], entry["run_attempt"])
     kept = [
         item
-        for item in clean["entries"]
+        for item in entries
         if (str(item.get("run_id")), str(item.get("run_attempt"))) != identity
     ]
     kept.append(entry)
@@ -1387,6 +1384,7 @@ def history_fetch_command(args):
         )
         status = f"loaded {len(history['entries'])} history entries"
     except Exception as error:  # Best-effort reporting data, never the gate.
+        logging.getLogger(__name__).debug("Performance history fetch failed", exc_info=True)
         history = {"schema_version": SCHEMA_VERSION, "entries": []}
         status = f"unavailable ({error})"
     output.write_text(

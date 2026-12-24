@@ -9,10 +9,10 @@ preserving all existing fields and only adding opticalProperties.
 import json
 import sys
 from pathlib import Path
-from typing import Dict, Any
+from typing import Any
 
 
-def deep_merge(base: Dict[str, Any], patch: Dict[str, Any]) -> Dict[str, Any]:
+def deep_merge(base: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
     """Recursively merge patch into base, preserving base values."""
     result = base.copy()
     for key, value in patch.items():
@@ -31,6 +31,9 @@ def apply_patch(material_path: Path, patch_path: Path) -> bool:
         with open(patch_path, "r", encoding="utf-8") as f:
             patch = json.load(f)
 
+        if not isinstance(material, dict) or not isinstance(patch, dict):
+            raise TypeError("Material and patch must be JSON objects")
+
         # Merge patch into material
         updated = deep_merge(material, patch)
 
@@ -39,7 +42,7 @@ def apply_patch(material_path: Path, patch_path: Path) -> bool:
             json.dump(updated, f, indent=2)
 
         return True
-    except Exception as e:
+    except (OSError, TypeError, ValueError, RecursionError) as e:
         print(f"ERROR applying {patch_path.name} to {material_path}: {e}")
         return False
 
@@ -85,7 +88,7 @@ def main():
         else:
             errors += 1
 
-    print(f"\n=== Summary ===")
+    print("\n=== Summary ===")
     print(f"Applied: {applied}")
     print(f"Skipped: {skipped}")
     print(f"Errors: {errors}")

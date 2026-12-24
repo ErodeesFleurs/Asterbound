@@ -31,12 +31,20 @@ using namespace Star;
 
 namespace {
 
-struct CacheFixture;
+constexpr std::uint64_t HASH_SEED = 14695981039346656037ULL;
+
+struct CacheFixture {
+    std::shared_ptr<Assets> assets;
+    std::vector<AssetPath> images;
+    std::vector<String> paths;
+    std::vector<std::uint64_t> content;
+    std::uint64_t checksum = HASH_SEED;
+};
 
 struct BenchmarkSession {
     Root& root;
     bool failed = false;
-    std::map<std::size_t, std::unique_ptr<CacheFixture>> cacheFixtures{};
+    std::map<std::size_t, CacheFixture> cacheFixtures{};
 
     void fail(benchmark::State& state, std::string_view message) {
         failed = true;
@@ -68,8 +76,6 @@ std::uint64_t mix(std::uint64_t hash, std::uint64_t value) {
     }
     return hash;
 }
-
-constexpr std::uint64_t HASH_SEED = 14695981039346656037ULL;
 
 std::uint64_t hash_bytes(ByteArray const& bytes) {
     auto hash = HASH_SEED;
@@ -773,18 +779,10 @@ void audio_effect_cold_lifecycle(benchmark::State& state, BenchmarkSession& sess
     state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(FRAMES));
 }
 
-struct CacheFixture {
-    std::shared_ptr<Assets> assets;
-    std::vector<AssetPath> images;
-    std::vector<String> paths;
-    std::vector<std::uint64_t> content;
-    std::uint64_t checksum = HASH_SEED;
-};
-
 std::expected<CacheFixture, StarException> prepare_cache(BenchmarkSession& session,
                                                          std::size_t count) {
     if (auto cached = session.cacheFixtures.find(count); cached != session.cacheFixtures.end())
-        return *cached->second;
+        return cached->second;
     auto& root = session.root;
     auto rootAssets = root.assets();
     if (!rootAssets)
@@ -826,7 +824,7 @@ std::expected<CacheFixture, StarException> prepare_cache(BenchmarkSession& sessi
         fixture.paths.push_back(std::move(path));
     }
     fixture.assets->clear_cache();
-    session.cacheFixtures.emplace(count, std::make_unique<CacheFixture>(fixture));
+    session.cacheFixtures.emplace(count, fixture);
     return fixture;
 }
 

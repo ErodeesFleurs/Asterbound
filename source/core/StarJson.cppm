@@ -348,14 +348,14 @@ private:
     friend struct JsonCodec<int>;
     friend struct JsonCodec<unsigned>;
 
-    std::expected<double, StarException> to_double() const;
-    std::expected<float, StarException> to_float() const;
-    std::expected<bool, StarException> to_bool() const;
-    std::expected<std::int64_t, StarException> to_int() const;
-    std::expected<std::uint64_t, StarException> to_uint() const;
-    std::expected<String, StarException> to_string() const;
-    std::expected<JsonArray, StarException> to_array() const;
-    std::expected<JsonObject, StarException> to_object() const;
+    std::expected<double, StarException> to_double_() const;
+    std::expected<float, StarException> to_float_() const;
+    std::expected<bool, StarException> to_bool_() const;
+    std::expected<std::int64_t, StarException> to_int_() const;
+    std::expected<std::uint64_t, StarException> to_uint_() const;
+    std::expected<String, StarException> to_string_() const;
+    std::expected<JsonArray, StarException> to_array_() const;
+    std::expected<JsonObject, StarException> to_object_() const;
 
     std::variant<std::monostate, double, bool, std::int64_t, std::shared_ptr<String const>,
                  std::shared_ptr<JsonArray const>, std::shared_ptr<JsonObject const>>
@@ -393,10 +393,10 @@ StarException lookup_error(StarException error, Json const& source, Query query,
 
 struct NativeCodec {};
 
-template <typename T, auto Read>
+template <typename T, auto read>
 struct Native : NativeCodec {
     static std::expected<T, StarException> decode(Json const& value) {
-        return (value.*Read)();
+        return (value.*read)();
     }
 
     static std::expected<Json, StarException> encode(T const& value) {
@@ -416,26 +416,26 @@ struct JsonCodec<Json> : json_detail::NativeCodec {
 };
 
 template <>
-struct JsonCodec<bool> : json_detail::Native<bool, &Json::to_bool> {};
+struct JsonCodec<bool> : json_detail::Native<bool, &Json::to_bool_> {};
 template <>
-struct JsonCodec<float> : json_detail::Native<float, &Json::to_float> {};
+struct JsonCodec<float> : json_detail::Native<float, &Json::to_float_> {};
 template <>
-struct JsonCodec<double> : json_detail::Native<double, &Json::to_double> {};
+struct JsonCodec<double> : json_detail::Native<double, &Json::to_double_> {};
 // Keep the native integer coercions. null <-> npos belongs to json_to_size.
 template <>
-struct JsonCodec<std::int64_t> : json_detail::Native<std::int64_t, &Json::to_int> {};
+struct JsonCodec<std::int64_t> : json_detail::Native<std::int64_t, &Json::to_int_> {};
 template <>
-struct JsonCodec<std::uint64_t> : json_detail::Native<std::uint64_t, &Json::to_uint> {};
+struct JsonCodec<std::uint64_t> : json_detail::Native<std::uint64_t, &Json::to_uint_> {};
 template <>
-struct JsonCodec<int> : json_detail::Native<int, &Json::to_int> {};
+struct JsonCodec<int> : json_detail::Native<int, &Json::to_int_> {};
 template <>
-struct JsonCodec<unsigned> : json_detail::Native<unsigned, &Json::to_uint> {};
+struct JsonCodec<unsigned> : json_detail::Native<unsigned, &Json::to_uint_> {};
 template <>
-struct JsonCodec<String> : json_detail::Native<String, &Json::to_string> {};
+struct JsonCodec<String> : json_detail::Native<String, &Json::to_string_> {};
 template <>
-struct JsonCodec<JsonArray> : json_detail::Native<JsonArray, &Json::to_array> {};
+struct JsonCodec<JsonArray> : json_detail::Native<JsonArray, &Json::to_array_> {};
 template <>
-struct JsonCodec<JsonObject> : json_detail::Native<JsonObject, &Json::to_object> {};
+struct JsonCodec<JsonObject> : json_detail::Native<JsonObject, &Json::to_object_> {};
 
 namespace json_detail {
 // Only extension codecs can re-enter user code and replace the source during

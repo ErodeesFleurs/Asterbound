@@ -182,7 +182,12 @@ def report(preset, directory):
     ]
     occupancy = (
         size / maximum
-        if number(size) and size >= 0 and number(maximum) and maximum > 0
+        if size is not None
+        and maximum is not None
+        and number(size)
+        and size >= 0
+        and number(maximum)
+        and maximum > 0
         else None
     )
     lines.append(

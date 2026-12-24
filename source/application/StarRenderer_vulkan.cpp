@@ -769,7 +769,7 @@ struct Atlas final : TextureAtlasSet<std::shared_ptr<GpuImage>> {
         if (used > limit)
             return TextureHandle{};
         bool grow = bytes <= limit - used;
-        return place_texture_(image, true, Placement::Fixed, grow);
+        return place_texture(image, true, Placement::Fixed, grow);
     }
     Result<std::shared_ptr<GpuImage>> create_atlas_texture(Vec2U const& size,
                                                            PixelFormat format) override {
@@ -1269,14 +1269,14 @@ struct TargetPool {
     void recycle(Target& target) {
         if (!target.color)
             return;
-        auto allocation_size = [](GpuImage const& image) {
+        auto allocationSize = [](GpuImage const& image) {
             VmaAllocationInfo info{};
             vmaGetAllocationInfo(image.device->allocator, image.allocation, &info);
             return info.size;
         };
-        auto bytes = allocation_size(*target.color);
+        auto bytes = allocationSize(*target.color);
         if (target.resolve != target.color)
-            bytes += allocation_size(*target.resolve);
+            bytes += allocationSize(*target.resolve);
         if (bytes > LIMIT)
             return;
         while (used + bytes > LIMIT || entries.size() >= 32) {
@@ -4096,13 +4096,13 @@ Result<void> VulkanRenderer::load_config(Json const& config) {
     registry->dimensionLimit = state_->device->properties.limits.maxImageDimension2D;
     decltype(state_->sharedTextures) textures;
     for (auto const& [name, value] : *definitions) {
-        constexpr std::string_view privateMaps[] = {"materialBackground", "materialForeground",
-                                                    "materialResponse",   "liquidMap",
-                                                    "liquidOptics",       "occlusionMap",
-                                                    "waterEmitters"};
+        constexpr std::string_view PRIVATE_MAPS[] = {"materialBackground", "materialForeground",
+                                                     "materialResponse",   "liquidMap",
+                                                     "liquidOptics",       "occlusionMap",
+                                                     "waterEmitters"};
         if (name.empty() ||
             std::ranges::any_of(name.utf8(), [](unsigned char c) { return c <= 32 || c == 127; }) ||
-            std::ranges::contains(privateMaps, name.utf8()))
+            std::ranges::contains(PRIVATE_MAPS, name.utf8()))
             return std::unexpected(
                 RendererException::format("Invalid shared texture name '{}'", name));
 

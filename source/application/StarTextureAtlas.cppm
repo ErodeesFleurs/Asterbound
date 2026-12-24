@@ -80,7 +80,7 @@ public:
     [[nodiscard]] std::expected<TextureHandle, StarException>
     add_texture(Image const& image, bool borderPixels = true,
                 Placement placementPolicy = Placement::Movable) {
-        return place_texture_(image, borderPixels, placementPolicy, true);
+        return place_texture(image, borderPixels, placementPolicy, true);
     }
 
     // Removes the given texture from the TextureAtlasSet and expires its handle.
@@ -116,7 +116,7 @@ public:
 protected:
     // With growth disabled a successful empty handle means no free placement.
     [[nodiscard]] std::expected<TextureHandle, StarException>
-    place_texture_(Image const& image, bool borderPixels, Placement placementPolicy, bool grow);
+    place_texture(Image const& image, bool borderPixels, Placement placementPolicy, bool grow);
 
     [[nodiscard]] virtual std::expected<AtlasTextureHandle, StarException>
     create_atlas_texture(Vec2U const& size, PixelFormat pixelFormat) = 0;
@@ -200,8 +200,8 @@ void TextureAtlasSet<AtlasTextureHandle>::reset() {
 
 template <typename AtlasTextureHandle>
 [[nodiscard]] auto
-TextureAtlasSet<AtlasTextureHandle>::place_texture_(Image const& image, bool borderPixels,
-                                                    Placement placementPolicy, bool grow)
+TextureAtlasSet<AtlasTextureHandle>::place_texture(Image const& image, bool borderPixels,
+                                                   Placement placementPolicy, bool grow)
     -> std::expected<TextureHandle, StarException> {
     if (image.empty())
         return std::unexpected(

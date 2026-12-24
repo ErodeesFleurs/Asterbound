@@ -196,9 +196,9 @@ std::expected<void, StarException> WidgetParser::construct_row(Json const& confi
         batch.resources = std::move(defaults);
     else
         defaults.reset();
-    auto previous = std::exchange(ownerPane_, std::weak_ptr<Pane>{});
+    auto previous = std::exchange(ownerPane, std::weak_ptr<Pane>{});
     auto result = construct_impl(config, widget);
-    ownerPane_ = std::move(previous);
+    ownerPane = std::move(previous);
     if (result)
         defaults = std::move(batch.resources);
     return result;
@@ -216,10 +216,10 @@ std::expected<void, StarException> WidgetParser::construct_temporary(Json const&
 std::expected<void, StarException> WidgetParser::construct_root_(Json const& config, Widget& widget,
                                                                  bool retainOwner) {
     ParseBatch batch(*this);
-    auto previous = std::exchange(ownerPane_, as<Pane>(widget.weak_from_this().lock()));
+    auto previous = std::exchange(ownerPane, as<Pane>(widget.weak_from_this().lock()));
     auto result = construct_impl(config, widget);
     if (result) {
-        if (auto pane = ownerPane_.lock()) {
+        if (auto pane = ownerPane.lock()) {
             for (auto const& request : batch.focus) {
                 auto target = request.lock();
                 if (!target || !pane->child_ptr(*target))
@@ -232,7 +232,7 @@ std::expected<void, StarException> WidgetParser::construct_root_(Json const& con
     }
     // Later Lua additions belong to the last successful persistent root, not a tooltip.
     if (!retainOwner || !result)
-        ownerPane_ = std::move(previous);
+        ownerPane = std::move(previous);
     return result;
 }
 
@@ -254,7 +254,7 @@ std::expected<void, StarException> WidgetParser::construct_impl(Json const& conf
     }
     if (!widget.members.empty())
         for (auto const& entry : widgets)
-            if (auto valid = widget.check_name_(entry.name, *entry.obj); !valid)
+            if (auto valid = widget.check_name(entry.name, *entry.obj); !valid)
                 return valid;
     if (widgets.size() > 1) {
         auto count = widget.members.size() + widgets.size();
@@ -293,13 +293,13 @@ WidgetParser::make_single(String const& name, Json const& config) {
 std::expected<WidgetConstructResult, StarException>
 WidgetParser::apply_and_finish_(std::shared_ptr<Widget> widget, String const& name,
                                 Json const& config) {
-    if (auto applied = apply_common_(*widget, config); !applied)
+    if (auto applied = apply_common(*widget, config); !applied)
         return std::unexpected(std::move(applied.error()));
-    return finish_widget_(std::move(widget), name, config);
+    return finish_widget(std::move(widget), name, config);
 }
 std::expected<WidgetConstructResult, StarException>
-WidgetParser::finish_widget_(std::shared_ptr<Widget> widget, String const& name,
-                             Json const& config) {
+WidgetParser::finish_widget(std::shared_ptr<Widget> widget, String const& name,
+                            Json const& config) {
     auto level = config.get<float>("zlevel", 0);
     if (!level)
         return std::unexpected(std::move(level.error()));
@@ -633,11 +633,11 @@ WidgetParser::button_handler(String const& name, Json const& config) {
                                 std::move(images->normal), std::move(images->selected));
     if (!button)
         return std::unexpected(std::move(button.error()));
-    if (auto applied = apply_common_(**button, config); !applied)
+    if (auto applied = apply_common(**button, config); !applied)
         return std::unexpected(std::move(applied.error()));
     if (auto styled = apply_button_options(**button, config, kind); !styled)
         return std::unexpected(std::move(styled.error()));
-    return finish_widget_(std::move(*button), name, config);
+    return finish_widget(std::move(*button), name, config);
 }
 
 std::expected<WidgetConstructResult, StarException>
@@ -646,7 +646,7 @@ WidgetParser::image_handler(String const& name, Json const& config) {
     if (!imageResult)
         return std::unexpected(std::move(imageResult.error()));
     auto image = std::move(*imageResult);
-    if (auto applied = apply_common_(*image, config); !applied)
+    if (auto applied = apply_common(*image, config); !applied)
         return std::unexpected(std::move(applied.error()));
     auto object = config.object_ref();
     if (!object)
@@ -718,7 +718,7 @@ WidgetParser::image_handler(String const& name, Json const& config) {
                          : image->set_drawables(std::move(drawables), layout);
     if (!set)
         return std::unexpected(std::move(set.error()));
-    return finish_widget_(std::move(image), name, config);
+    return finish_widget(std::move(image), name, config);
 }
 
 static std::expected<GuiDirection, StarException> parse_gui_direction(Json const& config) {
@@ -752,7 +752,7 @@ WidgetParser::image_stretch_handler(String const& name, Json const& config) {
 std::expected<WidgetConstructResult, StarException>
 WidgetParser::spinner_handler(String const& name, Json const& config) {
     auto container = std::make_shared<Widget>(context);
-    if (auto applied = apply_common_(*container, config); !applied)
+    if (auto applied = apply_common(*container, config); !applied)
         return std::unexpected(std::move(applied.error()));
     auto callback = callback_name(config, name);
     if (!callback)
@@ -811,7 +811,7 @@ WidgetParser::spinner_handler(String const& name, Json const& config) {
                                callbackDown->get(), callbackUp->get());
     if (!buttons)
         return std::unexpected(std::move(buttons.error()));
-    return finish_widget_(std::move(container), name, config);
+    return finish_widget(std::move(container), name, config);
 }
 
 namespace {
@@ -867,7 +867,7 @@ create_radio_button(GuiContext& context, std::shared_ptr<ButtonGroupWidget> cons
 std::expected<WidgetConstructResult, StarException>
 WidgetParser::radio_group_handler(String const& name, Json const& config) {
     auto buttonGroup = std::make_shared<ButtonGroupWidget>(context);
-    if (auto applied = apply_common_(*buttonGroup, config); !applied)
+    if (auto applied = apply_common(*buttonGroup, config); !applied)
         return std::unexpected(std::move(applied.error()));
     buttonGroup->mark_as_container();
     buttonGroup->disable_scissoring();
@@ -892,7 +892,7 @@ WidgetParser::radio_group_handler(String const& name, Json const& config) {
         auto button = create_radio_button(context, buttonGroup, buttonConfig, *images, defaults);
         if (!button)
             return std::unexpected(std::move(button.error()));
-        if (auto applied = apply_common_(**button, buttonConfig); !applied)
+        if (auto applied = apply_common(**button, buttonConfig); !applied)
             return std::unexpected(std::move(applied.error()));
         auto added = buttonGroup->add_child(Star::to_string((*button)->button_group_id()), *button);
         if (!added)
@@ -900,7 +900,7 @@ WidgetParser::radio_group_handler(String const& name, Json const& config) {
     }
     // Install only after loading every button to avoid callbacks during parsing.
     buttonGroup->set_callback(callbackFunc->get());
-    return finish_widget_(std::move(buttonGroup), name, config);
+    return finish_widget(std::move(buttonGroup), name, config);
 }
 
 std::expected<WidgetConstructResult, StarException>
@@ -1096,12 +1096,12 @@ WidgetParser::label_handler(String const& name, Json const& config) {
     auto label = LabelWidget::create_styled(context, std::move(*text), std::move(*style), position);
     if (!label)
         return std::unexpected(std::move(label.error()));
-    if (auto applied = apply_common_(**label, config); !applied)
+    if (auto applied = apply_common(**label, config); !applied)
         return std::unexpected(std::move(applied.error()));
-    // Historically any label-specific setter after apply_common_ restored intrinsic size.
+    // Historically any label-specific setter after apply_common restored intrinsic size.
     if (overridesSize)
         (*label)->restore_intrinsic_size();
-    return finish_widget_(std::move(*label), name, config);
+    return finish_widget(std::move(*label), name, config);
 }
 
 namespace {
@@ -1285,7 +1285,7 @@ std::expected<WidgetConstructResult, StarException> WidgetParser::list_handler(S
     if (!listResult)
         return std::unexpected(std::move(listResult.error()));
     auto list = std::move(*listResult);
-    if (auto applied = apply_common_(*list, config); !applied)
+    if (auto applied = apply_common(*list, config); !applied)
         return std::unexpected(std::move(applied.error()));
     auto callback = callback_name(config, name);
     if (!callback)
@@ -1303,7 +1303,7 @@ std::expected<WidgetConstructResult, StarException> WidgetParser::list_handler(S
     auto result2 = list->set_columns(*columns);
     if (!result2)
         return std::unexpected(std::move(result2.error()));
-    return finish_widget_(std::move(list), name, config);
+    return finish_widget(std::move(list), name, config);
 }
 
 std::expected<WidgetConstructResult, StarException>
@@ -1346,7 +1346,7 @@ WidgetParser::slider_handler(String const& name, Json const& config) {
     if (!result)
         return std::unexpected(std::move(result.error()));
     auto slider = std::move(*result);
-    if (auto applied = apply_common_(*slider, config); !applied)
+    if (auto applied = apply_common(*slider, config); !applied)
         return std::unexpected(std::move(applied.error()));
     auto callback = callback_name(config, name);
     if (!callback)
@@ -1364,7 +1364,7 @@ WidgetParser::slider_handler(String const& name, Json const& config) {
             return std::unexpected(std::move(disabled.error()));
         slider->set_enabled(!*disabled);
     }
-    return finish_widget_(std::move(slider), name, config);
+    return finish_widget(std::move(slider), name, config);
 }
 
 std::expected<WidgetConstructResult, StarException>
@@ -1436,7 +1436,7 @@ WidgetParser::tab_set_handler(String const& name, Json const& config) {
     if (!tabSetResult)
         return std::unexpected(std::move(tabSetResult.error()));
     auto tabSet = std::move(*tabSetResult);
-    if (auto applied = apply_common_(*tabSet, config); !applied)
+    if (auto applied = apply_common(*tabSet, config); !applied)
         return std::unexpected(std::move(applied.error()));
     auto tabsConfig = json_detail::require_field(config, "tabs");
     if (!tabsConfig)
@@ -1462,7 +1462,7 @@ WidgetParser::tab_set_handler(String const& name, Json const& config) {
         if (!result3)
             return std::unexpected(std::move(result3.error()));
     }
-    return finish_widget_(std::move(tabSet), name, config);
+    return finish_widget(std::move(tabSet), name, config);
 }
 
 std::expected<WidgetConstructResult, StarException>
@@ -1549,11 +1549,11 @@ WidgetParser::layout_handler(String const& name, Json const& config) {
             WidgetParserException::
                 format("Invalid layout type {}. Options are basic, flow, vertical.", type));
     }
-    if (auto applied = apply_common_(*widget, config); !applied)
+    if (auto applied = apply_common(*widget, config); !applied)
         return std::unexpected(std::move(applied.error()));
     if (auto updated = widget->update(0); !updated)
         return std::unexpected(std::move(updated.error()));
-    return finish_widget_(std::move(widget), name, config);
+    return finish_widget(std::move(widget), name, config);
 }
 
 std::expected<WidgetConstructResult, StarException>
@@ -1618,7 +1618,7 @@ WidgetParser::progress_handler(String const& name, Json const& config) {
     if (!progressResult)
         return std::unexpected(std::move(progressResult.error()));
     auto progress = std::move(*progressResult);
-    if (auto applied = apply_common_(*progress, config); !applied)
+    if (auto applied = apply_common(*progress, config); !applied)
         return std::unexpected(std::move(applied.error()));
     if (auto barColor = fields.find_ref("barColor")) {
         auto color = json_decode<Color>(barColor->get());
@@ -1644,7 +1644,7 @@ WidgetParser::progress_handler(String const& name, Json const& config) {
             return std::unexpected(WidgetParserException("Invalid initial progress"));
         progress->set_current_progress_level(*level);
     }
-    return finish_widget_(std::move(progress), name, config);
+    return finish_widget(std::move(progress), name, config);
 }
 
 std::expected<std::shared_ptr<Widget>, StarException>
@@ -1716,13 +1716,13 @@ WidgetParser::scroll_area_handler(String const& name, Json const& config) {
     if (!updatesChildren)
         return std::unexpected(std::move(updatesChildren.error()));
     scrollArea->set_updates_children(*updatesChildren);
-    if (auto applied = apply_common_(*scrollArea, config, false); !applied)
+    if (auto applied = apply_common(*scrollArea, config, false); !applied)
         return std::unexpected(std::move(applied.error()));
-    return finish_widget_(std::move(scrollArea), name, config);
+    return finish_widget(std::move(scrollArea), name, config);
 }
 
-std::expected<void, StarException> WidgetParser::apply_common_(Widget& widget, Json const& config,
-                                                               bool getChildren) {
+std::expected<void, StarException> WidgetParser::apply_common(Widget& widget, Json const& config,
+                                                              bool getChildren) {
     auto object = config.object_ref();
     if (!object)
         return std::unexpected(std::move(object.error()));

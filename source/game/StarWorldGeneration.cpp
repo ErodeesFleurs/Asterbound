@@ -1868,9 +1868,9 @@ std::expected<FinalizedTilePatch, StarException>
 finalized_tile_patch(WorldTemplate const& worldTemplate, MaterialDatabase const& materials,
                      ServerTile const& source, Vec2I const& position,
                      TileNeighborFields const& above, TileNeighborFields const& below,
-                     bool adjust_liquid_and_color) {
+                     bool adjustLiquidAndColor) {
     ServerTile computed = source;
-    if (adjust_liquid_and_color) {
+    if (adjustLiquidAndColor) {
         if (computed.liquid.source) {
             auto blockInfoResult = worldTemplate.block_info(position[0], position[1]);
             if (!blockInfoResult)
@@ -1928,7 +1928,7 @@ bool commit_finalized_tile(ServerTile& tile, FinalizedTilePatch const& patch) {
 std::expected<void, StarException>
 finalize_sector_tiles(WorldTemplate const& worldTemplate, MaterialDatabase const& materials,
                       ServerTileSectorArray& tiles, RectI const& sectorTiles,
-                      SimulationBatches batches, bool adjust_liquid_and_color) {
+                      SimulationBatches batches, bool adjustLiquidAndColor) {
     GenerationTileRange range(sectorTiles);
     auto const count = range.count();
     if (!count)
@@ -1970,7 +1970,7 @@ finalize_sector_tiles(WorldTemplate const& worldTemplate, MaterialDatabase const
                             }
                             auto patch =
                                 finalized_tile_patch(worldTemplate, materials, source, position,
-                                                     above, below, adjust_liquid_and_color);
+                                                     above, below, adjustLiquidAndColor);
                             if (!patch)
                                 return std::unexpected(std::move(patch.error()));
                             resolvedBelow =

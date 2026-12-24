@@ -609,19 +609,19 @@ std::expected<bool, StarException> Projectile::tick_native_(float dt) {
     return flight_.get().phase != DestroyPhase::Live || flight_.lifetime() <= 0;
 }
 
-template <bool Native>
+template <bool native>
 std::expected<void, StarException> Projectile::tick_master_(float dt) {
     movementController_->set_timestep(dt);
     flight_.advance_lifetime(dt);
     // Script and movement callbacks can query damage before motion publishes.
     refresh_damage_window_();
-    if (hasEmitters_ && (!Native || flight_.get().effects != ProjectileRow::Effects::Published))
+    if (hasEmitters_ && (!native || flight_.get().effects != ProjectileRow::Effects::Published))
         effectEmitter_->add_effect_sources("normal", config_->emitters);
 
     if (referenceVelocity_)
         movementController_->set_velocity(movementController_->velocity() - *referenceVelocity_);
 
-    if constexpr (!Native) {
+    if constexpr (!native) {
         if (scriptComponent_) {
             OperationScope scope(*this);
             auto result =
@@ -639,20 +639,20 @@ std::expected<void, StarException> Projectile::tick_master_(float dt) {
         movementController_->accelerate_projectile_(acceleration);
     }
 
-    auto advance = [&]<bool Trace>() -> std::expected<void, StarException> {
+    auto advance = [&]<bool trace>() -> std::expected<void, StarException> {
         auto integrate = [&] { return movementController_->tick_master(dt); };
-        if constexpr (Trace) {
+        if constexpr (trace) {
             performance::Span timing(performance::Metric::FlightMotion);
             if (auto result = integrate(); !result)
                 return result;
         } else if (auto result = integrate(); !result) {
             return result;
         }
-        if constexpr (Trace) {
+        if constexpr (trace) {
             performance::Span timing(performance::Metric::FlightShared);
-            return tick_shared_<Native, true>(dt);
+            return tick_shared_<native, true>(dt);
         } else {
-            return tick_shared_<Native>(dt);
+            return tick_shared_<native>(dt);
         }
     };
     static thread_local std::uint32_t sequence = 0;
@@ -2123,7 +2123,7 @@ std::expected<void, StarException> Projectile::tick_effects_(float dt) {
     return effectEmitter_->tick(dt, *entity_mode());
 }
 
-template <bool Native, bool Trace>
+template <bool native, bool trace>
 std::expected<void, StarException> Projectile::tick_shared_(float dt) {
     if (!orientationLocked_ && !movementController_->sticking_direction()) {
         auto apparentVelocity =
@@ -2140,22 +2140,22 @@ std::expected<void, StarException> Projectile::tick_shared_(float dt) {
     }
 
     using performance::Clock;
-    auto start = Trace ? Clock::now() : Clock::time_point{};
+    auto start = trace ? Clock::now() : Clock::time_point{};
     // A server master repeats the same immutable emitter set. Until a net
     // read or the first presentation consumer, there are no running sources
     // to advance and no new network fields to publish.
     using Effects = ProjectileRow::Effects;
-    if (!Native || flight_.get().effects != Effects::Published) {
+    if (!native || flight_.get().effects != Effects::Published) {
         if (auto result = tick_effects_(dt); !result)
             return result;
-        if constexpr (Native) {
+        if constexpr (native) {
             auto& effects = flight_.get().effects;
             if (effects == Effects::Pending)
                 effects = Effects::Published;
         }
     }
 
-    if constexpr (Trace)
+    if constexpr (trace)
         performance::duration(performance::Metric::FlightEffects, start, Clock::now());
     // Preserve wire coalescing within a tick, but not across failed dispatches.
     if (collisionEvent_.pull_occurred())

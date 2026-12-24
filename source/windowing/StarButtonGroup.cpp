@@ -53,14 +53,14 @@ std::expected<int, StarException> ButtonGroup::register_button_(ButtonWidget& bu
     }
 
     buttons_.emplace_hint(position, id, owner);
-    if (button.checked)
+    if (button.checked_)
         invalidate_selection_();
     return id;
 }
 
 void ButtonGroup::unregister_button_(ButtonWidget const& button) {
     buttons_.remove(button.buttonGroupId_);
-    if (button.checked) {
+    if (button.checked_) {
         checkedButton_.reset();
         if (selection_ != Selection::Exclusive)
             selection_ = Selection::Dirty;
@@ -80,7 +80,7 @@ std::optional<std::reference_wrapper<ButtonWidget>> ButtonGroup::checked_button(
     if (selection_ == Selection::Dirty) {
         selection_ = Selection::Exclusive;
         for (auto const& [id, link] : buttons_) {
-            if (auto button = link.lock(); button && button->checked) {
+            if (auto button = link.lock(); button && button->checked_) {
                 if (!checkedButton_.expired()) {
                     selection_ = Selection::Multiple;
                     break;
@@ -110,18 +110,18 @@ std::expected<void, StarException> ButtonGroup::select(int id) {
 
 std::expected<void, StarException>
 ButtonGroup::check_(std::shared_ptr<ButtonWidget> const& button) {
-    bool const next = !button->checked;
+    bool const next = !button->checked_;
     if (selection_ == Selection::Exclusive) {
         if (auto previous = checkedButton_.lock())
-            previous->checked = false;
+            previous->checked_ = false;
     } else {
         for (auto const& [id, link] : buttons_) {
             if (auto member = link.lock())
-                member->checked = false;
+                member->checked_ = false;
         }
     }
 
-    button->checked = next;
+    button->checked_ = next;
     checkedButton_ = next ? button : std::weak_ptr<ButtonWidget>{};
     selection_ = Selection::Exclusive;
 

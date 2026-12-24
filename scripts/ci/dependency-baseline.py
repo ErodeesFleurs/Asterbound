@@ -49,7 +49,7 @@ def plan(path):
         }
     else:
         raise ValueError(f"{path}: incomplete plan (missing footer)")
-    direct = sum(p["direct"] for p in packages.values())
+    direct = sum(1 for p in packages.values() if p["direct"])
     return {
         "direct": direct,
         "transitive": len(packages) - direct,
@@ -159,16 +159,15 @@ def main():
     for name, measure in (
         ("plan", plan),
         ("archive", artifact),
-        ("elf", elf),
-        ("nix", nix_package),
+        ("elf", lambda path: elf(path, payload)),
+        ("nix", lambda path: nix_package(path, payload)),
     ):
         paths = getattr(args, name)
         if not paths:
             continue
         if len({path.name for path in paths}) != len(paths):
             parser.error(f"--{name}: duplicate basename")
-        extra = (payload,) if name in ("nix", "elf") else ()
-        report[name] = {path.name: measure(path, *extra) for path in paths}
+        report[name] = {path.name: measure(path) for path in paths}
     if not report:
         parser.error("provide at least one plan, Nix output, ELF file or archive")
     print(json.dumps(report, indent=2, sort_keys=True))

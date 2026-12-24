@@ -137,7 +137,7 @@ TEST(SimulationDifferential, JoinedWavesPublishOnOwnerAndRecoverAfterFailureAndS
 TEST(SimulationDifferential, WorkerWaveStopSkipsUnstartedJobsAndPreservesErrors) {
     enum class Job { Classify, Bounds, Sample, Contacts, Commit, Count };
     constexpr SystemGraph<Job>
-        graph{{Job::Classify, 0, RESOURCES<Resource::Motion>, RESOURCES<Resource::Classification>,
+        GRAPH{{Job::Classify, 0, RESOURCES<Resource::Motion>, RESOURCES<Resource::Classification>,
                WORKER},
               {Job::Bounds, 0, RESOURCES<Resource::Motion>, RESOURCES<Resource::LocalBounds>,
                WORKER},
@@ -149,7 +149,7 @@ TEST(SimulationDifferential, WorkerWaveStopSkipsUnstartedJobsAndPreservesErrors)
                RESOURCES<Resource::Classification, Resource::LocalBounds,
                          Resource::EnvironmentSamples, Resource::ContactCandidates>,
                RESOURCES<Resource::FlightState>}};
-    static_assert(graph.waves == 2 && graph.offsets[1] == 4);
+    static_assert(GRAPH.waves == 2 && GRAPH.offsets[1] == 4);
 
     ExecutionRuntime runtime("wave stop", 1);
     SimulationBatches batches(runtime);
@@ -173,7 +173,7 @@ TEST(SimulationDifferential, WorkerWaveStopSkipsUnstartedJobsAndPreservesErrors)
             }
             return {};
         };
-        auto result = graph.run(batches, compute, stop.get_token());
+        auto result = GRAPH.run(batches, compute, stop.get_token());
         ASSERT_FALSE(result);
         EXPECT_EQ(result.error().what(),
                   StarException(fail ? "worker failure" : "Simulation wave cancelled").what());
@@ -184,7 +184,7 @@ TEST(SimulationDifferential, WorkerWaveStopSkipsUnstartedJobsAndPreservesErrors)
         output.fill(0);
 
         stop = std::stop_source(std::nostopstate);
-        ASSERT_TRUE(graph.run(batches, compute));
+        ASSERT_TRUE(GRAPH.run(batches, compute));
         EXPECT_EQ(published, 10u);
         published = 0;
         output.fill(0);
@@ -194,7 +194,7 @@ TEST(SimulationDifferential, WorkerWaveStopSkipsUnstartedJobsAndPreservesErrors)
     // Pre-start stop must not try to acquire the retired pool.
     std::stop_source stopped;
     stopped.request_stop();
-    auto cancelled = graph.run(
+    auto cancelled = GRAPH.run(
         batches,
         [](Job) -> std::expected<void, StarException> {
             return std::unexpected(StarException("unexpected wave execution"));
@@ -208,7 +208,7 @@ TEST(SimulationDifferential, SparseSystemsJoinBeforePublicationAndKeepGraphError
     enum class Job { Actors, Motion, Damage, Collect, Publish, Count };
     using G = SystemGraph<Job>;
     using R = TickResource;
-    constexpr G graph{{Job::Collect, 0, RESOURCES<R::Spatial>, RESOURCES<R::Entries>, WORKER},
+    constexpr G GRAPH{{Job::Collect, 0, RESOURCES<R::Spatial>, RESOURCES<R::Entries>, WORKER},
                       {Job::Damage, 0, RESOURCES<R::Spatial>, RESOURCES<R::DamageView>, WORKER},
                       {Job::Motion, 0, RESOURCES<R::Motion>, RESOURCES<R::Plans>, WORKER},
                       {Job::Actors, 0, RESOURCES<R::Spatial>, RESOURCES<R::ActorView>, WORKER},
@@ -231,13 +231,13 @@ TEST(SimulationDifferential, SparseSystemsJoinBeforePublicationAndKeepGraphError
         return {};
     };
     constexpr auto BOTH = G::bit(Job::Actors) | G::bit(Job::Damage);
-    auto result = graph.run(batches, execute, {}, BOTH);
+    auto result = GRAPH.run(batches, execute, {}, BOTH);
     ASSERT_FALSE(result);
     EXPECT_EQ(result.error().what(), StarException("damage").what());
     EXPECT_EQ(published, 0u);
     fail = false;
     lanes = {};
-    ASSERT_TRUE(graph.run(batches, execute, {}, BOTH));
+    ASSERT_TRUE(GRAPH.run(batches, execute, {}, BOTH));
     EXPECT_EQ(lanes[std::size_t(Job::Damage)], owner);
     EXPECT_NE(lanes[std::size_t(Job::Actors)], std::thread::id{});
     EXPECT_NE(lanes[std::size_t(Job::Actors)], owner);
@@ -246,9 +246,9 @@ TEST(SimulationDifferential, SparseSystemsJoinBeforePublicationAndKeepGraphError
     ASSERT_TRUE(runtime.finish());
     // Skipping the fork is observable: a retired runtime cannot admit work.
     lanes = {};
-    ASSERT_TRUE(graph.run(batches, execute, {}, G::bit(Job::Motion)));
+    ASSERT_TRUE(GRAPH.run(batches, execute, {}, G::bit(Job::Motion)));
     EXPECT_EQ(lanes[std::size_t(Job::Motion)], owner);
-    ASSERT_TRUE(graph.run(batches, execute, {}, 0));
+    ASSERT_TRUE(GRAPH.run(batches, execute, {}, 0));
     EXPECT_EQ(published, 3u);
 }
 
@@ -876,7 +876,7 @@ LiquidCellEngineParameters special_parameters() {
 std::shared_ptr<DifferentialLiquidBasin> make_flow_basin(int width, int height,
                                                          unsigned variant = 0) {
     auto basin = std::make_shared<DifferentialLiquidBasin>(width, height);
-    auto flow_cell = [&](int x, int y) {
+    auto flowCell = [&](int x, int y) {
         auto liquid = x < width / 2 + static_cast<int>(variant % 3) ? WATER : LAVA;
         auto level =
             0.35f +
@@ -896,13 +896,13 @@ std::shared_ptr<DifferentialLiquidBasin> make_flow_basin(int width, int height,
                 else if ((x + static_cast<int>(variant)) % 3 == 0)
                     basin->cells[index] = CellularLiquidCollisionCell{};
                 else
-                    basin->cells[index] = flow_cell(x, y);
+                    basin->cells[index] = flowCell(x, y);
                 continue;
             }
             if ((x * 7 + y * 11 + static_cast<int>(variant) * 13) % 31 == 0)
                 basin->cells[index] = CellularLiquidCollisionCell{};
             else
-                basin->cells[index] = flow_cell(x, y);
+                basin->cells[index] = flowCell(x, y);
         }
     }
     return basin;
@@ -1365,7 +1365,7 @@ struct ExecutorObservation {
 ExecutorObservation run_executor_scenario(SimulationBatches batches, std::size_t grain,
                                           ExecutorScenario scenario) {
     using P = TickPhase;
-    static constexpr SimulationGraph graph{
+    static constexpr SimulationGraph GRAPH{
         {P::Timers, 0},
         {P::Entities, SimulationGraph::bit(P::Timers)},
         {P::Damage, SimulationGraph::bit(P::Entities)},
@@ -1398,7 +1398,7 @@ ExecutorObservation run_executor_scenario(SimulationBatches batches, std::size_t
         TickContext tickContext(tickIndex + 1, tickIndex + 10, 0.25f);
         failCollision = static_cast<int>(scenario.failCollisionTick) == static_cast<int>(tickIndex);
         auto result =
-            executor.execute(graph, tickContext,
+            executor.execute(GRAPH, tickContext,
                              [&](P phase) -> std::expected<void, StarException> {
                                  observation.phaseCallbacks.push_back(phase);
                                  switch (phase) {

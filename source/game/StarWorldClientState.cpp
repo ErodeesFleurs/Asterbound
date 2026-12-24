@@ -100,17 +100,17 @@ List<RectI> WorldClientState::monitoring_regions(EntityMap const& entityMap) con
     if (visible != RectI())
         regions.push_back(windowRegion);
 
-    auto entity_bounds = [](Entity const& entity) {
+    auto entityBounds = [](Entity const& entity) {
         return RectI::integral(entity.meta_bound_box().translated(entity.position()));
     };
     if (auto player = entityMap.entity(playerId_.get())) {
         // Keep the player's surroundings loaded even while the camera pans away.
-        regions.push_back(RectI::with_center(entity_bounds(*player).center(), windowRegion.size()));
+        regions.push_back(RectI::with_center(entityBounds(*player).center(), windowRegion.size()));
     }
 
     for (auto entityId : clientPresenceEntities_.get()) {
         if (auto entity = entityMap.entity(entityId))
-            regions.push_back(entity_bounds(*entity).padded(presenceEntityMonitoringBorder_));
+            regions.push_back(entityBounds(*entity).padded(presenceEntityMonitoringBorder_));
     }
 
     return regions;

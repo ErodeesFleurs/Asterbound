@@ -447,15 +447,15 @@ class MotionRow {
 
     // Resolve a packed row once per read. Return values only: world calls
     // can repack the pool before the next publication.
-    template <MotionScalar X, MotionScalar Y>
+    template <MotionScalar x, MotionScalar y>
     Vec2F pair_() const {
-        constexpr auto x = std::to_underlying(X);
-        constexpr auto y = std::to_underlying(Y);
+        constexpr auto X = std::to_underlying(x);
+        constexpr auto Y = std::to_underlying(y);
         if (auto local = std::get_if<Local>(&location_))
-            return {local->scalars[x], local->scalars[y]};
+            return {local->scalars[X], local->scalars[Y]};
         auto const& [storage, i] = std::get<Bound>(location_);
         auto const& columns = storage.tile_(i).scalars;
-        return {columns[x][i % 64], columns[y][i % 64]};
+        return {columns[X][i % 64], columns[Y][i % 64]};
     }
 
     struct Contacts {

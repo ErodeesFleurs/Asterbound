@@ -3,13 +3,12 @@
 
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
-
 
 REF = "refs/heads/main"
 SINCE = "2026-11-16T10:00:00Z"
@@ -190,6 +189,7 @@ def main():
                 *extra,
             ],
             env=environment,
+            check=False,
             capture_output=True,
             text=True,
             timeout=30,

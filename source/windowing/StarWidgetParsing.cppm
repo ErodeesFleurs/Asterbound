@@ -52,7 +52,7 @@ protected:
     [[nodiscard]] std::expected<void, StarException> construct_impl(Json const& config,
                                                                     Widget& widget);
     [[nodiscard]] std::expected<WidgetConstructResult, StarException>
-    finish_widget_(std::shared_ptr<Widget> widget, String const& name, Json const& config);
+    finish_widget(std::shared_ptr<Widget> widget, String const& name, Json const& config);
 
     // Parents
     [[nodiscard]] std::expected<WidgetConstructResult, StarException>
@@ -106,12 +106,12 @@ protected:
 
     // Utilities
     [[nodiscard]] std::expected<void, StarException>
-    apply_common_(Widget& widget, Json const& config, bool getChildren = true);
+    apply_common(Widget& widget, Json const& config, bool getChildren = true);
     [[nodiscard]] std::expected<ImageStretchSet, StarException>
     parse_image_stretch_set(Json const& config);
 
     GuiContext& context;
-    std::weak_ptr<Pane> ownerPane_;
+    std::weak_ptr<Pane> ownerPane;
     StringMap<WidgetCallbackFunc> callbacks;
 private:
     [[nodiscard]] std::expected<void, StarException>

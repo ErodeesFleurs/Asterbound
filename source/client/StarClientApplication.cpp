@@ -490,7 +490,7 @@ std::expected<void, StarException> ClientApplication::shutdown() {
     return {};
 }
 
-std::expected<void, StarException> ClientApplication::application_init_() {
+std::expected<void, StarException> ClientApplication::application_init() {
     auto const& appController = app_controller();
     appController->set_cursor_visible(true);
     auto configResult = root_->configuration();
@@ -651,7 +651,7 @@ std::expected<void, StarException> ClientApplication::application_init_() {
     return {};
 }
 
-std::expected<void, StarException> ClientApplication::render_init_() {
+std::expected<void, StarException> ClientApplication::render_init() {
     auto binding = root_->content().pin();
     auto const& renderer = this->renderer();
     if (auto budget =

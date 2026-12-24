@@ -97,7 +97,7 @@ LoungeableObject::create(Root& rootContext, std::shared_ptr<ObjectConfig const> 
     if (!operation1)
         return std::unexpected(std::move(operation1.error()));
     object->interactive.set(true);
-    object->nativeTile_ = true;
+    object->nativeTile = true;
     return object;
 }
 

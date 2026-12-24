@@ -16,14 +16,14 @@ using namespace Star;
 namespace {
 template <typename Owner>
 consteval bool checked_borrows_match_lifetime() {
-    constexpr bool lvalue = std::is_lvalue_reference_v<Owner>;
-    return (requires(Owner&& map) { std::forward<Owner>(map).get(1); } == lvalue) &&
-           (requires(Owner&& map) { std::forward<Owner>(map).find_ref(1); } == lvalue) &&
-           (requires(Owner&& map) { std::forward<Owner>(map).key_at(0); } == lvalue) &&
-           (requires(Owner&& map) { std::forward<Owner>(map).value_at(0); } == lvalue) &&
-           (requires(Owner&& map) { std::forward<Owner>(map).first(); } == lvalue) &&
-           (requires(Owner&& map) { std::forward<Owner>(map).first_key(); } == lvalue) &&
-           (requires(Owner&& map) { std::forward<Owner>(map).first_value(); } == lvalue);
+    constexpr bool LVALUE = std::is_lvalue_reference_v<Owner>;
+    return (requires(Owner&& map) { std::forward<Owner>(map).get(1); } == LVALUE) &&
+           (requires(Owner&& map) { std::forward<Owner>(map).find_ref(1); } == LVALUE) &&
+           (requires(Owner&& map) { std::forward<Owner>(map).key_at(0); } == LVALUE) &&
+           (requires(Owner&& map) { std::forward<Owner>(map).value_at(0); } == LVALUE) &&
+           (requires(Owner&& map) { std::forward<Owner>(map).first(); } == LVALUE) &&
+           (requires(Owner&& map) { std::forward<Owner>(map).first_key(); } == LVALUE) &&
+           (requires(Owner&& map) { std::forward<Owner>(map).first_value(); } == LVALUE);
 }
 
 using BorrowMap = OrderedMap<int, int>;

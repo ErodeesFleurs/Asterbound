@@ -34,11 +34,12 @@ NATIVE_TARGETS = {
 
 
 def timestamp(value):
-    if not isinstance(value, str):
-        raise ValueError("expected an ISO-8601 timestamp")
     try:
-        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
-    except ValueError:
+        # Python before 3.11 requires a numeric UTC offset.
+        if isinstance(value, str) and value.endswith("Z"):
+            value = value[:-1] + "+00:00"
+        parsed = datetime.fromisoformat(value)
+    except (TypeError, ValueError):
         raise ValueError("expected an ISO-8601 timestamp") from None
     if parsed.tzinfo is None or parsed.utcoffset() is None:
         raise ValueError("timestamp must include a timezone")
@@ -47,7 +48,7 @@ def timestamp(value):
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     # Never forward the Authorization header to a redirect target.
-    def redirect_request(self, request, response, code, message, headers, url):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
 
 
@@ -55,17 +56,18 @@ class CacheAPI:
     def __init__(self, repository, token):
         base = os.environ.get("GITHUB_API_URL", "https://api.github.com").rstrip("/")
         parts = urllib.parse.urlsplit(base)
+        hostname = parts.hostname
         try:
             loopback = (
-                parts.hostname == "localhost"
-                or ipaddress.ip_address(parts.hostname).is_loopback
+                hostname == "localhost"
+                or (hostname is not None and ipaddress.ip_address(hostname).is_loopback)
             )
         except ValueError:
             loopback = False
         if (
             parts.scheme != "https"
             and not (parts.scheme == "http" and loopback)
-            or not parts.hostname
+            or not hostname
             or parts.username
             or parts.password
             or parts.query
@@ -112,7 +114,7 @@ class CacheAPI:
             if not isinstance(payload, dict) or not isinstance(
                 payload.get("actions_caches"), list
             ):
-                raise ValueError("cache API returned an invalid cache list")
+                raise TypeError("cache API returned an invalid cache list")
             entries = payload["actions_caches"]
             for entry in entries:
                 if (
@@ -266,6 +268,6 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (ValueError, RuntimeError) as error:
+    except (TypeError, ValueError, RuntimeError) as error:
         print(f"Cache retention failed: {error}", file=sys.stderr)
         sys.exit(1)

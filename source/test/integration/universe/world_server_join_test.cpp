@@ -660,11 +660,11 @@ const GameTestRegistration WORLD_PERMISSION_ADMISSION(
         EXPECT_TRUE(world.connection_has_permission(MAIN, CONTAINER));
         auto check = [&](auto const& packets) {
             ASSERT_EQ(packets.size(), 3u);
-            constexpr std::array expected{CONTAINER, INTERACT, BUILD};
-            for (std::size_t i = 0; i < expected.size(); ++i) {
+            constexpr std::array EXPECTED{CONTAINER, INTERACT, BUILD};
+            for (std::size_t i = 0; i < EXPECTED.size(); ++i) {
                 auto update = as<WorldPermissionsUpdate>(packets[i]);
                 ASSERT_TRUE(update);
-                EXPECT_EQ(update->permission, expected[i]);
+                EXPECT_EQ(update->permission, EXPECTED[i]);
                 EXPECT_EQ(update->hasPermission, i != 1);
             }
         };

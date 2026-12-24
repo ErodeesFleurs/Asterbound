@@ -47,7 +47,7 @@ protected:
     [[nodiscard]] std::expected<void, StarException> render_impl() override;
 private:
     [[nodiscard]] std::expected<void, StarException> set_images_(Json const& images);
-    void reset_pointer_state_() noexcept override;
+    void reset_pointer_state() noexcept override;
 
     mutable std::uint64_t imageRevision_{};
     mutable Vec2U baseSize_{};
@@ -158,7 +158,7 @@ protected:
     draw_children(ChildTraversal& children) override;
 private:
     friend class PaneManager;
-    void reset_focus_state_() noexcept override;
+    void reset_focus_state() noexcept override;
     void end_drag_() noexcept;
     struct Drag {
         GuiDirection direction;

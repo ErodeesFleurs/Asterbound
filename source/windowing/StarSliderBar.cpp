@@ -229,10 +229,10 @@ std::expected<void, StarException> SliderBarWidget::update(float dt) {
     return Widget::update(dt);
 }
 
-void SliderBarWidget::reset_focus_state_() noexcept {
-    Widget::reset_focus_state_();
+void SliderBarWidget::reset_focus_state() noexcept {
+    Widget::reset_focus_state();
     if (drag_) {
-        jog_->reset_pointer_state_();
+        jog_->reset_pointer_state();
         drag_.reset();
     }
 }
@@ -242,7 +242,7 @@ void SliderBarWidget::cancel_drag_() {
         return;
     if (auto pane = window())
         pane->get().remove_focus(*this);
-    reset_focus_state_();
+    reset_focus_state();
 }
 
 std::expected<void, StarException> SliderBarWidget::hide() {

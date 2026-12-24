@@ -317,10 +317,10 @@ TEST(ExecutionScope, ConcurrentStopAndAdmissionCompleteExactlyOnce) {
     auto child = root.child();
     std::atomic<unsigned> deliveries = 0;
     std::barrier race(2);
-    constexpr unsigned count = 128;
+    constexpr unsigned COUNT = 128;
     std::thread producer([&] {
-        for (unsigned i = 0; i < count; ++i) {
-            if (i == count / 2)
+        for (unsigned i = 0; i < COUNT; ++i) {
+            if (i == COUNT / 2)
                 race.arrive_and_wait();
             child.submit(succeed, [&](auto const&, auto const&) { ++deliveries; });
         }
@@ -329,10 +329,10 @@ TEST(ExecutionScope, ConcurrentStopAndAdmissionCompleteExactlyOnce) {
     root.request_stop();
     producer.join();
     ASSERT_TRUE(root.join());
-    EXPECT_EQ(deliveries, count);
+    EXPECT_EQ(deliveries, COUNT);
     auto stats = root.stats();
-    EXPECT_GE(stats.succeeded + stats.stopped, count / 2);
-    EXPECT_LE(stats.succeeded + stats.stopped, count);
+    EXPECT_GE(stats.succeeded + stats.stopped, COUNT / 2);
+    EXPECT_LE(stats.succeeded + stats.stopped, COUNT);
     EXPECT_EQ(stats.pending, 0u);
 }
 

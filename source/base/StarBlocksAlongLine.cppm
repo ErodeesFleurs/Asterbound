@@ -200,7 +200,7 @@ struct GridSpan {
 
 template <block_visitor Visitor>
 std::expected<bool, StarException> walk_tail(GridSpan span, Visitor& visitor) {
-    auto walk_one = [&](int& cell, int last) -> std::expected<bool, StarException> {
+    auto walkOne = [&](int& cell, int last) -> std::expected<bool, StarException> {
         int const step = cell < last ? 1 : -1;
         while (cell != last) {
             cell += step;
@@ -210,7 +210,7 @@ std::expected<bool, StarException> walk_tail(GridSpan span, Visitor& visitor) {
         }
         return true;
     };
-    return span.x != span.endX ? walk_one(span.x, span.endX) : walk_one(span.y, span.endY);
+    return span.x != span.endX ? walkOne(span.x, span.endX) : walkOne(span.y, span.endY);
 }
 
 template <typename Difference, block_visitor Visitor>

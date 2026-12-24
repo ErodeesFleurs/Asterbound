@@ -186,7 +186,7 @@ std::expected<std::shared_ptr<Object>, StarException>
 Object::create(Root& rootContext, std::shared_ptr<ObjectConfig const> config,
                Json const& parameters) {
     auto object = std::make_shared<Object>(ConstructionKey{}, rootContext);
-    object->nativeTile_ = true;
+    object->nativeTile = true;
     if (auto initialized = object->initialize(std::move(config), parameters); !initialized)
         return std::unexpected(std::move(initialized.error()));
     return object;
@@ -354,7 +354,7 @@ std::expected<void, StarException> Object::initialize(std::shared_ptr<ObjectConf
     auto operation4 = netGroup.add_net_element(interactive);
     if (!operation4)
         return std::unexpected(std::move(operation4.error()));
-    auto operation5 = netGroup.add_net_element(materialSpaces);
+    auto operation5 = netGroup.add_net_element(materialSpaces_);
     if (!operation5)
         return std::unexpected(std::move(operation5.error()));
     auto operation6 = netGroup.add_net_element(xTilePosition_);
@@ -835,7 +835,7 @@ std::expected<void, StarException> Object::read_net_state(ByteArray const& data,
     if (!result || damageSources_.pull_updated())
         refresh_damage_emitter_();
     // Even a rejected full read can leave a partially decoded material list.
-    if (!result || materialSpaces.pull_updated() || xTilePosition_.pull_updated() ||
+    if (!result || materialSpaces_.pull_updated() || xTilePosition_.pull_updated() ||
         yTilePosition_.pull_updated())
         footprint_changed();
     return result;
@@ -907,13 +907,13 @@ List<Vec2I> Object::spaces() const {
 }
 
 void Object::set_material_spaces_(List<MaterialSpace> const& spaces) {
-    materialSpaces.set(spaces);
-    if (materialSpaces.pull_updated())
+    materialSpaces_.set(spaces);
+    if (materialSpaces_.pull_updated())
         footprint_changed();
 }
 
 List<MaterialSpace> Object::material_spaces() const {
-    return materialSpaces.get();
+    return materialSpaces_.get();
 }
 
 List<Vec2I> Object::roots() const {
@@ -968,7 +968,7 @@ void Object::ObjectEmission::advance(float dt) {
 }
 
 bool Object::native_tile_ready_() const {
-    return nativeTile_ && !config_->animationConfig && scriptComponent.scripts().empty();
+    return nativeTile && !config_->animationConfig && scriptComponent.scripts().empty();
 }
 
 std::expected<void, StarException> Object::tick_master_(float dt, bool native) {

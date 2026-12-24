@@ -145,11 +145,11 @@ std::expected<void, StarException> apply_button_images(ButtonWidget& button, Jso
     auto object = images.object_ref();
     if (!object)
         return std::unexpected(std::move(object.error()));
-    constexpr std::array<std::string_view, 4> keys{"base", "hover", "pressed", "disabled"};
+    constexpr std::array<std::string_view, 4> KEYS{"base", "hover", "pressed", "disabled"};
     String empty;
     std::array fields{std::cref(empty), std::cref(empty), std::cref(empty), std::cref(empty)};
-    for (std::size_t i = 0; i < keys.size(); ++i) {
-        auto field = object->get().find_ref(keys[i]);
+    for (std::size_t i = 0; i < KEYS.size(); ++i) {
+        auto field = object->get().find_ref(KEYS[i]);
         if (!field) {
             if (!i)
                 return std::unexpected(GuiException("Missing base button image"));
@@ -1195,16 +1195,16 @@ make_widget_callbacks(GuiContext& context, Widget& widget, std::shared_ptr<GuiRe
                           if (!object)
                               return std::unexpected(std::move(object.error()));
                           static constexpr std::array
-                              fields{std::pair{"durability", &ItemSlotWidget::show_durability},
+                              FIELDS{std::pair{"durability", &ItemSlotWidget::show_durability},
                                      std::pair{"count", &ItemSlotWidget::show_count},
                                      std::pair{"secondaryIcon",
                                                &ItemSlotWidget::show_secondary_icon},
                                      std::pair{"highlight",
                                                &ItemSlotWidget::set_highlight_enabled}};
-                          std::array<std::optional<bool>, fields.size()> flags{};
-                          for (std::size_t i = 0; i < fields.size(); ++i) {
+                          std::array<std::optional<bool>, FIELDS.size()> flags{};
+                          for (std::size_t i = 0; i < FIELDS.size(); ++i) {
                               auto field =
-                                  object->get().find_ref(std::string_view(fields[i].first));
+                                  object->get().find_ref(std::string_view(FIELDS[i].first));
                               if (!field)
                                   continue;
                               auto value = field->get().as<bool>();
@@ -1219,9 +1219,9 @@ make_widget_callbacks(GuiContext& context, Widget& widget, std::shared_ptr<GuiRe
                                   return std::unexpected(std::move(position.error()));
                               slot.set_count_position(std::move(*position));
                           }
-                          for (std::size_t i = 0; i < fields.size(); ++i)
+                          for (std::size_t i = 0; i < FIELDS.size(); ++i)
                               if (flags[i])
-                                  std::invoke(fields[i].second, slot, *flags[i]);
+                                  std::invoke(FIELDS[i].second, slot, *flags[i]);
                           return {};
                       });
         !registered)

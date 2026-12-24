@@ -1496,10 +1496,10 @@ TEST(LuaTest, NumericCallbackPreservesIntegerPrecisionAndCheckedCoercion) {
     ASSERT_TRUE(context->set_callbacks("native", callbacks));
 
     // Just above the midpoint between adjacent floats, but below a double ULP.
-    constexpr LuaInt large = (LuaInt{1} << 54) + (LuaInt{1} << 30) + 1;
+    constexpr LuaInt LARGE = (LuaInt{1} << 54) + (LuaInt{1} << 30) + 1;
     auto rounded = context->eval<float>("native.convert(7, 0x40000040000001)");
     ASSERT_TRUE(rounded);
-    EXPECT_EQ(*rounded, static_cast<float>(large));
+    EXPECT_EQ(*rounded, static_cast<float>(LARGE));
     auto coerced = context->eval<float>("native.convert(7.9, '2.5')");
     ASSERT_TRUE(coerced);
     EXPECT_EQ(*coerced, 2.5f);

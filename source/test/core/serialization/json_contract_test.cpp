@@ -172,11 +172,11 @@ struct DerivedTable : SchemaTable {
 };
 
 // Require constant evaluation, not just a well-formed call to the factory.
-template <bool Duplicate>
+template <bool duplicate>
 concept valid_schema_keys = requires {
     typename std::bool_constant<(static_cast<void>(
                                      json_schema(json_fields::required("key", &SchemaRange::low),
-                                                 json_fields::defaulted(Duplicate ? "key" : "other",
+                                                 json_fields::defaulted(duplicate ? "key" : "other",
                                                                         &SchemaRange::high, 0))),
                                  true)>;
 };

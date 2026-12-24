@@ -522,18 +522,18 @@ void TextBoxWidget::set_prev_focus(std::optional<String> prevFocus) {
     prevFocus_ = std::move(prevFocus);
 }
 
-void TextBoxWidget::reset_pointer_state_() noexcept {
+void TextBoxWidget::reset_pointer_state() noexcept {
     isHover_ = false;
     isPressed_ = false;
 }
 
-void TextBoxWidget::reset_focus_state_() noexcept {
-    Widget::reset_focus_state_();
+void TextBoxWidget::reset_focus_state() noexcept {
+    Widget::reset_focus_state();
     repeatCode_ = SpecialRepeatKeyCodes::None;
 }
 
 std::expected<void, StarException> TextBoxWidget::cancel_pointer_input() {
-    reset_pointer_state_();
+    reset_pointer_state();
     return Widget::cancel_pointer_input();
 }
 
@@ -546,7 +546,7 @@ std::expected<void, StarException> TextBoxWidget::mouse_over() {
 }
 
 std::expected<void, StarException> TextBoxWidget::mouse_out() {
-    reset_pointer_state_();
+    reset_pointer_state();
     return Widget::mouse_out();
 }
 

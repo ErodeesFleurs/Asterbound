@@ -80,8 +80,8 @@ protected:
     [[nodiscard]] std::expected<void, StarException> get_audio_data(std::span<std::int16_t> stream,
                                                                     std::size_t len) override;
 private:
-    [[nodiscard]] std::expected<void, StarException> application_init_() override;
-    [[nodiscard]] std::expected<void, StarException> render_init_() override;
+    [[nodiscard]] std::expected<void, StarException> application_init() override;
+    [[nodiscard]] std::expected<void, StarException> render_init() override;
 
     enum class MainAppState {
         Quit,

@@ -127,8 +127,8 @@ public:
         return gpuTimingEnabled_;
     }
 protected:
-    [[nodiscard]] virtual std::expected<void, StarException> application_init_();
-    [[nodiscard]] virtual std::expected<void, StarException> render_init_();
+    [[nodiscard]] virtual std::expected<void, StarException> application_init();
+    [[nodiscard]] virtual std::expected<void, StarException> render_init();
 private:
     std::shared_ptr<ApplicationController> appController_;
     std::shared_ptr<Renderer> renderer_;

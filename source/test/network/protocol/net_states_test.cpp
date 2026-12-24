@@ -35,18 +35,18 @@ static_assert(!std::is_move_assignable_v<NetElementTop<NetElementFloat>>);
 
 namespace {
 template <typename Map>
-concept CanGetNetValue = requires(Map&& map) { std::forward<Map>(map).get(7); };
+concept can_get_net_value = requires(Map&& map) { std::forward<Map>(map).get(7); };
 template <typename Map>
-concept CanFindNetValue = requires(Map&& map) { std::forward<Map>(map).find_ref(7); };
+concept can_find_net_value = requires(Map&& map) { std::forward<Map>(map).find_ref(7); };
 template <typename Map>
-concept CanBorrowNetMap = requires(Map&& map) { std::forward<Map>(map).base_map(); };
+concept can_borrow_net_map = requires(Map&& map) { std::forward<Map>(map).base_map(); };
 
 template <typename Map>
 constexpr bool SAFE_NET_BORROWS =
-    CanGetNetValue<Map&> && CanGetNetValue<Map const&> && !CanGetNetValue<Map> &&
-    !CanGetNetValue<Map const> && CanFindNetValue<Map&> && CanFindNetValue<Map const&> &&
-    !CanFindNetValue<Map> && !CanFindNetValue<Map const> && CanBorrowNetMap<Map&> &&
-    CanBorrowNetMap<Map const&> && !CanBorrowNetMap<Map> && !CanBorrowNetMap<Map const>;
+    can_get_net_value<Map&> && can_get_net_value<Map const&> && !can_get_net_value<Map> &&
+    !can_get_net_value<Map const> && can_find_net_value<Map&> && can_find_net_value<Map const&> &&
+    !can_find_net_value<Map> && !can_find_net_value<Map const> && can_borrow_net_map<Map&> &&
+    can_borrow_net_map<Map const&> && !can_borrow_net_map<Map> && !can_borrow_net_map<Map const>;
 
 static_assert(SAFE_NET_BORROWS<NetElementMap<int, int>>);
 static_assert(SAFE_NET_BORROWS<NetElementHashMap<int, int>>);

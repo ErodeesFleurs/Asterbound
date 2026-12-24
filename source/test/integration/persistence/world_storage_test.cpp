@@ -234,17 +234,17 @@ lifecycle_far_fresh_sector(WorldStorage& storage, List<WorldStorage::Sector> con
     auto size = tiles->size();
     auto columns = (size[0] + WORLD_SECTOR_SIZE - 1) / WORLD_SECTOR_SIZE;
     auto rows = (size[1] + WORLD_SECTOR_SIZE - 1) / WORLD_SECTOR_SIZE;
-    auto horizontal_distance = [columns](WorldStorage::Sector const& left,
-                                         WorldStorage::Sector const& right) {
+    auto horizontalDistance = [columns](WorldStorage::Sector const& left,
+                                        WorldStorage::Sector const& right) {
         auto lx = static_cast<std::uint64_t>(left[0]);
         auto rx = static_cast<std::uint64_t>(right[0]);
         auto dx = lx > rx ? lx - rx : rx - lx;
         return static_cast<unsigned>(
             std::min<std::uint64_t>(dx, static_cast<std::uint64_t>(columns) - dx));
     };
-    auto distance_squared = [&](WorldStorage::Sector const& left,
-                                WorldStorage::Sector const& right) {
-        auto dx = horizontal_distance(left, right);
+    auto distanceSquared = [&](WorldStorage::Sector const& left,
+                               WorldStorage::Sector const& right) {
+        auto dx = horizontalDistance(left, right);
         auto ly = static_cast<std::uint64_t>(left[1]);
         auto ry = static_cast<std::uint64_t>(right[1]);
         auto dy = ly > ry ? ly - ry : ry - ly;
@@ -259,9 +259,9 @@ lifecycle_far_fresh_sector(WorldStorage& storage, List<WorldStorage::Sector> con
                 continue;
             unsigned nearest = std::numeric_limits<unsigned>::max();
             for (auto const& other : occupied)
-                nearest = std::min(nearest, distance_squared(sector, other));
+                nearest = std::min(nearest, distanceSquared(sector, other));
             if (avoid)
-                nearest = std::min(nearest, distance_squared(sector, *avoid));
+                nearest = std::min(nearest, distanceSquared(sector, *avoid));
             if (!best || nearest > bestDistance) {
                 best = sector;
                 bestDistance = nearest;

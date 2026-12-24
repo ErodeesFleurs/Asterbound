@@ -825,32 +825,32 @@ const GameTestRegistration STATUS_EFFECT_DRAWABLE_LAYERS(
         wrap(**monster);
         wrap(player);
 
-        constexpr std::array rules{NetCompatibilityRules(LEGACY_VERSION),
+        constexpr std::array RULES{NetCompatibilityRules(LEGACY_VERSION),
                                    NetCompatibilityRules(18u), NetCompatibilityRules(19u),
                                    NetCompatibilityRules(21u)};
-        std::array<std::shared_ptr<Player>, rules.size()> remotes;
-        std::array<std::uint64_t, rules.size()> versions{};
+        std::array<std::shared_ptr<Player>, RULES.size()> remotes;
+        std::array<std::uint64_t, RULES.size()> versions{};
         auto cleanup = make_scope_exit([&] {
             for (auto const& remote : remotes)
                 if (remote)
                     EXPECT_TRUE(remote->uninit());
         });
-        for (std::size_t i = 0; i < rules.size(); ++i) {
-            auto stored = player.net_store(rules[i]);
+        for (std::size_t i = 0; i < RULES.size(); ++i) {
+            auto stored = player.net_store(RULES[i]);
             ASSERT_TRUE(stored);
-            auto loaded = setup.factory->net_load_player(*stored, rules[i]);
+            auto loaded = setup.factory->net_load_player(*stored, RULES[i]);
             ASSERT_TRUE(loaded) << loaded.error().what();
             remotes[i] = *loaded;
             ASSERT_TRUE(remotes[i]->init(*setup.world, 101 + i, EntityMode::Slave));
         }
         auto replicate = [&](bool withLegacyEffect) {
-            for (std::size_t i = 0; i < rules.size(); ++i) {
-                SCOPED_TRACE(rules[i].version());
-                auto packet = player.write_net_state(versions[i], rules[i]);
+            for (std::size_t i = 0; i < RULES.size(); ++i) {
+                SCOPED_TRACE(RULES[i].version());
+                auto packet = player.write_net_state(versions[i], RULES[i]);
                 ASSERT_TRUE(packet) << packet.error().what();
                 versions[i] = packet->second;
-                ASSERT_TRUE(remotes[i]->read_net_state(packet->first, 0.f, rules[i]));
-                auto expected = rules[i].version() < 19 ? "RBBF" : "BBRF";
+                ASSERT_TRUE(remotes[i]->read_net_state(packet->first, 0.f, RULES[i]));
+                auto expected = RULES[i].version() < 19 ? "RBBF" : "BBRF";
                 check(*remotes[i], std::string(expected) + (withLegacyEffect ? "BBF" : ""));
             }
         };

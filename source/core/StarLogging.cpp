@@ -254,9 +254,9 @@ std::expected<void, StarException> Logger::log_exception(LogLevel level, std::st
                                       Star::exception_summary(diagnostic));
     constexpr std::size_t MAX_ENTITY_REPORT = 8192;
     if ((summary->entity || summary->triggers) && message.size() > MAX_ENTITY_REPORT) {
-        constexpr std::string_view suffix = "\n  ... truncated; see Debug details";
-        message.resize(ExceptionSummary::prefix(message, MAX_ENTITY_REPORT - suffix.size()).size());
-        message.append(suffix);
+        constexpr std::string_view SUFFIX = "\n  ... truncated; see Debug details";
+        message.resize(ExceptionSummary::prefix(message, MAX_ENTITY_REPORT - SUFFIX.size()).size());
+        message.append(SUFFIX);
     }
     auto result = dispatch_locked_(*sinks, level, message);
     // A summary callback can enable or disable details on the retained snapshot.

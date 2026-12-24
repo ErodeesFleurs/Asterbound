@@ -738,9 +738,9 @@ std::expected<LuaTable, StarException> EntityQuery::run(World& world, LuaEngine&
 
     // Line traversal checks every live bound before filtering, even for actors.
     // Only the actor view itself can discharge a complete creature mask.
-    constexpr bool typedActor = std::same_as<EntityT, Monster> || std::same_as<EntityT, Npc> ||
-                                std::same_as<EntityT, Player>;
-    bool const actorView = !lineQuery && (typedActor || (actorsOnly && !selector));
+    constexpr bool TYPED_ACTOR = std::same_as<EntityT, Monster> || std::same_as<EntityT, Npc> ||
+                                 std::same_as<EntityT, Player>;
+    bool const actorView = !lineQuery && (TYPED_ACTOR || (actorsOnly && !selector));
     if (actorView && includedTypes && (*includedTypes)[std::to_underlying(EntityType::Monster)] &&
         (*includedTypes)[std::to_underlying(EntityType::Npc)] &&
         (*includedTypes)[std::to_underlying(EntityType::Player)])

@@ -2311,10 +2311,9 @@ const GameTestRegistration LIQUID_PARALLEL_PARITY(
         for (int height : {24, 64}) {
             SCOPED_TRACE(height);
             constexpr int WIDTH = 64;
-            int const HEIGHT = height;
             auto makeBasin = [&] {
-                auto basin = std::make_shared<ParityLiquidBasin>(WIDTH, HEIGHT);
-                for (int y = 0; y < HEIGHT; ++y) {
+                auto basin = std::make_shared<ParityLiquidBasin>(WIDTH, height);
+                for (int y = 0; y < height; ++y) {
                     for (int x = 0; x < WIDTH; ++x) {
                         auto index = static_cast<std::size_t>(y * WIDTH + x);
                         if (y == 0) {
@@ -2348,7 +2347,7 @@ const GameTestRegistration LIQUID_PARALLEL_PARITY(
                                                       128);
             serialEngine.set_liquid_tick_delta(*lava, 2);
             parallelEngine.set_liquid_tick_delta(*lava, 2);
-            auto region = RectI(0, 1, WIDTH, HEIGHT);
+            auto region = RectI(0, 1, WIDTH, height);
             for (unsigned tick = 0; tick < 8; ++tick) {
                 SCOPED_TRACE(tick);
                 serialEngine.visit_region(region);
@@ -2450,7 +2449,7 @@ const GameTestRegistration LIQUID_PARALLEL_ORDERED_PRESSURE(
         };
         // Each cell has collisions above, below and on both sides, so the
         // limit phase computes ordered_max(pressure, ordered_min(level, 1)).
-        std::array CASES{
+        std::array cases{
             Case{NAN_A, 0.5f, NAN_A},
             // A NaN level can clear the liquid at publication. Exercise NaN
             // payloads on pressure, which survives the entire tick.
@@ -2467,7 +2466,7 @@ const GameTestRegistration LIQUID_PARALLEL_ORDERED_PRESSURE(
         auto makeBasin = [&] {
             auto basin = std::make_shared<ParityLiquidBasin>(WIDTH, 1);
             for (int x = 0; x < WIDTH; x += 2) {
-                auto const& value = CASES[static_cast<std::size_t>(x / 2) % CASES.size()];
+                auto const& value = cases[static_cast<std::size_t>(x / 2) % cases.size()];
                 basin->cells[static_cast<std::size_t>(x)] =
                     CellularLiquidFlowCell<LiquidId>{*water, value.level, value.pressure};
                 basin->cells[static_cast<std::size_t>(x + 1)] = CellularLiquidCollisionCell{};
@@ -2496,7 +2495,7 @@ const GameTestRegistration LIQUID_PARALLEL_ORDERED_PRESSURE(
                 serialBasin->cells[static_cast<std::size_t>(x)]);
             auto const& parallelCell = std::get<CellularLiquidFlowCell<LiquidId>>(
                 parallelBasin->cells[static_cast<std::size_t>(x)]);
-            auto const& value = CASES[static_cast<std::size_t>(x / 2) % CASES.size()];
+            auto const& value = cases[static_cast<std::size_t>(x / 2) % cases.size()];
             EXPECT_EQ(serialCell.liquid, *water) << x;
             EXPECT_EQ(std::bit_cast<std::uint32_t>(serialCell.pressure),
                       std::bit_cast<std::uint32_t>(value.expectedPressure))

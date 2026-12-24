@@ -17,20 +17,20 @@ std::expected<void, StarException> Application::startup(StringList const&) {
 std::expected<void, StarException>
 Application::initialize_application(std::shared_ptr<ApplicationController> appController) {
     appController_ = std::move(appController);
-    return application_init_();
+    return application_init();
 }
 
 std::expected<void, StarException>
 Application::initialize_renderer(std::shared_ptr<Renderer> renderer) {
     renderer_ = std::move(renderer);
-    return render_init_();
+    return render_init();
 }
 
-std::expected<void, StarException> Application::application_init_() {
+std::expected<void, StarException> Application::application_init() {
     return {};
 }
 
-std::expected<void, StarException> Application::render_init_() {
+std::expected<void, StarException> Application::render_init() {
     return {};
 }
 

@@ -1127,10 +1127,12 @@ const GameTestRegistration STATUS_DURATION_LIMITS(
                                      NetElementVersion clock;
                                      status.init_net_version(std::cref(clock));
                                      clock.increment();
-                                     constexpr auto nan = std::numeric_limits<float>::quiet_NaN();
-                                     constexpr auto inf = std::numeric_limits<float>::infinity();
-                                     constexpr auto boundary = 0x1p63f * 0.01f;
-                                     ASSERT_TRUE(status.add_ephemeral_effect({"lease", nan}, 31));
+                                     constexpr auto QUIET_NAN =
+                                         std::numeric_limits<float>::quiet_NaN();
+                                     constexpr auto INF = std::numeric_limits<float>::infinity();
+                                     constexpr auto BOUNDARY = 0x1p63f * 0.01f;
+                                     ASSERT_TRUE(
+                                         status.add_ephemeral_effect({"lease", QUIET_NAN}, 31));
                                      EXPECT_FALSE(status.unique_status_effect_active("lease"));
                                      ASSERT_TRUE(status.add_ephemeral_effect({"lease", {}}, 32));
                                      auto saved = status.disk_store();
@@ -1138,14 +1140,14 @@ const GameTestRegistration STATUS_DURATION_LIMITS(
                                      auto entries = saved->get<JsonArray>("ephemeralEffects");
                                      ASSERT_TRUE(entries && entries->size() == 1);
                                      auto duration = entries->front().get<float>("duration");
-                                     ASSERT_TRUE(duration && *duration > 0 && *duration < boundary);
+                                     ASSERT_TRUE(duration && *duration > 0 && *duration < BOUNDARY);
                                      ASSERT_TRUE(status.disk_load(*saved));
                                      EXPECT_EQ(status.remove_ephemeral_effect("lease"), true);
                                      ASSERT_TRUE(status.disk_load(
                                          JsonObject{{"statusProperties", JsonObject{}},
                                                     {"ephemeralEffects",
                                                      JsonArray{JsonObject{{"effect", "lease"},
-                                                                          {"duration", inf}}}}}));
+                                                                          {"duration", INF}}}}}));
                                      ASSERT_FALSE(sink->messages.empty());
                                      EXPECT_TRUE(sink->messages.back().contains("diskLoad"))
                                          << sink->messages.back();
@@ -1178,11 +1180,12 @@ const GameTestRegistration STATUS_DURATION_LIMITS(
                                      exchange({}, 1.0f);
                                      auto replace = clock.increment();
                                      ASSERT_EQ(status.remove_ephemeral_effect("lease"), true);
-                                     ASSERT_TRUE(status.add_ephemeral_effect({"lease", -inf}, 33));
+                                     ASSERT_TRUE(status.add_ephemeral_effect({"lease", -INF}, 33));
                                      exchange(replace, 0.0f);
                                      auto renew = clock.increment();
                                      ASSERT_TRUE(status.add_ephemeral_effect({"lease", 4}, 34));
-                                     ASSERT_TRUE(status.add_ephemeral_effect({"lease", nan}, 35));
+                                     ASSERT_TRUE(
+                                         status.add_ephemeral_effect({"lease", QUIET_NAN}, 35));
                                      auto unchanged = status.disk_store();
                                      ASSERT_TRUE(unchanged);
                                      EXPECT_EQ(unchanged->query("ephemeralEffects[0].duration"),
@@ -1190,7 +1193,7 @@ const GameTestRegistration STATUS_DURATION_LIMITS(
                                      auto before = sink->messages.size();
                                      for (int i = 0; i != 3; ++i)
                                          ASSERT_TRUE(
-                                             status.add_ephemeral_effect({"lease", boundary}, 36));
+                                             status.add_ephemeral_effect({"lease", BOUNDARY}, 36));
                                      ASSERT_EQ(sink->messages.size(), before + 1);
                                      auto const& warning = sink->messages.back();
                                      for (auto field :
@@ -1202,13 +1205,13 @@ const GameTestRegistration STATUS_DURATION_LIMITS(
                                      exchange(renew, 1.0f);
                                      auto add = clock.increment();
                                      ASSERT_EQ(status.remove_ephemeral_effect("lease"), true);
-                                     ASSERT_TRUE(status.add_ephemeral_effect({"lease", inf}, 37));
+                                     ASSERT_TRUE(status.add_ephemeral_effect({"lease", INF}, 37));
                                      exchange(add, 1.0f);
                                      exchange({}, 1.0f);
                                      ASSERT_TRUE(
                                          status.add_persistent_effect("equipment",
                                                                       UniqueStatusEffect("lease")));
-                                     ASSERT_TRUE(status.add_ephemeral_effect({"lease", inf}));
+                                     ASSERT_TRUE(status.add_ephemeral_effect({"lease", INF}));
                                      EXPECT_EQ(status.remove_ephemeral_effect("lease"), false);
                                  });
     });

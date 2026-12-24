@@ -14,7 +14,7 @@ Outputs .material.patch files for human review before applying.
 import json
 import sys
 from pathlib import Path
-from typing import Dict, Any, Optional
+from typing import Any
 
 # Reference optical classes from OpenStarbound PR #698
 OPTICAL_CLASSES = {
@@ -81,7 +81,7 @@ OPTICAL_CLASSES = {
 }
 
 
-def classify_material(config: Dict[str, Any]) -> tuple[str, Dict[str, Any]]:
+def classify_material(config: dict[str, Any]) -> tuple[str, dict[str, Any]]:
     """Classify a material and return suggested optical properties."""
     name = config.get("materialName", "").lower()
     render_params = config.get("renderParameters", {})
@@ -148,12 +148,12 @@ def classify_material(config: Dict[str, Any]) -> tuple[str, Dict[str, Any]]:
 
 def process_material_file(
     material_path: Path, output_dir: Path, dry_run: bool = False
-) -> Optional[str]:
+) -> str | None:
     """Process a single .material file and generate patch if needed."""
     try:
         with open(material_path, "r", encoding="utf-8") as f:
             config = json.load(f)
-    except Exception as e:
+    except (OSError, ValueError, RecursionError) as e:
         return f"ERROR: {material_path}: {e}"
 
     # Skip if already has optical properties
@@ -216,7 +216,7 @@ def main():
         else:
             results["skipped"] += 1
 
-    print(f"\n=== Summary ===")
+    print("\n=== Summary ===")
     print(f"Classified: {results['classified']}")
     print(f"Skipped (already has optical properties): {results['skipped']}")
     print(f"Errors: {results['errors']}")

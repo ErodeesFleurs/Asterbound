@@ -102,45 +102,45 @@ protected:
         // main() supplies an owned TMPDIR for the staged helper and rendezvous files.
         auto path = (fs::path(std::getenv("TMPDIR")) / "case-XXXXXX").native();
         ASSERT_NE(mkdtemp(path.data()), nullptr);
-        directory_ = std::move(path);
+        directory = std::move(path);
     }
 
     void TearDown() override {
-        update_.shutdown();
+        update.shutdown();
         gShortCommit = false;
-        if (!directory_.empty()) {
+        if (!directory.empty()) {
             // Unblock an owned helper even if an assertion aborted a test early.
             for (auto gate : {"continue", "finish"}) {
-                if (!fs::exists(directory_ / gate))
-                    publish(directory_ / gate);
+                if (!fs::exists(directory / gate))
+                    publish(directory / gate);
             }
         }
     }
 
     void start(std::string_view scenario) {
-        update_.capture_launch({"--pipe-fixture", directory_.native(), std::string(scenario)});
-        ASSERT_EQ(update_.state(), State::Ready);
-        ASSERT_FALSE(update_.poll());
-        update_.start("9.9.9");
-        ASSERT_EQ(update_.state(), State::Preparing);
+        update.capture_launch({"--pipe-fixture", directory.native(), std::string(scenario)});
+        ASSERT_EQ(update.state(), State::Ready);
+        ASSERT_FALSE(update.poll());
+        update.start("9.9.9");
+        ASSERT_EQ(update.state(), State::Preparing);
     }
 
     bool poll_until_file(char const* name) {
         return wait_until([&] {
-            EXPECT_FALSE(update_.poll());
-            return fs::exists(directory_ / name);
+            EXPECT_FALSE(update.poll());
+            return fs::exists(directory / name);
         });
     }
 
     bool poll_until_state(State expected) {
         return wait_until([&] {
-            EXPECT_FALSE(update_.poll());
-            return update_.state() == expected;
+            EXPECT_FALSE(update.poll());
+            return update.state() == expected;
         });
     }
 
-    StandaloneUpdate update_;
-    fs::path directory_;
+    StandaloneUpdate update;
+    fs::path directory;
 };
 }  // namespace
 
@@ -154,16 +154,16 @@ extern "C" size_t __wrap_SDL_WriteIO(SDL_IOStream* stream, void const* bytes, si
 TEST_F(StandaloneUpdatePipe, CommitsSplitReadyWithoutWaitingForHelper) {
     ASSERT_NO_FATAL_FAILURE(start("split"));
     ASSERT_TRUE(poll_until_file("prefix-consumed"));
-    EXPECT_EQ(update_.state(), State::Preparing);
-    EXPECT_FALSE(update_.poll());  // No remaining bytes, but the output pipe is still open.
-    ASSERT_TRUE(publish(directory_ / "continue"));
-    ASSERT_TRUE(wait_until([&] { return update_.poll(); }));
-    EXPECT_EQ(update_.state(), State::Restarting);
-    ASSERT_TRUE(wait_until([&] { return fs::exists(directory_ / "command"); }));
-    EXPECT_EQ(read_report(directory_ / "command"), COMMIT);
-    EXPECT_FALSE(fs::exists(directory_ / "timed-out"));
-    ASSERT_TRUE(publish(directory_ / "finish"));
-    EXPECT_TRUE(wait_until([&] { return fs::exists(directory_ / "done"); }));
+    EXPECT_EQ(update.state(), State::Preparing);
+    EXPECT_FALSE(update.poll());  // No remaining bytes, but the output pipe is still open.
+    ASSERT_TRUE(publish(directory / "continue"));
+    ASSERT_TRUE(wait_until([&] { return update.poll(); }));
+    EXPECT_EQ(update.state(), State::Restarting);
+    ASSERT_TRUE(wait_until([&] { return fs::exists(directory / "command"); }));
+    EXPECT_EQ(read_report(directory / "command"), COMMIT);
+    EXPECT_FALSE(fs::exists(directory / "timed-out"));
+    ASSERT_TRUE(publish(directory / "finish"));
+    EXPECT_TRUE(wait_until([&] { return fs::exists(directory / "done"); }));
 }
 
 TEST_F(StandaloneUpdatePipe, FailsOnHelperExitBeforeReady) {
@@ -174,19 +174,19 @@ TEST_F(StandaloneUpdatePipe, FailsOnHelperExitBeforeReady) {
 TEST_F(StandaloneUpdatePipe, DoesNotCommitAnUnterminatedReady) {
     ASSERT_NO_FATAL_FAILURE(start("partial"));
     ASSERT_TRUE(poll_until_file("prefix-consumed"));
-    EXPECT_EQ(update_.state(), State::Preparing);
-    ASSERT_TRUE(publish(directory_ / "continue"));
+    EXPECT_EQ(update.state(), State::Preparing);
+    ASSERT_TRUE(publish(directory / "continue"));
     EXPECT_TRUE(poll_until_state(State::Failed));
 }
 
 TEST_F(StandaloneUpdatePipe, CancelClosesInputWithoutAnotherPoll) {
     ASSERT_NO_FATAL_FAILURE(start("cancel"));
     ASSERT_TRUE(poll_until_file("reading"));
-    update_.cancel();
-    EXPECT_EQ(update_.state(), State::Cancelling);
-    ASSERT_TRUE(wait_until([&] { return fs::exists(directory_ / "command"); }));
-    EXPECT_TRUE(read_report(directory_ / "command").empty());
-    ASSERT_TRUE(publish(directory_ / "finish"));
+    update.cancel();
+    EXPECT_EQ(update.state(), State::Cancelling);
+    ASSERT_TRUE(wait_until([&] { return fs::exists(directory / "command"); }));
+    EXPECT_TRUE(read_report(directory / "command").empty());
+    ASSERT_TRUE(publish(directory / "finish"));
     EXPECT_TRUE(poll_until_state(State::Ready));
 }
 
@@ -194,8 +194,8 @@ TEST_F(StandaloneUpdatePipe, PartialCommitDoesNotAuthorizeExit) {
     ASSERT_NO_FATAL_FAILURE(start("short"));
     gShortCommit = true;
     ASSERT_TRUE(poll_until_state(State::Failed));
-    ASSERT_TRUE(fs::exists(directory_ / "command"));
-    EXPECT_EQ(read_report(directory_ / "command"), "COM");
+    ASSERT_TRUE(fs::exists(directory / "command"));
+    EXPECT_EQ(read_report(directory / "command"), "COM");
 }
 
 int main(int argc, char** argv) {

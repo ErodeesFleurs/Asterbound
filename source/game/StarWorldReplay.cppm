@@ -294,9 +294,6 @@ struct ReplayReader {
     [[nodiscard]] std::size_t count(std::size_t minimumBytes) const {
         return minimumBytes ? remaining() / minimumBytes : remaining();
     }
-    void requireEnd() const {
-        // Callers inspect at_end through this expected-returning helper.
-    }
     [[nodiscard]] std::expected<void, StarException> end() const {
         if (remaining() != 0)
             return std::unexpected(StarException("World replay contains trailing bytes"));
@@ -304,7 +301,7 @@ struct ReplayReader {
     }
 };
 
-template <typename T, bool IsEnum = std::is_enum_v<T>>
+template <typename T, bool isEnum = std::is_enum_v<T>>
 struct ReplayRawType {
     using type = T;
 };

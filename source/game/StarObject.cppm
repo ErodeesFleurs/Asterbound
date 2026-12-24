@@ -264,7 +264,7 @@ protected:
     friend class ObjectDatabase;
     explicit Object(Root& rootContext);
     // Opt in only in factories whose concrete type inherits both tick hooks.
-    bool nativeTile_ = false;
+    bool nativeTile = false;
     [[nodiscard]] std::expected<void, StarException>
     initialize(std::shared_ptr<ObjectConfig const> config, Json const& parameters);
 
@@ -296,7 +296,7 @@ private:
     bool native_tile_ready_() const;
     [[nodiscard]] std::expected<void, StarException> tick_master_(float dt, bool native);
     bool multiFrame_ = false;
-    NetElementData<List<MaterialSpace>> materialSpaces;
+    NetElementData<List<MaterialSpace>> materialSpaces_;
     void set_material_spaces_(List<MaterialSpace> const& spaces);
     struct Node {
         [[nodiscard]] static std::expected<Node, StarException>

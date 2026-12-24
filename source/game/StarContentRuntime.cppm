@@ -230,7 +230,7 @@ public:
     // Build an independent, mutable catalog without replacing its published slot.
     template <resource_catalog T>
     [[nodiscard]] std::expected<std::shared_ptr<T>, StarException> construct() {
-        return std::get<Resolver<T>>(resolvers_)(capture(), Construction::Fresh);
+        return std::get<Resolver<T>>(RESOLVERS)(capture(), Construction::Fresh);
     }
     [[nodiscard]] std::expected<AssetGraph, StarException> asset_graph();
     // Diagnostic lookups must not start discovery or wait for a catalog build.
@@ -285,7 +285,7 @@ private:
     // One typed function reference per catalog, shared by every runtime. Database
     // definitions and all constructor dispatch stay on the implementation side.
     using Resolvers = decltype(RESOURCE_REGISTRY)::Storage<Resolver>;
-    static Resolvers const resolvers_;
+    static Resolvers const RESOLVERS;
     template <resource_catalog T>
     static std::expected<std::shared_ptr<T>, StarException> resolve_(ContentSnapshot const& content,
                                                                      Construction mode);
@@ -413,7 +413,7 @@ std::expected<std::shared_ptr<T const>, StarException> ContentSnapshot::get() co
     else {
         static_assert(resource_catalog<T>, "Unregistered content type");
         return std::get<ContentRuntime::Resolver<T>>(
-            ContentRuntime::resolvers_)(*this, ContentRuntime::Construction::Cached);
+            ContentRuntime::RESOLVERS)(*this, ContentRuntime::Construction::Cached);
     }
 }
 

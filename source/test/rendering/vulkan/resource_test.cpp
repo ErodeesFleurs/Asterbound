@@ -291,7 +291,7 @@ TEST_F(VulkanRendererRegression, ApplicationRebindsRendererBeforeFallibleInitial
         Renderer const* initialized = nullptr;
         bool fail = false;
     private:
-        std::expected<void, StarException> render_init_() override {
+        std::expected<void, StarException> render_init() override {
             initialized = renderer().get();
             if (fail)
                 return std::unexpected(StarException("renderer binding failure"));

@@ -177,7 +177,7 @@ public:
         return logger_;
     }
 
-    std::expected<void, StarException> application_init_() override {
+    std::expected<void, StarException> application_init() override {
         app_controller()->set_target_render_rate(15);
         return {};
     }
@@ -313,7 +313,7 @@ public:
         return logger_;
     }
 private:
-    std::expected<void, StarException> application_init_() override {
+    std::expected<void, StarException> application_init() override {
         events_.push_back(Event::Controller);
         EXPECT_TRUE(app_controller());
         EXPECT_FALSE(renderer());
@@ -321,7 +321,7 @@ private:
             return std::unexpected(StarException("expected controller initialization failure"));
         return {};
     }
-    std::expected<void, StarException> render_init_() override {
+    std::expected<void, StarException> render_init() override {
         events_.push_back(Event::Renderer);
         EXPECT_TRUE(app_controller());
         EXPECT_TRUE(renderer());
@@ -731,7 +731,7 @@ void exercise_surface_optics_options(GameTest& fixture, Application const& appli
     auto const panel = (*menu)->screen_bound_rect();
     ASSERT_TRUE((*menu)->render(panel));
     // Measure the actual text and hit boxes, including their nearest output controls.
-    constexpr std::array names{"hdrPeakSlider.grid",         "renderOutputStatusLabel",
+    constexpr std::array NAMES{"hdrPeakSlider.grid",         "renderOutputStatusLabel",
                                "enhancedLightingCheckbox",   "enhancedLightingLabel",
                                "waterEffectsCheckbox",       "waterEffectsLabel",
                                "terrainShadowsCheckbox",     "terrainShadowsLabel",
@@ -739,10 +739,10 @@ void exercise_surface_optics_options(GameTest& fixture, Application const& appli
                                "materialReflectionCheckbox", "materialReflectionLabel",
                                "terrainShadowQuality.down",  "terrainShadowQualityLabel",
                                "terrainShadowQuality.up"};
-    std::array<RectI, names.size()> bounds;
-    for (std::size_t i = 0; i < names.size(); ++i) {
-        auto child = (*menu)->require_child(String(std::string_view(names[i])));
-        ASSERT_TRUE(child) << names[i];
+    std::array<RectI, NAMES.size()> bounds;
+    for (std::size_t i = 0; i < NAMES.size(); ++i) {
+        auto child = (*menu)->require_child(String(std::string_view(NAMES[i])));
+        ASSERT_TRUE(child) << NAMES[i];
         bounds[i] = (*child)->screen_bound_rect();
         // Slider containers have no size. The thumb can extend beyond the track.
         if (i == 0) {
@@ -750,13 +750,13 @@ void exercise_surface_optics_options(GameTest& fixture, Application const& appli
             ASSERT_TRUE(thumb);
             bounds[i].combine((*thumb)->screen_bound_rect());
         }
-        EXPECT_FALSE(bounds[i].is_empty()) << names[i];
+        EXPECT_FALSE(bounds[i].is_empty()) << NAMES[i];
         EXPECT_TRUE(panel.contains(bounds[i]))
-            << names[i] << " at " << (bounds[i].min() - panel.min()).x() << ","
+            << NAMES[i] << " at " << (bounds[i].min() - panel.min()).x() << ","
             << (bounds[i].min() - panel.min()).y() << " size " << bounds[i].size().x() << "x"
             << bounds[i].size().y() << " in " << panel.size().x() << "x" << panel.size().y();
         for (std::size_t j = 0; j < i; ++j)
-            EXPECT_FALSE(bounds[i].intersects(bounds[j], false)) << names[i] << " / " << names[j];
+            EXPECT_FALSE(bounds[i].intersects(bounds[j], false)) << NAMES[i] << " / " << NAMES[j];
     }
 
     EXPECT_EQ(bounds[10].min().x(), bounds[6].min().x());

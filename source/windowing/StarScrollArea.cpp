@@ -183,12 +183,12 @@ std::expected<Vec2U, StarException> ScrollThumb::base_size() const {
     return baseSize_;
 }
 
-void ScrollThumb::reset_pointer_state_() noexcept {
+void ScrollThumb::reset_pointer_state() noexcept {
     hovered_ = pressed_ = false;
 }
 
 std::expected<void, StarException> ScrollThumb::cancel_pointer_input() {
-    reset_pointer_state_();
+    reset_pointer_state();
     return Widget::cancel_pointer_input();
 }
 
@@ -458,8 +458,8 @@ void ScrollArea::set_vertical_scroll(bool vertical) {
         end_drag_();
 }
 
-void ScrollArea::reset_focus_state_() noexcept {
-    Widget::reset_focus_state_();
+void ScrollArea::reset_focus_state() noexcept {
+    Widget::reset_focus_state();
     if (drag_) {
         (drag_->direction == GuiDirection::Vertical ? vBar_ : hBar_)->thumb().set_pressed(false);
         drag_.reset();
@@ -469,7 +469,7 @@ void ScrollArea::reset_focus_state_() noexcept {
 void ScrollArea::end_drag_() noexcept {
     if (auto pane = window())
         pane->get().remove_focus(*this);
-    reset_focus_state_();
+    reset_focus_state();
 }
 
 std::expected<void, StarException> ScrollArea::hide() {
@@ -599,7 +599,7 @@ std::expected<void, StarException> ScrollArea::draw_children(ChildTraversal& chi
 
     auto attached = [&](ScrollBar const& bar) {
         auto parent = bar.parent();
-        return parent && std::addressof(parent->get()) == this && render_active_();
+        return parent && std::addressof(parent->get()) == this && render_active();
     };
     if (horizontal_scroll() && attached(*hBar_)) {
         auto rendered = hBar_->render(drawingArea);

@@ -19,9 +19,9 @@ VerticalLayout::VerticalLayout(GuiContext& context, VerticalLayoutConfig config)
 std::expected<void, StarException> VerticalLayout::update(float dt) {
     if (auto updated = Layout::update(dt); !updated)
         return updated;
-    if (auto refreshed = refresh_labels_(); !refreshed)
+    if (auto refreshed = refresh_labels(); !refreshed)
         return refreshed;
-    if (!needs_layout_())
+    if (!needs_layout())
         return {};
 
     placements_.resize(members.size());
@@ -36,7 +36,7 @@ std::expected<void, StarException> VerticalLayout::update(float dt) {
         return arranged;
     if (bounds_ != previous)
         geometry_changed();
-    layout_complete_();
+    layout_complete();
     return {};
 }
 
@@ -56,7 +56,7 @@ std::expected<void, StarException> VerticalLayout::arrange_() {
     if (!std::in_range<int>(height))
         return std::unexpected(GuiException("Vertical layout height out of range"));
 
-    auto left_edge = [&](std::int64_t w) -> std::int64_t {
+    auto leftEdge = [&](std::int64_t w) -> std::int64_t {
         if (config_.horizontalAnchor == HorizontalAnchor::RightAnchor)
             return -w;
         if (config_.horizontalAnchor == HorizontalAnchor::HMidAnchor)
@@ -71,7 +71,7 @@ std::expected<void, StarException> VerticalLayout::arrange_() {
     auto cursor = config_.fillDown ? bottom + high : bottom - low;
     for (auto& slot : std::views::reverse(placements_)) {
         auto const childSize = slot.size;
-        auto const left = left_edge(childSize[0]);
+        auto const left = leftEdge(childSize[0]);
         auto const base = config_.fillDown ? cursor - childSize[1] : cursor;
         // The size controls stacking; text, lists and nested layouts can have
         // a different local origin and extent.
@@ -87,7 +87,7 @@ std::expected<void, StarException> VerticalLayout::arrange_() {
                                   : base + childSize[1] + config_.verticalSpacing;
     }
 
-    bounds_ = RectI::with_size({static_cast<int>(left_edge(width)), static_cast<int>(bottom)},
+    bounds_ = RectI::with_size({static_cast<int>(leftEdge(width)), static_cast<int>(bottom)},
                                {width, static_cast<int>(height)});
     for (auto i = members.size(); i-- > 0;)
         members[i]->set_position_if_changed(placements_[i].position);

@@ -35,7 +35,7 @@ inline Int4 int4(std::int32_t value) noexcept {
 // the first operand for NaN and equal inputs like ordered std::min/std::max.
 // Integer keys keep fast-math from replacing these selects with minss/minps,
 // whose unordered operand semantics differ.
-template <bool MAX>
+template <bool takeMax>
 inline Int4 ordered_bits(Int4 a, Int4 b) noexcept {
     Int4 const magnitudeMask = int4(0x7fffffff);
     Int4 const infinityMagnitude = int4(0x7f800000);
@@ -48,7 +48,7 @@ inline Int4 ordered_bits(Int4 a, Int4 b) noexcept {
     Int4 const keyB = (magB ^ signB) - signB;
     Int4 const unordered = (magA > infinityMagnitude) | (magB > infinityMagnitude);
     Int4 const less = [&]() noexcept {
-        if constexpr (MAX)
+        if constexpr (takeMax)
             return keyA < keyB;
         else
             return keyB < keyA;
@@ -57,7 +57,7 @@ inline Int4 ordered_bits(Int4 a, Int4 b) noexcept {
     return a ^ ((a ^ b) & second);
 }
 
-template <bool MAX>
+template <bool takeMax>
 inline std::uint32_t ordered_bits(std::uint32_t a, std::uint32_t b) noexcept {
     constexpr std::uint32_t MAGNITUDE_MASK = 0x7fffffffu;
     constexpr std::uint32_t INFINITY_MAGNITUDE = 0x7f800000u;
@@ -73,7 +73,7 @@ inline std::uint32_t ordered_bits(std::uint32_t a, std::uint32_t b) noexcept {
     auto const keyA = key(a, magA);
     auto const keyB = key(b, magB);
     bool second = false;
-    if constexpr (MAX)
+    if constexpr (takeMax)
         second = keyA < keyB;
     else
         second = keyB < keyA;

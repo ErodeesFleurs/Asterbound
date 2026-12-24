@@ -1618,10 +1618,10 @@ std::expected<void, StarException> WorldServer::update(float dt) {
     TickContext tick(worldState_.current_step(), binding.snapshot().publication(), dt);
     auto& toRemove = tick.scratch.removals;
     using P = TickPhase;
-    static constexpr auto graph =
+    static constexpr auto GRAPH =
         world_graph({P::Timers, P::Entities, P::Scripts, P::Damage, P::Environment, P::Blocks,
                      P::Storage, P::Removal, P::Replies, P::Replication, P::Finish});
-    return executor_.execute(graph, tick, [&](P phase) -> std::expected<void, StarException> {
+    return executor_.execute(GRAPH, tick, [&](P phase) -> std::expected<void, StarException> {
         switch (phase) {
             case P::Timers:
                 {

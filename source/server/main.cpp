@@ -138,7 +138,7 @@ static std::expected<void, StarException> run_server(std::span<String const> arg
                     return HostAddressWithPort::lookup(*host, static_cast<std::uint16_t>(*number));
                 };
 
-                auto start_service =
+                auto startService =
                     [&]<typename Service>(std::unique_ptr<Service>& owner, String const& enabledKey,
                                           String const& bindKey, String const& portKey)
                     -> std::expected<void, StarException> {
@@ -156,12 +156,12 @@ static std::expected<void, StarException> run_server(std::span<String const> arg
                     owner = std::move(*service);
                     return owner->start();
                 };
-                if (auto query = start_service(queryServer, "runQueryServer", "queryServerBind",
-                                               "queryServerPort");
+                if (auto query = startService(queryServer, "runQueryServer", "queryServerBind",
+                                              "queryServerPort");
                     !query)
                     return query;
-                if (auto rcon = start_service(rconServer, "runRconServer", "rconServerBind",
-                                              "rconServerPort");
+                if (auto rcon = startService(rconServer, "runRconServer", "rconServerBind",
+                                             "rconServerPort");
                     !rcon)
                     return rcon;
 

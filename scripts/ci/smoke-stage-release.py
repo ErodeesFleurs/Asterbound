@@ -4,14 +4,13 @@ import hashlib
 import io
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
 import warnings
 import zipfile
-
+from pathlib import Path
 
 STAGER = Path(__file__).with_name("stage-release.py")
 VERSION = "0.1.5.1"
@@ -195,6 +194,7 @@ class ReleaseStaging(unittest.TestCase):
         )
         return subprocess.run(
             [sys.executable, STAGER, "23", VERSION, self.output],
+            check=False,
             capture_output=True,
             text=True,
             env={

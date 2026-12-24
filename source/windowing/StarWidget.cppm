@@ -174,26 +174,26 @@ public:
                                                                String const& value);
 protected:
     friend void write_text(TextBuffer& buffer, Widget const& widget);
-    void write_tree_(TextBuffer& buffer, int indentLevel) const;
-    [[nodiscard]] std::expected<void, StarException> check_attachment_(Widget const& child) const;
-    [[nodiscard]] std::expected<void, StarException> check_name_(String const& name,
-                                                                 Widget const& child) const;
+    void write_tree(TextBuffer& buffer, int indentLevel) const;
+    [[nodiscard]] std::expected<void, StarException> check_attachment(Widget const& child) const;
+    [[nodiscard]] std::expected<void, StarException> check_name(String const& name,
+                                                                Widget const& child) const;
 
     [[nodiscard]] virtual std::expected<void, StarException> render_impl();
     // Detachment must not run user callbacks while the parent is editing its child list.
-    virtual void reset_pointer_state_() noexcept {}
-    virtual void reset_focus_state_() noexcept {
+    virtual void reset_pointer_state() noexcept {}
+    virtual void reset_focus_state() noexcept {
         focused = false;
     }
     [[nodiscard]] static std::expected<bool, StarException>
-    dispatch_child_event_(Widget& child, InputEvent const& event);
+    dispatch_child_event(Widget& child, InputEvent const& event);
 
     // A child removed and reinserted at the same parent is a new attachment.
     struct ChildHandle {
         std::shared_ptr<Widget> widget;
         std::uint32_t attachment{};
         [[nodiscard]] bool current() const noexcept {
-            return widget && widget->attachment_ == attachment;
+            return widget && widget->attachment == attachment;
         }
     };
 
@@ -223,13 +223,13 @@ protected:
             return stopped_;
         }
     };
-    [[nodiscard]] bool render_active_() const noexcept;
+    [[nodiscard]] bool render_active() const noexcept;
     [[nodiscard]] virtual std::expected<void, StarException>
     draw_children(ChildTraversal& children);
     [[nodiscard]] virtual std::expected<bool, StarException> setup_draw_region(RectI const& region);
     virtual RectI get_scissor_rect() const;
     virtual RectI no_scissor() const;
-    [[nodiscard]] static bool uses_scissor_(Widget const& child) noexcept {
+    [[nodiscard]] static bool uses_scissor(Widget const& child) noexcept {
         return child.doScissor;
     }
     // Derived bounds can move without a size change (e.g. anchored text).
@@ -244,7 +244,7 @@ protected:
 
     GuiContext& widgetContext;
 
-    std::uint32_t attachment_{};
+    std::uint32_t attachment{};
 
     Vec2I localPosition;
     Vec2I widgetSize;
@@ -269,7 +269,7 @@ private:
     friend class WidgetParser;
     friend class StackWidget;
     friend class TabSetWidget;
-    void set_parent(std::optional<std::reference_wrapper<Widget>> parent);
+    void set_parent_(std::optional<std::reference_wrapper<Widget>> parent);
     [[nodiscard]] std::expected<void, StarException>
     attach_(String const& name, std::shared_ptr<Widget> member, std::size_t at);
     [[nodiscard]] std::expected<std::shared_ptr<Widget>, StarException>

@@ -111,20 +111,20 @@ protected:
     [[nodiscard]] std::expected<void, StarException> render_impl() override;
 private:
     [[nodiscard]] std::expected<void, StarException>
-    render_image(Vec2F const& renderingOffset, AssetPath const& texName, Vec2F const& position,
-                 float scale, Vec4B const& color, bool centered, float interfaceScale);
+    render_image_(Vec2F const& renderingOffset, AssetPath const& texName, Vec2F const& position,
+                  float scale, Vec4B const& color, bool centered, float interfaceScale);
     [[nodiscard]] std::expected<void, StarException>
-    render_image_rect(Vec2F const& renderingOffset, AssetPath const& texName,
-                      RectF const& texCoords, RectF const& screenCoords, Vec4B const& color,
-                      float interfaceScale);
-    [[nodiscard]] std::expected<void, StarException>
-    render_tiled_image(Vec2F const& renderingOffset, AssetPath const& texName, float textureScale,
-                       Vec2D const& offset, RectF const& screenCoords, Vec4B const& color,
+    render_image_rect_(Vec2F const& renderingOffset, AssetPath const& texName,
+                       RectF const& texCoords, RectF const& screenCoords, Vec4B const& color,
                        float interfaceScale);
-    [[nodiscard]] std::expected<void, StarException> render_text(Vec2F const& renderingOffset,
-                                                                 String const& s,
-                                                                 TextPositioning const& position,
-                                                                 TextStyle const& style);
+    [[nodiscard]] std::expected<void, StarException>
+    render_tiled_image_(Vec2F const& renderingOffset, AssetPath const& texName, float textureScale,
+                        Vec2D const& offset, RectF const& screenCoords, Vec4B const& color,
+                        float interfaceScale);
+    [[nodiscard]] std::expected<void, StarException> render_text_(Vec2F const& renderingOffset,
+                                                                  String const& s,
+                                                                  TextPositioning const& position,
+                                                                  TextStyle const& style);
 
     bool ignoreInterfaceScale_{};
     bool captureKeyboard_{};

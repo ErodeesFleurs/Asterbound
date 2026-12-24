@@ -5,14 +5,14 @@ import copy
 import io
 import json
 import math
+import threading
+import unittest
+import urllib.parse
+import zipfile
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from runpy import run_path
 from tempfile import TemporaryDirectory
-import threading
-import unittest
-import zipfile
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-import urllib.parse
 
 ROOT = Path(__file__).with_name("performance-regression.py")
 regression = run_path(str(ROOT))
@@ -131,7 +131,7 @@ def make_manifest(
 
 
 def values_for(samples_by_pair):
-    return {f"Clock/AdjustRunning": samples_by_pair}
+    return {"Clock/AdjustRunning": samples_by_pair}
 
 
 class StatisticsTests(unittest.TestCase):

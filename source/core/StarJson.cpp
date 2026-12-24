@@ -401,7 +401,7 @@ Json::Json(JsonObject m) {
     data_ = std::make_shared<JsonObject const>(std::move(m));
 }
 
-std::expected<double, StarException> Json::to_double() const {
+std::expected<double, StarException> Json::to_double_() const {
     if (type() == Type::Float)
         return std::get<double>(data_);
     if (type() == Type::Int)
@@ -410,14 +410,14 @@ std::expected<double, StarException> Json::to_double() const {
         JsonException::format("Improper conversion to double from {}", type_name()));
 }
 
-std::expected<float, StarException> Json::to_float() const {
-    auto value = to_double();
+std::expected<float, StarException> Json::to_float_() const {
+    auto value = to_double_();
     if (!value)
         return std::unexpected(std::move(value.error()));
     return static_cast<float>(*value);
 }
 
-std::expected<bool, StarException> Json::to_bool() const {
+std::expected<bool, StarException> Json::to_bool_() const {
     if (type() != Type::Bool)
         return std::unexpected(
             JsonException::format("Improper conversion to bool from {}", type_name()));
@@ -432,7 +432,7 @@ std::optional<std::int64_t> Json::exact_int() const {
     return {};
 }
 
-std::expected<std::int64_t, StarException> Json::to_int() const {
+std::expected<std::int64_t, StarException> Json::to_int_() const {
     if (type() == Type::Float) {
         auto value = std::get<double>(data_);
         if (!(value >= -0x1p63 && value < 0x1p63))
@@ -446,7 +446,7 @@ std::expected<std::int64_t, StarException> Json::to_int() const {
         JsonException::format("Improper conversion to int from {}", type_name()));
 }
 
-std::expected<std::uint64_t, StarException> Json::to_uint() const {
+std::expected<std::uint64_t, StarException> Json::to_uint_() const {
     if (type() == Type::Float) {
         auto value = std::get<double>(data_);
         if (!(value > -1.0 && value < 0x1p64))
@@ -468,7 +468,7 @@ std::expected<std::reference_wrapper<String const>, StarException> Json::string_
     return std::cref(*std::get<std::shared_ptr<String const>>(data_));
 }
 
-std::expected<String, StarException> Json::to_string() const {
+std::expected<String, StarException> Json::to_string_() const {
     auto string = string_ref();
     if (!string)
         return std::unexpected(std::move(string.error()));
@@ -489,7 +489,7 @@ std::expected<std::reference_wrapper<JsonArray const>, StarException> Json::arra
     return std::cref(*std::get<std::shared_ptr<JsonArray const>>(data_));
 }
 
-std::expected<JsonArray, StarException> Json::to_array() const {
+std::expected<JsonArray, StarException> Json::to_array_() const {
     auto array = array_ref();
     if (!array)
         return std::unexpected(std::move(array.error()));
@@ -517,7 +517,7 @@ std::expected<std::reference_wrapper<JsonObject const>, StarException> Json::obj
     return std::cref(*std::get<std::shared_ptr<JsonObject const>>(data_));
 }
 
-std::expected<JsonObject, StarException> Json::to_object() const {
+std::expected<JsonObject, StarException> Json::to_object_() const {
     auto object = object_ref();
     if (!object)
         return std::unexpected(std::move(object.error()));
@@ -618,7 +618,7 @@ std::expected<std::optional<Json>, StarException> Json::opt_query(String const& 
 }
 
 std::expected<Json, StarException> Json::set(String key, Json value) const {
-    auto map = to_object();
+    auto map = to_object_();
     if (!map)
         return std::unexpected(std::move(map.error()));
     (*map)[std::move(key)] = std::move(value);
@@ -634,7 +634,7 @@ std::expected<Json, StarException> Json::erase_path(String path) const {
 }
 
 std::expected<Json, StarException> Json::set_all(JsonObject values) const {
-    auto map = to_object();
+    auto map = to_object_();
     if (!map)
         return std::unexpected(std::move(map.error()));
     for (auto&& p : values)
@@ -643,7 +643,7 @@ std::expected<Json, StarException> Json::set_all(JsonObject values) const {
 }
 
 std::expected<Json, StarException> Json::erase(String key) const {
-    auto map = to_object();
+    auto map = to_object_();
     if (!map)
         return std::unexpected(std::move(map.error()));
     map->erase(key);
@@ -700,42 +700,42 @@ std::expected<Json, StarException> Json::convert(Type target) const {
             return Json();
         case Type::Float:
             {
-                auto value = to_double();
+                auto value = to_double_();
                 if (!value)
                     return std::unexpected(std::move(value.error()));
                 return Json(std::move(*value));
             }
         case Type::Bool:
             {
-                auto value = to_bool();
+                auto value = to_bool_();
                 if (!value)
                     return std::unexpected(std::move(value.error()));
                 return Json(std::move(*value));
             }
         case Type::Int:
             {
-                auto value = to_int();
+                auto value = to_int_();
                 if (!value)
                     return std::unexpected(std::move(value.error()));
                 return Json(std::move(*value));
             }
         case Type::String:
             {
-                auto value = to_string();
+                auto value = to_string_();
                 if (!value)
                     return std::unexpected(std::move(value.error()));
                 return Json(std::move(*value));
             }
         case Type::Array:
             {
-                auto value = to_array();
+                auto value = to_array_();
                 if (!value)
                     return std::unexpected(std::move(value.error()));
                 return Json(std::move(*value));
             }
         case Type::Object:
             {
-                auto value = to_object();
+                auto value = to_object_();
                 if (!value)
                     return std::unexpected(std::move(value.error()));
                 return Json(std::move(*value));
