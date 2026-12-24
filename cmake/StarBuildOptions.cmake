@@ -165,8 +165,14 @@ if(NOT STAR_SYSTEM_WINDOWS)
     INTERFACE "$<$<LINK_LANGUAGE:CXX>:-stdlib=libc++>"
   )
 endif()
-if(STAR_SYSTEM_MACOS)
-  target_link_options(star_build_config INTERFACE "LINKER:-export_dynamic")
+ if(STAR_SYSTEM_MACOS)
+   # Darwin arm64 drops unwind tables with -fno-exceptions. NativeStack
+   # needs them throughout the call chain for _Unwind_Backtrace.
+   target_compile_options(
+     star_build_config
+     INTERFACE "$<$<COMPILE_LANGUAGE:C,CXX>:-funwind-tables>"
+   )
+   target_link_options(star_build_config INTERFACE "LINKER:-export_dynamic")
 elseif(NOT STAR_SYSTEM_WINDOWS)
   target_link_options(star_build_config INTERFACE "LINKER:--export-dynamic")
   # Driver DSOs must not bind to the engine's private mimalloc operators.
