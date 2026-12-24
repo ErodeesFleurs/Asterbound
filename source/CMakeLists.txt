@@ -479,7 +479,6 @@ find_package(Freetype MODULE REQUIRED)
 if(TARGET freetype AND NOT TARGET Freetype::Freetype)
   add_library(Freetype::Freetype ALIAS freetype)
 endif()
-find_package(CURL 8.8 REQUIRED)
 find_package(Vorbis CONFIG QUIET)
 if(TARGET Vorbis::vorbisfile)
   target_link_libraries(star_vorbis_dependencies INTERFACE Vorbis::vorbisfile)
@@ -524,7 +523,7 @@ target_link_libraries(
 )
 target_link_libraries(
   star_module_dependencies
-  INTERFACE zlib-ng::zlib CURL::libcurl star_vorbis_dependencies
+  INTERFACE zlib-ng::zlib star_vorbis_dependencies
 )
 
 if(STAR_SYSTEM_FAMILY STREQUAL "unix" AND NOT STAR_SYSTEM_HAIKU)
@@ -539,6 +538,7 @@ if(STAR_BUILD_GUI)
   add_library(star_voice_dependencies INTERFACE)
   add_library(star_client_dependencies INTERFACE)
 
+  find_package(CURL 8.8 REQUIRED)
   find_package(SDL3 CONFIG REQUIRED)
   find_package(imgui CONFIG REQUIRED)
   find_package(libjpeg-turbo 3.1 CONFIG REQUIRED)

@@ -7,7 +7,7 @@
 
 #include "imgui.h"
 #include "imgui_freetype.h"
-#include "imgui_lua_bindings.hpp"
+import star.imgui_bindings;
 import star.lua;
 import std;
 import star.optional;
@@ -2109,7 +2109,7 @@ std::expected<void, StarException> ClientApplication::prepare_session_interface_
             return std::unexpected(std::move(enabled.error()));
         if (*enabled) {
             auto& engine = universeClient_->lua_root()->lua_engine();
-            if (auto installed = engine.install_bindings(installImguiBindings); !installed)
+            if (auto installed = engine.install_bindings(install_imgui_bindings); !installed)
                 return installed;
         }
     }

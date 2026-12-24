@@ -168,6 +168,16 @@ gameplay stream.
 ImGui widgets must be rebuilt inside the display `render()` hook, even on frames
 with no simulation update. Native ImGui bindings reject calls outside the render
 scope. The engine owns frame begin/end; scripts must not end the frame.
+Balance `Begin`/`End` and all push/pop pairs within each callback. A failed
+callback cannot leave a window open for another pane. `Begin` and `BeginChild`
+need an end call even when they return false. Pass plain text to `Text` and
+`TextColored` (`%` is literal), and use one matching conversion such as `%.2f`
+or `%d` for numeric widgets. An optional string end must be a suffix of the
+preceding string, not an address. Image calls accept only live ImGui texture
+IDs. The engine owns draw buffer management; `DrawList__` reset, free and
+command maintenance calls are rejected. Reserve indices and vertices before
+drawing `Prim` quads; unused reservations expire with the callback.
+
 Queue gameplay intents from ImGui interactions for the next `update` rather than
 making gameplay progress depend on how often the window is drawn.
 

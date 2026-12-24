@@ -46,6 +46,8 @@ Set `ASTERBOUND_ASSETS` to the directory containing your `packed.pak`.
 A configured `-DSTAR_TEST_ASSETS=/absolute/path/to/Starbound/assets` takes
 precedence. Missing configuration **skips** these tests; an invalid directory
 fails. `-DSTAR_BUILD_ASSET_TESTS=OFF` omits them from CTest and the default build.
+`RootTest.LuaHttpCancellation` in `game_tests` requires a GUI build for the client
+HTTP module, but runs against loopback without a display.
 
 ```sh
 export ASTERBOUND_ASSETS=/absolute/path/to/Starbound/assets

@@ -770,6 +770,10 @@ target_sources(
         integration/universe/StarTestWorldServer.cppm
         network/transport/StarTestTransport.cppm
 )
+if(STAR_BUILD_GUI)
+  target_sources(game_tests PRIVATE game/root/lua_http_test.cpp)
+  target_link_libraries(game_tests PRIVATE star_http_modules)
+endif()
 star_add_asset_test(game_tests)
 
 star_add_content_test(
@@ -819,6 +823,7 @@ if(STAR_BUILD_GUI)
     frontend/widgets/text_positioning_test.cpp
     frontend/widgets/text_reveal_test.cpp
   )
+  target_link_libraries(frontend_logic_tests PRIVATE imgui::imgui)
   add_test(NAME frontend_logic_tests COMMAND frontend_logic_tests)
   set_tests_properties(frontend_logic_tests PROPERTIES LABELS
                        "NoAssets;Fast;Contract;Logic;Frontend")

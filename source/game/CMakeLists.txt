@@ -148,7 +148,6 @@ target_sources(
         scripting/StarEntityLuaBindings.cppm
         scripting/StarMovementControllerLuaBindings.cppm
         scripting/StarWorldLuaBindings.cppm
-        scripting/StarLuaHttpBindings.cppm
         scripting/StarPlayerLuaBindings.cppm
         scripting/StarRootLuaBindings.cppm
         scripting/StarItemLuaBindings.cppm
@@ -518,7 +517,6 @@ add_library(
   scripting/StarWorldLuaBindings.cpp
   scripting/StarStatusControllerLuaBindings.cpp
   scripting/StarCelestialLuaBindings.cpp
-  scripting/StarLuaHttpBindings.cpp
   scripting/StarUniverseClientLuaBindings.cpp
   scripting/StarUniverseServerLuaBindings.cpp
   scripting/StarTeamClientLuaBindings.cpp

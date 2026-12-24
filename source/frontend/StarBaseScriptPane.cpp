@@ -38,6 +38,7 @@ import star.item_descriptor;
 import star.item_recipe;
 
 import star.application;
+import star.imgui_presentation;
 import star.statistics_service;
 import star.p2p_networking_service;
 import star.user_generated_content_service;
@@ -526,8 +527,11 @@ std::expected<bool, StarException> BaseScriptPane::has_method(String const& meth
 }
 
 std::expected<void, StarException> BaseScriptPane::render_impl() {
-    if (auto result = call("render", {}); !result)
-        return std::unexpected(std::move(result.error()));
+    {
+        ImGuiScriptScope renderCallback;
+        if (auto result = call("render", {}); !result)
+            return std::unexpected(std::move(result.error()));
+    }
     return Pane::render_impl();
 }
 

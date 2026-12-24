@@ -255,7 +255,6 @@ let
       [
         stdenv.cc.libc
         zlib-ng
-        curl
         libspng
         freetype
         libogg
@@ -266,6 +265,7 @@ let
         cpptrace
       ]
       ++ lib.optionals guiSupport [
+        curl
         libjpeg_turbo
         libwebp
         patchedSdl3
@@ -295,10 +295,6 @@ stdenv.mkDerivation {
   pname = if sanitizers then "asterbound-sanitized" else "asterbound";
   inherit version src;
 
-  # Deviation from upstream, taken from the verified reference build: the Lua
-  # binding passed Lua-supplied strings to ImGui as printf format strings.
-  patches = lib.optional guiSupport ./patches/imgui-lua-literal-text.patch;
-
   strictDeps = true;
   # The compiler wrapper supplies its bundled lld; no separate LLVM release.
   nativeBuildInputs = [
@@ -309,7 +305,6 @@ stdenv.mkDerivation {
   buildInputs = [
     mimalloc
     zlib-ng
-    curl
     libspng
     zlib # spng.pc requires zlib privately; the Nix package does not propagate it.
     freetype
@@ -322,6 +317,7 @@ stdenv.mkDerivation {
     cpptrace
   ]
   ++ lib.optionals guiSupport [
+    curl
     imgui
     libjpeg_turbo
     libwebp

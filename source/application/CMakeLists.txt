@@ -7,6 +7,8 @@ target_sources(
         StarApplication.cppm
         StarApplicationController.cppm
         StarFixedScheduler.cppm
+        StarImGuiBindings.cppm
+        StarImGuiPresentation.cppm
         StarMainApplication.cppm
         StarMainThreadDispatcher.cppm
         StarMainThreadServices.cppm
@@ -24,8 +26,10 @@ target_sources(
 add_library(
   star_application_modules
   STATIC
-  ../extern/imgui_lua_bindings.cpp
   StarApplication.cpp
+  StarImGuiBindings.cpp
+  StarImGuiEnums.cpp
+  StarImGuiPresentation.cpp
   StarRenderer.cpp
   StarThreadedRenderer.cpp
   StarMainApplication_sdl.cpp

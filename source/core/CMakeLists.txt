@@ -86,7 +86,6 @@ target_sources(
         StarSecureRandom.cppm
         StarSignalHandler.cppm
         StarDynamicLib.cppm
-        StarHttpClient.cppm
         StarUdp.cppm
         StarNativeRuntime.cppm
         StarIODeviceCallbacks.cppm
@@ -213,7 +212,6 @@ target_sources(
     StarCompression.cpp
     StarCurve25519.cpp
     StarDynamicLib.cpp
-    StarHttpClient.cpp
     StarJson.cpp
     StarLogging.cpp
     StarLua.cpp

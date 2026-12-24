@@ -14,8 +14,8 @@
 #include "imgui.h"
 #include "imgui_internal.h"
 #include "imgui_impl_sdl3.h"
-#include "imgui_lua_bindings.hpp"
 import std;
+import star.imgui_presentation;
 import star.optional;
 import star.format;
 import star.output_proxy;
@@ -1281,7 +1281,6 @@ private:
     }
 
     [[nodiscard]] std::expected<void, StarException> run_owner_() {
-        bool imguiFrameActive = false;
         auto result = [&]() -> std::expected<void, StarException> {
             if (auto initialized =
                     application_->initialize_application(std::make_shared<Controller>(*this));
@@ -1328,7 +1327,7 @@ private:
                         return !vulkanRenderer_->surface_rebuild_pending();
                     });
                     ImGui::NewFrame();
-                    imguiFrameActive = true;
+                    auto endFrame = make_scope_exit([] { ImGui::EndFrame(); });
                     if (auto started = renderer_->start_frame(surfaceStable); !started)
                         return std::unexpected(std::move(started.error()));
                     // Backend setup can wait on main. Sample presentation only once that
@@ -1336,17 +1335,17 @@ private:
                     // the fixed-update deadline or the frame-start render reservation.
                     auto prepared = frame_time_();
                     renderInterpolation_ = scheduler_.interpolation(prepared);
-                    setImguiPresentationActive(true);
-                    auto rendered = application_->render();
-                    setImguiPresentationActive(false);
-                    if (!rendered)
-                        return std::unexpected(std::move(rendered.error()));
+                    {
+                        ImGuiPresentationScope presentation;
+                        if (auto rendered = application_->render(); !rendered)
+                            return std::unexpected(std::move(rendered.error()));
+                    }
                     auto finishStart = frame_time_();
                     if (auto finished = renderer_->finish_frame(); !finished)
                         return std::unexpected(std::move(finished.error()));
                     auto guiStart = frame_time_();
                     ImGui::Render();
-                    imguiFrameActive = false;
+                    endFrame.release();
                     auto& io = ImGui::GetIO();
                     auto ticket = renderer_->frame_ticket();
                     ownerFrame_ = ticket;
@@ -1396,9 +1395,6 @@ private:
             }
             return {};
         }();
-        setImguiPresentationActive(false);
-        if (imguiFrameActive)
-            ImGui::EndFrame();
         if (auto acknowledged = acknowledge_frame_(); !acknowledged && result)
             result = std::unexpected(std::move(acknowledged.error()));
         return result;

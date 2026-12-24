@@ -1,3 +1,16 @@
+# The HTTP loopback test uses the client transport without a window or renderer.
+add_library(star_http_modules STATIC StarHttpClient.cpp StarLuaHttpBindings.cpp)
+target_sources(
+  star_http_modules
+  PUBLIC FILE_SET CXX_MODULES FILES StarHttpClient.cppm StarLuaHttpBindings.cppm
+)
+target_link_libraries(
+  star_http_modules
+  PUBLIC star_modules
+  PRIVATE star_build_config star_game_modules CURL::libcurl
+)
+set_target_properties(star_http_modules PROPERTIES CXX_SCAN_FOR_MODULES ON)
+
 add_library(star_frontend_module_interfaces OBJECT)
 target_sources(
   star_frontend_module_interfaces
@@ -62,6 +75,7 @@ target_link_libraries(
   star_frontend_module_interfaces
   PUBLIC
     star_game_module_interfaces
+    star_http_modules
     star_application_module_interfaces
     star_rendering_module_interfaces
     star_windowing_module_interfaces

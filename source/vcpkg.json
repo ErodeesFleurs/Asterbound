@@ -10,13 +10,13 @@
     { "name": "zstd", "version>=": "1.6.0" },
     "xxhash",
     { "name": "mimalloc", "default-features": false },
-    "re2",
-    { "name": "curl", "version>=": "8.24.0", "default-features": false, "features": ["ssl", "idn"] }
+    "re2"
   ],
   "features": {
     "client": {
-      "description": "SDL3 client, Vulkan renderer and runtime GLSL compiler",
+      "description": "SDL3 client, HTTP, Vulkan renderer and runtime GLSL compiler",
       "dependencies": [
+        { "name": "curl", "version>=": "8.24.0", "default-features": false, "features": ["ssl", "idn"] },
         "vulkan",
         "vulkan-memory-allocator",
         "shaderc",

@@ -35,6 +35,7 @@ import star.set;
 import star.audio;
 import star.map;
 import star.lua;
+import star.imgui_presentation;
 import star.image;
 import star.strong_typedef;
 import star.interpolation;
@@ -434,13 +435,17 @@ std::expected<void, StarException> TitleScreen::render(float interpolation, bool
         (*canvas)->set_position(Vec2I());
         (*canvas)->set_size(Vec2I(*interfaceSize));
     }
-    if (auto r = recover_lua_script_error(
-            scriptComponent_->invoke("render", JsonObject{{"interfaceScale", interface_scale_()},
-                                                          {"shaderFallback",
-                                                           shaderFallback &&
-                                                               titleState_ == TitleState::Main}}));
-        !r)
-        return std::unexpected(std::move(r.error()));
+    {
+        ImGuiScriptScope renderCallback;
+        if (auto r = recover_lua_script_error(
+                scriptComponent_->invoke("render",
+                                         JsonObject{{"interfaceScale", interface_scale_()},
+                                                    {"shaderFallback",
+                                                     shaderFallback &&
+                                                         titleState_ == TitleState::Main}}));
+            !r)
+            return std::unexpected(std::move(r.error()));
+    }
     if (auto r = renderer_->flush(); !r)
         return std::unexpected(std::move(r.error()));
     if (auto r = backgroundMenu_->render(RectI(Vec2I(), Vec2I(*interfaceSize))); !r)

@@ -27,8 +27,9 @@ GCC, Apple Clang and MSVC builds are unsupported. Windows uses MinGW. Dependenci
 Use the [vcpkg manifest](../source/vcpkg.json) or [Nix dependencies](../nix/dependencies.nix).
 Keep C++ dependencies on the same xclang/libc++ runtime. `BUILD_TESTING=ON`
 requires the [matching static GoogleTest build](../cmake/dependencies/GTestBuildProfile.cmake).
-For headless builds use `-DSTAR_BUILD_GUI=OFF`. Desktop builds need Vulkan
-headers and loader, VMA, shaderc, Vulkan-enabled SDL and ImGui's Vulkan backend.
+For headless builds use `-DSTAR_BUILD_GUI=OFF`. Desktop builds need libcurl 8.8+
+with TLS and IDN support for update checks and Lua HTTP, Vulkan headers and loader,
+VMA, shaderc, Vulkan-enabled SDL and ImGui's Vulkan backend.
 On Windows update `SDL3.dll` alongside the executable.
 
 Both build routes use the [pinned Lua sources](../cmake/dependencies/lua.json)
