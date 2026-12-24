@@ -1272,7 +1272,7 @@ TEST(FileTest, AppendSeekFailureReleasesDescriptor) {
     auto cleanup = make_scope_exit([&]() { remove_tree(dir); });
     auto path = File::relative_to(dir, "pipe");
     ASSERT_EQ(::mkfifo(path.utf8().c_str(), 0600), 0);
-    // Exception symbolization may cache ELF descriptors; only this FIFO is owned here.
+    // Only this FIFO is owned here; other threads may open unrelated descriptors.
     for (unsigned i = 0; i < 8; ++i) {
         auto opened = File::open(path, IOMode::ReadWrite | IOMode::Append);
         ASSERT_FALSE(opened);

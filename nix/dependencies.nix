@@ -104,7 +104,6 @@ let
         [ "build/cmake/CMakeModules/ZstdBuild.cmake" "Static library required to build test suite" ]
         old.postPatch;
   });
-  libdwarf = pkgs.libdwarf.override { inherit zstd; };
 
   curl = (pkgs.curl.override { inherit zstd; }).overrideAttrs (
     final: _: {
@@ -240,36 +239,6 @@ let
           --replace-fail 'absl::MutexLock l(ref_mutex());' 'absl::MutexLock l(*ref_mutex());'
       '';
     })
-  );
-  cpptrace = instrument (
-    (pkgs.cpptrace.override {
-      inherit stdenv gtest;
-      static = true;
-    }).overrideAttrs
-      (old: {
-        # Use the compiler's private unwinder, not a second shared libunwind.
-        buildInputs = [ (lib.getDev libdwarf) ];
-        propagatedBuildInputs = [
-          zstd
-          libdwarf
-        ];
-        # Keep the upstream semantic test suite, but do not build unconsumed
-        # demos (notably signal_demo's deliberately unchecked signal I/O).
-        postPatch = (old.postPatch or "") + ''
-          substituteInPlace test/CMakeLists.txt \
-            --replace-fail 'add_executable(demo demo.cpp)' 'add_executable(demo EXCLUDE_FROM_ALL demo.cpp)' \
-            --replace-fail 'add_executable(c_demo ctrace_demo.c)' 'add_executable(c_demo EXCLUDE_FROM_ALL ctrace_demo.c)' \
-            --replace-fail 'add_executable(signal_demo signal_demo.cpp)' 'add_executable(signal_demo EXCLUDE_FROM_ALL signal_demo.cpp)' \
-            --replace-fail 'add_executable(signal_tracer signal_tracer.cpp)' 'add_executable(signal_tracer EXCLUDE_FROM_ALL signal_tracer.cpp)'
-        '';
-        cmakeFlags = (old.cmakeFlags or [ ]) ++ [
-          (lib.cmakeBool "CPPTRACE_UNWIND_WITH_LIBUNWIND" false)
-          (lib.cmakeBool "CPPTRACE_UNWIND_WITH_UNWIND" true)
-          # Upstream excludes instruction-byte bounds under instrumentation;
-          # the semantic tracing tests still run with ASan/UBSan enabled.
-          (lib.cmakeBool "CPPTRACE_SANITIZER_BUILD" sanitizers)
-        ];
-      })
   );
 
   # Runtime shader compilation crosses shaderc's C API, but its implementation
@@ -446,7 +415,6 @@ in
     abseil-cpp
     icu
     re2
-    cpptrace
     spirv-tools
     glslang
     shaderc

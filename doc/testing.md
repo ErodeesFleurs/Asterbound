@@ -40,6 +40,17 @@ then `-L '^IsolatedDisplay$'` under the display launcher. A suite can span
 executables; check the [manifest](../source/test/CMakeLists.txt) and the case
 list before treating a filtered run as coverage.
 
+### Native exception traces
+
+Full Unix diagnostics report the call site address, captured module path and
+`+0x` offset even when a function name isn't exported. For source lines use
+the **same build** with its debug information, not a rebuild of the same tag.
+For a Linux PIE or shared library, pass the offset (without `+`) to
+`llvm-symbolizer --obj=/path/to/module 0xOFFSET`. For a non-PIE executable use
+the absolute address. On macOS use `atos -o /path/to/module -l 0xBASE 0xADDRESS`,
+where `BASE` is the address minus the offset. The address already points inside
+the call instruction; don't subtract another byte.
+
 ### Owned assets
 
 Set `ASTERBOUND_ASSETS` to the directory containing your `packed.pak`.

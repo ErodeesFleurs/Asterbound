@@ -50,16 +50,3 @@
    fun:_ZN3re2*
    ...
 }
-
-# libunwind probes whether stack addresses are readable by calling write() on
-# them; valgrind reports the probe itself.  It shows up whenever cpptrace takes a
-# stack trace for an exception (StarException_unix.cpp).
-{
-   libunwind-address-probe
-   Memcheck:Param
-   write(buf)
-   fun:syscall
-   fun:_UIx86_64_address_is_valid
-   ...
-}
-

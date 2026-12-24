@@ -138,6 +138,44 @@ TEST(ExceptionTest, DisabledTraceSurvivesItsSource) {
     EXPECT_NE(Star::print_exception(withoutTrace, false).find("no trace"), std::string::npos);
 }
 
+#ifndef STAR_SYSTEM_FAMILY_WINDOWS
+// Keep an exported call site even in optimized builds. The thread which first
+// renders the diagnostic must not replace this frame with its own stack.
+[[gnu::noinline, clang::disable_tail_calls]] StarException
+capture_native_test_error(unsigned depth) {
+    if (depth == 0)
+        return StarException("captured on worker");
+    auto error = capture_native_test_error(depth - 1);
+    std::atomic_signal_fence(std::memory_order_seq_cst);
+    return error;
+}
+
+TEST(ExceptionTest, UnixTraceKeepsWorkerModuleOffsetAndDemangledCaller) {
+    std::optional<StarException> captured;
+    std::thread worker([&] { captured.emplace(capture_native_test_error(0)); });
+    worker.join();
+    auto brief = Star::print_exception(*captured, false);
+    auto full = Star::print_exception(*captured, true);
+    EXPECT_EQ(brief, "(StarException) captured on worker");
+    EXPECT_TRUE(full.starts_with(brief));
+    auto caller = full.find("capture_native_test_error(unsigned int)");
+    ASSERT_NE(caller, std::string::npos) << full;
+    auto line = full.rfind('\n', caller);
+    ASSERT_NE(line, std::string::npos);
+    auto frame = std::string_view(full).substr(line + 1, caller - line - 1);
+    EXPECT_NE(frame.find("0x"), std::string_view::npos);
+    EXPECT_NE(frame.find(" +0x"), std::string_view::npos);
+    EXPECT_EQ(full.find("Stack Output Limit Reached"), std::string::npos);
+}
+
+TEST(ExceptionTest, UnixTraceBoundsDeepRecursion) {
+    auto full = Star::print_exception(capture_native_test_error(300), true);
+    EXPECT_NE(full.find("\n[255] 0x"), std::string::npos);
+    EXPECT_EQ(full.find("\n[256]"), std::string::npos);
+    EXPECT_TRUE(full.ends_with("[Stack Output Limit Reached]"));
+}
+#endif
+
 TEST(ExceptionTest, IndependentDiagnosticValuesRetainExplicitCauses) {
     ExceptionDiagnostic const outer(IOException("outer captured object", false));
     ExceptionDiagnostic const inner(StarException("different diagnostic object", false));

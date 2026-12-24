@@ -185,8 +185,7 @@ target_sources(
         StarInputEvent.cppm
         StarSectorArray2D.cppm
 )
-# Concrete platform frames (including cpptrace on Unix) stay private to the
-# implementation; importing star.format never needs a native unwinder.
+# Keep platform frames private; importing star.format needs no native unwinder.
 target_sources(
   star_modules
   PRIVATE FILE_SET native_stack TYPE CXX_MODULES FILES StarNativeStack.cppm

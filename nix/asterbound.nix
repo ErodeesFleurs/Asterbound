@@ -56,7 +56,6 @@ let
     libsodium
     libjpeg_turbo
     re2
-    cpptrace
     qt6
     sdkRuntime
     ;
@@ -262,7 +261,6 @@ let
         zstd
         libsodium
         re2
-        cpptrace
       ]
       ++ lib.optionals guiSupport [
         curl
@@ -314,7 +312,6 @@ stdenv.mkDerivation {
     xxhash
     libsodium
     re2
-    cpptrace
   ]
   ++ lib.optionals guiSupport [
     curl

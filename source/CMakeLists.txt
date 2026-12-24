@@ -434,15 +434,10 @@ elseif(STAR_SYSTEM_LINUX)
     star_core_dependencies
     INTERFACE pthread ${CMAKE_DL_LIBS} rt
   )
-elseif(STAR_SYSTEM_FREEBSD)
+elseif(STAR_SYSTEM_FREEBSD OR STAR_SYSTEM_NETBSD)
   target_link_libraries(star_core_dependencies INTERFACE pthread rt)
-elseif(STAR_SYSTEM_NETBSD)
-  target_link_libraries(star_core_dependencies INTERFACE pthread rt execinfo)
 elseif(STAR_SYSTEM_HAIKU)
-  target_link_libraries(
-    star_core_dependencies
-    INTERFACE pthread execinfo network
-  )
+  target_link_libraries(star_core_dependencies INTERFACE pthread network)
   target_link_libraries(star_module_dependencies INTERFACE network)
 endif()
 target_link_libraries(star_module_dependencies INTERFACE ${CMAKE_DL_LIBS})
@@ -525,13 +520,6 @@ target_link_libraries(
   star_module_dependencies
   INTERFACE zlib-ng::zlib star_vorbis_dependencies
 )
-
-if(STAR_SYSTEM_FAMILY STREQUAL "unix" AND NOT STAR_SYSTEM_HAIKU)
-  SET_FLAG(STAR_USE_CPPTRACE)
-  find_package(cpptrace CONFIG REQUIRED)
-  target_link_libraries(star_core_dependencies INTERFACE cpptrace::cpptrace)
-  message(STATUS "Using cpptrace")
-endif()
 
 if(STAR_BUILD_GUI)
   add_library(star_application_dependencies INTERFACE)
