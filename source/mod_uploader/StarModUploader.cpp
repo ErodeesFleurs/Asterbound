@@ -1,22 +1,12 @@
-#include <QApplication>
-#include <QBuffer>
-#include <QCheckBox>
-#include <QCloseEvent>
-#include <QFileDialog>
-#include <QHBoxLayout>
-#include <QImage>
-#include <QLabel>
-#include <QLineEdit>
-#include <QListWidget>
-#include <QMainWindow>
-#include <QMessageBox>
-#include <QPlainTextEdit>
-#include <QProgressDialog>
-#include <QPushButton>
-#include <QVBoxLayout>
-
+module;
+#include <SDL3/SDL.h>
+#include <imgui.h>
+#include <imgui_stdlib.h>
+#include <turbojpeg.h>
 #include "steam/steam_api.h"
 #include "steam/steam_api_flat.h"
+
+module star.mod_uploader;
 
 import std;
 import star.format;
@@ -24,391 +14,244 @@ import star.output_proxy;
 import star.string;
 import star.list;
 import star.json;
-
-import star.mod_uploader;
 import star.steam_dispatch;
-import star.s_plain_text_edit;
 import star.io_device;
 import star.map;
 import star.asset_source;
 import star.directory_asset_source;
 import star.file;
-import star.thread;
 import star.lexical_cast;
-import star.string_conversion;
 import star.packed_asset_source;
 import star.logging;
 import star.random;
+import star.tool_window;
+import star.byte_array;
+import star.buffer;
+import star.vector;
+import star.image;
 
 namespace Star {
-std::expected<std::unique_ptr<ModUploader>, StarException>
-ModUploader::create(Logger& logger, RandomService& random) {
-    auto uploader = std::unique_ptr<ModUploader>(new ModUploader(logger, random));
-    auto initialized = uploader->steamDispatch_.initialize();
-    if (!initialized)
-        return std::unexpected(std::move(initialized.error()));
-    return uploader;
+namespace {
+using Result = std::expected<void, StarException>;
+constexpr std::array CATEGORIES{"Armor and Clothes",
+                                "Character Improvements",
+                                "Cheats and God Items",
+                                "Crafting and Building",
+                                "Dungeons",
+                                "Food and Farming",
+                                "Furniture and Objects",
+                                "In-Game Tools",
+                                "Mechanics",
+                                "Miscellaneous",
+                                "Musical Instruments and Songs",
+                                "NPCs and Creatures",
+                                "Planets and Environments",
+                                "Quests",
+                                "Ships",
+                                "Species",
+                                "User Interface",
+                                "Vehicles and Mounts",
+                                "Weapons"};
+constexpr std::array KEYS{"name", "friendlyName", "author", "version", "description"};
+constexpr std::array LABELS{"Name", "Title", "Author", "Version", "Description"};
+
+String workshop_url(String const& id) {
+    return Star::format("https://steamcommunity.com/sharedfiles/filedetails/?id={}", id);
 }
 
-void ModUploader::show_error_(StarException const& error) {
-    QMessageBox::critical(this, "Error",
-                          to_q_string(String(
-                              Star::format("{}", Star::output_exception(ExceptionDiagnostic(error),
-                                                                        true)))));
+std::expected<Image, StarException> decode_preview(Logger& logger, String const& path) {
+    auto file = File::open(path, IOMode::Read);
+    if (!file)
+        return std::unexpected(std::move(file.error()));
+    auto image = Image::read_png(logger, **file);
+    if (image)
+        return image;
+    auto bytes = File::read_file(path);
+    if (!bytes)
+        return std::unexpected(std::move(bytes.error()));
+    std::unique_ptr<void, decltype(&tj3Destroy)> decoder(tj3Init(TJINIT_DECOMPRESS), tj3Destroy);
+    auto handle = decoder.get();
+    auto data = reinterpret_cast<unsigned char const*>(bytes->span().data());
+    if (!handle || tj3Set(handle, TJPARAM_STOPONWARNING, 1) ||
+        tj3Set(handle, TJPARAM_SCANLIMIT, 100) || tj3Set(handle, TJPARAM_MAXPIXELS, 64000000) ||
+        tj3Set(handle, TJPARAM_MAXMEMORY, 64) || tj3Set(handle, TJPARAM_BOTTOMUP, 1) ||
+        tj3DecompressHeader(handle, data, bytes->size()))
+        return std::unexpected(StarException("Could not decode preview as PNG or JPEG"));
+    Vec2U size(static_cast<unsigned>(tj3Get(handle, TJPARAM_JPEGWIDTH)),
+               static_cast<unsigned>(tj3Get(handle, TJPARAM_JPEGHEIGHT)));
+    auto decoded = Image::for_overwrite(size, PixelFormat::RGB24);
+    if (tj3Decompress8(handle, data, bytes->size(), decoded.span().data(), 0, TJPF_RGB))
+        return std::unexpected(StarException("Could not decode JPEG preview"));
+    return decoded;
 }
 
-ModUploader::ModUploader(Logger& logger, RandomService& random)
-    : QMainWindow(),
-      logger_(logger),
-      random_(random) {
-    connect(QApplication::instance(), &QCoreApplication::aboutToQuit, this,
-            [this] { closing_ = true; });
+// SDL may deliver the selection on another thread, even after the window closes.
+using Selection = std::promise<std::expected<std::string, StarException>>;
+void SDLCALL selected(void* context, char const* const* files, int) {
+    std::unique_ptr<Selection> reply(static_cast<Selection*>(context));
+    if (!files)
+        reply->set_value(std::unexpected(StarException(SDL_GetError())));
+    else
+        reply->set_value(std::string(*files ? *files : ""));
+}
 
-    auto& selectDirectoryButton = *new QPushButton("Select Mod Directory", this);
-    directoryLabel_ = std::make_unique<QLabel>();
-    reloadButton_ = std::make_unique<QPushButton>("Reload");
-    nameEditor_ = std::make_unique<QLineEdit>();
-    titleEditor_ = std::make_unique<QLineEdit>();
-    authorEditor_ = std::make_unique<QLineEdit>();
-    versionEditor_ = std::make_unique<QLineEdit>();
-    descriptionEditor_ = std::make_unique<SPlainTextEdit>();
-    previewImageLabel_ = std::make_unique<QLabel>();
-    auto& selectPreviewImageButton = *new QPushButton("Select", this);
-    modIdLabel_ = std::make_unique<QLabel>();
-    auto& resetModIdButton = *new QPushButton("Reset Steam Mod Information", this);
-    auto& userAgreementLabel = *new QLabel("By submitting this item, you agree to the <a "
-                                           "href=\"http://steamcommunity.com/sharedfiles/"
-                                           "workshoplegalagreement\">workshop terms of service</a>",
-                                           this);
-    auto& uploadButton = *new QPushButton("Upload to Steam!", this);
+class ModUploader {
+public:
+    ModUploader(Logger& logger, RandomService& random, bool offline, std::string_view directory)
+        : logger_(logger),
+          random_(random),
+          offline_(offline),
+          directoryInput_(directory),
+          loadPending_(!directory.empty()) {}
 
-    categorySelectors_.set("Armor and Clothes", std::make_unique<QCheckBox>("Armor and Clothes"));
-    categorySelectors_.set("Character Improvements",
-                           std::make_unique<QCheckBox>("Character Improvements"));
-    categorySelectors_.set("Cheats and God Items",
-                           std::make_unique<QCheckBox>("Cheats and God Items"));
-    categorySelectors_.set("Crafting and Building",
-                           std::make_unique<QCheckBox>("Crafting and Building"));
-    categorySelectors_.set("Dungeons", std::make_unique<QCheckBox>("Dungeons"));
-    categorySelectors_.set("Food and Farming", std::make_unique<QCheckBox>("Food and Farming"));
-    categorySelectors_.set("Furniture and Objects",
-                           std::make_unique<QCheckBox>("Furniture and Objects"));
-    categorySelectors_.set("In-Game Tools", std::make_unique<QCheckBox>("In-Game Tools"));
-    categorySelectors_.set("Mechanics", std::make_unique<QCheckBox>("Mechanics"));
-    categorySelectors_.set("Miscellaneous", std::make_unique<QCheckBox>("Miscellaneous"));
-    categorySelectors_.set("Musical Instruments and Songs",
-                           std::make_unique<QCheckBox>("Musical Instruments and Songs"));
-    categorySelectors_.set("NPCs and Creatures", std::make_unique<QCheckBox>("NPCs and Creatures"));
-    categorySelectors_.set("Planets and Environments",
-                           std::make_unique<QCheckBox>("Planets and Environments"));
-    categorySelectors_.set("Quests", std::make_unique<QCheckBox>("Quests"));
-    categorySelectors_.set("Species", std::make_unique<QCheckBox>("Species"));
-    categorySelectors_.set("Ships", std::make_unique<QCheckBox>("Ships"));
-    categorySelectors_.set("User Interface", std::make_unique<QCheckBox>("User Interface"));
-    categorySelectors_.set("Vehicles and Mounts",
-                           std::make_unique<QCheckBox>("Vehicles and Mounts"));
-    categorySelectors_.set("Weapons", std::make_unique<QCheckBox>("Weapons"));
-
-    modIdLabel_->setOpenExternalLinks(true);
-    userAgreementLabel.setOpenExternalLinks(true);
-
-    connect(&selectDirectoryButton, &QPushButton::clicked, this, &ModUploader::select_directory_);
-    connect(reloadButton_.get(), &QPushButton::clicked, this, &ModUploader::load_directory_);
-    connect(&selectPreviewImageButton, &QPushButton::clicked, this, &ModUploader::select_preview_);
-    connect(nameEditor_.get(), &QLineEdit::editingFinished, this, &ModUploader::write_metadata_);
-    connect(titleEditor_.get(), &QLineEdit::editingFinished, this, &ModUploader::write_metadata_);
-    connect(authorEditor_.get(), &QLineEdit::editingFinished, this, &ModUploader::write_metadata_);
-    connect(versionEditor_.get(), &QLineEdit::editingFinished, this, &ModUploader::write_metadata_);
-    connect(descriptionEditor_.get(), &SPlainTextEdit::editingFinished, this,
-            &ModUploader::write_metadata_);
-    connect(&resetModIdButton, &QPushButton::clicked, this, &ModUploader::reset_mod_id_);
-    connect(&uploadButton, &QPushButton::clicked, this, &ModUploader::upload_to_steam_);
-
-    for (auto const& pair : categorySelectors_) {
-        connect(pair.second.get(), &QCheckBox::clicked, this, &ModUploader::write_metadata_);
+    std::expected<int, StarException> run() {
+        if (!offline_) {
+            if (auto result = dispatch_.initialize(); !result)
+                return std::unexpected(std::move(result.error()));
+        }
+        int status = run_tool_window("Steam Mod Uploader", 1120, 800, [this] {
+            draw_();
+            return true;
+        });
+        if (packing_.joinable()) {
+            packing_.request_stop();
+            packing_.join();
+        }
+        if (auto cleaned = cleanup_(); !cleaned)
+            return std::unexpected(std::move(cleaned.error()));
+        if (dirty_) {
+            if (auto saved = save_(); !saved)
+                return std::unexpected(std::move(saved.error()));
+        }
+        return status;
+    }
+private:
+    void report_(Result result) {
+        if (!result) {
+            error_ =
+                Star::format("{}", output_exception(ExceptionDiagnostic(result.error()), true));
+            showError_ = true;
+        }
     }
 
-    auto& loadDirectoryLayout = *new QHBoxLayout();
-    loadDirectoryLayout.addWidget(&selectDirectoryButton);
-    loadDirectoryLayout.addWidget(directoryLabel_.get(), 1);
-    loadDirectoryLayout.addWidget(reloadButton_.get());
-
-    auto& editorLeftLayout = *new QGridLayout();
-    editorLeftLayout.addWidget(new QLabel("Name"), 0, 0);
-    editorLeftLayout.addWidget(nameEditor_.get(), 0, 1, 1, 2);
-
-    editorLeftLayout.addWidget(new QLabel("Title"), 1, 0);
-    editorLeftLayout.addWidget(titleEditor_.get(), 1, 1, 1, 2);
-
-    editorLeftLayout.addWidget(new QLabel("Author"), 2, 0);
-    editorLeftLayout.addWidget(authorEditor_.get(), 2, 1, 1, 2);
-
-    editorLeftLayout.addWidget(new QLabel("Version"), 3, 0);
-    editorLeftLayout.addWidget(versionEditor_.get(), 3, 1, 1, 2);
-
-    editorLeftLayout.addWidget(new QLabel("Description"), 4, 0);
-    editorLeftLayout.addWidget(descriptionEditor_.get(), 4, 1, 1, 2);
-
-    editorLeftLayout.addWidget(new QLabel("Preview Image"), 5, 0);
-    editorLeftLayout.addWidget(previewImageLabel_.get(), 5, 1);
-    editorLeftLayout.addWidget(&selectPreviewImageButton, 5, 2);
-
-    editorLeftLayout.addWidget(new QLabel("Mod ID"), 6, 0);
-    editorLeftLayout.addWidget(modIdLabel_.get(), 6, 1);
-    editorLeftLayout.addWidget(&resetModIdButton, 6, 2);
-
-    editorLeftLayout.addWidget(&userAgreementLabel, 7, 0, 1, 3, Qt::AlignCenter);
-    editorLeftLayout.addWidget(&uploadButton, 8, 0, 1, 3);
-
-    editorLeftLayout.setColumnStretch(1, 1);
-
-    auto& categoryLayout = *new QVBoxLayout();
-    categoryLayout.addWidget(new QLabel("Categories"));
-    auto categoryKeys = categorySelectors_.keys();
-    categoryKeys.sort();
-    for (auto const& k : categoryKeys) {
-        categoryLayout.addWidget(categorySelectors_[k].get());
+    void browse_(bool preview) {
+        auto reply = std::make_unique<Selection>();
+        selection_ = reply->get_future();
+        selectingPreview_ = preview;
+        if (preview) {
+            static constexpr SDL_DialogFileFilter filters[] = {{"Images", "png;jpg;jpeg"}};
+            SDL_ShowOpenFileDialog(selected, reply.release(), nullptr, filters, 1, nullptr, false);
+        } else {
+            SDL_ShowOpenFolderDialog(selected, reply.release(), nullptr, nullptr, false);
+        }
     }
-    categoryLayout.addWidget(new QWidget(), 1);
 
-    auto& editorLayout = *new QHBoxLayout();
-    editorLayout.addLayout(&editorLeftLayout, 1);
-    editorLayout.addLayout(&categoryLayout);
-
-    editorSection_ = std::make_unique<QWidget>();
-    editorSection_->setLayout(&editorLayout);
-
-    auto& mainLayout = *new QVBoxLayout();
-    mainLayout.addLayout(&loadDirectoryLayout);
-    mainLayout.addWidget(editorSection_.get());
-
-    auto& background = *new QWidget(this);
-    background.setLayout(&mainLayout);
-    setCentralWidget(&background);
-
-    reloadButton_->setEnabled(false);
-    editorSection_->setEnabled(false);
-
-    setWindowTitle("Steam Mod Uploader");
-    resize(1000, 600);
-}
-
-void ModUploader::select_directory_() {
-    QString dir = QFileDialog::getExistingDirectory(this, "Select the top-level mod directory");
-    if (dir.isEmpty())
-        return;
-    modDirectory_ = to_s_string(dir);
-    load_directory_();
-}
-
-void ModUploader::load_directory_() {
-    QProgressDialog progress("Loading mod directory...", "", 0, 0, this);
-    progress.setWindowModality(Qt::WindowModal);
-    progress.setCancelButton(nullptr);
-    progress.setAutoReset(false);
-    progress.show();
-
-    auto loaded = load_directory_impl_();
-    if (!loaded) {
-        assetSource_.reset();
-        editorSection_->setEnabled(false);
-        show_error_(loaded.error());
-    }
-}
-
-std::expected<void, StarException> ModUploader::load_directory_impl_() {
-    if (modDirectory_) {
-        auto directory = File::is_directory(*modDirectory_);
+    Result load_() {
+        source_.reset();
+        preview_.clear();
+        hasPreview_ = false;
+        fields_ = {};
+        checked_ = {};
+        id_ = String{};
+        previewInput_.clear();
+        auto directory = File::full_path(String(directoryInput_));
         if (!directory)
             return std::unexpected(std::move(directory.error()));
-        if (!*directory)
-            modDirectory_.reset();
-    }
-
-    reloadButton_->setEnabled(modDirectory_.has_value());
-    directoryLabel_->setText(modDirectory_ ? to_q_string(*modDirectory_) : QString());
-    if (!modDirectory_) {
-        editorSection_->setEnabled(false);
-        assetSource_.reset();
+        auto source = DirectoryAssetSource::create(logger_, *directory);
+        if (!source)
+            return std::unexpected(std::move(source.error()));
+        auto const& metadata = (*source)->metadata();
+        for (std::size_t i = 0; i < KEYS.size(); ++i) {
+            auto field = metadata.value(std::string_view(KEYS[i]), "").as<String>();
+            if (!field)
+                return std::unexpected(
+                    StarException(Star::format("Invalid mod metadata field '{}'", KEYS[i]),
+                                  ExceptionDiagnostic(field.error())));
+            fields_[i] = field->utf8();
+        }
+        auto tags = metadata.value("tags", "").as<String>();
+        if (!tags)
+            return std::unexpected(std::move(tags.error()));
+        auto list = tags->split('|');
+        if (!list)
+            return std::unexpected(std::move(list.error()));
+        for (std::size_t i = 0; i < CATEGORIES.size(); ++i) {
+            auto found = list->contains(String(std::string_view(CATEGORIES[i])));
+            if (!found)
+                return std::unexpected(std::move(found.error()));
+            checked_[i] = *found;
+        }
+        auto id = metadata.value("steamContentId", "").as<String>();
+        if (!id)
+            return std::unexpected(std::move(id.error()));
+        id_ = std::move(*id);
+        previewPath_ = File::relative_to(*directory, "_previewimage");
+        auto exists = File::is_regular_file(previewPath_);
+        if (!exists)
+            return std::unexpected(std::move(exists.error()));
+        if (*exists) {
+            if (auto loaded = preview_.load(logger_, previewPath_); !loaded)
+                return loaded;
+            hasPreview_ = true;
+        }
+        directoryInput_ = directory->utf8();
+        directory_ = std::move(*directory);
+        source_ = std::move(*source);
         return {};
     }
 
-    auto source = DirectoryAssetSource::create(logger_, *modDirectory_);
-    if (!source)
-        return std::unexpected(std::move(source.error()));
-
-    auto const& metadata = (*source)->metadata();
-    std::array<String, 7> fields;
-    std::array<std::string_view, 7> keys = {"name",          "friendlyName", "author",
-                                            "version",       "description",  "tags",
-                                            "steamContentId"};
-    for (std::size_t i = 0; i < keys.size(); ++i) {
-        auto field = metadata.value(keys[i], "").as<String>();
-        if (!field)
-            return std::unexpected(
-                StarException(Star::format("Invalid mod metadata field '{}'", keys[i]),
-                              ExceptionDiagnostic(field.error())));
-        fields[i] = std::move(*field);
-    }
-    auto tags = fields[5].split('|');
-    if (!tags)
-        return std::unexpected(std::move(tags.error()));
-
-    // Commit the source and editors only after all metadata has been validated.
-    assetSource_ = std::move(*source);
-    nameEditor_->setText(to_q_string(fields[0]));
-    titleEditor_->setText(to_q_string(fields[1]));
-    authorEditor_->setText(to_q_string(fields[2]));
-    versionEditor_->setText(to_q_string(fields[3]));
-    descriptionEditor_->setPlainText(to_q_string(fields[4]));
-    for (auto const& pair : categorySelectors_) {
-        auto selected = tags->contains(pair.first);
-        if (!selected)
-            return std::unexpected(std::move(selected.error()));
-        pair.second->setChecked(*selected);
+    Result save_preview_() {
+        auto image = decode_preview(logger_, String(previewInput_));
+        if (!image)
+            return std::unexpected(std::move(image.error()));
+        Buffer encoded;
+        if (auto result = image->write_png(logger_, encoded); !result)
+            return std::unexpected(std::move(result.error()));
+        if (auto result = File::overwrite_file_with_rename(encoded.span(), previewPath_); !result)
+            return result;
+        hasPreview_ = false;
+        auto loaded = preview_.load(logger_, previewPath_);
+        hasPreview_ = loaded.has_value();
+        return loaded;
     }
 
-    modIdLabel_->setText(to_q_string(String(
-        Star::format("<a href=\"https://steamcommunity.com/sharedfiles/filedetails/?id={}\">{}</a>",
-                     fields[6], fields[6]))));
-    String previewFile = File::relative_to(*modDirectory_, "_previewimage");
-    auto previewExists = File::is_regular_file(previewFile);
-    if (!previewExists)
-        return std::unexpected(std::move(previewExists.error()));
-    if (*previewExists) {
-        QImage preview(to_q_string(previewFile), "PNG");
-        if (preview.isNull())
-            return std::unexpected(StarException("Could not load mod preview image"));
-        modPreview_ = std::move(preview);
-    } else {
-        modPreview_ = {};
+    Result save_() {
+        auto metadata = source_->metadata();
+        auto set = [&](String const& key, String const& value) {
+            if (value.empty())
+                metadata.remove(key);
+            else
+                metadata.set(key, value);
+        };
+        for (std::size_t i = 0; i < KEYS.size(); ++i)
+            set(String(std::string_view(KEYS[i])), String(fields_[i]));
+        StringList tags;
+        for (std::size_t i = 0; i < CATEGORIES.size(); ++i)
+            if (checked_[i])
+                tags.emplace_back(std::string_view(CATEGORIES[i]));
+        set("tags", tags.join("|"));
+        auto result = source_->set_metadata(std::move(metadata));
+        dirty_ = !result;
+        return result;
     }
-    previewImageLabel_->setPixmap(QPixmap::fromImage(modPreview_));
-    editorSection_->setEnabled(true);
-    return {};
-}
 
-void ModUploader::select_preview_() {
-    QString image = QFileDialog::getOpenFileName(this, "Select a mod preview image", "",
-                                                 "Images (*.png *.jpg)");
-    if (image.isEmpty())
-        return;
-
-    QImage preview(image);
-    if (preview.isNull()) {
-        show_error_(StarException("Could not load preview image"));
-        return;
+    Result reset_id_() {
+        auto metadata = source_->metadata();
+        metadata.remove("steamContentId");
+        auto saved = source_->set_metadata(std::move(metadata));
+        if (saved)
+            id_ = String{};
+        return saved;
     }
-    auto saved = save_preview_(preview);
-    if (!saved) {
-        show_error_(saved.error());
-        return;
-    }
-    modPreview_ = std::move(preview);
-    previewImageLabel_->setPixmap(QPixmap::fromImage(modPreview_));
-}
 
-void ModUploader::write_metadata_() {
-    auto written = write_metadata_impl_();
-    if (!written)
-        show_error_(written.error());
-}
-
-std::expected<void, StarException> ModUploader::write_metadata_impl_() {
-    if (!assetSource_)
-        return {};
-
-    auto metadata = assetSource_->metadata();
-    auto setMetadata = [&metadata](String const& key, String const& value) {
-        if (value.empty())
-            metadata.remove(key);
-        else
-            metadata.set(key, value);
-    };
-    setMetadata("name", to_s_string(nameEditor_->text()));
-    setMetadata("friendlyName", to_s_string(titleEditor_->text()));
-    setMetadata("author", to_s_string(authorEditor_->text()));
-    setMetadata("version", to_s_string(versionEditor_->text()));
-    setMetadata("description", to_s_string(descriptionEditor_->toPlainText()));
-
-    StringList tags;
-    for (auto const& pair : categorySelectors_) {
-        if (pair.second->isChecked())
-            tags.push_back(pair.first);
-    }
-    setMetadata("tags", tags.join("|"));
-    return assetSource_->set_metadata(std::move(metadata));
-}
-
-std::expected<void, StarException> ModUploader::save_preview_(QImage const& preview) {
-    if (!modDirectory_ || !assetSource_)
-        return std::unexpected(
-            StarException("Select a mod directory before saving a preview image"));
-
-    QByteArray encoded;
-    QBuffer buffer(&encoded);
-    if (!buffer.open(QIODevice::WriteOnly) || !preview.save(&buffer, "PNG"))
-        return std::unexpected(StarException("Could not encode preview image"));
-    buffer.close();
-    return File::overwrite_file_with_rename(std::span(encoded.constData(),
-                                                      static_cast<std::size_t>(encoded.size())),
-                                            File::relative_to(*modDirectory_, "_previewimage"));
-}
-
-void ModUploader::reset_mod_id_() {
-    auto reset = reset_mod_id_impl_();
-    if (!reset)
-        show_error_(reset.error());
-}
-
-std::expected<void, StarException> ModUploader::reset_mod_id_impl_() {
-    if (!assetSource_)
-        return {};
-    auto metadata = assetSource_->metadata();
-    metadata.remove("steamContentId");
-    auto written = assetSource_->set_metadata(std::move(metadata));
-    if (!written)
-        return std::unexpected(std::move(written.error()));
-    modIdLabel_->setText("");
-    return {};
-}
-
-void ModUploader::closeEvent(QCloseEvent* event) {
-    QMainWindow::closeEvent(event);
-    if (event->isAccepted())
-        closing_ = true;
-}
-
-void ModUploader::upload_to_steam_() {
-    if (!modDirectory_ || !assetSource_ || closing_)
-        return;
-
-    QProgressDialog progress("Uploading to Steam...", "", 0, 0, this);
-    progress.setWindowModality(Qt::WindowModal);
-    progress.setCancelButton(nullptr);
-    progress.setAutoReset(false);
-    progress.show();
-
-    auto uploaded = upload_to_steam_impl_(progress);
-    if (!uploaded)
-        show_error_(uploaded.error());
-}
-
-std::expected<void, StarException> ModUploader::upload_to_steam_impl_(QProgressDialog& progress) {
-    if (!SteamAPI_SteamUGC() || !SteamAPI_SteamUtils())
-        return std::unexpected(StarException(
-            "Cannot upload: Steam is unavailable. Make sure Steam is running and online."));
-    if (assetSource_->size() == 0)
-        return std::unexpected(StarException("Cannot upload, mod has no content"));
-
-    steamItemCreateResult_.reset();
-    steamItemSubmitResult_.reset();
-    auto metadata = assetSource_->metadata();
-    auto modIdField = metadata.value("steamContentId", "").as<String>();
-    if (!modIdField)
-        return std::unexpected(std::move(modIdField.error()));
-    String modIdString = std::move(*modIdField);
-    if (modIdString.empty()) {
+    Result upload_() {
+        if (offline_ || !SteamAPI_SteamUGC() || !SteamAPI_SteamUtils())
+            return std::unexpected(StarException(
+                "Cannot upload: Steam is unavailable. Make sure Steam is running and online."));
+        if (source_->size() == 0)
+            return std::unexpected(StarException("Cannot upload, mod has no content"));
+        if (!id_.empty())
+            return pack_();
         auto call =
             SteamAPI_ISteamUGC_CreateItem(SteamAPI_SteamUGC(),
                                           SteamAPI_ISteamUtils_GetAppID(SteamAPI_SteamUtils()),
@@ -416,22 +259,11 @@ std::expected<void, StarException> ModUploader::upload_to_steam_impl_(QProgressD
         if (call == k_uAPICallInvalid)
             return std::unexpected(
                 StarException("Could not create a new Steam UGC item. Make sure Steam is online."));
-        SteamCallResult<ModUploader, CreateItemResult_t>
-            callResultCreate(steamDispatch_, call, *this, &ModUploader::on_steam_create_item_);
+        creating_.emplace(dispatch_, call, *this, &ModUploader::created_);
+        return {};
+    }
 
-        progress.setLabelText("Creating new Steam UGC Item");
-        while (!steamItemCreateResult_ && !closing_) {
-            QApplication::processEvents();
-            if (!closing_) {
-                auto dispatched = steamDispatch_.run_callbacks();
-                if (!dispatched)
-                    return std::unexpected(std::move(dispatched.error()));
-            }
-            std::this_thread::sleep_for(std::chrono::milliseconds(20));
-        }
-        if (closing_)
-            return {};
-        auto const& [result, ioFailure] = *steamItemCreateResult_;
+    Result created_(CreateItemResult_t& result, bool ioFailure) {
         if (ioFailure)
             return std::unexpected(
                 StarException("There was an IO error creating a new Steam UGC item"));
@@ -445,109 +277,80 @@ std::expected<void, StarException> ModUploader::upload_to_steam_impl_(QProgressD
             return std::unexpected(
                 StarException(Star::format("Error creating new Steam UGC Item ({})",
                                            static_cast<int>(result.m_eResult))));
-
-        modIdString = Star::to_string(static_cast<PublishedFileId_t>(result.m_nPublishedFileId));
-        String modUrl =
-            Star::format("https://steamcommunity.com/sharedfiles/filedetails/?id={}", modIdString);
-        metadata.set("steamContentId", modIdString);
-        metadata.set("link", modUrl);
-        auto written = assetSource_->set_metadata(std::move(metadata));
-        if (!written)
-            return std::unexpected(std::move(written.error()));
-        modIdLabel_->setText(
-            to_q_string(String(Star::format("<a href=\"{}\">{}</a>", modUrl, modIdString))));
+        auto id = Star::to_string(static_cast<PublishedFileId_t>(result.m_nPublishedFileId));
+        auto metadata = source_->metadata();
+        metadata.set("steamContentId", id);
+        metadata.set("link", workshop_url(id));
+        if (auto written = source_->set_metadata(std::move(metadata)); !written)
+            return written;
+        id_ = std::move(id);
+        return pack_();
     }
 
-    auto modId = lexical_cast<PublishedFileId_t>(modIdString);
-    if (!modId)
-        return std::unexpected(std::move(modId.error()));
-    auto temporary = File::temporary_directory(random_);
-    if (!temporary)
-        return std::unexpected(std::move(temporary.error()));
-    String steamUploadDir = std::move(*temporary);
-    auto upload = [&]() -> std::expected<void, StarException> {
-        auto progressCallback =
-            [&progress](std::size_t i, std::size_t total, String const&,
-                        String const& assetPath) -> std::expected<void, StarException> {
-            progress.setLabelText(to_q_string(String(Star::format("Packing '{}'", assetPath))));
-            progress.setMaximum(static_cast<int>(
-                std::min(total, static_cast<std::size_t>(std::numeric_limits<int>::max()))));
-            progress.setValue(static_cast<int>(
-                std::min(i, static_cast<std::size_t>(std::numeric_limits<int>::max()))));
-            QApplication::processEvents();
-            return {};
-        };
-        auto packed = PackedAssetSource::build(*assetSource_,
-                                               File::relative_to(steamUploadDir, "contents.pak"),
-                                               {}, progressCallback);
-        if (!packed)
-            return std::unexpected(std::move(packed.error()));
-        if (closing_)
-            return {};
+    Result pack_() {
+        auto id = lexical_cast<PublishedFileId_t>(id_);
+        if (!id)
+            return std::unexpected(std::move(id.error()));
+        publishedId_ = *id;
+        auto temporary = File::temporary_directory(random_);
+        if (!temporary)
+            return std::unexpected(std::move(temporary.error()));
+        uploadDir_ = std::move(*temporary);
+        progress_ = 0;
+        packing_ = std::jthread([this](std::stop_token stop) {
+            auto progress = [&](std::size_t i, std::size_t total, String const&,
+                                String const& path) -> Result {
+                if (stop.stop_requested())
+                    return std::unexpected(StarException("Packing cancelled"));
+                std::lock_guard lock(mutex_);
+                asset_ = path;
+                progress_ = total ? static_cast<float>(i) / total : 0;
+                return {};
+            };
+            auto packed =
+                PackedAssetSource::build(*source_, File::relative_to(uploadDir_, "contents.pak"),
+                                         {}, progress);
+            if (!packed)
+                packed_ = std::unexpected(std::move(packed.error()));
+            finished_ = true;
+        });
+        return {};
+    }
 
-        UGCUpdateHandle_t updateHandle =
-            SteamAPI_ISteamUGC_StartItemUpdate(SteamAPI_SteamUGC(),
+    Result submit_() {
+        auto ugc = SteamAPI_SteamUGC();
+        update_ =
+            SteamAPI_ISteamUGC_StartItemUpdate(ugc,
                                                SteamAPI_ISteamUtils_GetAppID(SteamAPI_SteamUtils()),
-                                               *modId);
-        if (updateHandle == k_UGCUpdateHandleInvalid)
+                                               publishedId_);
+        if (update_ == k_UGCUpdateHandleInvalid)
             return std::unexpected(StarException("Could not start Steam UGC item update"));
-        auto title = to_s_string(titleEditor_->text());
-        if (!SteamAPI_ISteamUGC_SetItemTitle(SteamAPI_SteamUGC(), updateHandle,
-                                             title.utf8().c_str()))
+        if (!SteamAPI_ISteamUGC_SetItemTitle(ugc, update_, fields_[1].c_str()))
             return std::unexpected(StarException("Steam rejected the item title"));
-        auto description = to_s_string(descriptionEditor_->toPlainText());
-        if (!SteamAPI_ISteamUGC_SetItemDescription(SteamAPI_SteamUGC(), updateHandle,
-                                                   description.utf8().c_str()))
+        if (!SteamAPI_ISteamUGC_SetItemDescription(ugc, update_, fields_[4].c_str()))
             return std::unexpected(StarException("Steam rejected the item description"));
-        if (!modPreview_.isNull()) {
-            auto previewPath = File::relative_to(*modDirectory_, "_previewimage");
-            if (!SteamAPI_ISteamUGC_SetItemPreview(SteamAPI_SteamUGC(), updateHandle,
-                                                   previewPath.utf8().c_str()))
-                return std::unexpected(StarException("Steam rejected the preview image"));
-        }
-        if (!SteamAPI_ISteamUGC_SetItemContent(SteamAPI_SteamUGC(), updateHandle,
-                                               steamUploadDir.utf8().c_str()))
+        if (hasPreview_ &&
+            !SteamAPI_ISteamUGC_SetItemPreview(ugc, update_, previewPath_.utf8().c_str()))
+            return std::unexpected(StarException("Steam rejected the preview image"));
+        if (!SteamAPI_ISteamUGC_SetItemContent(ugc, update_, uploadDir_.utf8().c_str()))
             return std::unexpected(StarException("Steam rejected the packed mod content"));
-
-        StringList tags;
-        for (auto const& entry : categorySelectors_) {
-            if (entry.second->isChecked())
-                tags.push_back(entry.first);
-        }
-        List<char const*> tagStrings(tags.size(), nullptr);
-        for (std::size_t i = 0; i < tags.size(); ++i)
-            tagStrings[i] = tags[i].utf8().c_str();
-        SteamParamStringArray_t itemTags = {tagStrings.data(),
-                                            static_cast<std::int32_t>(tags.size())};
-        if (!SteamAPI_ISteamUGC_SetItemTags(SteamAPI_SteamUGC(), updateHandle, &itemTags, false))
+        std::array<char const*, CATEGORIES.size()> tags{};
+        std::int32_t count = 0;
+        for (std::size_t i = 0; i < CATEGORIES.size(); ++i)
+            if (checked_[i])
+                tags[count++] = CATEGORIES[i];
+        SteamParamStringArray_t itemTags{tags.data(), count};
+        if (!SteamAPI_ISteamUGC_SetItemTags(ugc, update_, &itemTags, false))
             return std::unexpected(StarException("Steam rejected the item tags"));
-
-        auto call = SteamAPI_ISteamUGC_SubmitItemUpdate(SteamAPI_SteamUGC(), updateHandle, nullptr);
+        auto call = SteamAPI_ISteamUGC_SubmitItemUpdate(ugc, update_, nullptr);
         if (call == k_uAPICallInvalid)
             return std::unexpected(StarException(
                 "Could not submit changes to the Steam UGC item. Make sure Steam is online."));
-        SteamCallResult<ModUploader, SubmitItemUpdateResult_t>
-            callResultSubmit(steamDispatch_, call, *this, &ModUploader::on_steam_submit_item_);
-        progress.setLabelText("Updating Steam UGC Item");
-        while (!steamItemSubmitResult_ && !closing_) {
-            uint64 bytesProcessed = 0;
-            uint64 bytesTotal = 0;
-            SteamAPI_ISteamUGC_GetItemUpdateProgress(SteamAPI_SteamUGC(), updateHandle,
-                                                     &bytesProcessed, &bytesTotal);
-            auto maximum = static_cast<uint64>(std::numeric_limits<int>::max());
-            progress.setMaximum(static_cast<int>(std::min(bytesTotal, maximum)));
-            progress.setValue(static_cast<int>(std::min(bytesProcessed, maximum)));
-            QApplication::processEvents();
-            if (!closing_) {
-                auto dispatched = steamDispatch_.run_callbacks();
-                if (!dispatched)
-                    return std::unexpected(std::move(dispatched.error()));
-            }
-            std::this_thread::sleep_for(std::chrono::milliseconds(20));
-        }
-        if (closing_)
-            return {};
-        auto const& [result, ioFailure] = *steamItemSubmitResult_;
+        submitting_.emplace(dispatch_, call, *this, &ModUploader::on_submitted_);
+        return {};
+    }
+
+    Result on_submitted_(SubmitItemUpdateResult_t& result, bool ioFailure) {
         if (ioFailure)
             return std::unexpected(
                 StarException("There was an IO error submitting changes to the Steam UGC item"));
@@ -558,33 +361,253 @@ std::expected<void, StarException> ModUploader::upload_to_steam_impl_(QProgressD
             return std::unexpected(
                 StarException(Star::format("Error submitting changes to the Steam UGC item ({})",
                                            static_cast<int>(result.m_eResult))));
+        submitted_ = true;
         return {};
-    }();
-    auto cleanup = File::remove_all(steamUploadDir);
-    if (!cleanup) {
-        if (!upload)
-            return std::unexpected(StarException(Star::format("{}\nAdditionally failed to remove "
-                                                              "upload directory '{}': {}",
-                                                              upload.error().what(), steamUploadDir,
-                                                              cleanup.error().what()),
-                                                 ExceptionDiagnostic(upload.error())));
-        return std::unexpected(
-            StarException(Star::format("Failed to remove upload directory '{}'", steamUploadDir),
-                          ExceptionDiagnostic(cleanup.error())));
     }
-    return upload;
-}
 
-std::expected<void, StarException> ModUploader::on_steam_create_item_(CreateItemResult_t& result,
-                                                                      bool ioFailure) {
-    steamItemCreateResult_ = std::make_pair(result, ioFailure);
-    return {};
-}
+    Result cleanup_() {
+        creating_.reset();
+        submitting_.reset();
+        if (uploadDir_.empty())
+            return {};
+        auto removed = File::remove_all(uploadDir_);
+        if (!removed)
+            return std::unexpected(
+                StarException(Star::format("Failed to remove upload directory '{}'", uploadDir_),
+                              ExceptionDiagnostic(removed.error())));
+        uploadDir_ = String{};
+        return {};
+    }
 
-std::expected<void, StarException>
-ModUploader::on_steam_submit_item_(SubmitItemUpdateResult_t& result, bool ioFailure) {
-    steamItemSubmitResult_ = std::make_pair(result, ioFailure);
-    return {};
-}
+    Result pump_() {
+        if (packing_.joinable()) {
+            if (!finished_) {
+                std::lock_guard lock(mutex_);
+                ImGui::Text("Packing '%s'", asset_.utf8().c_str());
+                ImGui::ProgressBar(progress_);
+                return {};
+            }
+            packing_.join();
+            finished_ = false;
+            asset_ = String{};
+            if (!packed_)
+                return std::exchange(packed_, Result{});
+            return submit_();
+        }
+        if (creating_) {
+            ImGui::TextUnformatted("Creating new Steam UGC item...");
+        } else {
+            uint64 processed = 0, total = 0;
+            SteamAPI_ISteamUGC_GetItemUpdateProgress(SteamAPI_SteamUGC(), update_, &processed,
+                                                     &total);
+            ImGui::TextUnformatted("Updating Steam UGC item...");
+            ImGui::ProgressBar(total ? static_cast<float>(processed) / total : 0);
+        }
+        auto dispatched = dispatch_.run_callbacks();
+        if (packing_.joinable())
+            creating_.reset();
+        return dispatched;
+    }
 
+    void draw_() {
+        if (offline_)
+            ImGui::TextUnformatted("Offline - local editing only. Steam publishing is disabled.");
+        if (creating_ || packing_.joinable() || submitting_) {
+            auto result = pump_();
+            if (!result || submitted_) {
+                if (packing_.joinable()) {
+                    packing_.request_stop();
+                    packing_.join();
+                    finished_ = false;
+                    packed_ = Result{};
+                }
+                auto cleaned = cleanup_();
+                if (!result && !cleaned)
+                    report_(std::unexpected(StarException(
+                        Star::format("{}\n{}", result.error().what(), cleaned.error().what()))));
+                else
+                    report_(result ? std::move(cleaned) : std::move(result));
+                if (submitted_ && result && cleaned)
+                    ImGui::OpenPopup("Upload complete");
+                submitted_ = false;
+            }
+        }
+        if (selection_.valid() &&
+            selection_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+            auto path = selection_.get();
+            if (!path)
+                report_(std::unexpected(std::move(path.error())));
+            else if (!path->empty()) {
+                if (selectingPreview_) {
+                    previewInput_ = std::move(*path);
+                    report_(save_preview_());
+                } else {
+                    directoryInput_ = std::move(*path);
+                    loadPending_ = true;
+                }
+            }
+        }
+        if (loadPending_) {
+            loadPending_ = false;
+            report_(load_());
+        }
+        ImGui::BeginDisabled(selection_.valid() || creating_ || submitting_ || packing_.joinable());
+        bool browse = ImGui::Button("Select Mod Directory");
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(-ImGui::CalcTextSize("Load/Reload").x -
+                                2 * ImGui::GetStyle().FramePadding.x -
+                                ImGui::GetStyle().ItemSpacing.x);
+        bool load =
+            ImGui::InputText("##directory", &directoryInput_, ImGuiInputTextFlags_EnterReturnsTrue);
+        ImGui::SameLine();
+        load |= ImGui::Button("Load/Reload");
+        bool save = false, upload = false, reset = false;
+        ImGui::BeginDisabled(!source_);
+        if (ImGui::BeginTable("editor", 2, ImGuiTableFlags_BordersInnerV)) {
+            ImGui::TableSetupColumn("Mod", ImGuiTableColumnFlags_WidthStretch);
+            ImGui::TableSetupColumn("Categories", ImGuiTableColumnFlags_WidthFixed, 350);
+            ImGui::TableNextColumn();
+            if (source_)
+                ImGui::TextWrapped("Editing: %s", directory_.utf8().c_str());
+            for (std::size_t i = 0; i < KEYS.size(); ++i) {
+                ImGui::SetNextItemWidth(-120);
+                if (i == 4)
+                    dirty_ |= ImGui::InputTextMultiline(LABELS[i], &fields_[i], ImVec2(-120, 115));
+                else
+                    dirty_ |= ImGui::InputText(LABELS[i], &fields_[i]);
+                save |= ImGui::IsItemDeactivatedAfterEdit();
+            }
+            save |= ImGui::Button("Save metadata");
+            ImGui::SameLine();
+            ImGui::TextUnformatted(dirty_ ? "Unsaved changes" : "Auto-save on focus loss");
+            ImGui::Separator();
+            if (ImGui::Button("Select Preview"))
+                browse_(true);
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(-90);
+            bool apply =
+                ImGui::InputText("##preview", &previewInput_, ImGuiInputTextFlags_EnterReturnsTrue);
+            ImGui::SameLine();
+            if ((ImGui::Button("Apply") || apply) && !previewInput_.empty())
+                report_(save_preview_());
+            if (hasPreview_)
+                preview_.draw(ImGui::GetContentRegionAvail().x, 170);
+            else
+                ImGui::TextDisabled("No preview. Choose a PNG or JPEG image.");
+            ImGui::TextUnformatted("Mod ID:");
+            ImGui::SameLine();
+            if (id_.empty())
+                ImGui::TextDisabled("Not set");
+            else if (ImGui::Button(id_.utf8().c_str()) &&
+                     !SDL_OpenURL(workshop_url(id_).utf8().c_str()))
+                report_(std::unexpected(StarException(SDL_GetError())));
+            ImGui::SameLine();
+            reset = ImGui::Button("Reset Steam Mod Information");
+            ImGui::TableNextColumn();
+            ImGui::TextUnformatted("Categories");
+            if (ImGui::BeginChild("categories", {0, 570})) {
+                for (std::size_t i = 0; i < CATEGORIES.size(); ++i) {
+                    if (ImGui::Checkbox(CATEGORIES[i], &checked_[i]))
+                        dirty_ = save = true;
+                }
+            }
+            ImGui::EndChild();
+            ImGui::EndTable();
+        }
+        ImGui::TextUnformatted("By submitting this item, you agree to the");
+        ImGui::SameLine();
+        if (ImGui::Button("Workshop terms of service") &&
+            !SDL_OpenURL("https://steamcommunity.com/sharedfiles/workshoplegalagreement"))
+            report_(std::unexpected(StarException(SDL_GetError())));
+        ImGui::BeginDisabled(offline_);
+        upload = ImGui::Button("Upload to Steam!", ImVec2(-1, 0));
+        ImGui::EndDisabled();
+        ImGui::EndDisabled();
+        ImGui::EndDisabled();
+        if (dirty_ && (save || load || browse || reset || upload))
+            report_(save_());
+        if (!dirty_) {
+            if (browse)
+                browse_(false);
+            if (load && !directoryInput_.empty()) {
+                ImGui::TextUnformatted("Loading mod directory...");
+                loadPending_ = true;
+            }
+            if (reset && !id_.empty())
+                ImGui::OpenPopup("Reset Steam Mod Information?");
+            if (upload)
+                report_(upload_());
+        }
+        if (ImGui::BeginPopupModal("Reset Steam Mod Information?", nullptr,
+                                   ImGuiWindowFlags_AlwaysAutoResize)) {
+            ImGui::TextUnformatted(
+                "Remove the local Steam item ID? The next upload will create a new item.");
+            bool confirm = ImGui::Button("Reset");
+            ImGui::SameLine();
+            if (ImGui::Button("Cancel") || confirm)
+                ImGui::CloseCurrentPopup();
+            ImGui::EndPopup();
+            if (confirm)
+                report_(reset_id_());
+        }
+        if (std::exchange(showError_, false))
+            ImGui::OpenPopup("Error");
+        if (ImGui::BeginPopupModal("Error", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+            ImGui::PushTextWrapPos(550);
+            ImGui::TextUnformatted(error_.utf8().c_str());
+            ImGui::PopTextWrapPos();
+            if (ImGui::Button("OK"))
+                ImGui::CloseCurrentPopup();
+            ImGui::EndPopup();
+        }
+        if (ImGui::BeginPopupModal("Upload complete", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+            ImGui::TextUnformatted("Steam accepted the item update.");
+            if (ImGui::Button("OK"))
+                ImGui::CloseCurrentPopup();
+            ImGui::EndPopup();
+        }
+    }
+
+    Logger& logger_;
+    RandomService& random_;
+    bool offline_;
+    std::string directoryInput_, previewInput_;
+    bool loadPending_;
+    std::future<std::expected<std::string, StarException>> selection_;
+    bool selectingPreview_ = false;
+    std::shared_ptr<DirectoryAssetSource> source_;
+    String directory_, previewPath_, id_, error_;
+    ToolImage preview_;
+    bool hasPreview_ = false, dirty_ = false, showError_ = false;
+    std::array<std::string, KEYS.size()> fields_;
+    std::array<bool, CATEGORIES.size()> checked_{};
+    SteamDispatch dispatch_;
+    std::optional<SteamCallResult<ModUploader, CreateItemResult_t>> creating_;
+    std::optional<SteamCallResult<ModUploader, SubmitItemUpdateResult_t>> submitting_;
+    bool submitted_ = false;
+    PublishedFileId_t publishedId_{};
+    UGCUpdateHandle_t update_{};
+    String uploadDir_, asset_;
+    std::mutex mutex_;
+    float progress_ = 0;
+    Result packed_;
+    std::atomic<bool> finished_ = false;
+    std::jthread packing_;
+};
+}  // namespace
+
+std::expected<int, StarException> run_mod_uploader(Logger& logger, RandomService& random,
+                                                   bool offline, std::string_view directory) {
+    if (!offline && !SteamAPI_Init())
+        return std::unexpected(
+            StarException("Could not initialize Steam API. Use --offline for local editing."));
+    struct SteamShutdown {
+        bool active;
+        ~SteamShutdown() {
+            if (active)
+                SteamAPI_Shutdown();
+        }
+    } shutdown{!offline};
+    return ModUploader(logger, random, offline, directory).run();
+}
 }  // namespace Star

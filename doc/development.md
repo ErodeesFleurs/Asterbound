@@ -40,8 +40,7 @@ Use named modules, `import std;` and `std::expected`, without RTTI or exceptions
 Put interfaces in `.cppm` files and non-template definitions in implementation
 units. Import dependencies directly in the unit that uses them. Register
 implementation units as private CMake sources with `CXX_SCAN_FOR_MODULES`.
-Keep native headers and ABI details at the integration boundary. For Qt, use
-typed signals with an explicit receiver; reserve moc for custom signals or reflection.
+Keep native headers and ABI details at the integration boundary.
 
 | Declaration | Spelling | Example |
 | --- | --- | --- |

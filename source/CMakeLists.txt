@@ -4,11 +4,7 @@ option(BUILD_TESTING "Build test projects" OFF)
 # vcpkg resolves the manifest during project(), before dependency discovery.
 # Keep the client's windowing and graphics dependencies out of headless builds.
 if(STAR_BUILD_GUI)
-  option(STAR_BUILD_QT_TOOLS "Build GUI utilities that require Qt" OFF)
   list(APPEND VCPKG_MANIFEST_FEATURES client)
-  if(STAR_BUILD_QT_TOOLS)
-    list(APPEND VCPKG_MANIFEST_FEATURES qt-tools)
-  endif()
 endif()
 if(BUILD_TESTING)
   list(APPEND VCPKG_MANIFEST_FEATURES tests)
@@ -303,10 +299,6 @@ message(STATUS "System family: ${STAR_SYSTEM_FAMILY}")
 message(STATUS "C/C++ compiler: ${STAR_COMPILER}")
 
 message(STATUS "Building GUI: ${STAR_BUILD_GUI}")
-
-if(DEFINED STAR_BUILD_QT_TOOLS)
-  message(STATUS "Building Qt tools: ${STAR_BUILD_QT_TOOLS}")
-endif()
 
 if(DEFINED STAR_ENABLE_STEAM_INTEGRATION)
   message(
@@ -770,61 +762,14 @@ if(STAR_BUILD_GUI)
   # Starbound game / client
   add_subdirectory(client)
 
-  # Qt GUI tools
-  if(STAR_BUILD_QT_TOOLS)
-    find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets)
-    get_target_property(qt_core_type Qt6::Core TYPE)
-    if(NOT qt_core_type STREQUAL "STATIC_LIBRARY")
-      message(
-        FATAL_ERROR
-        "Qt tools require static Qt built with xclang's bundled libc++."
-      )
-    endif()
-    if(STAR_SYSTEM_WINDOWS)
-      set(STAR_QT_PLATFORM_PLUGIN Qt6::QWindowsIntegrationPlugin)
-    elseif(STAR_SYSTEM_MACOS)
-      set(STAR_QT_PLATFORM_PLUGIN Qt6::QCocoaIntegrationPlugin)
-    else()
-      set(STAR_QT_PLATFORM_PLUGIN Qt6::QXcbIntegrationPlugin)
-    endif()
-    function(star_import_qt_plugins target)
-      qt6_import_plugins(${target} INCLUDE ${STAR_QT_PLATFORM_PLUGIN})
-    endfunction()
-    function(star_module_moc target interface output)
-      set(moc_includes)
-      foreach(qt_target Qt6::Core Qt6::Gui Qt6::Widgets)
-        get_target_property(
-          qt_includes
-          ${qt_target}
-          INTERFACE_INCLUDE_DIRECTORIES
-        )
-        foreach(directory IN LISTS qt_includes)
-          list(APPEND moc_includes "-I${directory}")
-        endforeach()
-      endforeach()
-      set(moc_source "${CMAKE_CURRENT_SOURCE_DIR}/${interface}")
-      set(moc_output "${CMAKE_CURRENT_BINARY_DIR}/${output}")
-      add_custom_command(
-        OUTPUT "${moc_output}"
-        COMMAND
-          Qt6::moc -i ${moc_includes} -DQT_CORE_LIB -DQT_GUI_LIB
-          -DQT_WIDGETS_LIB "${moc_source}" -o "${moc_output}"
-        DEPENDS "${moc_source}" Qt6::moc
-        VERBATIM
-      )
-      set_source_files_properties(
-        "${moc_output}"
-        PROPERTIES HEADER_FILE_ONLY TRUE
-      )
-      target_sources(${target} PRIVATE "${moc_output}")
-    endfunction()
-    add_subdirectory(json_tool)
-
-    if(STAR_ENABLE_STEAM_INTEGRATION)
-      add_subdirectory(mod_uploader)
-    endif()
+  add_subdirectory(tools)
+  if(STAR_ENABLE_STEAM_INTEGRATION)
+    add_subdirectory(mod_uploader)
   endif()
 endif()
+
+# The CLI is always available, including headless builds.
+add_subdirectory(json_tool)
 
 # Check the complete target graph, including optional tools and tests, only once
 # all subdirectories have declared their source and usage requirements.

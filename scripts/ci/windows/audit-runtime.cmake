@@ -15,6 +15,7 @@ foreach(
   btree_repacker
   asset_packer
   json_tool
+  json_editor
   mod_uploader
 )
   if(NOT EXISTS "${dist}/${program}.exe")
@@ -52,14 +53,15 @@ foreach(binary IN LISTS binaries)
     if(os_dll)
       continue()
     endif()
-    # These are the only executables in the DLL-free server distribution.
+    # The server distribution and the standalone JSON CLI need only OS DLLs.
     if(
       name STREQUAL "asterbound_server.exe"
       OR name STREQUAL "btree_repacker.exe"
+      OR name STREQUAL "json_tool.exe"
     )
       message(
         FATAL_ERROR
-        "Server distribution cannot load non-OS DLL ${dll} imported by ${name}"
+        "${name} cannot load non-OS DLL ${dll}"
       )
     endif()
     if(NOT EXISTS "${dist}/${dll}")

@@ -7,9 +7,6 @@ module;
 #include <cerrno>
 #include <sys/stat.h>
 #include <unistd.h>
-#ifdef STAR_SYSTEM_MACOS
-#include <mach-o/dyld.h>
-#endif
 #endif
 import std;
 import star.application_controller;
@@ -17,6 +14,7 @@ import star.encode;
 import star.file;
 import star.format;
 import star.logging;
+import star.native_runtime;
 import star.secure_random;
 import star.string;
 import star.version;
@@ -32,34 +30,6 @@ constexpr auto HELPER = "asterbound-updater.exe";
 #else
 constexpr auto HELPER = "asterbound-updater";
 #endif
-
-fs::path executable_path() {
-    std::error_code error;
-#if defined(STAR_SYSTEM_WINDOWS) && (defined(__x86_64__) || defined(_M_X64))
-    std::wstring path(256, L'\0');
-    for (;;) {
-        auto length = GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));
-        if (!length)
-            return {};
-        if (length < path.size()) {
-            path.resize(length);
-            return fs::canonical(path, error);
-        }
-        path.resize(path.size() * 2);
-    }
-#elif defined(STAR_SYSTEM_LINUX) && (defined(__x86_64__) || defined(__aarch64__))
-    return fs::canonical("/proc/self/exe", error);
-#elif defined(STAR_SYSTEM_MACOS) && (defined(__x86_64__) || defined(__aarch64__))
-    std::uint32_t size = 0;
-    _NSGetExecutablePath(nullptr, &size);
-    std::vector<char> path(size);
-    if (!size || _NSGetExecutablePath(path.data(), &size) != 0)
-        return {};
-    return fs::canonical(path.data(), error);
-#else
-    return {};
-#endif
-}
 
 bool is_packaged_client(fs::path const& path) {
 #ifdef STAR_SYSTEM_WINDOWS

@@ -195,7 +195,7 @@ nix build .#benchmarks-gui -o result-benchmarks-gui
 ```
 
 Native builds require `STAR_BUILD_BENCHMARKS=ON` and
-`VCPKG_MANIFEST_FEATURES="qt-tools;benchmarks"`; executables land in `dist/`
+`VCPKG_MANIFEST_FEATURES=benchmarks`; executables land in `dist/`
 instead of `./result/bin/`. See the [build guide](building.md) and
 [benchmark targets](../source/benchmark/CMakeLists.txt).
 Asset-backed cases require owned assets and explicit private

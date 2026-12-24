@@ -152,6 +152,9 @@ struct ParsedArgs {
     Options options;
 };
 
+[[nodiscard]] std::expected<std::optional<ParsedArgs>, StarException> parse_args(int argc,
+                                                                                 char** argv);
+[[nodiscard]] int report_error(StarException const& error);
 [[nodiscard]] std::expected<FormattedJson, StarException>
 add_or_set(bool add, std::shared_ptr<json_path::Path> path, FormattedJson const& input,
            InsertLocation insertLocation, FormattedJson const& value);
@@ -188,6 +191,8 @@ using ::Star::FileInput;
 using ::Star::FindInput;
 using ::Star::Input;
 using ::Star::ParsedArgs;
+using ::Star::parse_args;
+using ::Star::report_error;
 using ::Star::add_or_set;
 using ::Star::repr_with_line_ending;
 using ::Star::find_files;

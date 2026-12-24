@@ -22,7 +22,6 @@
         "VCPKG_CHAINLOAD_TOOLCHAIN_FILE": "${sourceParentDir}/triplets/toolchain.cmake",
         "CMAKE_EXPORT_COMPILE_COMMANDS": true,
         "CMAKE_BUILD_TYPE": "RelWithDebInfo",
-        "STAR_BUILD_QT_TOOLS": true,
         "BUILD_TESTING": true,
         "STAR_ENABLE_STEAM_INTEGRATION": true,
         "STAR_ENABLE_DISCORD_INTEGRATION": false

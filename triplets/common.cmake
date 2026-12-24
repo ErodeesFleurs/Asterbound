@@ -44,7 +44,7 @@ if(
 endif()
 # Chainloading bypasses vcpkg's platform toolchain, including its CPU setup.
 string(REGEX MATCH "^[^-]+" OSB_TARGET_PROCESSOR "${XCLANG_TARGET}")
-# Compiler targets reach both CMake ports and the autotools/Qt compiler probes.
+# Compiler targets reach both CMake ports and autotools compiler probes.
 list(
   APPEND VCPKG_CMAKE_CONFIGURE_OPTIONS
   "-DOSB_COMPILER_ROOT=${OSB_COMPILER_ROOT}"
@@ -55,7 +55,7 @@ list(
 )
 # vcpkg-cmake passes its platform name even for a native build. Let the
 # xclang toolchain set CMAKE_SYSTEM_NAME only when the target needs it;
-# otherwise CMake treats native tools (including Qt's moc) as cross-built.
+# otherwise CMake treats native tools as cross-built.
 list(APPEND VCPKG_CMAKE_CONFIGURE_OPTIONS "-UCMAKE_SYSTEM_NAME")
 # Some upstream generators invoke the compiler with CFLAGS directly, without
 # CMake's COMPILER_TARGET (for example libpng's genout.cmake preprocessing).

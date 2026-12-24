@@ -8,6 +8,10 @@ namespace Star {
 // Copy the C runtime's argument vector at the entry point, including argv[0].
 [[nodiscard]] StringList native_arguments(int argc, char const* const argv[]);
 
+// Canonical image path, independent of argv[0] and the working directory.
+// Empty when the platform cannot identify the running executable.
+[[nodiscard]] std::filesystem::path executable_path();
+
 // Entry-owned native facilities; construct before application objects and keep
 // alive through their destruction and the entry point's error diagnostics.
 class NativeRuntime {
@@ -54,5 +58,6 @@ export module star.native_runtime;
 
 export namespace Star {
 using ::Star::native_arguments;
+using ::Star::executable_path;
 using ::Star::NativeRuntime;
 }  // namespace Star

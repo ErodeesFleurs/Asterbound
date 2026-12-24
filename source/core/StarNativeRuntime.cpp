@@ -6,6 +6,9 @@
 #else
 #include <fcntl.h>
 #include <unistd.h>
+#ifdef STAR_SYSTEM_MACOS
+#include <mach-o/dyld.h>
+#endif
 #endif
 
 import std;
@@ -18,6 +21,35 @@ import star.windows_crt;
 #endif
 
 namespace Star {
+
+std::filesystem::path executable_path() {
+    std::error_code error;
+#ifdef STAR_SYSTEM_WINDOWS
+    std::wstring path(256, L'\0');
+    for (;;) {
+        auto length = GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));
+        if (!length)
+            return {};
+        if (length < path.size()) {
+            path.resize(length);
+            return std::filesystem::canonical(path, error);
+        }
+        path.resize(path.size() * 2);
+    }
+#elif defined(STAR_SYSTEM_LINUX)
+    return std::filesystem::canonical("/proc/self/exe", error);
+#elif defined(STAR_SYSTEM_MACOS)
+    std::uint32_t size = 0;
+    _NSGetExecutablePath(nullptr, &size);
+    std::vector<char> path(size);
+    if (!size || _NSGetExecutablePath(path.data(), &size) != 0)
+        return {};
+    return std::filesystem::canonical(path.data(), error);
+#else
+    return {};
+#endif
+}
+
 namespace {
 
 std::expected<void, StarException> prepare_optional_output(FILE& stream) {

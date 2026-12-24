@@ -1,12 +1,5 @@
-#include <QApplication>
-#include <QErrorMessage>
-#include <QGridLayout>
-#include <QLabel>
-#include <QLineEdit>
-#include <QMainWindow>
-#include <QPushButton>
-#include <QScrollBar>
-#include <QTextEdit>
+#include <imgui.h>
+#include <imgui_stdlib.h>
 
 import std;
 import star.format;
@@ -20,260 +13,215 @@ import star.json_editor;
 import star.formatted_json;
 import star.json_path;
 import star.logging;
+import star.native_runtime;
+import star.tool_window;
 
 using namespace Star;
 
-int const IMAGE_PREVIEW_WIDTH = 300;
-int const IMAGE_PREVIEW_HEIGHT = 600;
-
-JsonEditor::JsonEditor(std::shared_ptr<::Star::json_path::Path> const& path, Options const& options,
-                       List<String> const& files)
-    : QMainWindow(),
+JsonEditor::JsonEditor(Logger& logger, std::shared_ptr<json_path::Path> const& path,
+                       Options const& options, List<String> const& files)
+    : logger_(logger),
       path_(path),
-      editFormat_(options.editFormat),
       options_(options),
-      files_(files),
-      fileIndex_(0) {
-    auto& background = *new QWidget(this);
-    background.setObjectName("background");
-    setCentralWidget(&background);
-    setWindowTitle("Json Editor");
-    resize(1280, 720);
+      files_(files) {}
 
-    auto& layout = *new QGridLayout(&background);
+bool JsonEditor::draw() {
+    // Replace the texture only after the previous frame has been submitted.
+    bool resetScroll = loadPending_;
+    if (loadPending_) {
+        loadPending_ = false;
+        error_.clear();
+        warning_.clear();
+        preview_.clear();
+        value_.clear();
+        image_.clear();
+        hasImage_ = false;
+        editable_ = false;
+        auto loaded = load_file_();
+        if (!loaded)
+            error_ = loaded.error().what();
+        focus_ = editable_;
+    }
 
-    QFont font("Monospace");
-    font.setStyleHint(QFont::StyleHint::Monospace);
+    ImGui::TextUnformatted(status_.utf8().c_str());
+    ImGui::TextUnformatted(path_->path().utf8().c_str());
+    if (!warning_.empty())
+        ImGui::TextWrapped("%s", warning_.c_str());
+    if (!error_.empty())
+        ImGui::TextWrapped("%s", error_.c_str());
 
-    jsonDocument_ = std::make_unique<QTextDocument>("Hello world");
-    jsonDocument_->setDefaultFont(font);
+    ImGui::BeginDisabled(fileIndex_ == 0);
+    bool back = ImGui::Button("Back");
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    bool last = fileIndex_ + 1 == files_.size();
+    auto label = editable_ ? (last ? "Done" : "Next") : (last ? "Close" : "Skip");
+    float buttonWidth = ImGui::CalcTextSize(label).x + 2 * ImGui::GetStyle().FramePadding.x;
+    ImGui::SetNextItemWidth(-buttonWidth - ImGui::GetStyle().ItemSpacing.x);
+    ImGui::BeginDisabled(!editable_);
+    if (focus_) {
+        ImGui::SetKeyboardFocusHere();
+        focus_ = false;
+    }
+    // Never carry the input's undo history across files with identical values.
+    ImGui::PushID(static_cast<int>(fileIndex_));
+    bool enter =
+        ImGui::InputText("##value", &value_,
+                         ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
+    bool changed = ImGui::IsItemEdited();
+    ImGui::PopID();
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    bool next = ImGui::Button(label) || enter;
 
-    statusLabel_ = std::make_unique<QLabel>(&background);
-    layout.addWidget(statusLabel_.get(), 0, 0, 1, 5);
+    if (back || (next && !editable_)) {
+        if (back)
+            --fileIndex_;
+        else if (++fileIndex_ == files_.size())
+            return false;
+        loadPending_ = true;
+        return true;
+    }
 
-    jsonPreview_ = std::make_unique<QTextEdit>(this);
-    jsonPreview_->setReadOnly(true);
-    jsonPreview_->setDocument(jsonDocument_.get());
-    layout.addWidget(jsonPreview_.get(), 1, 0, 1, 5);
-
-    backButton_ = std::make_unique<QPushButton>(&background);
-    backButton_->setText("« Back");
-    layout.addWidget(backButton_.get(), 2, 0);
-    connect(backButton_.get(), &QPushButton::pressed, this, &JsonEditor::back_);
-
-    pathLabel_ = std::make_unique<QLabel>(&background);
-    layout.addWidget(pathLabel_.get(), 2, 1);
-
-    imageLabel_ = std::make_unique<QLabel>(&background);
-    imageLabel_->setMaximumSize(IMAGE_PREVIEW_WIDTH, IMAGE_PREVIEW_HEIGHT);
-    imageLabel_->setMinimumSize(IMAGE_PREVIEW_WIDTH, IMAGE_PREVIEW_HEIGHT);
-    imageLabel_->setAlignment(Qt::AlignCenter);
-    if (!options_.editorImages.empty())
-        layout.addWidget(imageLabel_.get(), 1, 5);
-
-    valueEditor_ = std::make_unique<QLineEdit>(&background);
-    valueEditor_->setFont(font);
-    layout.addWidget(valueEditor_.get(), 2, 2);
-    connect(valueEditor_.get(), &QLineEdit::returnPressed, this, &JsonEditor::next_);
-    connect(valueEditor_.get(), &QLineEdit::textChanged, this, &JsonEditor::update_preview_);
-
-    nextButton_ = std::make_unique<QPushButton>(&background);
-    nextButton_->setText("Next »");
-    nextButton_->setDefault(true);
-    layout.addWidget(nextButton_.get(), 2, 3);
-    connect(nextButton_.get(), &QPushButton::pressed, this, &JsonEditor::next_);
-
-    errorDialog_ = std::make_unique<QErrorMessage>(this);
-    errorDialog_->setModal(true);
-
-    display_current_file_();
-}
-
-void JsonEditor::next_() {
-    if (!valueEditor_->isEnabled() || save_changes_()) {
-        ++fileIndex_;
-        if (fileIndex_ >= files_.size()) {
-            close();
-            return;
+    if (changed || next) {
+        error_.clear();
+        auto document = edited_document_();
+        if (!document) {
+            error_ = document.error().what();
+        } else {
+            if (next) {
+                auto saved = File::overwrite_file_with_rename(*document, files_[fileIndex_]);
+                if (saved) {
+                    if (++fileIndex_ == files_.size())
+                        return false;
+                    loadPending_ = true;
+                    return true;
+                }
+                error_ = saved.error().what();
+            }
+            preview_ = document->utf8();
         }
+        focus_ = next;
+    }
 
-        display_current_file_();
+    auto available = ImGui::GetContentRegionAvail();
+    float imageWidth = options_.editorImages.empty() ? 0.f : std::min(300.f, available.x / 3);
+    float width = available.x - imageWidth - ImGui::GetStyle().ItemSpacing.x;
+    if (resetScroll)
+        ImGui::SetNextWindowScroll({0.f, 0.f});
+    ImGui::InputTextMultiline("##preview", &preview_, {std::max(1.f, width), -1.f},
+                              ImGuiInputTextFlags_ReadOnly);
+    if (imageWidth > 0) {
+        ImGui::SameLine();
+        if (hasImage_)
+            image_.draw(imageWidth, std::clamp(available.y, 1.f, 600.f));
+        else
+            ImGui::TextUnformatted("No preview");
     }
-}
-
-void JsonEditor::back_() {
-    if (fileIndex_ == 0)
-        return;
-
-    --fileIndex_;
-    display_current_file_();
-}
-
-void JsonEditor::update_preview_(QString const& valueStr) {
-    if (!valueEditor_->isEnabled())
-        return;
-    auto value = editFormat_->to_json(valueStr.toStdString());
-    if (!value) {
-        if (!value.error().is<JsonException>() && !value.error().is<JsonParsingException>())
-            errorDialog_->showMessage(QString::fromStdString(value.error().what()));
-        return;
-    }
-    auto preview = add_or_set(false, path_, currentJson_, options_.insertLocation, *value);
-    if (!preview) {
-        if (!preview.error().is<JsonException>() && !preview.error().is<JsonParsingException>())
-            errorDialog_->showMessage(QString::fromStdString(preview.error().what()));
-        return;
-    }
-    auto repr = preview->repr();
-    if (!repr) {
-        errorDialog_->showMessage(QString::fromStdString(repr.error().what()));
-        return;
-    }
-    jsonDocument_->setPlainText(repr->utf8().c_str());
-}
-
-bool JsonEditor::save_changes_() {
-    auto value = editFormat_->to_json(valueEditor_->text().toStdString());
-    if (!value) {
-        errorDialog_->showMessage(QString::fromStdString(value.error().what()));
-        return false;
-    }
-    auto updated = add_or_set(false, path_, currentJson_, options_.insertLocation, *value);
-    if (!updated) {
-        errorDialog_->showMessage(QString::fromStdString(updated.error().what()));
-        return false;
-    }
-    auto repr = repr_with_line_ending(*updated);
-    if (!repr) {
-        errorDialog_->showMessage(QString::fromStdString(repr.error().what()));
-        return false;
-    }
-    auto saved = File::overwrite_file_with_rename(*repr, files_[fileIndex_]);
-    if (!saved) {
-        errorDialog_->showMessage(QString::fromStdString(saved.error().what()));
-        return false;
-    }
-    currentJson_ = std::move(*updated);
     return true;
 }
 
-void JsonEditor::display_current_file_() {
-    String const& file = files_[fileIndex_];
-
-    std::size_t progress = (fileIndex_ + 1) * 100 / files_.size();
-    String status = Star::format("Editing file {}/{} ({}%):    {}", fileIndex_ + 1, files_.size(),
-                                 progress, file);
-    statusLabel_->setText(status.utf8().c_str());
-
-    backButton_->setEnabled(fileIndex_ != 0);
-    nextButton_->setText(fileIndex_ == files_.size() - 1 ? "Done" : "Next »");
-
-    auto const& documentPath = path_->path();
-    pathLabel_->setText(documentPath.utf8().c_str());
-
-    imageLabel_->setText("No preview");
-    jsonDocument_->setPlainText("");
-    valueEditor_->setEnabled(false);
-    valueEditor_->setText("");
-
-    auto load = [&]() -> std::expected<void, StarException> {
-        auto contents = File::read_file_string(file);
-        if (!contents)
-            return std::unexpected(std::move(contents.error()));
-        auto parsed = FormattedJson::parse(*contents);
-        if (!parsed)
-            return std::unexpected(std::move(parsed.error()));
-        auto repr = parsed->repr();
-        if (!repr)
-            return std::unexpected(std::move(repr.error()));
-        currentJson_ = std::move(*parsed);
-        jsonDocument_->setPlainText(repr->utf8().c_str());
-        update_value_editor_();
-        update_image_preview_();
-        return {};
-    };
-    auto loaded = load();
-    if (!loaded)
-        errorDialog_->showMessage(QString::fromStdString(loaded.error().what()));
-
-    jsonPreview_->moveCursor(QTextCursor::Start);
-
-    valueEditor_->selectAll();
-    valueEditor_->setFocus(Qt::FocusReason::OtherFocusReason);
+std::expected<String, StarException> JsonEditor::edited_document_() const {
+    auto value = options_.editFormat->to_json(value_);
+    if (!value)
+        return std::unexpected(std::move(value.error()));
+    auto updated = add_or_set(false, path_, currentJson_, options_.insertLocation, *value);
+    if (!updated)
+        return std::unexpected(std::move(updated.error()));
+    return repr_with_line_ending(*updated);
 }
 
-void JsonEditor::update_value_editor_() {
+std::expected<void, StarException> JsonEditor::load_file_() {
+    auto const& file = files_[fileIndex_];
+    status_ = Star::format("Editing file {}/{} ({}%):    {}", fileIndex_ + 1, files_.size(),
+                           (fileIndex_ + 1) * 100 / files_.size(), file);
+    auto contents = File::read_file_string(file);
+    if (!contents)
+        return std::unexpected(std::move(contents.error()));
+    auto parsed = FormattedJson::parse(*contents);
+    if (!parsed)
+        return std::unexpected(std::move(parsed.error()));
+    auto repr = parsed->repr();
+    if (!repr)
+        return std::unexpected(std::move(repr.error()));
+    currentJson_ = std::move(*parsed);
+    preview_ = repr->utf8();
+    auto value = load_value_();
+    editable_ = value.has_value();
+    auto image = load_image_();
+    if (!image) {
+        if (!warning_.empty())
+            warning_ += '\n';
+        warning_ += image.error().what();
+    }
+    return value;
+}
+
+std::expected<void, StarException> JsonEditor::load_value_() {
     auto value = path_->get(currentJson_);
     if (!value) {
-        if (!value.error().is<json_path::TraversalException>()) {
-            errorDialog_->showMessage(QString::fromStdString(value.error().what()));
-            return;
-        }
-        value = editFormat_->get_default();
-        if (!value) {
-            errorDialog_->showMessage(QString::fromStdString(value.error().what()));
-            return;
-        }
+        if (!value.error().is<json_path::TraversalException>())
+            return std::unexpected(std::move(value.error()));
+        value = options_.editFormat->get_default();
+        if (!value)
+            return std::unexpected(std::move(value.error()));
     }
-    auto text = editFormat_->from_json(*value);
+    auto text = options_.editFormat->from_json(*value);
     if (!text) {
-        errorDialog_->showMessage(QString::fromStdString(text.error().what()));
         if (!text.error().is<JsonException>())
-            return;
-        auto fallback = editFormat_->get_default();
-        if (!fallback) {
-            errorDialog_->showMessage(QString::fromStdString(fallback.error().what()));
-            return;
-        }
-        text = editFormat_->from_json(*fallback);
-        if (!text) {
-            errorDialog_->showMessage(QString::fromStdString(text.error().what()));
-            return;
-        }
+            return std::unexpected(std::move(text.error()));
+        warning_ = text.error().what();
+        auto fallback = options_.editFormat->get_default();
+        if (!fallback)
+            return std::unexpected(std::move(fallback.error()));
+        text = options_.editFormat->from_json(*fallback);
+        if (!text)
+            return std::unexpected(std::move(text.error()));
     }
-    valueEditor_->setText(text->utf8().c_str());
-    valueEditor_->setEnabled(true);
+    value_ = text->utf8();
+    return {};
 }
 
-void JsonEditor::update_image_preview_() {
-    String const& file = files_[fileIndex_];
+std::expected<void, StarException> JsonEditor::load_image_() {
     for (auto const& imagePath : options_.editorImages) {
         auto value = imagePath->get(currentJson_);
         if (!value) {
             if (value.error().is<json_path::TraversalException>())
                 continue;
-            errorDialog_->showMessage(QString::fromStdString(value.error().what()));
-            return;
+            return std::unexpected(std::move(value.error()));
         }
         auto image = value->to_json().as<String>();
-        if (!image) {
-            errorDialog_->showMessage(QString::fromStdString(image.error().what()));
-            return;
-        }
+        if (!image)
+            return std::unexpected(std::move(image.error()));
         auto imageFile = image->extract(":");
-        if (!imageFile) {
-            errorDialog_->showMessage(QString::fromStdString(imageFile.error().what()));
-            return;
-        }
-        String imageName = File::relative_to(File::dir_name(file), *imageFile);
-        QPixmap pixmap = QPixmap(imageName.utf8().c_str()).scaledToWidth(IMAGE_PREVIEW_WIDTH);
-        if (pixmap.height() > IMAGE_PREVIEW_HEIGHT)
-            pixmap = pixmap.scaledToHeight(IMAGE_PREVIEW_HEIGHT);
-        imageLabel_->setPixmap(pixmap);
-        break;
+        if (!imageFile)
+            return std::unexpected(std::move(imageFile.error()));
+        auto imageName = File::relative_to(File::dir_name(files_[fileIndex_]), *imageFile);
+        auto loaded = image_.load(logger_, imageName);
+        hasImage_ = loaded.has_value();
+        return loaded;
     }
+    return {};
 }
 
-std::expected<int, StarException> Star::edit(Logger& logger, int argc, char* argv[],
-                                             std::shared_ptr<::Star::json_path::Path> const& path,
-                                             Options const& options, List<Input> const& inputs) {
-    QApplication app(argc, argv);
+int main(int argc, char** argv) {
+    auto nativeRuntime = NativeRuntime::create(NativeRuntime::StandardStreams::Optional);
+    if (!nativeRuntime)
+        return report_error(nativeRuntime.error());
+    auto parsed = parse_args(argc, argv);
+    if (!parsed)
+        return report_error(parsed.error());
+    if (!*parsed || !std::holds_alternative<EditCommand>((**parsed).command))
+        return report_error(JsonException("Usage: json_editor --edit <json-path> <json-file>+"));
+
+    auto const& args = **parsed;
+    Logger logger;
     StringList files;
-    for (Input const& input : inputs) {
+    for (Input const& input : args.inputs) {
         if (std::holds_alternative<FindInput>(input)) {
             auto found = find_files(logger, std::get<FindInput>(input));
             if (!found)
-                return std::unexpected(std::move(found.error()));
+                return report_error(found.error());
             files.append_range(std::move(*found));
         } else {
             files.push_back(std::get<FileInput>(input).filename);
@@ -281,7 +229,6 @@ std::expected<int, StarException> Star::edit(Logger& logger, int argc, char* arg
     }
     if (files.empty())
         return 0;
-    JsonEditor editor(path, options, files);
-    editor.show();
-    return app.exec();
+    JsonEditor editor(logger, std::get<EditCommand>(args.command).path, args.options, files);
+    return run_tool_window("Json Editor", 1280, 720, [&editor] { return editor.draw(); });
 }

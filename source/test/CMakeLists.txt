@@ -18,6 +18,16 @@ add_test(NAME gtest_compatibility_test COMMAND gtest_compatibility_test)
 set_tests_properties(gtest_compatibility_test PROPERTIES LABELS
                      "NoAssets;Fast;Toolchain")
 
+# A literal --edit consumed by another option must not dispatch a GUI.
+add_test(
+  NAME json_tool_literal_edit
+  COMMAND $<TARGET_FILE:json_tool> --get --edit -j "{\"--edit\":42}"
+)
+set_tests_properties(
+  json_tool_literal_edit
+  PROPERTIES LABELS "NoAssets;Fast;Contract" PASS_REGULAR_EXPRESSION "^42[\r\n]+$"
+)
+
 set(
   star_core_tests_SOURCES
   support/core_tests_main.cpp

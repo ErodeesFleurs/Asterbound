@@ -198,19 +198,6 @@ let
       })
   );
 
-  # Only the optional Qt tools need static ICU and its data archive.
-  # Do not use withStatic: that splits archives into a separate output while
-  # retaining shared libraries, which find_package(ICU) would prefer.
-  icu = instrument (
-    (pkgs.icu.override { inherit stdenv; }).overrideAttrs (old: {
-      dontDisableStatic = true;
-      configureFlags = (old.configureFlags or [ ]) ++ [
-        "--enable-static"
-        "--disable-shared"
-      ];
-      postInstall = lib.replaceStrings [ "--replace '" ] [ "--replace-fail '" ] old.postInstall;
-    })
-  );
   re2 = instrument (
     (pkgs.re2.override { inherit stdenv abseil-cpp; }).overrideAttrs (old: {
       buildInputs = [ gtest ];
@@ -289,110 +276,6 @@ let
     })
   );
 
-  # Qt's public APIs and plugin interfaces are C++, so Qt libraries AND its
-  # platform/image/style plugins must be linked statically into each tool.
-  # qtbase supplies moc/uic/rcc; neither tool uses Linguist or Qt translations.
-  doubleConversion = instrument (
-    (pkgs.double-conversion.override { inherit stdenv; }).overrideAttrs (old: {
-      cmakeFlags = (old.cmakeFlags or [ ]) ++ [
-        (lib.cmakeBool "BUILD_SHARED_LIBS" false)
-      ];
-    })
-  );
-  qt6 = (pkgs.qt6.override { inherit stdenv; }).overrideScope (
-    _final: prev: {
-      qtbase = instrument (
-        (prev.qtbase.override {
-          inherit stdenv icu;
-          double-conversion = doubleConversion;
-          qttranslations = null;
-          withGtk3 = false;
-          withWayland = false;
-          systemdSupport = false;
-          cups = null;
-          libpq = null;
-        }).overrideAttrs
-          (old: {
-            dontDisableStatic = true;
-            # Static Qt still installs dynamically linked C-ABI host tools.
-            # Qt clears their install RPATH; resolve it in the package, not via
-            # LD_LIBRARY_PATH in each downstream moc invocation.
-            nativeBuildInputs = (old.nativeBuildInputs or [ ]) ++ [ pkgs.autoPatchelfHook ];
-            buildInputs = lib.subtractLists [ pkgs.libmysqlclient ] (old.buildInputs or [ ]);
-            # Only the raster Widgets/XCB dependency closure is needed. In
-            # particular, do not propagate unused SQL or graphics backends.
-            propagatedBuildInputs =
-              with pkgs;
-              [
-                zlib
-                harfbuzz
-                libjpeg
-                libpng
-                pcre2
-                zstd
-                libb2
-                md4c
-                dbus
-                glib
-                fontconfig
-                freetype
-                libx11
-                libxext
-                libxi
-                libxrender
-                libxcb
-                libxkbcommon
-                libxcb-util
-                libxcb-image
-                libxcb-keysyms
-                libxcb-render-util
-                libxcb-wm
-                libxdmcp
-                libxtst
-                libxcb-cursor
-              ]
-              ++ [
-                icu
-                doubleConversion
-              ];
-            cmakeFlags =
-              lib.filter (
-                flag:
-                !(lib.any (prefix: lib.hasPrefix prefix flag) [
-                  "-DQT_FEATURE_libproxy="
-                  "-DQT_FEATURE_system_sqlite="
-                  "-DQT_FEATURE_openssl_linked="
-                  "-DQT_FEATURE_vulkan="
-                  "-DQT_FEATURE_sctp="
-                  "-DQT_FEATURE_journald="
-                ])
-              ) (old.cmakeFlags or [ ])
-              ++ [
-                (lib.cmakeBool "BUILD_SHARED_LIBS" false)
-                (lib.cmakeBool "QT_BUILD_EXAMPLES" false)
-                (lib.cmakeBool "QT_BUILD_TESTS" false)
-                "-DQT_FEATURE_network=OFF"
-                "-DQT_FEATURE_sql=OFF"
-                "-DQT_FEATURE_printsupport=OFF"
-                "-DQT_FEATURE_testlib=OFF"
-                "-DQT_FEATURE_xml=OFF"
-                "-DQT_FEATURE_vulkan=OFF"
-                "-DINPUT_opengl=no"
-                "-DCMAKE_DISABLE_FIND_PACKAGE_WrapOpenGL=ON"
-                "-DQT_FEATURE_egl=OFF"
-              ];
-            # Preserve split-output metadata fixups, not upstream's patchelf
-            # operations on shared QtGui and the unused MySQL plugin.
-            postFixup = lib.concatStringsSep "\n" (
-              lib.filter (
-                line: !(lib.hasInfix "libqsqlmysql.so" line || lib.hasInfix "$out/lib/libQt6Gui.so" line)
-              ) (lib.splitString "\n" old.postFixup)
-            );
-          })
-      );
-    }
-  );
-
   # Vendor SDKs only cross C interfaces. Discord's prebuilt ELF needs
   # libgcc_s.so.1 (not libstdc++.so.6); this runtime-only output is deliberately
   # separate from the selected compiler and never used to build C++ code.
@@ -413,12 +296,10 @@ in
     asterboundGtest
     gbenchmark
     abseil-cpp
-    icu
     re2
     spirv-tools
     glslang
     shaderc
-    qt6
     sdkRuntime
     ;
 }

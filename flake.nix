@@ -119,16 +119,10 @@
           tests = tested;
           # Headless server: no SDL3, Vulkan, or client.
           server = asterbound.override { guiSupport = false; };
-          # Steam SDK and Qt tools. Discord requires an explicit override with
-          # the distributor's own discordApplicationId.
-          full = asterbound.override {
-            steamSupport = true;
-            qtSupport = true;
-          };
-          full-tests = tested.override {
-            steamSupport = true;
-            qtSupport = true;
-          };
+          # Require Steam even when it isn't enabled by default. Discord requires
+          # an explicit override with the distributor's own discordApplicationId.
+          full = asterbound.override { steamSupport = true; };
+          full-tests = tested.override { steamSupport = true; };
           # ASan + UBSan build: the checkPhase fails on the first sanitizer
           # report, and `nix run .#sanitized-tests` sweeps game_tests with the
           # sanitizers halting on the first error (and a 900s per-case timeout,
@@ -205,6 +199,7 @@
                 buildInputs = [ package.dependencies.gbenchmark ];
                 XCLANG_ROOT = package.dependencies.cc.bundledRuntime;
                 ASTERBOUND_BUILD_RPATH = nixpkgs.lib.makeLibraryPath package.runtimeLibraries;
+                ASTERBOUND_CORE_RPATH = package.coreRuntimePath;
                 # Only the isolated display launcher consumes these hints. Its
                 # client and Mesa must target the same libc, unlike the X server.
                 ASTERBOUND_MESA_LIB = "${pkgs.mesa}/lib";

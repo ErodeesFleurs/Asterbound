@@ -8,7 +8,7 @@ Run from the repository root unless a step changes directories.
   [macOS and Windows](#native-cmake-presets), [Windows cross-builds](#windows-cross-builds).
 - **Run:** [Graphics and shaders](#graphics-requirements), [runtime paths and data import](#runtime-paths-and-data-import).
 - **Options:** [C++ language mode](#c26-and-c23-comparison-builds),
-  [stdexec](#optional-nvidiastdexec-execution-backend), [Qt tools](#qt-maintenance-tools),
+  [stdexec](#optional-nvidiastdexec-execution-backend), [JSON and Workshop tools](#json-and-workshop-tools),
   [ThinLTO](#thinlto), [Steam and Discord](#steam-and-discord-sdks).
 
 ## Requirements
@@ -167,12 +167,12 @@ ASTERBOUND_ASSETS=/path/to/Starbound/assets ./result/bin/asterbound
 
 | Output | Purpose |
 |---|---|
-| `.#default` / `.#asterbound` | Client, server and asset tools; Steam enabled on x86_64 |
+| `.#default` / `.#asterbound` | Client, server, asset tools and JSON editor; Steam and Workshop uploader on x86_64 |
 | `.#server` | Headless server without GUI/vendor SDK dependencies |
 | `.#import-openstarbound` | Standalone [OpenStarbound data importer](#import-openstarbound-data) |
-| `.#full` | Steam and Qt tools; requires x86_64 |
+| `.#full` | Default distribution with Steam required; x86_64 only |
 | `.#tests` | The default distribution plus asset-free test executables |
-| `.#full-tests` | Steam and Qt tools plus test executables; requires x86_64 |
+| `.#full-tests` | `.#full` plus test executables; x86_64 only |
 | `.#asserts` | Engine assertions enabled |
 | `.#sanitized` | ASan/UBSan instrumentation |
 | `.#benchmarks` / `.#benchmarks-gui` | Opt-in benchmark targets |
@@ -189,25 +189,42 @@ nix build .#server -o result-server
 ASTERBOUND_ASSETS=/path/to/Starbound/assets ./result-server/bin/asterbound_server
 ```
 
-Use `nix develop` for the default development environment or `nix develop .#full` for Qt tools. Development shells include the test build inputs even though `nix build` defaults to the runtime-only package; use `nix build .#tests` when the test executables are required. Limit `--cores` and `--max-jobs` to suit the machine; ThinLTO can use additional memory during linking.
+Use `nix develop` for the default development environment. Development shells include the test build inputs even though `nix build` defaults to the runtime-only package; use `nix build .#tests` when the test executables are required. Limit `--cores` and `--max-jobs` to suit the machine; ThinLTO can use additional memory during linking.
 
-## Qt maintenance tools
+## JSON and Workshop tools
 
-`json_tool` and, with Steam enabled, `mod_uploader` use static Qt 6 Core,
-Gui and Widgets. The client and server do not use Qt. Use the vcpkg `qt-tools`
-feature or `nix develop .#full`, not a system Qt with a different C++ runtime.
-Linux tools use XCB (XWayland on Wayland). Native builds supply their own host
-tools; do not set `QT_HOST_PATH`. Use a fresh directory when changing Qt versions:
+`json_tool` is a console program in every build, including `STAR_BUILD_GUI=OFF`
+and the Nix server package. It reads files, `-j` literals or standard input
+without a display. For example:
 
 ```sh
-nix develop .#full -c cmake -S source -B build/qt6 -G Ninja \
-  -DCMAKE_BUILD_TYPE=RelWithDebInfo -DSTAR_BUILD_QT_TOOLS=ON \
-  -DSTAR_ENABLE_STEAM_INTEGRATION=ON -DSTAR_ENABLE_DISCORD_INTEGRATION=OFF
-nix develop .#full -c cmake --build build/qt6 --target json_tool mod_uploader --parallel 4
+json_tool --get /tags example.object
+json_tool -i --set /tags '["furniture"]' --after objectName example.object
 ```
 
-Do not run competing builds against the same `dist/`. Leave `AUTOMOC`
-disabled for the module-aware uploader. See [static Qt obligations](OPENSOURCE.md).
+`json_tool --edit /tags --input csv example.object` starts `json_editor`
+beside the actual CLI executable. Install both together for interactive editing
+(`.#default` on Nix). Without the editor, `--edit` exits with an error and does
+not write files. The other commands only need the `json_tool` target.
+
+`STAR_BUILD_GUI=ON` builds `json_editor`. Enabling
+`STAR_ENABLE_STEAM_INTEGRATION=ON` in the same build also provides
+`mod_uploader` for Steam Workshop. Both run without game assets, using SDL3,
+Dear ImGui and the same Vulkan 1.3 renderer as the client. For additional
+glyphs set `ASTERBOUND_TOOL_FONT` to a local TrueType or OpenType font.
+Use `mod_uploader --offline /path/to/mod` to edit local files without starting
+Steam or publishing anything. To build the tools and CLI on x86_64 Linux:
+
+```sh
+nix develop -c cmake -S source -B build/tools -G Ninja \
+  -DCMAKE_BUILD_TYPE=RelWithDebInfo -DSTAR_BUILD_GUI=ON \
+  -DSTAR_ENABLE_STEAM_INTEGRATION=ON -DSTAR_ENABLE_DISCORD_INTEGRATION=OFF \
+  -DSTEAM_API_INCLUDE_DIR="$PWD/lib/linux/include" \
+  -DSTEAM_API_LIBRARY="$PWD/lib/linux/libsteam_api.so"
+nix develop -c cmake --build build/tools --target json_tool json_editor mod_uploader --parallel 4
+```
+
+Do not run competing builds against the same `dist/`.
 
 ## Graphics requirements
 
@@ -369,8 +386,7 @@ ctest --preset macos-arm-release
 
 ### Windows PowerShell
 
-With `VCPKG_ROOT` and `MSYS2_ROOT` configured, use a short vcpkg root to
-avoid Qt's Windows path-length limit:
+With `VCPKG_ROOT` and `MSYS2_ROOT` configured:
 
 ```powershell
 $env:VCPKG_MAX_CONCURRENCY = "16"

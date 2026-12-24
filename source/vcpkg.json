@@ -35,22 +35,6 @@
     "benchmarks": {
       "description": "Standalone Google Benchmark performance executables",
       "dependencies": [{ "name": "benchmark", "version>=": "1.10.0" }]
-    },
-    "qt-tools": {
-      "description": "Static Qt6 widgets for json_tool and mod_uploader",
-      "dependencies": [
-        {
-          "name": "qtbase",
-          "default-features": false,
-          "features": ["widgets", "thread", "png", "jpeg", "freetype", "harfbuzz"]
-        },
-        {
-          "name": "qtbase",
-          "default-features": false,
-          "features": ["xcb", "fontconfig"],
-          "platform": "linux"
-        }
-      ]
     }
   }
 }

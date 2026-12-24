@@ -32,7 +32,6 @@
   steamSupport ? guiSupport && stdenv.hostPlatform.isx86_64,
   discordSupport ? false,
   discordApplicationId ? null,
-  qtSupport ? false,
   withTests ? true,
   withBenchmarks ? false,
   # Build with AddressSanitizer + UndefinedBehaviorSanitizer.  The checkPhase
@@ -56,7 +55,6 @@ let
     libsodium
     libjpeg_turbo
     re2
-    qt6
     sdkRuntime
     ;
   version = (builtins.fromJSON (builtins.readFile ../version.json)).version;
@@ -188,8 +186,11 @@ let
     "asset_unpacker"
     "btree_repacker"
     "dump_versioned_json"
+    "json_tool"
     "make_versioned_json"
   ]
+  ++ lib.optional guiSupport "json_editor"
+  ++ lib.optional (guiSupport && steamSupport) "mod_uploader"
   ++ lib.optionals withTests [
     "core_tests"
     "fixed_scheduler_tests"
@@ -241,39 +242,37 @@ let
     "frontend_benchmarks"
     "tile_performance_benchmarks"
   ];
-  qtTools =
-    lib.optional qtSupport "json_tool" ++ lib.optional (qtSupport && steamSupport) "mod_uploader";
-  distBinaries = plain ++ wrapped ++ qtTools;
+  distBinaries = plain ++ wrapped;
   # C ABI dependencies may remain shared. Give copied build-tree executables
   # a complete store RPATH, including indirect C-library dependencies, rather
   # than relying on a development shell's LD_LIBRARY_PATH.
   # Static C++ archives forward C-library dependencies through their dev
   # outputs. Select the real runtime output explicitly before making RPATHs.
-  runtimeLibraries = map (package: package.lib or package.out) (
-    lib.closePropagation (
-      [
-        stdenv.cc.libc
-        zlib-ng
-        libspng
-        freetype
-        libogg
-        libvorbis
-        zstd
-        libsodium
-        re2
-      ]
-      ++ lib.optionals guiSupport [
-        curl
-        libjpeg_turbo
-        libwebp
-        patchedSdl3
-        libopus
-      ]
-      ++ lib.optional guiSupport vulkan-loader
-      ++ lib.optional (steamSupport || discordSupport) sdks
-      ++ lib.optional discordSupport sdkRuntime
-      ++ lib.optional qtSupport qt6.qtbase
-    )
+  runtimeOutputs = inputs: map (package: package.lib or package.out) (lib.closePropagation inputs);
+  coreInputs = [
+    stdenv.cc.libc
+    zlib-ng
+    libspng
+    freetype
+    libogg
+    libvorbis
+    zstd
+    libsodium
+    re2
+  ];
+  coreRuntimePath = lib.makeLibraryPath (runtimeOutputs coreInputs);
+  runtimeLibraries = runtimeOutputs (
+    coreInputs
+    ++ lib.optionals guiSupport [
+      curl
+      libjpeg_turbo
+      libwebp
+      patchedSdl3
+      libopus
+    ]
+    ++ lib.optional guiSupport vulkan-loader
+    ++ lib.optional (steamSupport || discordSupport) sdks
+    ++ lib.optional discordSupport sdkRuntime
   );
 in
 assert lib.assertMsg (
@@ -292,6 +291,7 @@ assert lib.assertMsg (
 stdenv.mkDerivation {
   pname = if sanitizers then "asterbound-sanitized" else "asterbound";
   inherit version src;
+  ASTERBOUND_CORE_RPATH = coreRuntimePath;
 
   strictDeps = true;
   # The compiler wrapper supplies its bundled lld; no separate LLVM release.
@@ -331,7 +331,6 @@ stdenv.mkDerivation {
     dependencies.spirv-tools
   ]
   ++ lib.optional (steamSupport || discordSupport) sdks
-  ++ lib.optional qtSupport qt6.qtbase
   ++ lib.optional withTests dependencies.asterboundGtest
   ++ lib.optional withBenchmarks dependencies.gbenchmark;
 
@@ -384,7 +383,6 @@ stdenv.mkDerivation {
     (lib.cmakeFeature "CMAKE_CXX_COMPILER" "${stdenv.cc}/bin/clang++")
     (lib.cmakeBool "STAR_ENABLE_STEAM_INTEGRATION" steamSupport)
     (lib.cmakeBool "STAR_ENABLE_DISCORD_INTEGRATION" discordSupport)
-    (lib.cmakeBool "STAR_BUILD_QT_TOOLS" qtSupport)
     # These binaries are copied from the build tree instead of CMake-installed.
     (lib.cmakeBool "CMAKE_SKIP_BUILD_RPATH" false)
     (lib.cmakeBool "CMAKE_BUILD_WITH_INSTALL_RPATH" true)
@@ -422,7 +420,6 @@ stdenv.mkDerivation {
     runHook postCheck
   '';
 
-  dontWrapQtApps = true;
   installPhase = ''
     runHook preInstall
     mkdir -p "$out/bin" "$out/libexec" "$out/share/asterbound/assets"
@@ -440,11 +437,6 @@ stdenv.mkDerivation {
         --replace-fail '@binary@' "$out/libexec/${binary}" \
         --replace-fail '@bundledAssets@' "$out/share/asterbound/assets"
     '') wrapped}
-    ${lib.optionalString qtSupport ''
-      for binary in ${lib.escapeShellArgs qtTools}; do
-        install -m755 "../dist/$binary" "$out/bin/$binary"
-      done
-    ''}
     ${lib.optionalString withTests ''
       # Runs game_tests against assets from the local filesystem; they cannot be
       # a build input because they are gitignored and not redistributable.
@@ -463,14 +455,12 @@ stdenv.mkDerivation {
     runHook postInstall
   '';
 
-  # Qt libraries and plugins are static, so no dynamic Qt plugin wrapper is
-  # needed (nor may the ordinary shared Qt/Wayland scope enter the closure).
-
   passthru = {
     inherit
       imgui
       luaSource
       dependencies
+      coreRuntimePath
       runtimeLibraries
       ;
     inherit
@@ -478,7 +468,6 @@ stdenv.mkDerivation {
       steamSupport
       discordSupport
       discordApplicationId
-      qtSupport
       withTests
       distBinaries
       ;

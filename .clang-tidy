@@ -2,7 +2,7 @@
 Checks: '-*,readability-identifier-naming'
 SystemHeaders: false
 # These filters apply to included files, not explicitly selected translation units.
-HeaderFilterRegex: '(^|[/\\])source[/\\](application|base|benchmark|client|core|frontend|game|json_tool|mod_uploader|platform|rendering|server|test|utility|windowing)[/\\]'
+HeaderFilterRegex: '(^|[/\\])source[/\\](application|base|benchmark|client|core|frontend|game|json_tool|mod_uploader|platform|rendering|server|test|tools|utility|windowing)[/\\]'
 ExcludeHeaderFilterRegex: '(^|[/\\])source[/\\]application[/\\]discord[/\\]'
 
 CheckOptions:
