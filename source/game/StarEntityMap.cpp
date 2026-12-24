@@ -56,6 +56,8 @@ import star.animation;
 import star.particle;
 import star.lua_components;
 import star.effect_emitter;
+import star.object;
+import star.plant;
 import star.projectile;
 
 import star.entity_map;
@@ -472,6 +474,13 @@ std::expected<void, StarException> EntityMap::add_entity(std::shared_ptr<Entity>
             if (!attached) {
                 registry_.retire_(slot->get());
                 return std::unexpected(std::move(attached.error()));
+            }
+            if (slot->get().owner->is_master()) {
+                if (auto plant = as_ref<Plant>(*slot->get().owner))
+                    attached->get().native = *plant;
+                else if (auto object = as_ref<Object>(*slot->get().owner);
+                         object && object->get().native_tile_ready_())
+                    attached->get().native = *object;
             }
         }
     }

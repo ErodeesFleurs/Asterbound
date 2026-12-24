@@ -203,6 +203,9 @@ private:
     [[nodiscard]] std::expected<void, StarException> initialize_(TreeVariant const& config,
                                                                  std::uint64_t seed);
 
+    friend class WorldServer;
+    [[nodiscard]] std::expected<void, StarException> tick_wind_(float dt);
+    [[nodiscard]] std::expected<void, StarException> tick_master_(float dt);
     explicit Plant(Root& root);
 
     struct PendingFall {

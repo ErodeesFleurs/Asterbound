@@ -71,6 +71,8 @@ import star.material_types;
 import star.message_types;
 import star.net_packets;
 import star.object;
+import star.plant;
+import star.performance;
 import star.object_database;
 import star.player;
 import star.projectile;
@@ -1727,14 +1729,33 @@ WorldServer::update_entities_(float dt, std::pmr::vector<EntityHandle>& toRemove
     auto result162 = worldState_.entities->update_by_type(
         [&, &world = *this](EntityHandle handle, std::shared_ptr<Entity> const& entity)
             -> std::expected<void, StarException> {
-            auto result155 = entity->update(dt, world.worldState_.current_step());
-            if (!result155)
-                return std::unexpected(std::move(result155.error()));
-            if (!world.worldState_.entities->contains(handle))
+            auto& registry = world.worldState_.entities->registry();
+            // Copy the owner binding, never a dense row across Lua or felling.
+            using Activity = TileEntity::Activity;
+            auto row = registry.get<Activity>(handle);
+            auto const native = row ? row->get().native : Activity::Native{};
+            auto tick = [&]() -> std::expected<void, StarException> {
+                if (auto object = std::get_if<std::reference_wrapper<Object>>(&native)) {
+                    if (performance::ENABLED)
+                        ++performance::gEntityWork.objects;
+                    return object->get().tick_master_(dt, true);
+                }
+                if (auto plant = std::get_if<std::reference_wrapper<Plant>>(&native)) {
+                    if (performance::ENABLED)
+                        ++performance::gEntityWork.plants;
+                    return plant->get().tick_master_(dt);
+                }
+                return entity->update(dt, world.worldState_.current_step());
+            };
+            if (auto result = tick(); !result)
+                return result;
+            if (!registry.contains(handle))
                 return {};
 
-            auto& registry = world.worldState_.entities->registry();
-            if (auto activity = registry.get<TileEntity::Activity>(handle)) {
+            if (row) {
+                auto activity = registry.get<Activity>(handle);
+                if (!activity)
+                    return {};
                 auto& tile = activity->get().owner.get();
                 // Only do break checks on objects if all sectors the object touches
                 // *and surrounding sectors* are active.  Objects that this object
@@ -1763,7 +1784,15 @@ WorldServer::update_entities_(float dt, std::pmr::vector<EntityHandle>& toRemove
                 }
             }
 
-            auto result161 = entity->should_destroy();
+            // Check after break and footprint publication, not at tick entry.
+            auto destroy = [&]() -> std::expected<bool, StarException> {
+                if (auto object = std::get_if<std::reference_wrapper<Object>>(&native))
+                    return object->get().Object::should_destroy();
+                if (auto plant = std::get_if<std::reference_wrapper<Plant>>(&native))
+                    return plant->get().Plant::should_destroy();
+                return entity->should_destroy();
+            };
+            auto result161 = destroy();
             if (!result161)
                 return std::unexpected(
                     with_entity_context(std::move(result161.error()), *entity, "shouldDestroy"));

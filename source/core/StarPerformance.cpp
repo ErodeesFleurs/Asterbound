@@ -103,6 +103,8 @@ constexpr std::array NAMES{"tick",
                            "entity.visited",
                            "entity.updated",
                            "entity.native_updates",
+                           "tile.object_updates",
+                           "tile.plant_updates",
                            "entity.fallback",
                            "spatial.checked",
                            "spatial.changed",
@@ -216,6 +218,8 @@ void EntityWork::publish(std::uint64_t step) const {
     emit(Metric::EntityVisited, visited);
     emit(Metric::EntityUpdated, updated);
     emit(Metric::NativeUpdates, native);
+    emit(Metric::ObjectUpdates, objects);
+    emit(Metric::PlantUpdates, plants);
     emit(Metric::EntityFallback, fallback);
     emit(Metric::SpatialChecked, checked);
     emit(Metric::SpatialChanged, changed);

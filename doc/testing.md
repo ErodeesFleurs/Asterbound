@@ -267,6 +267,9 @@ partial work on failure. Group by thread and tick boundary, not step alone.
 `entity.visited` counts live update entries, `entity.updated` object callbacks,
 and `entity.native_updates` native flights (`entity.native` remains a duration).
 `entity.fallback` is the subset of server projectile callbacks outside native runs.
+`tile.object_updates` and `tile.plant_updates` count native master tile ticks
+inside `entity.updated`, not additional visits. Simple objects and seats still
+advance Lua scheduling even if their initial script list was empty.
 `spatial.checked` counts geometry checks after skipping unchanged tracked bounds
 (identity-only updates do not count) and `spatial.changed` successful primary
 index moves, excluding births and removals. `activity.woken` counts registered

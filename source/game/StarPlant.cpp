@@ -960,7 +960,7 @@ namespace {
 constexpr float PLANT_WIND_PERIOD = 628.32f;
 }
 
-std::expected<void, StarException> Plant::update(float dt, std::uint64_t) {
+std::expected<void, StarException> Plant::tick_wind_(float dt) {
     previousWindTime_ = windTime_;
     previousWindLevel_ = windLevel_;
     windTime_ = std::fmod(windTime_ + dt, PLANT_WIND_PERIOD);
@@ -976,22 +976,31 @@ std::expected<void, StarException> Plant::update(float dt, std::uint64_t) {
     if (!wind)
         return std::unexpected(std::move(wind.error()));
     windLevel_ = *wind;
+    return {};
+}
 
-    if (is_master()) {
-        if (tileDamageStatus_->damaged())
-            tileDamageStatus_->recover(tileDamageParameters_, dt);
-    } else {
-        if (tileDamageStatus_->damaged() && !tileDamageStatus_->damage_protected()) {
-            float damageEffect = tileDamageStatus_->damage_effect_percentage();
-            windTime_ += damageEffect * 10 * dt;
-            windLevel_ += damageEffect * 20;
-        }
+std::expected<void, StarException> Plant::tick_master_(float dt) {
+    if (auto wind = tick_wind_(dt); !wind)
+        return wind;
+    if (tileDamageStatus_->damaged())
+        tileDamageStatus_->recover(tileDamageParameters_, dt);
+    return {};
+}
 
-        if (auto ticked = netGroup_.tick_net_interpolation(dt); !ticked)
-            return std::unexpected(std::move(ticked.error()));
-        if (piecesUpdatePending_)
-            return load_net_states_();
+std::expected<void, StarException> Plant::update(float dt, std::uint64_t) {
+    if (is_master())
+        return tick_master_(dt);
+    if (auto wind = tick_wind_(dt); !wind)
+        return wind;
+    if (tileDamageStatus_->damaged() && !tileDamageStatus_->damage_protected()) {
+        float damageEffect = tileDamageStatus_->damage_effect_percentage();
+        windTime_ += damageEffect * 10 * dt;
+        windLevel_ += damageEffect * 20;
     }
+    if (auto ticked = netGroup_.tick_net_interpolation(dt); !ticked)
+        return std::unexpected(std::move(ticked.error()));
+    if (piecesUpdatePending_)
+        return load_net_states_();
     return {};
 }
 

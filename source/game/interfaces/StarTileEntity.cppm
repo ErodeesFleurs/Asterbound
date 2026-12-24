@@ -35,6 +35,9 @@ import star.collision_block;
 
 namespace Star {
 
+class Object;
+class Plant;
+
 struct MaterialSpace {
     friend std::expected<std::reference_wrapper<DataStream>, StarException>
     operator<<(DataStream& ds, MaterialSpace const& materialSpace);
@@ -63,6 +66,10 @@ public:
     struct Activity {
         std::reference_wrapper<TileEntity> owner;
         EntityChanges::Cursor published;
+        // Owner references survive dense-pool repacking, unlike the Activity row.
+        using Native = std::variant<std::monostate, std::reference_wrapper<Object>,
+                                    std::reference_wrapper<Plant>>;
+        Native native{};
         bool pending() const {
             auto& tile = owner.get();
             return !tile.tracked_ || tile.geometry_.pending(published);

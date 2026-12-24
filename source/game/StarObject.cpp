@@ -186,6 +186,7 @@ std::expected<std::shared_ptr<Object>, StarException>
 Object::create(Root& rootContext, std::shared_ptr<ObjectConfig const> config,
                Json const& parameters) {
     auto object = std::make_shared<Object>(ConstructionKey{}, rootContext);
+    object->nativeTile_ = true;
     if (auto initialized = object->initialize(std::move(config), parameters); !initialized)
         return std::unexpected(std::move(initialized.error()));
     return object;
@@ -205,6 +206,9 @@ std::expected<void, StarException> Object::initialize(std::shared_ptr<ObjectConf
     if (!custom)
         return std::unexpected(std::move(custom.error()));
     orientations_ = std::move(*custom);
+    multiFrame_ = std::ranges::any_of(get_orientations_(), [](auto const& orientation) {
+        return orientation->frames > 1 && orientation->animationCycle > 0.0f;
+    });
     emission_.flicker = config_->lightFlickering;
     auto tileDamageStatus = EntityTileDamageStatus::create();
     if (!tileDamageStatus)
@@ -963,6 +967,45 @@ void Object::ObjectEmission::advance(float dt) {
             cooling |= !timer->tick(dt);
 }
 
+bool Object::native_tile_ready_() const {
+    return nativeTile_ && !config_->animationConfig && scriptComponent.scripts().empty();
+}
+
+std::expected<void, StarException> Object::tick_master_(float dt, bool native) {
+    if (tileDamageStatus_->damaged())
+        tileDamageStatus_->recover(config_->tileDamageParameters, dt);
+    if ((config_->minimumLiquidLevel || config_->maximumLiquidLevel) &&
+        liquidCheckTimer_.wrap_tick(root().timing().time_step())) {
+        if (auto checked = check_liquid_broken_(); !checked)
+            return checked;
+    }
+    if (frameClockActive_) {
+        auto orientation = current_orientation();
+        int frame = object_animation_frame(animationTimer_, *orientation);
+        if (currentFrame_ != frame) {
+            currentFrame_ = frame;
+            set_image_key("frame", Star::to_string(frame));
+        }
+        // Sample before advancing. A single-frame orientation only needs a
+        // running phase if another orientation can ever consume it.
+        animationTimer_ = advance_object_animation(animationTimer_, dt, orientation->animationCycle);
+        frameClockActive_ = multiFrame_ && orientation->animationCycle > 0.0f;
+    }
+    if (!native) {
+        if (auto animated = networkedAnimator_->update(dt, std::nullopt); !animated)
+            return animated;
+    }
+    networkedAnimator_->set_flipped(direction() == Direction::Left, animationCenterLine_);
+    // Even an empty script list has a live context: eval, reload and worker
+    // messages must observe the original update phase.
+    auto script = recover_lua_script_error(scriptComponent.update(scriptComponent.update_dt(dt)));
+    if (!script)
+        return std::unexpected(std::move(script.error()));
+    if (emission_.flicker || emission_.cooling)
+        emission_.advance(dt);
+    return {};
+}
+
 std::expected<void, StarException> Object::update(float dt, std::uint64_t) {
     if (!in_world())
         return {};
@@ -971,41 +1014,15 @@ std::expected<void, StarException> Object::update(float dt, std::uint64_t) {
         return std::unexpected(std::move(currentWorldResult.error()));
     auto& currentWorld = currentWorldResult->get();
     if (is_master()) {
-        tileDamageStatus_->recover(config_->tileDamageParameters, dt);
-        if ((config_->minimumLiquidLevel || config_->maximumLiquidLevel) &&
-            liquidCheckTimer_.wrap_tick(root().timing().time_step())) {
-            auto operation1 = check_liquid_broken_();
-            if (!operation1)
-                return std::unexpected(std::move(operation1.error()));
-        }
-        if (frameClockActive_) {
-            auto orientation = current_orientation();
-            // Sample before advancing the clock, as with the legacy object frames.
-            int frame = object_animation_frame(animationTimer_, *orientation);
-            if (currentFrame_ != frame) {
-                currentFrame_ = frame;
-                set_image_key("frame", Star::to_string(frame));
-            }
-            animationTimer_ =
-                advance_object_animation(animationTimer_, dt, orientation->animationCycle);
-            // Positive single-frame cycles still carry phase across orientations.
-            frameClockActive_ = orientation->animationCycle > 0.0f;
-        }
-        auto operation2 = networkedAnimator_->update(dt, std::nullopt);
-        if (!operation2)
-            return std::unexpected(std::move(operation2.error()));
-        networkedAnimator_->set_flipped(direction() == Direction::Left, animationCenterLine_);
-        auto operation3 =
-            recover_lua_script_error(scriptComponent.update(scriptComponent.update_dt(dt)));
-        if (!operation3)
-            return std::unexpected(std::move(operation3.error()));
+        if (auto result = tick_master_(dt, false); !result)
+            return result;
     } else {
         auto operation4 = networkedAnimator_->update(dt, std::ref(networkedAnimatorDynamicTarget_));
         if (!operation4)
             return std::unexpected(std::move(operation4.error()));
         networkedAnimatorDynamicTarget_.update_position(position() + animationPosition_);
+        emission_.advance(dt);
     }
-    emission_.advance(dt);
     if (currentWorld.is_client()) {
         auto operation5 = recover_lua_script_error(scriptedAnimator.update());
         if (!operation5)

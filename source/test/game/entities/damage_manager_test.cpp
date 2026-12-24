@@ -1962,6 +1962,11 @@ const GameTestRegistration OBJECT_DAMAGE_ACTIVITY(
                 EXPECT_TRUE(trace.empty());
             }
         }
+        // An empty initial script list does not preclude a live update hook.
+        ASSERT_TRUE((*object)->eval_script(
+            "script.setUpdateDelta(1); function update() object.setDamageSources() end"));
+        ASSERT_TRUE((*world)->update(1.0f / 60));
+        EXPECT_FALSE((*object)->damage_state().emitter);
     });
 
 const GameTestRegistration LINE_CANDIDATES(
