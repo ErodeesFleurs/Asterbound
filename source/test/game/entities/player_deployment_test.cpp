@@ -1,6 +1,7 @@
 #include "gtest/gtest.h"
 
 import std;
+import star.actor_movement_controller;
 import star.algorithm;
 import star.asset_path;
 import star.assets;
@@ -24,6 +25,7 @@ import star.logging;
 import star.lua_root;
 import star.matrix3;
 import star.mixer;
+import star.movement_controller;
 import star.particle;
 import star.player;
 import star.player_companions;
@@ -197,7 +199,7 @@ const GameTestRegistration DEPLOYMENT_LIFECYCLE(
             return;
         auto checkPeriod = [&] {
             for (unsigned i = 0; i != 3; ++i)
-                if (!deployment.update(.25f))
+                if (!deployment.update(.25f, player.position()))
                     return false;
             auto save = deployment.disk_store();
             return save && save->query<float>("scriptStorage.dt") == .5f;
@@ -278,8 +280,12 @@ const GameTestRegistration DEPLOYMENT_DRAWABLE_MOTION(
         draw(jumping, 13)
       elseif step == 3 then
         draw(scratch, 1)
-      else
+      elseif step == 4 then
         draw(moving, 2)
+      else
+        local p = entity.position()
+        fixed.position = {15 - p[1], 30 - p[2]}
+        localAnimator.addDrawable(fixed)
       end
     end
   )LUA"),
@@ -300,17 +306,19 @@ const GameTestRegistration DEPLOYMENT_DRAWABLE_MOTION(
         struct Sink final : NullRenderCallback {
             float alpha = 1.f;
             List<float> positions;
+            Vec2F lastPosition{};
             PresentationContext presentation() const override {
                 return PresentationContext(alpha);
             }
             std::expected<void, StarException> add_drawable(Drawable d,
                                                             EntityRenderLayer) override {
+                lastPosition = d.position;
                 positions.push_back(d.position[0]);
                 return {};
             }
         } sink;
         auto tick = [&] {
-            return deployment.update(1.f / 60) && deployment.collect_render_events(sink, {});
+            return deployment.update(1.f / 60, {}) && deployment.collect_render_events(sink, {});
         };
         auto sample = [&](float alpha, List<float> expected) {
             sink.alpha = alpha;
@@ -326,6 +334,23 @@ const GameTestRegistration DEPLOYMENT_DRAWABLE_MOTION(
                       "snap");
         fixture.check(tick() && sample(.5f, {12}) && tick() && sample(.5f, {13}),
                       "neither a reused scratch table nor an absent tick supplies a stale pose");
+
+        auto& movement = setup.player->movement_controller();
+        Vec2F before{10, 20};
+        movement.set_position(before);
+        for (float height : {20.f, 22.f, 23.f, 23.f, 22.f, 20.f}) {
+            ASSERT_TRUE(deployment.update(1.f / 60, setup.player->position()));
+            Vec2F after{10, height};
+            movement.set_position(after);
+            ASSERT_TRUE(deployment.collect_render_events(sink, after));
+            for (float alpha : {0.f, .25f, .5f, .75f, 1.f}) {
+                sink.alpha = alpha;
+                ASSERT_TRUE(deployment.render(sink, after));
+                // ClientRenderCallback applies the player's presentation offset last.
+                EXPECT_EQ(sink.lastPosition + (before - after) * (1.f - alpha), Vec2F(15, 30));
+            }
+            before = after;
+        }
     });
 
 const GameTestRegistration COMPANION_LOAD(

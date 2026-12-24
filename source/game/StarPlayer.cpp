@@ -2011,7 +2011,7 @@ std::expected<void, StarException> Player::update(float dt, std::uint64_t) {
                     return std::unexpected(std::move(result.error()));
             }
             {
-                if (auto result = deployment_->update(dt); !result)
+                if (auto result = deployment_->update(dt, position()); !result)
                     return std::unexpected(std::move(result.error()));
             }
 

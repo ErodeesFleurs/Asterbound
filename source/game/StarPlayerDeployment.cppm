@@ -34,7 +34,7 @@ public:
     [[nodiscard]] std::expected<void, StarException> teleport_out();
     [[nodiscard]] MessageResponseResult receive_message(String const& message, bool localMessage,
                                                         JsonArray const& args = {});
-    [[nodiscard]] std::expected<void, StarException> update(float dt);
+    [[nodiscard]] std::expected<void, StarException> update(float dt, Vec2F const& position);
 
     [[nodiscard]] std::expected<void, StarException>
     collect_render_events(RenderCallback& renderCallback, Vec2F const& position);
@@ -49,6 +49,9 @@ private:
 
     bool deploying_ = false;
     bool deployed_ = false;
+    std::optional<Vec2F> scriptPosition_;
+    std::optional<Vec2F> originOffset_;
+    Vec2F previousOriginOffset_{};
     LuaDeploymentScript scriptComponent_;
 };
 
