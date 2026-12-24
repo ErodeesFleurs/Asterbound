@@ -1,7 +1,6 @@
 {
   "name": "vulkan-loader",
-  "version": "1.4.357.0",
-  "port-version": 1,
+  "version": "1.4.370.0",
   "description": "Vulkan Development Tools",
   "homepage": "https://github.com/KhronosGroup/Vulkan-Loader",
   "license": null,
@@ -15,7 +14,10 @@
       "name": "vcpkg-cmake-config",
       "host": true
     },
-    "vulkan-headers"
+    {
+      "name": "vulkan-headers",
+      "version>=": "1.4.370.0"
+    }
   ],
   "features": {
     "directfb": {

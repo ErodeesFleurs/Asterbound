@@ -18,7 +18,7 @@
       "dependencies": [
         { "name": "curl", "version>=": "8.24.0", "default-features": false, "features": ["ssl", "idn"] },
         "vulkan",
-        "vulkan-memory-allocator",
+        { "name": "vulkan-memory-allocator", "version>=": "3.5.0" },
         "shaderc",
         { "name": "sdl3", "default-features": false, "features": ["wayland", "x11", "alsa", "ibus", "dbus"], "platform": "linux" },
         { "name": "sdl3", "features": ["vulkan"] },

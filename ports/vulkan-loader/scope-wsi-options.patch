@@ -1,6 +1,11 @@
 --- a/ports/vulkan-loader/portfile.cmake
 +++ b/ports/vulkan-loader/portfile.cmake
-@@ -8,5 +8,6 @@
+@@ -4,9 +4,10 @@
+     OUT_SOURCE_PATH SOURCE_PATH
+     REPO KhronosGroup/Vulkan-Loader
+     REF "vulkan-sdk-${VERSION}"
+-    SHA512 3376ce1be08ec4f453d6674118cc5e59d07ba7c7ec135f3cdd4d6820fa26bf4ef5e176ac9ade4413d25d90b4828060a1d0e0c1c2a7b4bec3118d70cdd61e6bfa
++    SHA512 9269ff01cb3cdb0a8db1794da55ca27906275bacb955b1164f5fe1ffe07ddc3e4286d820626fcda517673ec1cd8cff59b9c837ed85b16d5c4cc974d320113949
      HEAD_REF main
      PATCHES
          link-directfb.patch

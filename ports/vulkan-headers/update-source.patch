@@ -1,0 +1,11 @@
+diff --git a/ports/vulkan-headers/portfile.cmake b/ports/vulkan-headers/portfile.cmake
+--- a/ports/vulkan-headers/portfile.cmake
++++ b/ports/vulkan-headers/portfile.cmake
+@@ -2,6 +2,6 @@ vcpkg_from_github(
+     OUT_SOURCE_PATH SOURCE_PATH
+     REPO KhronosGroup/Vulkan-Headers
+     REF "vulkan-sdk-${VERSION}"
+-    SHA512 262e4fabdcea0e13c18aac831b2ad6d99d17c83ae0e740d658792a5f48985befe128e9cd6e69309b21580eda17aecf564359379344300bf2a352a95830f9f944
++    SHA512 9240ff52138e910394de1d27093ed8a412decb5b5bbd3160d01a7e2a33bf3096b59ffadab86734d2a97b0bff86eb41b06ada0e23f4f88d36fcc4eb0d56cc2ed2
+     HEAD_REF main
+ )

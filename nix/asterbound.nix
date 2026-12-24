@@ -24,9 +24,6 @@
   libvorbis,
   libopus,
   sdl3,
-  vulkan-headers,
-  vulkan-loader,
-  vulkan-memory-allocator,
   # This repository's source tree; the CMake layout expects the repository root
   # (source/CMakeLists.txt is configured through `cmakeDir`).
   src,
@@ -60,6 +57,9 @@ let
     libsodium
     libjpeg_turbo
     re2
+    vulkan-headers
+    vulkan-loader
+    vulkan-memory-allocator
     sdkRuntime
     ;
   version = (builtins.fromJSON (builtins.readFile ../version.json)).version;
@@ -125,6 +125,7 @@ let
   # source patch lets Wayland build without an EGL implementation.
   patchedSdl3 =
     (sdl3.override {
+      inherit vulkan-headers vulkan-loader;
       zenity = sdlZenity;
       openglSupport = true;
       libGL = null;
@@ -151,7 +152,7 @@ let
       });
   imgui = dependencies.instrument (
     callPackage ./imgui.nix {
-      inherit stdenv;
+      inherit stdenv vulkan-headers vulkan-loader;
       sdl3 = patchedSdl3;
     }
   );

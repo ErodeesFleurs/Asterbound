@@ -1,0 +1,23 @@
+diff --git a/ports/spirv-tools/portfile.cmake b/ports/spirv-tools/portfile.cmake
+--- a/ports/spirv-tools/portfile.cmake
++++ b/ports/spirv-tools/portfile.cmake
+@@ -1,8 +1,9 @@
+ vcpkg_from_github(
+     OUT_SOURCE_PATH SOURCE_PATH
+     REPO KhronosGroup/SPIRV-Tools
+-    REF "vulkan-sdk-${VERSION}"
+-    SHA512 e853b7a08d1d1001a45e8d8f7179be7b02d803959d598bd9d097f096b33fd2a380bcecc8c9c1c446941b9df41018271b45d7995f79f8d360e15feb0c32d43f39
++    # glslang known_good.json and shaderc DEPS: SDK plus AMDX validation (#7042).
++    REF bae21b0eccf2959ae63addd37723403a30eb1070
++    SHA512 f47076bc89014f144929476d0f9235a0817b6ccd3cd8347c60acf7006964fd011bd53f16a3a6e0762371a3f27839755df1ae2f0804dba8ac982793e3008dfa9a
+     PATCHES
+         cmake-config-dir.diff
+         spirv-tools-shared.diff
+@@ -33,6 +34,7 @@ vcpkg_cmake_configure(
+ 
+ vcpkg_cmake_install()
+ vcpkg_cmake_config_fixup(CONFIG_PATH lib/cmake/SPIRV-Tools PACKAGE_NAME spirv-tools DO_NOT_DELETE_PARENT_CONFIG_PATH)
++vcpkg_cmake_config_fixup(CONFIG_PATH lib/cmake/SPIRV-Tools-diff PACKAGE_NAME spirv-tools-diff DO_NOT_DELETE_PARENT_CONFIG_PATH)
+ vcpkg_cmake_config_fixup(CONFIG_PATH lib/cmake/SPIRV-Tools-link PACKAGE_NAME spirv-tools-link DO_NOT_DELETE_PARENT_CONFIG_PATH)
+ vcpkg_cmake_config_fixup(CONFIG_PATH lib/cmake/SPIRV-Tools-lint PACKAGE_NAME spirv-tools-lint DO_NOT_DELETE_PARENT_CONFIG_PATH)
+ vcpkg_cmake_config_fixup(CONFIG_PATH lib/cmake/SPIRV-Tools-opt PACKAGE_NAME spirv-tools-opt DO_NOT_DELETE_PARENT_CONFIG_PATH)

@@ -415,7 +415,7 @@ Vulkan renderer dependencies
 ---------------------------
 Desktop builds include the Vulkan loader/headers, shaderc, glslang and
 SPIRV-Tools. The server-only build does not require them. Vulkan-Headers is
-Copyright 2015-2023 The Khronos Group Inc., licensed under Apache-2.0 OR MIT
+Copyright 2015-2026 The Khronos Group Inc., licensed under Apache-2.0 OR MIT
 (the Apache-2.0 license is reproduced below). Shaderc is Copyright The Shaderc
 Authors; SPIRV-Tools is Copyright The Khronos Group Inc. and contributors.
 Their Apache-2.0 terms are reproduced with the Vulkan loader license below.
@@ -427,9 +427,7 @@ These build-system changes do not change the upstream licenses.
 
 [Vulkan Memory Allocator](https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator) (MIT)
 ------------------------------------------------------------------------------------------------
-> Copyright (c) 2017-2025 Advanced Micro Devices, Inc. All rights reserved. (v3.3.0)
->
-> Copyright (c) 2017-2026 Advanced Micro Devices, Inc. All rights reserved. (v3.4.0)
+> Copyright (c) 2017-2026 Advanced Micro Devices, Inc. All rights reserved. (v3.5.0)
 >
 > Permission is hereby granted, free of charge, to any person obtaining a copy
 > of this software and associated documentation files (the "Software"), to deal
@@ -451,7 +449,7 @@ These build-system changes do not change the upstream licenses.
 
 Vulkan loader, shaderc and SPIRV-Tools (Apache-2.0)
 ---------------------------------------------------
-Source: https://raw.githubusercontent.com/KhronosGroup/Vulkan-Loader/vulkan-sdk-1.4.357.0/LICENSE.txt
+Source: https://raw.githubusercontent.com/KhronosGroup/Vulkan-Loader/vulkan-sdk-1.4.370.0/LICENSE.txt
 
 > The majority of files in this project use the Apache 2.0 License.
 > There are a few exceptions and their license can be found in the source.
@@ -661,9 +659,39 @@ Source: https://raw.githubusercontent.com/KhronosGroup/Vulkan-Loader/vulkan-sdk-
 >    See the License for the specific language governing permissions and
 >    limitations under the License.
 
+SPIRV-Headers
+-------------
+Source: https://raw.githubusercontent.com/KhronosGroup/SPIRV-Headers/vulkan-sdk-1.4.370.0/LICENSE
+
+> Copyright (c) 2015-2024 The Khronos Group Inc.
+>
+> Permission is hereby granted, free of charge, to any person obtaining a
+> copy of this software and/or associated documentation files (the
+> "Materials"), to deal in the Materials without restriction, including
+> without limitation the rights to use, copy, modify, merge, publish,
+> distribute, sublicense, and/or sell copies of the Materials, and to
+> permit persons to whom the Materials are furnished to do so, subject to
+> the following conditions:
+>
+> The above copyright notice and this permission notice shall be included
+> in all copies or substantial portions of the Materials.
+>
+> MODIFICATIONS TO THIS FILE MAY MEAN IT NO LONGER ACCURATELY REFLECTS
+> KHRONOS STANDARDS. THE UNMODIFIED, NORMATIVE VERSIONS OF KHRONOS
+> SPECIFICATIONS AND HEADER INFORMATION ARE LOCATED AT
+>    https://www.khronos.org/registry/
+>
+> THE MATERIALS ARE PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+> EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+> MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+> IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+> CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+> TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+> MATERIALS OR THE USE OR OTHER DEALINGS IN THE MATERIALS.
+
 glslang license and third-party notices
 ---------------------------------------
-Source: https://raw.githubusercontent.com/KhronosGroup/glslang/16.4.0/LICENSE.txt
+Source: https://raw.githubusercontent.com/KhronosGroup/glslang/16.7.0/LICENSE.txt
 
 > Here, glslang proper means core GLSL parsing, HLSL parsing, and SPIR-V code
 > generation. Glslang proper requires use of a number of licenses, one that covers

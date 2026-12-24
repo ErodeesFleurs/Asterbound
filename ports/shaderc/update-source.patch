@@ -1,0 +1,54 @@
+diff --git a/ports/shaderc/portfile.cmake b/ports/shaderc/portfile.cmake
+--- a/ports/shaderc/portfile.cmake
++++ b/ports/shaderc/portfile.cmake
+@@ -5,5 +5,5 @@ vcpkg_from_github(
+     OUT_SOURCE_PATH SOURCE_PATH
+     REPO google/shaderc
+     REF "v${VERSION}"
+-    SHA512 733f85a83db4b71814c7f251c44e6010b485ed03d7e2389db5c14f8426942bebf6c95a35e5eaef80e51c29f8efa28cc0577226344630a427553200c6a87349ec
++    SHA512 e6b25ec313ab05a349a6f300d1b49300f791d046eba80ec5b94898f3a99d7426d6e239769bf91e00af9f40e93bef7c5654d1014799c2bffc03de099f24a00da2
+     HEAD_REF master
+@@ -13,6 +13,8 @@ vcpkg_from_github(
+         cmake-config-export.patch
+ )
+ 
++# The release kept the RC label, so the pkg-config generator selects 2026.4 instead.
++vcpkg_replace_string("${SOURCE_PATH}/CHANGES" "v2026.5-rc1 2026-12-01" "v2026.5 2026-12-01")
+ configure_file(${CMAKE_CURRENT_LIST_DIR}/build-version.inc ${SOURCE_PATH}/glslc/src/build-version.inc)
+ 
+ set(OPTIONS "")
+@@ -32,6 +34,7 @@ vcpkg_cmake_configure(
+     OPTIONS
+         ${OPTIONS}
+         "-DCMAKE_PROJECT_INCLUDE=${CMAKE_CURRENT_LIST_DIR}/cmake-project-include.cmake"
+-        -DSHADERC_ENABLE_EXAMPLES=OFF
+-        -DSHADERC_SKIP_TESTS=true 
++        -DSHADERC_SKIP_EXAMPLES=ON
++        -DSHADERC_SKIP_TESTS=ON
++        -DSHADERC_ENABLE_WERROR_COMPILE=OFF
+         "-DEXTRA_STATIC_PKGCONFIG_LIBS=${EXTRA_STATIC_PKGCONFIG_LIBS}"
+diff --git a/ports/shaderc/cmake-config-export.patch b/ports/shaderc/cmake-config-export.patch
+--- a/ports/shaderc/cmake-config-export.patch
++++ b/ports/shaderc/cmake-config-export.patch
+@@ -66,6 +66,6 @@
+  target_include_directories(shaderc_util
+ -  PUBLIC include PRIVATE ${glslang_SOURCE_DIR})
+ +  PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include> PRIVATE ${glslang_SOURCE_DIR})
+- # We use parts of Glslang's HLSL compilation interface, which
+- # now requires this preprocessor definition.
+- add_definitions(-DENABLE_HLSL)
++ if(${SHADERC_ENABLE_HLSL})
++   # We use parts of Glslang's HLSL compilation interface, which
++   # now requires this preprocessor definition.
+diff --git a/ports/shaderc/fix-build-type.patch b/ports/shaderc/fix-build-type.patch
+--- a/ports/shaderc/fix-build-type.patch
++++ b/ports/shaderc/fix-build-type.patch
+@@ -19,7 +19,7 @@
+ +        string(APPEND EXTRA_STATIC_PKGCONFIG_LIBS " -l${lib}")
+ +    endif()
+ +endforeach()
+-+define_pkg_config_file(shaderc "-lshaderc ${EXTRA_STATIC_PKGCONFIG_LIBS} -lshaderc_util")
+++define_pkg_config_file(shaderc "-lshaderc -lshaderc_util ${EXTRA_STATIC_PKGCONFIG_LIBS}")
+ -define_pkg_config_file(shaderc_static "-lshaderc ${EXTRA_STATIC_PKGCONFIG_LIBS} -lshaderc_util")
+ -define_pkg_config_file(shaderc_combined -lshaderc_combined)
+ +endif()

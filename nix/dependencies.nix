@@ -229,10 +229,35 @@ let
     })
   );
 
+  # The loader and registry headers publish matching SDK tags.
+  vulkanSdk =
+    package: hash:
+    package.overrideAttrs (old: {
+      version = "1.4.370.0";
+      src = old.src.override { inherit hash; };
+    });
+  vulkan-headers = vulkanSdk pkgs.vulkan-headers "sha256-TSuaPO0mOFKH3CsXvLXvQLEL9bK8yF5yy3RRyqdnS6E=";
+  vulkan-loader = vulkanSdk (pkgs.vulkan-loader.override {
+    inherit vulkan-headers;
+  }) "sha256-vfaJ3dZDLlga3t332cl3K9HK69S9JrnX4CyBQrVqxAg=";
+  vulkan-memory-allocator = pkgs.vulkan-memory-allocator.overrideAttrs (old: {
+    version = "3.5.0";
+    src = old.src.override {
+      hash = "sha256-MQg4Bzqj6lLz6W7sRmjC3gxtddWlwEPsED+2Dwk8KII=";
+    };
+  });
+  spirv-headers = vulkanSdk pkgs.spirv-headers "sha256-AH5QBePLpAaGarK1U8asI/MNkiNeNeJLb+0SEQVGvmE=";
+
   # Runtime shader compilation crosses shaderc's C API, but its implementation
   # and every transitive C++ archive still use our private libc++/ASan ABI.
   spirv-tools = instrument (
-    (pkgs.spirv-tools.override { inherit stdenv; }).overrideAttrs (old: {
+    (pkgs.spirv-tools.override { inherit stdenv spirv-headers; }).overrideAttrs (old: {
+      # glslang known_good.json and shaderc DEPS: SDK plus AMDX validation (#7042).
+      version = spirv-headers.version;
+      src = old.src.override {
+        rev = "bae21b0eccf2959ae63addd37723403a30eb1070";
+        hash = "sha256-D4di66nwGQBrwFf6HTeECn6OtYYVm5OxnQaavnPtQbA=";
+      };
       cmakeFlags = (old.cmakeFlags or [ ]) ++ [
         (lib.cmakeBool "BUILD_SHARED_LIBS" false)
         (lib.cmakeBool "SPIRV_TOOLS_BUILD_STATIC" true)
@@ -243,15 +268,31 @@ let
     })
   );
   glslang = instrument (
-    (pkgs.glslang.override { inherit stdenv spirv-tools gtest; }).overrideAttrs (old: {
-      cmakeFlags = (old.cmakeFlags or [ ]) ++ [
-        (lib.cmakeBool "BUILD_SHARED_LIBS" false)
-        "-UBUILD_TESTING"
-      ];
-    })
+    (pkgs.glslang.override {
+      inherit
+        stdenv
+        spirv-headers
+        spirv-tools
+        gtest
+        ;
+    }).overrideAttrs
+      (old: {
+        version = "16.7.0";
+        src = old.src.override {
+          hash = "sha256-GT5ZT2KynPbJq+GWaPyD1bcpZuKhyVDd/JpDYNYOyls=";
+        };
+        cmakeFlags = (old.cmakeFlags or [ ]) ++ [
+          (lib.cmakeBool "BUILD_SHARED_LIBS" false)
+          "-UBUILD_TESTING"
+        ];
+      })
   );
   shaderc = instrument (
     (pkgs.shaderc.override { inherit stdenv glslang spirv-tools; }).overrideAttrs (old: {
+      version = "2026.5";
+      src = old.src.override {
+        hash = "sha256-GlBJxI6fRTlxG8AlE86XfFQw7eQf4wtMdv4vpxZxMNA=";
+      };
       propagatedBuildInputs = (old.propagatedBuildInputs or [ ]) ++ [ spirv-tools ];
       cmakeFlags = (old.cmakeFlags or [ ]) ++ [
         (lib.cmakeBool "BUILD_SHARED_LIBS" false)
@@ -260,6 +301,8 @@ let
       # The unvendored Nix build must use the installed namespaced glslang
       # targets and explicitly select SPIRV-Tools' static target.
       postPatch = (old.postPatch or "") + ''
+            # The release tag still says rc1, so write_pkg_config selects 2026.4.
+            substituteInPlace CHANGES --replace-fail 'v2026.5-rc1 ' 'v2026.5 '
             substituteInPlace libshaderc/CMakeLists.txt \
               --replace-fail '  glslang ''${CMAKE_THREAD_LIBS_INIT}' \
                 '  glslang::glslang ''${CMAKE_THREAD_LIBS_INIT}' \
@@ -298,6 +341,9 @@ in
     gbenchmark
     abseil-cpp
     re2
+    vulkan-headers
+    vulkan-loader
+    vulkan-memory-allocator
     spirv-tools
     glslang
     shaderc
