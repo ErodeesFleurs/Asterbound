@@ -116,7 +116,21 @@ func TestSignedPayload(t *testing.T) {
 				}
 				return
 			}
-			if err != nil || !slices.Equal(got, names) {
+			want := names
+			if runtime.GOOS == "linux" && runtime.GOARCH == "arm64" {
+				want = slices.Clone(names)
+				for _, sdk := range []string{"linux/libsteam_api.so", "linux/libdiscord_game_sdk.so"} {
+					i := slices.Index(want, sdk)
+					if i < 0 {
+						t.Fatal("missing legacy update entry", sdk)
+					}
+					want = slices.Delete(want, i, i+1)
+					if _, err := os.Stat(filepath.Join(stage, "new", sdk)); !os.IsNotExist(err) {
+						t.Fatal("staged x86-64 library on ARM64", sdk, err)
+					}
+				}
+			}
+			if err != nil || !slices.Equal(got, want) {
 				t.Fatal(got, err)
 			}
 			for _, name := range got {

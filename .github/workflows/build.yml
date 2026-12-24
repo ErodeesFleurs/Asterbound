@@ -313,7 +313,7 @@ jobs:
 
       - name: Assemble Files
         run: |
-          scripts/ci/linux/assemble.sh
+          scripts/ci/linux/assemble.sh "${{ matrix.arch }}"
           mv -v client.tar.zst ${{ matrix.artifact }}-Client.tar.zst
           mv -v server.tar.zst ${{ matrix.artifact }}-Server.tar.zst
 

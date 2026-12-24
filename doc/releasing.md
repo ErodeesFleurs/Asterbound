@@ -44,6 +44,10 @@ Native output is in `dist/`. Include the matching boot configuration, bundled
 packs, platform libraries and [third-party notices](OPENSOURCE.md). Never ship
 commercial `packed.pak`, saves or local mods.
 
+Linux ARM64 client tarballs omit the x86-64 Steam and Discord libraries.
+The signed update ZIP retains both entries for older updaters. Current ARM64
+updaters skip them and leave any previously installed copies untouched.
+
 Keep Windows client and server PDBs with their matching executables. Test the
 client ZIP, server ZIP and installer layouts separately. Steam-enabled macOS
 tests need `libsteam_api.dylib` beside the executable. Validate each platform

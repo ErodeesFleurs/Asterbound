@@ -3,6 +3,11 @@
   stdenv,
   stdenvNoCC,
   fetchFromGitHub,
+  fetchurl,
+  gtk3,
+  zenity,
+  wrapGAppsHook3,
+  wrapGAppsHook4,
   callPackage,
   cmake,
   ninja,
@@ -99,6 +104,23 @@ let
       runHook postInstall
     '';
   };
+  # SDL calls Zenity for Wayland message boxes and as a file portal fallback.
+  # Reuse libdecor's GTK3 instead of pulling in GTK4 and libadwaita too.
+  sdlZenity = zenity.overrideAttrs (old: {
+    version = "3.44.4";
+    src = fetchurl {
+      url = "https://download.gnome.org/sources/zenity/3.44/zenity-3.44.4.tar.xz";
+      hash = "sha256-8aTJWPTUED9kRFfkQP1L2Gz4sFAums4GACyY42zYShg=";
+    };
+    # The helper installs no hicolor icons and needs no desktop help browser.
+    postPatch = ''
+      substituteInPlace meson.build \
+        --replace-fail "subdir('help')" "" \
+        --replace-fail "gtk_update_icon_cache: true" "gtk_update_icon_cache: false"
+    '';
+    buildInputs = [ gtk3 ];
+    nativeBuildInputs = lib.remove wrapGAppsHook4 old.nativeBuildInputs ++ [ wrapGAppsHook3 ];
+  });
   # SDL 3.4.14's ALSA backend omits two matching frees on audio shutdown.
   # Keep the normal ALSA driver; patch its ownership rather than hiding leaks
   # by selecting the dummy audio driver.
@@ -106,6 +128,7 @@ let
   # source patch lets Wayland build without an EGL implementation.
   patchedSdl3 =
     (sdl3.override {
+      zenity = sdlZenity;
       openglSupport = true;
       libGL = null;
       drmSupport = false;

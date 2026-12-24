@@ -223,7 +223,15 @@ func (p payloadPlan) stage(ctx context.Context, stage string, archive io.Reader,
 		return nil, err
 	}
 	defer root.Close()
+	install := m.Files[:0]
 	for _, name := range m.Files {
+		// Older helpers require these x86-64 libraries in the signed ZIP.
+		// Verify the full manifest above but never install them on Linux ARM64.
+		if runtime.GOOS == "linux" && runtime.GOARCH == "arm64" &&
+			(name == "linux/libsteam_api.so" || name == "linux/libdiscord_game_sdk.so") {
+			continue
+		}
+		install = append(install, name)
 		local := filepath.FromSlash(name)
 		if err := root.MkdirAll(filepath.Dir(local), 0755); err != nil {
 			return nil, err
@@ -241,7 +249,7 @@ func (p payloadPlan) stage(ctx context.Context, stage string, archive io.Reader,
 			return nil, closeErr
 		}
 	}
-	return m.Files, nil
+	return install, nil
 }
 
 // Deflate can spend substantial time on a single member after the network
