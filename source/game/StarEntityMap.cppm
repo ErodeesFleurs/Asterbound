@@ -35,7 +35,6 @@ namespace Star {
 template <typename T>
 concept entity_query_target = std::is_class_v<T> && capability_castable<T, Entity>;
 class InteractiveEntity;
-class Projectile;
 class ItemDrop;
 class World;
 
@@ -269,8 +268,7 @@ private:
     struct UpdateEntry {
         SlotRef slot;
         SpatialMap::BoundsEdit indexed;
-        std::variant<std::monostate, std::reference_wrapper<Projectile>,
-                     std::reference_wrapper<ItemDrop>> native{};
+        decltype(EntityRegistry::Slot::native) native;
     };
 
     template <typename Filter>

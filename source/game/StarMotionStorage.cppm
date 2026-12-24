@@ -445,6 +445,37 @@ class MotionRow {
         }
     }
 
+    // Resolve a packed row once per read. Return values only: world calls
+    // can repack the pool before the next publication.
+    template <MotionScalar X, MotionScalar Y>
+    Vec2F pair_() const {
+        constexpr auto x = std::to_underlying(X);
+        constexpr auto y = std::to_underlying(Y);
+        if (auto local = std::get_if<Local>(&location_))
+            return {local->scalars[x], local->scalars[y]};
+        auto const& [storage, i] = std::get<Bound>(location_);
+        auto const& columns = storage.tile_(i).scalars;
+        return {columns[x][i % 64], columns[y][i % 64]};
+    }
+
+    struct Contacts {
+        bool colliding;
+        bool stuck;
+        bool nullColliding;
+        bool grounded;
+    };
+    Contacts contacts_() const {
+        using enum MotionFlag;
+        auto read = [](auto flag) -> Contacts {
+            return {flag(Colliding), flag(Stuck), flag(NullColliding), flag(Grounded)};
+        };
+        if (auto local = std::get_if<Local>(&location_))
+            return read([&](MotionFlag f) { return local->flags[std::to_underlying(f)].value; });
+        auto const& [storage, i] = std::get<Bound>(location_);
+        auto const& columns = storage.tile_(i).flags;
+        return read([&](MotionFlag f) { return columns[std::to_underlying(f)][i % 64].value; });
+    }
+
     float& scalar_(MotionScalar field) {
         auto i = std::to_underlying(field);
         if (location_.index() == 0)

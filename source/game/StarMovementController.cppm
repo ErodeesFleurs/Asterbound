@@ -285,7 +285,8 @@ private:
     // The collision benchmark invokes the production solver without a substitute world.
     friend struct MovementCollisionBenchmarkAccess;
     friend class Projectile;
-    void publish_position_(Vec2F position);
+    Vec2F publish_position_(Vec2F position);
+    void publish_velocity_(Vec2F current, Vec2F target);
     void accelerate_projectile_(float acceleration);
     friend class EntityMap;
     [[nodiscard]] std::expected<void, StarException> initialize_net_fields_();

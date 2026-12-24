@@ -511,9 +511,13 @@ std::expected<void, StarException> EntityMap::add_entity(std::shared_ptr<Entity>
     publications_[index] = {raw, spatial, identity};
     slot->get().capabilities = mask;
     slot->get().type = type;
-    if (matches_capability(mask, Capability::Drop) &&
-        !as_ref<ItemDrop>(*slot->get().owner)->get().scriptComponent_.scripts().empty())
-        ++scriptedDrops_;
+    if (matches_capability(mask, Capability::Drop)) {
+        auto drop = as_ref<ItemDrop>(*slot->get().owner);
+        if (drop->get().scriptComponent_.scripts().empty())
+            slot->get().native = *drop;
+        else
+            ++scriptedDrops_;
+    }
     change_neighborhoods_(*slot, 0, neighborhood_mask_(mask, *rects));
     if (motion) {
         std::optional<MotionStorage::FlightBinding> flight;
@@ -525,6 +529,7 @@ std::expected<void, StarException> EntityMap::add_entity(std::shared_ptr<Entity>
                 role = MotionStorage::Role::Script;
             else {
                 role = MotionStorage::Role::Flight;
+                slot->get().native = *shot;
                 flight.emplace(shot->get().flight_, *shot->get().movementController_);
             }
         }
@@ -560,25 +565,23 @@ std::shared_ptr<Entity> EntityMap::resolve(EntityHandle handle) const {
 }
 
 std::shared_ptr<Entity> EntityMap::remove_entity(EntityId entityId) {
-    if (physicsMap_.size())
-        physicsMap_.remove(entityId);
-    bool const observed = !regionStamps_.empty() || actors_.ready || receivers_.ready;
-    if (observed) {
-        auto const& entries = spatialMap_.entries();
-        if (auto it = entries.find(entityId); it != entries.end())
-            spatial_change_(it->second.value.get().capabilities, it->second.rects, {});
-    }
-    auto removed = spatialMap_.remove(entityId);
+    auto removed = spatialMap_.remove(entityId, [&](SpatialMap::Entry const& entry) {
+        auto mask = entry.value.get().capabilities;
+        if (matches_capability(mask, Capability::Physics))
+            physicsMap_.remove(entityId);
+        if (regionStamps_.empty() && !actors_.ready && !receivers_.ready)
+            ++spatialRevision_;
+        else
+            spatial_change_(mask, entry.rects, {});
+        if (!neighborhoods_.empty())
+            change_neighborhoods_(entry.value, neighborhood_mask_(mask, entry.rects), 0);
+    });
     if (!removed)
         return {};
     uniqueMap_.erase_right(entityId);
     membership_.mark();
-    if (!observed)
-        ++spatialRevision_;
-    // The node is gone; erase its registration from every cached window before reuse.
-    change_neighborhoods_(*removed, (1u << neighborhoods_.size()) - 1, 0);
     if (matches_capability(removed->get().capabilities, Capability::Drop) &&
-        !as_ref<ItemDrop>(*removed->get().owner)->get().scriptComponent_.scripts().empty())
+        !removed->get().native.index())
         --scriptedDrops_;
     detach_damage_(*removed->get().owner);
     return registry_.retire_(removed->get());
@@ -723,7 +726,8 @@ EntityMap::update_entries_(LiveCallback const& callback, SortOrder const& sortOr
         entries.clear();
         entries.reserve(spatialMap_.size());
         spatialMap_.for_each_bounds_edit([&](SpatialMap::BoundsEdit indexed) {
-            entries.push_back({indexed.get().value, indexed});
+            auto slot = indexed.get().value;
+            entries.push_back({slot, indexed, slot.get().native});
         });
     };
     auto order = [&] {
@@ -734,20 +738,6 @@ EntityMap::update_entries_(LiveCallback const& callback, SortOrder const& sortOr
             entries.sort([](UpdateEntry const& a, UpdateEntry const& b) {
                 return a.slot.get().type < b.slot.get().type;
             });
-            // Resolve once on the owner, never in the parallel collection wave.
-            // The registration borrow pins the concrete object through retirement.
-            for (auto& entry : entries) {
-                auto const& slot = entry.slot.get();
-                if (slot.type == EntityType::Projectile) {
-                    auto shot = as_ref<Projectile>(*slot.owner);
-                    if (shot && !shot->get().scriptComponent_ && shot->get().is_master())
-                        entry.native = *shot;
-                } else if (matches_capability(slot.capabilities, Capability::Drop)) {
-                    auto drop = as_ref<ItemDrop>(*slot.owner);
-                    if (drop->get().scriptComponent_.scripts().empty())
-                        entry.native = *drop;
-                }
-            }
             sorted = true;
         } else if (sortOrder) {
             entries.sort([&sortOrder](UpdateEntry const& a, UpdateEntry const& b) {

@@ -34,6 +34,7 @@ std::shared_ptr<Entity> EntityRegistry::retire_(Slot& slot) {
     auto index = slot.handle.slot;
     motion_.release_(slot.handle);
     slot.handle = {};
+    slot.native = std::monostate{};
     --liveCount_;
     if (borrowDepth_) {
         slot.next = std::exchange(retired_, index);

@@ -16,6 +16,8 @@ namespace Star {
 
 class EntityMap;
 class EntityCommands;
+class Projectile;
+class ItemDrop;
 
 // Components move on growth and swap removal. Never persist a component address
 // across a structural change; the stable identity is the full registration.
@@ -65,6 +67,10 @@ class EntityRegistry {
         std::uint32_t next = NONE;
         std::uint16_t capabilities = 0;
         EntityType type{};
+        // The registration borrow pins the concrete owner through retirement.
+        // Never cache a reference into a movable component pool here.
+        std::variant<std::monostate, std::reference_wrapper<Projectile>,
+                     std::reference_wrapper<ItemDrop>> native{};
     };
 
     struct Storage {

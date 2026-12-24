@@ -545,7 +545,7 @@ void MovementController::set_collision_poly(PolyF const& poly) {
 }
 
 Vec2F MovementController::position() const {
-    return {xPosition_.get(), yPosition_.get()};
+    return motion_.pair_<MotionScalar::X, MotionScalar::Y>();
 }
 
 float MovementController::x_position() const {
@@ -557,7 +557,7 @@ float MovementController::y_position() const {
 }
 
 Vec2F MovementController::velocity() const {
-    return {xVelocity_.get(), yVelocity_.get()};
+    return motion_.pair_<MotionScalar::Vx, MotionScalar::Vy>();
 }
 
 float MovementController::x_velocity() const {
@@ -641,17 +641,20 @@ void MovementController::set_position(Vec2F position) {
     publish_position_(position);
 }
 
-void MovementController::publish_position_(Vec2F position) {
-    bool xChanged = position[0] != xPosition_.get();
-    bool yChanged = position[1] != yPosition_.get();
+Vec2F MovementController::publish_position_(Vec2F position) {
+    auto current = MovementController::position();
+    bool xChanged = position[0] != current[0];
+    bool yChanged = position[1] != current[1];
     if (!xChanged && !yChanged)
-        return;
+        return current;
     resting_ = false;
     // Keep quantization and interpolation inside the network fields.
     if (xChanged)
         xPosition_.set(position[0]);
     if (yChanged)
         yPosition_.set(position[1]);
+    // Equal zeros retain the sign already stored in the network field.
+    return {xChanged ? position[0] : current[0], yChanged ? position[1] : current[1]};
 }
 
 void MovementController::set_x_position(float xPosition) {
@@ -667,6 +670,10 @@ void MovementController::translate(Vec2F const& direction) {
 }
 
 void MovementController::set_velocity(Vec2F vel) {
+    publish_velocity_(velocity(), vel);
+}
+
+void MovementController::publish_velocity_(Vec2F current, Vec2F vel) {
     auto limit = motion_.scalar_(MotionScalar::SpeedLimit);
     if (vel.magnitude() > limit) {
         vel.normalize();
@@ -675,14 +682,15 @@ void MovementController::set_velocity(Vec2F vel) {
 
     // Coasting projectiles still need the current speed limit, but neither
     // network field changes if the clamped velocity is already installed.
-    auto current = velocity();
     if (current == vel)
         return;
     if ((current - vel).magnitude() > 0.0001)
         resting_ = false;
 
-    xVelocity_.set(vel[0]);
-    yVelocity_.set(vel[1]);
+    if (current[0] != vel[0])
+        xVelocity_.set(vel[0]);
+    if (current[1] != vel[1])
+        yVelocity_.set(vel[1]);
 }
 
 void MovementController::set_x_velocity(float xVelocity) {
@@ -716,17 +724,14 @@ void MovementController::accelerate(Vec2F const& acceleration) {
 }
 
 void MovementController::accelerate_projectile_(float acceleration) {
-    if (acceleration == 0 && is_finite(timeStep_)) {
-        auto current = velocity();
-        if (is_finite(current[0]) && is_finite(current[1])) {
-            // Even without acceleration, a newly lowered speed limit applies.
-            if (current.magnitude() > motion_.scalar_(MotionScalar::SpeedLimit))
-                set_velocity(current);
-            return;
-        }
+    auto current = velocity();
+    auto publish = [&](Vec2F target) { publish_velocity_(current, target); };
+    if (acceleration == 0 && is_finite(timeStep_) && is_finite(current[0]) && is_finite(current[1])) {
+        // A lowered speed limit still applies to coasting shots.
+        publish(current);
+    } else if (!motion_.apply_flight_velocity_(timeStep_, publish)) {
+        publish(current + (current.normalized() * acceleration) * timeStep_);
     }
-    if (!motion_.apply_flight_velocity_(timeStep_, [this](Vec2F value) { set_velocity(value); }))
-        accelerate(velocity().normalized() * acceleration);
 }
 
 void MovementController::force(Vec2F const& force) {
@@ -852,14 +857,15 @@ std::expected<void, StarException> MovementController::tick_master(float dt) {
         zeroG_.push(zeroGravity);
 
     auto clearContacts = [&] {
-        if (motion_.flag_(MotionFlag::Colliding))
+        auto contacts = motion_.contacts_();
+        if (contacts.colliding)
             colliding_.push(false);
-        if (motion_.flag_(MotionFlag::Stuck))
+        if (contacts.stuck)
             collisionStuck_.push(false);
-        if (motion_.flag_(MotionFlag::NullColliding))
+        if (contacts.nullColliding)
             nullColliding_.push(false);
         stickingDirection_.set({});
-        if (motion_.flag_(MotionFlag::Grounded))
+        if (contacts.grounded)
             onGround_.push(false);
     };
 
@@ -885,19 +891,18 @@ std::expected<void, StarException> MovementController::tick_master(float dt) {
         collisionCorrection_ = {};
         surfaceSlope_ = Vec2F(1, 0);
         auto publish = [&] {
-            // Already awake. The network setters compare before quantizing.
-            xPosition_.set(target[0]);
-            yPosition_.set(target[1]);
+            auto pos = publish_position_(target);
             clearContacts();
+            return pos;
         };
+        Vec2F pos;
         static thread_local std::uint32_t sequence = 0;
         if (performance::ENABLED && sequence++ % 2053 == 0) [[unlikely]] {
             performance::Span timing(performance::Metric::FlightPublish);
-            publish();
+            pos = publish();
         } else {
-            publish();
+            pos = publish();
         }
-        auto pos = position();
         auto bounds = environmentBounds(pos);
         if (auto result = sample_liquid_(worldRef, pos, bounds); !result)
             return result;

@@ -293,9 +293,18 @@ public:
     std::optional<Value> remove(Key const& key)
     requires std::constructible_from<Value, Value&&>
     {
+        return remove(key, [](Entry const&) {});
+    }
+
+    // Observe the final bounds without a second lookup. The observer must
+    // not mutate this index or retain the entry beyond the call.
+    template <typename Observe>
+    requires std::constructible_from<Value, Value&&> && std::invocable<Observe&, Entry const&>
+    std::optional<Value> remove(Key const& key, Observe&& beforeErase) {
         auto i = entries_.find(key);
         if (i == entries_.end())
             return {};
+        std::invoke(beforeErase, std::as_const(i->second));
         change_coverage_(i->second, i->second.coverage_, Coverage{});
         std::optional<Value> result(std::in_place, std::move(i->second.value));
         entries_.erase(i);
