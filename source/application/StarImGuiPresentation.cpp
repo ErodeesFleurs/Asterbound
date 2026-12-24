@@ -40,7 +40,7 @@ struct Callback {
             nextWindow = context.NextWindowData;
             context.NextWindowData.ClearFlags();
         }
-        if (context.NextItemData.HasFlags || context.NextItemData.ItemFlags) {
+        if (context.NextItemData.HasFlags || context.NextItemData.ItemFlagsSet) {
             nextItem = context.NextItemData;
             context.NextItemData.ClearFlags();
         }

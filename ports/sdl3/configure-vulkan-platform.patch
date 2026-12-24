@@ -1,6 +1,11 @@
 --- a/ports/sdl3/portfile.cmake
 +++ b/ports/sdl3/portfile.cmake
-@@ -6,6 +6,8 @@
+@@ -2,10 +2,12 @@
+     OUT_SOURCE_PATH SOURCE_PATH
+     REPO libsdl-org/SDL
+     REF "release-${VERSION}"
+-    SHA512 12fcb5592016b27922b08d1580d75f5f15c72e67cf04415e2bd824dc7563ac940c25bbe368b03d0a755f5832803049467e3d0ee6784ed3684792bc4d7741af50
++    SHA512 91d24360f561e18ad194620300a32cf741ce026a34849cbd284b4e23cfa72ea50ed7a3fcc783e190751a16897623ae75bd52f492fcffc4865cf1c323a40432b5
      HEAD_REF main
      PATCHES
          fix-freebsd.patch

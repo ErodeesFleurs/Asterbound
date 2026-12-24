@@ -1,5 +1,6 @@
 #include "gtest/gtest.h"
 #include "imgui.h"
+#include "imgui_internal.h"
 
 import star.imgui_bindings;
 import star.imgui_presentation;
@@ -87,6 +88,25 @@ TEST_F(ImGuiLua, PreservesOptionalOutputsLiteralTextAndDrawOrder) {
     ASSERT_TRUE(result) << result.error().what();
 }
 
+TEST_F(ImGuiLua, DrawListLinesStayCenteredOnPixels) {
+    auto engine = LuaEngine::create();
+    ASSERT_TRUE(engine);
+    ASSERT_TRUE((*engine)->install_bindings(install_imgui_bindings));
+    auto context = (*engine)->create_context();
+    ASSERT_TRUE(context);
+    ImGuiPresentationScope presentation;
+    ImGuiScriptScope script;
+    ASSERT_TRUE(context->load("imgui.Begin('pixel positions')"));
+    auto const& vertices = ImGui::GetWindowDrawList()->VtxBuffer;
+    int first = vertices.Size;
+    ASSERT_TRUE(context->load("imgui.DrawList_AddLine(100, 120, 150, 120, 0xffffffff)"));
+    ASSERT_GT(vertices.Size, first);
+    auto [top, bottom] = std::ranges::minmax_element(
+        vertices.begin() + first, vertices.end(), {}, [](auto const& v) { return v.pos.y; });
+    EXPECT_FLOAT_EQ((top->pos.y + bottom->pos.y) / 2, 120.5f);
+    ASSERT_TRUE(context->load("imgui.End()"));
+}
+
 TEST_F(ImGuiLua, NestedCallbacksCannotConsumeOuterStacksOrStaleTextureIds) {
     auto engine = LuaEngine::create();
     ASSERT_TRUE(engine);
@@ -104,9 +124,10 @@ TEST_F(ImGuiLua, NestedCallbacksCannotConsumeOuterStacksOrStaleTextureIds) {
     auto opened = context->load(R"lua(
         imgui.Begin("outer")
         imgui.PushID("owned")
-        imgui.PushStyleColor(imgui.constant.Col.Text, 0xff0022ff)
+        imgui.PushStyleColor(imgui.constant.Col.TabSelected, 0xff0022ff)
         imgui.Image(1, 8, 8)
-        imgui.DrawList_PushTextureID(1)
+        imgui.DrawList_PushTexture(1)
+        imgui.SetNextItemAllowOverlap()
     )lua");
     ASSERT_TRUE(opened) << opened.error().what();
     {
@@ -115,16 +136,19 @@ TEST_F(ImGuiLua, NestedCallbacksCannotConsumeOuterStacksOrStaleTextureIds) {
             assert(imgui.GetWindowWidth() > 0)
             assert(not pcall(imgui.PopID))
             assert(not pcall(imgui.PopStyleColor))
-            assert(not pcall(imgui.DrawList_PopTextureID))
+            assert(not pcall(imgui.DrawList_PopTexture))
             assert(not pcall(imgui.End))
-            imgui.Begin("inner")
-            imgui.PushID("unclosed")
+            imgui.Button("nested item")
         )lua");
         ASSERT_TRUE(inner) << inner.error().what();
+        EXPECT_FALSE(ImGui::GetItemFlags() & ImGuiItemFlags_AllowOverlap);
+        ASSERT_TRUE(context->load("imgui.Begin('inner'); imgui.PushID('unclosed')"));
     }
+    ASSERT_TRUE(context->load("imgui.Button('outer item')"));
+    EXPECT_TRUE(ImGui::GetItemFlags() & ImGuiItemFlags_AllowOverlap);
     atlas.SetTexID(2);
     auto closed = context->load(R"lua(
-        imgui.DrawList_PopTextureID()
+        imgui.DrawList_PopTexture()
         assert(not pcall(imgui.Image, 1, 8, 8))
         imgui.Image(2, 8, 8)
         imgui.PopStyleColor()

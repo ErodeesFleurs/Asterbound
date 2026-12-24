@@ -34,14 +34,14 @@ struct TextEnd : std::type_identity<Label> {};
 struct Half : std::type_identity<float> {};
 struct Available : std::type_identity<ImVec2> {};
 
-template <typename T, int... Values>
+template <typename T, int... values>
 struct Default : std::type_identity<T> {
     static T value() {
-        return T(Values...);
+        return T(values...);
     }
 };
 
-template <bool Integer>
+template <bool integer>
 struct Format : std::type_identity<Label> {};
 template <typename T>
 struct OptionalFormat : std::type_identity<Label> {
@@ -249,16 +249,16 @@ int output(lua_State* state, InOut<T> const& value) {
 
 // Lua names are part of the ABI (including suffixes on overloads), not derived
 // from compiler spelling or the order of declarations in imgui.h.
-template <std::size_t N>
+template <std::size_t n>
 struct Name {
-    char text[N];
-    consteval Name(char const (&source)[N]) {
-        std::copy_n(source, N, text);
+    char text[n];
+    consteval Name(char const (&source)[n]) {
+        std::copy_n(source, n, text);
     }
 };
 
-template <std::size_t N>
-Name(char const (&)[N]) -> Name<N>;
+template <std::size_t n>
+Name(char const (&)[n]) -> Name<n>;
 
 void check_index(lua_State* state, int index, int count) {
     if (index < 0 || index >= count)
@@ -270,16 +270,16 @@ void check_window_flags(lua_State* state, int flags) {
         luaL_error(state, "internal ImGui window flags");
 }
 
-template <Name Id, typename Tuple>
+template <Name id, typename Tuple>
 void validate(lua_State* state, Tuple const& values) {
-    constexpr std::string_view name = Id.text;
-    if constexpr (name == "Begin" || name == "BeginPopupModal") {
+    constexpr std::string_view NAME = id.text;
+    if constexpr (NAME == "Begin" || NAME == "BeginPopupModal") {
         if (!*std::get<0>(values))
             luaL_error(state, "empty window name");
         check_window_flags(state, std::get<2>(values));
-    } else if constexpr (name == "BeginPopup") {
+    } else if constexpr (NAME == "BeginPopup") {
         check_window_flags(state, std::get<1>(values));
-    } else if constexpr (name == "BeginChild" || name == "BeginChild_4") {
+    } else if constexpr (NAME == "BeginChild" || NAME == "BeginChild_4") {
         auto child = std::get<2>(values);
         auto flags = std::get<3>(values);
         check_window_flags(state, flags);
@@ -289,47 +289,47 @@ void validate(lua_State* state, Tuple const& values) {
              ((child & (ImGuiChildFlags_ResizeX | ImGuiChildFlags_ResizeY)) ||
               !(child & (ImGuiChildFlags_AutoResizeX | ImGuiChildFlags_AutoResizeY)))))
             luaL_error(state, "invalid child flags");
-    } else if constexpr (name == "BeginTabItem" || name == "TabItemButton") {
+    } else if constexpr (NAME == "BeginTabItem" || NAME == "TabItemButton") {
         auto flags = std::get<std::tuple_size_v<Tuple> - 1>(values);
         if (static_cast<unsigned>(flags) >= (1u << 20) ||
             ((flags & ImGuiTabItemFlags_Leading) && (flags & ImGuiTabItemFlags_Trailing)))
             luaL_error(state, "invalid tab flags");
-    } else if constexpr (name == "PushStyleVar" || name == "PushStyleVar_2" ||
-                         name == "PushStyleVarX" || name == "PushStyleVarY") {
+    } else if constexpr (NAME == "PushStyleVar" || NAME == "PushStyleVar_2" ||
+                         NAME == "PushStyleVarX" || NAME == "PushStyleVarY") {
         auto index = std::get<0>(values);
         check_index(state, index, ImGuiStyleVar_COUNT);
-        if (!valid_style_var(index, name == "PushStyleVar" ? 1 : 2))
+        if (!valid_style_var(index, NAME == "PushStyleVar" ? 1 : 2))
             luaL_error(state, "incorrect style variable type");
-    } else if constexpr (name.starts_with("PushStyleColor") || name == "GetColorU32" ||
-                         name == "GetStyleColorName" || name == "DebugFlashStyleColor") {
+    } else if constexpr (NAME.starts_with("PushStyleColor") || NAME == "GetColorU32" ||
+                         NAME == "GetStyleColorName" || NAME == "DebugFlashStyleColor") {
         check_index(state, std::get<0>(values), ImGuiCol_COUNT);
-    } else if constexpr (name == "BeginTable" || name == "Columns") {
-        int count = std::get<name == "BeginTable" ? 1 : 0>(values);
+    } else if constexpr (NAME == "BeginTable" || NAME == "Columns") {
+        int count = std::get<NAME == "BeginTable" ? 1 : 0>(values);
         if (!valid_column_count(count))
             luaL_error(state, "invalid column count");
-    } else if constexpr (name == "TableSetColumnIndex" || name == "TableSetColumnEnabled") {
+    } else if constexpr (NAME == "TableSetColumnIndex" || NAME == "TableSetColumnEnabled") {
         check_index(state, std::get<0>(values), ImGui::TableGetColumnCount());
-    } else if constexpr (name == "TableGetColumnName" || name == "TableGetColumnFlags" ||
-                         name == "TableSetBgColor") {
+    } else if constexpr (NAME == "TableGetColumnName" || NAME == "TableGetColumnFlags" ||
+                         NAME == "TableSetBgColor") {
         auto index = std::get<std::tuple_size_v<Tuple> - 1>(values);
         if (index != -1)
             check_index(state, index, ImGui::TableGetColumnCount());
-    } else if constexpr (name == "GetColumnWidth" || name == "SetColumnWidth" ||
-                         name == "GetColumnOffset" || name == "SetColumnOffset") {
+    } else if constexpr (NAME == "GetColumnWidth" || NAME == "SetColumnWidth" ||
+                         NAME == "GetColumnOffset" || NAME == "SetColumnOffset") {
         auto column = std::get<0>(values);
         if (column != -1)
             check_index(state, column, ImGui::GetColumnsCount());
-    } else if constexpr (name == "TableSetupScrollFreeze") {
+    } else if constexpr (NAME == "TableSetupScrollFreeze") {
         auto [columns, rows] = values;
         if (columns < 0 || columns > ImGui::TableGetColumnCount() || rows < 0 || rows >= 128)
             luaL_error(state, "invalid frozen table region");
-    } else if constexpr (name == "IsMouseDown" || name == "IsMouseClicked" ||
-                         name == "IsMouseReleased" || name == "IsMouseDoubleClicked" ||
-                         name == "IsMouseReleasedWithDelay" || name == "GetMouseClickedCount" ||
-                         name == "IsMouseDragging" || name == "GetMouseDragDelta" ||
-                         name == "ResetMouseDragDelta") {
+    } else if constexpr (NAME == "IsMouseDown" || NAME == "IsMouseClicked" ||
+                         NAME == "IsMouseReleased" || NAME == "IsMouseDoubleClicked" ||
+                         NAME == "IsMouseReleasedWithDelay" || NAME == "GetMouseClickedCount" ||
+                         NAME == "IsMouseDragging" || NAME == "GetMouseDragDelta" ||
+                         NAME == "ResetMouseDragDelta") {
         check_index(state, std::get<0>(values), ImGuiMouseButton_COUNT);
-    } else if constexpr (name == "SetMouseCursor") {
+    } else if constexpr (NAME == "SetMouseCursor") {
         int cursor = std::get<0>(values);
         if (cursor != ImGuiMouseCursor_None)
             check_index(state, cursor, ImGuiMouseCursor_COUNT);
@@ -338,16 +338,16 @@ void validate(lua_State* state, Tuple const& values) {
 
 // Do not expose partially initialized vertex/index buffers to the renderer if
 // Lua raises between PrimReserve and PrimRect. Only commit complete quads.
-template <Name Id, auto Method, typename... Args>
+template <Name id, auto method, typename... Args>
 void draw(lua_State* state, Args... args) {
-    constexpr std::string_view name = Id.text;
+    constexpr std::string_view NAME = id.text;
     auto& list = *ImGui::GetWindowDrawList();
-    if constexpr (name == "DrawList_PrimReserve" || name == "DrawList_PrimUnreserve") {
+    if constexpr (NAME == "DrawList_PrimReserve" || NAME == "DrawList_PrimUnreserve") {
         auto [indices, vertices] = std::tuple{args...};
         auto& available = imgui_reservation();
         if (indices < 0 || vertices < 0)
             luaL_error(state, "negative primitive reservation");
-        if constexpr (name == "DrawList_PrimReserve") {
+        if constexpr (NAME == "DrawList_PrimReserve") {
             if (indices > std::numeric_limits<int>::max() - available.indices ||
                 vertices > std::numeric_limits<int>::max() - available.vertices)
                 luaL_error(state, "primitive reservation overflow");
@@ -359,10 +359,10 @@ void draw(lua_State* state, Args... args) {
             available.indices -= indices;
             available.vertices -= vertices;
         }
-    } else if constexpr (name.starts_with("DrawList__") && !name.starts_with("DrawList__Path")) {
+    } else if constexpr (NAME.starts_with("DrawList__") && !NAME.starts_with("DrawList__Path")) {
         luaL_error(state, "draw buffer lifecycle belongs to the renderer");
     } else {
-        if constexpr (name.starts_with("DrawList_Prim")) {
+        if constexpr (NAME.starts_with("DrawList_Prim")) {
             auto& available = imgui_reservation();
             if (available.indices < 6 || available.vertices < 4)
                 luaL_error(state, "reserve six indices and four vertices before drawing a quad");
@@ -370,23 +370,23 @@ void draw(lua_State* state, Args... args) {
             available.vertices -= 4;
             list.PrimReserve(6, 4);
         }
-        if constexpr (name.starts_with("DrawList_PathBezier")) {
+        if constexpr (NAME.starts_with("DrawList_PathBezier")) {
             if (list._Path.empty())
                 luaL_error(state, "a Bezier segment needs a starting point");
         }
-        std::invoke(Method, list, args...);
+        std::invoke(method, list, args...);
     }
 }
 
-template <Name Id, auto Function, typename... Params>
+template <Name id, auto function, typename... Params>
 int invoke(lua_State* state) {
-    constexpr std::string_view name = Id.text;
-    constexpr auto operation = imgui_operation(name);
-    constexpr bool counted =
-        operation == ImGuiOperation::PopStyleColor || operation == ImGuiOperation::PopStyleVar;
-    constexpr bool track = operation != ImGuiOperation::None && operation != ImGuiOperation::Query;
-    if constexpr (!counted) {
-        if (auto error = imgui_before(operation))
+    constexpr std::string_view NAME = id.text;
+    constexpr auto OPERATION = imgui_operation(NAME);
+    constexpr bool COUNTED =
+        OPERATION == ImGuiOperation::PopStyleColor || OPERATION == ImGuiOperation::PopStyleVar;
+    constexpr bool TRACK = OPERATION != ImGuiOperation::None && OPERATION != ImGuiOperation::Query;
+    if constexpr (!COUNTED) {
+        if (auto error = imgui_before(OPERATION))
             return luaL_error(state, "%s", error);
     }
     [[maybe_unused]] Arguments args{state, sizeof...(Params) == 0 ? 0 : lua_gettop(state)};
@@ -395,35 +395,35 @@ int invoke(lua_State* state) {
     auto values = std::tuple{args.read<Params>()...};
     static_assert(std::is_trivially_destructible_v<decltype(values)>);
     int argument = 1;
-    if constexpr (name == "PopStyleColor" || name == "PopStyleVar" || name == "Columns")
+    if constexpr (NAME == "PopStyleColor" || NAME == "PopStyleVar" || NAME == "Columns")
         argument = std::get<0>(values);
-    if constexpr (name == "TreeNodeEx" || name == "TreeNodeEx_4")
+    if constexpr (NAME == "TreeNodeEx" || NAME == "TreeNodeEx_4")
         argument = std::get<1>(values);
-    if constexpr (counted) {
-        if (auto error = imgui_before(operation, argument))
+    if constexpr (COUNTED) {
+        if (auto error = imgui_before(OPERATION, argument))
             return luaL_error(state, "%s", error);
     }
-    validate<Id>(state, values);
+    validate<id>(state, values);
     return std::apply(
         [&](auto&... value) {
             auto call = [&] {
-                if constexpr (name.starts_with("DrawList_"))
-                    return draw<Id, Function>(state, native(value)...);
+                if constexpr (NAME.starts_with("DrawList_"))
+                    return draw<id, function>(state, native(value)...);
                 else
-                    return Function(native(value)...);
+                    return function(native(value)...);
             };
             int count = 0;
             if constexpr (std::is_void_v<decltype(call())>) {
                 call();
-                if constexpr (track)
-                    imgui_after(operation, true, argument);
+                if constexpr (TRACK)
+                    imgui_after(OPERATION, true, argument);
             } else {
                 auto result = call();
-                if constexpr (track) {
+                if constexpr (TRACK) {
                     if constexpr (std::same_as<decltype(result), bool>)
-                        imgui_after(operation, result, argument);
+                        imgui_after(OPERATION, result, argument);
                     else
-                        imgui_after(operation, true, argument);
+                        imgui_after(OPERATION, true, argument);
                 }
                 count = push(state, result);
             }
@@ -433,9 +433,18 @@ int invoke(lua_State* state) {
         values);
 }
 
-template <Name Id, auto Function, typename... Params>
+template <Name id, auto function, typename... Params>
 consteval luaL_Reg bind() {
-    return {Id.text, invoke<Id, Function, Params...>};
+    return {id.text, invoke<id, function, Params...>};
+}
+
+// Lua draw lists use the pre-1.93 pixel centers and stroke placement.
+template <Name id, auto method, typename... Params>
+consteval luaL_Reg bind_stroke() {
+    constexpr auto STROKE = [](ImDrawList& list, auto... args) {
+        (list.*method)(args..., ImDrawFlags_StrokeLegacy);
+    };
+    return bind<id, STROKE, Params...>();
 }
 
 constexpr luaL_Reg BINDINGS[] =
@@ -617,13 +626,13 @@ constexpr luaL_Reg BINDINGS[] =
           Default<ImVec2, 0, 0>>(),
      bind<"SetColorEditOptions", ImGui::SetColorEditOptions, int>(),
      bind<"TreeNode", [](auto... args) { return ImGui::TreeNode(args...); }, Label>(),
-     bind<"TreeNode_3", [](Label str_id, Label fmt) { return ImGui::TreeNode(str_id, "%s", fmt); },
+     bind<"TreeNode_3", [](Label strId, Label fmt) { return ImGui::TreeNode(strId, "%s", fmt); },
           Label, Label>(),
      bind<"TreeNodeEx", [](auto... args) { return ImGui::TreeNodeEx(args...); }, Label,
           Default<int, 0>>(),
      bind<"TreeNodeEx_4",
-          [](Label str_id, int flags, Label fmt) {
-              return ImGui::TreeNodeEx(str_id, flags, "%s", fmt);
+          [](Label strId, int flags, Label fmt) {
+              return ImGui::TreeNodeEx(strId, flags, "%s", fmt);
           },
           Label, int, Label>(),
      bind<"TreePush", [](auto... args) { return ImGui::TreePush(args...); }, Label>(),
@@ -790,37 +799,38 @@ constexpr luaL_Reg BINDINGS[] =
           Default<bool, false>>(),
      bind<"DrawList_PushClipRectFullScreen", &ImDrawList::PushClipRectFullScreen>(),
      bind<"DrawList_PopClipRect", &ImDrawList::PopClipRect>(),
-     bind<"DrawList_PushTextureID", &ImDrawList::PushTexture, Texture>(),
-     bind<"DrawList_PopTextureID", &ImDrawList::PopTexture>(),
-     bind<"DrawList_AddLine", &ImDrawList::AddLine, ImVec2, ImVec2, unsigned, Default<float, 1>>(),
+     bind<"DrawList_PushTexture", &ImDrawList::PushTexture, Texture>(),
+     bind<"DrawList_PopTexture", &ImDrawList::PopTexture>(),
+     bind_stroke<"DrawList_AddLine", &ImDrawList::AddLine, ImVec2, ImVec2, unsigned,
+                 Default<float, 1>>(),
      bind<"DrawList_AddRectFilledMultiColor", &ImDrawList::AddRectFilledMultiColor, ImVec2, ImVec2,
           unsigned, unsigned, unsigned, unsigned>(),
-     bind<"DrawList_AddQuad", &ImDrawList::AddQuad, ImVec2, ImVec2, ImVec2, ImVec2, unsigned,
-          Default<float, 1>>(),
+     bind_stroke<"DrawList_AddQuad", &ImDrawList::AddQuad, ImVec2, ImVec2, ImVec2, ImVec2,
+                 unsigned, Default<float, 1>>(),
      bind<"DrawList_AddQuadFilled", &ImDrawList::AddQuadFilled, ImVec2, ImVec2, ImVec2, ImVec2,
           unsigned>(),
-     bind<"DrawList_AddTriangle", &ImDrawList::AddTriangle, ImVec2, ImVec2, ImVec2, unsigned,
-          Default<float, 1>>(),
+     bind_stroke<"DrawList_AddTriangle", &ImDrawList::AddTriangle, ImVec2, ImVec2, ImVec2,
+                 unsigned, Default<float, 1>>(),
      bind<"DrawList_AddTriangleFilled", &ImDrawList::AddTriangleFilled, ImVec2, ImVec2, ImVec2,
           unsigned>(),
-     bind<"DrawList_AddCircle", &ImDrawList::AddCircle, ImVec2, float, unsigned, AutoSegments,
-          Default<float, 1>>(),
+     bind_stroke<"DrawList_AddCircle", &ImDrawList::AddCircle, ImVec2, float, unsigned,
+                 AutoSegments, Default<float, 1>>(),
      bind<"DrawList_AddCircleFilled", &ImDrawList::AddCircleFilled, ImVec2, float, unsigned,
           AutoSegments>(),
-     bind<"DrawList_AddNgon", &ImDrawList::AddNgon, ImVec2, float, unsigned, Segments,
-          Default<float, 1>>(),
+     bind_stroke<"DrawList_AddNgon", &ImDrawList::AddNgon, ImVec2, float, unsigned, Segments,
+                 Default<float, 1>>(),
      bind<"DrawList_AddNgonFilled", &ImDrawList::AddNgonFilled, ImVec2, float, unsigned,
           Segments>(),
-     bind<"DrawList_AddEllipse", &ImDrawList::AddEllipse, ImVec2, ImVec2, unsigned,
-          Default<float, 0>, AutoSegments, Default<float, 1>>(),
+     bind_stroke<"DrawList_AddEllipse", &ImDrawList::AddEllipse, ImVec2, ImVec2, unsigned,
+                 Default<float, 0>, AutoSegments, Default<float, 1>>(),
      bind<"DrawList_AddEllipseFilled", &ImDrawList::AddEllipseFilled, ImVec2, ImVec2, unsigned,
           Default<float, 0>, AutoSegments>(),
      bind<"DrawList_AddText", [](ImDrawList& list, auto... args) { list.AddText(args...); }, ImVec2,
           unsigned, Label, TextEnd>(),
-     bind<"DrawList_AddBezierCubic", &ImDrawList::AddBezierCubic, ImVec2, ImVec2, ImVec2, ImVec2,
-          unsigned, float, AutoSegments>(),
-     bind<"DrawList_AddBezierQuadratic", &ImDrawList::AddBezierQuadratic, ImVec2, ImVec2, ImVec2,
-          unsigned, float, AutoSegments>(),
+     bind_stroke<"DrawList_AddBezierCubic", &ImDrawList::AddBezierCubic, ImVec2, ImVec2, ImVec2,
+                 ImVec2, unsigned, float, AutoSegments>(),
+     bind_stroke<"DrawList_AddBezierQuadratic", &ImDrawList::AddBezierQuadratic, ImVec2, ImVec2,
+                 ImVec2, unsigned, float, AutoSegments>(),
      bind<"DrawList_AddImage", &ImDrawList::AddImage, Texture, ImVec2, ImVec2,
           Default<ImVec2, 0, 0>, Default<ImVec2, 1, 1>, unsigned>(),
      bind<"DrawList_AddImageQuad", &ImDrawList::AddImageQuad, Texture, ImVec2, ImVec2, ImVec2,

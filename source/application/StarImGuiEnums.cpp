@@ -121,9 +121,8 @@ constexpr Constant TREE_NODE_FLAGS[] = {
     {"SpanLabelWidth", ImGuiTreeNodeFlags_SpanLabelWidth},
     {"SpanAllColumns", ImGuiTreeNodeFlags_SpanAllColumns},
     {"LabelSpanAllColumns", ImGuiTreeNodeFlags_LabelSpanAllColumns},
-    {"NavLeftJumpsBackHere", ImGuiTreeNodeFlags_NavLeftJumpsBackHere},
+    {"NavLeftJumpsToParent", ImGuiTreeNodeFlags_NavLeftJumpsToParent},
     {"CollapsingHeader", ImGuiTreeNodeFlags_CollapsingHeader},
-    {"SpanTextWidth", ImGuiTreeNodeFlags_SpanLabelWidth},
 };
 
 constexpr Constant POPUP_FLAGS[] = {
@@ -147,7 +146,6 @@ constexpr Constant SELECTABLE_FLAGS[] = {
     {"Disabled", ImGuiSelectableFlags_Disabled},
     {"AllowOverlap", ImGuiSelectableFlags_AllowOverlap},
     {"Highlight", ImGuiSelectableFlags_Highlight},
-    {"DontClosePopups", ImGuiSelectableFlags_DontClosePopups},
 };
 
 constexpr Constant COMBO_FLAGS[] = {
@@ -171,7 +169,8 @@ constexpr Constant TAB_BAR_FLAGS[] = {
     {"NoTabListScrollingButtons", ImGuiTabBarFlags_NoTabListScrollingButtons},
     {"NoTooltip", ImGuiTabBarFlags_NoTooltip},
     {"DrawSelectedOverline", ImGuiTabBarFlags_DrawSelectedOverline},
-    {"FittingPolicyResizeDown", ImGuiTabBarFlags_FittingPolicyResizeDown},
+    {"FittingPolicyMixed", ImGuiTabBarFlags_FittingPolicyMixed},
+    {"FittingPolicyShrink", ImGuiTabBarFlags_FittingPolicyShrink},
     {"FittingPolicyScroll", ImGuiTabBarFlags_FittingPolicyScroll},
 };
 
@@ -234,7 +233,6 @@ constexpr Constant DRAG_DROP_FLAGS[] = {
     {"AcceptNoDrawDefaultRect", ImGuiDragDropFlags_AcceptNoDrawDefaultRect},
     {"AcceptNoPreviewTooltip", ImGuiDragDropFlags_AcceptNoPreviewTooltip},
     {"AcceptPeekOnly", ImGuiDragDropFlags_AcceptPeekOnly},
-    {"SourceAutoExpirePayload", ImGuiDragDropFlags_PayloadAutoExpire},
 };
 
 constexpr Constant DATA_TYPE[] = {
@@ -341,10 +339,6 @@ constexpr Constant COL[] = {
     {"NavWindowingDimBg", ImGuiCol_NavWindowingDimBg},
     {"ModalWindowDimBg", ImGuiCol_ModalWindowDimBg},
     {"COUNT", ImGuiCol_COUNT},
-    {"TabActive", ImGuiCol_TabActive},
-    {"TabUnfocused", ImGuiCol_TabUnfocused},
-    {"TabUnfocusedActive", ImGuiCol_TabUnfocusedActive},
-    {"NavHighlight", ImGuiCol_NavHighlight},
 };
 
 constexpr Constant STYLE_VAR[] = {
@@ -556,7 +550,8 @@ constexpr Constant MULTI_SELECT_FLAGS[] = {
     {"ClearOnClickVoid", ImGuiMultiSelectFlags_ClearOnClickVoid},
     {"ScopeWindow", ImGuiMultiSelectFlags_ScopeWindow},
     {"ScopeRect", ImGuiMultiSelectFlags_ScopeRect},
-    {"SelectOnClick", ImGuiMultiSelectFlags_SelectOnClick},
+    {"SelectOnAuto", ImGuiMultiSelectFlags_SelectOnAuto},
+    {"SelectOnClickAlways", ImGuiMultiSelectFlags_SelectOnClickAlways},
     {"SelectOnClickRelease", ImGuiMultiSelectFlags_SelectOnClickRelease},
     {"NavWrapX", ImGuiMultiSelectFlags_NavWrapX},
 };

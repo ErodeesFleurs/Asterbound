@@ -10,18 +10,14 @@
   vulkan-loader,
 }:
 
-stdenv.mkDerivation {
+stdenv.mkDerivation (finalAttrs: {
   pname = "openstarbound-imgui";
-  version = "1.92.8";
-
-  # Upstream's vcpkg baseline uses 1.92.8 (source/vcpkg.json); nixpkgs still
-  # ships 1.91.4 and marks its FreeType variant broken. Do not substitute the
-  # older ABI.
+  version = "1.93.1";
   src = fetchFromGitHub {
     owner = "ocornut";
     repo = "imgui";
-    tag = "v1.92.8";
-    hash = "sha256-NaSgDE5QEEMrsgYOCAPx5d0XvCIQ9T+ciAKfLFhlmzw=";
+    tag = "v${finalAttrs.version}";
+    hash = "sha256-CuEeHIhNvUYhIEgsRDHHt0e1scO8dcBkoWnP6sL4wdg=";
   };
 
   strictDeps = true;
@@ -52,7 +48,7 @@ stdenv.mkDerivation {
   '';
 
   meta = {
-    description = "ImGui 1.92.8 with FreeType and SDL3/Vulkan backends";
+    description = "Dear ImGui with FreeType and SDL3/Vulkan backends";
     homepage = "https://github.com/ocornut/imgui";
     license = lib.licenses.mit;
     platforms = [
@@ -62,4 +58,4 @@ stdenv.mkDerivation {
       "aarch64-darwin"
     ];
   };
-}
+})

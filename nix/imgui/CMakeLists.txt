@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.23)
-project(imgui VERSION 1.92.8 LANGUAGES CXX)
+project(imgui VERSION 1.93.1 LANGUAGES CXX)
 
 find_package(Freetype REQUIRED)
 find_package(SDL3 CONFIG REQUIRED)

@@ -113,7 +113,7 @@ redistributions that include those executables.
 > 	 misrepresented as being the original software.
 > 3. This notice may not be removed or altered from any source distribution.
 
-[HIDAPI in SDL](https://github.com/libsdl-org/SDL/blob/release-3.4.18/src/hidapi/LICENSE-bsd.txt)
+[HIDAPI in SDL](https://github.com/libsdl-org/SDL/blob/release-3.4.22/src/hidapi/LICENSE-bsd.txt)
 --------------------------------------------------------------------------------
 > Copyright (c) 2010, Alan Ott, Signal 11 Software
 > All rights reserved.
@@ -1681,7 +1681,7 @@ Source: https://raw.githubusercontent.com/KhronosGroup/glslang/16.4.0/LICENSE.tx
 
 ImGui, including the Vulkan backend
 ------------------------------------------
-Source: https://raw.githubusercontent.com/ocornut/imgui/v1.92.9b/LICENSE.txt
+Source: https://raw.githubusercontent.com/ocornut/imgui/v1.93.1/LICENSE.txt
 
 > The MIT License (MIT)
 >

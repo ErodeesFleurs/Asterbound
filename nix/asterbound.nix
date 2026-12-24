@@ -121,9 +121,6 @@ let
     buildInputs = [ gtk3 ];
     nativeBuildInputs = lib.remove wrapGAppsHook4 old.nativeBuildInputs ++ [ wrapGAppsHook3 ];
   });
-  # SDL 3.4.14's ALSA backend omits two matching frees on audio shutdown.
-  # Keep the normal ALSA driver; patch its ownership rather than hiding leaks
-  # by selecting the dummy audio driver.
   # Nixpkgs' SDL recipe requires its GL option to select Wayland. The SDL
   # source patch lets Wayland build without an EGL implementation.
   patchedSdl3 =
@@ -134,11 +131,12 @@ let
       drmSupport = false;
     }).overrideAttrs
       (old: {
+        version = "3.4.22";
+        src = old.src.override {
+          hash = "sha256-v7vWXKpKV8m0hH7bZOZbFU2YA7Z9meNLlZVTI7Isyho=";
+        };
         buildInputs = lib.remove null old.buildInputs;
-        patches = (old.patches or [ ]) ++ [
-          ./patches/sdl3-alsa-cleanup.patch
-          ../ports/sdl3/wayland-without-egl.patch
-        ];
+        patches = (old.patches or [ ]) ++ [ ../ports/sdl3/wayland-without-egl.patch ];
         cmakeFlags = lib.remove (lib.cmakeBool "SDL_OPENGL" true) old.cmakeFlags ++ [
           (lib.cmakeBool "SDL_OPENGL" false)
           (lib.cmakeBool "SDL_OPENGLES" false)

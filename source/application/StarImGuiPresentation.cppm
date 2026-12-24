@@ -81,9 +81,9 @@ enum class ImGuiOperation : std::uint8_t {
             return DrawPushClipRect;
         if (name == "PopClipRect")
             return DrawPopClipRect;
-        if (name == "PushTextureID")
+        if (name == "PushTexture")
             return DrawPushTexture;
-        if (name == "PopTextureID")
+        if (name == "PopTexture")
             return DrawPopTexture;
         if (name.starts_with("Path") || name.starts_with("_Path"))
             return Path;
