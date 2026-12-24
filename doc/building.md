@@ -177,6 +177,9 @@ ASTERBOUND_ASSETS=/path/to/Starbound/assets ./result/bin/asterbound
 
 Discord is disabled in all default variants. ARM64's default package is SDK-free. See the [testing guide](testing.md) for asset-backed runners and benchmark usage.
 
+Nix and vcpkg builds use RE2's built-in Unicode tables. In asset ignore rules and text box
+patterns, use `\p{Han}` rather than ICU-only forms such as `\p{Script=Han}`.
+
 Build variants into different result links when retaining more than one:
 
 ```sh

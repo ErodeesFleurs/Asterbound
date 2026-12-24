@@ -116,13 +116,15 @@ let
     }
   );
 
-  libsodium = pkgs.libsodium.overrideAttrs (final: old: {
-    version = "1.0.23";
-    src = old.src.override {
-      rev = "${final.version}-RELEASE";
-      hash = "sha256-qeM6bRDaLWCpTqdBOnBSSYFnekpflrivI4Knvo31MtQ=";
-    };
-  });
+  libsodium = pkgs.libsodium.overrideAttrs (
+    final: old: {
+      version = "1.0.23";
+      src = old.src.override {
+        rev = "${final.version}-RELEASE";
+        hash = "sha256-qeM6bRDaLWCpTqdBOnBSSYFnekpflrivI4Knvo31MtQ=";
+      };
+    }
+  );
 
   libjpeg_turbo = pkgs.libjpeg_turbo.overrideAttrs (old: {
     version = "3.2.2";
@@ -130,7 +132,10 @@ let
       hash = "sha256-/SNCLFh9YsEfT5cVEIMbk2M8quj2AtWT3xDDtYfKi+c=";
     };
     nativeBuildInputs = old.nativeBuildInputs ++ [ pkgs.pkg-config ];
-    buildInputs = (old.buildInputs or [ ]) ++ [ pkgs.libspng pkgs.zlib ];
+    buildInputs = (old.buildInputs or [ ]) ++ [
+      pkgs.libspng
+      pkgs.zlib
+    ];
     cmakeFlags = old.cmakeFlags ++ [ (lib.cmakeBool "WITH_SYSTEM_SPNG" true) ];
   });
 
@@ -194,8 +199,7 @@ let
       })
   );
 
-  # ICU exposes C++ APIs used by RE2. Keep both its libraries and its data
-  # archive static, without rebuilding unrelated C-ABI libraries in nixpkgs.
+  # Only the optional Qt tools need static ICU and its data archive.
   # Do not use withStatic: that splits archives into a separate output while
   # retaining shared libraries, which find_package(ICU) would prefer.
   icu = instrument (
@@ -209,45 +213,33 @@ let
     })
   );
   re2 = instrument (
-    (pkgs.re2.override {
-      inherit
-        stdenv
-        abseil-cpp
-        icu
-        gtest
-        gbenchmark
-        ;
-    }).overrideAttrs
-      (old: {
-        cmakeFlags = (old.cmakeFlags or [ ]) ++ [
-          (lib.cmakeBool "BUILD_SHARED_LIBS" false)
-          "-UCMAKE_C_COMPILER"
-        ];
-        # FindICU's uc target does not carry the static data archive. Export the
-        # data component as well, so downstream CMake consumers link it too.
-        postPatch = (old.postPatch or "") + ''
-          substituteInPlace CMakeLists.txt re2Config.cmake.in \
-            --replace-fail "ICU REQUIRED COMPONENTS uc)" "ICU REQUIRED COMPONENTS uc data)"
-          substituteInPlace CMakeLists.txt \
-            --replace-fail "if(NOT TARGET ICU::uc)" "if(NOT TARGET ICU::uc OR NOT TARGET ICU::data)" \
-            --replace-fail "target_link_libraries(re2 PUBLIC ICU::uc)" \
-              "target_link_libraries(re2 PUBLIC ICU::uc ICU::data)"
-          # Abseil's lowercase locking APIs and reference-taking guards have
-          # identical synchronization semantics to the retired pointer APIs.
-          substituteInPlace re2/dfa.cc \
-            --replace-fail 'absl::MutexLock l(&mutex_);' 'absl::MutexLock l(mutex_);' \
-            --replace-fail 'absl::MutexLock l(&dfa_->mutex_);' 'absl::MutexLock l(dfa_->mutex_);' \
-            --replace-fail 'absl::MutexLock lock(&mutex_);' 'absl::MutexLock lock(mutex_);' \
-            --replace-fail 'mu_->ReaderLock()' 'mu_->lock_shared()' \
-            --replace-fail 'mu_->ReaderUnlock()' 'mu_->unlock_shared()' \
-            --replace-fail 'mu_->WriterLock()' 'mu_->lock()' \
-            --replace-fail 'mu_->WriterUnlock()' 'mu_->unlock()'
-          substituteInPlace re2/regexp.cc \
-            --replace-fail 'absl::MutexLock l(ref_mutex());' 'absl::MutexLock l(*ref_mutex());'
-          substituteInPlace re2/testing/regexp_benchmark.cc \
-            --replace-fail 'absl::MutexLock lock(&mutex);' 'absl::MutexLock lock(mutex);'
-        '';
-      })
+    (pkgs.re2.override { inherit stdenv abseil-cpp; }).overrideAttrs (old: {
+      buildInputs = [ gtest ];
+      propagatedBuildInputs = [ abseil-cpp ];
+      # Match vcpkg's built-in Unicode tables. RE2_BUILD_TESTING also builds benchmarks.
+      cmakeFlags = [
+        (lib.cmakeBool "BUILD_SHARED_LIBS" false)
+        (lib.cmakeBool "RE2_USE_ICU" false)
+        (lib.cmakeBool "RE2_BUILD_TESTING" false)
+        (lib.cmakeBool "RE2_TEST" true)
+        (lib.cmakeBool "RE2_BENCHMARK" false)
+        "-UCMAKE_C_COMPILER"
+      ];
+      postPatch = (old.postPatch or "") + ''
+        # Abseil's lowercase locking APIs and reference-taking guards have
+        # identical synchronization semantics to the retired pointer APIs.
+        substituteInPlace re2/dfa.cc \
+          --replace-fail 'absl::MutexLock l(&mutex_);' 'absl::MutexLock l(mutex_);' \
+          --replace-fail 'absl::MutexLock l(&dfa_->mutex_);' 'absl::MutexLock l(dfa_->mutex_);' \
+          --replace-fail 'absl::MutexLock lock(&mutex_);' 'absl::MutexLock lock(mutex_);' \
+          --replace-fail 'mu_->ReaderLock()' 'mu_->lock_shared()' \
+          --replace-fail 'mu_->ReaderUnlock()' 'mu_->unlock_shared()' \
+          --replace-fail 'mu_->WriterLock()' 'mu_->lock()' \
+          --replace-fail 'mu_->WriterUnlock()' 'mu_->unlock()'
+        substituteInPlace re2/regexp.cc \
+          --replace-fail 'absl::MutexLock l(ref_mutex());' 'absl::MutexLock l(*ref_mutex());'
+      '';
+    })
   );
   cpptrace = instrument (
     (pkgs.cpptrace.override {
