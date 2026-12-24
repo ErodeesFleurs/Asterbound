@@ -1488,13 +1488,29 @@ EntityMap::visit_live_(LiveCallback const& callback, SortOrder const& sortOrder,
         }
         bind_damage_(entries);
         for (std::size_t w = 0; w < damageWords_.size(); ++w) {
+            auto const& word = damageWords_[w];
+            if (!word)
+                continue;
+            auto const base = w * 64;
+            auto const count = std::min<std::size_t>(64, entries.size() - base);
+            // Density selects only the traversal. Read eligibility live even in
+            // a full word: callbacks can disable or replace the next owner.
+            if (4u * std::popcount(word) >= count) {
+                for (std::size_t lane = 0; lane < count; ++lane) {
+                    if (!(word & (std::uint64_t{1} << lane)))
+                        continue;
+                    if (auto result = dispatch(entries[base + lane]); !result)
+                        return result;
+                }
+                continue;
+            }
             auto remaining = ~std::uint64_t{};
-            while (auto bits = damageWords_[w] & remaining) {
+            while (auto bits = word & remaining) {
                 auto lane = std::countr_zero(bits);
                 // Reload after every callback. A later lane can wake or sleep
                 // immediately; a lane already passed must wait for next tick.
                 remaining = (~std::uint64_t{} << lane) << 1;
-                if (auto result = dispatch(entries[w * 64 + lane]); !result)
+                if (auto result = dispatch(entries[base + lane]); !result)
                     return result;
             }
         }

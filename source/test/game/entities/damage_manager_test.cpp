@@ -1812,9 +1812,35 @@ const GameTestRegistration DAMAGE_WAKE_ORDER(
         ASSERT_TRUE(map.for_each_active_damage(record));
         EXPECT_EQ(nested, expected);
         owners[ids[65]]->set_damage_emitter(false);
+        owners[ids[65]] = std::static_pointer_cast<Source>(map.entity(ids[65]));
         nested.clear();
         ASSERT_TRUE(map.for_each_active_damage(record));
         EXPECT_EQ(nested, expected);
+
+        // Switch the cached first word to dense without changing membership.
+        // A nested pass sees the newly active tail before the outer one gets there.
+        ids = map.entity_ids();
+        for (unsigned lane = 0; lane < ids.size(); ++lane)
+            toggle(lane, lane < 32 || lane == 65);
+        outer.clear();
+        nested.clear();
+        auto dense = map.for_each_active_damage(
+            [&](EntityHandle h, auto const&) -> std::expected<void, StarException> {
+                outer.push_back(h.id);
+                if (h.id != ids[0])
+                    return {};
+                for (unsigned lane = 1; lane < 32; ++lane)
+                    toggle(lane, false);
+                toggle(63, true);
+                toggle(64, true);
+                return map.for_each_active_damage(record);
+            });
+        ASSERT_TRUE(dense) << dense.error().what();
+        EXPECT_EQ(outer, (std::vector<EntityId>{ids[0], ids[63], ids[64], ids[65]}));
+        EXPECT_EQ(nested, outer);
+        nested.clear();
+        ASSERT_TRUE(map.for_each_active_damage(record));
+        EXPECT_EQ(nested, outer);
     });
 
 const GameTestRegistration DAMAGE_ROLES(
