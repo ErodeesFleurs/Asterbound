@@ -530,15 +530,7 @@ ActorWireResult operator<<(DataStream& ds, ActorMovementModifiers const& modifie
 ActorMovementController::ActorMovementController(ConstructionKey, Root& root)
     : MovementController(root) {
     controlRotationRate_ = 0.0f;
-    controlRun_ = false;
-    controlCrouch_ = false;
-    controlDown_ = false;
-    controlJump_ = false;
-    controlJumpAnyway_ = false;
-
     fallThroughSustain_ = 0;
-    lastControlJump_ = false;
-    lastControlDown_ = false;
     targetHorizontalAmbulatingVelocity_ = 0.0f;
     moveSpeedMultiplier_ = 1.0f;
 }
@@ -809,29 +801,29 @@ void ActorMovementController::control_modifiers(ActorMovementModifiers const& mo
 }
 
 void ActorMovementController::control_move(Direction direction, bool run) {
-    controlMove_ = direction;
-    controlRun_ = run;
+    intent_.current.move = direction;
+    intent_.current.run = run;
 }
 
 void ActorMovementController::control_face(Direction direction) {
-    controlFace_ = direction;
+    intent_.current.face = direction;
 }
 
 void ActorMovementController::control_down() {
-    controlDown_ = true;
+    intent_.current.down = true;
 }
 
 void ActorMovementController::control_crouch() {
-    controlCrouch_ = true;
+    intent_.current.crouch = true;
 }
 
 void ActorMovementController::control_jump(bool jumpEvenIfUnable) {
-    controlJump_ = true;
-    controlJumpAnyway_ |= jumpEvenIfUnable;
+    intent_.current.jump = true;
+    intent_.current.forceJump |= jumpEvenIfUnable;
 }
 
 void ActorMovementController::control_fly(Vec2F const& velocity) {
-    controlFly_ = velocity;
+    intent_.current.fly = velocity;
 }
 
 std::expected<std::optional<bool>, StarException>
@@ -923,8 +915,9 @@ ActorMovementController::Navigation::advance(ActorMovementController& actor,
         return false;
 
     // Direct movement wins, but a completed tick is still available to its caller.
-    if (modifiers.movementSuppressed || actor.controlMove_ || actor.controlCrouch_ ||
-        actor.controlDown_ || actor.controlJump_ || actor.controlFly_ ||
+    auto const& commands = actor.intent_.current;
+    if (modifiers.movementSuppressed || commands.move || commands.crouch ||
+        commands.down || commands.jump || commands.fly ||
         !actor.controlApproachVelocities_.empty() ||
         !actor.controlApproachVelocityAlongAngles_.empty())
         clear_control();
@@ -989,7 +982,8 @@ ActorMovementController::apply_path_step_(ActorMovementParameters const& paramet
         walking_.set(false);
         running_.set(false);
     }
-    auto facing = (controlFace_ ? controlFace_ : pathFacing).value_or(facingDirection_.get());
+    auto face = intent_.current.face;
+    auto facing = (face ? face : pathFacing).value_or(facingDirection_.get());
     facingDirection_.set(facing);
     set_moving_direction_(pathFacing.value_or(facingDirection_.get()));
 
@@ -1014,14 +1008,7 @@ void ActorMovementController::clear_controls() {
     controlForce_ = Vec2F();
     controlApproachVelocities_.clear();
     controlApproachVelocityAlongAngles_.clear();
-    controlMove_ = {};
-    controlFace_ = {};
-    controlRun_ = false;
-    controlCrouch_ = false;
-    controlDown_ = false;
-    controlJump_ = false;
-    controlJumpAnyway_ = false;
-    controlFly_ = {};
+    intent_.current = {};
     navigation_.clear_control();
     controlParameters_.reset();
     controlModifiers_ = ActorMovementModifiers();
@@ -1068,14 +1055,9 @@ std::expected<void, StarException> ActorMovementController::tick_master(float dt
         auto const& activeParameters = merged ? *merged : baseParameters_;
         auto activeModifiers = baseModifiers_.combine(controlModifiers_);
 
-        if (activeModifiers.movementSuppressed) {
-            controlMove_ = {};
-            controlRun_ = false;
-            controlCrouch_ = false;
-            controlDown_ = false;
-            controlJump_ = false;
-            controlFly_ = {};
-        }
+        auto& commands = intent_.current;
+        if (activeModifiers.movementSuppressed)
+            commands.suppress();
 
         auto moved = navigation_.advance(*this, activeParameters, activeModifiers, dt);
         if (!moved)
@@ -1086,10 +1068,10 @@ std::expected<void, StarException> ActorMovementController::tick_master(float dt
         }
 
         // Do some basic movement consistency checks.
-        if (controlFly_)
-            controlMove_ = {};
+        if (commands.fly)
+            commands.move.reset();
 
-        if ((controlDown_ && !lastControlDown_) || controlFly_)
+        if ((commands.down && !intent_.previousDown) || commands.fly)
             fallThroughSustain_ = (*activeParameters.fallThroughSustainFrames);
         else if (fallThroughSustain_ > 0)
             --fallThroughSustain_;
@@ -1116,10 +1098,10 @@ std::expected<void, StarException> ActorMovementController::tick_master(float dt
         float liquidImpedance = (*activeParameters.liquidImpedance) * liquid_percentage();
 
         std::optional<Direction> updatedMovingDirection;
-        bool running = controlRun_ && !activeModifiers.runningSuppressed;
+        bool running = commands.run && !activeModifiers.runningSuppressed;
 
-        if (controlFly_) {
-            Vec2F flyVelocity = *controlFly_;
+        if (commands.fly) {
+            Vec2F flyVelocity = *commands.fly;
             if (flyVelocity.magnitude_squared() != 0)
                 flyVelocity = flyVelocity.normalized() * (*activeParameters.flySpeed);
 
@@ -1182,15 +1164,15 @@ std::expected<void, StarException> ActorMovementController::tick_master(float dt
 
             bool standingJumpable = !groundMovementSustainTimer_.ready();
             bool controlJump =
-                controlJump_ && (!activeModifiers.jumpingSuppressed || controlJumpAnyway_);
+                commands.jump && (!activeModifiers.jumpingSuppressed || commands.forceJump);
 
             // We are doing a jump if m_reJumpTimer has run out and there has been a
             // new m_controlJump command which was just recently triggered.  If
             // jumpProfile.autoJump is set, then we don't care whether it is a new
             // m_controlJump command, m_controlJump can be held.
             if (reJumpTimer_.ready() && controlJump &&
-                ((*jumpProfile.autoJump) || !lastControlJump_)) {
-                if (standingJumpable || (*jumpProfile.multiJump) || controlJumpAnyway_)
+                ((*jumpProfile.autoJump) || !intent_.previousJump)) {
+                if (standingJumpable || (*jumpProfile.multiJump) || commands.forceJump)
                     startJump = true;
             } else if (jumping_.get() && controlJump &&
                        (!jumpHoldTimer_ || !jumpHoldTimer_->ready())) {
@@ -1226,13 +1208,13 @@ std::expected<void, StarException> ActorMovementController::tick_master(float dt
                 reJumpTimer_.tick(dt);
             }
 
-            if (controlMove_ == Direction::Left) {
+            if (commands.move == Direction::Left) {
                 updatedMovingDirection = Direction::Left;
                 targetHorizontalAmbulatingVelocity_ =
                     -1.0f * (running
                                  ? (*activeParameters.runSpeed) * activeModifiers.speedModifier
                                  : (*activeParameters.walkSpeed) * activeModifiers.speedModifier);
-            } else if (controlMove_ == Direction::Right) {
+            } else if (commands.move == Direction::Right) {
                 updatedMovingDirection = Direction::Right;
                 targetHorizontalAmbulatingVelocity_ =
                     1.0f * (running
@@ -1273,8 +1255,8 @@ std::expected<void, StarException> ActorMovementController::tick_master(float dt
             set_moving_direction_(*updatedMovingDirection);
 
         if (!activeModifiers.facingSuppressed) {
-            if (controlFace_)
-                facingDirection_.set(*controlFace_);
+            if (commands.face)
+                facingDirection_.set(*commands.face);
             else if (updatedMovingDirection)
                 facingDirection_.set(*updatedMovingDirection);
             else if (auto facing = navigation_.facing())
@@ -1283,11 +1265,11 @@ std::expected<void, StarException> ActorMovementController::tick_master(float dt
 
         groundMovement_.set(!groundMovementSustainTimer_.ready());
         if (groundMovement_.get()) {
-            running_.set(running && controlMove_);
-            walking_.set(!running && controlMove_);
-            crouching_.set(controlCrouch_ && !controlMove_);
+            running_.set(running && commands.move);
+            walking_.set(!running && commands.move);
+            crouching_.set(commands.crouch && !commands.move);
         }
-        flying_.set(static_cast<bool>(controlFly_));
+        flying_.set(commands.fly.has_value());
 
         bool falling =
             (y_velocity() < (*activeParameters.fallStatusSpeedMin)) && !groundMovement_.get();
@@ -1296,8 +1278,7 @@ std::expected<void, StarException> ActorMovementController::tick_master(float dt
         if (auto result = MovementController::tick_master(dt); !result)
             return std::unexpected(std::move(result.error()));
 
-        lastControlJump_ = controlJump_;
-        lastControlDown_ = controlDown_;
+        intent_.commit();
 
         if (liquidMovement_.get())
             canJump_.set(reJumpTimer_.ready() && (!groundMovementSustainTimer_.ready() ||
@@ -1474,7 +1455,8 @@ ActorMovementController::apply_mc_parameters_(ActorMovementParameters const& par
     mcParameters.frictionEnabled = parameters.frictionEnabled;
     mcParameters.gravityEnabled = parameters.gravityEnabled;
 
-    mcParameters.ignorePlatformCollision = fallThroughSustain_ > 0 || controlFly_ || controlDown_;
+    mcParameters.ignorePlatformCollision =
+        fallThroughSustain_ > 0 || intent_.current.fly || intent_.current.down;
     mcParameters.maximumPlatformCorrection = parameters.maximumPlatformCorrection;
     mcParameters.maximumPlatformCorrectionVelocityFactor =
         parameters.maximumPlatformCorrectionVelocityFactor;

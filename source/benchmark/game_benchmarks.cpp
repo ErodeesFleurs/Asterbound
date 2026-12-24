@@ -74,6 +74,8 @@ import star.world_layout;
 import star.world_parameters;
 import star.algorithm;
 import star.actor_movement_controller;
+import star.actor_entity;
+import star.casting;
 import star.collision_block;
 import star.game_types;
 import star.material_database;
@@ -1510,8 +1512,10 @@ std::expected<void, StarException> run_search(Fixture const& fixture, bool check
         StarException("Platformer benchmark exceeded its bounded exploration calls"));
 }
 
+enum class ActorPath { Search, Native, Virtual, Scripted };
+
 void benchmark_npc_wave(benchmark::State& state, BenchmarkSession& session, Fixture& fixture,
-                        unsigned count, bool mixed) {
+                        unsigned count, bool mixed, ActorPath path) {
     auto database = session.root.content().get<NpcDatabase>();
     if (!database)
         return session.fail(state, database.error());
@@ -1522,7 +1526,12 @@ void benchmark_npc_wave(benchmark::State& state, BenchmarkSession& session, Fixt
         Vec2F target;
     };
     std::vector<Request> requests;
-    requests.reserve(count);
+    std::vector<EntityHandle> actors;
+    if (path == ActorPath::Search)
+        requests.reserve(count);
+    else
+        actors.reserve(count);
+    auto& entities = WorldServerTestAccess::world_storage(*fixture.world).entity_map();
     ActorMovementParameters movement;
     movement.gravityEnabled = false;
     movement.pathExploreRate = fixture.budget;
@@ -1534,6 +1543,16 @@ void benchmark_npc_wave(benchmark::State& state, BenchmarkSession& session, Fixt
         auto& controller = actor->movement_controller();
         if (auto applied = controller.update_base_parameters(movement); !applied)
             return std::unexpected(std::move(applied.error()));
+        if (path != ActorPath::Search) {
+            auto handle = entities->handle(actor->entity_id());
+            auto& registry = entities->registry();
+            if (!registry.get<ActorEntity::Activity>(handle))
+                return std::unexpected(StarException("Unbound benchmark actor"));
+            actors.push_back(handle);
+            if (path == ActorPath::Virtual)
+                return registry.erase<ActorEntity::Activity>(handle);
+            return {};
+        }
         auto& request =
             requests.emplace_back(std::ref(controller), start, PathController(*fixture.world),
                                   start + Vec2F(float(fixture.steps), 0.0f));
@@ -1545,8 +1564,10 @@ void benchmark_npc_wave(benchmark::State& state, BenchmarkSession& session, Fixt
             auto monsters = session.root.content().get<MonsterDatabase>();
             if (!monsters)
                 return session.fail(state, monsters.error());
-            auto variant = (*monsters)->monster_variant("poptop", 1234 + i,
-                                                        JsonObject{{"scripts", JsonArray{}}});
+            JsonObject overrides;
+            if (path != ActorPath::Scripted)
+                overrides.emplace("scripts", JsonArray{});
+            auto variant = (*monsters)->monster_variant("poptop", 1234 + i, overrides);
             if (!variant)
                 return session.fail(state, variant.error());
             auto monster = (*monsters)->create_monster(std::move(*variant), 1);
@@ -1559,7 +1580,8 @@ void benchmark_npc_wave(benchmark::State& state, BenchmarkSession& session, Fixt
                                                              JsonObject{});
             if (!variant)
                 return session.fail(state, variant.error());
-            variant->scripts.clear();
+            if (path != ActorPath::Scripted)
+                variant->scripts.clear();
             auto npc = (*database)->create_npc(std::move(*variant));
             if (!npc)
                 return session.fail(state, npc.error());
@@ -1567,7 +1589,68 @@ void benchmark_npc_wave(benchmark::State& state, BenchmarkSession& session, Fixt
                 return session.fail(state, added.error());
         }
     }
-    auto& entities = WorldServerTestAccess::world_storage(*fixture.world).entity_map();
+    if (path != ActorPath::Search) {
+        std::vector<double> ticks;
+        std::vector<performance::MetricTotals> samples;
+        bool profile = path == ActorPath::Scripted && performance::ENABLED;
+        if (profile)
+            samples.reserve(120);
+        auto reset = make_scope_exit([&] {
+            if (profile)
+                performance::gMetricTotals.reset();
+        });
+        if (path == ActorPath::Scripted)
+            ticks.reserve(120);
+        for (auto _ : state) {
+            using Clock = std::chrono::steady_clock;
+            if (profile)
+                performance::gMetricTotals.emplace();
+            auto start = path == ActorPath::Scripted ? Clock::now() : Clock::time_point{};
+            if (auto result = fixture.world->update(1.f / 60); !result)
+                return session.fail(state, result.error());
+            if (path == ActorPath::Scripted)
+                ticks.push_back(std::chrono::duration<double, std::micro>(Clock::now() - start).count());
+            if (profile)
+                samples.push_back(*performance::gMetricTotals);
+        }
+        if (profile) {
+            using enum performance::Metric;
+            std::fprintf(stderr, "actor_tick,index,wall_us,npc_calls,monster_calls,npc_us,monster_us,"
+                                 "search_us,query_us,solve_us,status_us,refresh_us,lua_us\n");
+            for (std::size_t i = 0; i < samples.size(); ++i) {
+                auto const& sample = samples[i];
+                std::fprintf(stderr, "actor_tick,%zu,%.3f,%u,%u", i, ticks[i],
+                             sample.calls[std::size_t(NpcAI)], sample.calls[std::size_t(MonsterAI)]);
+                for (auto metric : {NpcAI, MonsterAI, NavigationSearch, CollisionQuery,
+                                    CollisionSolve, StatusUpdate, EntityRefresh, LuaCall})
+                    std::fprintf(stderr, ",%.3f", sample.values[std::size_t(metric)] / 1000.);
+                std::fprintf(stderr, "\n");
+            }
+        }
+        if (!ticks.empty()) {
+            std::ranges::sort(ticks);
+            state.counters["p50_us"] = ticks[(ticks.size() - 1) / 2];
+            state.counters["p99_us"] = ticks[(ticks.size() * 99 - 1) / 100];
+        }
+        std::uint64_t digest = 14695981039346656037ULL;
+        for (auto handle : actors) {
+            if (!entities->contains(handle) ||
+                entities->registry().get<ActorEntity::Activity>(handle).has_value() !=
+                    (path != ActorPath::Virtual))
+                return session.fail(state, "Actor retired or changed dispatch path");
+            auto owner = fixture.world->entity(handle.id);
+            fingerprint_vector(digest, owner->position());
+            if (auto npc = as_ref<Npc>(*owner))
+                fingerprint_float(digest, npc->get().health());
+            else if (auto monster = as_ref<Monster>(*owner))
+                fingerprint_float(digest, monster->get().health());
+            else
+                return session.fail(state, "Unexpected actor type");
+        }
+        state.SetLabel(std::format("state={:016x}", digest));
+        state.SetItemsProcessed(state.iterations() * count);
+        return;
+    }
 
     // One wave starts together. Advance each active NPC once per round on the world owner,
     // without timing unrelated AI, physics or entity registration.
@@ -1625,7 +1708,8 @@ void benchmark_npc_wave(benchmark::State& state, BenchmarkSession& session, Fixt
 }
 
 void benchmark_platformer(benchmark::State& state, BenchmarkSession& session, bool flying,
-                          unsigned steps, unsigned budget, unsigned npcs = 0, bool mixed = false) {
+                          unsigned steps, unsigned budget, unsigned npcs = 0, bool mixed = false,
+                          ActorPath path = ActorPath::Search) {
     auto storage = File::ephemeral_file(session.root.random());
     if (!storage) {
         session.fail(state, storage.error());
@@ -1651,7 +1735,7 @@ void benchmark_platformer(benchmark::State& state, BenchmarkSession& session, bo
         return;
     }
     if (npcs)
-        return benchmark_npc_wave(state, session, *fixture, npcs, mixed);
+        return benchmark_npc_wave(state, session, *fixture, npcs, mixed, path);
     auto input = input_fingerprint(*fixture);
     std::uint64_t output = 14695981039346656037ULL;
     if (auto checked = run_search(*fixture, true, output); !checked) {
@@ -3786,6 +3870,20 @@ int main(int argc, char** argv) {
         ->MinTime(0.1)
         ->UseRealTime()
         ->Unit(benchmark::kMicrosecond);
+    benchmark::RegisterBenchmark("Game/ActorTick/Scripted", [&](benchmark::State& state) {
+        platformer_benchmarks::benchmark_platformer(state, session, true, 32, 4,
+                                                    unsigned(state.range(0)), true,
+                                                    platformer_benchmarks::ActorPath::Scripted);
+    })->Arg(32)->Iterations(120)->Unit(benchmark::kMicrosecond);
+    for (auto path : {platformer_benchmarks::ActorPath::Native,
+                      platformer_benchmarks::ActorPath::Virtual})
+        benchmark::RegisterBenchmark(
+            path == platformer_benchmarks::ActorPath::Native ? "Game/ActorTick/Native"
+                                                             : "Game/ActorTick/Virtual",
+            [&, path](benchmark::State& state) {
+                platformer_benchmarks::benchmark_platformer(state, session, true, 32, 4,
+                                                            unsigned(state.range(0)), true, path);
+            })->Arg(32)->Arg(256)->Iterations(60)->Unit(benchmark::kMicrosecond);
     benchmark::RegisterBenchmark("Game/AStar/NpcWave",
                                  [&](benchmark::State& state) {
                                      platformer_benchmarks::benchmark_platformer(state, session,

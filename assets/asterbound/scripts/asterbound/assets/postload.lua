@@ -28,6 +28,22 @@ patchVanilla(
   "%0; script.setUpdatePhase(entity.id() %% 10)"
 )
 
+-- Keep custom cadences and multi-script hosts on their original schedule.
+patchVanilla(
+  "/monsters/monster.lua",
+  8811,
+  0x17e9c97bfcb0c61a,
+  'script%.setUpdateDelta%(config%.getParameter%("initialScriptDelta", 5%)%)',
+  [[local delta = config.getParameter("initialScriptDelta", 5)
+  script.setUpdateDelta(delta)
+  if delta == 5 then
+    local scripts = config.getParameter("scripts")
+    if scripts and #scripts == 1 and scripts[1] == "/monsters/monster.lua" then
+      script.setUpdatePhase(entity.id() %% 5)
+    end
+  end]]
+)
+
 -- Select just the requested section, still returning fresh tables from the
 -- effective (possibly mod-patched) document on every call.
 patchVanilla(

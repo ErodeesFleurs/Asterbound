@@ -210,6 +210,29 @@ TEST(StatTest, CollectionDefaultsPreserveAbsoluteValuesAndMaximumFractions) {
     }
 }
 
+TEST(StatTest, SleepingResourcesWakeAcrossWordBoundariesAndSwapRemoval) {
+    StatSet stats;
+    for (int i = 0; i < 64; ++i)
+        ASSERT_TRUE(stats.add_resource(String(std::to_string(i)), 10.f, 1.f));
+    ASSERT_TRUE(stats.add_resource("drain", 20.f, -2.f));
+    stats.advance_resources(10.f);
+    ASSERT_TRUE(stats.set_resource_value("drain", 12.f));
+    ASSERT_TRUE(stats.set_resource_value("63", 1.f));
+    stats.advance_resources(1.f);
+    EXPECT_EQ(stats.resource_value("63"), 2.f);
+    EXPECT_EQ(stats.resource_value("drain"), 10.f);
+    ASSERT_TRUE(stats.remove_resource("0"));
+    stats.advance_resources(1.f);
+    EXPECT_EQ(stats.resource_value("drain"), 8.f);
+    EXPECT_EQ(stats.resource_value("63"), 3.f);
+    stats.advance_resources(-1.f);
+    EXPECT_EQ(stats.resource_value("1"), 9.f);
+    EXPECT_EQ(stats.resource_value("drain"), 10.f);
+    stats.advance_resources(1.f);
+    EXPECT_EQ(stats.resource_value("1"), 10.f);
+    EXPECT_EQ(stats.resource_value("drain"), 8.f);
+}
+
 TEST(StatTest, ActorRowsFollowNamedWritesRegenerationAndLockOnlyDeltas) {
     using Key = StatCollection::ActorResource;
     auto config = Json::parse(R"({"resources":{"food":{"initialValue":3},

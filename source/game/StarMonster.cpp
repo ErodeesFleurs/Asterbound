@@ -1311,11 +1311,13 @@ Vec2F Monster::absolute_position_(Vec2F relativePosition) const {
 }
 
 std::expected<void, StarException> Monster::update_status_(float dt) {
-    auto origin = position();
-    effectEmitter_->set_source_position("normal", origin);
-    effectEmitter_->set_source_position("mouth", origin + mouth_offset());
-    effectEmitter_->set_source_position("feet", origin + feet_offset());
-    effectEmitter_->set_direction(movementController_->facing_direction());
+    if (effectEmitter_->needs_source_positions()) {
+        auto origin = position();
+        effectEmitter_->set_source_position("normal", origin);
+        effectEmitter_->set_source_position("mouth", origin + mouth_offset());
+        effectEmitter_->set_source_position("feet", origin + feet_offset());
+        effectEmitter_->set_direction(movementController_->facing_direction());
+    }
     return effectEmitter_->tick(dt, *entity_mode());
 }
 

@@ -1521,6 +1521,7 @@ MovementController::collision_move_(List<CollisionPoly>& collisionPolys, PolyF c
                                     bool enableSurfaceSlopeCorrection, float maximumCorrection,
                                     float maximumPlatformCorrection, Vec2F sortCenter, float dt,
                                     SimulationBatches const& batches) {
+    performance::Span collisionTiming(performance::Metric::CollisionSolve);
     constexpr unsigned MAXIMUM_SEPARATION_LOOPS = 3;
     constexpr float SLIDE_ANGLE = std::numbers::pi / 3;
     constexpr float SLIDE_CORRECTION_LIMIT = 0.2f;
@@ -1997,6 +1998,7 @@ void MovementController::update_position_interpolators_() {
 }
 
 std::expected<void, StarException> MovementController::query_collisions_(RectF const& region) {
+    performance::Span collisionTiming(performance::Metric::CollisionQuery);
     auto activeWorld = world();
     if (!activeWorld)
         return std::unexpected(std::move(activeWorld.error()));

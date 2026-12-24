@@ -142,6 +142,8 @@ std::expected<void, StarException> StatSet::add_resource(String resourceName, Re
         return std::unexpected(
             StatusException::format("Added duplicate resource named '{}' in StatSet",
                                     entry->first));
+    if (balances_.rows.size() % 64 == 0)
+        balances_.active.push_back(0);
     balances_.rows.emplace_back();
     refresh_resource_(entry->second);
     return {};
@@ -155,6 +157,7 @@ std::expected<void, StarException> StatSet::remove_resource(String const& resour
     auto last = balances_.rows.size() - 1;
     if (removed->row != last) {
         balances_.rows[removed->row] = balances_.rows.back();
+        balances_.wake(removed->row);
         for (auto& definition : resources_.value_view()) {
             if (definition.row == last) {
                 definition.row = removed->row;
@@ -163,6 +166,10 @@ std::expected<void, StarException> StatSet::remove_resource(String const& resour
         }
     }
     balances_.rows.pop_back();
+    if (last % 64 == 0)
+        balances_.active.pop_back();
+    else
+        balances_.active.back() &= ~(std::uint64_t{1} << (last % 64));
     return {};
 }
 
@@ -304,7 +311,7 @@ float StatSet::ResourceBalances::set(Resource& resource, float value) {
     auto previous = std::bit_cast<std::uint32_t>(resource.value);
     resource.set_value(value);
     if (previous != std::bit_cast<std::uint32_t>(resource.value)) {
-        settled = false;
+        wake(std::addressof(resource) - rows.data());
         mirrorDirty = true;
     }
     return resource.value;
@@ -314,22 +321,29 @@ void StatSet::ResourceBalances::advance(float dt) {
     if (dt == 0.0f)
         return;
     bool forward = dt > 0.0f && dt <= std::numeric_limits<float>::max();
-    if (settled && forward)
-        return;
-
-    // A small step can round away without reaching a bound. Only a bound
-    // in the direction of travel proves future positive steps are idle.
-    mirrorDirty = true;
-    bool atRest = forward;
-    for (auto& resource : rows) {
-        float rate = resource.regenRate;
-        resource.set_value(resource.value + rate * dt);
-        if (rate > 0.0f)
-            atRest &= resource.maxValue == resource.value;
-        else if (rate < 0.0f)
-            atRest &= resource.value == 0.0f;
+    for (std::size_t word = 0; word < active.size(); ++word) {
+        auto bits = active[word];
+        // Reverse and non-finite steps must also evaluate sleeping rows.
+        if (!forward) {
+            auto count = std::min<std::size_t>(64, rows.size() - word * 64);
+            bits = ~std::uint64_t{0} >> (64 - count);
+        }
+        auto pending = bits;
+        while (bits) {
+            auto lane = std::countr_zero(bits);
+            bits &= bits - 1;
+            auto& resource = rows[word * 64 + lane];
+            float rate = resource.regenRate;
+            auto before = std::bit_cast<std::uint32_t>(resource.value);
+            resource.set_value(resource.value + rate * dt);
+            mirrorDirty |= before != std::bit_cast<std::uint32_t>(resource.value);
+            // A small step can round away without reaching a bound.
+            if (forward && (rate == 0.f || (rate > 0.f && resource.maxValue == resource.value) ||
+                            (rate < 0.f && resource.value == 0.f)))
+                pending &= ~(std::uint64_t{1} << lane);
+        }
+        active[word] = pending;
     }
-    settled = atRest;
 }
 
 void StatSet::recompute_() {
@@ -385,7 +399,7 @@ void StatSet::refresh_resource_(ResourceDefinition const& definition) {
     if (newMax && *newMax < 0.0f)
         newMax = 0.0f;
     if (newMax != resource.maxValue) {
-        balances_.settled = false;
+        balances_.wake(definition.row);
         balances_.mirrorDirty = true;
         if (newMax && *newMax > 0.0f && resource.maxValue && *resource.maxValue > 0.0f) {
             // Round ordinary ratios to float as before. Extreme ratios must not
@@ -404,7 +418,7 @@ void StatSet::refresh_resource_(ResourceDefinition const& definition) {
     }
     float rate = resolve_resource_stat_(definition.delta).value_or(0.0f);
     if (rate != resource.regenRate)
-        balances_.settled = false;
+        balances_.wake(definition.row);
     resource.regenRate = rate;
 }
 

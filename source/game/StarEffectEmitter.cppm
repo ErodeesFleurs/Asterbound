@@ -27,6 +27,11 @@ public:
     ~EffectEmitter() override;
 
     void add_effect_sources(String const& position, StringSet const& effectSources);
+    // Running sources are created by tick only after the first collection.
+    bool needs_source_positions() const {
+        return collectsEvents_ &&
+               (!sources_.empty() || !newSources_.empty() || !activeSources_.get().empty());
+    }
     void set_source_position(String name, Vec2F const& position);
     void set_direction(Direction direction);
     void set_base_velocity(Vec2F const& velocity);

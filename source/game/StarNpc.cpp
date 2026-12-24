@@ -1146,9 +1146,11 @@ std::expected<void, StarException> Npc::update(float dt, std::uint64_t) {
     auto currentWorld = world();
     if (!currentWorld)
         return std::unexpected(std::move(currentWorld.error()));
-    if (currentWorld->get().is_client())
-        root().spatial_logger().log_poly("world", movementController_->collision_body(),
-                                         {0, 255, 0, 255});
+    if (currentWorld->get().is_client()) {
+        auto& logger = root().spatial_logger();
+        if (logger.observed())
+            logger.log_poly("world", movementController_->collision_body(), {0, 255, 0, 255});
+    }
     return {};
 }
 
@@ -1376,36 +1378,38 @@ std::expected<void, StarException> Npc::tick_shared_(float dt) {
     if (!result268)
         return std::unexpected(std::move(result268.error()));
 
-    effectEmitter_->set_source_position("normal", position());
-    auto result269 = mouth_offset(true);
-    if (!result269)
-        return std::unexpected(std::move(result269.error()));
-    effectEmitter_->set_source_position("mouth", position() + std::move(*result269));
-    auto result270 = feet_offset();
-    if (!result270)
-        return std::unexpected(std::move(result270.error()));
-    effectEmitter_->set_source_position("feet", position() + std::move(*result270));
-    auto result271 = head_armor_offset();
-    if (!result271)
-        return std::unexpected(std::move(result271.error()));
-    effectEmitter_->set_source_position("headArmor", std::move(*result271) + position());
-    auto result272 = chest_armor_offset();
-    if (!result272)
-        return std::unexpected(std::move(result272.error()));
-    effectEmitter_->set_source_position("chestArmor", std::move(*result272) + position());
-    auto result273 = legs_armor_offset();
-    if (!result273)
-        return std::unexpected(std::move(result273.error()));
-    effectEmitter_->set_source_position("legsArmor", std::move(*result273) + position());
-    auto result274 = back_armor_offset();
-    if (!result274)
-        return std::unexpected(std::move(result274.error()));
-    effectEmitter_->set_source_position("backArmor", std::move(*result274) + position());
-
-    auto result275 = humanoid();
-    if (!result275)
-        return std::unexpected(std::move(result275.error()));
-    effectEmitter_->set_direction(std::move(*result275)->facing_direction());
+    if (effectEmitter_->needs_source_positions()) {
+        auto origin = position();
+        effectEmitter_->set_source_position("normal", origin);
+        auto mouth = mouth_offset(true);
+        if (!mouth)
+            return std::unexpected(std::move(mouth.error()));
+        effectEmitter_->set_source_position("mouth", origin + *mouth);
+        auto feet = feet_offset();
+        if (!feet)
+            return std::unexpected(std::move(feet.error()));
+        effectEmitter_->set_source_position("feet", origin + *feet);
+        auto head = head_armor_offset();
+        if (!head)
+            return std::unexpected(std::move(head.error()));
+        effectEmitter_->set_source_position("headArmor", *head + origin);
+        auto chest = chest_armor_offset();
+        if (!chest)
+            return std::unexpected(std::move(chest.error()));
+        effectEmitter_->set_source_position("chestArmor", *chest + origin);
+        auto legs = legs_armor_offset();
+        if (!legs)
+            return std::unexpected(std::move(legs.error()));
+        effectEmitter_->set_source_position("legsArmor", *legs + origin);
+        auto back = back_armor_offset();
+        if (!back)
+            return std::unexpected(std::move(back.error()));
+        effectEmitter_->set_source_position("backArmor", *back + origin);
+        auto pose = humanoid();
+        if (!pose)
+            return std::unexpected(std::move(pose.error()));
+        effectEmitter_->set_direction((*pose)->facing_direction());
+    }
     auto result276 = effectEmitter_->tick(dt, *entity_mode());
     if (!result276)
         return std::unexpected(std::move(result276.error()));

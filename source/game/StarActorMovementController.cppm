@@ -210,6 +210,35 @@ class ActorMovementController : public virtual MovementController {
         ConstructionKey(ConstructionKey const&) = default;
     };
 public:
+    struct MotionIntent {
+        struct Commands {
+            std::optional<Direction> move;
+            std::optional<Direction> face;
+            std::optional<Vec2F> fly;
+            bool run = false;
+            bool crouch = false;
+            bool down = false;
+            bool jump = false;
+            bool forceJump = false;
+
+            void suppress() {
+                move.reset();
+                fly.reset();
+                run = crouch = down = jump = false;
+            }
+        } current;
+        bool previousJump = false;
+        bool previousDown = false;
+
+        void commit() {
+            previousJump = current.jump;
+            previousDown = current.down;
+        }
+    };
+    MotionIntent const& motion_intent() const noexcept {
+        return intent_;
+    }
+
     ActorMovementController(ConstructionKey, Root& root);
     // Constructs an ActorMovementController with parameters loaded from sensible
     // defaults, and the given parameters (if any) applied on top of them.
@@ -396,15 +425,7 @@ private:
     List<ApproachVelocityCommand> controlApproachVelocities_;
     List<ApproachVelocityAlongAngleCommand> controlApproachVelocityAlongAngles_;
 
-    std::optional<Direction> controlMove_;
-    std::optional<Direction> controlFace_;
-    bool controlRun_;
-    bool controlCrouch_;
-    bool controlDown_;
-    bool controlJump_;
-    bool controlJumpAnyway_;
-
-    std::optional<Vec2F> controlFly_;
+    MotionIntent intent_;
 
     Navigation navigation_;
 
@@ -414,8 +435,6 @@ private:
     // Internal state data
 
     int fallThroughSustain_;
-    bool lastControlJump_;
-    bool lastControlDown_;
     float moveSpeedMultiplier_;
 
     GameTimer reJumpTimer_;

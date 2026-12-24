@@ -55,6 +55,9 @@ enum class Metric : std::uint8_t {
     NavigationSearch,
     MonsterAI,
     NpcAI,
+    CollisionQuery,
+    CollisionSolve,
+    StatusUpdate,
     LuaCall,
     LuaCallback,
     LuaGCStep,
@@ -169,6 +172,12 @@ struct EntityWork {
     void publish(std::uint64_t step) const;
 };
 inline thread_local constinit EntityWork gEntityWork;
+// Optional owner-thread aggregation before the bounded trace ring wraps.
+struct MetricTotals {
+    std::array<std::int64_t, std::size_t(Metric::Count)> values{};
+    std::array<std::uint32_t, std::size_t(Metric::Count)> calls{};
+};
+inline thread_local constinit std::optional<MetricTotals> gMetricTotals;
 inline thread_local constinit std::uint64_t gAllocations = 0;
 void record(Event event);
 inline void duration(Metric metric, Clock::time_point start, Clock::time_point end,

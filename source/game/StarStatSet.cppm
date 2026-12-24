@@ -183,11 +183,14 @@ private:
         void set_value(float v);
     };
 
-    // Names and stat expressions stay cold. A fully replenished/depleted set
-    // sleeps until a balance, bound or rate changes, independent of locks.
+    // Each row sleeps independently at its directional bound. Locks affect
+    // spending, not regeneration. Most actors fit in one inline word.
     struct ResourceBalances {
         std::vector<Resource> rows;
-        bool settled = true;
+        SmallList<std::uint64_t, 1> active;
+        void wake(std::size_t row) {
+            active[row / 64] |= std::uint64_t{1} << (row % 64);
+        }
         // Independent of regeneration: a lock-only edit must also reach peers.
         bool mirrorDirty = true;
 

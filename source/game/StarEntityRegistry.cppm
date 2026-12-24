@@ -194,6 +194,24 @@ public:
         return Result{};
     }
 
+    // For a fixed registration snapshot. Pool objects are stable, their rows
+    // are not. A pool absent at entry contributes no members to this pass.
+    template <entity_component T>
+    auto snapshot_lookup() const& {
+        return [this, pool = pool_<T>()](EntityHandle handle)
+                   -> std::optional<std::reference_wrapper<T const>> {
+            if (performance::ENABLED)
+                ++performance::gEntityWork.lookups;
+            if (pool) {
+                auto const& storage = pool->get();
+                auto i = storage.index(handle);
+                if (i != NONE && contains(handle))
+                    return std::cref(storage.values[i]);
+            }
+            return {};
+        };
+    }
+
     template <entity_component T, typename... Args>
     [[nodiscard]] std::expected<std::reference_wrapper<T>, StarException>
     ensure(EntityHandle handle, Args&&... args) {

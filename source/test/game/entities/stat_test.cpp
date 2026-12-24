@@ -19,10 +19,59 @@ import star.npc;
 import star.npc_database;
 import star.vector;
 import star.world_server;
+import star.actor_entity;
+import star.actor_movement_controller;
+import star.entity;
+import star.entity_map;
+import star.entity_registry;
 
 #include "gtest/gtest.h"
 
 using namespace Star;
+
+const GameTestRegistration ACTOR_REGISTRATION(
+    "ActorRegistration", "ReplacementAtSameIdGetsItsOwnLiveController", [](GameTest& fixture) {
+        auto& root = fixture.root();
+        auto storage = File::ephemeral_file(root.random());
+        ASSERT_TRUE(storage);
+        auto world = WorldServer::create(root, Vec2U(2048, 2048), std::move(*storage));
+        ASSERT_TRUE(world);
+        auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
+        auto database = root.content().get<NpcDatabase>();
+        ASSERT_TRUE(database);
+        auto const& map = WorldReplayAccess::entities(**world);
+        auto const& registry = map.registry();
+        using Activity = ActorEntity::Activity;
+        EntityHandle old{};
+        for (int seed : {1234, 5678}) {
+            auto variant = (*database)->generate_npc_variant("human", "villager", 1.f, seed,
+                                                             JsonObject{});
+            ASSERT_TRUE(variant);
+            auto npc = (*database)->create_npc(std::move(*variant));
+            ASSERT_TRUE(npc);
+            (*npc)->set_position({100, 100});
+            ASSERT_TRUE((*world)->add_entity(*npc, 101));
+            auto handle = map.handle(101);
+            EXPECT_FALSE(registry.get<Activity>(old));
+            auto binding = registry.get<Activity>(handle);
+            ASSERT_TRUE(binding);
+            auto& owner = std::get<std::reference_wrapper<Npc>>(binding->get().owner).get();
+            auto& controller = owner.movement_controller();
+            auto const& commands = binding->get().intent.get().current;
+            controller.control_jump(true);
+            controller.control_jump(false);
+            controller.control_down();
+            EXPECT_TRUE(commands.jump && commands.forceJump && commands.down);
+            controller.clear_controls();
+            EXPECT_FALSE(commands.jump || commands.forceJump || commands.down);
+            EXPECT_EQ(std::addressof(owner), npc->get());
+            ASSERT_TRUE(owner.status_controller().set_resource("health", 0.f));
+            EXPECT_EQ((*npc)->health(), 0.f);
+            ASSERT_TRUE((*world)->remove_entity(101, false));
+            EXPECT_FALSE(registry.get<Activity>(handle));
+            old = handle;
+        }
+    });
 
 const GameTestRegistration ZERO_MAXIMUM_PLAYER_AND_LUA(
     "StatPlayerTest", "ZeroMaximumIsNumericThroughPlayerAndLua", [](GameTest& fixture) {

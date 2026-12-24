@@ -355,6 +355,9 @@ private:
     // member or promote its timer to a persistent effect during either pass.
     struct EffectSnapshot {
         List<std::shared_ptr<UniqueEffectInstance>> members;
+        // Indices preserve member order without extending individual lifetimes.
+        SmallList<std::size_t, 4> updates;
+        SmallList<std::size_t, 4> expiry;
         bool hasScripts = false;
         bool hasTimers = false;
         bool hasBlockers = false;

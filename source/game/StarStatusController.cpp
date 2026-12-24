@@ -1,4 +1,5 @@
 import star.format;
+import star.performance;
 import star.game_timers;
 import star.actor_movement_controller;
 import star.json;
@@ -1020,6 +1021,7 @@ std::expected<void, StarException> StatusController::blank_net_delta(float inter
 }
 
 std::expected<void, StarException> StatusController::tick_master(float dt) {
+    performance::Span statusTiming(performance::Metric::StatusUpdate);
     statCollection_->tick_master(dt);
     recentHitsGiven_.tick();
     recentDamageGiven_.tick();
@@ -1121,35 +1123,35 @@ std::expected<void, StarException> StatusController::tick_master(float dt) {
 std::expected<void, StarException> StatusController::EffectSnapshot::tick(StatusController& owner,
                                                                           float dt) const {
     bool expired = false;
-    if (hasScripts || hasTimers) {
-        for (auto const& instance : members) {
-            if (!instance->active)
-                continue;
-            if (instance->script) {
-                auto updated = owner.dispatch_effect_(*instance, [&] {
-                    auto& script = *instance->script;
-                    return script.update(script.update_dt(dt));
-                });
-                // The script component has already logged and disabled a failing script.
-                if (!updated && !updated.error().is<LuaScriptError>())
-                    return std::unexpected(std::move(updated.error()));
-            }
-            auto& duration = instance->metadata->duration;
-            if (instance->active && duration) {
-                *duration -= dt;
-                expired |= *duration <= 0.0f;
-            }
+    for (auto index : updates) {
+        auto const& instance = members[index];
+        if (!instance->active)
+            continue;
+        if (instance->script) {
+            auto updated = owner.dispatch_effect_(*instance, [&] {
+                auto& script = *instance->script;
+                return script.update(script.update_dt(dt));
+            });
+            // The script component has already logged and disabled a failing script.
+            if (!updated && !updated.error().is<LuaScriptError>())
+                return std::unexpected(std::move(updated.error()));
+        }
+        auto& duration = instance->metadata->duration;
+        if (instance->active && duration) {
+            *duration -= dt;
+            expired |= *duration <= 0.0f;
         }
     }
 
     // A later script may have changed an earlier timer through a message.
     // Only a scriptless turn can prove expiry from the countdown alone.
-    if (!hasTimers && !hasBlockers)
+    if (expiry.empty())
         return {};
     bool immune = hasTimers && owner.stat_positive("statusImmunity");
     if (!hasBlockers && !immune && !expired && !hasScripts)
         return {};
-    for (auto const& instance : members) {
+    for (auto index : expiry) {
+        auto const& instance = members[index];
         if (!instance->active)
             continue;
         auto duration = instance->metadata->duration;
@@ -1518,10 +1520,17 @@ std::shared_ptr<StatusController::EffectSnapshot const> StatusController::effect
         auto snapshot = std::make_shared<EffectSnapshot>();
         snapshot->members.reserve(uniqueEffects_.size());
         for (auto const& instance : uniqueEffects_.value_view()) {
+            auto index = snapshot->members.size();
             snapshot->members.push_back(instance);
+            bool timed = instance->metadata->duration.has_value();
+            bool blocked = instance->definition.blockingStat.has_value();
+            if (timed || instance->script)
+                snapshot->updates.push_back(index);
+            if (timed || blocked)
+                snapshot->expiry.push_back(index);
             snapshot->hasScripts |= instance->script.has_value();
-            snapshot->hasTimers |= instance->metadata->duration.has_value();
-            snapshot->hasBlockers |= instance->definition.blockingStat.has_value();
+            snapshot->hasTimers |= timed;
+            snapshot->hasBlockers |= blocked;
         }
         effectSnapshot_ = std::move(snapshot);
     }

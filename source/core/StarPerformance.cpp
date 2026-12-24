@@ -52,6 +52,9 @@ constexpr std::array NAMES{"tick",
                            "navigation.search",
                            "monster.ai",
                            "npc.ai",
+                           "collision.query",
+                           "collision.solve",
+                           "status.update",
                            "lua.call",
                            "lua.callback",
                            "lua.gc_step",
@@ -267,6 +270,11 @@ bool const ENABLED = !TRACE_PATH.empty();
 void record(Event event) {
     if (!ENABLED)
         return;
+    if (gMetricTotals) {
+        auto index = std::size_t(event.metric);
+        gMetricTotals->values[index] += event.value;
+        ++gMetricTotals->calls[index];
+    }
     static Recorder recorder{TRACE_PATH, {}, {}, 0};
     thread_local auto slot = recorder.attach();
     if (slot)

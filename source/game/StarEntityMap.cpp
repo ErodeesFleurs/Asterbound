@@ -64,6 +64,11 @@ import star.projectile;
 
 import star.entity_map;
 import star.entity_registry;
+import star.actor_entity;
+import star.actor_movement_controller;
+import star.player;
+import star.npc;
+import star.monster;
 import star.mobile_entity;
 import star.movement_controller;
 import star.motion_storage;
@@ -473,6 +478,28 @@ std::expected<void, StarException> EntityMap::add_entity(std::shared_ptr<Entity>
     auto slot = registry_.insert_(entityId, std::move(entity));
     if (!slot)
         return std::unexpected(std::move(slot.error()));
+    if (is_actor_type(type)) {
+        // A type tag alone is not a native binding (script and test hosts).
+        using Activity = ActorEntity::Activity;
+        std::optional<Activity::Owner> actor;
+        auto& owner = *slot->get().owner;
+        if (auto player = as_ref<Player>(owner))
+            actor = *player;
+        else if (auto npc = as_ref<Npc>(owner))
+            actor = *npc;
+        else if (auto monster = as_ref<Monster>(owner))
+            actor = *monster;
+        if (actor) {
+            auto const& intent = std::visit([](auto ref) -> auto const& {
+                return ref.get().movement_controller().motion_intent();
+            }, *actor);
+            auto attached = registry_.ensure<Activity>(slot->get().handle, Activity{*actor, intent});
+            if (!attached) {
+                registry_.retire_(slot->get());
+                return std::unexpected(std::move(attached.error()));
+            }
+        }
+    }
     if (tile) {
         auto world = tile->get().maybe_world();
         if (world && world->get().is_server()) {
