@@ -36,6 +36,8 @@ template <typename T>
 concept entity_query_target = std::is_class_v<T> && capability_castable<T, Entity>;
 class InteractiveEntity;
 class Projectile;
+class ItemDrop;
+class World;
 
 struct EntityMapExceptionTag {
     static constexpr std::string_view name() {
@@ -65,7 +67,8 @@ public:
         Lights = 64,
         Drawables = 128,
         Actor = 256,
-        Master = 512
+        Master = 512,
+        Drop = 1024
     };
 
     // begin_id_space and end_id_space is the *inclusive* range for new entity IDs.
@@ -155,7 +158,7 @@ public:
         SimulationBatches batches;
         WorldGeometry geometry;
         MotionStorage::Sampler sample{};
-        // Server only: native projectile runs own their update and enqueue
+        // Server only: native projectile and drop runs update and enqueue
         // destruction in traversal order. Other callers retain every callback.
         std::optional<std::reference_wrapper<std::pmr::vector<EntityHandle>>> removals{};
     };
@@ -266,7 +269,8 @@ private:
     struct UpdateEntry {
         SlotRef slot;
         SpatialMap::BoundsEdit indexed;
-        std::optional<std::reference_wrapper<Projectile>> flight{};
+        std::variant<std::monostate, std::reference_wrapper<Projectile>,
+                     std::reference_wrapper<ItemDrop>> native{};
     };
 
     template <typename Filter>
@@ -347,8 +351,12 @@ private:
         EntityChanges::Cursor revision;
         List<SlotRef> entries;
     };
+    friend class ItemDrop;
+    std::size_t scriptedDrops_ = 0;
+    [[nodiscard]] std::expected<void, StarException>
+    combine_drop_(ItemDrop& receiver, World& world, RectF const& bounds) const;
     // Index zero is the exhaustive view. Only queried capabilities allocate rows.
-    static constexpr auto VIEW_COUNT = 1 + std::bit_width(std::to_underlying(Capability::Master));
+    static constexpr auto VIEW_COUNT = 1 + std::bit_width(std::to_underlying(Capability::Drop));
     mutable std::array<LiveView, VIEW_COUNT> liveViews_;
     mutable EntityChanges::Cursor damageRevision_;
     mutable Entity::ActivityWords damageWords_;

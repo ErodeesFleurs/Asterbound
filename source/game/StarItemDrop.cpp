@@ -34,6 +34,7 @@ import star.item;
 import star.item_descriptor;
 import star.item_database;
 import star.item_drop;
+import star.entity_map;
 import star.assets;
 import star.root;
 import star.image_metadata_database;
@@ -422,16 +423,49 @@ RectF ItemDrop::collision_area() const {
 }
 
 std::expected<void, StarException> ItemDrop::update(float dt, std::uint64_t) {
+    return tick_(dt, {});
+}
+
+std::expected<bool, StarException> ItemDrop::try_merge_(World& world, ItemDrop& source) {
+    if (std::addressof(source) == this || !source.is_master())
+        return false;
+    auto allowed = source.can_take();
+    if (!allowed)
+        return std::unexpected(std::move(allowed.error()));
+    // The permission callback can change either stack, position or registration.
+    if (!*allowed || !is_master() || !pickup_available() || item_ == source.item_)
+        return false;
+    auto receiverPosition = position();
+    auto displacement = world.geometry().diff(source.position(), receiverPosition);
+    if (!(displacement.magnitude_squared() < combineRadius_ * combineRadius_))
+        return false;
+    auto& stack = *source.item_;
+    auto count = stack.count();
+    if (item_->could_stack(std::cref(stack)) != count || !stack.consume(count))
+        return false;
+    item_->set_count(item_->count() + count);
+    source.mode_.set(Mode::Taken);
+    itemDescriptor_.set(item_->descriptor());
+    dropAge_.set_elapsed_time(std::min(dropAge_.elapsed_time(), source.dropAge_.elapsed_time()));
+    movementController_->set_position(receiverPosition + displacement / 2.0f);
+    movementController_->set_velocity((movementController_->velocity() + source.velocity()) / 2.0f);
+    return true;
+}
+
+std::expected<void, StarException>
+ItemDrop::tick_(float dt, std::optional<std::reference_wrapper<EntityMap const>> native) {
     auto currentWorld = world();
     if (!currentWorld)
         return std::unexpected(std::move(currentWorld.error()));
     auto& world = currentWorld->get();
     dropAge_.update(world.epoch_time());
     if (is_master()) {
-        auto updated =
-            recover_lua_script_error(scriptComponent_.update(scriptComponent_.update_dt(dt)));
-        if (!updated)
-            return std::unexpected(std::move(updated.error()));
+        if (!native) {
+            auto updated =
+                recover_lua_script_error(scriptComponent_.update(scriptComponent_.update_dt(dt)));
+            if (!updated)
+                return std::unexpected(std::move(updated.error()));
+        }
         if (owningEntity_.get() != NULL_ENTITY_ID) {
             if (auto taken = update_taken_(true); !taken)
                 return std::unexpected(std::move(taken.error()));
@@ -441,55 +475,20 @@ std::expected<void, StarException> ItemDrop::update(float dt, std::uint64_t) {
                 return std::unexpected(std::move(takeable.error()));
             if (*takeable && root().random().uniform_float() < combineChance_ &&
                 combineRadius_ > 0.0f) {
-                auto const radiusSquared = combineRadius_ * combineRadius_;
-                auto found =
-                    world.find_entity(RectF::with_center(position(),
-                                                         Vec2F::filled(2.0f * combineRadius_)),
-                                      [&](std::shared_ptr<Entity> const& entity)
-                                          -> std::expected<bool, StarException> {
-                                          auto closeDropRef = as_ref<ItemDrop>(*entity);
-                                          if (!closeDropRef)
-                                              return false;
-                                          auto& closeDrop = closeDropRef->get();
-                                          if (std::addressof(closeDrop) == this ||
-                                              !closeDrop.is_master())
-                                              return false;
-                                          auto allowed = closeDrop.can_take();
-                                          if (!allowed)
-                                              return std::unexpected(std::move(allowed.error()));
-                                          // The source's script can change either drop before the transfer.
-                                          if (!*allowed || !is_master() || !pickup_available() ||
-                                              item_ == closeDrop.item_)
-                                              return false;
-                                          auto const receiverPosition = position();
-                                          auto const displacement =
-                                              world.geometry().diff(closeDrop.position(),
-                                                                    receiverPosition);
-                                          if (!(displacement.magnitude_squared() < radiusSquared))
-                                              return false;
-                                          auto& source = *closeDrop.item_;
-                                          auto const count = source.count();
-                                          if (item_->could_stack(std::cref(source)) != count ||
-                                              !source.consume(count))
-                                              return false;
-
-                                          // Capacity was checked for the whole stack; no clone or partial pickup is needed.
-                                          item_->set_count(item_->count() + count);
-                                          closeDrop.mode_.set(Mode::Taken);
-                                          itemDescriptor_.set(item_->descriptor());
-                                          dropAge_.set_elapsed_time(
-                                              std::min(dropAge_.elapsed_time(),
-                                                       closeDrop.dropAge_.elapsed_time()));
-                                          movementController_->set_position(receiverPosition +
-                                                                            displacement / 2.0f);
-                                          movementController_->set_velocity(
-                                              (movementController_->velocity() +
-                                               closeDrop.velocity()) /
-                                              2.0f);
-                                          return true;
-                                      });
-                if (!found)
-                    return std::unexpected(std::move(found.error()));
+                auto bounds = RectF::with_center(position(), Vec2F::filled(2.0f * combineRadius_));
+                if (native) {
+                    if (auto result = native->get().combine_drop_(*this, world, bounds); !result)
+                        return result;
+                } else {
+                    auto found = world.find_entity(bounds, [&](auto const& entity)
+                                                       -> std::expected<bool, StarException> {
+                        if (auto source = as_ref<ItemDrop>(*entity))
+                            return try_merge_(world, source->get());
+                        return false;
+                    });
+                    if (!found)
+                        return std::unexpected(std::move(found.error()));
+                }
             }
             auto const& current = movementController_->parameters();
             if (current.collisionEnabled != true || current.gravityEnabled != true) {
@@ -502,39 +501,8 @@ std::expected<void, StarException> ItemDrop::update(float dt, std::uint64_t) {
         }
         if (auto ticked = movementController_->tick_master(dt); !ticked)
             return std::unexpected(std::move(ticked.error()));
-        intangibleTimer_.tick(dt);
-        ageItemsTimer_.update(world.epoch_time());
-        if ((mode_.get() == Mode::Intangible || mode_.get() == Mode::Available) &&
-            movementController_->at_world_limit())
-            mode_.set(Mode::Dead);
-        if (mode_.get() == Mode::Intangible && intangibleTimer_.ready())
-            mode_.set(Mode::Available);
-        if (!eternal_ && mode_.get() == Mode::Available &&
-            dropAge_.elapsed_time() > item_->time_to_live())
-            mode_.set(Mode::Dead);
-        if (mode_.get() == Mode::Taken && dropAge_.elapsed_time() > afterTakenLife_)
-            mode_.set(Mode::Dead);
-        if (overrideMode_)
-            mode_.set(*overrideMode_);
-        if (clientEntityMode_ != ClientEntityMode::ClientSlaveOnly &&
-            mode_.get() == Mode::Available)
-            mode_.set(Mode::Intangible);
-        if (mode_.get() <= Mode::Available && ageItemsTimer_.elapsed_time() > ageItemsEvery_) {
-            auto database = root().content().get<ItemDatabase>();
-            if (!database)
-                return std::unexpected(std::move(database.error()));
-            auto replacement = item_;
-            auto aged = (*database)->age_item(replacement, ageItemsTimer_.elapsed_time());
-            if (!aged)
-                return std::unexpected(std::move(aged.error()));
-            if (*aged) {
-                if (!replacement)
-                    return std::unexpected(ItemException("Item drop aging produced no item"));
-                itemDescriptor_.set(replacement->descriptor());
-                replace_item_(std::move(replacement));
-            }
-            ageItemsTimer_.set_elapsed_time(0.0);
-        }
+        if (auto result = advance_lifetime_(dt, world.epoch_time()); !result)
+            return result;
     } else {
         if (auto ticked = netGroup_.tick_net_interpolation(dt); !ticked)
             return std::unexpected(std::move(ticked.error()));
@@ -588,6 +556,43 @@ std::expected<void, StarException> ItemDrop::update(float dt, std::uint64_t) {
     return {};
 }
 
+std::expected<void, StarException> ItemDrop::advance_lifetime_(float dt, double epoch) {
+    if (!intangibleTimer_.ready())
+        intangibleTimer_.tick(dt);
+    ageItemsTimer_.update(epoch);
+    if (mode_.get() <= Mode::Available && movementController_->at_world_limit())
+        mode_.set(Mode::Dead);
+    if (mode_.get() == Mode::Intangible && intangibleTimer_.ready())
+        mode_.set(Mode::Available);
+    if (!eternal_ && mode_.get() == Mode::Available &&
+        dropAge_.elapsed_time() > item_->time_to_live())
+        mode_.set(Mode::Dead);
+    if (mode_.get() == Mode::Taken && dropAge_.elapsed_time() > afterTakenLife_)
+        mode_.set(Mode::Dead);
+    if (overrideMode_)
+        mode_.set(*overrideMode_);
+    if (clientEntityMode_ != ClientEntityMode::ClientSlaveOnly && mode_.get() == Mode::Available)
+        mode_.set(Mode::Intangible);
+    auto elapsed = ageItemsTimer_.elapsed_time();
+    if (mode_.get() > Mode::Available || !(elapsed > ageItemsEvery_))
+        return {};
+    auto database = root().content().get<ItemDatabase>();
+    if (!database)
+        return std::unexpected(std::move(database.error()));
+    auto replacement = item_;
+    auto aged = (*database)->age_item(replacement, elapsed);
+    if (!aged)
+        return std::unexpected(std::move(aged.error()));
+    if (*aged) {
+        if (!replacement)
+            return std::unexpected(ItemException("Item drop aging produced no item"));
+        itemDescriptor_.set(replacement->descriptor());
+        replace_item_(std::move(replacement));
+    }
+    ageItemsTimer_.set_elapsed_time(0.0);
+    return {};
+}
+
 void ItemDrop::replace_item_(std::shared_ptr<Item> replacement) {
     if (item_ == replacement)
         return;
@@ -598,6 +603,10 @@ void ItemDrop::replace_item_(std::shared_ptr<Item> replacement) {
 }
 
 std::expected<bool, StarException> ItemDrop::should_destroy() const {
+    return expired_();
+}
+
+bool ItemDrop::expired_() const {
     return mode_.get() == Mode::Dead || (item_->empty() && owningEntity_.get() == NULL_ENTITY_ID);
 }
 
@@ -715,7 +724,7 @@ bool ItemDrop::pickup_available() const {
 std::expected<bool, StarException> ItemDrop::can_take() const {
     if (!pickup_available())
         return false;
-    if (!is_master())
+    if (!is_master() || scriptComponent_.scripts().empty())
         return true;
 
     auto result = [&] {

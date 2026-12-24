@@ -821,7 +821,6 @@ std::expected<void, StarException> MovementController::tick_master(float dt) {
         return std::unexpected(std::move(activeWorld.error()));
     World& worldRef = activeWorld->get();
     set_timestep(dt);
-    auto geometry = worldRef.geometry();
 
     bool zeroGravity = !motion_.flag_(MotionFlag::GravityEnabled) ||
                        motion_.scalar_(MotionScalar::GravityMultiplier) == 0;
@@ -835,8 +834,12 @@ std::expected<void, StarException> MovementController::tick_master(float dt) {
     // kinematics. Take the free-flight plan before this owner's own write.
     // A platform lookup can invoke entity code, so validate those rows later.
     auto previousSurfaceId = surfaceMovingCollision_.get();
-    auto const initialVelocity = velocity();
-    auto predicted = !previousSurfaceId && (!resting_ || restTicks_ <= 0)
+    // A resting row without a platform cannot integrate or acquire a surface
+    // this turn. Still sample liquid, gravity and force regions below.
+    bool const stationary = !previousSurfaceId && resting_ && restTicks_ > 0;
+    auto const geometry = stationary ? WorldGeometry{} : worldRef.geometry();
+    auto const initialVelocity = stationary ? Vec2F{} : velocity();
+    auto predicted = !previousSurfaceId && !stationary
                          ? motion_.prediction_(dt, geometry, initialVelocity)
                          : std::nullopt;
     // Snapshot values, never references into a pool which callbacks can
@@ -967,7 +970,8 @@ std::expected<void, StarException> MovementController::tick_master(float dt) {
     surfaceSlope_ = Vec2F(1, 0);
     std::optional<MovingCollisionId> currentSurfaceId;
     float stepDt = steps ? dt / steps : 0.0f;
-    bool checkCollision = motion_.flag_(MotionFlag::CollisionEnabled) && !collision_poly().empty();
+    bool checkCollision = steps && motion_.flag_(MotionFlag::CollisionEnabled) &&
+                          !collision_poly().empty();
     for (unsigned i = 0; i < steps; ++i) {
         Vec2F movement = i == 0 && predicted ? predicted->movement : relativeVelocity * stepDt;
 

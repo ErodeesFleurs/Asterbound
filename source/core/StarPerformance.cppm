@@ -108,6 +108,8 @@ enum class Metric : std::uint8_t {
     NativeUpdates,
     ObjectUpdates,
     PlantUpdates,
+    DropUpdates,
+    FullStackSkips,
     EntityFallback,
     SpatialChecked,
     SpatialChanged,
@@ -162,6 +164,7 @@ extern bool const ENABLED;
 struct EntityWork {
     std::int64_t visited{}, updated{}, native{}, fallback{};
     std::int64_t objects{}, plants{};
+    std::int64_t drops{}, fullStacks{};
     std::int64_t checked{}, changed{}, woken{}, rebuilds{}, lookups{}, candidates{};
     void publish(std::uint64_t step) const;
 };

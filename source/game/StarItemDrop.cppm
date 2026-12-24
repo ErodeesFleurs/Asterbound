@@ -32,6 +32,7 @@ namespace Star {
 class Root;
 
 class Item;
+class EntityMap;
 
 class ItemDrop : public virtual MobileEntity, public virtual ScriptedEntity {
     struct ConstructionKey {
@@ -181,6 +182,12 @@ public:
 
     ClientEntityMode client_entity_mode() const override;
 private:
+    friend class EntityMap;
+    [[nodiscard]] std::expected<void, StarException>
+    tick_(float dt, std::optional<std::reference_wrapper<EntityMap const>> native);
+    [[nodiscard]] std::expected<bool, StarException> try_merge_(World& world, ItemDrop& source);
+    [[nodiscard]] std::expected<void, StarException> advance_lifetime_(float dt, double epoch);
+    bool expired_() const;
     enum class Mode { Intangible, Available, Taken, Dead };
     inline static constexpr auto MODE_NAMES =
         sorted_enum_names(std::to_array<std::pair<Mode, std::string_view>>({

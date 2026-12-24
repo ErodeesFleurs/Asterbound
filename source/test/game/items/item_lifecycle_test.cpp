@@ -367,6 +367,33 @@ const GameTestRegistration ITEM_DROP_MERGE(
                    "one authorized take pays out; script-induced intangibility blocks the other");
         script(*pickup, "return calls == 1");
         script(*blocked, "return calls == 1");
+
+        // A full unscripted receiver must still ask scripted candidates. The
+        // veto runs once on its own turn and once across the seam, in either order.
+        auto veto = makeDrop(Vec2F(4, 1100), 1);
+        ASSERT_TRUE(veto);
+        ASSERT_TRUE(script(*veto, R"(
+            function canTake() seen = (seen or 0) + 1; return false end
+            return true
+        )"));
+        auto plain = [&](float x, float y, unsigned count) {
+            auto item = inventory_test_item(**database, "perfectlygenericitem", count,
+                                            JsonObject{{"maxStack", 5}}).value();
+            auto drop = ItemDrop::create(**root, std::move(item)).value();
+            drop->set_position({x, y});
+            EXPECT_TRUE(world->add_entity(drop));
+            return drop;
+        };
+        auto packed = plain(2046, 1100, 5);
+        auto west = plain(2046, 1020, 2);
+        auto east = plain(2, 1020, 3);
+        auto tick = world->update(DT);
+        ASSERT_TRUE(tick) << tick.error().what();
+        EXPECT_TRUE(script(*veto, "return seen == 2"));
+        EXPECT_EQ(packed->item()->count(), 5u);
+        EXPECT_EQ(veto->item()->count(), 1u);
+        EXPECT_EQ(west->item()->count() + east->item()->count(), 5u);
+        EXPECT_NE(west->item()->empty(), east->item()->empty());
     });
 
 const GameTestRegistration ITEM_SCRIPT_LIFECYCLE(

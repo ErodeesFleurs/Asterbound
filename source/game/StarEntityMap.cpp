@@ -37,6 +37,8 @@ import star.entity;
 import star.tile_damage;
 import star.interaction_types;
 import star.item_descriptor;
+import star.item;
+import star.item_drop;
 import star.celestial_coordinate;
 import star.quest_descriptor;
 import star.interactive_entity;
@@ -443,6 +445,8 @@ std::expected<void, StarException> EntityMap::add_entity(std::shared_ptr<Entity>
     bool source = physics && physics->get().can_affect_motion();
     std::uint16_t mask = source ? std::to_underlying(Capability::Physics) : 0;
     auto const type = entity->entity_type();
+    if (type == EntityType::ItemDrop && entity->is_master() && as_ref<ItemDrop>(*entity))
+        mask |= std::to_underlying(Capability::Drop);
     if (is_actor_type(type))
         mask |= std::to_underlying(Capability::Actor);
     if (entity->is_master())
@@ -507,6 +511,9 @@ std::expected<void, StarException> EntityMap::add_entity(std::shared_ptr<Entity>
     publications_[index] = {raw, spatial, identity};
     slot->get().capabilities = mask;
     slot->get().type = type;
+    if (matches_capability(mask, Capability::Drop) &&
+        !as_ref<ItemDrop>(*slot->get().owner)->get().scriptComponent_.scripts().empty())
+        ++scriptedDrops_;
     change_neighborhoods_(*slot, 0, neighborhood_mask_(mask, *rects));
     if (motion) {
         std::optional<std::reference_wrapper<ProjectileRow>> flight;
@@ -570,6 +577,9 @@ std::shared_ptr<Entity> EntityMap::remove_entity(EntityId entityId) {
         ++spatialRevision_;
     // The node is gone; erase its registration from every cached window before reuse.
     change_neighborhoods_(*removed, (1u << neighborhoods_.size()) - 1, 0);
+    if (matches_capability(removed->get().capabilities, Capability::Drop) &&
+        !as_ref<ItemDrop>(*removed->get().owner)->get().scriptComponent_.scripts().empty())
+        --scriptedDrops_;
     detach_damage_(*removed->get().owner);
     return registry_.retire_(removed->get());
 }
@@ -727,11 +737,16 @@ EntityMap::update_entries_(LiveCallback const& callback, SortOrder const& sortOr
             // Resolve once on the owner, never in the parallel collection wave.
             // The registration borrow pins the concrete object through retirement.
             for (auto& entry : entries) {
-                if (entry.slot.get().type != EntityType::Projectile)
-                    continue;
-                auto shot = as_ref<Projectile>(*entry.slot.get().owner);
-                if (shot && !shot->get().scriptComponent_ && shot->get().is_master())
-                    entry.flight = shot;
+                auto const& slot = entry.slot.get();
+                if (slot.type == EntityType::Projectile) {
+                    auto shot = as_ref<Projectile>(*slot.owner);
+                    if (shot && !shot->get().scriptComponent_ && shot->get().is_master())
+                        entry.native = *shot;
+                } else if (matches_capability(slot.capabilities, Capability::Drop)) {
+                    auto drop = as_ref<ItemDrop>(*slot.owner);
+                    if (drop->get().scriptComponent_.scripts().empty())
+                        entry.native = *drop;
+                }
             }
             sorted = true;
         } else if (sortOrder) {
@@ -765,34 +780,56 @@ EntityMap::update_entries_(LiveCallback const& callback, SortOrder const& sortOr
         });
         auto remaining = std::span(entries.data(), entries.size());
         while (!remaining.empty()) {
-            if (motion && motion->removals && remaining.front().flight) {
-                // Stream consecutive native registrations, interleaving spatial
-                // publication: even the next force query may observe this move.
-                do {
-                    auto const& entry = remaining.front();
-                    remaining = remaining.subspan(1);
-                    auto const& slot = entry.slot.get();
-                    if (!slot.handle.generation)
-                        continue;
-                    if (ENABLED) {
-                        ++performance::gEntityWork.visited;
-                        ++performance::gEntityWork.native;
-                    }
-                    auto& shot = entry.flight->get();
-                    auto expired = shot.tick_native_(motion->dt);
-                    if (!expired)
-                        return std::unexpected(
-                            with_entity_context(std::move(expired.error()), shot, "update"));
-                    if (!slot.handle.generation)
-                        continue;
-                    if (*expired)
-                        motion->removals->get().push_back(slot.handle);
-                    mark(native);
-                    if (auto result = updateEntityInfo(entry, shot); !result)
-                        return std::unexpected(
-                            with_entity_context(std::move(result.error()), shot, "refresh"));
-                    mark(refresh);
-                } while (!remaining.empty() && remaining.front().flight);
+            if (motion && motion->removals && remaining.front().native.index()) {
+                // Keep the original order within each native run. A permission
+                // callback or force query may observe the preceding publication.
+                auto run = [&]<typename T>() -> std::expected<void, StarException> {
+                    do {
+                        auto const& entry = remaining.front();
+                        remaining = remaining.subspan(1);
+                        auto const& slot = entry.slot.get();
+                        if (!slot.handle.generation)
+                            continue;
+                        auto& owner = std::get<std::reference_wrapper<T>>(entry.native).get();
+                        if (ENABLED) {
+                            ++performance::gEntityWork.visited;
+                            if constexpr (std::same_as<T, ItemDrop>)
+                                ++performance::gEntityWork.drops;
+                            else
+                                ++performance::gEntityWork.native;
+                        }
+                        auto expired = [&]() -> std::expected<bool, StarException> {
+                            if constexpr (std::same_as<T, ItemDrop>) {
+                                EntityTraceScope trace(owner, "update");
+                                if (auto result = owner.tick_(motion->dt, std::cref(*this)); !result)
+                                    return std::unexpected(std::move(result.error()));
+                                return slot.handle.generation && owner.expired_();
+                            } else {
+                                return owner.tick_native_(motion->dt);
+                            }
+                        }();
+                        if (!expired)
+                            return std::unexpected(
+                                with_entity_context(std::move(expired.error()), owner, "update"));
+                        if (!slot.handle.generation)
+                            continue;
+                        if (*expired)
+                            motion->removals->get().push_back(slot.handle);
+                        mark(native);
+                        if (auto result = updateEntityInfo(entry, owner); !result)
+                            return std::unexpected(
+                                with_entity_context(std::move(result.error()), owner, "refresh"));
+                        mark(refresh);
+                    } while (!remaining.empty() &&
+                             std::holds_alternative<std::reference_wrapper<T>>(remaining.front().native));
+                    return {};
+                };
+                auto result = std::holds_alternative<std::reference_wrapper<ItemDrop>>(
+                                  remaining.front().native)
+                                  ? run.template operator()<ItemDrop>()
+                                  : run.template operator()<Projectile>();
+                if (!result)
+                    return result;
                 continue;
             }
             auto const& entry = remaining.front();
@@ -1534,6 +1571,27 @@ EntityMap::visit_live_(LiveCallback const& callback, SortOrder const& sortOrder,
                 return result;
         }
     }
+    return {};
+}
+
+std::expected<void, StarException>
+EntityMap::combine_drop_(ItemDrop& receiver, World& world, RectF const& bounds) const {
+    // The random draw has already happened. A full stack cannot accept a
+    // nonempty source, but even a failed scripted canTake is observable.
+    if (!scriptedDrops_ && receiver.item_->count() >= receiver.item_->max_stack() &&
+        valid_spatial_bounds(bounds)) {
+        if (performance::ENABLED)
+            ++performance::gEntityWork.fullStacks;
+        return {};
+    }
+    auto merged = visit_region_(
+        bounds,
+        [&](EntityHandle, auto const& owner) {
+            return receiver.try_merge_(world, as_ref<ItemDrop>(*owner)->get());
+        },
+        Capability::Drop);
+    if (!merged)
+        return std::unexpected(std::move(merged.error()));
     return {};
 }
 

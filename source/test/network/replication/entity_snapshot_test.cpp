@@ -136,13 +136,24 @@ const GameTestRegistration
         changed.maxMovementPerStep = 2.0f;
         if (!fixture.check(bool(controller.apply_parameters(changed)), "change live drop physics"))
             return;
-        if (!fixture.check(bool(drop.update(1.0f / 60, 2)), "advance drop after controller change"))
+        constexpr float DT = 1.0f / 60;
+        drop.set_intangible_time(2 * DT);
+        if (!fixture.check(bool(setup.world->update(DT)), "advance drop after controller change"))
             return;
         auto const& current = controller.parameters();
         fixture.check(current.gravityEnabled == true && current.collisionEnabled == true &&
                           current.maxMovementPerStep == 2.0f,
                       "drop restores gravity and collision without resetting unrelated movement "
                       "settings");
+        EXPECT_FALSE(drop.pickup_available());
+        ASSERT_TRUE(setup.world->update(DT));
+        ASSERT_TRUE(drop.pickup_available());
+        auto id = drop.entity_id();
+        auto taken = drop.take();
+        ASSERT_TRUE(taken && *taken);
+        EXPECT_EQ((*taken)->count(), 7u);
+        ASSERT_TRUE(setup.world->update(DT));
+        EXPECT_FALSE(setup.world->entity(id));
     });
 
 const GameTestRegistration PERSISTENT_SNAPSHOT(

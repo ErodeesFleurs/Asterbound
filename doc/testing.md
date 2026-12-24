@@ -270,6 +270,9 @@ and `entity.native_updates` native flights (`entity.native` remains a duration).
 `tile.object_updates` and `tile.plant_updates` count native master tile ticks
 inside `entity.updated`, not additional visits. Simple objects and seats still
 advance Lua scheduling even if their initial script list was empty.
+`drop.native_updates` counts unscripted master drops outside `entity.updated`.
+`drop.full_stack_skips` counts successful combine rolls that needed no spatial
+query because the stack was full and no scripted master drop could run `canTake`.
 `spatial.checked` counts geometry checks after skipping unchanged tracked bounds
 (identity-only updates do not count) and `spatial.changed` successful primary
 index moves, excluding births and removals. `activity.woken` counts registered
