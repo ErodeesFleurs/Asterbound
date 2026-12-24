@@ -869,7 +869,8 @@ public:
     // Bytes in use by lua
     std::size_t memory_usage() const;
 
-    [[nodiscard]] std::expected<void, StarException> add_imgui();
+    // Run a native installer with the default script environment as its sole argument.
+    [[nodiscard]] std::expected<void, StarException> install_bindings(lua_CFunction installer);
 private:
     friend class LuaStack;
     friend class LuaStackValue;

@@ -1250,22 +1250,6 @@ std::expected<void, StarException> UniverseClient::restart_lua() {
         return std::unexpected(std::move(stepResult.error()));
     auto step = std::move(*stepResult);
     luaRoot_->tune_auto_garbage_collection(pause, step);
-    auto configurationResult = root_.configuration();
-    if (!configurationResult)
-        return std::unexpected(std::move(configurationResult.error()));
-    auto configuration = std::move(*configurationResult);
-    auto enableResult = configuration->get_path("safe.enableImGui");
-    if (!enableResult)
-        return std::unexpected(std::move(enableResult.error()));
-    auto enable = std::move(*enableResult);
-    if (enable) {
-        auto enabledResult = enable.as<bool>();
-        if (!enabledResult)
-            return std::unexpected(std::move(enabledResult.error()));
-        auto enabled = std::move(*enabledResult);
-        if (enabled)
-            return luaRoot_->lua_engine().add_imgui();
-    }
     return {};
 }
 

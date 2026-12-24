@@ -7,7 +7,6 @@ endif()
 add_executable(
   starbound
   WIN32
-  $<TARGET_OBJECTS:star_extern>
   $<TARGET_OBJECTS:star_core>
   $<TARGET_OBJECTS:star_game>
   ${star_client_SOURCES}
@@ -68,7 +67,6 @@ target_link_libraries(
     star_build_config
     star_client_dependencies
     $<LINK_ONLY:star_core_dependencies>
-    $<LINK_ONLY:star_extern_dependencies>
     $<LINK_ONLY:star_application_dependencies>
     $<LINK_ONLY:star_voice_dependencies>
 )

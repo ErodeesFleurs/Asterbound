@@ -7,6 +7,8 @@
 
 #include "imgui.h"
 #include "imgui_freetype.h"
+#include "imgui_lua_bindings.hpp"
+import star.lua;
 import std;
 import star.optional;
 import star.world_lua_bindings;
@@ -2095,6 +2097,22 @@ std::expected<void, StarException> ClientApplication::prepare_session_interface_
     titleScreen_->stop_music();
     if (auto restarted = universeClient_->restart_lua(); !restarted)
         return restarted;
+    auto configuration = root_->configuration();
+    if (!configuration)
+        return std::unexpected(std::move(configuration.error()));
+    auto enable = (*configuration)->get_path("safe.enableImGui");
+    if (!enable)
+        return std::unexpected(std::move(enable.error()));
+    if (*enable) {
+        auto enabled = enable->as<bool>();
+        if (!enabled)
+            return std::unexpected(std::move(enabled.error()));
+        if (*enabled) {
+            auto& engine = universeClient_->lua_root()->lua_engine();
+            if (auto installed = engine.install_bindings(installImguiBindings); !installed)
+                return installed;
+        }
+    }
     if (auto renderer = Application::renderer()) {
         if (auto initialized = worldPainter_->render_init(renderer); !initialized)
             return initialized;

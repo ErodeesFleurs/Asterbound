@@ -20,7 +20,6 @@ import star.output_proxy;
 import star.array;
 import star.thread;
 import star.time;
-#include "imgui_lua_bindings.hpp"
 
 import star.ref_ptr;
 import star.memory;
@@ -1300,15 +1299,11 @@ std::size_t LuaEngine::memory_usage() const {
            lua_gc(state_.get(), LUA_GCCOUNTB, 0);
 }
 
-std::expected<void, StarException> LuaEngine::add_imgui() {
+std::expected<void, StarException> LuaEngine::install_bindings(lua_CFunction installer) {
     LuaStackRestore stack(*state_);
     if (!lua_checkstack(state_.get(), 3))
-        return std::unexpected(LuaException("Exhausted the Lua stack while adding ImGui bindings"));
-    lua_pushcfunction(state_.get(), [](lua_State* state) {
-        pushImguiBindings(state);
-        lua_setfield(state, 1, "imgui");
-        return 0;
-    });
+        return std::unexpected(LuaException("Exhausted the Lua stack while installing bindings"));
+    lua_pushcfunction(state_.get(), installer);
     lua_rawgeti(state_.get(), LUA_REGISTRYINDEX, scriptDefaultEnvRegistryId_);
     return handle_error_(*state_, pcall_with_traceback_(*state_, 1, 0));
 }

@@ -8,7 +8,6 @@
   freetype,
   vulkan-headers,
   vulkan-loader,
-  guiSupport ? true,
 }:
 
 stdenv.mkDerivation {
@@ -32,8 +31,6 @@ stdenv.mkDerivation {
   ];
   propagatedBuildInputs = [
     freetype
-  ]
-  ++ lib.optionals guiSupport [
     sdl3
     vulkan-headers
     vulkan-loader
@@ -41,7 +38,6 @@ stdenv.mkDerivation {
   # Its C++ API shares the program's private bundled libc++ runtime.
   cmakeFlags = [
     (lib.cmakeBool "BUILD_SHARED_LIBS" false)
-    (lib.cmakeBool "IMGUI_BUILD_GUI_BACKENDS" guiSupport)
     # This C++-only library has no test targets; undo generic hook defaults.
     "-UCMAKE_C_COMPILER"
     "-UBUILD_TESTING"
@@ -56,7 +52,7 @@ stdenv.mkDerivation {
   '';
 
   meta = {
-    description = "ImGui 1.92.8 with FreeType and optional SDL3/Vulkan backends";
+    description = "ImGui 1.92.8 with FreeType and SDL3/Vulkan backends";
     homepage = "https://github.com/ocornut/imgui";
     license = lib.licenses.mit;
     platforms = [

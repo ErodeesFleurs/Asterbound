@@ -44,7 +44,7 @@ set_target_properties(
 )
 target_include_directories(star_lua PUBLIC "${star_lua_SOURCE_DIR}")
 # This retains the project's platform, profile and sanitizer policy for Lua C
-# code without pulling its implementation into star_extern's object closure.
+# code.
 target_link_libraries(star_lua PRIVATE star_build_config)
 if(UNIX)
   target_link_libraries(star_lua PUBLIC m ${CMAKE_DL_LIBS})

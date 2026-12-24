@@ -1,14 +1,9 @@
 cmake_minimum_required(VERSION 3.23)
 project(imgui VERSION 1.92.8 LANGUAGES CXX)
 
-# Match the ImGui ABI in the OpenStarbound vcpkg baseline. Headless builds keep
-# the Lua bindings and FreeType renderer, but do not need windowing backends.
-option(IMGUI_BUILD_GUI_BACKENDS "Build SDL3 and Vulkan backends" ON)
 find_package(Freetype REQUIRED)
-if(IMGUI_BUILD_GUI_BACKENDS)
-  find_package(SDL3 CONFIG REQUIRED)
-  find_package(Vulkan 1.3 REQUIRED)
-endif()
+find_package(SDL3 CONFIG REQUIRED)
+find_package(Vulkan 1.3 REQUIRED)
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
 
@@ -32,25 +27,23 @@ target_include_directories(
     $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
 )
 target_link_libraries(imgui PRIVATE Freetype::Freetype)
-if(IMGUI_BUILD_GUI_BACKENDS)
-  add_library(
-    imgui_backends
-    STATIC
-    backends/imgui_impl_sdl3.cpp
-    backends/imgui_impl_vulkan.cpp
-  )
-  add_library(imgui::imgui_backends ALIAS imgui_backends)
-  target_link_libraries(imgui_backends PUBLIC imgui SDL3::SDL3 Vulkan::Vulkan)
-  install(
-    TARGETS imgui_backends
-    EXPORT imgui-targets
-    ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
-  )
-  install(
-    FILES backends/imgui_impl_sdl3.h backends/imgui_impl_vulkan.h
-    DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
-  )
-endif()
+add_library(
+  imgui_backends
+  STATIC
+  backends/imgui_impl_sdl3.cpp
+  backends/imgui_impl_vulkan.cpp
+)
+add_library(imgui::imgui_backends ALIAS imgui_backends)
+target_link_libraries(imgui_backends PUBLIC imgui SDL3::SDL3 Vulkan::Vulkan)
+install(
+  TARGETS imgui_backends
+  EXPORT imgui-targets
+  ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
+)
+install(
+  FILES backends/imgui_impl_sdl3.h backends/imgui_impl_vulkan.h
+  DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
+)
 
 install(
   TARGETS imgui

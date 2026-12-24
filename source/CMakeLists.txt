@@ -291,7 +291,6 @@ target_compile_definitions(
 target_include_directories(star_build_config INTERFACE "${PROJECT_BINARY_DIR}")
 add_library(star_core_dependencies INTERFACE)
 add_library(star_module_dependencies INTERFACE)
-add_library(star_extern_dependencies INTERFACE)
 add_library(star_vorbis_dependencies INTERFACE)
 
 # Report all the discovered system / environment settings and all options.
@@ -413,7 +412,6 @@ endif()
 include(StarLua)
 target_link_libraries(star_core_dependencies INTERFACE star_lua)
 target_link_libraries(star_module_dependencies INTERFACE star_lua)
-target_link_libraries(star_extern_dependencies INTERFACE star_lua)
 if(NOT DEFINED CMAKE_SKIP_BUILD_RPATH)
   set(CMAKE_SKIP_BUILD_RPATH FALSE)
 endif()
@@ -448,7 +446,6 @@ elseif(STAR_SYSTEM_HAIKU)
   target_link_libraries(star_module_dependencies INTERFACE network)
 endif()
 target_link_libraries(star_module_dependencies INTERFACE ${CMAKE_DL_LIBS})
-target_link_libraries(star_extern_dependencies INTERFACE ${CMAKE_DL_LIBS})
 
 find_package(mimalloc CONFIG REQUIRED)
 target_link_libraries(star_core_dependencies INTERFACE mimalloc-static)
@@ -500,7 +497,6 @@ if(TARGET zstd::libzstd_shared)
 else()
   set(STAR_ZSTD_TARGET zstd::libzstd_static)
 endif()
-find_package(imgui CONFIG REQUIRED)
 if(NOT STAR_SYSTEM_HAIKU)
   find_package(re2 CONFIG REQUIRED)
 endif()
@@ -530,8 +526,6 @@ target_link_libraries(
   star_module_dependencies
   INTERFACE zlib-ng::zlib CURL::libcurl star_vorbis_dependencies
 )
-# Lua's ImGui bindings are available in headless builds too.
-target_link_libraries(star_extern_dependencies INTERFACE imgui::imgui)
 
 if(STAR_SYSTEM_FAMILY STREQUAL "unix" AND NOT STAR_SYSTEM_HAIKU)
   SET_FLAG(STAR_USE_CPPTRACE)
@@ -546,6 +540,7 @@ if(STAR_BUILD_GUI)
   add_library(star_client_dependencies INTERFACE)
 
   find_package(SDL3 CONFIG REQUIRED)
+  find_package(imgui CONFIG REQUIRED)
   find_package(libjpeg-turbo 3.1 CONFIG REQUIRED)
   if(TARGET libjpeg-turbo::turbojpeg)
     set(STAR_TURBOJPEG_TARGET libjpeg-turbo::turbojpeg)
@@ -703,7 +698,6 @@ endif()
 
 # External code included with starbound source, which core depends on
 set(STAR_EXTERN_INCLUDES ${PROJECT_SOURCE_DIR}/extern)
-add_subdirectory(extern)
 
 # Core support code, not specific to starbound.
 set(

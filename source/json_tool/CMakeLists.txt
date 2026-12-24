@@ -1,7 +1,6 @@
 add_executable(
   json_tool
   WIN32
-  $<TARGET_OBJECTS:star_extern>
   $<TARGET_OBJECTS:star_core>
   json_tool.cpp
   editor_gui.cpp
@@ -24,7 +23,6 @@ target_link_libraries(
     star_modules
     star_build_config
     $<LINK_ONLY:star_core_dependencies>
-    $<LINK_ONLY:star_extern_dependencies>
     Qt6::Core
     Qt6::Gui
     Qt6::Widgets

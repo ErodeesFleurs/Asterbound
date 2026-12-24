@@ -24,6 +24,7 @@ target_sources(
 add_library(
   star_application_modules
   STATIC
+  ../extern/imgui_lua_bindings.cpp
   StarApplication.cpp
   StarRenderer.cpp
   StarThreadedRenderer.cpp
@@ -112,7 +113,7 @@ target_link_libraries(
 target_link_libraries(
   star_application_modules
   PUBLIC star_application_module_interfaces
-  PRIVATE GPUOpen::VulkanMemoryAllocator
+  PRIVATE GPUOpen::VulkanMemoryAllocator star_lua
 )
 if(WIN32)
   target_link_libraries(star_application_modules PRIVATE advapi32)

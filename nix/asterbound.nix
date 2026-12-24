@@ -133,7 +133,7 @@ let
       });
   imgui = dependencies.instrument (
     callPackage ./imgui.nix {
-      inherit stdenv guiSupport;
+      inherit stdenv;
       sdl3 = patchedSdl3;
     }
   );
@@ -297,7 +297,7 @@ stdenv.mkDerivation {
 
   # Deviation from upstream, taken from the verified reference build: the Lua
   # binding passed Lua-supplied strings to ImGui as printf format strings.
-  patches = [ ./patches/imgui-lua-literal-text.patch ];
+  patches = lib.optional guiSupport ./patches/imgui-lua-literal-text.patch;
 
   strictDeps = true;
   # The compiler wrapper supplies its bundled lld; no separate LLVM release.
@@ -318,11 +318,11 @@ stdenv.mkDerivation {
     zstd
     xxhash
     libsodium
-    imgui
     re2
     cpptrace
   ]
   ++ lib.optionals guiSupport [
+    imgui
     libjpeg_turbo
     libwebp
     patchedSdl3

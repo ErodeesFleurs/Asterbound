@@ -3,7 +3,6 @@ function(star_add_utility name with_game)
     ${name}
     ${name}.cpp
     ${ARGN}
-    $<TARGET_OBJECTS:star_extern>
     $<TARGET_OBJECTS:star_core>
   )
   target_include_directories(
@@ -21,7 +20,6 @@ function(star_add_utility name with_game)
       star_base_modules
       star_build_config
       $<LINK_ONLY:star_core_dependencies>
-      $<LINK_ONLY:star_extern_dependencies>
   )
   if(with_game)
     target_sources(${name} PRIVATE $<TARGET_OBJECTS:star_game>)

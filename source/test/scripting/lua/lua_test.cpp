@@ -383,19 +383,6 @@ TEST(LuaTest, CheckedTextValidatesEachEntryBeforeOutputAndRestoresStack) {
     EXPECT_EQ(printed->utf8(), "{1: ok, 2: good}");
 }
 
-TEST(LuaTest, ImGuiRejectsSimulationCallsWithoutAbortingOrPoisoningLua) {
-    auto engine = LuaEngine::create();
-    ASSERT_TRUE(engine);
-    ASSERT_TRUE((*engine)->add_imgui());
-    auto context = (*engine)->create_context();
-    ASSERT_TRUE(context);
-    auto rejected = context->eval("imgui.Begin('simulation must not draw')");
-    ASSERT_FALSE(rejected);
-    EXPECT_TRUE(rejected.error().is<LuaException>());
-    ASSERT_TRUE(context->load("afterRejectedDrawing = 6 * 7"));
-    EXPECT_EQ(context->get<int>("afterRejectedDrawing"), 42);
-}
-
 TEST(LuaTest, BasicGetSet) {
     auto luaEngineResult = LuaEngine::create();
     ASSERT_TRUE(luaEngineResult);

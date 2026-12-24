@@ -108,7 +108,6 @@ set(
 )
 add_executable(
   core_tests
-  $<TARGET_OBJECTS:star_extern>
   $<TARGET_OBJECTS:star_core>
   ${star_core_tests_SOURCES}
 )
@@ -151,7 +150,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   )
   target_link_libraries(
     core_io_fault_tests
-    PRIVATE GTest::gtest star_build_config star_modules star_core star_extern
+    PRIVATE GTest::gtest star_build_config star_modules star_core
   )
   target_link_options(
     core_io_fault_tests
@@ -204,7 +203,6 @@ target_link_libraries(
     zlib-ng::zlib
     Freetype::Freetype
     $<LINK_ONLY:star_core_dependencies>
-    $<LINK_ONLY:star_extern_dependencies>
 )
 set_target_properties(core_tests PROPERTIES CXX_SCAN_FOR_MODULES ON)
 add_test(
@@ -218,7 +216,6 @@ add_test(
 # The standalone module provider keeps the tests available in headless builds.
 add_executable(
   fixed_scheduler_tests
-  $<TARGET_OBJECTS:star_extern>
   $<TARGET_OBJECTS:star_core>
   support/core_tests_main.cpp
   frontend/application/fixed_scheduler_test.cpp
@@ -251,7 +248,6 @@ target_link_libraries(
     star_vorbis_dependencies
     star_lua
     $<LINK_ONLY:star_core_dependencies>
-    $<LINK_ONLY:star_extern_dependencies>
 )
 set_target_properties(fixed_scheduler_tests PROPERTIES CXX_SCAN_FOR_MODULES ON)
 add_test(
@@ -261,7 +257,6 @@ add_test(
 )
 add_executable(
   simulation_boundary_tests
-  $<TARGET_OBJECTS:star_extern>
   $<TARGET_OBJECTS:star_core>
   support/core_tests_main.cpp
   integration/simulation/simulation_boundary_test.cpp
@@ -285,7 +280,6 @@ target_link_libraries(
     star_vorbis_dependencies
     star_lua
     $<LINK_ONLY:star_core_dependencies>
-    $<LINK_ONLY:star_extern_dependencies>
 )
 set_target_properties(
   simulation_boundary_tests
@@ -310,7 +304,6 @@ if(
 )
   add_executable(
     standalone_update_tests
-    $<TARGET_OBJECTS:star_extern>
     $<TARGET_OBJECTS:star_core>
     frontend/application/standalone_update_test.cpp
   )
@@ -322,7 +315,6 @@ if(
       star_build_config
       ${STAR_SDL_TARGET}
       $<LINK_ONLY:star_core_dependencies>
-      $<LINK_ONLY:star_extern_dependencies>
   )
   target_link_options(
     standalone_update_tests
@@ -370,7 +362,6 @@ endif()
 if(STAR_BUILD_GUI AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
   add_executable(
     renderer_regression_tests
-    $<TARGET_OBJECTS:star_extern>
     $<TARGET_OBJECTS:star_core>
     $<TARGET_OBJECTS:star_game>
     support/core_tests_main.cpp
@@ -415,7 +406,6 @@ if(STAR_BUILD_GUI AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
       star_vorbis_dependencies
       star_lua
       $<LINK_ONLY:star_core_dependencies>
-      $<LINK_ONLY:star_extern_dependencies>
       star_application_dependencies
   )
   target_link_options(
@@ -455,7 +445,6 @@ if(STAR_BUILD_GUI)
   # C-ABI fixture instead. Do not link the production PC module providers here.
   add_executable(
     discord_lobby_tests
-    $<TARGET_OBJECTS:star_extern>
     $<TARGET_OBJECTS:star_core>
     support/core_tests_main.cpp
     frontend/platform/discord_lobby_test.cpp
@@ -492,7 +481,6 @@ if(STAR_BUILD_GUI)
       star_vorbis_dependencies
       star_lua
       $<LINK_ONLY:star_core_dependencies>
-      $<LINK_ONLY:star_extern_dependencies>
   )
   # The in-process DiscordCreate fixture has no registered application.
   target_compile_definitions(
@@ -557,7 +545,6 @@ endfunction()
 function(star_add_content_test target)
   add_executable(
     ${target}
-    $<TARGET_OBJECTS:star_extern>
     $<TARGET_OBJECTS:star_core>
     $<TARGET_OBJECTS:star_game>
     ${ARGN}
@@ -579,7 +566,6 @@ function(star_add_content_test target)
       star_base_modules
       star_build_config
       $<LINK_ONLY:star_core_dependencies>
-      $<LINK_ONLY:star_extern_dependencies>
   )
   set_target_properties(${target} PROPERTIES CXX_SCAN_FOR_MODULES ON)
 endfunction()
@@ -822,6 +808,7 @@ if(STAR_BUILD_GUI)
     frontend_logic_tests
     support/core_tests_main.cpp
     frontend/application/chat_bubble_geometry_test.cpp
+    frontend/application/imgui_lua_test.cpp
     frontend/application/pending_client_commands_test.cpp
     frontend/application/render_output_test.cpp
     frontend/application/render_preferences_test.cpp

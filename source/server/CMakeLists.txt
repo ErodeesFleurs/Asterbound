@@ -31,7 +31,6 @@ target_link_libraries(
 
 add_executable(
   starbound_server
-  $<TARGET_OBJECTS:star_extern>
   $<TARGET_OBJECTS:star_core>
   $<TARGET_OBJECTS:star_game>
   main.cpp
@@ -72,5 +71,4 @@ target_link_libraries(
     star_game_modules
     star_build_config
     $<LINK_ONLY:star_core_dependencies>
-    $<LINK_ONLY:star_extern_dependencies>
 )

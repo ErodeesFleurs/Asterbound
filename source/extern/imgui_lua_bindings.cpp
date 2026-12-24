@@ -397,8 +397,10 @@ static void pushImguiEnums(lua_State* lState, const char* tableName) {
 };
 
 
-void pushImguiBindings(lua_State* lState) {
+int installImguiBindings(lua_State* lState) {
   lua_newtable(lState);
   luaL_setfuncs(lState, imguilib, 0);
   pushImguiEnums(lState, "constant");
+  lua_setfield(lState, 1, "imgui");
+  return 0;
 }

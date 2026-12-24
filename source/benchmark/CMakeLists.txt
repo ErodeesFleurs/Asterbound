@@ -28,7 +28,6 @@ function(star_add_core_benchmark name)
   add_executable(
     ${name}
     ${name}.cpp
-    $<TARGET_OBJECTS:star_extern>
     $<TARGET_OBJECTS:star_core>
   )
   target_include_directories(
@@ -48,7 +47,6 @@ function(star_add_core_benchmark name)
       star_vorbis_dependencies
       star_lua
       $<LINK_ONLY:star_core_dependencies>
-      $<LINK_ONLY:star_extern_dependencies>
   )
   set_target_properties(${name} PROPERTIES CXX_SCAN_FOR_MODULES ON)
 endfunction()
@@ -160,7 +158,6 @@ add_executable(
   game_benchmarks
   game_benchmarks.cpp
   player_storage_benchmarks.cpp
-  $<TARGET_OBJECTS:star_extern>
   $<TARGET_OBJECTS:star_core>
   $<TARGET_OBJECTS:star_game>
 )
@@ -181,14 +178,12 @@ target_link_libraries(
     star_game_modules
     star_build_config
     $<LINK_ONLY:star_core_dependencies>
-    $<LINK_ONLY:star_extern_dependencies>
 )
 set_target_properties(game_benchmarks PROPERTIES CXX_SCAN_FOR_MODULES ON)
 
 add_executable(
   ownership_benchmarks
   ownership_benchmarks.cpp
-  $<TARGET_OBJECTS:star_extern>
   $<TARGET_OBJECTS:star_core>
   $<TARGET_OBJECTS:star_game>
 )
@@ -209,7 +204,6 @@ target_link_libraries(
     star_game_modules
     star_build_config
     $<LINK_ONLY:star_core_dependencies>
-    $<LINK_ONLY:star_extern_dependencies>
 )
 set_target_properties(ownership_benchmarks PROPERTIES CXX_SCAN_FOR_MODULES ON)
 
@@ -239,7 +233,6 @@ add_executable(
   network_performance.cpp
   liquid_performance.cpp
   assets_performance.cpp
-  $<TARGET_OBJECTS:star_extern>
   $<TARGET_OBJECTS:star_core>
   $<TARGET_OBJECTS:star_game>
 )
@@ -258,7 +251,6 @@ target_link_libraries(
     star_performance_benchmark_support
     star_build_config
     $<LINK_ONLY:star_core_dependencies>
-    $<LINK_ONLY:star_extern_dependencies>
 )
 set_target_properties(performance_benchmarks PROPERTIES CXX_SCAN_FOR_MODULES ON)
 
@@ -271,7 +263,6 @@ add_executable(
   stress_city.cpp
   stress_liquid_performance.cpp
   spatial_hash_benchmarks.cpp
-  $<TARGET_OBJECTS:star_extern>
   $<TARGET_OBJECTS:star_core>
   $<TARGET_OBJECTS:star_game>
 )
@@ -294,7 +285,6 @@ target_link_libraries(
     star_performance_benchmark_support
     star_build_config
     $<LINK_ONLY:star_core_dependencies>
-    $<LINK_ONLY:star_extern_dependencies>
 )
 set_target_properties(stress_benchmarks PROPERTIES CXX_SCAN_FOR_MODULES ON)
 
@@ -302,7 +292,6 @@ if(STAR_BUILD_GUI)
   add_executable(
     frontend_benchmarks
     frontend_benchmarks.cpp
-    $<TARGET_OBJECTS:star_extern>
     $<TARGET_OBJECTS:star_core>
     $<TARGET_OBJECTS:star_game>
   )
@@ -328,7 +317,6 @@ if(STAR_BUILD_GUI)
       star_application_modules
       star_build_config
       $<LINK_ONLY:star_core_dependencies>
-      $<LINK_ONLY:star_extern_dependencies>
       $<LINK_ONLY:star_application_dependencies>
       $<LINK_ONLY:star_voice_dependencies>
   )
@@ -337,7 +325,6 @@ if(STAR_BUILD_GUI)
   add_executable(
     tile_performance_benchmarks
     tile_performance.cpp
-    $<TARGET_OBJECTS:star_extern>
     $<TARGET_OBJECTS:star_core>
     $<TARGET_OBJECTS:star_game>
   )
@@ -368,7 +355,6 @@ if(STAR_BUILD_GUI)
       ${STAR_SDL_TARGET}
       imgui::imgui
       $<LINK_ONLY:star_core_dependencies>
-      $<LINK_ONLY:star_extern_dependencies>
       $<LINK_ONLY:star_application_dependencies>
       $<LINK_ONLY:star_voice_dependencies>
   )

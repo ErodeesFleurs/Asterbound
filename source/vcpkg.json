@@ -11,7 +11,6 @@
     "xxhash",
     { "name": "mimalloc", "default-features": false },
     "re2",
-    { "name": "imgui", "features": ["freetype"] },
     { "name": "curl", "version>=": "8.24.0", "default-features": false, "features": ["ssl", "idn"] }
   ],
   "features": {
@@ -23,7 +22,7 @@
         "shaderc",
         { "name": "sdl3", "default-features": false, "features": ["wayland", "x11", "alsa", "ibus", "dbus"], "platform": "linux" },
         { "name": "sdl3", "features": ["vulkan"] },
-        { "name": "imgui", "features": ["sdl3-binding", "vulkan-binding"] },
+        { "name": "imgui", "features": ["freetype", "sdl3-binding", "vulkan-binding"] },
         { "name": "libjpeg-turbo", "features": ["turbojpeg"] },
         { "name": "libwebp", "default-features": false, "features": ["simd"] },
         "opus",

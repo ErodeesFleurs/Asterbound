@@ -8,7 +8,6 @@ set(
 add_executable(
   mod_uploader
   WIN32
-  $<TARGET_OBJECTS:star_extern>
   $<TARGET_OBJECTS:star_core>
   ${star_mod_uploader_SOURCES}
 )
@@ -38,7 +37,6 @@ target_link_libraries(
     star_build_config
     SteamApi::SteamApi
     $<LINK_ONLY:star_core_dependencies>
-    $<LINK_ONLY:star_extern_dependencies>
     Qt6::Core
     Qt6::Gui
     Qt6::Widgets
