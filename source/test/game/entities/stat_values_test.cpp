@@ -210,6 +210,50 @@ TEST(StatTest, CollectionDefaultsPreserveAbsoluteValuesAndMaximumFractions) {
     }
 }
 
+TEST(StatTest, ActorRowsFollowNamedWritesRegenerationAndLockOnlyDeltas) {
+    using Key = StatCollection::ActorResource;
+    auto config = Json::parse(R"({"resources":{"food":{"initialValue":3},
+        "custom":{"initialValue":99},"health":{"maxValue":20,"initialValue":10},
+        "energy":{"initialValue":2,"deltaValue":4}}})");
+    ASSERT_TRUE(config);
+    auto source = StatCollection::create(*config);
+    auto peer = StatCollection::create(*config);
+    ASSERT_TRUE(source && peer);
+    NetElementVersion version;
+    NetCompatibilityRules rules(2u);
+    auto& master = **source;
+    master.init_net_version(std::cref(version));
+    DataStreamBuffer full;
+    ASSERT_TRUE(master.net_store(full, rules));
+    ASSERT_TRUE(full.seek(0));
+    ASSERT_TRUE((*peer)->net_load(full, rules));
+    EXPECT_EQ((*peer)->actor_resource(Key::Food), 3.f);
+    auto send = [&](std::uint64_t since) {
+        DataStreamBuffer delta;
+        auto sent = master.write_net_delta(delta, since, rules);
+        ASSERT_TRUE(sent && *sent);
+        ASSERT_TRUE(delta.seek(0));
+        ASSERT_TRUE((*peer)->read_net_delta(delta, 0.f, rules));
+    };
+    auto since = version.increment();
+    ASSERT_TRUE(master.set_resource_locked("energy", true));
+    ASSERT_NO_FATAL_FAILURE(send(since));
+    EXPECT_EQ((*peer)->resource_locked("energy"), true);
+    since = version.increment();
+    ASSERT_TRUE(master.modify_resource("health", -4.f));
+    EXPECT_EQ(master.actor_resource(Key::Health), 6.f);
+    ASSERT_NO_FATAL_FAILURE(send(since));
+    EXPECT_EQ((*peer)->actor_resource(Key::Health), 6.f);
+    since = version.increment();
+    master.tick_master(0.5f);
+    ASSERT_NO_FATAL_FAILURE(send(since));
+    EXPECT_EQ((*peer)->actor_resource(Key::Energy), 4.f);
+    EXPECT_EQ((*peer)->resource("custom"), 99.f);
+    auto empty = StatCollection::create(JsonObject{});
+    ASSERT_TRUE(empty);
+    EXPECT_EQ((*empty)->actor_resource(Key::Health), 0.f);
+}
+
 TEST(StatTest, ResourceWireOrderAndIndependentDeltaReaders) {
     auto config = Json::parse(R"({"stats":{"cap":{"baseValue":100}},"resources":{
     "z":{"initialValue":7}, "a":{"maxStat":"cap","initialValue":50}}})");

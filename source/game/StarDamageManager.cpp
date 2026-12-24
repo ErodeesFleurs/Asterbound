@@ -12,6 +12,7 @@ import star.data_stream;
 import star.game_types;
 import star.poly;
 import star.rect;
+import star.vector;
 import star.strong_typedef;
 import star.data_stream_extra;
 import star.logging;
@@ -124,38 +125,72 @@ operator>>(DataStream& ds, RemoteDamageNotification& notification) {
     return std::ref(ds);
 }
 
-DamageManager::DamageManager(World& world, EntityMap const& entities, ConnectionId connectionId)
+DamageManager::DamageManager(World& world, EntityMap const& entities, ConnectionId connectionId,
+                             Presentation presentation)
     : world_(world),
       entities_(entities),
-      connectionId_(connectionId) {}
+      connectionId_(connectionId),
+      presentation_(presentation) {}
+
+std::size_t DamageManager::DamageCooldowns::schedule(float timeout) {
+    // Consecutive equal countdowns have identical future float subtractions.
+    // Do not convert to absolute time: rounding can shift the first legal hit.
+    if (clocks.empty() || clocks.back().remaining != timeout)
+        clocks.push_back({timeout, {}});
+    return clocks.size() - 1;
+}
 
 void DamageManager::DamageCooldowns::advance(EntityMap const& entities, float dt) {
+    auto revision = entities.membership_.version();
+    bool changed = std::exchange(membership, revision) != revision;
+    if (clocks.empty())
+        return;
+    bool expired = false;
+    for (auto& clock : clocks) {
+        clock.remaining -= dt;
+        expired |= clock.remaining <= 0.f;
+    }
+    if (!expired && !changed)
+        return;
+
+    // Rebuild only on expiry or structural edits. Copy a shared countdown
+    // once, dropping clocks whose last owner disappeared or was replaced.
+    auto keep = [&](std::size_t& index) {
+        auto& clock = clocks[index];
+        if (clock.remaining <= 0.f)
+            return false;
+        if (!clock.survivor) {
+            clock.survivor = survivors.size();
+            survivors.push_back({clock.remaining, {}});
+        }
+        index = *clock.survivor;
+        return true;
+    };
     for (auto it = pairs.begin(); it != pairs.end();) {
-        it->second -= dt;
-        if (it->second <= 0.0f || !entities.contains(it->first.target) ||
-            !entities.contains(it->first.causing))
+        if ((changed && (!entities.contains(it->first.target) ||
+                         !entities.contains(it->first.causing))) || !keep(it->second))
             it = pairs.erase(it);
         else
             ++it;
     }
-    for (std::size_t i = 0; i < groups.size();) {
+    // A swapped-in tail row has already aged this tick. Walking backwards
+    // also lets simultaneous expirations pop without moving dead histories.
+    for (auto remaining = groups.size(); remaining != 0;) {
+        auto i = --remaining;
         auto& row = groups[i];
-        if (entities.contains(row.target)) {
+        if (!changed || entities.contains(row.target)) {
             auto& events = row.events;
             auto kept = events.begin();
             for (auto it = events.begin(); it != events.end(); ++it) {
-                it->timeout -= dt;
-                if (it->timeout <= 0.0f)
+                if (!keep(it->clock))
                     continue;
                 if (kept != it)
                     *kept = std::move(*it);
                 ++kept;
             }
             events.erase(kept, events.end());
-            if (!events.empty()) {
-                ++i;
+            if (!events.empty())
                 continue;
-            }
         }
         bySlot[row.target.slot] = 0;
         if (i + 1 != groups.size()) {
@@ -164,6 +199,8 @@ void DamageManager::DamageCooldowns::advance(EntityMap const& entities, float dt
         }
         groups.pop_back();
     }
+    clocks.swap(survivors);
+    survivors.clear();
 }
 
 std::expected<void, StarException> DamageManager::update(float dt) {
@@ -173,9 +210,13 @@ std::expected<void, StarException> DamageManager::update(float dt) {
     // Detach even the spill buffers: a nested damage pass must not invalidate
     // the outer query or its ordered hit list. Retain capacity, never borrows.
     auto buffer = std::move(queryBuffer_);
+    // Moving an optional rectangle does not disengage it. A reentrant pass
+    // must never see a matching key with a moved-out candidate list.
+    queryBuffer_.lines.reset();
+    queryBuffer_.polygons.reset();
     auto recycle = make_scope_exit([&] {
-        buffer.bounds.reset();
-        buffer.candidates.clear();
+        buffer.lines.reset();
+        buffer.polygons.reset();
         buffer.inbox.hits.clear();
         buffer.intersections.clear();
         buffer.tests.clear();
@@ -189,8 +230,12 @@ std::expected<void, StarException> DamageManager::update(float dt) {
 bool DamageManager::DamageCooldowns::begin(EntityHandle target, EntityHandle causing,
                                            DamageSource const& source) {
     auto timeout = source.damageRepeatTimeout.value_or(1.0f);
-    if (!source.damageRepeatGroup)
-        return pairs.try_emplace(DamagePair{target, causing}, timeout).second;
+    if (!source.damageRepeatGroup) {
+        auto [it, inserted] = pairs.try_emplace(DamagePair{target, causing});
+        if (inserted)
+            it->second = schedule(timeout);
+        return inserted;
+    }
 
     // Zero is absent; a recycled slot need not have seen an expiry pass yet.
     if (target.slot >= bySlot.size())
@@ -208,7 +253,7 @@ bool DamageManager::DamageCooldowns::begin(EntityHandle target, EntityHandle cau
     auto const& group = *source.damageRepeatGroup;
     if (std::ranges::find(history.events, group, &GroupCooldown::name) != history.events.end())
         return false;
-    history.events.emplace_back(group, timeout);
+    history.events.emplace_back(group, schedule(timeout));
     return true;
 }
 
@@ -251,12 +296,12 @@ DamageManager::update_entity_(EntityHandle causing, Entity& causingEntity, Query
         if (source.trackSourceEntity)
             source.translate(causingEntity.position());
 
-        if (std::holds_alternative<PolyF>(source.damageArea))
-            world.services().spatialLogger.log_poly("world", std::get<PolyF>(source.damageArea),
-                                                    Color::PALETTE_ORANGE.to_rgba());
-        else if (std::holds_alternative<Line2F>(source.damageArea))
-            world.services().spatialLogger.log_line("world", std::get<Line2F>(source.damageArea),
-                                                    Color::PALETTE_ORANGE.to_rgba());
+        if (auto& logger = world.services().spatialLogger; logger.observed()) {
+            if (auto poly = std::get_if<PolyF>(&source.damageArea))
+                logger.log_poly("world", *poly, Color::PALETTE_ORANGE.to_rgba());
+            else if (auto line = std::get_if<Line2F>(&source.damageArea))
+                logger.log_line("world", *line, Color::PALETTE_ORANGE.to_rgba());
+        }
 
         EntityTraceScope cause(causingEntity, "damageSource", damage_type_name(source.damageType));
         auto attacker = attacker_trace(causingId, source.sourceEntityId);
@@ -268,7 +313,7 @@ DamageManager::update_entity_(EntityHandle causing, Entity& causingEntity, Query
                     with_entity_context(std::move(queried.error()), causingEntity, "queryHit"));
         }
         if (auto result =
-                buffer.inbox.dispatch(*this, causing, causingEntity, source, buffer.candidates);
+                buffer.inbox.dispatch(*this, causing, causingEntity, source, buffer.active().candidates);
             !result)
             return result;
     }
@@ -293,6 +338,7 @@ DamageManager::DamageInbox::dispatch(DamageManager& manager, EntityHandle causin
                                      std::span<Candidate const> candidates) const {
     auto const& entities = manager.entities_.get();
     std::optional<DamageRequest> request;
+    DamageSource::KnockbackPlan knockback;
     auto remaining = hits.size();
     for (auto const& hit : hits) {
         --remaining;
@@ -304,8 +350,16 @@ DamageManager::DamageInbox::dispatch(DamageManager& manager, EntityHandle causin
             !manager.cooldowns_.begin(candidate.handle, causing, source))
             continue;
 
-        auto momentum = source.knockback_momentum(manager.world_.get().geometry(),
-                                                  candidate.target.get().position());
+        // Prepare only after the first admission. Earlier hit callbacks can
+        // move later targets, but not the translated source snapshot.
+        if (!request)
+            knockback = source.prepare_knockback();
+        auto momentum = [&] {
+            if (auto fixed = std::get_if<Vec2F>(&knockback))
+                return *fixed;
+            return std::get<DamageSource::RadialKnockback>(knockback).momentum(
+                manager.world_.get().geometry(), candidate.target.get().position());
+        }();
         if (!request)
             request.emplace(hit.hitType, source.damageType, source.damage, momentum,
                             source.sourceEntityId, std::move(source.damageSourceKind),
@@ -397,7 +451,8 @@ DamageManager::push_remote_damage_notification(RemoteDamageNotification const& n
     auto result = notify_source_(notification.sourceEntityId, notification.damageNotification);
     if (!result)
         return result;
-    pendingNotifications_.push_back(notification.damageNotification);
+    if (presentation_ == Presentation::Local)
+        pendingNotifications_.push_back(notification.damageNotification);
     return {};
 }
 
@@ -426,7 +481,8 @@ std::expected<void, StarException> DamageManager::select_line_(StaticList<Line2F
                                                                SimulationBatches const& batches,
                                                                std::size_t grain) const {
     auto const& entities = entities_.get();
-    auto const count = buffer.candidates.size();
+    auto const& candidates = buffer.lines.candidates;
+    auto const count = candidates.size();
     auto& intersections = buffer.intersections;
     intersections.clear();
 
@@ -434,7 +490,7 @@ std::expected<void, StarException> DamageManager::select_line_(StaticList<Line2F
     // traversal order before any query_hit callback. Only stage work for a join.
     auto visit = [&](auto&& accept) -> std::expected<void, StarException> {
         for (std::uint32_t index = 0; index < count; ++index) {
-            auto const& candidate = buffer.candidates[index];
+            auto const& candidate = candidates[index];
             if (!entities.contains(candidate.handle))
                 continue;
             auto& target = candidate.target.get();
@@ -447,9 +503,29 @@ std::expected<void, StarException> DamageManager::select_line_(StaticList<Line2F
         }
         return {};
     };
+    // Co-located entities often share the exact same broad-phase box.
+    // Reuse only the pure intersection, never a getter or query callback.
+    // Keep the scalar edge rules for degenerate and seam-split geometry.
+    struct LineBatch {
+        using Bits = std::array<std::uint32_t, 4>;
+        std::optional<Bits> previous;
+        bool hit = false;
+
+        bool test(StaticList<Line2F, 2> const& segments, StaticList<RectF, 2> const& boxes) {
+            if (boxes.size() != 1)
+                return EntityMap::line_hits_bounds(segments, boxes);
+            auto key = std::bit_cast<Bits>(boxes.front());
+            if (previous != key) {
+                previous = key;
+                hit = EntityMap::line_hits_bounds(segments, boxes);
+            }
+            return hit;
+        }
+    };
     if (!batches.parallel(count, grain)) {
+        LineBatch batch;
         return visit([&](std::uint32_t index, auto const& boxes) {
-            if (EntityMap::line_hits_bounds(lines, boxes))
+            if (batch.test(lines, boxes))
                 intersections.emplace_back(index);
         });
     }
@@ -457,23 +533,35 @@ std::expected<void, StarException> DamageManager::select_line_(StaticList<Line2F
     auto& tests = buffer.tests;
     tests.reserve(count);
     auto staged = visit([&](std::uint32_t index, auto&& boxes) {
-        tests.emplace_back(std::move(boxes), index, false);
+        tests.emplace_back(std::move(boxes), index);
     });
     if (!staged)
         return staged;
-    auto ran = batches.run(tests.size(), grain,
+    // Assign whole words to workers. Compact only the set bits in traversal
+    // order after joining; indices still address the original live snapshot.
+    auto& words = buffer.hitWords;
+    constexpr std::size_t WIDTH = 64;
+    words.resize((tests.size() + WIDTH - 1) / WIDTH);
+    auto ran = batches.run(words.size(), grain / WIDTH,
                            [&](std::size_t first, std::size_t last,
                                std::size_t) -> std::expected<void, StarException> {
-                               for (auto i = first; i < last; ++i)
-                                   tests[i].intersects =
-                                       EntityMap::line_hits_bounds(lines, tests[i].boxes);
+                               LineBatch batch;
+                               for (auto w = first; w < last; ++w) {
+                                   auto begin = w * WIDTH;
+                                   auto end = std::min(begin + WIDTH, tests.size());
+                                   std::uint64_t hits = 0;
+                                   for (auto i = begin; i < end; ++i)
+                                       if (batch.test(lines, tests[i].boxes))
+                                           hits |= std::uint64_t{1} << (i - begin);
+                                   words[w] = hits;
+                               }
                                return {};
                            });
     if (!ran)
         return ran;
-    for (auto const& test : tests)
-        if (test.intersects)
-            intersections.emplace_back(test.index);
+    for (std::size_t w = 0; w < words.size(); ++w)
+        for (auto bits = words[w]; bits; bits &= bits - 1)
+            intersections.emplace_back(tests[w * WIDTH + std::countr_zero(bits)].index);
     tests.clear();
     return {};
 }
@@ -485,23 +573,38 @@ std::expected<void, StarException> DamageManager::prepare_shapes_(DamageSource c
     // Line validation must see even non-receivers. Never reuse a filtered
     // polygon snapshot for a line with the same enclosing rectangle.
     bool const polygon = std::holds_alternative<PolyF>(source.damageArea);
+    buffer.receiversOnly = polygon;
+    auto& batch = buffer.active();
     auto collect = [&](RectF const& bounds) -> std::expected<void, StarException> {
-        if (buffer.receiversOnly == polygon && buffer.bounds == bounds &&
-            buffer.revision == entities.spatial_revision())
-            return {};
-        buffer.candidates.clear();
+        if (batch.bounds == bounds) {
+            auto current = entities.spatial_revision();
+            if (batch.revision == current)
+                return {};
+            // Only repeated windows pay for tracking. Stamps use the same
+            // clock as the global revision, but cannot certify older edits.
+            // Reuse membership only: line bounds and hit callbacks stay live.
+            if (!bounds.is_null()) {
+                auto local = entities.region_revision(bounds);
+                if (!local)
+                    return std::unexpected(std::move(local.error()));
+                if (batch.revision >= entities.trackingSince_ && *local <= batch.revision) {
+                    batch.revision = current;
+                    return {};
+                }
+            }
+        }
+        batch.reset();
         auto result = entities.for_each_live_in(
             bounds,
             [&](EntityHandle handle, auto const& target) -> std::expected<void, StarException> {
-                buffer.candidates.emplace_back(std::ref(*target), handle);
+                batch.candidates.emplace_back(std::ref(*target), handle);
                 return {};
             },
             polygon ? EntityMap::Capability::DamageReceiver : EntityMap::Capability::Any);
         if (!result)
             return result;
-        buffer.bounds = bounds;
-        buffer.revision = entities.spatial_revision();
-        buffer.receiversOnly = polygon;
+        batch.bounds = bounds;
+        batch.revision = entities.spatial_revision();
         return {};
     };
     if (polygon) {
@@ -517,7 +620,7 @@ std::expected<void, StarException> DamageManager::prepare_shapes_(DamageSource c
         // Staging live boxes costs more than the join alone. Require four
         // grains before staging, but keep each lane small on dense queries.
         constexpr std::size_t LINE_GRAIN = 1024;
-        auto batches = buffer.candidates.size() >= 4 * LINE_GRAIN
+        auto batches = batch.candidates.size() >= 4 * LINE_GRAIN
                            ? SimulationBatches(world.services().execution)
                            : SimulationBatches{};
         return select_line_(*lines, buffer, batches, LINE_GRAIN);
@@ -535,19 +638,24 @@ std::expected<void, StarException> DamageManager::query_hit_(DamageSource const&
         return result;
     auto& world = world_.get();
     auto const& entities = entities_.get();
-    bool const polygon = std::holds_alternative<PolyF>(source.damageArea);
+    // Keep the immutable filter inputs local. Only callbacks need the full
+    // source with repeat group, kind and status payload.
+    bool const polygon = buffer.receiversOnly;
+    auto const team = source.team;
+    auto const sourceId = source.sourceEntityId;
+    bool const rayCheck = source.rayCheck;
 
     // The outer traversal pins storage, not membership. Even re-registering the
     // same object with the same ID invalidates an earlier candidate.
     auto query =
         [&](Candidate const& candidate) -> std::expected<std::optional<HitType>, StarException> {
         auto& target = candidate.target.get();
-        if (source.rayCheck) {
+        if (rayCheck) {
             if (polygon) {
-                if (auto origin = world.entity(source.sourceEntityId)) {
+                if (auto origin = world.entity(sourceId)) {
                     auto overlap = world.geometry().rect_overlap(target.meta_bound_box().translated(
                                                                      target.position()),
-                                                                 *buffer.bounds);
+                                                                 *buffer.polygons.bounds);
                     if (!overlap.is_empty()) {
                         auto collision =
                             world.line_tile_collision(overlap.center(), origin->position());
@@ -583,18 +691,22 @@ std::expected<void, StarException> DamageManager::query_hit_(DamageSource const&
     };
     // A prior query can change the next target's team, hit shape or registration.
     // Do not precompute any of these or dispatch a hit until all queries succeed.
-    auto const count = polygon ? buffer.candidates.size() : buffer.intersections.size();
+    auto const& candidates = buffer.active().candidates;
+    auto const count = polygon ? candidates.size() : buffer.intersections.size();
     for (std::uint32_t i = 0; i < count; ++i) {
         auto index = polygon ? i : buffer.intersections[i];
-        auto const& candidate = buffer.candidates[index];
+        auto const& candidate = candidates[index];
         auto& target = candidate.target.get();
-        if (candidate.handle.id == causingId ||
-            !entities.contains(candidate.handle, EntityMap::Capability::DamageReceiver) ||
-            !source.team.can_damage(target.damage_state().team,
-                                    candidate.handle.id == source.sourceEntityId))
+        if (candidate.handle.id == causingId)
+            continue;
+        // Registration capabilities are stable until retirement. Resolve
+        // once per candidate, never across a permission or hit callback.
+        auto mask = entities.live_capabilities_(candidate.handle);
+        if (!(mask & std::to_underlying(EntityMap::Capability::DamageReceiver)) ||
+            !team.can_damage(target.damage_state().team, candidate.handle.id == sourceId))
             continue;
         if (connectionId_ == SERVER_CONNECTION_ID &&
-            entities.contains(candidate.handle, EntityMap::Capability::Tile) &&
+            (mask & std::to_underlying(EntityMap::Capability::Tile)) &&
             !world.has_world_permission(WorldPermissionType::Build))
             continue;
         auto hit = damage_callback(target, "queryHit", [&] { return query(candidate); });
@@ -693,7 +805,8 @@ DamageManager::add_damage_notification_(EntityId sourceId, DamageNotification no
     auto result = notify_source_(sourceId, notification);
     if (!result)
         return result;
-    pendingNotifications_.push_back(notification);
+    if (presentation_ == Presentation::Local)
+        pendingNotifications_.push_back(notification);
     pendingRemoteNotifications_.emplace_back(sourceId, std::move(notification));
     return {};
 }

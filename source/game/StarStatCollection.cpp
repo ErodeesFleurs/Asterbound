@@ -93,6 +93,13 @@ StatCollection::create(Json const& config) {
             auto applied = collection->apply_resource_default_(resourceName, *initial);
             if (!applied)
                 return std::unexpected(std::move(applied.error()));
+            auto row = collection->resourceBindings_.size();
+            if (resourceName == "health")
+                collection->actorRows_[std::to_underlying(ActorResource::Health)] = row;
+            else if (resourceName == "energy")
+                collection->actorRows_[std::to_underlying(ActorResource::Energy)] = row;
+            else if (resourceName == "food")
+                collection->actorRows_[std::to_underlying(ActorResource::Food)] = row;
             auto& binding = collection->resourceBindings_.emplace_back(*initial);
             orderedBindings.emplace_back(std::cref(resourceName), std::ref(binding));
         }
@@ -153,6 +160,11 @@ StringList StatCollection::resource_names() const {
 
 bool StatCollection::is_resource(String const& resourceName) const {
     return stats_.is_resource(resourceName);
+}
+
+float StatCollection::actor_resource(ActorResource resource) const {
+    auto row = actorRows_[std::to_underlying(resource)];
+    return row == std::dynamic_extent ? 0.f : stats_.balances_.rows[row].value;
 }
 
 float StatCollection::resource(String const& resourceName) const {
@@ -289,6 +301,8 @@ std::expected<void, StarException> StatCollection::net_elements_need_load(bool) 
     // Applying modifiers can rescale resources. Restore the authoritative value
     // even when that field was unchanged in the delta.
     auto& balances = stats_.balances_;
+    // Incoming mirrors can be interpolated or clamped before re-publication.
+    balances.mirrorDirty = true;
     for (std::size_t i = 0; i < resourceBindings_.size(); ++i) {
         auto const& binding = resourceBindings_[i];
         auto& resource = balances.rows[i];
@@ -303,6 +317,8 @@ std::expected<void, StarException> StatCollection::net_elements_need_store() {
         statModifiersNetState_.set_contents(stats_.all_stat_modifier_groups());
         statModifiersDirty_ = false;
     }
+    if (!std::exchange(stats_.balances_.mirrorDirty, false))
+        return {};
     // Native rows and mirrors share configuration order; wire order is fixed
     // independently at registration. Each reader keeps its own delta cursor.
     for (std::size_t i = 0; i < resourceBindings_.size(); ++i) {

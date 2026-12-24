@@ -43,6 +43,7 @@ import star.test_universe;
 import star.universe_client;
 import star.vector;
 import star.world_client;
+import star.world_geometry;
 import star.world_render_data;
 import star.world_server;
 import star.world_template;
@@ -50,6 +51,31 @@ import star.world_template;
 using namespace Star;
 
 namespace {
+
+TEST(DamageSourceTest, PreparedKnockbackUsesTranslatedCenterAndLiveWrappedPositions) {
+    DamageSource source;
+    source.damageArea = PolyF(RectF(-1, -1, 1, 1));
+    source.translate({99, 10});
+    source.knockback = 4.f;
+    auto plan = source.prepare_knockback();
+    auto const& radial = std::get<DamageSource::RadialKnockback>(plan);
+    WorldGeometry geometry(100, 50);
+    auto right = radial.momentum(geometry, {1, 10});
+    auto left = radial.momentum(geometry, {97, 10});
+    EXPECT_FLOAT_EQ(right[0], 4.f);
+    EXPECT_FLOAT_EQ(left[0], -4.f);
+    EXPECT_EQ(right[1], 0.f);
+    EXPECT_EQ(left[1], 0.f);
+
+    source.damageArea = Line2F(Vec2F(3, 2), Vec2F(3, 6));
+    auto line = std::get<Vec2F>(source.prepare_knockback());
+    EXPECT_EQ(line[0], 0.f);
+    EXPECT_FLOAT_EQ(line[1], 4.f);
+    source.knockback = Vec2F(-3, 2);
+    EXPECT_EQ(std::get<Vec2F>(source.prepare_knockback()), Vec2F(-3, 2));
+    source.knockback = 0.f;
+    EXPECT_EQ(std::get<Vec2F>(source.prepare_knockback()), Vec2F());
+}
 
 enum class Phase { Query, Hit, Damage, Notify };
 using Event = std::tuple<Phase, EntityId, EntityId>;
@@ -1686,6 +1712,51 @@ const GameTestRegistration CALLBACK_REMOVAL(
         EXPECT_TRUE(manager.pull_remote_damage_notifications().empty());
     });
 
+const GameTestRegistration DAMAGE_REGION_REUSE(
+    "DamageManagerTest", "RepeatedWindowSeesMovesBeforeAndAfterRegionTracking",
+    [](GameTest& fixture) {
+        auto world = damage_world(fixture.root());
+        ASSERT_TRUE(world);
+        auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
+        Trace trace;
+        EntityMap map({2048, 2048}, 1, 4);
+        auto cleanup = make_scope_exit([&] {
+            for (auto id : map.entity_ids())
+                EXPECT_TRUE(map.remove_entity(id)->uninit());
+        });
+        auto add = [&](EntityId id, TeamType team, float x) {
+            auto entity = std::make_shared<TickEntity>(fixture.root(), trace, team);
+            entity->center = {x, 1040};
+            EXPECT_TRUE(entity->init(**world, id, EntityMode::Master));
+            EXPECT_TRUE(map.add_entity(entity));
+            return entity;
+        };
+        auto emitter = add(1, TeamType::Friendly, 1040);
+        auto anchor = add(2, TeamType::Enemy, 1040);
+        auto moving = add(3, TeamType::Enemy, 1048);
+        auto distant = add(4, TeamType::Enemy, 200);
+        auto source = damage_source(1);
+        source.damageType = NoDamage;
+        emitter->sources = {source, source, source, source};
+        unsigned turn = 0;
+        anchor->onQuery = [&](EntityId) -> std::expected<void, StarException> {
+            ++turn;
+            if (turn == 1)
+                moving->center[0] = 1041;
+            else if (turn == 2)
+                distant->center[0] = 201;
+            else if (turn == 3)
+                moving->center[0] = 1048;
+            return map.update_by_type({});
+        };
+        DamageManager manager(**world, map, SERVER_CONNECTION_ID);
+        ASSERT_TRUE(manager.update(0));
+        EXPECT_EQ(turn, 4u);
+        EXPECT_EQ(std::ranges::count(trace, Event{Phase::Query, 3, 1}), 2);
+        EXPECT_EQ(std::ranges::count(trace, Event{Phase::Hit, 1, 3}), 1);
+        EXPECT_EQ(std::ranges::count(trace, Event{Phase::Query, 4, 1}), 0);
+    });
+
 const GameTestRegistration NESTED_DAMAGE_QUERY(
     "DamageManagerTest", "NestedQuerySeesLiveTeamsAndNextSourceSeesReplacement",
     [](GameTest& fixture) {
@@ -2160,6 +2231,36 @@ const GameTestRegistration COOLDOWN_IDENTITY(
         ASSERT_TRUE((*world)->add_entity(target, 102));
         ASSERT_TRUE(manager.update(0));
         EXPECT_EQ(delivered(), (std::vector<String>{"implicit", "long", "short"}));
+    });
+
+const GameTestRegistration SERVER_DAMAGE_DELIVERY(
+    "DamageManagerTest", "ServerNotifiesSourceWithoutPresentationOrInboundEcho",
+    [](GameTest& fixture) {
+        auto world = damage_world(fixture.root());
+        ASSERT_TRUE(world);
+        Trace trace;
+        auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
+        DamageManager manager(**world, WorldReplayAccess::entities(**world), SERVER_CONNECTION_ID,
+                              DamageManager::Presentation::None);
+        auto attacker = std::make_shared<TickEntity>(fixture.root(), trace, TeamType::Friendly);
+        auto target = std::make_shared<TickEntity>(fixture.root(), trace, TeamType::Enemy);
+        ASSERT_TRUE((*world)->add_entity(attacker, 101));
+        ASSERT_TRUE((*world)->add_entity(target, 102));
+        attacker->sources = {damage_source(101)};
+        ASSERT_TRUE(manager.update(0));
+        EXPECT_FALSE(manager.has_pending_notifications());
+        auto outbound = manager.pull_remote_damage_notifications();
+        ASSERT_EQ(outbound.size(), 1u);
+        EXPECT_EQ(outbound.front().damageNotification.targetEntityId, 102);
+        EXPECT_EQ(outbound.front().damageNotification.damageSourceKind, "test-hit");
+        ASSERT_TRUE(manager.push_remote_damage_notification(outbound.front()));
+        EXPECT_TRUE(manager.pull_pending_notifications().empty());
+        EXPECT_TRUE(manager.pull_remote_damage_notifications().empty());
+        EXPECT_EQ(trace, (Trace{{Phase::Query, 102, 101},
+                                {Phase::Hit, 101, 102},
+                                {Phase::Damage, 102, 101},
+                                {Phase::Notify, 101, 102},
+                                {Phase::Notify, 101, 102}}));
     });
 
 const GameTestRegistration REMOTE_PAYLOADS(

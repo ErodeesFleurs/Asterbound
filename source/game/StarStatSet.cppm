@@ -188,6 +188,8 @@ private:
     struct ResourceBalances {
         std::vector<Resource> rows;
         bool settled = true;
+        // Independent of regeneration: a lock-only edit must also reach peers.
+        bool mirrorDirty = true;
 
         float set(Resource& resource, float value);
         void advance(float dt);

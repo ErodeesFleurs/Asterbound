@@ -243,7 +243,10 @@ std::expected<void, StarException> StatSet::set_resource_locked(String const& re
     auto resource = get_resource_(resourceName);
     if (!resource)
         return std::unexpected(std::move(resource.error()));
-    resource->get().locked = locked;
+    if (resource->get().locked != locked) {
+        resource->get().locked = locked;
+        balances_.mirrorDirty = true;
+    }
     return {};
 }
 
@@ -300,8 +303,10 @@ void StatSet::advance_resources(float dt) {
 float StatSet::ResourceBalances::set(Resource& resource, float value) {
     auto previous = std::bit_cast<std::uint32_t>(resource.value);
     resource.set_value(value);
-    if (previous != std::bit_cast<std::uint32_t>(resource.value))
+    if (previous != std::bit_cast<std::uint32_t>(resource.value)) {
         settled = false;
+        mirrorDirty = true;
+    }
     return resource.value;
 }
 
@@ -314,6 +319,7 @@ void StatSet::ResourceBalances::advance(float dt) {
 
     // A small step can round away without reaching a bound. Only a bound
     // in the direction of travel proves future positive steps are idle.
+    mirrorDirty = true;
     bool atRest = forward;
     for (auto& resource : rows) {
         float rate = resource.regenRate;
@@ -380,6 +386,7 @@ void StatSet::refresh_resource_(ResourceDefinition const& definition) {
         newMax = 0.0f;
     if (newMax != resource.maxValue) {
         balances_.settled = false;
+        balances_.mirrorDirty = true;
         if (newMax && *newMax > 0.0f && resource.maxValue && *resource.maxValue > 0.0f) {
             // Round ordinary ratios to float as before. Extreme ratios must not
             // overflow or lose their significant bits before multiplying the value.

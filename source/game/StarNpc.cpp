@@ -855,8 +855,7 @@ std::expected<Json, StarException> Npc::script_config_parameter(String const& pa
 
 std::expected<std::optional<HitType>, StarException>
 Npc::query_hit(DamageSource const& source) const {
-    if (!in_world() || !statusController_->resource_positive("health") ||
-        statusController_->stat_positive("invulnerable"))
+    if (!in_world() || !(Npc::health() > 0.f) || statusController_->stat_positive("invulnerable"))
         return {};
 
     {
@@ -925,7 +924,7 @@ std::expected<bool, StarException> Npc::should_destroy() const {
         return std::unexpected(std::move(result.error()));
     if (*result)
         return **result;
-    return !statusController_->resource_positive("health") || scriptComponent_.error();
+    return !(Npc::health() > 0.f) || scriptComponent_.error();
 }
 
 std::expected<void, StarException>
@@ -1304,7 +1303,7 @@ std::expected<float, StarException> Npc::max_health() const {
 }
 
 float Npc::health() const {
-    return statusController_->resource("health");
+    return statusController_->actor_resource(StatusController::ActorResource::Health);
 }
 
 DamageBarType Npc::damage_bar() const {
@@ -1971,7 +1970,7 @@ std::expected<LuaCallbacks, StarException> Npc::make_npc_callbacks_() {
         return std::unexpected(std::move(result380.error()));
 
     auto result381 = callbacks.register_callback("energy", [this]() {
-        return statusController_->resource("energy");
+        return statusController_->actor_resource(StatusController::ActorResource::Energy);
     });
     if (!result381)
         return std::unexpected(std::move(result381.error()));
@@ -2879,7 +2878,7 @@ std::expected<bool, StarException> Npc::full_energy() const {
 }
 
 std::expected<float, StarException> Npc::energy() const {
-    return statusController_->resource("energy");
+    return statusController_->actor_resource(StatusController::ActorResource::Energy);
 }
 
 std::expected<bool, StarException> Npc::energy_locked() const {

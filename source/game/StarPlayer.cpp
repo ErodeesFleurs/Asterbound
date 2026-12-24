@@ -1262,7 +1262,7 @@ std::expected<float, StarException> Player::power_multiplier() const {
 }
 
 bool Player::is_dead() const {
-    return !statusController_->resource_positive("health");
+    return !(Player::health() > 0.f);
 }
 
 std::expected<void, StarException> Player::kill() {
@@ -2149,7 +2149,7 @@ std::expected<void, StarException> Player::update(float dt, std::uint64_t) {
                     return std::unexpected(std::move(result.error()));
             }
 
-            if (!statusController_->resource_positive("food")) {
+            if (!(statusController_->actor_resource(StatusController::ActorResource::Food) > 0.f)) {
                 if (auto result =
                         statusController_->set_persistent_effects("hunger",
                                                                   config_->foodEmptyStatusEffects);
@@ -3472,7 +3472,7 @@ std::uint64_t Player::currency(String const& currencyType) const {
 }
 
 float Player::health() const {
-    return statusController_->resource("health");
+    return statusController_->actor_resource(StatusController::ActorResource::Health);
 }
 
 std::expected<float, StarException> Player::max_health() const {
@@ -3500,7 +3500,7 @@ std::expected<float, StarException> Player::health_percentage() const {
 }
 
 std::expected<float, StarException> Player::energy() const {
-    return statusController_->resource("energy");
+    return statusController_->actor_resource(StatusController::ActorResource::Energy);
 }
 
 std::expected<float, StarException> Player::max_energy() const {
@@ -3539,7 +3539,7 @@ std::expected<bool, StarException> Player::full_energy() const {
     if (!maximumResult)
         return std::unexpected(std::move(maximumResult.error()));
     auto maximum = std::move(*maximumResult);
-    return statusController_->resource("energy") >= maximum;
+    return statusController_->actor_resource(StatusController::ActorResource::Energy) >= maximum;
 }
 
 std::expected<bool, StarException> Player::energy_locked() const {

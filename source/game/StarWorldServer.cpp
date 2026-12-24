@@ -1843,7 +1843,6 @@ WorldServer::update_entities_(float dt, std::pmr::vector<EntityHandle>& toRemove
 std::expected<void, StarException> WorldServer::update_damage_and_wiring_(float dt) {
     if (auto updated = damageManager_->update(dt); !updated)
         return updated;
-    damageManager_->pull_pending_notifications();
     if (auto queued = replication_.queue_damage(*damageManager_); !queued)
         return queued;
     auto wiring = should_run_this_step_(UpdateTiming::Wiring);
@@ -3142,8 +3141,8 @@ std::expected<void, StarException> WorldServer::init_(ContentSnapshot const& con
             Vec2I pos) -> std::expected<std::reference_wrapper<ServerTile const>, StarException> {
         return std::cref(world.worldState_.tiles->tile(pos));
     };
-    damageManager_ =
-        std::make_shared<DamageManager>(*this, *worldState_.entities, SERVER_CONNECTION_ID);
+    damageManager_ = std::make_shared<DamageManager>(
+        *this, *worldState_.entities, SERVER_CONNECTION_ID, DamageManager::Presentation::None);
     auto result306 = LuaRoot::create(this->root());
     if (!result306)
         return std::unexpected(std::move(result306.error()));

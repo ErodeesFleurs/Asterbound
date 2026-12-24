@@ -665,7 +665,7 @@ Monster::apply_damage(DamageRequest const& damage) {
             return std::unexpected(std::move(result94.error()));
     }
 
-    if (!statusController_->resource_positive("health"))
+    if (!(Monster::health() > 0.f))
         deathDamageSourceKinds_.add(damage.damageSourceKind);
 
     return notifications;
@@ -903,7 +903,7 @@ std::expected<bool, StarException> Monster::should_die() {
         return std::unexpected(std::move(result.error()));
     if (*result)
         return **result;
-    return !statusController_->resource_positive("health") || scriptComponent_.error();
+    return !(Monster::health() > 0.f) || scriptComponent_.error();
 }
 
 std::expected<void, StarException> Monster::knockout() {
@@ -1288,7 +1288,7 @@ std::expected<float, StarException> Monster::max_health() const {
 }
 
 float Monster::health() const {
-    return statusController_->resource("health");
+    return statusController_->actor_resource(StatusController::ActorResource::Health);
 }
 
 DamageBarType Monster::damage_bar() const {

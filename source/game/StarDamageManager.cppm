@@ -85,7 +85,9 @@ operator>>(DataStream& ds, RemoteDamageNotification& notification);
 // is applied within the damage cutoff time from the same causing entity.
 class DamageManager {
 public:
-    DamageManager(World& world, EntityMap const& entities, ConnectionId connectionId);
+    enum class Presentation { Local, None };
+    DamageManager(World& world, EntityMap const& entities, ConnectionId connectionId,
+                  Presentation presentation = Presentation::Local);
 
     // Notify entities that they have caused damage, apply damage to master
     // entities, produce damage notifications, and run down damage timeouts.
@@ -125,7 +127,7 @@ private:
     };
     struct GroupCooldown {
         String name;
-        float timeout;
+        std::size_t clock;
     };
     struct GroupHistory {
         EntityHandle target;
@@ -136,10 +138,18 @@ private:
     // A pair lookup must not scan all attackers of a heavily contested target.
     // Named groups instead share a dense per-victim row across causing entities.
     struct DamageCooldowns {
-        HashMap<DamagePair, float, DamagePairHash> pairs;
+        struct Countdown {
+            float remaining;
+            std::optional<std::size_t> survivor;
+        };
+        std::vector<Countdown> clocks;
+        std::vector<Countdown> survivors;
+        std::uint64_t membership = 0;
+        HashMap<DamagePair, std::size_t, DamagePairHash> pairs;
         std::vector<std::uint32_t> bySlot;
         std::vector<GroupHistory> groups;
 
+        std::size_t schedule(float timeout);
         void advance(EntityMap const& entities, float dt);
         bool begin(EntityHandle target, EntityHandle causing, DamageSource const& source);
     };
@@ -165,16 +175,28 @@ private:
     struct HitShape {
         StaticList<RectF, 2> boxes;
         std::uint32_t index;
-        bool intersects;
     };
-    struct QueryBuffer {
+    struct CandidateBatch {
         std::optional<RectF> bounds;
         std::uint64_t revision = 0;
-        bool receiversOnly = false;
         SmallList<Candidate, 8> candidates;
+
+        void reset() {
+            bounds.reset();
+            candidates.clear();
+        }
+    };
+    struct QueryBuffer {
+        CandidateBatch lines;
+        CandidateBatch polygons;
+        bool receiversOnly = false;
+        CandidateBatch& active() {
+            return receiversOnly ? polygons : lines;
+        }
         DamageInbox inbox;
         SmallList<std::uint32_t, 8> intersections;
         std::vector<HitShape> tests;
+        std::vector<std::uint64_t> hitWords;
         // A shot can emit a swept line and an impact polygon in the same turn.
         List<DamageSource> projectileSources;
     };
@@ -203,6 +225,7 @@ private:
     std::reference_wrapper<World> world_;
     std::reference_wrapper<EntityMap const> entities_;
     ConnectionId connectionId_;
+    Presentation presentation_;
 
     QueryBuffer queryBuffer_;
     DamageCooldowns cooldowns_;

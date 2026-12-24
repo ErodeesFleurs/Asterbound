@@ -103,6 +103,10 @@ public:
     StringList resource_names() const;
     bool is_resource(String const& resourceName) const;
     float resource(String const& resourceName) const;
+    using ActorResource = StatCollection::ActorResource;
+    float actor_resource(ActorResource resource) const {
+        return statCollection_->actor_resource(resource);
+    }
     // Returns true if the resource is strictly greater than zero
     bool resource_positive(String const& resourceName) const;
 

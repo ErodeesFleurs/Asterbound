@@ -35,7 +35,13 @@ struct DamageSource {
 
     [[nodiscard]] std::expected<bool, StarException>
     intersects_with_poly(WorldGeometry const& geometry, PolyF const& poly) const;
-    Vec2F knockback_momentum(WorldGeometry const& geometry, Vec2F const& targetCenter) const;
+    struct RadialKnockback {
+        Vec2F center;
+        float strength;
+        Vec2F momentum(WorldGeometry const& geometry, Vec2F target) const;
+    };
+    using KnockbackPlan = std::variant<Vec2F, RadialKnockback>;
+    [[nodiscard]] KnockbackPlan prepare_knockback() const;
 
     bool operator==(DamageSource const&) const = default;
 

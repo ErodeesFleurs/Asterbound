@@ -321,7 +321,7 @@ void EntityMap::spatial_change_(std::uint16_t capabilities, std::span<RectF cons
         stamp_bounds_(stamp_cells_(piece), false);
 }
 
-std::expected<std::uint64_t, StarException> EntityMap::region_revision(RectF const& bounds) {
+std::expected<std::uint64_t, StarException> EntityMap::region_revision(RectF const& bounds) const {
     auto pieces = closed_query_bounds(bounds);
     if (!pieces)
         return std::unexpected(std::move(pieces.error()));
@@ -332,6 +332,7 @@ std::expected<std::uint64_t, StarException> EntityMap::region_revision(RectF con
         cellScale_ = 1.f / float(1u << shift);
         lastCell_ = Vec2I(size.x() >> shift, size.y() >> shift);
         regionStamps_.resize((lastCell_.x() + 1) * (lastCell_.y() + 1));
+        trackingSince_ = spatialRevision_;
     }
     std::uint64_t revision = 0;
     for (auto const& piece : *pieces) {
@@ -550,13 +551,10 @@ EntityHandle EntityMap::handle(EntityId id) const {
     return entry ? entry->get().get().handle : EntityHandle{};
 }
 
-bool EntityMap::contains(EntityHandle handle) const noexcept {
-    return registry_.contains(handle);
-}
-
 bool EntityMap::contains(EntityHandle handle, Capability required) const noexcept {
-    return contains(handle) &&
-           matches_capability(registry_.slots_[handle.slot].capabilities, required);
+    if (required == Capability::Any)
+        return contains(handle);
+    return matches_capability(live_capabilities_(handle), required);
 }
 
 bool EntityMap::matches(EntityHandle handle, Entity const& entity) const noexcept {

@@ -209,23 +209,20 @@ DamageSource::intersects_with_poly(WorldGeometry const& geometry, PolyF const& t
         return false;
 }
 
-Vec2F DamageSource::knockback_momentum(WorldGeometry const& worldGeometry,
-                                       Vec2F const& targetCenter) const {
-    if (std::holds_alternative<Vec2F>(knockback)) {
-        return std::get<Vec2F>(knockback);
-    } else if (std::holds_alternative<float>(knockback)) {
-        float strength = std::get<float>(knockback);
-        if (strength != 0) {
-            if (std::holds_alternative<PolyF>(damageArea))
-                return worldGeometry.diff(targetCenter, std::get<PolyF>(damageArea).center())
-                           .normalized() *
-                       strength;
-            else if (std::holds_alternative<Line2F>(damageArea))
-                return vnorm(std::get<Line2F>(damageArea).diff()) * strength;
-        }
-    }
+Vec2F DamageSource::RadialKnockback::momentum(WorldGeometry const& geometry, Vec2F target) const {
+    return geometry.diff(target, center).normalized() * strength;
+}
 
-    return Vec2F();
+DamageSource::KnockbackPlan DamageSource::prepare_knockback() const {
+    if (auto fixed = std::get_if<Vec2F>(&knockback))
+        return *fixed;
+    if (auto strength = std::get_if<float>(&knockback); strength && *strength != 0) {
+        if (auto poly = std::get_if<PolyF>(&damageArea))
+            return RadialKnockback{poly->center(), *strength};
+        if (auto line = std::get_if<Line2F>(&damageArea))
+            return vnorm(line->diff()) * *strength;
+    }
+    return Vec2F{};
 }
 
 DamageSource& DamageSource::translate(Vec2F const& position) {

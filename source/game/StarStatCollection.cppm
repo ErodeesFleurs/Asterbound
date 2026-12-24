@@ -38,6 +38,9 @@ public:
     StringList resource_names() const;
     bool is_resource(String const& resourceName) const;
     float resource(String const& resourceName) const;
+    // Bind once after configuration. Lua and replication mutate these same rows.
+    enum class ActorResource { Health, Energy, Food };
+    float actor_resource(ActorResource resource) const;
     // Returns true if the resource is strictly greater than zero
     bool resource_positive(String const& resourceName) const;
 
@@ -132,6 +135,8 @@ private:
     // Clearing this marks the mirror current, not any peer's send version.
     bool statModifiersDirty_ = false;
     ResourceBindings resourceBindings_;
+    std::array<std::size_t, 3> actorRows_{std::dynamic_extent, std::dynamic_extent,
+                                          std::dynamic_extent};
 };
 
 }  // namespace Star

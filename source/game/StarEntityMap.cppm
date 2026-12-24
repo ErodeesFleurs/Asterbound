@@ -34,6 +34,7 @@ namespace Star {
 
 template <typename T>
 concept entity_query_target = std::is_class_v<T> && capability_castable<T, Entity>;
+class DamageManager;
 class InteractiveEntity;
 class ItemDrop;
 class World;
@@ -92,7 +93,9 @@ public:
         return registry_;
     }
     [[nodiscard]] EntityHandle handle(EntityId id) const;
-    [[nodiscard]] bool contains(EntityHandle handle) const noexcept;
+    [[nodiscard]] bool contains(EntityHandle handle) const noexcept {
+        return registry_.contains(handle);
+    }
     [[nodiscard]] bool contains(EntityHandle handle, Capability required) const noexcept;
     [[nodiscard]] bool matches(EntityHandle handle, Entity const& entity) const noexcept;
     // Acquire ownership only when the object must escape the current borrow.
@@ -115,7 +118,7 @@ public:
     }
     // For repeated queries of the same closed window. Tracking starts on
     // first use; client-only maps and unobserved worlds need no grid.
-    [[nodiscard]] std::expected<std::uint64_t, StarException> region_revision(RectF const& bounds);
+    [[nodiscard]] std::expected<std::uint64_t, StarException> region_revision(RectF const& bounds) const;
     [[nodiscard]] std::expected<void, StarException>
     for_each_live_in(RectF const& bounds, LiveCallback const& callback,
                      Capability required = Capability::Any) const;
@@ -262,6 +265,10 @@ public:
     [[nodiscard]] std::expected<List<std::shared_ptr<EntityT>>, StarException>
     at_tile(Vec2I const& pos) const;
 private:
+    friend class DamageManager;
+    std::uint16_t live_capabilities_(EntityHandle handle) const noexcept {
+        return contains(handle) ? registry_.slots_[handle.slot].capabilities : 0;
+    }
     using SlotRef = std::reference_wrapper<EntityRegistry::Slot>;
     using SpatialMap = SpatialHash2D<EntityId, float, SlotRef>;
     using EntryRef = std::reference_wrapper<SpatialMap::Entry const>;
@@ -317,9 +324,11 @@ private:
         std::uint64_t membership = 0;
         std::uint64_t motion = 0;
     };
-    std::vector<RegionStamp> regionStamps_;
-    Vec2I lastCell_;
-    float cellScale_;
+    // Owner-thread query cache. No stamp describes edits before activation.
+    mutable std::vector<RegionStamp> regionStamps_;
+    mutable std::uint64_t trackingSince_ = 0;
+    mutable Vec2I lastCell_;
+    mutable float cellScale_;
     RectI stamp_cells_(RectF const& bounds) const;
     void stamp_bounds_(RectI const& cells, bool motionOnly);
     void spatial_change_(std::uint16_t capabilities, std::span<RectF const> previous,

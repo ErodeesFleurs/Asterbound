@@ -6,6 +6,7 @@ import star.byte_array;
 import star.damage;
 import star.damage_manager;
 import star.damage_types;
+import star.line;
 import star.poly;
 import star.entity;
 import star.performance;
@@ -312,13 +313,23 @@ void benchmark_system_wave(benchmark::State& state, BenchmarkSession& session, b
     state.SetItemsProcessed(state.iterations() * count);
 }
 
-// A hundred independent cells: one receiver and nine potential emitters per
+// Independent cells: one receiver and nine potential emitters per
 // cell. Both paths use DamageManager, including team checks and group expiry.
-void benchmark_damage_density(benchmark::State& state, BenchmarkSession& session, bool filtered) {
+enum class DamageWorkload { Density, Paired, Churn, Cooldown, Battle };
+
+void benchmark_damage_density(benchmark::State& state, BenchmarkSession& session, bool filtered,
+                              DamageWorkload workload = DamageWorkload::Density) {
+    bool const battle = workload == DamageWorkload::Battle;
+    bool const churn = workload == DamageWorkload::Churn;
+    bool const cooldown = workload == DamageWorkload::Cooldown;
+    bool const paired = battle || churn || workload == DamageWorkload::Paired;
     struct Counts {
-        std::int64_t sources = 0, queries = 0, hits = 0;
-    } counts;
-    struct Participant final : Entity {
+        bool paired;
+        bool cooldown;
+        bool battle;
+        std::int64_t sources = 0, queries = 0, hits = 0, notified = 0;
+    } counts{paired, cooldown, battle};
+    struct Participant : Entity {
         Participant(Root& root, Counts& counts, bool filtered, bool receiver, bool active)
             : Entity(root),
               counts(counts),
@@ -338,6 +349,12 @@ void benchmark_damage_density(benchmark::State& state, BenchmarkSession& session
             return EntityType::Stagehand;
         }
         Vec2F position() const override {
+            if (counts.battle) {
+                auto cell = (entity_id() - 1) / 10;
+                return {float(100 + 8 * (cell % 100)), float(100 + 8 * (cell / 100))};
+            }
+            if (entity_id() == 1001)
+                return {1500, 1500};
             return {float(100 + 8 * ((entity_id() - 1) / 10)), 100};
         }
         RectF meta_bound_box() const override {
@@ -351,9 +368,20 @@ void benchmark_damage_density(benchmark::State& state, BenchmarkSession& session
             source.damageArea = PolyF(meta_bound_box());
             source.sourceEntityId = entity_id();
             source.team = get_team();
-            source.damageRepeatGroup = "pulse";
-            source.damageRepeatTimeout = 1.f / 32;
+            if (!counts.cooldown || entity_id() % 2)
+                source.damageRepeatGroup = "pulse";
+            source.damageRepeatTimeout = counts.cooldown ? 10.f : 1.f / 32;
+            if (counts.battle) {
+                source.damageType = DamageType::Damage;
+                source.damage = 3.5f;
+                source.damageSourceKind = "battle-pulse";
+            }
             List<DamageSource> sources;
+            if (counts.paired) {
+                auto sweep = source;
+                sweep.damageArea = Line2F(Vec2F(-1, -1), Vec2F(1, 1));
+                sources.push_back(std::move(sweep));
+            }
             sources.push_back(std::move(source));
             return sources;
         }
@@ -369,8 +397,41 @@ void benchmark_damage_density(benchmark::State& state, BenchmarkSession& session
             ++counts.hits;
             return {};
         }
+        float health = 256.f;
+        std::expected<List<DamageNotification>, StarException>
+        apply_damage(DamageRequest const& request) override {
+            health -= request.damage;
+            return List<DamageNotification>{{request.sourceEntityId, entity_id(), position(),
+                                             request.damage, request.damage, request.hitType,
+                                             request.damageSourceKind, "flesh"}};
+        }
+        std::expected<void, StarException>
+        damaged_other(DamageNotification const& event) override {
+            if (event.sourceEntityId != entity_id())
+                return std::unexpected(StarException("Wrong battle notification owner"));
+            ++counts.notified;
+            return {};
+        }
+        void set_awake(bool awake) {
+            set_damage_emitter(awake);
+        }
         Counts& counts;
         bool filtered, receiver, active;
+    };
+    struct ChurnReceiver final : Participant {
+        ChurnReceiver(Root& root, Counts& counts, EntityMap& map)
+            : Participant(root, counts, true, true, false), map(map) {}
+        std::expected<std::optional<HitType>, StarException>
+        query_hit(DamageSource const& source) const override {
+            // Mutate the global revision between repeated local sweeps.
+            auto distant = map.remove_entity(1001);
+            if (!distant)
+                return std::unexpected(StarException("Missing distant damage registration"));
+            if (auto added = map.add_entity(std::move(distant)); !added)
+                return std::unexpected(std::move(added.error()));
+            return Participant::query_hit(source);
+        }
+        EntityMap& map;
     };
     auto file = File::ephemeral_file(session.root.random());
     if (!file)
@@ -378,7 +439,9 @@ void benchmark_damage_density(benchmark::State& state, BenchmarkSession& session
     auto world = WorldServer::create(session.root, {2048, 2048}, std::move(*file));
     if (!world)
         return session.fail(state, world.error());
-    EntityMap map({2048, 2048}, 1, 1000);
+    int cells = battle ? 800 : 100;
+    int population = cells * 10 + int(churn);
+    EntityMap map({2048, 2048}, 1, population);
     auto cleanup = make_scope_exit([&] {
         for (auto id : map.entity_ids())
             if (auto result = map.remove_entity(id)->uninit(); !result)
@@ -386,21 +449,100 @@ void benchmark_damage_density(benchmark::State& state, BenchmarkSession& session
         if (auto result = (*world)->close(); !result)
             session.fail(state, result.error());
     });
-    auto emitters = state.range(0) * 10;
-    for (EntityId id = 1; id <= 1000; ++id) {
+    auto emitters = state.range(0) * cells / 10;
+    std::vector<std::reference_wrapper<Participant>> sleepers, victims;
+    for (EntityId id = 1; id <= population; ++id) {
         auto lane = (id - 1) % 10;
-        bool active = lane && (lane - 1) * 100 + (id - 1) / 10 < emitters;
-        auto entity = std::make_shared<Participant>(session.root, counts, filtered, !lane, active);
+        bool active = lane && (lane - 1) * cells + (id - 1) / 10 < emitters;
+        std::shared_ptr<Participant> entity;
+        if (churn && !lane && id != 1001)
+            entity = std::make_shared<ChurnReceiver>(session.root, counts, map);
+        else
+            entity = std::make_shared<Participant>(session.root, counts, filtered, !lane, active);
+        if (cooldown && active)
+            sleepers.emplace_back(*entity);
+        if (battle) {
+            // damaged_other resolves the attacker through World::entity.
+            if (!lane)
+                victims.emplace_back(*entity);
+            if (auto added = (*world)->add_entity(entity, id); !added)
+                return session.fail(state, added.error());
+            continue;
+        }
         if (auto init = entity->init(**world, id, EntityMode::Master); !init)
             return session.fail(state, init.error());
         if (auto added = map.add_entity(entity); !added)
             return session.fail(state, added.error());
     }
+    if (battle) {
+        DamageManager manager(**world, WorldReplayAccess::entities(**world), SERVER_CONNECTION_ID,
+                              DamageManager::Presentation::None);
+        std::vector<int> lastHit(cells, -1);
+        int tick = 0;
+        for (auto _ : state) {
+            if (auto result = manager.update(1.f / 64); !result)
+                return session.fail(state, result.error());
+            auto events = manager.pull_remote_damage_notifications();
+            auto expected = (tick % 2 == 0) ? victims.size() : 0;
+            if (events.size() != expected || manager.has_pending_notifications() ||
+                !manager.pull_remote_hit_requests().empty() ||
+                !manager.pull_remote_damage_requests().empty())
+                return session.fail(state, "Unexpected battle delivery");
+            for (auto const& remote : events) {
+                auto const& event = remote.damageNotification;
+                auto id = event.targetEntityId;
+                if (id < 1 || id > population || (id - 1) % 10 ||
+                    event.sourceEntityId != remote.sourceEntityId ||
+                    remote.sourceEntityId <= id || remote.sourceEntityId > id + 9 ||
+                    event.damageDealt != 3.5f || event.healthLost != 3.5f ||
+                    event.hitType != HitType::Hit || event.damageSourceKind != "battle-pulse" ||
+                    event.targetMaterialKind != "flesh" || lastHit[id / 10] == tick)
+                    return session.fail(state, "Invalid or duplicate battle event");
+                lastHit[id / 10] = tick;
+            }
+            ++tick;
+        }
+        auto pulses = (tick + 1) / 2;
+        if (counts.hits != pulses * cells || counts.notified != counts.hits ||
+            counts.queries != tick * emitters * 2)
+            return session.fail(state, "Incorrect battle callbacks");
+        for (auto victim : victims)
+            if (victim.get().health != 256.f - pulses * 3.5f)
+                return session.fail(state, "Incorrect battle health");
+        state.counters["queries"] = double(counts.queries) / tick;
+        state.counters["notifications"] = double(counts.notified) / tick;
+        return;
+    }
     DamageManager manager(**world, map, SERVER_CONNECTION_ID);
+    if (cooldown) {
+        if (auto result = manager.update(0); !result)
+            return session.fail(state, result.error());
+        // Five implicit pairs and one shared group in each of 100 cells.
+        if (counts.hits != 600 || counts.queries != 900)
+            return session.fail(state, "Unexpected initial cooldown population");
+        for (auto emitter : sleepers)
+            emitter.get().set_awake(false);
+    }
     for (auto _ : state)
         if (auto result = manager.update(1.f / 64); !result)
             return session.fail(state, result.error());
-    if (counts.queries != state.iterations() * emitters ||
+    if (cooldown) {
+        if (counts.hits != 600 || counts.queries != 900)
+            return session.fail(state, "Sleeping emitter was queried");
+        for (auto emitter : sleepers)
+            emitter.get().set_awake(true);
+        if (auto result = manager.update(1.f); !result)
+            return session.fail(state, result.error());
+        if (counts.queries != 1800 || counts.hits != 600)
+            return session.fail(state, "Cooldown expired early");
+        if (auto result = manager.update(1.f); !result)
+            return session.fail(state, result.error());
+        if (counts.queries != 2700 || counts.hits != 1200)
+            return session.fail(state, "Cooldown did not expire");
+        state.counters["cooldowns"] = 600;
+        return;
+    }
+    if (counts.queries != state.iterations() * emitters * (paired ? 2 : 1) ||
         counts.hits != ((state.iterations() + 1) / 2) * std::min<std::int64_t>(100, emitters))
         return session.fail(state, "Unexpected damage query or cooldown count");
     state.counters["sources"] = double(counts.sources) / state.iterations();
@@ -2895,6 +3037,21 @@ int main(int argc, char** argv) {
             ->Arg(10)
             ->Arg(50)
             ->Iterations(64);
+    for (bool filtered : {false, true})
+        benchmark::RegisterBenchmark(
+            filtered ? "Game/DamageBattle/Filtered" : "Game/DamageBattle/Exhaustive",
+            [&, filtered](benchmark::State& state) {
+                benchmark_damage_density(state, session, filtered, DamageWorkload::Battle);
+            })->Arg(10)->Arg(90)->Iterations(64);
+    benchmark::RegisterBenchmark("Game/DamageCooldown/Idle", [&](benchmark::State& state) {
+        benchmark_damage_density(state, session, true, DamageWorkload::Cooldown);
+    })->Arg(90)->Iterations(512);
+    benchmark::RegisterBenchmark("Game/DamageRegion/Churn", [&](benchmark::State& state) {
+        benchmark_damage_density(state, session, true, DamageWorkload::Churn);
+    })->Arg(50)->Iterations(64);
+    benchmark::RegisterBenchmark("Game/DamageDensity/Paired", [&](benchmark::State& state) {
+        benchmark_damage_density(state, session, true, DamageWorkload::Paired);
+    })->Arg(10)->Arg(50)->Iterations(64);
     for (bool force : {false, true})
         benchmark::RegisterBenchmark(force ? "Game/TileFootprint/Rescan"
                                            : "Game/TileFootprint/Tracked",

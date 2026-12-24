@@ -521,12 +521,21 @@ WorldServer::WorldReplication::queue_damage(DamageManager& damage) {
             std::make_shared<DamageRequestPacket>(std::move(remoteDamageRequest)));
     }
 
-    for (auto const& remoteDamageNotification : damage.pull_remote_damage_notifications()) {
+    for (auto& notification : damage.pull_remote_damage_notifications()) {
+        // Each connection owns its packet. Defer one destination so the last
+        // recipient can take the original payload after all visibility checks.
+        std::optional<std::reference_wrapper<ClientInfo>> last;
         for (auto const& pair : clients) {
-            if (pair.second->needs_damage_notification(remoteDamageNotification))
-                pair.second->outgoingPackets.push_back(
-                    std::make_shared<DamageNotificationPacket>(remoteDamageNotification));
+            if (!pair.second->needs_damage_notification(notification))
+                continue;
+            if (last)
+                last->get().outgoingPackets.push_back(
+                    std::make_shared<DamageNotificationPacket>(notification));
+            last = std::ref(*pair.second);
         }
+        if (last)
+            last->get().outgoingPackets.push_back(
+                std::make_shared<DamageNotificationPacket>(std::move(notification)));
     }
     return {};
 }
