@@ -76,7 +76,7 @@ WorldServerThread::~WorldServerThread() {
 std::expected<void, StarException>
 WorldServerThread::record_error_(StarException const& error) const {
     errorOccurred_ = true;
-    Performance::Span diagnostic(Performance::Metric::WorldDiagnostic);
+    performance::Span diagnostic(performance::Metric::WorldDiagnostic);
     auto logged = actor_.services().logger.error_exception("WorldServerThread error",
                                                            ExceptionDiagnostic(error));
     if (!logged)
@@ -401,7 +401,7 @@ std::optional<OwnerScheduler> WorldServerThread::simulation_scheduler() const {
 std::expected<void, StarException> WorldServerThread::run() {
     auto result = run_loop_();
     {
-        Performance::Span drain(Performance::Metric::WorldDrain);
+        performance::Span drain(performance::Metric::WorldDrain);
         if (auto drained = actor_.retire(false); !drained) {
             if (result)
                 result = std::move(drained);

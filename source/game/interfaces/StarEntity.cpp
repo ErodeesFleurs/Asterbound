@@ -622,6 +622,9 @@ void Entity::set_keep_alive(bool keepAlive) {
 }
 
 void Entity::set_unique_id(std::optional<String> uniqueId) {
+    if (uniqueId_ == uniqueId)
+        return;
+    ++uniqueIdVersion_;
     uniqueId_ = std::move(uniqueId);
 }
 

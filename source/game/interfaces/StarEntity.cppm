@@ -190,6 +190,15 @@ public:
     // all top-level spatial queries.
     virtual RectF meta_bound_box() const = 0;
 
+    // Zero requests a full refresh. Opt in only when every change to position
+    // or local bounds (including network writes) advances this revision.
+    virtual std::uint64_t spatial_version() const noexcept {
+        return 0;
+    }
+    std::uint64_t unique_id_version() const noexcept {
+        return uniqueIdVersion_;
+    }
+
     // By default returns a null rect, if non-null, it defines the area around
     // this entity where it is likely for the entity to physically collide with
     // collision geometry.
@@ -365,6 +374,7 @@ private:
     bool persistent_;
     bool keepAlive_;
     std::optional<String> uniqueId_;
+    std::uint64_t uniqueIdVersion_ = 0;
     std::optional<std::reference_wrapper<World>> world_;
     DamageState damageState_;
     std::uint64_t presentationEpoch_ = 0;

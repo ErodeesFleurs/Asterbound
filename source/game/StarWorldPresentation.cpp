@@ -597,7 +597,7 @@ std::expected<void, StarException> WorldClient::collect_entity_events_(
     TickEntitySet retiring(toRemove);
     std::size_t deferred = 0;
     auto report = make_scope_exit(
-        [&] { Performance::counter(Performance::Metric::EventDeferred, deferred); });
+        [&] { performance::counter(performance::Metric::EventDeferred, deferred); });
     // Entity events are born at this completed tick's state. Unlike weather,
     // they must not integrate/age for the timestep that produced their birth.
     return worldState_.entities->for_each_live(

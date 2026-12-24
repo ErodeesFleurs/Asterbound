@@ -7,8 +7,8 @@ import star.performance;
 namespace Star {
 
 static inline void count_allocation() noexcept {
-    if (Performance::enabled) [[unlikely]]
-        ++Performance::allocations;
+    if (performance::ENABLED) [[unlikely]]
+        ++performance::gAllocations;
 }
 
 static void* reallocate(void* ptr, std::size_t size) noexcept {

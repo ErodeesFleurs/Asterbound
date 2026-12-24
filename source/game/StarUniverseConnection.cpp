@@ -730,7 +730,7 @@ UniverseConnectionServer::submit_packets_(ConnectionId clientId, Connection& con
                        socketPending + connection.preparedBytes, batch->reservedBytes));
     }
     connection.preparedBytes += batch->reservedBytes;
-    Performance::counter(Performance::Metric::PendingBytes,
+    performance::counter(performance::Metric::PendingBytes,
                          connection.preparedBytes + socketPending, clientId);
     connection.preparedQueue.push_back(std::move(*batch));
     return {};

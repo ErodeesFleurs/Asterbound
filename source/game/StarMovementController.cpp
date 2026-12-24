@@ -889,8 +889,8 @@ std::expected<void, StarException> MovementController::tick_master(float dt) {
             clearContacts();
         };
         static thread_local std::uint32_t sequence = 0;
-        if (Performance::enabled && sequence++ % 2053 == 0) [[unlikely]] {
-            Performance::Span timing(Performance::Metric::FlightPublish);
+        if (performance::ENABLED && sequence++ % 2053 == 0) [[unlikely]] {
+            performance::Span timing(performance::Metric::FlightPublish);
             publish();
         } else {
             publish();

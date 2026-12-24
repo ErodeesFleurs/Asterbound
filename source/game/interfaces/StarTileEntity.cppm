@@ -77,6 +77,10 @@ public:
 
     TileEntity();
 
+    std::uint64_t spatial_version() const noexcept override {
+        return tracked_ ? geometry_.version() : 0;
+    }
+
     // The display history observes geometry independently of server publication.
     std::optional<std::reference_wrapper<EntityChanges const>> tracked_geometry() const& {
         if (tracked_)

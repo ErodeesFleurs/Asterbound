@@ -228,6 +228,7 @@ stress_benchmarks -bootconfig "$BOOT" \
 | Storage or simulation? | `Game/Components/`, `Game/Motion/` vs `Stress/World/LongEntityTick/10000/` | Projection cost is not server tick or rendered frame time. |
 | Parallel flight? | `Stress/World/FlightWave/10000/{1,4}` | Accelerated projectiles, same plan with one or four budget lanes. Compare final `positions` and accepted plan counts before timing; `EntityTickScalar` disables planning instead. |
 | Dense scripted worlds? | `Stress/World/Villagers/64`, `City`, `Factory/{64,128}` | 32 startup ticks excluded, then 240 server updates. No player, TCP, or rendering. Use the dedicated scene settings below. |
+| Static, changing or drop-heavy worlds? | `Stress/World/{Building,BuildingChurn,Drops}/{256,1024}` | Same warmup and tick count. Churn includes replacements before each timed update; the simulation trace starts after replacement. Check live populations and replacement counts. |
 | Native projectile execution? | `Game/ProjectileTick/{Callback,Native}/{0,8}` | 512 scriptless masters at initial speed 0 or 8, 64 ordered updates through expiry selection. Includes movement and spatial publication, not damage resolution, destruction or rendering. |
 | Entity activity filtering? | `Game/Activity/Exhaustive` vs `Indexed` at the same entity and queued death counts. Compare ordered digests, damage and event counts first. | Synthetic mixed capabilities, including index construction; not a full world tick. |
 | Actor perception? | `Game/ActorPerception/{Exhaustive,Indexed}/{8,64}` | Repeated spatial window over 128 monsters and projectiles; compare ordered actor IDs before timing. The smaller actor set fits the neighborhood cache. Excludes Lua selectors and pathfinding. |
@@ -260,6 +261,21 @@ when changing scheduling. Validate ordering and cancellation before timing.
 For a real session, use [runtime measurements](#runtime-performance-evidence).
 
 ### Simulation traces and offline replay
+
+Each world tick emits owner-thread work counters with a `step` field, including
+partial work on failure. Group by thread and tick boundary, not step alone.
+`entity.visited` counts live update entries, `entity.updated` object callbacks,
+and `entity.native_updates` native flights (`entity.native` remains a duration).
+`entity.fallback` is the subset of server projectile callbacks outside native runs.
+`spatial.checked` counts geometry checks after skipping unchanged tracked bounds
+(identity-only updates do not count) and `spatial.changed` successful primary
+index moves, excluding births and removals. `activity.woken` counts registered
+zero-to-nonzero velocity transitions, not unique actors or script wakeups.
+`view.rebuild` counts live membership view rebuilds, including worker results.
+`component.lookups` counts registry `get` attempts including misses, not dense joins.
+`replication.candidates` counts server visits per recipient or client visits across
+both creation and delta scans, not packets. Nested ticks have their own counters.
+Use separate trace and untraced runs; long traces may retain only a suffix.
 
 `damage.candidates` and `events.candidates` count eligible registrations at
 the start of each pass. The corresponding `.skipped` counters count exclusions

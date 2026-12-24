@@ -128,7 +128,7 @@ struct WorldStorage::PrefetchState {
         std::chrono::steady_clock::duration decodeTime{};
         void retire() {
             if (stop.request_stop())
-                Performance::counter(Performance::Metric::PrefetchCancelled, 1);
+                performance::counter(performance::Metric::PrefetchCancelled, 1);
         }
         std::optional<TileSectorStore> tiles;
         std::atomic<bool> done = false;
@@ -215,7 +215,7 @@ struct WorldStorage::SaveState {
         });
     }
 
-    using M = Performance::Metric;
+    using M = performance::Metric;
     struct Image {
         SectorGenerationLevel level = SectorGenerationLevel::None;
         std::vector<ServerTile::Snapshot> tiles;
@@ -227,7 +227,7 @@ struct WorldStorage::SaveState {
             return tiles.size() * sizeof(ServerTile::Snapshot) + raw.size() + indexBytes;
         }
         [[nodiscard]] TaskResult<ByteArray> encode(std::stop_token stop) const {
-            Performance::Span span(M::SaveEncode);
+            performance::Span span(M::SaveEncode);
             if (tiles.empty())
                 return compress(raw);
             DataStreamBuffer stream;
@@ -313,22 +313,22 @@ struct WorldStorage::SaveState {
         batchBytes = 0;
         memory.resize(cachedBytes);
     }
-    static Performance::Metric clean_metric(StoreType type) {
+    static performance::Metric clean_metric(StoreType type) {
         return type == StoreType::TileSector     ? M::SaveCleanTiles
                : type == StoreType::EntitySector ? M::SaveCleanEntities
                                                  : M::SaveCleanMetadata;
     }
     void skip(StoreType type) {
-        if (Performance::enabled)
+        if (performance::ENABLED)
             ++skipped[static_cast<std::size_t>(type)];
     }
     void report_skipped() {
-        if (Performance::enabled) {
+        if (performance::ENABLED) {
             for (auto type :
                  {StoreType::Metadata, StoreType::TileSector, StoreType::EntitySector}) {
                 auto count = std::exchange(skipped[static_cast<std::size_t>(type)], 0);
                 if (count)
-                    Performance::counter(clean_metric(type), count, revision);
+                    performance::counter(clean_metric(type), count, revision);
             }
         }
     }
@@ -419,7 +419,7 @@ struct WorldStorage::SaveState {
         if (!io)
             io.emplace(*disk);
         report_skipped();
-        Performance::counter(M::SaveSnapshotBytes, batchBytes, revision);
+        performance::counter(M::SaveSnapshotBytes, batchBytes, revision);
         std::vector<Task<void>> work;
         // Coarsen submissions under pressure without serializing a whole
         // world's compression behind a single worker. Keep input error order.
@@ -444,7 +444,7 @@ struct WorldStorage::SaveState {
         }
         auto write = [this, &owner, commit](std::stop_token stop) -> TaskResult<void> {
             {
-                Performance::Span span(M::SaveWrite);
+                performance::Span span(M::SaveWrite);
                 for (auto const& record : records) {
                     if (stop.stop_requested())
                         return std::unexpected(TaskStopped{});
@@ -460,7 +460,7 @@ struct WorldStorage::SaveState {
                 }
             }
             if (commit) {
-                Performance::Span span(M::SaveCommit);
+                performance::Span span(M::SaveCommit);
                 if (auto result = owner.db_.commit(); !result)
                     return std::unexpected(std::move(result.error()));
             }
@@ -930,7 +930,7 @@ WorldStorage::take_prefetched_tile_sector_(Sector sector, std::uint64_t publicat
         if (slot->publication != publication || slot->phase() != PrefetchState::Phase::Ready) {
             using Read = PrefetchState::Request::Read;
             if (slot->read.exchange(Read::Superseded) == Read::Issued)
-                Performance::counter(Performance::Metric::PrefetchDuplicate, 1);
+                performance::counter(performance::Metric::PrefetchDuplicate, 1);
             prefetch_->observe(false);
             cancel_prefetch_(sector);
             return {};
@@ -939,7 +939,7 @@ WorldStorage::take_prefetched_tile_sector_(Sector sector, std::uint64_t publicat
         bool hit = request->tiles.has_value();
         prefetch_->observe(hit, request->decodeTime);
         if (!hit && request->read.load() == PrefetchState::Request::Read::Issued)
-            Performance::counter(Performance::Metric::PrefetchDuplicate, 1);
+            performance::counter(performance::Metric::PrefetchDuplicate, 1);
         return std::move(request->tiles);
     }
     return {};
@@ -1231,12 +1231,12 @@ WorldStorage::tick(float dt, std::optional<std::reference_wrapper<String const>>
         if (generationQueue_.empty() || resident + pending >= prefetch_->residentBudget ||
             pressure.storage_pressure())
             prefetch_->reconcile({}, resources.content.publication());
-        if (Performance::enabled) {
-            using M = Performance::Metric;
-            Performance::counter(M::ResidentTileBytes, resident);
-            Performance::counter(M::PendingTileSaveBytes, pending);
-            Performance::counter(M::ResidentEntities, entityMap_->size());
-            Performance::counter(M::PrefetchReservedBytes,
+        if (performance::ENABLED) {
+            using M = performance::Metric;
+            performance::counter(M::ResidentTileBytes, resident);
+            performance::counter(M::PendingTileSaveBytes, pending);
+            performance::counter(M::ResidentEntities, entityMap_->size());
+            performance::counter(M::PrefetchReservedBytes,
                                  std::ranges::count_if(prefetch_->slots, [](auto const& slot) {
                                      return bool(slot);
                                  }) * PrefetchState::SLOT_BYTES);
@@ -1459,7 +1459,7 @@ std::expected<void, StarException> WorldStorage::unload_all(bool force) {
 std::expected<void, StarException> WorldStorage::await_save_() {
     if (!saves_->active)
         return {};
-    Performance::Span wait(Performance::Metric::SaveWait);
+    performance::Span wait(performance::Metric::SaveWait);
     if (auto result = saves_->active->get(); !result)
         return result;
     saves_->active.reset();
@@ -1473,7 +1473,7 @@ WorldStorage::request_save(std::optional<VersionedJson> metadata) {
         saves_->again = true;
         if (metadata)
             saves_->nextMetadata = std::move(metadata);
-        Performance::counter(Performance::Metric::SaveCoalesced, 1);
+        performance::counter(performance::Metric::SaveCoalesced, 1);
         return {};
     }
     if (auto saved = sync_sectors_(true, std::move(metadata)); !saved)
@@ -1495,17 +1495,17 @@ std::expected<bool, StarException> WorldStorage::poll_save() {
 
 std::expected<void, StarException>
 WorldStorage::write_changed_(StoreType type, ByteArray const& key, ByteArray const& data) {
-    Performance::counter(Performance::Metric::SaveEncodedBytes, data.size());
+    performance::counter(performance::Metric::SaveEncodedBytes, data.size());
     auto previous = db_.find(key);
     if (!previous)
         return std::unexpected(std::move(previous.error()));
     if (*previous && **previous == data) {
-        Performance::counter(SaveState::clean_metric(type), 1);
+        performance::counter(SaveState::clean_metric(type), 1);
         return {};
     }
     if (auto written = db_.insert(key, data); !written)
         return std::unexpected(std::move(written.error()));
-    Performance::counter(Performance::Metric::SaveInsertedBytes, data.size());
+    performance::counter(performance::Metric::SaveInsertedBytes, data.size());
     return {};
 }
 
@@ -1522,7 +1522,7 @@ WorldStorage::sync_sectors_(bool background, std::optional<VersionedJson> metada
         metadata = std::move(state.nextMetadata);
     state.nextMetadata.reset();
     auto capture = [&]() -> std::expected<void, StarException> {
-        Performance::Span span(Performance::Metric::SaveCapture);
+        performance::Span span(performance::Metric::SaveCapture);
         auto binding = services_.content.pin();
         SectorResources resources{binding.snapshot()};
         if (metadata) {
@@ -1545,7 +1545,7 @@ WorldStorage::sync_sectors_(bool background, std::optional<VersionedJson> metada
         }
         for (auto const& sector : state.orderedSectors) {
             if (state.batchBytes >= state.budget) {
-                Performance::counter(Performance::Metric::SaveSpill, 1);
+                performance::counter(performance::Metric::SaveSpill, 1);
                 if (auto staged = state.submit(*this, false); !staged)
                     return staged;
                 if (auto drained = await_save_(); !drained)
@@ -1616,7 +1616,7 @@ void WorldStorage::discard_pending_saves_() {
 std::expected<void, StarException> WorldStorage::sync() {
     auto result = sync_sectors_(false, std::nullopt);
     if (result) {
-        Performance::Span span(Performance::Metric::SaveCommit);
+        performance::Span span(performance::Metric::SaveCommit);
         result = db_.commit();
     }
     if (!result)
@@ -2002,7 +2002,7 @@ std::expected<ByteArray, StarException> WorldStorage::tile_sector_key_(Sector co
 
 std::expected<WorldStorage::TileSectorStore, StarException>
 WorldStorage::read_tile_sector_(SectorResources& resources, ByteArray const& data) {
-    Performance::Span decode(Performance::Metric::SectorDecode);
+    performance::Span decode(performance::Metric::SectorDecode);
     // Validate both ID spaces and their replacements against one publication.
     if (!resources.tiles) {
         auto loaded = resources.content.snapshot<MaterialDatabase, LiquidsDatabase>();
@@ -2088,7 +2088,7 @@ WorldStorage::read_tile_sector_(SectorResources& resources, ByteArray const& dat
 std::expected<void, StarException>
 WorldStorage::store_tile_sector_(Sector const& sector, SectorGenerationLevel generationLevel,
                                  std::unique_ptr<TileArray> tiles) {
-    Performance::Span span(Performance::Metric::Save);
+    performance::Span span(performance::Metric::Save);
     if (!tiles)
         return std::unexpected(
             StarException(WorldStorageException("Cannot store an unloaded tile sector")));
@@ -2340,7 +2340,7 @@ std::expected<std::pair<bool, std::size_t>, StarException>
 WorldStorage::generate_sector_to_level_(SectorResources& resources, Sector const& sector,
                                         SectorGenerationLevel targetGenerationLevel,
                                         std::size_t sectorGenerationLevelLimit) {
-    Performance::Span span(Performance::Metric::Generate);
+    performance::Span span(performance::Metric::Generate);
     if (!tileArray_->sector_valid(sector))
         return std::pair<bool, std::size_t>{false, 0};
 
@@ -2424,7 +2424,7 @@ WorldStorage::generate_sector_to_level_(SectorResources& resources, Sector const
 std::expected<void, StarException>
 WorldStorage::load_sector_to_level_(SectorResources& resources, Sector const& sector,
                                     SectorLoadLevel targetLoadLevel) {
-    Performance::Span span(Performance::Metric::Load);
+    performance::Span span(performance::Metric::Load);
     if (!tileArray_->sector_valid(sector))
         return {};
     auto& metadata = sectorMetadata_[sector];
@@ -2436,7 +2436,7 @@ WorldStorage::load_sector_to_level_(SectorResources& resources, Sector const& se
         return flushed;
     if (auto loaded = resources.load_factory(); !loaded)
         return std::unexpected(std::move(loaded.error()));
-    Performance::Span activation(Performance::Metric::SectorActivation);
+    performance::Span activation(performance::Metric::SectorActivation);
     auto metadatatimeToLiveResult1 = randomized_sector_ttl_();
     if (!metadatatimeToLiveResult1)
         return std::unexpected(std::move(metadatatimeToLiveResult1.error()));
@@ -2462,8 +2462,8 @@ WorldStorage::load_sector_to_level_(SectorResources& resources, Sector const& se
         if (currentLoad == SectorLoadLevel::Tiles) {
             std::optional<TileSectorStore> prefetched =
                 take_prefetched_tile_sector_(sector, resources.content.publication());
-            Performance::counter(prefetched ? Performance::Metric::PrefetchHit
-                                            : Performance::Metric::PrefetchMiss,
+            performance::counter(prefetched ? performance::Metric::PrefetchHit
+                                            : performance::Metric::PrefetchMiss,
                                  1);
             if (prefetched) {
                 tileArray_->load_sector(sector, std::move(prefetched->tiles));

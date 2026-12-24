@@ -91,6 +91,9 @@ public:
 
     Vec2F position() const override;
     RectF meta_bound_box() const override;
+    std::uint64_t spatial_version() const noexcept override {
+        return movementController_->position_version();
+    }
 
     Vec2F velocity() const;
 

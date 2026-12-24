@@ -276,15 +276,15 @@ std::expected<void, StarException> WorkerPool::WorkerThread::run() {
     for (;;) {
         if (parent.pendingWork_.empty()) {
             auto const idle =
-                Performance::enabled ? Performance::Clock::now() : Performance::Clock::time_point{};
+                performance::ENABLED ? performance::Clock::now() : performance::Clock::time_point{};
             parent.workCondition_.wait(workLock, [&] {
                 return !parent.pendingWork_.empty() || stopToken.stop_requested();
             });
-            if (Performance::enabled) {
-                auto const awake = Performance::Clock::now();
-                Performance::duration(Performance::Metric::WorkerIdle, idle, awake);
+            if (performance::ENABLED) {
+                auto const awake = performance::Clock::now();
+                performance::duration(performance::Metric::WorkerIdle, idle, awake);
                 if (!parent.pendingWork_.empty() && parent.published_ >= idle)
-                    Performance::duration(Performance::Metric::Wake, parent.published_, awake);
+                    performance::duration(performance::Metric::Wake, parent.published_, awake);
             }
         }
         if (stopToken.stop_requested())
@@ -312,8 +312,8 @@ void WorkerPool::queue_work_(QueuedWork work) {
         // Each previously queued job already reserved a wakeup or a busy lane.
         bool const notify = runningWorkers_ + pendingWork_.size() < workerThreads_.size();
         pendingWork_.push_back(std::move(work));
-        if (notify && pendingWork_.size() == 1 && Performance::enabled) [[unlikely]]
-            published_ = Performance::Clock::now();
+        if (notify && pendingWork_.size() == 1 && performance::ENABLED) [[unlikely]]
+            published_ = performance::Clock::now();
         workLock.unlock();
         if (notify)
             workCondition_.notify_one();

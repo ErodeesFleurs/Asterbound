@@ -91,7 +91,7 @@ struct ThreadImpl final : NativeThread {
     }
 
     static void report_failure(String const& name, ExceptionDiagnostic const& failure) {
-        Performance::Span diagnostic(Performance::Metric::ThreadDiagnostic);
+        performance::Span diagnostic(performance::Metric::ThreadDiagnostic);
         EmergencyLog::error("Thread {} failed: {}", name, Star::output_exception(failure, true));
     }
 

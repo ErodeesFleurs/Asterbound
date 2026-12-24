@@ -1,4 +1,5 @@
 import std;
+import star.performance;
 import star.format;
 import star.logging;
 import star.json;
@@ -357,6 +358,8 @@ std::expected<void, StarException> WorldClient::ClientReplication::queue_updates
     Births births{content, {}};
     auto created =
         scene.entities->for_all_entities([this, &births](std::shared_ptr<Entity> const& entity) {
+            if (performance::ENABLED)
+                ++performance::gEntityWork.candidates;
             return notify_create(entity, births);
         });
     if (!created)
@@ -369,6 +372,8 @@ std::expected<void, StarException> WorldClient::ClientReplication::queue_updates
         auto result210 = scene.entities->for_all_entities(
             [&, &self = *this](
                 std::shared_ptr<Entity> const& entity) -> std::expected<void, StarException> {
+                if (performance::ENABLED)
+                    ++performance::gEntityWork.candidates;
                 if (auto version = self.masterEntitiesNetVersion_.find_ref(entity->entity_id())) {
                     auto result209 = entity->write_net_state(version->get(), netRules);
                     if (!result209)

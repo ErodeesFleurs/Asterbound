@@ -5,6 +5,7 @@ import star.entity;
 import star.format;
 import star.game_types;
 import star.motion_storage;
+import star.performance;
 import star.simulation_boundary;
 import star.simulation_batches;
 import star.type_identity;
@@ -174,6 +175,8 @@ public:
 
     template <entity_component T, typename Self>
     [[nodiscard]] auto get(this Self& self, EntityHandle handle) {
+        if (performance::ENABLED)
+            ++performance::gEntityWork.lookups;
         using Value = std::conditional_t<std::is_const_v<Self>, T const, T>;
         using Result = std::optional<std::reference_wrapper<Value>>;
         if (auto pool = self.template pool_<T>()) {
@@ -303,18 +306,18 @@ public:
 
     // One sink consumes the velocity mask. The join may only run pure work:
     // motion rows, revisions and activity words are frozen until it returns.
-    template <entity_component T, float T::* Speed, typename Join = std::nullptr_t>
+    template <entity_component T, float T::* speed, typename Join = std::nullptr_t>
     [[nodiscard]] std::expected<void, StarException> project_speeds(Join join = nullptr) & {
         auto found = pool_<T>();
         if (!found)
             return {};
         auto& pool = found->get();
         pool.projectsVelocity = true;
-        auto publish = [&](std::size_t row, float speed) {
+        auto publish = [&](std::size_t row, float fSpeed) {
             auto index = pool.index(motion_.handles_[row]);
             if (index == NONE)
                 return;
-            pool.values[index].*Speed = speed;
+            pool.values[index].*speed = fSpeed;
             motion_.revisions_[row].mask &= ~std::to_underlying(MotionChange::Velocity);
             motion_.activity_[row / 64].velocity &= ~MotionStorage::bit_(row);
         };
@@ -328,7 +331,7 @@ public:
                                                                   std::size_t end, std::size_t)
                 -> std::expected<void, StarException> {
                 project_speeds_(motion, first, end,
-                                [&](std::size_t row, float speed) { output[row] = speed; });
+                                [&](std::size_t row, float fSpeed) { output[row] = fSpeed; });
                 return {};
             };
             if (auto result = join(words, project); !result)
@@ -343,14 +346,14 @@ public:
         return {};
     }
 
-    template <entity_component T, float T::* Speed>
+    template <entity_component T, float T::* speed>
     void refresh_speeds(SimulationBatches batches = {}) & {
         if (dense_speeds(batches) &&
-            project_speeds<T, Speed>([&](std::size_t words, auto& project) {
+            project_speeds<T, speed>([&](std::size_t words, auto& project) {
                 return batches.run(words, SPEED_GRAIN, project);
             }))
             return;
-        (void)project_speeds<T, Speed>();
+        (void)project_speeds<T, speed>();
     }
 
     template <entity_component... T>

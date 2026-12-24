@@ -173,7 +173,7 @@ private:
     // world accounts for them even before the workers wake up.
     template <typename Run>
     std::size_t admit_batch_(std::size_t requested, Run& run, bool sharedWorld,
-                             Performance::Clock::time_point& published) {
+                             performance::Clock::time_point& published) {
         std::unique_lock lock(workMutex_);
         auto occupied = runningWorkers_ + pendingWork_.size();
         if (!acceptingWork_ || occupied >= workerThreads_.size())
@@ -189,8 +189,8 @@ private:
                 run(i, lanes, std::move(error));
             });
         }
-        if (Performance::enabled) {
-            published = Performance::Clock::now();
+        if (performance::ENABLED) {
+            published = performance::Clock::now();
             if (lanes == pendingWork_.size())
                 published_ = published;
         }
@@ -227,7 +227,7 @@ private:
     std::vector<std::unique_ptr<WorkerThread>> workerThreads_;
     mutable std::mutex workMutex_;
     std::condition_variable workCondition_;
-    Performance::Clock::time_point published_{};
+    performance::Clock::time_point published_{};
     std::deque<QueuedWork> pendingWork_;
     std::size_t runningWorkers_ = 0;
     bool acceptingWork_ = true;

@@ -1,6 +1,7 @@
 module;
 import std;
 import star.simulation_boundary;
+import star.performance;
 import star.simulation_batches;
 import star.format;
 import star.poly;
@@ -298,34 +299,34 @@ public:
     std::span<MotionRevision const> revisions() const& {
         return revisions_;
     }
-    template <MotionScalar Field>
-    requires(Field < MotionScalar::Count)
+    template <MotionScalar field>
+    requires(field < MotionScalar::Count)
     auto column() const& {
-        if constexpr (Field >= MotionScalar::Left)
+        if constexpr (field >= MotionScalar::Left)
             refresh_bounds_();
         return std::views::iota(std::size_t{}, rows_.size()) |
                std::views::transform([this](std::size_t i) -> float const& {
-                   return tile_(i).scalars[std::to_underlying(Field)][i % 64];
+                   return tile_(i).scalars[std::to_underlying(field)][i % 64];
                });
     }
-    template <MotionFlag Field>
-    requires(Field < MotionFlag::Count)
+    template <MotionFlag field>
+    requires(field < MotionFlag::Count)
     auto column() const& {
         return std::views::iota(std::size_t{}, rows_.size()) |
                std::views::transform([this](std::size_t i) {
-                   return tile_(i).flags[std::to_underlying(Field)][i % 64].value;
+                   return tile_(i).flags[std::to_underlying(field)][i % 64].value;
                });
     }
 
-    template <MotionScalar... Fields, typename Visit>
-    requires(sizeof...(Fields) > 0 && ((Fields < MotionScalar::Count) && ...))
+    template <MotionScalar... fields, typename Visit>
+    requires(sizeof...(fields) > 0 && ((fields < MotionScalar::Count) && ...))
     void each_chunk(Visit&& visit) const& {
-        if constexpr (((Fields >= MotionScalar::Left) || ...))
+        if constexpr (((fields >= MotionScalar::Left) || ...))
             refresh_bounds_();
         for (std::size_t i = 0; i < rows_.size(); i += 64) {
             auto const& tile = tile_(i);
             auto n = std::min<std::size_t>(64, rows_.size() - i);
-            std::invoke(visit, i, std::span(tile.scalars[std::to_underlying(Fields)]).first(n)...);
+            std::invoke(visit, i, std::span(tile.scalars[std::to_underlying(fields)]).first(n)...);
         }
     }
 
@@ -377,8 +378,11 @@ class MotionRow {
     std::variant<Local, Bound> location_{Local{}};
     PolyF shape_;
     bool boundsDirty_ = true;
+    std::uint64_t positionVersion_ = 1;
 
     void changed_(MotionChange change) {
+        if (change == MotionChange::Position)
+            ++positionVersion_;
         bool const geometry = change == MotionChange::Rotation || change == MotionChange::Shape;
         if (geometry)
             boundsDirty_ = true;
@@ -392,7 +396,12 @@ class MotionRow {
             }
             if (change == MotionChange::Velocity) {
                 row.storage.activity_[row.index / 64].velocity |= MotionStorage::bit_(row.index);
+                auto const& moving = row.storage.activity_[row.index / 64].moving;
+                auto bit = MotionStorage::bit_(row.index);
+                bool idle = performance::ENABLED && !(moving & bit);
                 row.storage.track_velocity_(row.index);
+                if (idle && (moving & bit))
+                    ++performance::gEntityWork.woken;
             }
             if (change == MotionChange::Physics)
                 row.storage.classify_(row.index);
@@ -484,37 +493,37 @@ public:
         return location_.index() == 1;
     }
 
-    template <MotionScalar Field>
+    template <MotionScalar field>
     struct Scalar {
         MotionRow& row;
         float const& get() const {
-            return row.scalar_(Field);
+            return row.scalar_(field);
         }
         void set(float value) const {
-            auto& target = row.scalar_(Field);
+            auto& target = row.scalar_(field);
             if (std::bit_cast<std::uint32_t>(target) == std::bit_cast<std::uint32_t>(value))
                 return;
             target = value;
             using enum MotionScalar;
-            constexpr auto change = Field == X || Field == Y     ? MotionChange::Position
-                                    : Field == Rotation          ? MotionChange::Rotation
-                                    : Field == Vx || Field == Vy ? MotionChange::Velocity
+            constexpr auto CHANGE = field == X || field == Y     ? MotionChange::Position
+                                    : field == Rotation          ? MotionChange::Rotation
+                                    : field == Vx || field == Vy ? MotionChange::Velocity
                                                                  : MotionChange::Physics;
-            row.changed_(change);
+            row.changed_(CHANGE);
         }
     };
-    template <MotionFlag Field>
+    template <MotionFlag field>
     struct Flag {
         MotionRow& row;
         bool const& get() const {
-            return row.flag_(Field);
+            return row.flag_(field);
         }
         void set(bool value) const {
-            auto& target = row.flag_(Field);
+            auto& target = row.flag_(field);
             if (target == value)
                 return;
             target = value;
-            row.changed_(Field >= MotionFlag::CollisionEnabled ? MotionChange::Physics
+            row.changed_(field >= MotionFlag::CollisionEnabled ? MotionChange::Physics
                                                                : MotionChange::Contact);
         }
     };

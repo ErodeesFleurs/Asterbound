@@ -294,8 +294,13 @@ private:
     void change_neighborhoods_(SlotRef slot, unsigned previous, unsigned current);
     [[nodiscard]] std::expected<void, StarException>
     collect_region_(RectF const& bounds, Capability required, RegionHits& hits) const;
-    // Last successfully indexed, untranslated-by-wrap box for each registry slot.
-    std::vector<RectF> rawBounds_;
+    // Per-registration acknowledgements, independent of presentation and tiles.
+    struct Publication {
+        RectF rawBounds;
+        std::uint64_t spatial;
+        std::uint64_t identity;
+    };
+    std::vector<Publication> publications_;
     std::uint64_t spatialRevision_ = 0;
     struct RegionStamp {
         std::uint64_t membership = 0;

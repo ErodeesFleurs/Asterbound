@@ -92,12 +92,12 @@ WorldBudget::Turn::Turn(WorldBudget& budget, bool foreground, std::stop_token st
             start_ = now;
             lock.unlock();
             budget.wake_.notify_all();
-            using M = Performance::Metric;
-            if (Performance::enabled) {
-                Performance::duration(M::WorldAdmission, before, now);
-                Performance::counter(M::WorldDemand, budget.demand());
-                Performance::counter(M::WorldIo, budget.pending_io());
-                Performance::counter(M::WorldMemory, budget.resident_bytes());
+            using M = performance::Metric;
+            if (performance::ENABLED) {
+                performance::duration(M::WorldAdmission, before, now);
+                performance::counter(M::WorldDemand, budget.demand());
+                performance::counter(M::WorldIo, budget.pending_io());
+                performance::counter(M::WorldMemory, budget.resident_bytes());
             }
             return;
         }
@@ -123,7 +123,7 @@ WorldBudget::Turn::~Turn() {
         budget_.demand_.fetch_sub(1, std::memory_order_relaxed);
     }
     budget_.wake_.notify_all();
-    Performance::duration(Performance::Metric::WorldTurn, start_, end);
+    performance::duration(performance::Metric::WorldTurn, start_, end);
 }
 
 ExecutionRuntime::ExecutionRuntime(String name, unsigned threads)
@@ -353,9 +353,9 @@ std::uint64_t ExecutionScope::submit_(std::shared_ptr<State> state, ExecutionWor
         ExecutionTrace trace{id, std::this_thread::get_id(),
                              std::chrono::duration_cast<Nanoseconds>(started - submitted),
                              std::chrono::duration_cast<Nanoseconds>(Clock::now() - started)};
-        if (Performance::enabled) {
-            Performance::duration(Performance::Metric::Queue, submitted, started, id);
-            Performance::record({Performance::Metric::Work, started, trace.elapsed.count(), id});
+        if (performance::ENABLED) {
+            performance::duration(performance::Metric::Queue, submitted, started, id);
+            performance::record({performance::Metric::Work, started, trace.elapsed.count(), id});
         }
         if (receiver)
             (void)receiver(trace, result);
@@ -373,7 +373,7 @@ void ExecutionScope::request_stop() const {
 }
 
 std::expected<void, StarException> ExecutionScope::join() const {
-    Performance::Span span(Performance::Metric::Join);
+    performance::Span span(performance::Metric::Join);
     std::unique_lock lock(state_->tree->mutex);
     if (state_->stats.pending &&
         (state_->scheduler.is_current() || StopContext::contains(state_->scheduler)))

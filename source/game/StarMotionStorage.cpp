@@ -31,7 +31,7 @@ std::expected<void, StarException> MotionStorage::prepare(float dt, SimulationBa
         predictions_.clear();
         return {};
     }
-    Performance::Span planning(Performance::Metric::MotionPlan);
+    performance::Span planning(performance::Metric::MotionPlan);
     // Direct commits are already counted by the owner. Above the sparse
     // crossover stop recording dirty bits. Re-enter through a full rebuild
     // so changes during the untracked interval cannot look like cache hits.
@@ -79,7 +79,7 @@ std::expected<void, StarException> MotionStorage::prepare(float dt, SimulationBa
     // and replicas stay on their original owner paths.
     std::size_t grain = COAST_GRAIN;
     if (rows_.size() >= 2048) {
-        Performance::Span timing(Performance::Metric::MotionClassify);
+        performance::Span timing(performance::Metric::MotionClassify);
         std::size_t heavy = 0;
         for (auto const& word : activity_)
             heavy += std::popcount(word.accelerated | word.collision);
@@ -293,7 +293,7 @@ std::size_t MotionStorage::prepare_range_(std::size_t first, std::size_t end, bo
 void MotionStorage::sample_(Sampler const& sample) {
     if (!sample || predictions_.empty())
         return;
-    Performance::Span timing(Performance::Metric::MotionEnvironment);
+    performance::Span timing(performance::Metric::MotionEnvironment);
     using enum MotionScalar;
     for (std::size_t w = 0; w < activity_.size(); ++w) {
         auto const& word = activity_[w];

@@ -285,7 +285,7 @@ std::expected<void, StarException> LuaStack::load(LuaStackValue environment,
     auto entered = engine_.increment_recursion_level_();
     if (!entered)
         return std::unexpected(std::move(entered.error()));
-    Performance::Span call(Performance::Metric::LuaCall);
+    performance::Span call(performance::Metric::LuaCall);
     int res = engine_.pcall_with_traceback_(state_, 0, 0);
     engine_.decrement_recursion_level_();
     return engine_.handle_error_(state_, res);
@@ -725,7 +725,7 @@ std::expected<LuaEnginePtr, StarException> LuaEngine::create(bool safe) {
     auto self = make_ref<LuaEngine>(ConstructionKey{});
 
     lua_Alloc allocator = reallocate_lua_storage;
-    if (Performance::enabled) {
+    if (performance::ENABLED) {
         // Never record events inside Lua's allocator. Batch successful growth
         // until the outer host operation returns, including nested callbacks.
         allocator = [](void* data, void* ptr, std::size_t oldSize, std::size_t newSize) noexcept {
@@ -741,7 +741,7 @@ std::expected<LuaEnginePtr, StarException> LuaEngine::create(bool safe) {
         };
     }
     self->state_.reset(lua_newstate(allocator,
-                                    Performance::enabled ? std::addressof(*self) : nullptr,
+                                    performance::ENABLED ? std::addressof(*self) : nullptr,
                                     luaL_makeseed(nullptr)));
 
     self->scriptDefaultEnvRegistryId_ = LUA_NOREF;
@@ -982,9 +982,9 @@ std::expected<LuaEnginePtr, StarException> LuaEngine::create(bool safe) {
 
 void LuaEngine::flush_allocations_() {
     if (allocationCount_) {
-        Performance::counter(Performance::Metric::LuaAllocations,
+        performance::counter(performance::Metric::LuaAllocations,
                              std::exchange(allocationCount_, 0));
-        Performance::counter(Performance::Metric::LuaGrowthBytes, std::exchange(growthBytes_, 0));
+        performance::counter(performance::Metric::LuaGrowthBytes, std::exchange(growthBytes_, 0));
     }
 }
 
@@ -1260,7 +1260,7 @@ void LuaEngine::release_handles_(lua_State& state) {
 }
 
 std::expected<void, StarException> LuaEngine::collect_garbage(std::optional<unsigned> steps) {
-    Performance::Span gc(steps ? Performance::Metric::LuaGCStep : Performance::Metric::LuaGCFull);
+    performance::Span gc(steps ? performance::Metric::LuaGCStep : performance::Metric::LuaGCFull);
     LuaStackRestore stack(*state_);
     if (!lua_checkstack(state_.get(), 4))
         return std::unexpected(LuaException("Exhausted the Lua stack while collecting garbage"));
@@ -1940,7 +1940,7 @@ std::expected<int, StarException> LuaEngine::context_eval_(int handleIndex, Stri
     lua_setupvalue(state_.get(), -2, 1);
     if (auto entered = increment_recursion_level_(); !entered)
         return std::unexpected(std::move(entered.error()));
-    Performance::Span call(Performance::Metric::LuaCall);
+    performance::Span call(performance::Metric::LuaCall);
     int result = pcall_with_traceback_(*state_, 0, nresults);
     decrement_recursion_level_();
     if (auto called = handle_error_(*state_, result); !called)
@@ -2042,7 +2042,7 @@ LuaConverter<lua_detail::LuaWrappedFunction>::from(LuaStack stack,
             lua_touserdata(state, lua_upvalueindex(1)));
         auto& self = LuaEngine::lua_engine_(*state);
         {
-            Performance::Span callback(Performance::Metric::LuaCallback);
+            performance::Span callback(performance::Metric::LuaCallback);
             auto invoke = [&]() -> std::expected<int, StarException> {
                 if (!function)
                     return std::unexpected(LuaException("Cannot invoke an empty Lua callback"));

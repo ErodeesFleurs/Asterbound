@@ -136,25 +136,25 @@ private:
         if (!slots)
             return {};
         if (slots == 1) {
-            Performance::Span local(Performance::Metric::BatchCompute);
+            performance::Span local(performance::Metric::BatchCompute);
             return compute(std::size_t{0}, count, std::size_t{0});
         }
 
         auto const width = count / slots;
         auto const extra = count % slots;
-        using Clock = Performance::Clock;
-        using M = Performance::Metric;
+        using Clock = performance::Clock;
+        using M = performance::Metric;
         std::array<Clock::duration, MAX_PARTITIONS> busy;
         auto invoke = [&](std::size_t slot) -> std::expected<void, StarException> {
             auto first = slot * width + std::min(slot, extra);
             auto end = first + width + (slot < extra);
-            if (!Performance::enabled)
+            if (!performance::ENABLED)
                 return compute(first, end, slot);
             auto start = Clock::now();
             auto result = compute(first, end, slot);
             auto finish = Clock::now();
             busy[slot] = finish - start;
-            Performance::duration(M::BatchCompute, start, finish, slot);
+            performance::duration(M::BatchCompute, start, finish, slot);
             return result;
         };
         auto serial = [&]() -> std::expected<void, StarException> {
@@ -203,8 +203,8 @@ private:
         };
         auto lane = [&](std::size_t index, std::size_t helpers,
                         std::optional<StarException> error) {
-            if (Performance::enabled)
-                Performance::duration(M::BatchQueue, published, Clock::now(), index + 1);
+            if (performance::ENABLED)
+                performance::duration(M::BatchQueue, published, Clock::now(), index + 1);
             if (error) {
                 errors[index + 1] = std::move(error);
             } else {
@@ -214,11 +214,11 @@ private:
             }
             joined.count_down();
         };
-        auto start = Performance::enabled ? Clock::now() : Clock::time_point{};
+        auto start = performance::ENABLED ? Clock::now() : Clock::time_point{};
         auto helpers = pool->get().admit_batch_(requested, lane, sharedWorld_, published);
-        if (Performance::enabled) {
-            Performance::duration(M::BatchSubmit, start, Clock::now());
-            Performance::counter(M::BatchHelpers, helpers);
+        if (performance::ENABLED) {
+            performance::duration(M::BatchSubmit, start, Clock::now());
+            performance::counter(M::BatchHelpers, helpers);
         }
         if (!helpers)
             return serial();
@@ -226,16 +226,16 @@ private:
         auto result = invoke(0);
         assist(helpers);
         gSharingHelpers = false;
-        auto wait = Performance::enabled ? Clock::now() : Clock::time_point{};
+        auto wait = performance::ENABLED ? Clock::now() : Clock::time_point{};
         joined.arrive_and_wait(static_cast<std::ptrdiff_t>(slots - helpers));
-        if (Performance::enabled) {
+        if (performance::ENABLED) {
             auto end = Clock::now();
-            Performance::duration(M::BatchBarrier, wait, end);
+            performance::duration(M::BatchBarrier, wait, end);
             if (result && end > start &&
                 std::ranges::none_of(errors, [](auto const& e) { return e.has_value(); })) {
                 auto work = std::accumulate(busy.begin(), busy.begin() + slots, Clock::duration{});
-                Performance::counter(M::BatchAssisted, slots - helpers - 1);
-                Performance::counter(M::BatchUtilization,
+                performance::counter(M::BatchAssisted, slots - helpers - 1);
+                performance::counter(M::BatchUtilization,
                                      work.count() * 1000 / ((end - start).count() * (helpers + 1)));
             }
         }

@@ -1184,12 +1184,16 @@ struct TickSamples {
         times.reserve(static_cast<std::size_t>(state.max_iterations));
     }
 
-    std::expected<void, StarException> advance(WorldServer& world) {
-        auto before = Performance::allocations;
+    std::expected<void, StarException>
+    advance(WorldServer& world, std::function<std::expected<void, StarException>()> const& beforeTick = {}) {
+        auto before = performance::gAllocations;
         auto start = Clock::now();
+        if (beforeTick)
+            if (auto result = beforeTick(); !result)
+                return result;
         auto result = world.update(STRESS_DT);
         times.push_back(Clock::now() - start);
-        allocations += Performance::allocations - before;
+        allocations += performance::gAllocations - before;
         return result;
     }
 
@@ -1205,7 +1209,7 @@ struct TickSamples {
         state.counters["warm_p95_ms"] = ms(warm[(warm.size() * 95 - 1) / 100]);
         state.counters["warm_p99_ms"] = ms(warm[(warm.size() * 99 - 1) / 100]);
         state.counters["warm_max_ms"] = ms(warm.back());
-        if (Performance::enabled)
+        if (performance::ENABLED)
             state.counters["owner_allocations_per_tick"] = double(allocations) / times.size();
     }
 };
@@ -1244,7 +1248,7 @@ std::expected<void, StarException> StressScene::place_floors(Root& root, int lef
 
 namespace {
 
-enum class Population { Villagers, Factory, City };
+enum class Population { Villagers, Factory, City, Building, BuildingChurn, Drops };
 
 std::expected<void, StarException> prepare_villagers(StressScene& scene, Root& root,
                                                      unsigned count) {
@@ -1296,7 +1300,7 @@ std::expected<void, StarException> run_population(benchmark::State& state, Stres
             if (!active)
                 return std::unexpected(std::move(active.error()));
         }
-        if (auto result = samples.advance(world); !result)
+        if (auto result = samples.advance(world, scene.beforeTick); !result)
             return result;
     }
     samples.report(state, 0);
@@ -1321,8 +1325,12 @@ std::expected<void, StarException> run_population(benchmark::State& state, Stres
         auto validated = scene.validate();
         if (!validated)
             return std::unexpected(std::move(validated.error()));
-        state.counters[population == Population::City ? "city_objects" : "factory_batches"] =
-            double(*validated);
+        auto label = population == Population::City ? "city_objects"
+                   : population == Population::Factory ? "factory_batches"
+                   : population == Population::Drops ? "drops"
+                   : population == Population::BuildingChurn ? "replacements"
+                   : "building_objects";
+        state.counters[label] = double(*validated);
     }
     return {};
 }
@@ -1342,6 +1350,10 @@ void benchmark_population(benchmark::State& state, PerformanceBenchmarkSession& 
             return result;
         if (population == Population::Factory)
             return prepare_stress_factory(scene, root, count);
+        if (population == Population::Drops)
+            return prepare_stress_drops(scene, root, count);
+        if (population == Population::Building || population == Population::BuildingChurn)
+            return prepare_stress_building(scene, root, count, population == Population::BuildingChurn);
         return prepare_villagers(scene, root, count);
     };
     auto result =
@@ -1898,7 +1910,9 @@ register_stress_network_benchmarks(PerformanceBenchmarkSession& session) {
             *benchmark::RegisterBenchmark(name, [&session, kind](benchmark::State& state) {
                 benchmark_population(state, session, kind);
             });
-        if (kind != Population::City)
+        if (kind == Population::Building || kind == Population::BuildingChurn || kind == Population::Drops)
+            registered.Arg(256)->Arg(1024);
+        else if (kind != Population::City)
             registered.Arg(64);
         if (kind == Population::Factory)
             registered.Arg(128);
@@ -1906,6 +1920,9 @@ register_stress_network_benchmarks(PerformanceBenchmarkSession& session) {
             benchmark::kMillisecond);
     };
     population("Stress/World/Villagers", Population::Villagers);
+    population("Stress/World/Building", Population::Building);
+    population("Stress/World/BuildingChurn", Population::BuildingChurn);
+    population("Stress/World/Drops", Population::Drops);
     if (auto scene = std::getenv("ASTERBOUND_STRESS_SCENE")) {
         if (std::string_view(scene) == "city")
             population("Stress/World/City", Population::City);

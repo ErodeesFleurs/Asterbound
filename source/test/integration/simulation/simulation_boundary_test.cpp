@@ -11,9 +11,9 @@ import star.world_geometry;
 namespace Star {
 
 TEST(PerformanceTrace, WrapRetainsRecentEventsInTimeOrder) {
-    Performance::Ring<3> ring;
+    performance::Ring<3> ring;
     for (int i = 0; i < 8; ++i)
-        ring.push({Performance::Metric::Tick, {}, i, 0});
+        ring.push({performance::Metric::Tick, {}, i, 0});
     std::vector<int> values;
     ring.visit([&](auto const& event) { values.push_back(event.value); });
     EXPECT_EQ(values, (std::vector<int>{5, 6, 7}));
@@ -21,8 +21,8 @@ TEST(PerformanceTrace, WrapRetainsRecentEventsInTimeOrder) {
 }
 
 TEST(PerformanceTrace, StreamingSummariesDistinguishSamplesFromEventTotals) {
-    using Performance::Metric;
-    using Performance::summarize;
+    using performance::Metric;
+    using performance::summarize;
     std::array<std::int64_t, 101> samples;
     std::iota(samples.rbegin(), samples.rend(), 0);
     auto hits = summarize(Metric::PrefetchHit, samples);

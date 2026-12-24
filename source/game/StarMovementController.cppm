@@ -148,6 +148,9 @@ public:
     void set_collision_poly(PolyF const& poly);
 
     virtual Vec2F position() const;
+    std::uint64_t position_version() const noexcept {
+        return motion_.positionVersion_;
+    }
     float x_position() const;
     float y_position() const;
 
@@ -361,10 +364,10 @@ private:
     Set<EntityId> ignorePhysicsEntities_;
 
     mutable MotionRow motion_;
-    template <MotionScalar Field>
-    using Scalar = NetElementFloating<float, MotionRow::Scalar<Field>>;
-    template <MotionFlag Field>
-    using Flag = NetElementStoredBool<MotionRow::Flag<Field>>;
+    template <MotionScalar field>
+    using Scalar = NetElementFloating<float, MotionRow::Scalar<field>>;
+    template <MotionFlag field>
+    using Flag = NetElementStoredBool<MotionRow::Flag<field>>;
 
     NetElementData<PolyF, MotionRow::Shape> collisionPoly_{MotionRow::Shape{motion_}};
     Scalar<MotionScalar::Mass> mass_{MotionRow::Scalar<MotionScalar::Mass>{motion_}};

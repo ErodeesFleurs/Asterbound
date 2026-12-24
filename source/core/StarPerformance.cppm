@@ -2,7 +2,7 @@ module;
 import std;
 export module star.performance;
 
-export namespace Star::Performance {
+export namespace Star::performance {
 using Clock = std::chrono::steady_clock;
 using Ns = std::chrono::nanoseconds;
 
@@ -102,6 +102,16 @@ enum class Metric : std::uint8_t {
     WorldDemand,
     WorldIo,
     WorldMemory,
+    EntityVisited,
+    EntityUpdated,
+    NativeUpdates,
+    EntityFallback,
+    SpatialChecked,
+    SpatialChanged,
+    ActivityWoken,
+    ViewRebuild,
+    ComponentLookups,
+    ReplicationCandidates,
     Count
 };
 
@@ -126,34 +136,41 @@ struct Event {
     std::uint64_t correlation;
 };
 
-template <std::size_t Capacity>
+template <std::size_t capacity>
 class Ring {
-    static_assert(Capacity > 0);
-    std::array<Event, Capacity> events_{};
+    static_assert(capacity > 0);
+    std::array<Event, capacity> events_{};
     std::size_t total_ = 0;
 public:
     void push(Event event) noexcept {
-        events_[total_++ % Capacity] = event;
+        events_[total_++ % capacity] = event;
     }
     std::size_t overwritten() const noexcept {
-        return total_ - std::min(total_, Capacity);
+        return total_ - std::min(total_, capacity);
     }
     void visit(auto&& visitor) const {
         for (auto i = overwritten(); i < total_; ++i)
-            visitor(events_[i % Capacity]);
+            visitor(events_[i % capacity]);
     }
 };
 
-extern bool const enabled;
-inline thread_local constinit std::uint64_t allocations = 0;
+extern bool const ENABLED;
+// Owner-thread work only. Aggregate before touching the trace ring.
+struct EntityWork {
+    std::int64_t visited{}, updated{}, native{}, fallback{};
+    std::int64_t checked{}, changed{}, woken{}, rebuilds{}, lookups{}, candidates{};
+    void publish(std::uint64_t step) const;
+};
+inline thread_local constinit EntityWork gEntityWork;
+inline thread_local constinit std::uint64_t gAllocations = 0;
 void record(Event event);
 inline void duration(Metric metric, Clock::time_point start, Clock::time_point end,
                      std::uint64_t correlation = 0) {
-    if (enabled)
+    if (ENABLED)
         record({metric, start, std::chrono::duration_cast<Ns>(end - start).count(), correlation});
 }
 inline void counter(Metric metric, std::int64_t value, std::uint64_t correlation = 0) {
-    if (enabled)
+    if (ENABLED)
         record({metric, Clock::now(), value, correlation});
 }
 class Span {
@@ -162,11 +179,11 @@ class Span {
 public:
     explicit Span(Metric metric)
         : metric_(metric),
-          start_(enabled ? Clock::now() : Clock::time_point{}) {}
+          start_(ENABLED ? Clock::now() : Clock::time_point{}) {}
     Span(Span const&) = delete;
     ~Span() {
-        if (enabled)
+        if (ENABLED)
             duration(metric_, start_, Clock::now());
     }
 };
-}  // namespace Star::Performance
+}  // namespace Star::performance

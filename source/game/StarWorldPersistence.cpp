@@ -55,7 +55,7 @@ std::expected<void, StarException> WorldServer::WorldPersistence::finish_close(
 
 std::expected<void, StarException> WorldServer::request_save() {
     if (persistence_.saveRequested)
-        Performance::counter(Performance::Metric::SaveCoalesced, 1);
+        performance::counter(performance::Metric::SaveCoalesced, 1);
     persistence_.saveRequested = true;
     if (auto result = poll_save(); !result)
         return std::unexpected(std::move(result.error()));

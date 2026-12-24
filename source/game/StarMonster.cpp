@@ -1099,11 +1099,11 @@ std::expected<void, StarException> Monster::update(float dt, std::uint64_t) {
             knockoutTimer_ -= dt;
         } else {
             {
-                std::optional<Performance::Span> ai;
+                std::optional<performance::Span> ai;
                 if (scriptComponent_.update_ready()) {
                     physicsForces_.set({});
-                    if (Performance::enabled)
-                        ai.emplace(Performance::Metric::MonsterAI);
+                    if (performance::ENABLED)
+                        ai.emplace(performance::Metric::MonsterAI);
                 }
                 auto script = recover_lua_script_error(
                     scriptComponent_.update(scriptComponent_.update_dt(dt)));

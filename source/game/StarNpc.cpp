@@ -1006,9 +1006,9 @@ std::expected<void, StarException> Npc::update(float dt, std::uint64_t) {
 
     if (is_master()) {
         {
-            std::optional<Performance::Span> ai;
-            if (Performance::enabled && scriptComponent_.update_ready())
-                ai.emplace(Performance::Metric::NpcAI);
+            std::optional<performance::Span> ai;
+            if (performance::ENABLED && scriptComponent_.update_ready())
+                ai.emplace(performance::Metric::NpcAI);
             auto updated =
                 recover_lua_script_error(scriptComponent_.update(scriptComponent_.update_dt(dt)));
             if (!updated)

@@ -894,7 +894,7 @@ private:
             executionHost_->begin_invocation_();
         return make_scope_exit([this] {
             if (--invocationDepth_ == 0) {
-                if (Performance::enabled)
+                if (performance::ENABLED)
                     flush_allocations_();
                 if (executionHost_)
                     executionHost_->end_invocation_();
@@ -2848,7 +2848,7 @@ template <typename Ret>
             LuaException("Exhausted the Lua stack while reserving return values"));
     if (auto entered = increment_recursion_level_(); !entered)
         return std::unexpected(std::move(entered.error()));
-    Performance::Span call(Performance::Metric::LuaCall);
+    performance::Span call(performance::Metric::LuaCall);
     int result = pcall_with_traceback_(state, nargs, lua_detail::LuaReturn<Ret>::COUNT);
     decrement_recursion_level_();
     if (auto called = handle_error_(state, result); !called)
@@ -2878,7 +2878,7 @@ LuaEngine::resume_thread_(int handleIndex, Args const&... args) {
     release_handles_(state);
     begin_diagnostic_scope_();
     int results = 0;
-    Performance::Span call(Performance::Metric::LuaCall);
+    performance::Span call(performance::Metric::LuaCall);
     int result = lua_resume(&state, state_.get(), static_cast<int>(*count), &results);
     release_handles_(state);
     decrement_recursion_level_();

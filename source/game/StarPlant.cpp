@@ -931,7 +931,8 @@ Plant::PieceGeometry Plant::derive_piece_geometry_(List<PlantPiece> const& piece
 }
 
 void Plant::commit_piece_geometry_(PieceGeometry&& geometry) {
-    if (pieceGeometry_.roots != geometry.roots)
+    // Breaking the canopy can shrink the indexed box without moving a root.
+    if (pieceGeometry_.roots != geometry.roots || pieceGeometry_.metaBoundBox != geometry.metaBoundBox)
         footprint_changed();
     pieceGeometry_ = std::move(geometry);
 }

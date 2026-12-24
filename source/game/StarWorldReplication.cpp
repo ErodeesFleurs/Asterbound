@@ -1,4 +1,5 @@
 import std;
+import star.performance;
 import star.algorithm;
 import star.byte_array;
 import star.casting;
@@ -984,6 +985,8 @@ WorldServer::WorldReplication::queue_entities_(ClientInfo& client, ContentSnapsh
     std::size_t createBytes = 0;
     auto& cache = protocol.states;
     for (auto const& monitoredEntity : monitoredEntities) {
+        if (performance::ENABLED)
+            ++performance::gEntityWork.candidates;
         EntityId entityId = monitoredEntity->entity_id();
         auto owner = connection_for_entity(entityId);
         if (owner && *owner != client.clientId) {

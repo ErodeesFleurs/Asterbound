@@ -72,8 +72,8 @@ enum class TickResource : std::uint32_t {
     Count
 };
 
-template <TickResource... Fields>
-inline constexpr std::uint32_t resources = (0u | ... | (1u << unsigned(Fields)));
+template <TickResource... fields>
+inline constexpr std::uint32_t RESOURCES = (0u | ... | (1u << unsigned(fields)));
 
 template <typename Phase>
 struct SystemGraph {
@@ -97,19 +97,19 @@ struct SystemGraph {
     std::size_t waves = 0;
 
     static constexpr bool valid(Node const& node) {
-        constexpr auto known = (1u << unsigned(TickResource::Count)) - 1;
-        if (std::size_t(node.phase) >= COUNT || ((node.reads | node.writes) & ~known))
+        constexpr auto KNOWN = (1u << unsigned(TickResource::Count)) - 1;
+        if (std::size_t(node.phase) >= COUNT || ((node.reads | node.writes) & ~KNOWN))
             return false;
         if (node.thread == SystemThread::Owner)
             return true;
-        constexpr auto outputs =
-            resources<TickResource::Plans, TickResource::Entries, TickResource::Classification,
+        constexpr auto OUTPUTS =
+            RESOURCES<TickResource::Plans, TickResource::Entries, TickResource::Classification,
                       TickResource::LocalBounds, TickResource::EnvironmentSamples,
                       TickResource::ContactCandidates, TickResource::ActorView,
                       TickResource::DamageView, TickResource::Visibility, TickResource::Departures,
                       TickResource::DisplaySpeeds, TickResource::DisplayIntervals>;
-        return !node.callbacks && node.writes && !(node.writes & ~outputs) &&
-               !(node.reads & resources<TickResource::World, TickResource::Scripts,
+        return !node.callbacks && node.writes && !(node.writes & ~OUTPUTS) &&
+               !(node.reads & RESOURCES<TickResource::World, TickResource::Scripts,
                                         TickResource::Network, TickResource::Storage>);
     }
 
@@ -237,7 +237,7 @@ consteval SimulationGraph world_graph(std::initializer_list<TickPhase> phases) {
     // extracted below this boundary, not inferred from virtual callbacks.
     auto describe = [](P phase) {
         SimulationGraph::Node node{phase};
-        node.reads = resources<R::Clock>;
+        node.reads = RESOURCES<R::Clock>;
         switch (phase) {
             case P::Timers:
             case P::Entities:
@@ -251,12 +251,12 @@ consteval SimulationGraph world_graph(std::initializer_list<TickPhase> phases) {
             case P::Replication:
             case P::Effects:
                 node.callbacks = true;
-                node.reads |= resources<R::World>;
+                node.reads |= RESOURCES<R::World>;
                 node.writes = (1u << unsigned(R::Count)) - 1;
                 break;
             case P::Finish:
-                node.reads |= resources<R::Entities, R::Tiles, R::Scripts>;
-                node.writes = resources<R::Clock, R::Presentation>;
+                node.reads |= RESOURCES<R::Entities, R::Tiles, R::Scripts>;
+                node.writes = RESOURCES<R::Clock, R::Presentation>;
                 break;
             case P::Count:
                 std::abort();
@@ -355,18 +355,22 @@ public:
     [[nodiscard]] std::expected<void, StarException> execute(SimulationGraph const& graph,
                                                              TickContext& tick, Run&& run) {
         using Clock = std::chrono::steady_clock;
-        using M = Performance::Metric;
+        using M = performance::Metric;
         static_assert(unsigned(M::Finish) - unsigned(M::Timers) + 1 == SimulationGraph::COUNT);
-        auto const allocations = Performance::enabled ? Performance::allocations : 0;
+        auto const allocations = performance::ENABLED ? performance::gAllocations : 0;
+        performance::EntityWork outer;
+        if (performance::ENABLED)
+            outer = std::exchange(performance::gEntityWork, {});
         auto const begin = Clock::now();
         auto start = begin;
         auto finish = [&](Clock::time_point end) {
             last_ = tick.trace;
-            if (Performance::enabled) {
-                auto count = Performance::allocations - allocations;
-                Performance::duration(M::Tick, begin, end, last_.step);
-                Performance::counter(M::Allocations, count, last_.step);
-                Performance::counter(M::ScratchBytes, tick.scratch.peak_bytes(), last_.step);
+            if (performance::ENABLED) {
+                auto count = performance::gAllocations - allocations;
+                performance::duration(M::Tick, begin, end, last_.step);
+                performance::counter(M::Allocations, count, last_.step);
+                performance::counter(M::ScratchBytes, tick.scratch.peak_bytes(), last_.step);
+                std::exchange(performance::gEntityWork, outer).publish(last_.step);
             }
         };
         for (std::size_t i = 0; i < graph.size; ++i) {
@@ -378,7 +382,7 @@ public:
             tick.trace.executed |= SimulationGraph::bit(phase);
             if (!result)
                 tick.trace.failed = phase;
-            Performance::duration(M(unsigned(M::Timers) + unsigned(phase)), start, end,
+            performance::duration(M(unsigned(M::Timers) + unsigned(phase)), start, end,
                                   tick.trace.step);
             auto& observer = phase_observer();
             if (observer)

@@ -818,6 +818,51 @@ const GameTestRegistration ORDERED_BOUNDS_REFRESH(
         probe(16, true);
     });
 
+const GameTestRegistration TRACKED_PUBLICATION(
+    "EntityMap", "TrackedBoundsAndIdentityRetryTogetherAfterConflict", [](GameTest& fixture) {
+        struct Tracked final : TickEntity {
+            using TickEntity::TickEntity;
+            std::uint64_t revision = 1;
+            std::uint64_t spatial_version() const noexcept override {
+                return revision;
+            }
+        };
+        auto world = damage_world(fixture.root());
+        ASSERT_TRUE(world);
+        auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
+        Trace trace;
+        EntityMap map({2048, 2048}, 1, 2);
+        auto a = std::make_shared<Tracked>(fixture.root(), trace, TeamType::Friendly);
+        auto b = std::make_shared<Tracked>(fixture.root(), trace, TeamType::Friendly);
+        auto cleanup = make_scope_exit([&] {
+            for (auto id : map.entity_ids())
+                EXPECT_TRUE(map.remove_entity(id)->uninit());
+        });
+        a->set_unique_id(String("old"));
+        b->set_unique_id(String("taken"));
+        ASSERT_TRUE(a->init(**world, 1, EntityMode::Master));
+        ASSERT_TRUE(b->init(**world, 2, EntityMode::Master));
+        ASSERT_TRUE(map.add_entity(a));
+        ASSERT_TRUE(map.add_entity(b));
+        a->center = {0, 1024};
+        ++a->revision;
+        a->set_unique_id(String("taken"));
+        auto seam = RectF(2047, 1024, 2047, 1024);
+        EXPECT_FALSE(map.update_by_type({}));
+        EXPECT_FALSE(map.update_by_type({}));
+        EXPECT_TRUE(map.entity_query(seam)->empty());
+        EXPECT_EQ(map.unique_entity_id("old"), 1);
+        EXPECT_EQ(map.unique_entity_id("taken"), 2);
+        ASSERT_TRUE(map.remove_entity(2)->uninit());
+        ASSERT_TRUE(map.update_by_type({}));
+        EXPECT_EQ(map.entity_query(seam)->size(), 1u);
+        EXPECT_EQ(map.unique_entity_id("taken"), 1);
+        EXPECT_EQ(map.unique_entity_id("old"), NULL_ENTITY_ID);
+        a->set_unique_id({});
+        ASSERT_TRUE(map.update_by_type({}));
+        EXPECT_EQ(map.unique_entity_id("taken"), NULL_ENTITY_ID);
+    });
+
 class MotionSource final : public PhysicsEntity {
 public:
     MotionSource(Root& root, float x, bool source)

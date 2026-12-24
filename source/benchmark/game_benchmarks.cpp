@@ -834,14 +834,14 @@ void benchmark_entity_diagnostic(benchmark::State& state, BenchmarkSession& sess
     JsonArray const args;
     auto measure = [&](auto&& operation) {
         // Do not count setup, Benchmark's timer, counter storage or reporting.
-        if (Performance::enabled) {
+        if (performance::ENABLED) {
             constexpr unsigned SAMPLES = 1024;
-            auto before = Performance::allocations;
+            auto before = performance::gAllocations;
             for (unsigned i = 0; i < SAMPLES; ++i) {
                 auto result = operation();
                 benchmark::DoNotOptimize(result);
             }
-            auto calls = Performance::allocations - before;
+            auto calls = performance::gAllocations - before;
             state.counters["allocs_per_op"] = double(calls) / SAMPLES;
         }
         for (auto _ : state) {

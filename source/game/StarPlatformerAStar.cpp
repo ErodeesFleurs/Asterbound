@@ -100,15 +100,15 @@ PathFinder::create(World& world, Vec2F searchFrom, Vec2F searchTo,
 
 std::expected<std::optional<bool>, StarException>
 PathFinder::explore(std::optional<unsigned> maxExploreNodes) {
-    Performance::Span timing(Performance::Metric::NavigationSearch);
+    performance::Span timing(performance::Metric::NavigationSearch);
     // No callbacks into scripts during a slice. Between slices, even in the
     // same tick, terrain may have been edited or a sector replaced.
     for (auto& entry : terrain_)
         entry.reset();
     expanded_ = 0;
     auto outcome = astar_->explore(maxExploreNodes);
-    if (Performance::enabled)
-        Performance::counter(Performance::Metric::NavigationNodes, expanded_);
+    if (performance::ENABLED)
+        performance::counter(performance::Metric::NavigationNodes, expanded_);
     return outcome;
 }
 
@@ -712,8 +712,8 @@ PathFinder::Probe& PathFinder::probe_(RectI const& bounds) const {
 std::expected<bool, StarException> PathFinder::valid_position_(RectI const& tileBounds) const {
     auto& probe = probe_(tileBounds);
     if (probe.blocked) {
-        if (Performance::enabled)
-            Performance::counter(Performance::Metric::NavigationCacheHit, 1);
+        if (performance::ENABLED)
+            performance::counter(performance::Metric::NavigationCacheHit, 1);
         return !*probe.blocked;
     }
     auto collision = world_.get().rect_tile_collision(tileBounds, COLLISION_SOLID);
@@ -733,8 +733,8 @@ std::expected<bool, StarException> PathFinder::on_ground_(Vec2F pos, BoundBoxKin
 std::expected<bool, StarException> PathFinder::on_ground_(RectI const& tileBounds) const {
     auto& probe = probe_(tileBounds);
     if (probe.grounded) {
-        if (Performance::enabled)
-            Performance::counter(Performance::Metric::NavigationCacheHit, 1);
+        if (performance::ENABLED)
+            performance::counter(performance::Metric::NavigationCacheHit, 1);
         return *probe.grounded;
     }
     auto const groundRect = ground_collision_rect_(tileBounds);
@@ -844,8 +844,8 @@ NavigationQueue::poll(std::shared_ptr<PathFinder>& finder, unsigned rate) {
             if (i->fresh && i->rate == rate)
                 if (auto shared = i->finder.lock(); shared && shared->equivalent_(*finder)) {
                     finder = std::move(shared);
-                    if (Performance::enabled)
-                        Performance::counter(Performance::Metric::NavigationCacheHit, 1);
+                    if (performance::ENABLED)
+                        performance::counter(performance::Metric::NavigationCacheHit, 1);
                     return std::nullopt;
                 }
         }
@@ -977,8 +977,8 @@ void NavigationQueue::advance(SimulationBatches batches, std::span<RectF const> 
         job.corridor = corridors.size();
         corridors.push_back(grid);
     }
-    if (Performance::enabled && !pending_.empty())
-        Performance::counter(Performance::Metric::NavigationDeferred, pending_.size());
+    if (performance::ENABLED && !pending_.empty())
+        performance::counter(performance::Metric::NavigationDeferred, pending_.size());
     // Workers touch only detached lane masks. Publish in FIFO order after join.
     auto solve = [&](std::size_t first, std::size_t end,
                      std::size_t) -> std::expected<void, StarException> {

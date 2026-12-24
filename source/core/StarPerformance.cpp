@@ -2,9 +2,9 @@ module;
 import std;
 module star.performance;
 
-namespace Star::Performance {
+namespace Star::performance {
 namespace {
-constexpr std::array names{"tick",
+constexpr std::array NAMES{"tick",
                            "timers",
                            "entities",
                            "scripts",
@@ -98,8 +98,18 @@ constexpr std::array names{"tick",
                            "save.spill",
                            "world.demand",
                            "world.pending_io",
-                           "world.memory"};
-static_assert(names.size() == std::size_t(Metric::Count));
+                           "world.memory",
+                           "entity.visited",
+                           "entity.updated",
+                           "entity.native_updates",
+                           "entity.fallback",
+                           "spatial.checked",
+                           "spatial.changed",
+                           "activity.woken",
+                           "view.rebuild",
+                           "component.lookups",
+                           "replication.candidates"};
+static_assert(NAMES.size() == std::size_t(Metric::Count));
 
 constexpr std::string_view unit(Metric metric) {
     switch (metric) {
@@ -145,7 +155,7 @@ struct Recorder {
         std::ofstream out(path, std::ios::binary);
         out.imbue(std::locale::classic());
         out << "{\"traceEvents\":[";
-        std::array<std::vector<std::int64_t>, names.size()> samples;
+        std::array<std::vector<std::int64_t>, NAMES.size()> samples;
         std::size_t lost = 0;
         bool first = true;
         for (std::size_t i = 0; i < threads.size(); ++i) {
@@ -156,13 +166,15 @@ struct Recorder {
                 if (!std::exchange(first, false))
                     out << ',';
                 auto stamp = std::chrono::duration_cast<Ns>(event.start.time_since_epoch());
-                out << "{\"pid\":1,\"tid\":" << i + 1 << ",\"name\":\"" << names[index]
+                out << "{\"pid\":1,\"tid\":" << i + 1 << ",\"name\":\"" << NAMES[index]
                     << "\",\"ts\":" << stamp.count() / 1000;
-                if (event.metric >= Metric::PendingBytes)
+                if (event.metric >= Metric::PendingBytes) {
                     out << ",\"ph\":\"C\",\"id\":"
-                        << (event.metric == Metric::PendingBytes ? event.correlation : i + 1)
-                        << ",\"args\":{\"value\":" << event.value;
-                else
+                        << (event.metric == Metric::PendingBytes ? event.correlation : i + 1);
+                    if (event.metric >= Metric::EntityVisited)
+                        out << ",\"step\":" << event.correlation;
+                    out << ",\"args\":{\"value\":" << event.value;
+                } else
                     out << ",\"ph\":\"X\",\"dur\":" << event.value / 1000.0
                         << ",\"args\":{\"id\":" << event.correlation;
                 out << "}}";
@@ -171,7 +183,7 @@ struct Recorder {
         out << "],\"overwritten\":" << lost << ",\"dropped_threads\":" << droppedThreads
             << ",\"summary\":{";
         first = true;
-        for (std::size_t i = 0; i < names.size(); ++i) {
+        for (std::size_t i = 0; i < NAMES.size(); ++i) {
             auto summary = summarize(static_cast<Metric>(i), samples[i]);
             if (!summary)
                 continue;
@@ -191,11 +203,26 @@ struct Recorder {
             std::cerr << "Failed to write ASTERBOUND_TRACE: " << path << '\n';
     }
 };
-auto const tracePath = [] {
+auto const TRACE_PATH = [] {
     auto path = std::getenv("ASTERBOUND_TRACE");
     return path ? std::string(path) : std::string{};
 }();
 }  // namespace
+
+void EntityWork::publish(std::uint64_t step) const {
+    auto now = Clock::now();
+    auto emit = [&](Metric metric, std::int64_t value) { record({metric, now, value, step}); };
+    emit(Metric::EntityVisited, visited);
+    emit(Metric::EntityUpdated, updated);
+    emit(Metric::NativeUpdates, native);
+    emit(Metric::EntityFallback, fallback);
+    emit(Metric::SpatialChecked, checked);
+    emit(Metric::SpatialChanged, changed);
+    emit(Metric::ActivityWoken, woken);
+    emit(Metric::ViewRebuild, rebuilds);
+    emit(Metric::ComponentLookups, lookups);
+    emit(Metric::ReplicationCandidates, candidates);
+}
 
 std::optional<TraceSummary> summarize(Metric metric, std::span<std::int64_t> samples) {
     if (samples.empty() || metric >= Metric::Count)
@@ -217,7 +244,7 @@ std::optional<TraceSummary> summarize(Metric metric, std::span<std::int64_t> sam
         }
         *sum += value;
     }
-    return TraceSummary{names[std::size_t(metric)],
+    return TraceSummary{NAMES[std::size_t(metric)],
                         unit(metric),
                         samples.size(),
                         sum,
@@ -227,13 +254,13 @@ std::optional<TraceSummary> summarize(Metric metric, std::span<std::int64_t> sam
                         samples.back()};
 }
 
-bool const enabled = !tracePath.empty();
+bool const ENABLED = !TRACE_PATH.empty();
 void record(Event event) {
-    if (!enabled)
+    if (!ENABLED)
         return;
-    static Recorder recorder{tracePath, {}, {}, 0};
+    static Recorder recorder{TRACE_PATH, {}, {}, 0};
     thread_local auto slot = recorder.attach();
     if (slot)
         slot->get().push(event);
 }
-}  // namespace Star::Performance
+}  // namespace Star::performance

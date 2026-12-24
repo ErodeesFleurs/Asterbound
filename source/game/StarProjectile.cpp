@@ -627,21 +627,21 @@ std::expected<void, StarException> Projectile::tick_master_(float dt) {
     auto advance = [&]<bool Trace>() -> std::expected<void, StarException> {
         auto integrate = [&] { return movementController_->tick_master(dt); };
         if constexpr (Trace) {
-            Performance::Span timing(Performance::Metric::FlightMotion);
+            performance::Span timing(performance::Metric::FlightMotion);
             if (auto result = integrate(); !result)
                 return result;
         } else if (auto result = integrate(); !result) {
             return result;
         }
         if constexpr (Trace) {
-            Performance::Span timing(Performance::Metric::FlightShared);
+            performance::Span timing(performance::Metric::FlightShared);
             return tick_shared_<Native, true>(dt);
         } else {
             return tick_shared_<Native>(dt);
         }
     };
     static thread_local std::uint32_t sequence = 0;
-    if (Performance::enabled && sequence++ % 2053 == 0) [[unlikely]] {
+    if (performance::ENABLED && sequence++ % 2053 == 0) [[unlikely]] {
         if (auto result = advance.template operator()<true>(); !result)
             return result;
     } else if (auto result = advance.template operator()<false>(); !result) {
@@ -2121,7 +2121,7 @@ std::expected<void, StarException> Projectile::tick_shared_(float dt) {
         frame_ = singleFrame_ ? 0 : frame_at_(state.elapsed, state.lifetime);
     }
 
-    using Performance::Clock;
+    using performance::Clock;
     auto start = Trace ? Clock::now() : Clock::time_point{};
     // A server master repeats the same immutable emitter set. Until a net
     // read or the first presentation consumer, there are no running sources
@@ -2138,7 +2138,7 @@ std::expected<void, StarException> Projectile::tick_shared_(float dt) {
     }
 
     if constexpr (Trace)
-        Performance::duration(Performance::Metric::FlightEffects, start, Clock::now());
+        performance::duration(performance::Metric::FlightEffects, start, Clock::now());
     // Preserve wire coalescing within a tick, but not across failed dispatches.
     if (collisionEvent_.pull_occurred())
         ++pendingCollisions_;

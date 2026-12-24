@@ -363,9 +363,11 @@ unsigned EntityMap::neighborhood_mask_(std::uint16_t capabilities, auto const& i
 }
 
 std::expected<void, StarException> EntityMap::add_entity(std::shared_ptr<Entity> entity) {
+    auto spatial = entity->spatial_version();
     auto position = entity->position();
     auto boundBox = entity->meta_bound_box();
     auto entityId = entity->entity_id();
+    auto identity = entity->unique_id_version();
     auto uniqueId = entity->unique_id();
 
     if (spatialMap_.contains(entityId))
@@ -455,9 +457,9 @@ std::expected<void, StarException> EntityMap::add_entity(std::shared_ptr<Entity>
     membership_.mark();
     spatial_change_(mask, {}, *rects);
     auto index = slot->get().handle.slot;
-    if (index >= rawBounds_.size())
-        rawBounds_.resize(std::size_t(index) + 1);
-    rawBounds_[index] = raw;
+    if (index >= publications_.size())
+        publications_.resize(std::size_t(index) + 1);
+    publications_[index] = {raw, spatial, identity};
     slot->get().capabilities = mask;
     slot->get().type = type;
     change_neighborhoods_(*slot, 0, neighborhood_mask_(mask, *rects));
@@ -560,68 +562,86 @@ EntityMap::update_entries_(LiveCallback const& callback, SortOrder const& sortOr
         auto const index = slot.handle.slot;
         auto const& entity = slot.owner;
 
-        auto [position, boundBox] = [&] {
-            if constexpr (std::same_as<std::remove_cvref_t<decltype(object)>, Projectile>)
-                return std::pair{object.Projectile::position(),
-                                 object.Projectile::meta_bound_box()};
-            else
-                return std::pair{object.position(), object.meta_bound_box()};
-        }();
-
-        if (boundBox.is_negative() || boundBox.width() > MAXIMUM_ENTITY_BOUND_BOX ||
-            boundBox.height() > MAXIMUM_ENTITY_BOUND_BOX) {
-            return std::unexpected(
-                EntityMapException::
-                    format("Entity id: {} type: {} bound box is negative or beyond the "
-                           "maximum entity bound box size during refresh",
-                           entity->entity_id(), static_cast<int>(entity->entity_type())));
-        }
-
+        auto spatial = object.spatial_version();
+        bool refresh = !spatial || publications_[index].spatial != spatial;
         if (entity->entity_id() != entityId)
             return std::unexpected(
                 EntityMapException::format("Entity id {} changed to {} while indexed", entityId,
                                            entity->entity_id()));
-
-        auto raw = boundBox.translated(position);
-        auto rects = same_bounds(rawBounds_[index], raw)
-                         ? std::expected<StaticList<RectF, 2>, StarException>{}
-                         : split_entity_bounds(geometry_, raw);
-        if (!rects)
-            return std::unexpected(std::move(rects.error()));
-        auto uniqueId = entity->unique_id();
-        if (!slot.handle.generation)
+        if (!refresh && publications_[index].identity == entity->unique_id_version())
             return {};
+
+        RectF raw;
+        StaticList<RectF, 2> rects;
+        if (refresh) {
+            if (performance::ENABLED)
+                ++performance::gEntityWork.checked;
+            auto [position, boundBox] = [&] {
+                if constexpr (std::same_as<std::remove_cvref_t<decltype(object)>, Projectile>)
+                    return std::pair{object.Projectile::position(),
+                                     object.Projectile::meta_bound_box()};
+                else
+                    return std::pair{object.position(), object.meta_bound_box()};
+            }();
+
+            if (boundBox.is_negative() || boundBox.width() > MAXIMUM_ENTITY_BOUND_BOX ||
+                boundBox.height() > MAXIMUM_ENTITY_BOUND_BOX) {
+                return std::unexpected(
+                    EntityMapException::format(
+                        "Entity id: {} type: {} bound box is negative or beyond the "
+                        "maximum entity bound box size during refresh",
+                        entity->entity_id(), static_cast<int>(entity->entity_type())));
+            }
+
+            if (!slot.handle.generation)
+                return {};
+            raw = boundBox.translated(position);
+            if (!same_bounds(publications_[index].rawBounds, raw)) {
+                auto pieces = split_entity_bounds(geometry_, raw);
+                if (!pieces)
+                    return std::unexpected(std::move(pieces.error()));
+                rects = std::move(*pieces);
+            }
+        }
+        auto identity = entity->unique_id_version();
+        bool rename = publications_[index].identity != identity;
+        auto uniqueId = rename ? entity->unique_id() : std::nullopt;
         auto existing = uniqueId ? uniqueMap_.maybe_right(*uniqueId) : std::nullopt;
         if (existing && *existing != entityId)
             return std::unexpected(
                 EntityMapException::format("Duplicate entity unique id on entity ids ({}) and ({})",
                                            *existing, entityId));
 
-        if (!rects->empty()) {
+        if (!rects.empty()) {
             auto const& previous = entry.indexed.get().rects;
-            if (!std::ranges::equal(*rects, previous)) {
-                spatial_change_(slot.capabilities, previous, *rects);
+            if (!std::ranges::equal(rects, previous)) {
+                spatial_change_(slot.capabilities, previous, rects);
                 auto before = neighborhood_mask_(slot.capabilities, previous);
-                auto refreshed = entry.indexed.set(*rects);
+                auto refreshed = entry.indexed.set(rects);
                 if (!refreshed)
                     return std::unexpected(std::move(refreshed.error()));
+                if (performance::ENABLED)
+                    ++performance::gEntityWork.changed;
                 // Both indices use the same sector scale. Publish the same
                 // validated pieces before the next entity can query them.
                 if (matches_capability(slot.capabilities, Capability::Physics)) {
-                    if (auto moved = physicsMap_.set(entityId, *rects); !moved)
+                    if (auto moved = physicsMap_.set(entityId, rects); !moved)
                         return std::unexpected(std::move(moved.error()));
                 }
-                auto after = neighborhood_mask_(slot.capabilities, *rects);
+                auto after = neighborhood_mask_(slot.capabilities, rects);
                 if (before != after)
                     change_neighborhoods_(entry.slot, before, after);
             }
-            rawBounds_[index] = raw;
+            publications_[index].rawBounds = raw;
         }
-        if (!uniqueId) {
-            if (!uniqueMap_.empty())
+        if (rename) {
+            if (!uniqueId)
                 uniqueMap_.erase_right(entityId);
-        } else if (!existing)
-            uniqueMap_.overwrite(std::move(*uniqueId), entityId);
+            else if (!existing)
+                uniqueMap_.overwrite(std::move(*uniqueId), entityId);
+            publications_[index].identity = identity;
+        }
+        publications_[index].spatial = spatial;
         return {};
     };
 
@@ -633,7 +653,7 @@ EntityMap::update_entries_(LiveCallback const& callback, SortOrder const& sortOr
     bool sorted = byType && !membership_.pending(sortedRevision_);
     sortedRevision_.invalidate();
     if (byType)
-        Performance::counter(Performance::Metric::SnapshotHit, sorted);
+        performance::counter(performance::Metric::SnapshotHit, sorted);
     auto recycle = make_scope_exit([&] {
         // Nested calls may have published their own snapshot. Never pair
         // its stamp with our older entries after a removal or slot reuse.
@@ -643,7 +663,7 @@ EntityMap::update_entries_(LiveCallback const& callback, SortOrder const& sortOr
         entrySortBuffer_ = std::move(entries);
     });
     auto collect = [&] {
-        Performance::Span build(Performance::Metric::SnapshotBuild);
+        performance::Span build(performance::Metric::SnapshotBuild);
         entries.clear();
         entries.reserve(spatialMap_.size());
         spatialMap_.for_each_bounds_edit([&](SpatialMap::BoundsEdit indexed) {
@@ -653,7 +673,7 @@ EntityMap::update_entries_(LiveCallback const& callback, SortOrder const& sortOr
     auto order = [&] {
         if (sorted)
             return;
-        Performance::Span timing(Performance::Metric::EntityOrder);
+        performance::Span timing(performance::Metric::EntityOrder);
         if (byType) {
             entries.sort([](UpdateEntry const& a, UpdateEntry const& b) {
                 return a.slot.get().type < b.slot.get().type;
@@ -675,26 +695,26 @@ EntityMap::update_entries_(LiveCallback const& callback, SortOrder const& sortOr
         }
     };
     auto commit = [&]() -> std::expected<void, StarException> {
-        using Performance::Clock;
-        using Performance::Metric;
-        using Performance::enabled;
-        Performance::Span timing(Metric::EntityCommit);
+        using performance::Clock;
+        using performance::Metric;
+        using performance::ENABLED;
+        performance::Span timing(Metric::EntityCommit);
         // Accumulate per traversal, not one ring event per entity. Keep the
         // clock completely out of non-traced updates.
-        auto start = enabled ? Clock::now() : Clock::time_point{};
+        auto start = ENABLED ? Clock::now() : Clock::time_point{};
         Clock::duration native{}, callbacks{}, refresh{};
         auto mark = [&](Clock::duration& total) {
-            if (enabled) {
+            if (ENABLED) {
                 auto now = Clock::now();
                 total += now - std::exchange(start, now);
             }
         };
         auto report = make_scope_exit([&] {
-            if (enabled) {
+            if (ENABLED) {
                 auto end = Clock::now();
-                Performance::duration(Metric::EntityNative, end - native, end);
-                Performance::duration(Metric::EntityCallback, end - callbacks, end);
-                Performance::duration(Metric::EntityRefresh, end - refresh, end);
+                performance::duration(Metric::EntityNative, end - native, end);
+                performance::duration(Metric::EntityCallback, end - callbacks, end);
+                performance::duration(Metric::EntityRefresh, end - refresh, end);
             }
         });
         auto remaining = std::span(entries.data(), entries.size());
@@ -708,6 +728,10 @@ EntityMap::update_entries_(LiveCallback const& callback, SortOrder const& sortOr
                     auto const& slot = entry.slot.get();
                     if (!slot.handle.generation)
                         continue;
+                    if (ENABLED) {
+                        ++performance::gEntityWork.visited;
+                        ++performance::gEntityWork.native;
+                    }
                     auto& shot = entry.flight->get();
                     auto expired = shot.tick_native_(motion->dt);
                     if (!expired)
@@ -730,7 +754,14 @@ EntityMap::update_entries_(LiveCallback const& callback, SortOrder const& sortOr
             auto const& slot = entry.slot.get();
             if (!slot.handle.generation)
                 continue;
+            if (ENABLED)
+                ++performance::gEntityWork.visited;
             if (callback) {
+                if (ENABLED) {
+                    ++performance::gEntityWork.updated;
+                    if (motion && motion->removals && slot.type == EntityType::Projectile)
+                        ++performance::gEntityWork.fallback;
+                }
                 EntityTraceScope trace(*slot.owner, "update");
                 auto result = callback(slot.handle, slot.owner);
                 mark(callbacks);
@@ -759,7 +790,7 @@ EntityMap::update_entries_(LiveCallback const& callback, SortOrder const& sortOr
     enum class Job { Collect, Integrate, Actors, Damage, Sample, Order, Commit, Count };
     using R = TickResource;
     using G = SystemGraph<Job>;
-    static constexpr G pipeline{{Job::Collect, 0, resources<R::Spatial>, resources<R::Entries>,
+    static constexpr G PIPELINE{{Job::Collect, 0, resources<R::Spatial>, resources<R::Entries>,
                                  SystemThread::Worker},
                                 {Job::Integrate, 0,
                                  resources<R::Motion, R::FlightState, R::Classification>,
@@ -813,6 +844,8 @@ EntityMap::update_entries_(LiveCallback const& callback, SortOrder const& sortOr
     auto publish = [&](Preparation& work) {
         if (work.rebuild)
             (void)membership_.acknowledge(work.view.revision, revision);
+        if (performance::ENABLED && work.rebuild)
+            ++performance::gEntityWork.rebuilds;
         if (work.query)
             work.window.ready = true;
     };
@@ -830,7 +863,7 @@ EntityMap::update_entries_(LiveCallback const& callback, SortOrder const& sortOr
     // helper wakeup than a wave that also computes flight trajectories.
     constexpr std::size_t VIEW_FORK_SIZE = 8192;
     bool const share = (active & G::bit(Job::Integrate)) || size() >= VIEW_FORK_SIZE;
-    return pipeline.run(
+    return PIPELINE.run(
         share ? motion->batches.shared_world() : SimulationBatches{},
         [&](Job job) -> std::expected<void, StarException> {
             switch (job) {
@@ -1371,16 +1404,18 @@ std::expected<void, StarException> EntityMap::for_each_live(LiveCallback const& 
     });
     if (rebuild) {
         collect_live_(entries, required);
+        if (performance::ENABLED)
+            ++performance::gEntityWork.rebuilds;
         if (required == Capability::Drawables && !sortOrder)
             entries.sort(
                 [](SlotRef a, SlotRef b) { return a.get().handle.id < b.get().handle.id; });
     }
-    if (Performance::enabled &&
+    if (performance::ENABLED &&
         (required == Capability::Damage || required == Capability::RenderEvents)) {
-        using enum Performance::Metric;
+        using enum performance::Metric;
         bool damage = required == Capability::Damage;
-        Performance::counter(damage ? DamageCandidates : EventCandidates, entries.size());
-        Performance::counter(damage ? DamageSkipped : EventSkipped,
+        performance::counter(damage ? DamageCandidates : EventCandidates, entries.size());
+        performance::counter(damage ? DamageSkipped : EventSkipped,
                              spatialMap_.size() - entries.size());
     }
     if (sortOrder)
