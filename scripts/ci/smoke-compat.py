@@ -121,6 +121,45 @@ def fixtures(tmp):
     put(
         mod, "/malformed.object", {"flickerPeriod": "0", "flickerIntensityVariance": -1}
     )
+    put(
+        mod,
+        "/interface/font-smoke.config",
+        {
+            "plain": {"type": "label", "fontSize": 0},
+            "string": {"type": "label", "fontSize": "0"},
+            "action": {"type": "button", "fontSize": 8.5},
+            "edit": {"type": "textbox", "fontSize": 0},
+            "decimal": {"type": "label", "fontSize": "8.5"},
+            "tiny": {"type": "label", "fontSize": 0.5},
+            "tinyEdit": {"type": "textbox", "fontSize": "0.5"},
+            "fractionalEdit": {"type": "textbox", "fontSize": 9.99},
+            "negative": {"type": "label", "fontSize": -0.5},
+            "invalid": {"type": "label", "fontSize": -1},
+            "null": {"type": "label", "fontSize": None},
+            "data": {"type": "textbox", "fontSize": 0},
+        },
+    )
+    put(
+        mod,
+        "/objects/font-rows.config",
+        {
+            "paneLayout": {
+                "itemList": {
+                    "type": "list",
+                    "schema": {
+                        "listTemplate": {
+                            "priceLabel": {"type": "label", "fontSize": 0},
+                            "itemName": {
+                                "type": "label",
+                                "fontSize": 0.5,
+                                "visible": True,
+                            },
+                        }
+                    },
+                }
+            }
+        },
+    )
     probe = tmp / "probe"
     put(
         probe,
@@ -150,6 +189,16 @@ assert(sb.jsonEqual(assets.json('/valid.object'), {
   flickerPeriod=1,flickerPeriodVariance=2,flickerMinIntensity=1,flickerMaxIntensity=0}))
 assert(sb.jsonEqual(assets.json('/inactive.object'), {flickerPeriodVariance=-1,scriptConfig={flickerPeriod=0}}))
 assert(sb.jsonEqual(assets.json('/malformed.object'), {flickerPeriod='0',flickerIntensityVariance=-1}))
+local ui = assets.json('/interface/font-smoke.config')
+assert(sb.jsonEqual(ui.plain, {type='label', fontSize=0}) and ui.string.fontSize == 0)
+assert(ui.decimal.fontSize == 8.5 and ui.data.fontSize == 0)
+assert(ui.tiny.fontSize == 0.5 and ui.action.fontSize == 8.5 and ui.fractionalEdit.fontSize == 9.99)
+assert(sb.jsonEqual(ui.tinyEdit, {type='textbox'}) and sb.jsonEqual(ui.negative, {type='label'}))
+assert(sb.jsonEqual(ui.edit, {type='textbox'}))
+assert(sb.jsonEqual(ui.invalid, {type='label'}) and sb.jsonEqual(ui.null, {type='label'}))
+local row = assets.json('/objects/font-rows.config').paneLayout.itemList.schema.listTemplate
+assert(sb.jsonEqual(row.priceLabel, {type='label', visible=false}))
+assert(sb.jsonEqual(row.itemName, {type='label', visible=true}))
 sb.logInfo('Compatibility fixtures passed')
 """,
     )

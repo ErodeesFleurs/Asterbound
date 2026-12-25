@@ -7,14 +7,6 @@ local installed, replacements = 0, 0
 local function translation(bytes, name, newline)
   local text = replace(bytes, '"value": 0', '"value": false', 1)
   if not text then return end
-  if name == "editbookmark" then
-    return replace(
-      text,
-      '"path": "/paneLayout/lblTitle/fontSize",' .. newline .. '    "op": "replace"',
-      '"path": "/paneLayout/lblTitle/visible",' .. newline .. '    "op": "add"',
-      1
-    )
-  end
   text = replace(text, "priceLabel/fontSize", "priceLabel/visible", 1)
   if text and name == "skathcodex" then
     -- The original is not parseable: restore the missing operation separator.
@@ -91,7 +83,6 @@ for _, source in ipairs(AsterCompat.sources.RUS_Starbound_MrHimera or {}) do
       { 2531, "eaa76aa1600d82fa", "craftingnocategories" },
       { 2643, "21ab9f237126c013", "craftingterraforge" },
       { 2655, "47538ec3e0ae246d", "craftingwheel" },
-      { 1041, "b7f012f598403b74", "editbookmark" },
       { 2739, "591f6ef6dc849a48", "inventorstable" },
       { 2793, "094a2809e7d56190", "pixelcompressor" },
       { 2797, "ac2cba640c0805fe", "wiringstation" },

@@ -114,7 +114,7 @@ std::expected<void, StarException> TextBoxWidget::initialize_() {
     auto style = TextStyle::create(*styleJson);
     if (!style)
         return std::unexpected(std::move(style.error()));
-    if (!style->fontSize || style->fontSize > std::numeric_limits<int>::max() - 2)
+    if (!style->fontSize || style->fontSize > MAX_FONT_SIZE)
         return std::unexpected(GuiException("Invalid text box font size"));
     textStyle_ = std::move(*style);
     set_size({maxWidth_ + 6, textStyle_.fontSize + 2});
@@ -426,9 +426,12 @@ void TextBoxWidget::set_editor_rendering(bool enabled) {
     editorRendering_ = enabled;
 }
 
-void TextBoxWidget::set_text_style(TextStyle const& style) {
+std::expected<void, StarException> TextBoxWidget::set_text_style(TextStyle const& style) {
+    if (!style.fontSize || style.fontSize > MAX_FONT_SIZE)
+        return std::unexpected(GuiException("Invalid text box font size"));
     measurement_.reset();
     textStyle_ = style;
+    return {};
 }
 
 std::expected<Json, StarException> TextBoxWidget::editor_state() const {
@@ -481,7 +484,7 @@ void TextBoxWidget::set_directives(String const& directives) {
 void TextBoxWidget::set_font_size(int fontSize) {
     measurement_.reset();
     bool automatic = size().y() == static_cast<int>(textStyle_.fontSize + 2);
-    textStyle_.fontSize = std::clamp(fontSize, 1, std::numeric_limits<int>::max() - 2);
+    textStyle_.fontSize = std::clamp(fontSize, 1, MAX_FONT_SIZE);
     if (automatic)
         set_size({size().x(), static_cast<int>(textStyle_.fontSize) + 2});
 }

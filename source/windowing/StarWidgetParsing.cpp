@@ -58,6 +58,17 @@ using json_fields::defaulted;
 using json_fields::read_fields;
 using json_fields::required;
 
+std::expected<unsigned, StarException> widget_font_size(Json const& value, std::string_view widget,
+                                                        unsigned minimum, unsigned maximum) {
+    auto size = value.as<double>();
+    if (!size)
+        return std::unexpected(std::move(size.error()));
+    // Truncate before interface scaling. Check the original sign and allow the last fractional bin.
+    if (!is_finite(*size) || *size < minimum || *size >= maximum + 1.0)
+        return std::unexpected(WidgetParserException::format("{} fontSize out of range", widget));
+    return static_cast<unsigned>(*size);
+}
+
 std::expected<int, StarException> coordinate(Json const& value) {
     auto n = value.as<std::int64_t>();
     if (!n)
@@ -523,12 +534,9 @@ std::expected<void, StarException> apply_button_text(ButtonWidget& button, JsonO
 std::expected<void, StarException> apply_button_font(ButtonWidget& button, JsonObject const& fields,
                                                      ButtonKind kind) {
     if (auto fontSize = fields.find_ref("fontSize")) {
-        auto size = fontSize->get().as<std::int64_t>();
+        auto size = widget_font_size(fontSize->get(), "Button", 0, std::numeric_limits<int>::max());
         if (!size)
             return std::unexpected(std::move(size.error()));
-        if (*size < 0 || !std::in_range<int>(*size))
-            return std::unexpected(
-                WidgetParserException::format("Button fontSize {} out of range", *size));
         button.set_font_size(static_cast<int>(*size));
     }
     if (kind != ButtonKind::Radio) {
@@ -987,10 +995,10 @@ WidgetParser::textbox_handler(String const& name, Json const& config) {
     if (*align != HorizontalAnchor::LeftAnchor)
         textbox->set_text_align(*align);
     if (auto field = fields.find_ref("fontSize")) {
-        auto size = field->get().exact_int();
-        if (!size || *size <= 0 || *size > std::numeric_limits<int>::max() - 2)
-            return std::unexpected(WidgetParserException("Invalid text box font size"));
-        textbox->set_font_size(*size);
+        auto size = widget_font_size(field->get(), "Text box", 1, TextBoxWidget::MAX_FONT_SIZE);
+        if (!size)
+            return std::unexpected(std::move(size.error()));
+        textbox->set_font_size(static_cast<int>(*size));
     }
     if (auto field = fields.find_ref("color")) {
         auto color = json_decode<Color>(field->get());
@@ -1059,15 +1067,21 @@ WidgetParser::label_handler(String const& name, Json const& config) {
     style->color = color.to_rgba();
     TextPositioning position(Vec2F{}, anchors->first, anchors->second);
     bool overridesSize = false;
-    for (std::string_view key : {"fontSize", "wrapWidth", "charLimit"}) {
+    if (auto field = fields.find_ref("fontSize")) {
+        auto size =
+            widget_font_size(field->get(), "Label", 0, std::numeric_limits<unsigned>::max());
+        if (!size)
+            return std::unexpected(std::move(size.error()));
+        style->fontSize = *size;
+        overridesSize = true;
+    }
+    for (std::string_view key : {"wrapWidth", "charLimit"}) {
         if (auto field = fields.find_ref(key)) {
             auto number = field->get().exact_int();
-            if (!number || !std::in_range<unsigned>(*number) || (key == "fontSize" && !*number))
+            if (!number || !std::in_range<unsigned>(*number))
                 return std::unexpected(WidgetParserException::format("Invalid label {}", key));
             auto value = static_cast<unsigned>(*number);
-            if (key == "fontSize")
-                style->fontSize = value;
-            else if (key == "wrapWidth")
+            if (key == "wrapWidth")
                 position.wrapWidth = value;
             else
                 position.charLimit = value;

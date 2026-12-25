@@ -72,7 +72,6 @@ Replaces the native progress overlay image; an empty string clears it.
 Sets a Label's rendered Unicode-codepoint limit, excluding rich-text escape
 commands; nil removes the limit. This does not truncate the stored text.
 
-
 ### Layout helpers
 
 #### `void` widget.refreshLayout(`String` widgetName)
@@ -153,6 +152,7 @@ Gets the zero-based Unicode codepoint cursor position of a TextBoxWidget (not a 
 Sets the cursor position of a TextBoxWidget, clamped to its text length, and clears its selection.
 
 ---
+
 #### `void` widget.setTextEditorRendering(`String` widgetName, `bool` enabled)
 
 Controls native text, selection, caret and border drawing without changing visibility, focus or input handling. Set `false` to paint the entire field using Canvas. Do not hide the widget: hidden widgets no longer request text-input capture.
@@ -170,6 +170,8 @@ Sets the selection and caret, clamping both to the text length. Equal indices cl
 Sets a LabelWidget or TextBoxWidget's complete text style: `fontSize`, `font`,
 `color`, `shadow`, `lineSpacing`, `directives` and `backDirectives`. For a
 TextBoxWidget this also controls caret measurement when native drawing is disabled.
+A label with `fontSize = 0` draws no glyphs but can still have a measured width.
+Text boxes require `fontSize` in `1..2147483645`; an invalid size leaves the previous style intact.
 
 The off-draw editor is still a real `textbox` child with a registered callback. Existing `widget.focus`, `blur`, `setText` and textbox callback/`enterKey`/`escapeKey` configuration apply. Callbacks retain their existing event semantics (including key release); scripts can also read the state while rendering. The containing pane must forward raw focused-widget events and report its keyboard capture mode/area. Set the widget's position and size to the actual input field so the platform receives the candidate-window area.
 
@@ -178,7 +180,6 @@ Editing includes Unicode-codepoint navigation, engine word-boundary navigation w
 The SDL backend starts/stops platform text input and passes the input area/caret offset to SDL. It forwards committed text, but the engine has no composition/preedit event representation or Lua preedit API; composition display and candidate behavior remain platform/SDL-dependent. This API does not add shaping, grapheme editing, or custom preedit rendering.
 
 ---
-
 
 ### SliderBarWidget helpers
 
@@ -194,6 +195,7 @@ Sets the allowed range for a slider, optionally overriding the step used when th
 #### `void` widget.setImageStretchSet(`String` widgetName, `Json` imageStretchSet)
 
 Sets the full image set of a ImageStretchWidget.
+
 ```lua
 {
   ["begin"] = "image.png",

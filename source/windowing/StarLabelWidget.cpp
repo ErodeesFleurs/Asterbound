@@ -68,7 +68,7 @@ std::expected<void, StarException> LabelWidget::set_limited_text(String text, un
 }
 
 std::expected<void, StarException> LabelWidget::set_font_size(int size) {
-    if (size <= 0)
+    if (size < 0)
         return std::unexpected(StarException("Invalid label font size"));
     if (style_.fontSize == static_cast<unsigned>(size))
         return measure_(text_, style_, positioning_);

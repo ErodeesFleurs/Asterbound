@@ -420,6 +420,7 @@ void exercise_radio_images(GameTest& fixture, Application const& application) {
         "baseImageChecked":"/base.png", "disabledImageChecked":"/group.png",
         "buttons":[
             {"id":2,"disabled":true,"selected":true,"hoverImageChecked":"/hover.png",
+             "text":"Radio","fontSize":0,
              "disabledImageChecked":"/child.png","pressedOffset":[1,3]},
             {"id":5,"disabled":true,"hoverImageChecked":"/hover.png","position":[20,0]}
         ]
@@ -485,7 +486,8 @@ void exercise_radio_images(GameTest& fixture, Application const& application) {
         "options":{"type":"button","base":"/base.png","hover":null,"textAlign":null,
                    "disabledImage":"/disabled.png","baseImageChecked":"/group.png",
                    "disabledImageChecked":"/child.png","checkable":true,"checked":true,
-                   "disabled":true,"sustainCallbackOnDownHold":true,"pressedOffset":[4,2]},
+                   "disabled":true,"sustainCallbackOnDownHold":true,"pressedOffset":[4,2],
+                   "caption":"^red;Hidden","fontSize":0.5},
         "nested":{"type":"widget","children":{
             "action":{"type":"button","callback":"options","invisible":true,"base":false,
                       "caption":"Action","rect":[2,3,22,13],"text":"not a caption","selected":true}
@@ -496,6 +498,8 @@ void exercise_radio_images(GameTest& fixture, Application const& application) {
     ASSERT_TRUE(constructed) << constructed.error().what();
     auto ordinary = panel->require_child<ButtonWidget>("options");
     ASSERT_TRUE(ordinary);
+    EXPECT_EQ((*ordinary)->get_text(), "^red;Hidden");
+    EXPECT_EQ((*first)->get_text(), "Radio");
     EXPECT_TRUE((*ordinary)->is_checkable());
     EXPECT_TRUE((*ordinary)->is_checked());
     EXPECT_TRUE((*ordinary)->sustain_callback_on_down_hold());
@@ -535,12 +539,25 @@ void exercise_radio_images(GameTest& fixture, Application const& application) {
                                                                {"textAlign", "middle"}});
     ASSERT_FALSE(misaligned);
     EXPECT_TRUE(misaligned.error().is<WidgetParserException>());
+    auto sizedButton = [&](Json size) {
+        return reader.make_single("options", JsonObject{{"type", "button"}, {"invisible", true},
+                                                        {"fontSize", std::move(size)}});
+    };
+    EXPECT_FALSE(sizedButton(-0.5));
+    EXPECT_FALSE(sizedButton("8"));
+    // Supply non-finite values at runtime so fast-math cannot fold the inputs away.
+    for (auto bits : {0x7ff0000000000000ull, 0xfff0000000000000ull, 0x7ff8000000000001ull}) {
+        volatile std::uint64_t input = bits;
+        Json size(std::bit_cast<double>(static_cast<std::uint64_t>(input)));
+        ASSERT_EQ(std::bit_cast<std::uint64_t>(size.as<double>().value_or(0)), bits);
+        EXPECT_FALSE(sizedButton(std::move(size)));
+    }
     constexpr std::int64_t MAX_FONT_SIZE = std::numeric_limits<int>::max();
+    EXPECT_TRUE(sizedButton(8.5));
+    EXPECT_TRUE(sizedButton(MAX_FONT_SIZE + 0.5));
     for (auto size : {std::int64_t(-1), std::int64_t(0), MAX_FONT_SIZE, MAX_FONT_SIZE + 1}) {
         SCOPED_TRACE(size);
-        auto single = reader.make_single("options", JsonObject{{"type", "button"},
-                                                               {"invisible", true},
-                                                               {"fontSize", size}});
+        auto single = sizedButton(size);
         auto radio =
             reader.make_single("options",
                                JsonObject{{"type", "radioGroup"},

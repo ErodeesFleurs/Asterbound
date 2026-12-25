@@ -673,6 +673,11 @@ GuiContext::determine_interface_text_size(String const& s, TextPositioning const
 
 namespace {
 std::expected<unsigned, StarException> scaled_font_size(unsigned size, float pixelRatio) {
+    if (!is_finite(pixelRatio) || pixelRatio <= 0)
+        return std::unexpected(GuiContextException("Invalid font pixel ratio"));
+    // Zero suppresses glyphs but retains advances. Never round a positive size into that mode.
+    if (!size)
+        return 0u;
     float scaled = size * pixelRatio;
     if (!is_finite(scaled) || scaled < 1.0f ||
         static_cast<double>(scaled) > std::numeric_limits<unsigned>::max())

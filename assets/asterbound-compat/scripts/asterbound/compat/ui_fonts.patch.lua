@@ -1,5 +1,5 @@
 -- WidgetParser stores label sizes as unsigned; text boxes reserve two pixels
--- of signed headroom. Only buttons allow an explicit zero.
+-- of signed headroom. Labels and buttons can suppress glyphs with zero.
 local maximum <const> = { label = 0xffffffff, textbox = 0x7fffffff - 2, button = 0x7fffffff }
 
 local function isNull(widget, key)
@@ -13,11 +13,12 @@ local function repairSize(widget, limit)
     -- JSON null and an absent field both read as nil, but only null needs removal.
     if not isNull(widget, "fontSize") then return false end
   else
+    -- WidgetParser truncates at construction. Leave numeric assets intact for scripts.
     local number = tonumber(size)
-    local minimum = widget.type == "button" and 0 or 1
+    local minimum = widget.type == "textbox" and 1 or 0
     if number and number >= minimum and number < limit + 1 then
-      if math.type(size) == "integer" then return false end
-      widget.fontSize = math.floor(number)
+      if type(size) == "number" then return false end
+      widget.fontSize = number
       return true
     end
   end
@@ -27,7 +28,16 @@ end
 
 -- Native crafting and merchant panes both populate this pair of labels in
 -- itemList. A zero here historically hid the text; an explicit visibility
--- still wins. The normal size pass below removes the invalid fontSize.
+-- still wins. Remove the zero so explicitly visible or re-shown rows use
+-- their normal font instead of silently suppressing the glyphs.
+local function repairRowLabel(label)
+  local size = tonumber(label.fontSize)
+  if not (size and size >= 0 and size < 1) then return false end
+  if label.visible == nil and not isNull(label, "visible") then label.visible = false end
+  jremove(label, "fontSize")
+  return true
+end
+
 local function hideRowLabels(schema)
   local row = type(schema) == "table" and schema.listTemplate
   if type(row) ~= "table" then return end
@@ -35,16 +45,14 @@ local function hideRowLabels(schema)
   if type(price) ~= "table" or price.type ~= "label" or type(name) ~= "table" or name.type ~= "label" then
     return
   end
-  if price.visible == nil and tonumber(price.fontSize) == 0 and not isNull(price, "visible") then
-    price.visible = false
-  end
-  if name.visible == nil and tonumber(name.fontSize) == 0 and not isNull(name, "visible") then name.visible = false end
+  local changed = repairRowLabel(price)
+  return repairRowLabel(name) or changed
 end
 
 local function repair(node, key)
-  if key == "itemList" and node.type == "list" then hideRowLabels(node.schema) end
   local limit = maximum[node.type]
   local changed = limit and repairSize(node, limit)
+  if key == "itemList" and node.type == "list" then changed = hideRowLabels(node.schema) end
   for name, child in pairs(node) do
     -- Widget data is an opaque payload for scripts, not part of the layout.
     if type(child) == "table" and name ~= "data" and repair(child, name) then changed = true end

@@ -719,6 +719,39 @@ void exercise_editor_metrics(GameTest& fixture, Application const& application) 
     ASSERT_TRUE(gui.render_init(application.renderer()));
     gui.set_interface_scale(1.5f);
     TextStyle style;
+    for (auto [ratio, pixels] : {std::pair{1.5f, 12u}, std::pair{1.2f, 9u}}) {
+        style.fontSize = 8;
+        auto scaled = gui.set_text_style(style, ratio);
+        ASSERT_TRUE(scaled);
+        EXPECT_EQ(scaled->get().fontSize, pixels);
+    }
+    style.fontSize = 0;
+    style.shadow = Vec4B(0, 0, 0, 255);
+    style.backDirectives = "?border=1;000000";
+    for (float ratio : {0.f, -1.f, std::numeric_limits<float>::infinity(),
+                        std::numeric_limits<float>::quiet_NaN()}) {
+        EXPECT_FALSE(gui.set_font_size(0, ratio));
+        EXPECT_FALSE(gui.set_text_style(style, ratio));
+    }
+    ASSERT_TRUE(gui.set_font_size(0, 0.01f));
+    auto zero = gui.set_text_style(style);
+    ASSERT_TRUE(zero);
+    EXPECT_EQ(zero->get().fontSize, 0u);
+    auto& renderer = *application.renderer();
+    ASSERT_TRUE(renderer.flush());
+    for (auto const& caption : {String("WWW"), String("^red;WWW\n^reset;WWW")}) {
+        auto measured = gui.determine_text_size(caption, TextPositioning(Vec2F{}));
+        auto rendered = gui.render_text(caption, TextPositioning(Vec2F{}));
+        ASSERT_TRUE(measured && rendered);
+        EXPECT_EQ(*measured, *rendered);
+        EXPECT_EQ(rendered->height(), 0);
+        EXPECT_TRUE(renderer.immediate_primitives().empty());
+    }
+    auto width = gui.string_width("WWWW");
+    ASSERT_TRUE(width);
+    ASSERT_TRUE(gui.set_font_size(1, 1.f));
+    EXPECT_EQ(gui.string_width("WWWW").value_or(-1), *width);
+    style = TextStyle{};
     style.fontSize = 16;
     style.font = "hobo";
     ASSERT_TRUE(gui.set_text_style(style));
@@ -743,7 +776,7 @@ void exercise_editor_metrics(GameTest& fixture, Application const& application) 
     auto created = text_editor(gui, "界^font=unifont;iii");
     ASSERT_TRUE(created);
     auto& editor = **created;
-    editor.set_text_style(style);
+    ASSERT_TRUE(editor.set_text_style(style));
     editor.set_text_align(HorizontalAnchor::HMidAnchor);
     ASSERT_TRUE(editor.set_selection(*start + 3, *start));
     EXPECT_EQ(editor.get_cursor_draw_offset().value_or(-999), *before - *full / 2);
@@ -770,7 +803,7 @@ void exercise_editor_metrics(GameTest& fixture, Application const& application) 
     EXPECT_EQ(state->get<String>("displayText").value_or(String()), "界↵é↵");
     (*multiline)->set_hidden(true);
     ASSERT_TRUE((*multiline)->set_cursor_position(3));
-    (*multiline)->set_text_style(style);
+    ASSERT_TRUE((*multiline)->set_text_style(style));
     auto masked = (*multiline)->editor_state();
     ASSERT_TRUE(masked);
     EXPECT_EQ(masked->get<String>("displayText").value_or(String()), "****");
@@ -807,6 +840,18 @@ void exercise_editor_metrics(GameTest& fixture, Application const& application) 
     auto resized = gui.string_width(editor.get_text());
     ASSERT_TRUE(resized);
     EXPECT_EQ(editor.get_cursor_draw_offset().value_or(-1), *resized);
+    auto invalid = style;
+    for (auto size : {0u, static_cast<unsigned>(std::numeric_limits<int>::max() - 1)}) {
+        invalid.fontSize = size;
+        EXPECT_FALSE(editor.set_text_style(invalid));
+        EXPECT_EQ(editor.get_cursor_draw_offset().value_or(-1), *resized);
+    }
+    editor.set_font_size(8);
+    EXPECT_EQ(editor.size().y(), 10);
+    EXPECT_LT(editor.get_cursor_draw_offset().value_or(*resized), *resized);
+    editor.set_size({100, 31});
+    editor.set_font_size(12);
+    EXPECT_EQ(editor.size(), Vec2I(100, 31));
 }
 
 const GameTestRegistration TEXT_EDITOR_METRICS(

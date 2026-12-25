@@ -61,7 +61,8 @@ public:
     [[nodiscard]] std::expected<void, StarException> set_selection(int anchor, int cursor);
     [[nodiscard]] std::expected<Json, StarException> editor_state() const;
     void set_editor_rendering(bool enabled);
-    void set_text_style(TextStyle const& style);
+    static constexpr int MAX_FONT_SIZE = std::numeric_limits<int>::max() - 2;
+    [[nodiscard]] std::expected<void, StarException> set_text_style(TextStyle const& style);
 
     bool get_hidden() const;
     void set_hidden(bool hidden);

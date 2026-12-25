@@ -15,14 +15,14 @@
 
 Asterbound is the current product; OpenStarbound is the upstream and compatibility API/protocol source. Branding, network compatibility, matching assets and save compatibility are separate concerns.
 
-| Boundary | Current contract |
-| --- | --- |
-| Network versions | Starbound protocol `747`, OpenStarbound extension and stream version up to `21` |
-| Handshake | `brand = "Asterbound"`; `openProtocolVersion`, compression negotiation and optional capabilities |
+| Boundary              | Current contract                                                                                                |
+| --------------------- | --------------------------------------------------------------------------------------------------------------- |
+| Network versions      | Starbound protocol `747`, OpenStarbound extension and stream version up to `21`                                 |
+| Handshake             | `brand = "Asterbound"`; `openProtocolVersion`, compression negotiation and optional capabilities                |
 | Mod/resource identity | `asterbound_base`, `asterbound_compat`; owned virtual paths use `asterbound`, while entity IDs remain unchanged |
-| Script/input identity | Existing `OpenStarbound` script-context names and the `opensb` input group |
-| Public protocol APIs | `clientOpenProtocolVersion` / `serverOpenProtocolVersion` |
-| Save identifiers | `SBVJ01` save header and `World4` world identifier |
+| Script/input identity | Existing `OpenStarbound` script-context names and the `opensb` input group                                      |
+| Public protocol APIs  | `clientOpenProtocolVersion` / `serverOpenProtocolVersion`                                                       |
+| Save identifiers      | `SBVJ01` save header and `World4` world identifier                                                              |
 
 The server advertises its maximum extension version. The client replies with
 the lower of the two versions. Neither endpoint selects layouts above its own
@@ -30,11 +30,11 @@ maximum. Forced vanilla connections use version `0`; `requireLatestVersion`
 rejects downgraded sessions, including explicit legacy requests. A matching
 version does not guarantee identical assets or save compatibility.
 
-| Extension | Wire changes since 18 |
-| --- | --- |
-| 19 | Status effect animators carry `includeBack` after the animation config. |
-| 20 | `WorldStart` carries build, interaction and container permissions. `WorldPermissionsUpdate` changes one permission for that world. |
-| 21 | Same field layout as 20 in OpenStarbound v0.1.16; no string transcoding. |
+| Extension | Wire changes since 18                                                                                                              |
+| --------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| 19        | Status effect animators carry `includeBack` after the animation config.                                                            |
+| 20        | `WorldStart` carries build, interaction and container permissions. `WorldPermissionsUpdate` changes one permission for that world. |
+| 21        | Same field layout as 20 in OpenStarbound v0.1.16; no string transcoding.                                                           |
 
 Asterbound-only features such as status-effect names, subworld retirement and
 main-world batching still require separate capability agreement. Changing the
@@ -74,13 +74,13 @@ other upstream versions, native Windows/macOS or Steam/Discord interoperability.
 
 Compound assignment, safe navigation, `math.round` and `math.copysign` remain available. They are runtime extensions, not a guarantee of support in other engines or a system Lua interpreter.
 
-| Migration point | Action or behavior |
-| --- | --- |
-| Reserved `global` | Rename the identifier or access the global field with `_ENV["global"]`. |
-| Read-only loop variables | Numeric loop variables and the first generic-loop variable cannot be assigned. Use a local copy when the body needs to change a value. |
-| Lua 5.3 bytecode | Rebuild it for the target runtime; do not reuse old bytecode. |
-| Finalizers and random numbers | Finalizer errors become warnings; `math.random` sequences may change. |
-| Text templates | Use `<name>` and `<<` for a literal `<`, not brace-format placeholders. |
+| Migration point               | Action or behavior                                                                                                                     |
+| ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| Reserved `global`             | Rename the identifier or access the global field with `_ENV["global"]`.                                                                |
+| Read-only loop variables      | Numeric loop variables and the first generic-loop variable cannot be assigned. Use a local copy when the body needs to change a value. |
+| Lua 5.3 bytecode              | Rebuild it for the target runtime; do not reuse old bytecode.                                                                          |
+| Finalizers and random numbers | Finalizer errors become warnings; `math.random` sequences may change.                                                                  |
+| Text templates                | Use `<name>` and `<<` for a literal `<`, not brace-format placeholders.                                                                |
 
 Asterbound repairs vanilla `/scripts/actions/flying.lua`, `/stagehands/coordinator/npccombat.lua` and the fossil game's tile helpers in memory, using writable local loop variables. The flying/combat repairs preserve fractional sample bounds. Mod scripts still need migration; the vanilla repairs do not migrate arbitrary scripts.
 
@@ -120,11 +120,11 @@ Pending writes are batched about two seconds after the first change and at order
 
 Physical names and metadata dependency names serve different purposes:
 
-| Repository source | Distribution pack | Metadata `name` |
-| --- | --- | --- |
-| `assets/asterbound` | `asterbound.pak` | `asterbound_base` |
+| Repository source          | Distribution pack       | Metadata `name`     |
+| -------------------------- | ----------------------- | ------------------- |
+| `assets/asterbound`        | `asterbound.pak`        | `asterbound_base`   |
 | `assets/asterbound-compat` | `asterbound-compat.pak` | `asterbound_compat` |
-| `assets/asterbound-legacy` | `asterbound-legacy.pak` | `opensb_base` |
+| `assets/asterbound-legacy` | `asterbound-legacy.pak` | `opensb_base`       |
 
 Normal scanning loads the bundled sources together; Nix installs sibling
 directories. Explicit `assetSources` must include the desired packs by their
@@ -155,17 +155,25 @@ and `.matmod` become unsigned sort keys (`-1` becomes `4294967295`). Local
 overrides win; shared templates are unchanged. Later edits are not rescanned.
 Check the log for `asterbound_compat` and `Normalized legacy zLevel`.
 
+### Widget font sizes
+
+Labels, buttons (including radio buttons) and text boxes truncate nonnegative numeric
+`fontSize` values **before** interface scaling, including widgets created from Lua.
+For example, `8.5` at 1.5× renders at 12 pixels. Values below 1 suppress label and
+button text; text boxes require at least 1. Numeric strings need the asset compatibility
+pass below and are not accepted directly by widget constructors.
+
 ### Compatibility by asset format
 
 These rules affect loaded assets, not installed files. They can apply to new versions.
 
-| Format | Behavior and limits |
-| --- | --- |
-| UI | In recognized layouts, decimal and numeric-string `fontSize` values truncate toward zero. Invalid sizes use widget defaults. Button zero remains valid; in paired item-list price/name rows zero hides a label unless visibility is explicit. Script `data` is untouched. |
-| Help | A heading can use a single legacy `%s` for `<commands>`, not multiple or escaped placeholders. |
-| Damage teams | Legacy numbers in supported monster, NPC and unambiguous Tiled parameters truncate and wrap into `0–255`. This does not rewrite arbitrary script data. |
-| Images | Projectile PNG `frames` and material-item `inventoryIcom` can supply missing `image` and `inventoryIcon` respectively. The PNG must exist. |
-| Object lights | Non-positive `flickerPeriod` disables flicker, not light. Negative variances become zero for positive periods. Explicit `lightType` wins; `PointAsSpread` affects only legacy emitters without it and without `pointLight: true`. |
+| Format        | Behavior and limits                                                                                                                                                                                                                                                                                                                                 |
+| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| UI            | In recognized layouts, numeric strings become numbers and invalid sizes use widget defaults. Valid fractional `fontSize` values stay intact until widget creation. In paired item-list price/name rows, sizes truncating to zero hide the label unless visibility is explicit. Script `data` is untouched. |
+| Help          | A heading can use a single legacy `%s` for `<commands>`, not multiple or escaped placeholders.                                                                                                                                                                                                                                                      |
+| Damage teams  | Legacy numbers in supported monster, NPC and unambiguous Tiled parameters truncate and wrap into `0–255`. This does not rewrite arbitrary script data.                                                                                                                                                                                              |
+| Images        | Projectile PNG `frames` and material-item `inventoryIcom` can supply missing `image` and `inventoryIcon` respectively. The PNG must exist.                                                                                                                                                                                                          |
+| Object lights | Non-positive `flickerPeriod` disables flicker, not light. Negative variances become zero for positive periods. Explicit `lightType` wins; `PointAsSpread` affects only legacy emitters without it and without `pointLight: true`.                                                                                                                   |
 
 ### Guarded repairs
 
@@ -176,17 +184,17 @@ unmatched edit is not partly applied. No Workshop packages or saves are rewritte
 
 Examples, not a guarantee for an entire mod or collection:
 
-| Mod and known versions | Repair | Boundary |
-| --- | --- | --- |
-| Arcana 1.4.2.9 / 1.4.2.10 | Lua loop variables | [Multipass](https://steamcommunity.com/sharedfiles/filedetails/?id=3526809885) 2.15.1 pane integration targets Arcana 1.4.2.10. |
-| [Frackin' Universe](https://steamcommunity.com/sharedfiles/filedetails/?id=729480149) 6.5.8 | Lua, SAIL, item network, palette and timed effects | Not a source of missing FU content. Standalone Frackin' Races fixes are separate. |
-| [Galaxy in Conflict](https://steamcommunity.com/sharedfiles/filedetails/?id=2754886445) v4.3.2a | NPCs, helicopter, loot and optional integration recipes | CN United Front GIC 3.1.1 has separate rules. Missing `gic_cain_teleporterbomb` is not supplied. |
-| Futara's Dragon Engine 1.547 / 2.012 | Loader cycle; Vulkan effects and music lookup for 2.012 | Does not add optional music or Dragon Race. |
-| [Classic Quickbar](https://steamcommunity.com/sharedfiles/filedetails/?id=2957136802) 1.3.1 / Quickbar Plus 2.3 | Repeatable script loading | Install a listed prerequisite such as Stardust Core Lite. The original keybind starts unassigned. |
-| [RPG Growth](https://steamcommunity.com/sharedfiles/filedetails/?id=1115920474) 2.01HF | Finite effect renewal | RPG Growth AI 1.1 separately allows projectile discovery to lag one tick. |
-| OpenUI 1.1.2 / 1.1.3, Cyberpunk 77 UI and HUD 1.1 | Settings and theme adapters | Changed layouts are not assumed compatible. |
-| [Star Custom Chat](https://steamcommunity.com/sharedfiles/filedetails/?id=3208917628) 2.3.0 / 2.3.1 | Managed pane uses the mod's layout, plugins and editor | No old upstream pack or server installation needed. |
-| The Forge: Blade Dance 0.7.1 | Absolute image paths for crafted weapons | Does not migrate previously saved descriptors. |
+| Mod and known versions                                                                                          | Repair                                                  | Boundary                                                                                                                        |
+| --------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| Arcana 1.4.2.9 / 1.4.2.10                                                                                       | Lua loop variables                                      | [Multipass](https://steamcommunity.com/sharedfiles/filedetails/?id=3526809885) 2.15.1 pane integration targets Arcana 1.4.2.10. |
+| [Frackin' Universe](https://steamcommunity.com/sharedfiles/filedetails/?id=729480149) 6.5.8                     | Lua, SAIL, item network, palette and timed effects      | Not a source of missing FU content. Standalone Frackin' Races fixes are separate.                                               |
+| [Galaxy in Conflict](https://steamcommunity.com/sharedfiles/filedetails/?id=2754886445) v4.3.2a                 | NPCs, helicopter, loot and optional integration recipes | CN United Front GIC 3.1.1 has separate rules. Missing `gic_cain_teleporterbomb` is not supplied.                                |
+| Futara's Dragon Engine 1.547 / 2.012                                                                            | Loader cycle; Vulkan effects and music lookup for 2.012 | Does not add optional music or Dragon Race.                                                                                     |
+| [Classic Quickbar](https://steamcommunity.com/sharedfiles/filedetails/?id=2957136802) 1.3.1 / Quickbar Plus 2.3 | Repeatable script loading                               | Install a listed prerequisite such as Stardust Core Lite. The original keybind starts unassigned.                               |
+| [RPG Growth](https://steamcommunity.com/sharedfiles/filedetails/?id=1115920474) 2.01HF                          | Finite effect renewal                                   | RPG Growth AI 1.1 separately allows projectile discovery to lag one tick.                                                       |
+| OpenUI 1.1.2 / 1.1.3, Cyberpunk 77 UI and HUD 1.1                                                               | Settings and theme adapters                             | Changed layouts are not assumed compatible.                                                                                     |
+| [Star Custom Chat](https://steamcommunity.com/sharedfiles/filedetails/?id=3208917628) 2.3.0 / 2.3.1             | Managed pane uses the mod's layout, plugins and editor  | No old upstream pack or server installation needed.                                                                             |
+| The Forge: Blade Dance 0.7.1                                                                                    | Absolute image paths for crafted weapons                | Does not migrate previously saved descriptors.                                                                                  |
 
 **Keep GIC and FU characters and universes separate.** The repairs do not make
 the overhauls compatible; see [FU's incompatibility list](https://frackinuniverse.miraheze.org/wiki/Incompatible).
@@ -203,14 +211,14 @@ provider are read. Startup reports each mod and phase. To see individual paths,
 set `verbose` to `true` in `/scripts/asterbound/compat/diagnostics.config`
 before loading the source, then restart.
 
-| Log status | What to check |
-| --- | --- |
-| `unsupported` | Version or Workshop ID mismatch |
-| `overridden` | Another source owns the effective file |
-| `unverified` | Source bytes unavailable or changed |
-| `dependency` | Missing or changed prerequisite |
-| `missing-slot` | Patch not registered on this target |
-| `divergent` | Registrations not proven equivalent; both kept |
+| Log status     | What to check                                  |
+| -------------- | ---------------------------------------------- |
+| `unsupported`  | Version or Workshop ID mismatch                |
+| `overridden`   | Another source owns the effective file         |
+| `unverified`   | Source bytes unavailable or changed            |
+| `dependency`   | Missing or changed prerequisite                |
+| `missing-slot` | Patch not registered on this target            |
+| `divergent`    | Registrations not proven equivalent; both kept |
 
 Rebuild the engine and compatibility source together when changing the
 [asset APIs](lua/openstarbound/assets.md). Run the [compatibility checks](testing.md#compatibility-rules)
@@ -221,11 +229,11 @@ retained asset error; hot reload permits a repaired asset to load.
 
 The compatibility pack does **not** download, install or fabricate dependencies.
 
-| Affected mods | Required base mod | Asset source to check in the log |
-| --- | --- | --- |
-| Voyage addons | [Voyage](https://steamcommunity.com/sharedfiles/filedetails/?id=2957477338) | `MWHArcanaAddon` |
-| Neia harpoons | [Elithian Races Mod](https://steamcommunity.com/sharedfiles/filedetails/?id=850109963) | `Elithian_Races_Mod` |
-| Metal and Figurines custom collections | [Custom Collections UI](https://steamcommunity.com/sharedfiles/filedetails/?id=760881689) ([upstream source](https://github.com/NotMrFlibble/CustomCollectionsUI)) | `CustomCollectionsUI` |
+| Affected mods                          | Required base mod                                                                                                                                                  | Asset source to check in the log |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------- |
+| Voyage addons                          | [Voyage](https://steamcommunity.com/sharedfiles/filedetails/?id=2957477338)                                                                                        | `MWHArcanaAddon`                 |
+| Neia harpoons                          | [Elithian Races Mod](https://steamcommunity.com/sharedfiles/filedetails/?id=850109963)                                                                             | `Elithian_Races_Mod`             |
+| Metal and Figurines custom collections | [Custom Collections UI](https://steamcommunity.com/sharedfiles/filedetails/?id=760881689) ([upstream source](https://github.com/NotMrFlibble/CustomCollectionsUI)) | `CustomCollectionsUI`            |
 
 Voyage's missing items, builders and NPC scripts are not fabricated. Neia's harpoon physics preset and return sound are absent from Neia itself; the compatibility source does not redistribute the missing audio or substitute unrelated sounds. Installing Elithian also installs its gameplay content.
 
@@ -297,7 +305,7 @@ the trigger chain before attributing the request to that provider.
    `Entity`, `Stage`, world and position. Match the runtime ID **in that world
    at that time**; IDs can be reused after removal or travel.
 2. Check `Script` and the line number first. Compare its provider with `Config
-   provider`. A mod can supply the definition, a different mod the failing
+provider`. A mod can supply the definition, a different mod the failing
    script, and a third the caller. For JSON failures, check the JSON path and
    actual value before investigating candidate patches.
 3. Read `Trigger chain` from the bottom up to find the last caller you control.
@@ -314,12 +322,12 @@ script-provided text for personal information before sharing.
 
 ### What provider information means
 
-| Field | Identifies |
-| --- | --- |
-| `Lua source providers` | Sources of the loaded stack frames, including coroutine errors. Generated code may have no provider. |
-| `Asset provider` | Effective file, not necessarily the patch that changed a field. For duplicate materials or liquids compare `first declaration provider`. |
-| Patch provider | The executing JSON or image patch, even when another source overrides the same path. |
-| `Config provider` | The selected base definition, which can differ from the script, nested asset and caller. |
+| Field                  | Identifies                                                                                                                               |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `Lua source providers` | Sources of the loaded stack frames, including coroutine errors. Generated code may have no provider.                                     |
+| `Asset provider`       | Effective file, not necessarily the patch that changed a field. For duplicate materials or liquids compare `first declaration provider`. |
+| Patch provider         | The executing JSON or image patch, even when another source overrides the same path.                                                     |
+| `Config provider`      | The selected base definition, which can differ from the script, nested asset and caller.                                                 |
 
 A provider identifies the source, not necessarily the cause. Check the most
 specific nested path first. For animation failures inspect the named state and

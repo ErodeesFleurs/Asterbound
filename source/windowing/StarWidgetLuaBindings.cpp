@@ -760,7 +760,7 @@ make_widget_callbacks(GuiContext& context, Widget& widget, std::shared_ptr<GuiRe
                                                                     *style);
                                                             if (auto editor =
                                                                     as_ref<TextBoxWidget>(*widget))
-                                                                editor->get().set_text_style(
+                                                                return editor->get().set_text_style(
                                                                     *style);
                                                             return {};
                                                         });

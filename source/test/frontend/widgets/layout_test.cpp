@@ -813,7 +813,8 @@ void exercise_label_layout(GameTest& fixture, Application const& application) {
 
     // Label-specific fields historically restore measured size after applying the rect.
     spec.set("font", "hobo");
-    spec.set("fontSize", 13);
+    // At 1.5x this must match 13 * 1.5 (19 px), not 13.9 * 1.5 (20 px).
+    spec.set("fontSize", 13.9);
     spec.set("charLimit", 2);
     auto styled = reader.make_single("styled", spec);
     ASSERT_TRUE(styled) << styled.error().what();
@@ -868,6 +869,54 @@ void exercise_label_layout(GameTest& fixture, Application const& application) {
     EXPECT_GT(label->size()[0], prefixWidth);
     ASSERT_TRUE(label->set_limited_text("i^reset;iWWW", 2));
     checkPrefix();
+
+    ASSERT_TRUE(renderer.flush());
+    ASSERT_TRUE(label->set_font_size(0));
+    EXPECT_EQ(label->size().y(), 0);
+    EXPECT_FALSE(label->set_font_size(-1));
+    ASSERT_TRUE(label->render(clip));
+    EXPECT_TRUE(draws.empty());
+    ASSERT_TRUE(label->set_font_size(13));
+    checkPrefix();
+    ASSERT_TRUE(label->render(clip));
+    EXPECT_EQ(draws.size(), 2u);
+
+    auto owner = std::make_shared<Widget>(gui);
+    ASSERT_TRUE(owner->add_child("panel", std::make_shared<Widget>(gui)));
+    auto engine = LuaEngine::create();
+    ASSERT_TRUE(engine);
+    auto lua = (*engine)->create_context();
+    ASSERT_TRUE(lua);
+    auto dynamic = std::make_shared<GuiReader>(gui);
+    dynamic->register_callback("edit",
+                               [](Widget&) -> std::expected<void, StarException> { return {}; });
+    auto callbacks = lua_bindings::make_widget_callbacks(gui, *owner, dynamic);
+    ASSERT_TRUE(callbacks && lua->set_callbacks("widget", *callbacks));
+    auto created = lua->eval<bool>(R"LUA(
+        local function add(kind, size, name)
+            widget.addChild("panel", {type=kind, fontSize=size, value="WWW"}, name)
+        end
+        for _, size in ipairs({-1, -0.5, "8", "8.5", 4294967296}) do
+            assert(not pcall(add, "label", size, "bad"))
+            assert(not pcall(add, "textbox", size, "edit"))
+        end
+        for _, size in ipairs({0, 0.5, 2147483646}) do
+            assert(not pcall(add, "textbox", size, "edit"))
+        end
+        add("textbox", 9.99, "edit")
+        assert(widget.getSize("panel.edit")[2] == 11)
+        assert(not pcall(widget.setTextStyle, "panel.edit", {fontSize=0}))
+        add("label", 8.5, "fraction")
+        assert(widget.getSize("panel.fraction")[2] == 8)
+        add("label", 0.5, "subpixel")
+        assert(widget.getSize("panel.subpixel")[2] == 0)
+        add("label", 0, "name")
+        assert(widget.getText("panel.name") == "WWW" and widget.getSize("panel.name")[2] == 0)
+        widget.setTextStyle("panel.name", {fontSize=8})
+        return widget.getSize("panel.name")[2] == 8
+    )LUA");
+    ASSERT_TRUE(created) << created.error().what();
+    EXPECT_TRUE(*created);
 
     // Compiled commands must read the current alpha, including when a
     // command-only line changes the saved color before a reveal boundary.
