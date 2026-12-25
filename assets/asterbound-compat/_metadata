@@ -2,7 +2,7 @@
   "author" : "OpenStarbound contributors",
   "name" : "asterbound_compat",
   "friendlyName" : "Asterbound Mod Compatibility",
-  "version" : "0.1.7.5",
+  "version" : "0.1.8.0",
   "requires" : ["base", "asterbound_base"],
   "includes" : [
     "SChinese", "Arcana", "NSIArcanaAddon", "ArcanaMultipass", "advanced_teleporter_interface",
