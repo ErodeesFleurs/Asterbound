@@ -1136,13 +1136,15 @@ std::expected<void, StarException> DungeonGeneratorWorld::spawn_npc(Vec2F const&
 }
 
 std::expected<void, StarException>
-WorldServer::activate_dungeon_actors_(WorldStorage::Sector const& sector) {
+WorldServer::activate_dungeon_actors_(WorldStorage::Sector const& sector, bool single) {
     auto& pending = metadata_.dungeonActors;
     auto it = pending.find(sector);
     if (it == pending.end() || it->second.activating)
         return {};
 
-    generation::Scope profile(generation::Stage::Population);
+    // A synchronous load can originate in a client's packet. Residents, like
+    // the terrain that owns them, are authored by the server.
+    OperationScope generationOrigin(*this, {});
     auto& population = it->second;
     population.activating = true;
     auto finish = make_scope_exit([&] {
@@ -1153,6 +1155,7 @@ WorldServer::activate_dungeon_actors_(WorldStorage::Sector const& sector) {
     });
     auto binding = services().content.pin();
     while (!population.waiting.empty()) {
+        generation::Scope profile(generation::Stage::Population);
         // The saved variant owns the original seed, identity, gear and level.
         // Keep the uncommitted suffix available to saves and generation retries.
         auto const& actor = population.waiting.front();
@@ -1168,6 +1171,7 @@ WorldServer::activate_dungeon_actors_(WorldStorage::Sector const& sector) {
                                                     ExceptionDiagnostic(error));
         };
         auto restore = [&]() -> std::expected<void, StarException> {
+            generation::DetailScope stage(generation::Detail::ActorDecode);
             if (actor.npc) {
                 auto database = binding.snapshot().get<NpcDatabase>();
                 if (!database)
@@ -1175,6 +1179,7 @@ WorldServer::activate_dungeon_actors_(WorldStorage::Sector const& sector) {
                 auto variant = (*database)->read_npc_variant_from_json(actor.variant);
                 if (!variant)
                     return missingVariant(variant.error());
+                stage.next(generation::Detail::ActorCreate);
                 return place_dungeon_npc(*this, actor.position, **database, std::move(*variant));
             }
             auto database = binding.snapshot().get<MonsterDatabase>();
@@ -1183,6 +1188,7 @@ WorldServer::activate_dungeon_actors_(WorldStorage::Sector const& sector) {
             auto variant = (*database)->read_monster_variant_from_json(actor.variant);
             if (!variant)
                 return missingVariant(variant.error());
+            stage.next(generation::Detail::ActorCreate);
             return place_dungeon_monster(*this, actor.position, **database, std::move(*variant));
         };
         if (auto result = restore(); !result)
@@ -1193,6 +1199,8 @@ WorldServer::activate_dungeon_actors_(WorldStorage::Sector const& sector) {
         population.waiting.pop_front();
         if (!skipped && generation::gDetails)
             ++generation::gDetails->activatedActors;
+        if (single)
+            break;
     }
     return {};
 }
@@ -1620,12 +1628,17 @@ WorldGenerator::generate_sector_level(WorldStorage& worldStorage, Sector const& 
             if (!operationResult1)
                 return std::unexpected(std::move(operationResult1.error()));
         }
-        // The terrain, object footprints, liquids and wires must be visible
-        // before any actor init hook runs, even on a queued client request.
-        return worldServer_.activate_dungeon_actors_(sector);
     }
 
     return {};
+}
+
+bool WorldGenerator::population_pending(Sector const& sector) const {
+    return worldServer_.metadata_.dungeonActors.contains(sector);
+}
+
+std::expected<void, StarException> WorldGenerator::populate_sector(Sector const& sector) {
+    return worldServer_.activate_dungeon_actors_(sector, false);
 }
 
 std::expected<void, StarException>

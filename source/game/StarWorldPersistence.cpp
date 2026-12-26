@@ -25,6 +25,8 @@ import star.spawner;
 import star.versioning_database;
 import star.world;
 import star.world_client_state;
+import star.world_geometry;
+import star.tile_sector_array;
 import star.world_tiles;
 import star.world_server;
 import star.world_services;
@@ -304,6 +306,31 @@ WorldServer::WorldPersistence::region_active(RectI const& region) {
     return true;
 }
 
+namespace {
+struct PopulationView {
+    Vec2F center;
+    Vec2F halfSize;
+    Vec2F player;
+    Vec2F lead;
+
+    // Squared distance from the sector to the camera rectangle. The final
+    // tie-break favours residents close to the player even while panning.
+    using Priority = std::tuple<bool, float, float>;
+    Priority priority(WorldGeometry const& geometry, RectF const& sector) const {
+        auto delta = geometry.diff(sector.center(), center);
+        auto extent = halfSize + sector.size() * 0.5f;
+        auto gap = [&](Vec2F offset) {
+            auto x = std::max(0.f, std::abs(offset[0]) - extent[0]);
+            auto y = std::max(0.f, std::abs(offset[1]) - extent[1]);
+            return x * x + y * y;
+        };
+        float now = gap(delta);
+        return {now > 0, std::min(now, gap(delta - lead)),
+                vmag_squared(geometry.diff(sector.center(), player))};
+    }
+};
+}  // namespace
+
 std::expected<void, StarException> WorldServer::WorldPersistence::update(WorldServer& world) {
     if (auto idle = world.poll_save(); !idle)
         return std::unexpected(std::move(idle.error()));
@@ -320,34 +347,115 @@ std::expected<void, StarException> WorldServer::WorldPersistence::update(WorldSe
     auto generate = world.should_run_this_step_(UpdateTiming::StorageGenerate);
     if (!generate)
         return std::unexpected(std::move(generate.error()));
-    if (!*generate)
-        return {};
-    auto limit = world.processing_limit_(ProcessingLimit::StorageGenerate);
-    if (!limit)
-        return std::unexpected(std::move(limit.error()));
-    WorldStorage::GenerationPriorityPositions predictions;
-    return storage->generate_queue(
-        *limit,
-        [&] {
-            WorldStorage::GenerationPriorityPositions positions;
-            for (auto const& [id, client] : world.replication_.clients) {
-                if (auto player = world.get<Player>(client->clientState->player_id())) {
-                    auto position = player->position();
-                    positions.push_back(position);
-                    auto velocity = player->velocity();
-                    // Bias fast travel towards both the next and following sector.
-                    // Recompute from the live pose; never extrapolate a teleport
-                    // from differences between two player positions.
-                    if (velocity != Vec2F{}) {
-                        predictions.push_back(position + velocity * 0.5f);
-                        if (vmag_squared(velocity) >= 64.f * 64.f)
-                            predictions.push_back(position + velocity);
-                    }
+    auto const& pending = world.metadata_.dungeonActors;
+    using Sector = WorldStorage::Sector;
+    auto ready = [&](Sector sector) {
+        return storage->sector_load_level(sector) == SectorLoadLevel::Loaded &&
+               storage->sector_generation_level(sector) == SectorGenerationLevel::Complete;
+    };
+    bool const sliced = actorBudget.count() != 0;
+    SmallVector<PopulationView, 4> views;
+    if (sliced && !pending.empty()) {
+        for (auto const& [id, client] : world.replication_.clients) {
+            auto window = RectF(client->clientState->window());
+            auto player = world.client_player(id);
+            if (!player && window.is_empty())
+                continue;
+            auto position = player ? player->position() : window.center();
+            auto lead = player ? player->velocity() * 0.5f : Vec2F{};
+            // A stale or extreme velocity must not request remote terrain.
+            auto length = vmag(lead);
+            if (length > WORLD_SECTOR_SIZE)
+                lead *= float(WORLD_SECTOR_SIZE) / length;
+            views.push_back({window.is_empty() ? position : window.center(),
+                             window.is_empty() ? Vec2F{} : window.size() * 0.5f, position, lead});
+        }
+    }
+
+    auto const& geometry = world.worldState_.geometry();
+    if (*generate) {
+        auto limit = world.processing_limit_(ProcessingLimit::StorageGenerate);
+        if (!limit)
+            return std::unexpected(std::move(limit.error()));
+
+        // Look beyond the ordinary monitoring + activation padding (82 tiles
+        // horizontally on vanilla assets). Request at most one known populated
+        // sector per viewer, sharing terrain dependencies, TTL and level cap.
+        constexpr float PREHEAT = 3.f * WORLD_SECTOR_SIZE;
+        for (auto const& view : views) {
+            std::optional<Sector> next;
+            PopulationView::Priority best;
+            for (auto const& [sector, population] : pending) {
+                if (ready(sector))
+                    continue;
+                auto bounds = RectF(storage->tile_array()->sector_region(sector));
+                auto priority = view.priority(geometry, bounds);
+                if (std::get<1>(priority) <= PREHEAT * PREHEAT && (!next || priority < best)) {
+                    best = priority;
+                    next = sector;
                 }
             }
-            return positions;
-        },
-        [&] { return std::move(predictions); });
+            if (next)
+                if (auto queued = storage->queue_sector_activation(*next, true); !queued)
+                    return queued;
+        }
+
+        WorldStorage::GenerationPriorityPositions predictions;
+        auto generated = storage->generate_queue(
+            *limit,
+            [&] {
+                WorldStorage::GenerationPriorityPositions positions;
+                for (auto const& [id, client] : world.replication_.clients) {
+                    if (auto player = world.get<Player>(client->clientState->player_id())) {
+                        auto position = player->position();
+                        positions.push_back(position);
+                        auto velocity = player->velocity();
+                        // Bias fast travel towards both the next and following sector.
+                        // Never extrapolate a teleport from position differences.
+                        if (velocity != Vec2F{}) {
+                            predictions.push_back(position + velocity * 0.5f);
+                            if (vmag_squared(velocity) >= 64.f * 64.f)
+                                predictions.push_back(position + velocity);
+                        }
+                    }
+                }
+                return positions;
+            },
+            [&] { return std::move(predictions); }, sliced);
+        if (!generated)
+            return generated;
+    }
+
+    // Use the saved per-sector lists as the queue, not a second set of
+    // resident identities. Rebuild only the runnable order: a sector can
+    // unload, be synchronously drained, or come back from a partial save.
+    if (pending.empty())
+        return {};
+    SmallVector<std::pair<PopulationView::Priority, Sector>, 8> runnable;
+    for (auto const& [sector, population] : pending) {
+        if (!ready(sector) || population.activating)
+            continue;
+        PopulationView::Priority best{true, std::numeric_limits<float>::max(), 0.f};
+        auto bounds = RectF(storage->tile_array()->sector_region(sector));
+        for (auto const& view : views)
+            best = std::min(best, view.priority(geometry, bounds));
+        runnable.emplace_back(best, sector);
+    }
+    if (runnable.empty())
+        return {};
+    std::sort(runnable.begin(), runnable.end());
+    // StorageGenerate need not run every tick. Keep the independent actor
+    // budget moving, finishing any started registration and Lua init atomically.
+    auto start = std::chrono::steady_clock::now();
+    for (auto const& [priority, sector] : runnable) {
+        while (pending.contains(sector) && ready(sector)) {
+            if (auto result = world.activate_dungeon_actors_(sector, sliced); !result)
+                return result;
+            if (sliced && std::chrono::steady_clock::now() - start >= actorBudget)
+                return {};
+        }
+    }
+    return {};
 }
 
 }  // namespace Star

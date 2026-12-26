@@ -39,6 +39,7 @@ endforeach()
 if(STAR_BUILD_BENCHMARKS)
   star_add_utility(dungeon_generation_benchmark TRUE)
   star_add_utility(generation_benchmark TRUE)
+  star_add_utility(generation_activation_benchmark TRUE)
   star_add_utility(world_replay TRUE)
 endif()
 

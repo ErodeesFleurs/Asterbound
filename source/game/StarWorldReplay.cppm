@@ -1912,7 +1912,7 @@ inline std::expected<void, StarException> WorldReplayRecorder::update(float dt) 
             }
             phases.push_back(replay_detail::make_phase_digest(phase, std::move(fields)));
         });
-        if (auto updated = world_->update(dt); !updated)
+        if (auto updated = WorldReplayAccess::update(*world_, dt); !updated)
             updateError = std::move(updated.error());
     }
     if (observationError) {
@@ -2400,7 +2400,8 @@ inline std::expected<WorldReplayResult, StarException> WorldReplayPlayer::run() 
                                 actualPhases.push_back(
                                     replay_detail::make_phase_digest(phase, std::move(fields)));
                             });
-                        if (auto updated = world_->update(expectedStep.dt); !updated)
+                        if (auto updated = WorldReplayAccess::update(*world_, expectedStep.dt);
+                            !updated)
                             updateError = std::move(updated.error());
                     }
                     if (observationError)

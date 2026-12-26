@@ -3152,6 +3152,12 @@ std::expected<void, StarException> WorldServer::init_(ContentSnapshot const& con
     if (!result304)
         return std::unexpected(std::move(result304.error()));
     serverConfig_ = std::move(*result304);
+    auto actorBudget = serverConfig_.get<std::int64_t>("dungeonActorBudgetUs", 2000);
+    if (!actorBudget)
+        return std::unexpected(std::move(actorBudget.error()));
+    if (!std::in_range<unsigned>(*actorBudget))
+        return std::unexpected(WorldServerException("Invalid dungeonActorBudgetUs"));
+    persistence_.actorBudget = std::chrono::microseconds(*actorBudget);
     auto navigationBudget = serverConfig_.get<std::int64_t>("navigationNodesPerTick", 0);
     if (!navigationBudget)
         return std::unexpected(std::move(navigationBudget.error()));

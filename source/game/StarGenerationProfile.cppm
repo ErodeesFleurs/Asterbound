@@ -56,6 +56,8 @@ enum class Detail {
     Trials,
     Replace,
     WorldBindings,
+    ActorDecode,
+    ActorCreate,
     // These nested details partition the existing Lua component self time.
     LuaContext,
     LuaScripts,
@@ -73,14 +75,26 @@ enum class Detail {
     Count
 };
 struct Details {
+    static constexpr std::array STAGES{Stage::Dungeons, Stage::Micro, Stage::Population};
     using Timings = std::array<Timing, std::size_t(Detail::Count)>;
-    Timings large{}, micro{};
+    Timings large{}, micro{}, population{};
+    Timings& timings(Stage stage) {
+        if (stage == Stage::Population)
+            return population;
+        return stage == Stage::Micro ? micro : large;
+    }
     Stage current = Stage::Count;
     Detail currentDetail = Detail::Count;
     Clock::duration accounted{};
     std::uint64_t candidates{}, attempts{}, placed{};
     std::uint64_t inBounds{}, filtered{}, validated{}, decorations{};
     std::uint64_t deferredActors{}, activatedActors{};
+
+    struct ActorTotals {
+        Clock::duration create, lua;
+    };
+    ActorTotals actor{};
+    Clock::duration actorPeak{}, actorCreatePeak{}, actorLuaPeak{};
 };
 inline thread_local constinit std::optional<Details> gDetails;
 
@@ -93,11 +107,18 @@ class DetailScope {
 
     void finish_(Clock::time_point end) {
         auto elapsed = end - start_;
-        auto& timings = gDetails->current == Stage::Micro ? gDetails->micro : gDetails->large;
-        auto& timing = timings[std::size_t(detail_)];
+        auto self = elapsed - (gDetails->accounted - previous_);
+        auto& timing = gDetails->timings(gDetails->current)[std::size_t(detail_)];
         ++timing.calls;
         timing.inclusive += elapsed;
-        timing.self += elapsed - (gDetails->accounted - previous_);
+        timing.self += self;
+        if (gDetails->current == Stage::Population) {
+            if (detail_ == Detail::ActorCreate)
+                gDetails->actor.create += self;
+            // Match the Lua subtotal: all components and substeps, each charged once.
+            else if (detail_ == Detail::Lua || detail_ >= Detail::LuaContext)
+                gDetails->actor.lua += self;
+        }
         gDetails->accounted = previous_ + elapsed;
     }
 public:
@@ -105,8 +126,7 @@ public:
     // Restrict substeps to their immediate caller, not an ambient Lua flag.
     explicit DetailScope(Detail detail, Detail requiredParent = Detail::Count)
         : detail_(detail),
-          active_(gDetails &&
-                  (gDetails->current == Stage::Dungeons || gDetails->current == Stage::Micro) &&
+          active_(gDetails && std::ranges::contains(Details::STAGES, gDetails->current) &&
                   (requiredParent == Detail::Count || gDetails->currentDetail == requiredParent)) {
         if (active_) {
             parent_ = std::exchange(gDetails->currentDetail, detail);
@@ -147,6 +167,9 @@ public:
                 parent_ = std::exchange(gDetails->current, stage);
                 parentDetail_ = std::exchange(gDetails->currentDetail, Detail::Count);
                 priorDetails_ = gDetails->accounted;
+                // One population scope per actor. A script can activate another sector.
+                if (stage == Stage::Population)
+                    priorActor_ = std::exchange(gDetails->actor, {});
             }
             previous_ = gProfile->accounted;
             start_ = Clock::now();
@@ -161,9 +184,16 @@ public:
         ++timing.calls;
         timing.inclusive += elapsed;
         // Reentrant generation has already charged its own time.
-        timing.self += elapsed - (gProfile->accounted - previous_);
+        auto self = elapsed - (gProfile->accounted - previous_);
+        timing.self += self;
         gProfile->accounted = previous_ + elapsed;
         if (gDetails) {
+            if (stage_ == Stage::Population) {
+                auto actor = std::exchange(gDetails->actor, priorActor_);
+                gDetails->actorPeak = std::max(gDetails->actorPeak, self);
+                gDetails->actorCreatePeak = std::max(gDetails->actorCreatePeak, actor.create);
+                gDetails->actorLuaPeak = std::max(gDetails->actorLuaPeak, actor.lua);
+            }
             // Exclude a reentrant sector's entire duration from the enclosing detail.
             gDetails->current = parent_;
             gDetails->currentDetail = parentDetail_;
@@ -174,5 +204,6 @@ private:
     Stage parent_;
     Detail parentDetail_;
     Clock::duration priorDetails_;
+    Details::ActorTotals priorActor_;
 };
 }  // namespace Star::generation

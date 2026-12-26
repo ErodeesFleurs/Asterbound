@@ -58,6 +58,14 @@ import star.json_extra;
 import star.material_types;
 import star.material_database;
 import star.world_generation;
+import star.actor_movement_controller;
+import star.movement_controller;
+import star.net_compatibility;
+import star.net_packets;
+import star.player;
+import star.player_factory;
+import star.warping;
+import star.world_client_state;
 import star.wiring;
 import star.dungeon_placement;
 import star.rect;
@@ -511,6 +519,132 @@ const GameTestRegistration DUNGEON_ACTOR_LIFECYCLE(
                       "resident"),
                   NULL_ENTITY_ID);
         EXPECT_EQ(monsters(), 1);
+    });
+
+const GameTestRegistration DUNGEON_ACTOR_SLICES(
+    "WorldGeneration", "SharedPopulationBudgetResumesAcrossWarpAndPartialSave",
+    [](GameTest& fixture) {
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto overlay = File::relative_to(*directory, "assets");
+        ASSERT_TRUE(File::create_directory(overlay));
+        ASSERT_TRUE(File::write_file(String(R"({"dungeonActorBudgetUs":1})"),
+                                     File::relative_to(overlay, "worldserver.config.patch")));
+        auto root = create_private_overlay_root(fixture.root_settings(), *directory, overlay);
+        ASSERT_TRUE(root) << root.error().what();
+        auto created = create_scheduling_world(**root);
+        ASSERT_TRUE(created) << created.error().what();
+        auto& world = **created;
+        auto close = make_scope_exit([&] {
+            for (auto client : world.client_ids())
+                EXPECT_TRUE(world.remove_client(client));
+            EXPECT_TRUE(world.close());
+        });
+        auto& storage = WorldServerTestAccess::world_storage(world);
+        using Sector = WorldStorage::Sector;
+        Sector const behind{31, 10}, ahead{33, 10}, seam{63, 10};
+        auto region = [](Sector sector) {
+            return RectI::with_size(lifecycle_sector_probe(sector), {1, 1});
+        };
+        {
+            DungeonGeneratorWorld dungeon(world, true, DungeonGeneratorWorld::Actors::OnActivation);
+            for (auto sector : {behind, ahead, seam}) {
+                ASSERT_TRUE(storage.load_sector(sector));
+                for (int i = 0; i < (sector == seam ? 1 : 3); ++i) {
+                    auto pos = Vec2F(lifecycle_sector_probe(sector) + Vec2I{3 * i, 0});
+                    ASSERT_TRUE(dungeon.spawn_npc(pos, JsonObject{{"kind", "monster"},
+                                                                  {"typeName", "poptop"},
+                                                                  {"seed", 321 + i}}));
+                }
+                ASSERT_TRUE(storage.queue_sector_activation(sector));
+            }
+        }
+        // Isolate scheduling from the fidelity-dependent terrain level cap.
+        ASSERT_TRUE(storage.generate_queue({}, {}, {}, true));
+        ASSERT_TRUE(world.entity_ids().empty());
+        constexpr ConnectionId FIRST = MIN_CLIENT_CONNECTION_ID, SECOND = FIRST + 1;
+        auto join = [&](ConnectionId id, Vec2I camera) {
+            ASSERT_EQ(world.add_client(id, SpawnTargetPosition(Vec2F{1024, 1024}), true), true);
+            auto state = WorldClientState::create(**root).value();
+            state->set_window(RectI::with_center(camera, {12, 12}));
+            auto playerId = connection_entity_space(id).value().first;
+            if (id == FIRST)
+                state->set_player(playerId);
+            ASSERT_TRUE(
+                world.handle_incoming_packets(id, {std::make_shared<WorldStartAcknowledgePacket>(),
+                                                   std::make_shared<WorldClientStateUpdatePacket>(
+                                                       state->write_delta().value())}));
+            if (id == FIRST) {
+                auto player = (*root)->content().get<PlayerFactory>().value()->create().value();
+                ASSERT_TRUE(player->finalize_creation());
+                player->movement_controller().set_position(Vec2F(camera));
+                player->movement_controller().set_velocity({48.f, 0.f});
+                ASSERT_TRUE(
+                    world.handle_incoming_packets(id,
+                                                  {std::make_shared<
+                                                      EntityCreatePacket>(EntityType::Player,
+                                                                          player->net_store({})
+                                                                              .value(),
+                                                                          player
+                                                                              ->write_net_state(0,
+                                                                                                {})
+                                                                              .value()
+                                                                              .first,
+                                                                          playerId)}));
+            }
+        };
+        ASSERT_NO_FATAL_FAILURE(join(FIRST, {1040, 336}));
+        ASSERT_NO_FATAL_FAILURE(join(SECOND, {0, 336}));
+        auto monsters = [](WorldServer& server) {
+            return std::ranges::count_if(server.entity_ids(), [&](EntityId id) {
+                return server.entity(id)->entity_type() == EntityType::Monster;
+            });
+        };
+        ASSERT_TRUE(world.update(1.f / 60));
+        EXPECT_EQ(monsters(world), 1);
+        EXPECT_TRUE(storage.sector_active(seam));  // second observer, across x=0
+        ASSERT_TRUE(world.remove_client(SECOND));
+        ASSERT_TRUE(world.update(1.f / 60));
+        EXPECT_EQ(monsters(world), 2);
+        EXPECT_EQ(world.region_active(region(ahead)), false);
+        EXPECT_EQ(world.signal_region(region(ahead)), false);
+        // Spatial queries also include the player's broad-phase bounds.
+        EXPECT_EQ(std::ranges::count_if(world.entity_ids(),
+                                        [&](EntityId id) {
+                                            auto entity = world.entity(id);
+                                            return entity->entity_type() == EntityType::Monster &&
+                                                   storage.sector_for_position(
+                                                       Vec2I::floor(entity->position())) == ahead;
+                                        }),
+                  1);
+        ASSERT_TRUE(world.remove_client(FIRST));
+
+        auto snapshot = world.read_chunks();
+        ASSERT_TRUE(snapshot) << snapshot.error().what();
+        auto restored = WorldServer::create(**root, *snapshot);
+        ASSERT_TRUE(restored) << restored.error().what();
+        auto& resumed = **restored;
+        auto closeRestored = make_scope_exit([&] {
+            for (auto client : resumed.client_ids())
+                EXPECT_TRUE(resumed.remove_client(client));
+            EXPECT_TRUE(resumed.close());
+        });
+        auto& reloaded = WorldServerTestAccess::world_storage(resumed);
+        ASSERT_TRUE(reloaded.load_sector(ahead));
+        EXPECT_FALSE(reloaded.sector_active(ahead));
+        EXPECT_EQ(monsters(resumed), 1);
+        ASSERT_TRUE(resumed.generate_region(region(ahead)));
+        EXPECT_EQ(resumed.region_active(region(ahead)), true);
+        EXPECT_EQ(monsters(resumed), 3);
+        ASSERT_TRUE(resumed.generate_region(region(ahead)));
+        ASSERT_TRUE(resumed.generate_region(region(seam)));
+        EXPECT_EQ(monsters(resumed), 4);
+        ASSERT_EQ(resumed.add_client(FIRST,
+                                     SpawnTargetPosition(Vec2F(lifecycle_sector_probe(behind))),
+                                     true),
+                  true);
+        EXPECT_TRUE(reloaded.sector_active(behind));
+        EXPECT_EQ(monsters(resumed), 7);
     });
 
 const GameTestRegistration DUNGEON_COLD_WIRES(

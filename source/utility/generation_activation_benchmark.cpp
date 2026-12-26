@@ -1,0 +1,396 @@
+#include <cstdio>
+import std;
+import star.algorithm;
+import star.actor_movement_controller;
+import star.movement_controller;
+import star.player;
+import star.player_factory;
+import star.assets;
+import star.byte_array;
+import star.casting;
+import star.collision_block;
+import star.entity;
+import star.file;
+import star.format;
+import star.game_types;
+import star.generation_profile;
+import star.io_device;
+import star.json;
+import star.json_codec;
+import star.list;
+import star.logging;
+import star.material_types;
+import star.native_runtime;
+import star.net_compatibility;
+import star.net_packets;
+import star.npc;
+import star.numeric_option;
+import star.option_parser;
+import star.output_proxy;
+import star.random;
+import star.rect;
+import star.root;
+import star.root_loader;
+import star.sky_parameters;
+import star.string;
+import star.vector;
+import star.version_option_parser;
+import star.warping;
+import star.world;
+import star.world_client_state;
+import star.world_generation;
+import star.world_parameters;
+import star.world_server;
+import star.world_template;
+import star.world_tiles;
+
+using namespace Star;
+namespace {
+using generation::Clock;
+using generation::Stage;
+using Result = std::expected<void, StarException>;
+constexpr ConnectionId CLIENT = MIN_CLIENT_CONNECTION_ID;
+constexpr int LEFT = 512, FLOOR = 1024, SECTORS = 3, WIDTH = SECTORS * WORLD_SECTOR_SIZE;
+constexpr unsigned RESIDENTS = 24;
+constexpr int DESTINATION = LEFT + WIDTH / 2, START = DESTINATION - 192;
+
+std::expected<std::shared_ptr<WorldServer>, StarException> create_world(Root& root, bool forest,
+                                                                        std::uint64_t seed) {
+    auto storage = File::ephemeral_file(root.random());
+    if (!storage)
+        return std::unexpected(std::move(storage.error()));
+    root.random().seed(seed);
+    if (!forest)
+        return WorldServer::create(root, Vec2U{2048, 2048}, std::move(*storage));
+    auto parameters = generate_terrestrial_world_parameters(root, "forest", "small", seed);
+    if (!parameters)
+        return std::unexpected(std::move(parameters.error()));
+    root.random().seed(seed);
+    auto planet = WorldTemplate::create(root, *parameters, SkyParameters(), seed);
+    if (!planet)
+        return std::unexpected(std::move(planet.error()));
+    return WorldServer::create(root, *planet, std::move(*storage));
+}
+
+Result populate(WorldServer& world, std::uint64_t seed) {
+    // Finalize the row below the village. Its dependencies load the three rooms' tiles
+    // without running their Finalize stage. Enclose the floor so villagers cannot fall out.
+    if (auto made = world.generate_region(RectI(LEFT, FLOOR - 3, LEFT + WIDTH, FLOOR - 1)); !made)
+        return made;
+    for (int x = LEFT; x < LEFT + WIDTH; ++x) {
+        for (int y = FLOOR - 1; y <= FLOOR + 10; ++y) {
+            if (x != LEFT && x != LEFT + WIDTH - 1 && y != FLOOR - 1 && y != FLOOR + 10)
+                continue;
+            auto tile = world.modify_server_tile({x, y});
+            if (!tile)
+                return std::unexpected(std::move(tile.error()));
+            if (!*tile)
+                return std::unexpected(StarException("Missing village boundary tile"));
+            (*tile)->get().foreground = STRUCTURE_MATERIAL_ID;
+            (*tile)->get().update_collision(CollisionKind::Block);
+        }
+    }
+    DungeonGeneratorWorld dungeon(world, true, DungeonGeneratorWorld::Actors::OnActivation);
+    for (unsigned i = 0; i < RESIDENTS; ++i) {
+        Vec2F feet{float(LEFT + 2 + 4 * i), FLOOR + 0.5f};
+        auto added = dungeon.spawn_npc(feet, JsonObject{{"kind", "npc"},
+                                                        {"typeName", "villager"},
+                                                        {"species", "human"},
+                                                        {"seed", seed + i}});
+        if (!added)
+            return added;
+    }
+    if (generation::gDetails->deferredActors != RESIDENTS)
+        return std::unexpected(StarException("Expected 24 deferred vanilla villagers"));
+    return {};
+}
+
+struct Visit {
+    int visible = -1;
+    int ready = -1;
+};
+
+Result measure(Root& root, WorldServer& world, String const& route, std::uint64_t seed) {
+    bool forest = route == "forest";
+    int y = forest ? int(world.world_template()->surface_level()) : FLOOR + 4;
+    int start = forest ? 0 : START;
+    world.set_spawning_enabled(false);
+    auto joined =
+        world.add_client(CLIENT, SpawnTargetPosition(Vec2F(float(start), float(y))), true);
+    if (!joined)
+        return std::unexpected(std::move(joined.error()));
+    if (!*joined)
+        return std::unexpected(StarException("Observer admission failed"));
+    if (auto packets = world.get_outgoing_packets(CLIENT); !packets)
+        return std::unexpected(std::move(packets.error()));
+    auto state = WorldClientState::create(root);
+    if (!state)
+        return std::unexpected(std::move(state.error()));
+    if (auto ack = world.handle_incoming_packets(CLIENT,
+                                                 {std::make_shared<WorldStartAcknowledgePacket>()});
+        !ack)
+        return ack;
+    if (!forest) {
+        if (auto placed = populate(world, seed); !placed)
+            return placed;
+    }
+    // Publish a genuine slave player so terrain prioritization and velocity
+    // prediction see the same traveller as the client window.
+    auto space = connection_entity_space(CLIENT);
+    if (!space)
+        return std::unexpected(std::move(space.error()));
+    auto id = space->first;
+    auto factory = root.content().get<PlayerFactory>();
+    if (!factory)
+        return std::unexpected(std::move(factory.error()));
+    auto player = (*factory)->create();
+    if (!player)
+        return std::unexpected(std::move(player.error()));
+    if (auto created = (*player)->finalize_creation(); !created)
+        return std::unexpected(std::move(created.error()));
+    auto& movement = (*player)->movement_controller();
+    movement.set_position({float(start), float(y)});
+    auto store = (*player)->net_store({});
+    auto initial = (*player)->write_net_state(0, {});
+    if (!store || !initial)
+        return std::unexpected(!store ? store.error() : initial.error());
+    auto spawn = std::make_shared<EntityCreatePacket>(EntityType::Player, std::move(*store),
+                                                      std::move(initial->first), id);
+    if (auto received = world.handle_incoming_packets(CLIENT, {spawn}); !received)
+        return received;
+    auto version = initial->second;
+    (*state)->set_player(id);
+    auto const& setup = *generation::gDetails;
+    if (auto row = Star::print("setup,deferred,{},activated,{},y,{}\n", setup.deferredActors,
+                               setup.activatedActors, y);
+        !row)
+        return row;
+    // Fixed camera trace. The teleport changes interest, not the synchronous join position.
+    int travel = forest                ? int(world.world_template()->size()[0] / 4)
+                 : route == "teleport" ? 8
+                                       : 2 * (DESTINATION - START);
+    std::array<Visit, SECTORS> visits{};
+    std::uint64_t activated = 0;
+    int wait = 0, maxWait = 0;
+    auto dt = root.timing().server_time_step() * root.timing().time_scale();
+    if (auto row = Star::print("columns,tick,x,wall_ms,population_self_ms,activated,base,micro,"
+                               "finalize,view_active\n");
+        !row)
+        return row;
+    // Allow queued terrain to catch up after an abrupt jump. Report every
+    // waiting tick and fail if the destination never becomes ready.
+    for (int tick = 0; tick <= travel + 900; ++tick) {
+        int x = forest                ? std::min(tick, travel) * 4
+                : route == "teleport" ? (tick < travel ? START : DESTINATION)
+                                      : std::min(START + tick / 2, DESTINATION);
+        if (tick <= travel) {
+            movement.set_position({float(x), float(y)});
+            float speed = tick == travel || route == "teleport" ? 0.f : (forest ? 4.f : 0.5f) / dt;
+            movement.set_velocity({speed, 0.f});
+            auto network = (*player)->write_net_state(version, {});
+            if (!network)
+                return std::unexpected(std::move(network.error()));
+            version = network->second;
+            auto packet = std::make_shared<EntityUpdateSetPacket>(CLIENT);
+            packet->deltas[id] = std::move(network->first);
+            if (auto received = world.handle_incoming_packets(CLIENT, {packet}); !received)
+                return received;
+        }
+        auto view = RectI::with_center({x, y}, {112, 64});
+        if ((*state)->window() != view) {
+            (*state)->set_window(view);
+            auto delta = (*state)->write_delta();
+            if (!delta)
+                return std::unexpected(std::move(delta.error()));
+            auto packet = std::make_shared<WorldClientStateUpdatePacket>(std::move(*delta));
+            if (auto received = world.handle_incoming_packets(CLIENT, {packet}); !received)
+                return received;
+        }
+        auto& profile = generation::gProfile.emplace();
+        auto& details = generation::gDetails.emplace();
+        auto before = Clock::now();
+        auto updated = world.update(dt);
+        auto elapsed = Clock::now() - before;
+        if (!updated)
+            return updated;
+        if (auto packets = world.get_outgoing_packets(CLIENT); !packets)
+            return std::unexpected(std::move(packets.error()));
+        auto active = world.region_active(view);
+        if (!active)
+            return std::unexpected(std::move(active.error()));
+        wait = *active ? 0 : wait + 1;
+        maxWait = std::max(maxWait, wait);
+        if (!forest) {
+            for (int i = 0; i < SECTORS; ++i) {
+                auto& visit = visits[i];
+                int left = LEFT + i * int(WORLD_SECTOR_SIZE);
+                if (visit.visible < 0 && view.x_max() > left)
+                    visit.visible = tick;
+                if (visit.ready < 0) {
+                    auto ready = world.region_active(RectI::with_size({left, FLOOR}, {1, 1}));
+                    if (!ready)
+                        return std::unexpected(std::move(ready.error()));
+                    if (*ready)
+                        visit.ready = tick;
+                }
+            }
+        }
+        activated += details.activatedActors;
+        auto timing = [&](Stage stage) -> auto const& {
+            return profile.timings[std::size_t(stage)];
+        };
+        using Ms = std::chrono::duration<double, std::milli>;
+        if (auto row =
+                Star::print("tick,{},{},{},{},{},{},{},{},{}\n", tick, x, Ms(elapsed).count(),
+                            Ms(timing(Stage::Population).self).count(), details.activatedActors,
+                            timing(Stage::Base).calls, timing(Stage::Micro).calls,
+                            timing(Stage::Finalize).calls, int(*active));
+            !row)
+            return row;
+        if (tick >= travel + 60 && *active)
+            break;
+    }
+
+    // Disk variants retain the brush seeds even after movement or a sector reload.
+    unsigned live = 0, duplicates = 0, preheated = 0;
+    std::bitset<RESIDENTS> seen;
+    for (auto id : world.entity_ids()) {
+        auto npc = world.get<Npc>(id);
+        if (!npc || npc->health() <= 0)
+            continue;
+        ++live;
+        if (forest)
+            continue;
+        auto stored = npc->disk_store();
+        if (!stored)
+            return std::unexpected(std::move(stored.error()));
+        auto identity = stored->query<std::uint64_t>("npcVariant.seed");
+        if (!identity)
+            return std::unexpected(std::move(identity.error()));
+        auto index = *identity - seed;
+        if (index >= RESIDENTS || npc->npc_type() != "villager" || npc->species() != "human")
+            return std::unexpected(StarException("Unexpected village resident"));
+        duplicates += seen.test(index);
+        seen.set(index);
+    }
+    bool complete = !wait;
+    if (!forest) {
+        complete = complete && seen.all() && !duplicates && activated == RESIDENTS;
+        for (int i = 0; i < SECTORS; ++i) {
+            auto [visible, ready] = visits[i];
+            complete = complete && ready >= 0 && visible >= 0;
+            preheated += ready >= 0 && ready < visible;
+            if (auto row =
+                    Star::print("sector,{},visible_tick,{},ready_tick,{}\n", i, visible, ready);
+                !row)
+                return row;
+        }
+        if (auto row = Star::print("village,unique,{},duplicates,{},preheated_sectors,{}\n",
+                                   seen.count(), duplicates, preheated);
+            !row)
+            return row;
+    }
+    if (auto row = Star::print("summary,activated,{},live_npcs,{},max_view_wait_ticks,{},"
+                               "complete,{}\n",
+                               activated, live, maxWait, int(complete));
+        !row)
+        return row;
+    if (!complete)
+        return std::unexpected(StarException("Incomplete activation route"));
+    return {};
+}
+
+Result run(std::span<String const> argv) {
+    auto loader = RootLoader::create({{}, {}, {}, LogLevel::Error, false, {}});
+    if (!loader)
+        return std::unexpected(std::move(loader.error()));
+    using Parameter = std::pair<std::string_view, std::string_view>;
+    for (auto [key, help] :
+         {Parameter{"budget", "actor budget in us (default 2000, 0 synchronous)"},
+          {"route", "walk (default), teleport or forest"},
+          {"seed", "world and villager seed (default 1234)"}}) {
+        if (auto added = loader->add_parameter(key, key, OptionParser::Optional, help); !added)
+            return std::unexpected(std::move(added.error()));
+    }
+    auto parsed = loader->command_parse_or_die(argv);
+    if (!parsed)
+        return std::unexpected(std::move(parsed.error()));
+    auto& [settings, options] = *parsed;
+    auto budget =
+        numeric_option(options, "budget", std::uint64_t{2000}, EmptyParameterList::Reject);
+    auto seed = numeric_option(options, "seed", std::uint64_t{1234}, EmptyParameterList::Reject);
+    if (!budget || !seed)
+        return std::unexpected(!budget ? budget.error() : seed.error());
+    if (!std::in_range<unsigned>(*budget))
+        return std::unexpected(StarException("Actor budget exceeds worldserver.config range"));
+    auto selected = options.first_parameter("route");
+    String route = selected ? selected->get() : String("walk");
+    if (route != "walk" && route != "teleport" && route != "forest")
+        return std::unexpected(StarException("Expected -route walk, teleport or forest"));
+
+    auto random = RandomService::create();
+    if (!random)
+        return std::unexpected(std::move(random.error()));
+    auto temp = File::temporary_directory(**random);
+    if (!temp)
+        return std::unexpected(std::move(temp.error()));
+    auto cleanup = make_scope_exit([&] { (void)File::remove_all(*temp); });
+    auto overlay = File::relative_to(*temp, "assets");
+    if (auto created = File::create_directory(overlay); !created)
+        return std::unexpected(std::move(created.error()));
+    String patch = Star::format(R"({{"dungeonActorBudgetUs":{}}})", *budget);
+    if (auto write =
+            File::write_file(patch, File::relative_to(overlay, "worldserver.config.patch"));
+        !write)
+        return std::unexpected(std::move(write.error()));
+    settings.assetSources.push_back(std::move(overlay));
+    settings.storageDirectory = File::relative_to(*temp, "storage");
+    settings.includeUGC = false;
+    settings.mixRandomEntropy = false;
+    settings.runtimeConfigFile.reset();
+    settings.logFile.reset();
+    auto created = Root::create(std::move(settings));
+    if (!created)
+        return std::unexpected(std::move(created.error()));
+    auto& root = **created;
+    if (auto loaded = root.fully_load(); !loaded)
+        return std::unexpected(std::move(loaded.error()));
+    auto assets = root.assets();
+    if (!assets)
+        return std::unexpected(std::move(assets.error()));
+    auto effective = (*assets)->json("/worldserver.config:dungeonActorBudgetUs");
+    if (!effective)
+        return std::unexpected(std::move(effective.error()));
+    if (*effective != Json(*budget))
+        return std::unexpected(StarException("Private actor budget override did not take effect"));
+    if (auto row = Star::print("route,{},seed,{},budget_us,{}\n", route, *seed, *budget); !row)
+        return row;
+    generation::gProfile.emplace();
+    generation::gDetails.emplace();
+    auto server = create_world(root, route == "forest", *seed);
+    if (!server)
+        return std::unexpected(std::move(server.error()));
+    auto result = measure(root, **server, route, *seed);
+    generation::gDetails.reset();
+    generation::gProfile.reset();
+    if ((*server)->has_client(CLIENT)) {
+        if (auto removed = (*server)->remove_client(CLIENT); !removed && result)
+            result = std::unexpected(std::move(removed.error()));
+    }
+    if (auto closed = (*server)->close(); !closed && result)
+        return closed;
+    return result;
+}
+}  // namespace
+
+int main(int argc, char** argv) {
+    auto runtime = NativeRuntime::create();
+    auto result =
+        runtime ? run(native_arguments(argc, argv)) : std::unexpected(std::move(runtime.error()));
+    if (!result) {
+        (void)Star::print(*stderr, "{}\n",
+                          Star::output_exception(ExceptionDiagnostic(result.error()), true));
+        return 1;
+    }
+    return 0;
+}

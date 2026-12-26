@@ -242,6 +242,8 @@ public:
                               SectorLoadLevel loadLevel) override;
     [[nodiscard]] std::expected<void, StarException>
     terraform_sector(WorldStorage& worldStorage, Sector const& sector) override;
+    bool population_pending(Sector const& sector) const override;
+    [[nodiscard]] std::expected<void, StarException> populate_sector(Sector const& sector) override;
     [[nodiscard]] std::expected<void, StarException>
     init_entity(WorldStorage& worldStorage, EntityId entityId,
                 std::shared_ptr<Entity> const& entity) override;

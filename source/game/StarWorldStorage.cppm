@@ -129,6 +129,12 @@ struct WorldGeneratorFacade {
     sector_load_level_changed(WorldStorage& storage, Sector const& sector,
                               SectorLoadLevel loadLevel) = 0;
 
+    // Complete is the persisted terrain level. A save can also contain an
+    // unconsumed population suffix; do not rerun Finalize to resume it.
+    virtual bool population_pending(Sector const& sector) const = 0;
+    [[nodiscard]] virtual std::expected<void, StarException>
+    populate_sector(Sector const& sector) = 0;
+
     // Perform terraforming operations (biome reapplication) on the given sector
     [[nodiscard]] virtual std::expected<void, StarException>
     terraform_sector(WorldStorage& storage, Sector const& sector) = 0;
@@ -214,7 +220,8 @@ public:
     set_world_metadata(VersionedJson const& metadata);
 
     [[nodiscard]] std::expected<Json, StarException> mod_data(String const& key, Json const& def);
-    [[nodiscard]] std::expected<void, StarException> set_mod_data(String const& key, Json const& value);
+    [[nodiscard]] std::expected<void, StarException> set_mod_data(String const& key,
+                                                                  Json const& value);
 
     std::shared_ptr<ServerTileSectorArray> const& tile_array() const;
     std::shared_ptr<EntityMap> const& entity_map() const;
@@ -239,7 +246,8 @@ public:
     [[nodiscard]] std::expected<void, StarException> activate_sector(Sector sector);
     // Queue the given sector for activation, if it is not already active.  If
     // the sector is loaded at all, also resets the TTL.
-    [[nodiscard]] std::expected<void, StarException> queue_sector_activation(Sector sector);
+    [[nodiscard]] std::expected<void, StarException>
+    queue_sector_activation(Sector sector, bool background = false);
 
     // Immediately (synchronously) fully generates the sector, then flags it as requiring
     // terraforming (biome reapplication) which will be handled by the normal generation process
@@ -274,7 +282,8 @@ public:
     [[nodiscard]] std::expected<void, StarException> generate_queue(
         std::optional<std::size_t> sectorGenerationLevelLimit,
         std::function<GenerationPriorityPositions()> const& collectPriorityPositions = {},
-        std::function<GenerationPriorityPositions()> const& collectPredictions = {});
+        std::function<GenerationPriorityPositions()> const& collectPredictions = {},
+        bool deferPopulation = false);
     // Ticks down the TTL on sectors and generation queue entries, stores old
     // sectors, expires old generation queue entries, and unloads any zombie
     // entities.

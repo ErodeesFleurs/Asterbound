@@ -780,7 +780,8 @@ std::expected<Json, StarException> WorldStorage::mod_data(String const& key, Jso
     return bucket->second.value(key, def);
 }
 
-std::expected<void, StarException> WorldStorage::set_mod_data(String const& key, Json const& value) {
+std::expected<void, StarException> WorldStorage::set_mod_data(String const& key,
+                                                              Json const& value) {
     auto bucket = mod_bucket_(key);
     if (!bucket)
         return std::unexpected(std::move(bucket.error()));
@@ -798,13 +799,15 @@ std::expected<void, StarException> WorldStorage::set_mod_data(String const& key,
         entries[key] = value;
     }
     ByteArray raw;
-    DataStreamFunctions writer({}, [&](std::span<char const> bytes)
-                                     -> std::expected<std::size_t, StarException> {
-        if (bytes.size() > MOD_BUCKET_BYTES - raw.size())
-            return std::unexpected(WorldStorageException("Mod data bucket exceeds 8 MiB; split into pages"));
-        raw.append(bytes);
-        return bytes.size();
-    });
+    DataStreamFunctions writer({},
+                               [&](std::span<char const> bytes)
+                                   -> std::expected<std::size_t, StarException> {
+                                   if (bytes.size() > MOD_BUCKET_BYTES - raw.size())
+                                       return std::unexpected(WorldStorageException(
+                                           "Mod data bucket exceeds 8 MiB; split into pages"));
+                                   raw.append(bytes);
+                                   return bytes.size();
+                               });
     if (auto written = writer.write(Json(std::move(entries))); !written)
         return std::unexpected(std::move(written.error()));
     auto compressed = compress(raw.span());
@@ -871,7 +874,7 @@ bool WorldStorage::sector_active(Sector sector) const {
     if (auto p = sectorMetadata_.find_ref(sector)) {
         if (p->get().loadLevel == SectorLoadLevel::Loaded &&
             p->get().generationLevel == SectorGenerationLevel::Complete)
-            return true;
+            return !generatorFacade_->population_pending(sector);
     }
     return false;
 }
@@ -1062,6 +1065,9 @@ std::expected<void, StarException> WorldStorage::activate_sector(Sector sector) 
                 generate_sector_to_level_(resources, sector, SectorGenerationLevel::Complete);
             if (!operationResult1)
                 return std::unexpected(std::move(operationResult1.error()));
+            if (operationResult1->first && generatorFacade_->population_pending(sector))
+                if (auto populated = generatorFacade_->populate_sector(sector); !populated)
+                    return populated;
         }
         auto autottlResult1 = randomized_sector_ttl_();
         if (!autottlResult1)
@@ -1076,7 +1082,8 @@ std::expected<void, StarException> WorldStorage::activate_sector(Sector sector) 
     return result;
 }
 
-std::expected<void, StarException> WorldStorage::queue_sector_activation(Sector sector) {
+std::expected<void, StarException> WorldStorage::queue_sector_activation(Sector sector,
+                                                                         bool background) {
     if (!tileArray_->sector_valid(sector))
         return {};
     if (auto p = sectorMetadata_.find_ref(sector)) {
@@ -1084,14 +1091,17 @@ std::expected<void, StarException> WorldStorage::queue_sector_activation(Sector 
         if (!ptimeToLiveResult1)
             return std::unexpected(std::move(ptimeToLiveResult1.error()));
         p->get().timeToLive = std::move((*ptimeToLiveResult1));
-        // Don't bother queueing the sector if it is already fully loaded
+        // A partially populated save has complete terrain. A synchronous
+        // generate_queue must still see its outstanding activation request.
         if (p->get().loadLevel == SectorLoadLevel::Loaded &&
-            p->get().generationLevel == SectorGenerationLevel::Complete)
+            p->get().generationLevel == SectorGenerationLevel::Complete &&
+            !generatorFacade_->population_pending(sector))
             return {};
     }
 
     auto p = generationQueue_.insert(sector, GenerationQueueEntry{generationQueueTimeToLive_});
-    generationQueue_.move_to_front(p.first);
+    if (!background)
+        generationQueue_.move_to_front(p.first);
     return {};
 }
 
@@ -1113,6 +1123,9 @@ std::expected<void, StarException> WorldStorage::trigger_terraform_sector(Sector
                     return std::unexpected(std::move(operationResult1.error()));
             }
 
+            if (generatorFacade_->population_pending(sector))
+                if (auto populated = generatorFacade_->populate_sector(sector); !populated)
+                    return populated;
             p->get().generationLevel = SectorGenerationLevel::Terraform;
         } else {
             return std::unexpected(WorldStorageException(
@@ -1188,7 +1201,7 @@ std::expected<EntityId, StarException> WorldStorage::load_unique_entity(String c
 std::expected<void, StarException> WorldStorage::generate_queue(
     std::optional<std::size_t> sectorGenerationLevelLimit,
     std::function<GenerationPriorityPositions()> const& collectPriorityPositions,
-    std::function<GenerationPriorityPositions()> const& collectPredictions) {
+    std::function<GenerationPriorityPositions()> const& collectPredictions, bool deferPopulation) {
     auto binding = services_.content.pin();
     SectorResources resources{binding.snapshot()};
     auto result = [&]() -> std::expected<void, StarException> {
@@ -1279,8 +1292,12 @@ std::expected<void, StarException> WorldStorage::generate_queue(
                 return std::unexpected(std::move(autopResult1.error()));
             auto p = std::move((*autopResult1));
 
-            if (p.first)
+            if (p.first) {
+                if (!deferPopulation && generatorFacade_->population_pending(sector))
+                    if (auto populated = generatorFacade_->populate_sector(sector); !populated)
+                        return populated;
                 generationQueue_.remove(sector);
+            }
             if (sectorGenerationLevelLimit)
                 *sectorGenerationLevelLimit -= p.second;
         }

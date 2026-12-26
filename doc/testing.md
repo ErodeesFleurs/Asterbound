@@ -281,10 +281,24 @@ component starts, not installing them in Lua.
   callback groups as appropriate, not unique entities.
 
 `dungeon_actors` counts inhabitants deferred and activated during each phase,
-not the number still pending. `population` is the time inside sector finalization
-spent creating these entities and running their scripts. Compare both creation
-and the first visit to the same areas; deferral moves work to exploration.
-`world_bindings` and `lua` in the dungeon breakdown exclude those later calls.
+not the number still pending. Each `population` call restores one resident after
+terrain finalization. `dungeon_actor_peaks` reports independent per-resident
+maxima for total self time, construction and Lua initialization. Do not sum them:
+the latter two are parts of the first and can peak on different residents.
+
+For exploration, compare actual `WorldServer::update` calls with the same camera
+trace in fresh processes:
+```sh
+generation_activation_benchmark -bootconfig "$BOOT" -route walk -budget 0
+generation_activation_benchmark -bootconfig "$BOOT" -route walk -budget 2000
+```
+`walk` approaches three rooms with 24 seeded villagers. `teleport` jumps the
+player and camera rather than joining at the target. Both verify live identities, duplicates
+and readiness versus first visibility. `forest` traverses a small terrestrial
+world at four tiles per tick. Each route sends player and camera state packets
+and waits 60–900 ticks at the destination. Compare tick tails and consecutive unready views
+as well as population self time. The timers include server simulation and packet
+production, not a client renderer, network latency or wall-clock pacing.
 
 ### Choosing a workload
 

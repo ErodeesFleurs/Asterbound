@@ -115,6 +115,14 @@ placement. Buildings, wired objects, containers and stagehands are still placed
 immediately. Mission worlds, microdungeons and scripted `world.placeDungeon`
 calls keep immediate spawning.
 
+During exploration the server prepares nearby residents ahead of the camera.
+`dungeonActorBudgetUs` in `/worldserver.config` is a shared per-world budget
+in microseconds per tick (default `2000`; `0` disables preheating and batching).
+Each resident finishes initialization before the budget is checked, so a single
+expensive script can exceed it. Residents can start on different ticks. A sector
+is not reported active until all its residents are ready. Synchronous generation
+and player arrival still finish the requested region immediately.
+
 If a dungeon needs to find a resident before anyone visits it (for example, a
 quest looks up an ID assigned by `init`), set `"deferDungeonActors": false`
 in its `.dungeon` **metadata**. Per-instance overrides beyond `persistent` and

@@ -373,7 +373,8 @@ public:
     [[nodiscard]] std::expected<void, StarException> set_property(String const& propertyName,
                                                                   Json const& property) override;
     [[nodiscard]] std::expected<Json, StarException> mod_data(String const& key, Json const& def);
-    [[nodiscard]] std::expected<bool, StarException> set_mod_data(String const& key, Json const& value);
+    [[nodiscard]] std::expected<bool, StarException> set_mod_data(String const& key,
+                                                                  Json const& value);
     void timer(float delay, WorldAction worldAction) override;
     double epoch_time() const override;
     std::uint32_t day() const override;
@@ -570,7 +571,7 @@ private:
         bool activating = false;
     };
     [[nodiscard]] std::expected<void, StarException>
-    activate_dungeon_actors_(WorldStorage::Sector const& sector);
+    activate_dungeon_actors_(WorldStorage::Sector const& sector, bool single);
 
     struct Metadata {
         WorldStructure centralStructure;
@@ -588,6 +589,7 @@ private:
 
     struct WorldPersistence {
         std::unique_ptr<WorldStorage> storage;
+        std::chrono::microseconds actorBudget{};
         bool saveRequested = false;
 
         void mark_ready() {
@@ -964,6 +966,14 @@ private:
 // Narrow inspection boundary for deterministic replay. It exposes only
 // checkpointable state and rejects a world with externally owned live work.
 struct WorldReplayAccess {
+    // Wall time cannot decide which entities exist at a replay checkpoint.
+    static std::expected<void, StarException> update(WorldServer& world, float dt) {
+        auto& budget = world.persistence_.actorBudget;
+        auto previous = std::exchange(budget, std::chrono::microseconds{});
+        auto result = world.update(dt);
+        budget = previous;
+        return result;
+    }
     static ServerTileSectorArray const& tiles(WorldServer const& world) {
         return *world.worldState_.tiles;
     }

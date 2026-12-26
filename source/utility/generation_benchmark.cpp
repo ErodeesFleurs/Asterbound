@@ -78,16 +78,18 @@ std::expected<void, StarException> report(std::string_view phase, Clock::duratio
                                      "sort",
                                      "trials",
                                      "replace",
-                                     "world_bindings"};
+                                     "world_bindings",
+                                     "actor_decode",
+                                     "actor_create"};
         constexpr std::array LUA_DETAILS{"context", "scripts",  "cache", "cache_miss", "inherited",
                                          "setup",   "explicit", "world", "sb",         "root",
                                          "threads", "init",     "absent"};
         static_assert(DETAILS.size() == std::size_t(generation::Detail::LuaContext));
         static_assert(DETAILS.size() + LUA_DETAILS.size() ==
                       std::size_t(generation::Detail::Count));
-        auto const& details = *generation::gDetails;
-        for (auto stage : {generation::Stage::Dungeons, generation::Stage::Micro}) {
-            auto const& timings = stage == generation::Stage::Micro ? details.micro : details.large;
+        auto& details = *generation::gDetails;
+        for (auto stage : generation::Details::STAGES) {
+            auto const& timings = details.timings(stage);
             auto name = NAMES[std::size_t(stage)];
             auto other = profile.timings[std::size_t(stage)].self;
             for (std::size_t i = 0; i < DETAILS.size(); ++i) {
@@ -138,6 +140,12 @@ std::expected<void, StarException> report(std::string_view phase, Clock::duratio
             return std::unexpected(std::move(written.error()));
         if (auto written = Star::print("dungeon_actors,{},deferred,{},activated,{}\n", phase,
                                        details.deferredActors, details.activatedActors);
+            !written)
+            return std::unexpected(std::move(written.error()));
+        if (auto written =
+                Star::print("dungeon_actor_peaks,{},self_ms,{},create_ms,{},lua_ms,{}\n", phase,
+                            ms(details.actorPeak), ms(details.actorCreatePeak),
+                            ms(details.actorLuaPeak));
             !written)
             return std::unexpected(std::move(written.error()));
         generation::gDetails.reset();
