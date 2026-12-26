@@ -8,6 +8,7 @@ import std;
 import star.algorithm;
 import star.byte_array;
 import star.casting;
+import star.compression;
 import star.data_stream;
 import star.data_stream_devices;
 import star.execution;
@@ -53,6 +54,30 @@ namespace {
     if (!dataWritten)
         return std::unexpected(std::move(dataWritten.error()));
     return frame.take_data();
+}
+
+constexpr std::uint32_t WORLD_CHUNK = PreparedPacketBatch::WORLD_CHUNK_BYTES;
+
+// Independent of the sender: exercise the actual transport parser, including
+// signed frame lengths, without relying on the sender to emit invalid frames.
+void append_world_fragment(TcpPacketSocket& socket, std::uint32_t total, std::uint32_t offset,
+                           std::span<char const> bytes, bool compressed = false) {
+    DataStreamBuffer payload;
+    ASSERT_TRUE(payload.write(total));
+    ASSERT_TRUE(payload.write(offset));
+    ASSERT_TRUE(payload.write_data(bytes));
+    ByteArray encoded;
+    if (compressed) {
+        ASSERT_TRUE(compress(payload.span(), encoded));
+    } else {
+        encoded = payload.take_data();
+    }
+    DataStreamBuffer frame;
+    ASSERT_TRUE(frame.write(std::uint8_t{254}));
+    auto size = static_cast<std::int64_t>(encoded.size());
+    ASSERT_TRUE(frame.write_vlq_i(compressed ? -size : size));
+    ASSERT_TRUE(frame.write_data(encoded.span()));
+    SocketTestAccess::append_input(socket, frame.span());
 }
 
 // std::async cannot report native thread-start failures without throwing.
@@ -538,6 +563,162 @@ TEST(UniverseConnections, TcpDrainCommitsPrefixBeforeNativeReset) {
         ASSERT_EQ(pending.size(), expected.size() - 1);
         EXPECT_TRUE(std::ranges::equal(pending, expected.span().last(pending.size())));
         EXPECT_TRUE((*transport)->sent_packets_pending());
+    }
+}
+
+TEST(UniverseConnections, TcpWorldFragmentsRejectInvalidSequences) {
+    Logger logger;
+    auto reject = [&](std::string_view reason, auto inject, bool negotiated = true) {
+        SCOPED_TRACE(reason);
+        auto pair = connection_test_tcp_pair(logger);
+        ASSERT_TRUE(pair) << pair.error().what();
+        auto endpoint = TcpPacketSocket::open(logger, std::move(pair->second));
+        ASSERT_TRUE(endpoint) << endpoint.error().what();
+        auto& receiver = **endpoint;
+        if (negotiated)
+            receiver.enable_world_start_receive();
+        inject(receiver);
+        auto packets = receiver.receive_packets();
+        ASSERT_TRUE(packets) << packets.error().what();
+        EXPECT_TRUE(packets->empty());
+        EXPECT_FALSE(receiver.is_open());
+    };
+    constexpr auto TOTAL = 3 * WORLD_CHUNK;
+    ByteArray bytes(WORLD_CHUNK + 1, 'a');
+    auto chunk = bytes.span().first(WORLD_CHUNK);
+    auto begin = [&](TcpPacketSocket& receiver) {
+        append_world_fragment(receiver, TOTAL, 0, chunk);
+    };
+    reject("no offer", begin, false);
+    reject("send-only endpoint", [&](TcpPacketSocket& receiver) {
+        receiver.enable_world_start_send();
+        begin(receiver);
+    }, false);
+    reject("truncated header", [](TcpPacketSocket& receiver) {
+        std::array<char, 4> wire{static_cast<char>(254), 4, 0, 1};
+        SocketTestAccess::append_input(receiver, wire);
+    });
+    reject("unfragmented total", [&](TcpPacketSocket& receiver) {
+        append_world_fragment(receiver, WORLD_CHUNK, 0, chunk);
+    });
+    reject("oversized total", [&](TcpPacketSocket& receiver) {
+        append_world_fragment(receiver, PreparedPacketBatch::WORLD_TRANSFER_LIMIT + 1, 0, chunk);
+    });
+    reject("short non-final fragment", [&](TcpPacketSocket& receiver) {
+        append_world_fragment(receiver, TOTAL, 0, chunk.first(WORLD_CHUNK - 1));
+    });
+    for (bool compressed : {false, true}) {
+        reject(compressed ? "inflated length" : "frame length", [&](TcpPacketSocket& receiver) {
+            append_world_fragment(receiver, TOTAL, 0, bytes.span(), compressed);
+        });
+    }
+    reject("missing initial fragment", [&](TcpPacketSocket& receiver) {
+        append_world_fragment(receiver, TOTAL, WORLD_CHUNK, chunk);
+    });
+    reject("duplicate fragment", [&](TcpPacketSocket& receiver) {
+        begin(receiver);
+        begin(receiver);
+    });
+    reject("gap", [&](TcpPacketSocket& receiver) {
+        begin(receiver);
+        append_world_fragment(receiver, TOTAL, WORLD_CHUNK + 1, chunk);
+    });
+    reject("changed total", [&](TcpPacketSocket& receiver) {
+        begin(receiver);
+        append_world_fragment(receiver, TOTAL + 1, WORLD_CHUNK, chunk);
+    });
+    reject("interleaved packet", [&](TcpPacketSocket& receiver) {
+        begin(receiver);
+        auto frame = connection_test_frame(71);
+        ASSERT_TRUE(frame);
+        SocketTestAccess::append_input(receiver, frame->span());
+    });
+}
+
+TEST(UniverseConnections, TcpWorldFragmentsPublishOnlyOneExactWorld) {
+    Logger logger;
+    WorldStartPacket start;
+    start.respawnInWorld = true;
+    start.skyData = ByteArray(WORLD_CHUNK, 's');
+    start.permissions = {false, true, false};
+    DataStreamBuffer payload;
+    payload.set_stream_compatibility_version(OPEN_PROTOCOL_VERSION);
+    ASSERT_TRUE(start.write(payload));
+    auto size = payload.size();
+    ASSERT_TRUE(payload.write(std::uint8_t{0}));
+    for (int adjustment : {-1, 0, 1}) {
+        SCOPED_TRACE(adjustment);
+        auto pair = connection_test_tcp_pair(logger);
+        ASSERT_TRUE(pair) << pair.error().what();
+        auto endpoint = TcpPacketSocket::open(logger, std::move(pair->second));
+        ASSERT_TRUE(endpoint) << endpoint.error().what();
+        auto& receiver = **endpoint;
+        receiver.set_net_rules(OPEN_PROTOCOL_VERSION);
+        receiver.enable_world_start_receive();
+        auto total = static_cast<std::uint32_t>(static_cast<std::int64_t>(size) + adjustment);
+        auto bytes = payload.span().first(total);
+        append_world_fragment(receiver, total, 0, bytes.first(WORLD_CHUNK), true);
+        auto partial = receiver.receive_packets();
+        ASSERT_TRUE(partial && partial->empty());
+        ASSERT_TRUE(receiver.is_open());
+
+        append_world_fragment(receiver, total, WORLD_CHUNK, bytes.subspan(WORLD_CHUNK));
+        if (!adjustment) {
+            // A second transfer and ordinary traffic can follow immediately.
+            append_world_fragment(receiver, total, 0, bytes.first(WORLD_CHUNK));
+            append_world_fragment(receiver, total, WORLD_CHUNK, bytes.subspan(WORLD_CHUNK));
+            auto marker = connection_test_frame(77);
+            ASSERT_TRUE(marker);
+            SocketTestAccess::append_input(receiver, marker->span());
+        }
+        auto packets = receiver.receive_packets();
+        ASSERT_TRUE(packets) << packets.error().what();
+        if (adjustment) {
+            EXPECT_TRUE(packets->empty());
+            EXPECT_FALSE(receiver.is_open());
+            continue;
+        }
+        ASSERT_TRUE(receiver.is_open());
+        ASSERT_EQ(packets->size(), 3u);
+        for (auto const& packet : *packets | std::views::take(2)) {
+            auto world = as<WorldStartPacket>(packet);
+            ASSERT_TRUE(world);
+            EXPECT_EQ(world->skyData, start.skyData);
+            EXPECT_FALSE(world->permissions.build);
+        }
+        auto marker = as<ProtocolRequestPacket>(packets->back());
+        ASSERT_TRUE(marker);
+        EXPECT_EQ(marker->requestProtocolVersion, 77u);
+    }
+}
+
+TEST(UniverseConnections, TcpWorldFragmentTimeoutOnIdlePoll) {
+    Logger logger;
+    for (bool headerOnly : {false, true}) {
+        SCOPED_TRACE(headerOnly);
+        auto pair = connection_test_tcp_pair(logger);
+        ASSERT_TRUE(pair) << pair.error().what();
+        auto endpoint = TcpPacketSocket::open(logger, std::move(pair->second));
+        ASSERT_TRUE(endpoint) << endpoint.error().what();
+        auto& receiver = **endpoint;
+        receiver.enable_world_start_receive();
+        if (headerOnly) {
+            std::array<char, 1> type{static_cast<char>(254)};
+            SocketTestAccess::append_input(receiver, type);
+        } else {
+            ByteArray chunk(WORLD_CHUNK, 'a');
+            append_world_fragment(receiver, PreparedPacketBatch::WORLD_TRANSFER_LIMIT, 0,
+                                  chunk.span());
+        }
+        auto packets = receiver.receive_packets();
+        ASSERT_TRUE(packets && packets->empty());
+        ASSERT_TRUE(receiver.is_open());
+        SocketTestAccess::expire_world_start(receiver);
+        if (!headerOnly)
+            EXPECT_EQ(receiver.read_data(), false);
+        auto idle = receiver.receive_packets();
+        ASSERT_TRUE(idle && idle->empty());
+        EXPECT_FALSE(receiver.is_open());
     }
 }
 

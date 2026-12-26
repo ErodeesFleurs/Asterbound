@@ -143,9 +143,8 @@ public:
                                                          List<std::shared_ptr<Packet>>)>;
 
     // High and low watermarks bound the socket's unsent wire tail feeding from
-    // prepared batches; the hard limit closes a slow client before accepting
-    // another batch. Reserved prepared bytes are conservative upper bounds and
-    // are replaced by actual socket bytes when compression commits them.
+    // prepared batches. The hard limit bounds ordinary backlog independently
+    // of a single bounded world initialization snapshot on each connection.
     struct SendLimits {
         constexpr SendLimits()
             : lowWatermarkBytes(1u << 20),
@@ -158,6 +157,9 @@ public:
         // Per remote connection per shard pass. A first indivisible P2P
         // datagram can exceed this quantum; TCP retains the unsent suffix.
         std::size_t writeBudgetBytes;
+        std::size_t maxWorldTransfers = 8;
+        std::size_t maxWorldTransferBytes = 512u << 20;
+        std::chrono::milliseconds worldTransferTimeout = PreparedPacketBatch::WORLD_TRANSFER_TIMEOUT;
     };
 
     [[nodiscard]] static std::expected<std::shared_ptr<UniverseConnectionServer>, StarException>
@@ -211,6 +213,11 @@ private:
         Deque<std::shared_ptr<Packet>> receiveQueue;
         Deque<PreparedPacketBatch> preparedQueue;
         std::size_t preparedBytes = 0;
+        std::size_t preparedWorldStart = 0;
+        std::size_t wireWorldStart = 0;
+        std::shared_ptr<PreparedPacketBatch::Transfer> transfer;
+        [[nodiscard]] std::string_view reserve(PreparedPacketBatch& batch, std::size_t pending,
+                                               UniverseConnectionServer const& server);
         // Retire this registration, not the numeric ID or transferred socket.
         std::stop_source retirement;
         enum class Encoder { Ready, Scheduled, Inline };
@@ -250,6 +257,8 @@ private:
 
     PacketReceiveCallback const packetReceiver_;
     SendLimits const sendLimits_;
+    std::shared_ptr<PreparedPacketBatch::Transfer::Budget> const transferBudget_ =
+        std::make_shared<PreparedPacketBatch::Transfer::Budget>();
     std::optional<ExecutionScope> encodeScope_;
 
     mutable std::mutex connectionsMutex_;

@@ -24,6 +24,7 @@ import star.directives;
 import star.asset_path;
 import star.casting;
 import star.strong_typedef;
+import star.net_compatibility;
 import std;
 import star.type_identity;
 import star.set;
@@ -539,6 +540,12 @@ struct WorldStartPacket : TypedPacket<WorldStartPacket, PacketType::WorldStart> 
 
     [[nodiscard]] std::expected<void, StarException> read(DataStream& ds) override;
     [[nodiscard]] std::expected<void, StarException> write(DataStream& ds) const override;
+
+    // One ordinary WorldStart, or native fragments (u32 total, u32 offset, bytes),
+    // or a WorldStart followed by complete UpdateWorldProperties payloads.
+    [[nodiscard]] std::expected<List<ByteArray>, StarException>
+    entry_frames(NetCompatibilityRules rules, bool native, std::size_t chunkBytes,
+                 std::size_t totalLimit, std::size_t frameLimit) const;
 
     Json templateData;
     ByteArray skyData;

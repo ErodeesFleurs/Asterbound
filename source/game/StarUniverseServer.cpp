@@ -4402,6 +4402,7 @@ UniverseServer::accept_connection_(ContentSnapshot const& content, UniverseConne
                      std::chrono::steady_clock::now() + std::chrono::microseconds(500))});
             return {};
         }
+        auto transport = as_ref<CompressedPacketSocket>(socket->get());
         bool compressionStream = false;
         bool offerMainWorldBatch = false;
         response->allowed = true;
@@ -4425,14 +4426,16 @@ UniverseServer::accept_connection_(ContentSnapshot const& content, UniverseConne
                             {SUB_WORLD_RETIREMENT_CAPABILITY, true}};
             if (offerMainWorldBatch)
                 info.try_emplace(MAIN_WORLD_BATCH_CAPABILITY, true);
+            if (transport)
+                info.try_emplace(CompressedPacketSocket::WORLD_START_FRAGMENTS_CAPABILITY, true);
             response->info = std::move(info);
         }
         if (auto pushed = connection.push_single(response); !pushed)
             return std::unexpected(std::move(pushed.error()));
         if (auto sent = connection.send_all(clientWaitLimit); !sent)
             return std::unexpected(std::move(sent.error()));
-        if (auto compressed = as_ref<CompressedPacketSocket>(socket->get()))
-            compressed->get().set_compression_stream_enabled(compressionStream);
+        if (transport)
+            transport->get().set_compression_stream_enabled(compressionStream);
         String remote = remoteAddress ? Star::to_string(*remoteAddress) : "local";
         if (auto logged =
                 root_.logger().info("UniverseServer: Awaiting connection info from {} ({} client)",
@@ -4620,6 +4623,14 @@ UniverseServer::accept_connection_(ContentSnapshot const& content, UniverseConne
                 if (!echo)
                     return std::unexpected(std::move(echo.error()));
                 mainWorldBatch = *echo;
+            }
+            if (transport) {
+                auto echo = connect->info.get<bool>(
+                    CompressedPacketSocket::WORLD_START_FRAGMENTS_CAPABILITY, false);
+                if (!echo)
+                    return std::unexpected(std::move(echo.error()));
+                if (*echo)
+                    transport->get().enable_world_start_send();
             }
         }
         socket->get().set_net_rules(rules);

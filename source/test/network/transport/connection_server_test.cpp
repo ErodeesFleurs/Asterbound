@@ -17,8 +17,10 @@ import star.test_check;
 import star.game_types;
 import star.host_address;
 import star.io_device;
+import star.json;
 import star.list;
 import star.logging;
+import star.map;
 import star.net_compatibility;
 import star.net_packet_socket;
 import star.net_packets;
@@ -433,6 +435,286 @@ TEST(UniverseConnections, PreparedTcpStreamCompressionPreservesOrder) {
             return status && status->open && status->pendingSendBytes == 0;
         },
         std::chrono::milliseconds(2000)));
+    ASSERT_TRUE((*server)->close());
+}
+
+TEST(UniverseConnections, LargeWorldStartKeepsOrderAndReleasesBudgetAcrossProtocols) {
+    Logger logger;
+    ExecutionRuntime runtime("World entry encoder", 1);
+    auto scheduler = runtime.scheduler(ExecutionDomain::Cpu);
+    ASSERT_TRUE(scheduler) << scheduler.error().what();
+    UniverseConnectionServer::SendLimits limits;
+    limits.lowWatermarkBytes = 4096;
+    limits.highWatermarkBytes = 8192;
+    limits.hardLimitBytes = 32 * 1024;
+    auto server = UniverseConnectionServer::create(
+        logger,
+        [](UniverseConnectionServer&, ConnectionId,
+           List<std::shared_ptr<Packet>>) -> std::expected<void, StarException> { return {}; },
+        1, limits, *scheduler);
+    ASSERT_TRUE(server) << server.error().what();
+
+    auto start = std::make_shared<WorldStartPacket>();
+    start->respawnInWorld = true;
+    start->worldProperties = JsonObject{{"map", String(std::string(128 * 1024, 'm'))}};
+    start->permissions = {false, true, false};
+    for (VersionNumber version : {0u, 16u, 21u}) {
+        SCOPED_TRACE(version);
+        auto pair = connection_test_tcp_pair(logger);
+        ASSERT_TRUE(pair) << pair.error().what();
+        auto tx = TcpPacketSocket::open(logger, std::move(pair->second));
+        auto rx = TcpPacketSocket::open(logger, std::move(pair->first));
+        ASSERT_TRUE(tx && rx);
+        (*tx)->set_net_rules(version);
+        (*rx)->set_net_rules(version);
+        (*tx)->set_compression_stream_enabled(version != 0);
+        (*rx)->set_compression_stream_enabled(version != 0);
+        ASSERT_TRUE((*server)->add_connection(1, UniverseConnection(std::move(*tx))));
+        UniverseConnection client(std::move(*rx));
+        for (unsigned trip : {1u, 2u}) {
+            ASSERT_TRUE((*server)->send_packets(
+                1, {start, std::make_shared<ProtocolRequestPacket>(trip)}));
+            ASSERT_TRUE(
+                (*server)->enqueue_packet(1, std::make_shared<ProtocolRequestPacket>(trip + 2)));
+            ASSERT_EQ(client.receive_any(5000), true);
+            auto packet = client.pull_single();
+            ASSERT_TRUE(packet);
+            auto received = as<WorldStartPacket>(*packet);
+            ASSERT_TRUE(received);
+            EXPECT_TRUE(received->worldProperties == start->worldProperties);
+            EXPECT_EQ(received->permissions.build, version < 20);
+            for (auto expected : {trip, trip + 2}) {
+                ASSERT_EQ(client.receive_any(5000), true);
+                EXPECT_EQ(connection_test_version(client), expected);
+            }
+        }
+        ASSERT_TRUE((*server)->remove_connection(1));
+    }
+    ASSERT_TRUE((*server)->close());
+}
+
+TEST(UniverseConnections, FragmentedEntryFencesLaterPacketsAndRestoresLegacyProperties) {
+    Logger logger;
+    ExecutionRuntime runtime("World fragment encoder", 1);
+    auto scheduler = runtime.scheduler(ExecutionDomain::Cpu);
+    ASSERT_TRUE(scheduler);
+    auto server = UniverseConnectionServer::create(
+        logger,
+        [](UniverseConnectionServer&, ConnectionId,
+           List<std::shared_ptr<Packet>>) -> std::expected<void, StarException> { return {}; },
+        1, {}, *scheduler);
+    ASSERT_TRUE(server);
+    JsonObject properties{{"quest", 7}};
+    for (unsigned i = 0; i < 12; ++i)
+        properties[String(Star::format("region{}", i))] = std::string(128 * 1024, 'a' + i);
+    auto start = std::make_shared<WorldStartPacket>();
+    start->respawnInWorld = true;
+    start->worldProperties = properties;
+    for (auto [version, native, stream] :
+         {std::tuple{0u, false, false}, std::tuple{16u, false, true}, std::tuple{21u, false, true},
+          std::tuple{21u, true, false}, std::tuple{21u, true, true}}) {
+        SCOPED_TRACE(Star::format("version {} native {} stream {}", version, native, stream));
+        auto pair = connection_test_tcp_pair(logger);
+        ASSERT_TRUE(pair);
+        auto tx = TcpPacketSocket::open(logger, std::move(pair->second));
+        auto rx = TcpPacketSocket::open(logger, std::move(pair->first));
+        ASSERT_TRUE(tx && rx);
+        (*tx)->set_net_rules(version);
+        (*rx)->set_net_rules(version);
+        (*tx)->set_compression_stream_enabled(stream);
+        (*rx)->set_compression_stream_enabled(stream);
+        if (native) {
+            (*tx)->enable_world_start_send();
+            (*rx)->enable_world_start_receive();
+        }
+        ASSERT_TRUE((*server)->add_connection(1, UniverseConnection(std::move(*tx))));
+        UniverseConnection client(std::move(*rx));
+        for (unsigned trip : {1u, 2u}) {
+            ASSERT_TRUE((*server)->send_packets(
+                1, {std::make_shared<ProtocolRequestPacket>(trip), start,
+                    std::make_shared<CentralStructureUpdatePacket>(JsonObject{})}));
+            ASSERT_TRUE((*server)->enqueue_packet(1, std::make_shared<ProtocolRequestPacket>(23)));
+            ASSERT_EQ(client.receive_any(5000), true);
+            ASSERT_EQ(connection_test_version(client), trip);
+            ASSERT_EQ(client.receive_any(5000), true);
+            auto packet = client.pull_single();
+            ASSERT_TRUE(packet);
+            auto entry = as<WorldStartPacket>(*packet);
+            ASSERT_TRUE(entry);
+            auto initial = entry->worldProperties.as<JsonObject>();
+            ASSERT_TRUE(initial);
+            EXPECT_TRUE(initial->contains("quest"));
+            if (native)
+                EXPECT_TRUE(entry->worldProperties == start->worldProperties);
+            unsigned updates = 0;
+            for (;;) {
+                ASSERT_EQ(client.receive_any(5000), true);
+                auto next = client.pull_single();
+                ASSERT_TRUE(next && *next);
+                if (as<CentralStructureUpdatePacket>(*next))
+                    break;
+                auto update = as<UpdateWorldPropertiesPacket>(*next);
+                ASSERT_TRUE(update);
+                ++updates;
+                for (auto const& [key, value] : update->updatedProperties)
+                    ASSERT_TRUE(initial->try_emplace(key, value).second);
+            }
+            EXPECT_EQ(updates == 0, native);
+            EXPECT_TRUE(Json(std::move(*initial)) == start->worldProperties);
+            ASSERT_EQ(client.receive_any(5000), true);
+            EXPECT_EQ(connection_test_version(client), 23u);
+        }
+        ASSERT_TRUE((*server)->remove_connection(1));
+    }
+    ASSERT_TRUE((*server)->close());
+}
+
+TEST(UniverseConnections, WorldTransferBudgetFollowsPausedDatagramsThroughHandoff) {
+    Logger logger;
+    PacketDatagramWire wire;
+    PacketDatagramWire stalled;
+    wire.sendLimit = 0;
+    stalled.sendLimit = 0;
+    auto start = std::make_shared<WorldStartPacket>();
+    start->respawnInWorld = true;
+    start->skyData = ByteArray(PreparedPacketBatch::WORLD_CHUNK_BYTES * 2, 's');
+    start->set_compression_mode(PacketCompressionMode::Disabled);
+    for (bool countLimit : {false, true}) {
+        UniverseConnectionServer::SendLimits limits;
+        limits.lowWatermarkBytes = 0;
+        limits.highWatermarkBytes = 1;
+        limits.maxWorldTransfers = countLimit ? 1 : 2;
+        limits.maxWorldTransferBytes = countLimit ? 4u << 20 : 1600u << 10;
+        auto server = UniverseConnectionServer::create(
+            logger,
+            [](UniverseConnectionServer&, ConnectionId,
+               List<std::shared_ptr<Packet>>) -> std::expected<void, StarException> { return {}; },
+            1, limits);
+        ASSERT_TRUE(server);
+        for (ConnectionId id : {1, 2, 3}) {
+            auto socket = P2PPacketSocket::open(
+                logger, std::make_unique<DatagramLoopback>(id == 1 ? wire : stalled));
+            ASSERT_TRUE(socket);
+            (*socket)->enable_world_start_send();
+            (*socket)->enable_world_start_receive();
+            ASSERT_TRUE((*server)->add_connection(id, UniverseConnection(std::move(*socket))));
+        }
+        ASSERT_TRUE((*server)->enqueue_packet(1, start));
+        ASSERT_TRUE(wait_for_test_condition(
+            [&] {
+                auto status = (*server)->connection_status(1);
+                return status && status->sendPaused;
+            },
+            std::chrono::seconds(2)));
+        auto returned = (*server)->remove_connection(1);
+        ASSERT_TRUE(returned);
+        auto socket = returned->packet_socket();
+        ASSERT_TRUE(socket);
+        EXPECT_LT(socket->get().pending_send_bytes(), start->skyData.size());
+        auto blocked = (*server)->enqueue_packet(2, start);
+        ASSERT_FALSE(blocked);
+        auto reason = countLimit ? "concurrent" : "aggregate";
+        EXPECT_NE(std::string_view(blocked.error().what()).find(reason), std::string_view::npos);
+        ASSERT_TRUE(returned->push_single(std::make_shared<ProtocolRequestPacket>(37)));
+        EXPECT_EQ(returned->send_all(0), false);
+        wire.sendLimit = 8;
+        ASSERT_EQ(returned->send_all(5000), true);
+        ASSERT_EQ(returned->receive_any(5000), true);
+        auto packet = returned->pull_single();
+        ASSERT_TRUE(packet);
+        auto restored = as<WorldStartPacket>(*packet);
+        ASSERT_TRUE(restored);
+        EXPECT_TRUE(restored->skyData == start->skyData);
+        ASSERT_EQ(returned->receive_any(5000), true);
+        EXPECT_EQ(connection_test_version(*returned), 37u);
+        wire.sendLimit = 0;
+        wire.messages.clear();
+        wire.nextReceive = 0;
+        ASSERT_TRUE((*server)->enqueue_packet(3, start));
+        ASSERT_TRUE((*server)->close());
+    }
+}
+
+TEST(UniverseConnections, ExpiredWorldTransferClosesOnlyItsOwnConnection) {
+    Logger logger;
+    PacketDatagramWire wire;
+    wire.sendLimit = 0;
+    UniverseConnectionServer::SendLimits limits;
+    limits.worldTransferTimeout = std::chrono::milliseconds::zero();
+    auto server = UniverseConnectionServer::create(
+        logger,
+        [](UniverseConnectionServer&, ConnectionId,
+           List<std::shared_ptr<Packet>>) -> std::expected<void, StarException> { return {}; },
+        1, limits);
+    ASSERT_TRUE(server);
+    for (ConnectionId id : {1, 2}) {
+        auto socket = P2PPacketSocket::open(logger, std::make_unique<DatagramLoopback>(wire));
+        ASSERT_TRUE(socket);
+        (*socket)->enable_world_start_send();
+        ASSERT_TRUE((*server)->add_connection(id, UniverseConnection(std::move(*socket))));
+    }
+    auto start = std::make_shared<WorldStartPacket>();
+    start->respawnInWorld = false;
+    start->skyData = ByteArray(PreparedPacketBatch::WORLD_CHUNK_BYTES, 'x');
+    ASSERT_TRUE((*server)->enqueue_packet(1, start));
+    EXPECT_TRUE(wait_for_test_condition(
+        [&] {
+            auto status = (*server)->connection_status(1);
+            return status && !status->open;
+        },
+        std::chrono::seconds(2)));
+    EXPECT_TRUE((*server)->enqueue_packet(2, std::make_shared<ProtocolRequestPacket>(23)));
+    ASSERT_TRUE((*server)->close());
+    EXPECT_TRUE(wire.messages.empty());
+}
+
+TEST(UniverseConnections, StalledWorldStartCannotSubsidizeBacklogOrAnotherEntry) {
+    Logger logger;
+    PacketDatagramWire wire;
+    wire.sendLimit = 0;
+    UniverseConnectionServer::SendLimits limits;
+    limits.lowWatermarkBytes = 0;
+    limits.highWatermarkBytes = 1;
+    limits.hardLimitBytes = 4096;
+    auto server = UniverseConnectionServer::create(
+        logger,
+        [](UniverseConnectionServer&, ConnectionId,
+           List<std::shared_ptr<Packet>>) -> std::expected<void, StarException> { return {}; },
+        1, limits);
+    ASSERT_TRUE(server) << server.error().what();
+
+    auto start = std::make_shared<WorldStartPacket>();
+    start->respawnInWorld = true;
+    start->skyData = ByteArray(8192, 's');
+    start->set_compression_mode(PacketCompressionMode::Disabled);
+    auto ordinary = std::make_shared<WorldParametersUpdatePacket>(ByteArray(3000, 'p'));
+    ordinary->set_compression_mode(PacketCompressionMode::Disabled);
+    for (ConnectionId id : {1, 2, 3}) {
+        auto socket = P2PPacketSocket::open(logger, std::make_unique<DatagramLoopback>(wire));
+        ASSERT_TRUE(socket);
+        ASSERT_TRUE((*server)->add_connection(id, UniverseConnection(std::move(*socket))));
+        if (id == 3) {
+            ASSERT_TRUE((*server)->send_packets(id, {start, ordinary, ordinary}));
+        } else {
+            ASSERT_TRUE((*server)->send_packets(id, {start, ordinary}));
+            ASSERT_TRUE(wait_for_test_condition(
+                [&] {
+                    auto status = (*server)->connection_status(id);
+                    return status && status->sendPaused && status->pendingSendBytes > 8192;
+                },
+                std::chrono::seconds(2)));
+            ASSERT_TRUE((*server)->enqueue_packet(id, std::make_shared<ProtocolRequestPacket>(1)));
+            auto rejected = id == 1 ? (*server)->enqueue_packet(id, ordinary)
+                                    : (*server)->enqueue_packet(id, start);
+            ASSERT_FALSE(rejected);
+            EXPECT_NE(std::string_view(rejected.error().what()).find(
+                          id == 1 ? "WorldParametersUpdate" : "WorldStart"),
+                      std::string_view::npos);
+        }
+        auto status = (*server)->connection_status(id);
+        ASSERT_TRUE(status);
+        EXPECT_FALSE(status->open);
+    }
     ASSERT_TRUE((*server)->close());
 }
 

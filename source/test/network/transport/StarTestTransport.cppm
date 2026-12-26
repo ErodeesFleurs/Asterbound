@@ -75,6 +75,13 @@ struct SocketTestAccess {
         std::unique_lock locker(socket.mutex, std::try_to_lock);
         return !locker.owns_lock();
     }
+    static void append_input(TcpPacketSocket& socket, std::span<char const> wire) {
+        socket.inputBuffer_.append(wire);
+    }
+    static void expire_world_start(CompressedPacketSocket& socket) {
+        ASSERT_TRUE(socket.incomingWorld_);
+        socket.incomingWorld_->deadline -= PreparedPacketBatch::WORLD_TRANSFER_TIMEOUT;
+    }
     static std::span<char const> pending_plain(TcpPacketSocket const& socket) {
         return socket.outputBuffer_.span();
     }

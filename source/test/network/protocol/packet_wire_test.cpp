@@ -387,6 +387,170 @@ TEST(PacketWire, WorldStartAppendsPermissionsOnlyFromProtocol20) {
     EXPECT_FALSE(decoded.read(legacy));
 }
 
+TEST(PacketWire, NativeWorldEntryFragmentsPreserveOneIndivisibleValue) {
+    WorldStartPacket start;
+    start.respawnInWorld = false;
+    start.clientId = 7;
+    start.permissions = {false, true, false};
+    start.worldProperties = JsonObject{{"one", std::string(411, 'a')}};
+    NetCompatibilityRules rules(21u);
+    DataStreamBuffer wire;
+    wire.set_stream_compatibility_version(rules);
+    ASSERT_TRUE(start.write(wire));
+    auto size = wire.size();
+    auto legacy = start.entry_frames(rules, false, 64, size + 16, 128);
+    ASSERT_FALSE(legacy);
+    EXPECT_TRUE(legacy.error().is<StarPacketException>());
+    EXPECT_FALSE(start.entry_frames(rules, true, 64, size - 1, 128));
+
+    auto single = start.entry_frames(rules, true, size, size, size);
+    ASSERT_TRUE(single);
+    ASSERT_EQ(single->size(), 1u);
+    EXPECT_EQ(single->front(), wire.data());
+
+    for (auto chunk : {1u, 64u}) {
+        SCOPED_TRACE(chunk);
+        auto frames = start.entry_frames(rules, true, chunk, size, 128);
+        ASSERT_TRUE(frames) << frames.error().what();
+        ASSERT_EQ(frames->size(), (size + chunk - 1) / chunk);
+        ByteArray joined;
+        for (auto const& frame : *frames) {
+            auto offset = joined.size();
+            DataStreamReader input(frame.span());
+            std::uint32_t total, position;
+            ASSERT_TRUE(input.read(total));
+            ASSERT_TRUE(input.read(position));
+            EXPECT_EQ(total, size);
+            EXPECT_EQ(position, offset);
+            ASSERT_EQ(frame.size(), 8 + std::min<std::size_t>(chunk, size - offset));
+            joined.append(frame.span().subspan(8));
+        }
+        EXPECT_EQ(joined, wire.data());
+    }
+}
+
+TEST(PacketWire, ProgressiveWorldEntryRetainsNullAndSmallPropertiesAtStartup) {
+    WorldStartPacket start;
+    start.respawnInWorld = true;
+    start.clientId = 34;
+    start.permissions = {false, true, false};
+    start.templateData = JsonObject{{"seed", 17}};
+    start.skyData = hex_decode("010203");
+    start.weatherData = hex_decode("040506");
+    start.worldProperties = JsonObject{{"record", std::string(222, 'r')},
+                                       {"a", std::string(62, 'a')},
+                                       {"b", std::string(62, 'b')},
+                                       {"flag", true},
+                                       {"missing", Json()},
+                                       {"state", JsonArray{12, Json()}}};
+    for (VersionNumber version : {0u, 16u, 21u}) {
+        SCOPED_TRACE(version);
+        NetCompatibilityRules rules(version);
+        DataStreamBuffer wire;
+        wire.set_stream_compatibility_version(rules);
+        ASSERT_TRUE(start.write(wire));
+        auto size = wire.size();
+        auto single = start.entry_frames(rules, false, size, size, size);
+        ASSERT_TRUE(single);
+        ASSERT_EQ(single->size(), 1u);
+        EXPECT_EQ(single->front(), wire.data());
+
+        auto frames = start.entry_frames(rules, false, 104, 1024, 256);
+        ASSERT_TRUE(frames) << frames.error().what();
+        ASSERT_GT(frames->size(), 1u);
+        auto const& first = frames->front();
+        EXPECT_LE(first.size(), 104u);
+        DataStreamReader input(first.span());
+        input.set_stream_compatibility_version(rules);
+        WorldStartPacket initial;
+        ASSERT_TRUE(initial.read(input));
+        EXPECT_EQ(input.remaining(), 0u);
+        EXPECT_EQ(initial.clientId, start.clientId);
+        EXPECT_EQ(initial.permissions.build, version < 20);
+        EXPECT_EQ(initial.templateData, start.templateData);
+        EXPECT_EQ(initial.skyData, start.skyData);
+        EXPECT_EQ(initial.weatherData, start.weatherData);
+        EXPECT_EQ(initial.worldProperties, Json(JsonObject{{"flag", true},
+                                                          {"missing", Json()},
+                                                          {"state", JsonArray{12, Json()}}}));
+        auto combined = initial.worldProperties.as<JsonObject>();
+        ASSERT_TRUE(combined);
+        auto total = first.size();
+        for (std::size_t i = 1; i < frames->size(); ++i) {
+            auto const& bytes = (*frames)[i];
+            total += bytes.size();
+            EXPECT_LE(bytes.size(), 256u);
+            DataStreamReader update(bytes.span());
+            update.set_stream_compatibility_version(rules);
+            UpdateWorldPropertiesPacket decoded;
+            ASSERT_TRUE(decoded.read(update));
+            EXPECT_EQ(update.remaining(), 0u);
+            ASSERT_FALSE(decoded.updatedProperties.empty());
+            if (bytes.size() > 104)
+                EXPECT_EQ(decoded.updatedProperties.size(), 1u);
+            for (auto const& [key, value] : decoded.updatedProperties) {
+                EXPECT_FALSE(value.is_null());
+                EXPECT_FALSE(combined->contains(key));
+                (*combined)[key] = value;
+            }
+        }
+        EXPECT_EQ(Json(std::move(*combined)), start.worldProperties);
+        EXPECT_TRUE(start.entry_frames(rules, false, 104, total, 256));
+        EXPECT_FALSE(start.entry_frames(rules, false, 104, total - 1, 256));
+    }
+}
+
+TEST(PacketWire, ProgressiveWorldEntryPacksVariableWidthMapCounts) {
+    WorldStartPacket start;
+    start.respawnInWorld = false;
+    JsonObject properties;
+    for (int i = 10000; i < 10300; ++i)
+        properties[String(std::to_string(i))] = true;
+    start.worldProperties = std::move(properties);
+    auto frames = start.entry_frames({}, false, 1300, 3000, 1500);
+    ASSERT_TRUE(frames) << frames.error().what();
+    ASSERT_EQ(frames->size(), 2u);
+    WorldStartPacket initial;
+    DataStreamReader input(frames->front().span());
+    ASSERT_TRUE(initial.read(input));
+    EXPECT_EQ(input.remaining(), 0u);
+    auto combined = initial.worldProperties.as<JsonObject>();
+    ASSERT_TRUE(combined);
+    EXPECT_GE(combined->size(), 128u);
+    UpdateWorldPropertiesPacket update;
+    DataStreamReader tail(frames->back().span());
+    ASSERT_TRUE(update.read(tail));
+    EXPECT_EQ(tail.remaining(), 0u);
+    EXPECT_GE(update.updatedProperties.size(), 128u);
+    for (auto const& [key, value] : update.updatedProperties)
+        (*combined)[key] = value;
+    EXPECT_EQ(Json(std::move(*combined)), start.worldProperties);
+}
+
+TEST(PacketWire, ProgressiveWorldEntryCannotDeferTemplateOrNulls) {
+    WorldStartPacket start;
+    start.respawnInWorld = false;
+    start.templateData = std::string(120, 't');
+    start.worldProperties = JsonObject{{"null", Json()}, {"late", 42}};
+    EXPECT_FALSE(start.entry_frames({}, false, 64, 1024, 120));
+    auto frames = start.entry_frames({}, false, 64, 1024, 256);
+    ASSERT_TRUE(frames) << frames.error().what();
+    auto firstSize = frames->front().size();
+    ASSERT_GT(firstSize, 120u);
+    WorldStartPacket initial;
+    DataStreamReader input(frames->front().span());
+    ASSERT_TRUE(initial.read(input));
+    EXPECT_EQ(initial.templateData, start.templateData);
+    EXPECT_EQ(initial.worldProperties, start.worldProperties);
+    auto constrained = start.entry_frames({}, false, 64, 1024, firstSize - 1);
+    ASSERT_TRUE(constrained);
+    ASSERT_EQ(constrained->size(), 2u);
+    DataStreamReader smaller(constrained->front().span());
+    ASSERT_TRUE(initial.read(smaller));
+    EXPECT_EQ(initial.worldProperties, Json(JsonObject{{"null", Json()}}));
+    EXPECT_FALSE(start.entry_frames({}, false, 64, 1024, constrained->front().size() - 1));
+}
+
 TEST(PacketWire, WorldPermissionsUpdateUsesOrderedByteIdsInSubworlds) {
     auto build = std::make_shared<WorldPermissionsUpdate>(WorldPermissionType::Build, false);
     auto containers =

@@ -454,6 +454,17 @@ UniverseClient::connect(UniverseConnection connection, bool allowAssetsMismatch,
                                                 (tcp && tcp->get().compression_stream_enabled()));
             if (mainWorldBatch)
                 info.try_emplace(MAIN_WORLD_BATCH_CAPABILITY, true);
+            if (auto transport = as_ref<CompressedPacketSocket>(socket);
+                transport && !rules.is_legacy() && protocolResponse->info) {
+                auto offered = protocolResponse->info.get<bool>(
+                    CompressedPacketSocket::WORLD_START_FRAGMENTS_CAPABILITY, false);
+                if (!offered)
+                    return std::unexpected(std::move(offered.error()));
+                if (*offered) {
+                    info.try_emplace(CompressedPacketSocket::WORLD_START_FRAGMENTS_CAPABILITY, true);
+                    transport->get().enable_world_start_receive();
+                }
+            }
             request->info = std::move(info);
         }
         auto operation8 = connection.push_single(std::move(request));

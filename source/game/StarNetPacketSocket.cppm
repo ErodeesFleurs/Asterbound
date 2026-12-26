@@ -58,6 +58,17 @@ private:
 // Each group owns its serialized bytes or retains an immutable replication
 // snapshot. Admission budgets the entire wire cost per peer in either case.
 struct PreparedPacketBatch {
+    static constexpr std::size_t WORLD_CHUNK_BYTES = 512u << 10;
+    static constexpr std::size_t WORLD_TRANSFER_LIMIT = 256u << 20;
+    static constexpr auto WORLD_TRANSFER_TIMEOUT = std::chrono::seconds(120);
+    // Private transport envelope, not a game packet or an Open protocol ID.
+    static constexpr PacketType WORLD_FRAGMENT = static_cast<PacketType>(254);
+    struct EntryErrorTag {
+        static constexpr std::string_view name() {
+            return "WorldEntryException";
+        }
+    };
+    using EntryError = StarError<EntryErrorTag, StarException>;
     struct Group {
         PacketType type{};
         PacketCompressionMode compressionMode{};
@@ -70,10 +81,46 @@ struct PreparedPacketBatch {
             return std::get<Snapshot>(payload)->span();
         }
     };
+    // Only multi-frame entries need a cursor. The sealed snapshot stays in
+    // one FIFO position; each worker turn frames at most one group from it.
+    struct Transfer {
+        struct Budget {
+            std::mutex mutex;
+            std::size_t active = 0;
+            std::size_t bytes = 0;
+        };
+        Transfer(std::size_t first, std::size_t end, std::size_t headerCapacity)
+            : first(first), end(end), headerCapacity(headerCapacity) {}
+        Transfer(Transfer const&) = delete;
+        Transfer& operator=(Transfer const&) = delete;
+        ~Transfer();
+
+        std::size_t first;
+        std::size_t end;
+        std::size_t headerCapacity;
+        std::size_t next = 0;
+        std::shared_ptr<Budget> budget;
+        std::size_t charge = 0;
+        std::chrono::steady_clock::time_point deadline{};
+    };
+    std::shared_ptr<Transfer> transfer;
     List<Group> groups;
     bool streamCompression = false;
     // Conservative upper bound on the wire bytes this batch can add.
     std::size_t reservedBytes = 0;
+    // Included in reservedBytes. At most one entry per connection can
+    // spend the initialization budget, never the surrounding groups.
+    std::size_t worldStartBytes = 0;
+
+    [[nodiscard]] std::size_t reservation(Group const& group, std::size_t headerCapacity) const;
+    [[nodiscard]] std::span<Group const> active_groups() const& {
+        if (transfer && transfer->budget)
+            return std::span(groups).subspan(transfer->next, 1);
+        return std::span(groups);
+    }
+
+    // Advance only after the socket has committed this frame.
+    [[nodiscard]] bool consume_sent();
 
     bool empty() const noexcept {
         return groups.empty();
@@ -170,9 +217,43 @@ public:
 
     virtual void set_compression_stream_enabled(bool enabled);
     virtual bool compression_stream_enabled() const;
+
+    // Directional transport negotiation, independent of the packet layout.
+    static constexpr char WORLD_START_FRAGMENTS_CAPABILITY[] = "asterboundWorldStartFragmentsV1";
+    void enable_world_start_send() noexcept {
+        worldStartSend_ = true;
+    }
+    void enable_world_start_receive() noexcept {
+        worldStartReceive_ = true;
+    }
+    bool world_start_send_enabled() const noexcept {
+        return worldStartSend_;
+    }
 private:
+    friend struct SocketTestAccess;
+
     bool useCompressionStream_ = false;
+    bool worldStartSend_ = false;
+    bool worldStartReceive_ = false;
+    struct IncomingWorld {
+        std::chrono::steady_clock::time_point deadline =
+            std::chrono::steady_clock::now() + PreparedPacketBatch::WORLD_TRANSFER_TIMEOUT;
+        std::uint32_t total = 0;
+        ByteArray bytes;
+    };
 protected:
+    static constexpr std::size_t WORLD_FRAGMENT_HEADER = 2 * sizeof(std::uint32_t);
+    static constexpr std::size_t WORLD_FRAGMENT_LIMIT =
+        WORLD_FRAGMENT_HEADER + PreparedPacketBatch::WORLD_CHUNK_BYTES;
+    std::optional<IncomingWorld> incomingWorld_;
+
+    bool world_start_expired() const {
+        return incomingWorld_ && std::chrono::steady_clock::now() >= incomingWorld_->deadline;
+    }
+    [[nodiscard]] std::expected<void, StarException> check_world_frame(PacketType type);
+    [[nodiscard]] std::expected<void, StarException>
+    receive_world_fragment(std::span<char const> payload, List<std::shared_ptr<Packet>>& packets);
+
     [[nodiscard]] std::expected<void, StarException> initialize_compression();
     std::optional<CompressionStream> compressionStream;
     std::optional<DecompressionStream> decompressionStream;

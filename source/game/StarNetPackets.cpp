@@ -89,6 +89,7 @@ import star.damage_manager;
 import star.net_packets;
 
 import star.byte_array;
+import star.bytes;
 namespace Star {
 
 extern VersionNumber const STAR_PROTOCOL_VERSION = 747;
@@ -815,17 +816,253 @@ std::expected<void, StarException> WorldStartPacket::read(DataStream& ds) {
     return {};
 }
 
-std::expected<void, StarException> WorldStartPacket::write(DataStream& ds) const {
-    if (auto result = write_packet_fields(ds, templateData, skyData, weatherData, playerStart,
-                                          playerRespawn, respawnInWorld, worldProperties,
-                                          dungeonIdGravity, dungeonIdBreathable,
-                                          protectedDungeonIds, clientId, localInterpolationMode);
+namespace {
+std::expected<void, StarException> write_world_start(DataStream& ds, WorldStartPacket const& start,
+                                                      auto writeProperties) {
+    if (auto result = write_packet_fields(ds, start.templateData, start.skyData, start.weatherData,
+                                          start.playerStart, start.playerRespawn, start.respawnInWorld);
+        !result)
+        return result;
+    if (auto result = writeProperties(); !result)
+        return result;
+    if (auto result = write_packet_fields(ds, start.dungeonIdGravity, start.dungeonIdBreathable,
+                                          start.protectedDungeonIds, start.clientId,
+                                          start.localInterpolationMode);
         !result)
         return result;
     if (ds.stream_compatibility_version() >= 20)
-        return write_packet_fields(ds, permissions.build, permissions.interact,
-                                   permissions.containers);
+        return write_packet_fields(ds, start.permissions.build, start.permissions.interact,
+                                   start.permissions.containers);
     return {};
+}
+
+auto entry_too_large(std::size_t limit) {
+    return std::unexpected(
+        StarPacketException::format("World entry exceeds the {} byte transfer limit", limit));
+}
+
+std::expected<List<ByteArray>, StarException> native_entry_frames(WorldStartPacket const& start,
+                                                                  NetCompatibilityRules rules,
+                                                                  std::size_t chunkBytes,
+                                                                  std::size_t totalLimit) {
+    using Header = std::array<std::uint32_t, 2>;
+    List<ByteArray> frames;
+    std::size_t total = 0;
+    std::size_t available = 0;
+    DataStreamFunctions stream({}, [&](std::span<char const> bytes)
+                                       -> std::expected<std::size_t, StarException> {
+        if (bytes.size() > totalLimit - total)
+            return entry_too_large(totalLimit);
+        auto const size = bytes.size();
+        while (!bytes.empty()) {
+            if (!available) {
+                available = chunkBytes;
+                if (frames.empty()) {
+                    frames.emplace_back();
+                } else {
+                    // Leave the common unfragmented packet headerless.
+                    if (frames.size() == 1)
+                        frames.front().write_from(frames.front().span(), sizeof(Header));
+                    auto& next = frames.emplace_back();
+                    next.reserve(sizeof(Header) + std::min(chunkBytes, totalLimit - total));
+                    next.resize(sizeof(Header));
+                }
+            }
+            auto length = std::min(available, bytes.size());
+            frames.back().append(bytes.first(length));
+            available -= length;
+            total += length;
+            bytes = bytes.subspan(length);
+        }
+        return size;
+    });
+    stream.set_stream_compatibility_version(rules);
+    if (auto result = start.write(stream); !result)
+        return std::unexpected(std::move(result.error()));
+    if (frames.size() > 1) {
+        std::uint32_t offset = 0;
+        for (auto& frame : frames) {
+            Header header{to_big_endian(static_cast<std::uint32_t>(total)), to_big_endian(offset)};
+            std::memcpy(frame.span().data(), header.data(), sizeof(header));
+            offset += static_cast<std::uint32_t>(frame.size() - sizeof(header));
+        }
+    }
+    return frames;
+}
+}  // namespace
+
+std::expected<void, StarException> WorldStartPacket::write(DataStream& ds) const {
+    return write_world_start(ds, *this, [&] { return ds.write(worldProperties); });
+}
+
+std::expected<List<ByteArray>, StarException>
+WorldStartPacket::entry_frames(NetCompatibilityRules rules, bool native, std::size_t chunkBytes,
+                               std::size_t totalLimit, std::size_t frameLimit) const {
+    if (!chunkBytes)
+        return std::unexpected(StarPacketException("World entry chunk size must be positive"));
+    if (native)
+        return native_entry_frames(
+            *this, rules, chunkBytes,
+            std::min<std::size_t>(totalLimit, std::numeric_limits<std::uint32_t>::max()));
+
+    // Serialize each property once. Its one-byte count slot lets an indivisible
+    // value become an update by moving its buffer, even above the chunk target.
+    List<ByteArray> frames;
+    ByteArray data;
+    auto remaining = totalLimit;
+    auto bound = frameLimit;
+    bool writingProperty = false;
+    DataStreamFunctions stream({}, [&](std::span<char const> bytes)
+                                       -> std::expected<std::size_t, StarException> {
+        if (bytes.size() > bound - data.size())
+            return std::unexpected(StarPacketException::format(
+                "{} exceeds the {} byte legacy frame limit",
+                writingProperty ? "One world property" : "WorldStart template and fixed fields",
+                frameLimit));
+        if (bytes.size() > remaining)
+            return entry_too_large(totalLimit);
+        remaining -= bytes.size();
+        data.append(bytes);
+        return bytes.size();
+    });
+    stream.set_stream_compatibility_version(rules);
+    if (!worldProperties.is_type(Json::Type::Object)) {
+        if (auto result = write(stream); !result)
+            return std::unexpected(std::move(result.error()));
+        frames.push_back(std::move(data));
+        return frames;
+    }
+
+    // Write the ordinary JSON object header and save its count slot. The
+    // versioned fields after the map must fit even if all properties move out.
+    auto base = write_world_start(stream, *this, [&] {
+        auto result = stream.write(Json(JsonObject{}));
+        if (result) {
+            bound -= data.size();
+            frames.push_back(std::move(data));
+        }
+        return result;
+    });
+    if (!base)
+        return std::unexpected(std::move(base.error()));
+    auto suffix = std::move(data);
+    auto const countPosition = frames.front().size() - 1;
+    bound = frameLimit;
+    writingProperty = true;
+    chunkBytes = std::min(chunkBytes, frameLimit);
+    // The template alone can exceed the target on ordinary planets. Keep
+    // room for small initialization properties even in that case.
+    auto const startupTarget = std::min(
+        frameLimit, std::max(chunkBytes, frames.front().size() + suffix.size() + chunkBytes / 4));
+
+    // Charge the extra count bytes only when the map closes. A larger VLQ
+    // shifts at most one frame, never the other updates or the template.
+    auto finishMap = [&](ByteArray& frame, std::size_t position,
+                         std::size_t count) -> std::expected<void, StarException> {
+        std::array<char, MAX_VLQ_BYTES> encoded;
+        auto width = write_vlq_u(count, std::span(encoded));
+        if (width - 1 > remaining)
+            return entry_too_large(totalLimit);
+        remaining -= width - 1;
+        if (width > 1)
+            frame.write_from(frame.span().subspan(position + 1), position + width);
+        frame.write_from(std::span(encoded).first(width), position);
+        // Do not retain geometric growth slack across a long queue of frames.
+        if (frame.capacity() > chunkBytes)
+            frame.shrink_to_fit();
+        return {};
+    };
+    std::size_t updates = 0;
+    auto appendUpdate = [&](ByteArray& entry) -> std::expected<void, StarException> {
+        if (updates && frames.back().size() - 1 + entry.size() - 1 + vlq_u_size(updates + 1)
+                           <= chunkBytes) {
+            frames.back().append(entry.span().subspan(1));
+            ++updates;
+            return {};
+        }
+        if (updates) {
+            if (auto result = finishMap(frames.back(), 0, updates); !result)
+                return result;
+        }
+        if (!remaining)
+            return entry_too_large(totalLimit);
+        --remaining;
+        frames.push_back(std::move(entry));
+        updates = 1;
+        return {};
+    };
+
+    // Keep original map order while it fits. On overflow, a max heap retains
+    // only the smallest properties that fit in the first frame. Nulls cannot
+    // be updates (that would erase them), so fold them directly into the base.
+    std::vector<ByteArray> selected;
+    std::size_t selectedBytes = 0;
+    std::size_t nulls = 0;
+    auto initialSize = [&] {
+        return frames.front().size() - 1 + suffix.size() + selectedBytes +
+               vlq_u_size(nulls + selected.size());
+    };
+    auto properties = worldProperties.object_ref();
+    if (!properties)
+        return std::unexpected(std::move(properties.error()));
+    for (auto const& [key, value] : properties->get()) {
+        data.clear();
+        data.push_back(value.is_null() ? 0 : 1);
+        if (auto result = write_packet_fields(stream, key, value); !result)
+            return std::unexpected(std::move(result.error()));
+        // Once full, equally large or larger entries can go straight to the
+        // current update without churning the heap or replacing its buffer.
+        if (updates && !value.is_null() && initialSize() + data.size() - 1 > startupTarget &&
+            (selected.empty() || data.size() >= selected.front().size())) {
+            if (auto result = appendUpdate(data); !result)
+                return std::unexpected(std::move(result.error()));
+            continue;
+        }
+        selectedBytes += data.size() - 1;
+        selected.push_back(std::move(data));
+        if (!updates && initialSize() <= startupTarget)
+            continue;
+
+        auto retainNull = [&](ByteArray const& entry) {
+            if (entry[0])
+                return false;
+            frames.front().append(entry.span().subspan(1));
+            selectedBytes -= entry.size() - 1;
+            ++nulls;
+            return true;
+        };
+        if (!updates) {
+            std::erase_if(selected, retainNull);
+            std::ranges::make_heap(selected, {}, &ByteArray::size);
+        } else if (retainNull(selected.back())) {
+            selected.pop_back();
+        } else {
+            std::ranges::push_heap(selected, {}, &ByteArray::size);
+        }
+        while (!selected.empty() && initialSize() > startupTarget) {
+            std::ranges::pop_heap(selected, {}, &ByteArray::size);
+            data = std::move(selected.back());
+            selected.pop_back();
+            selectedBytes -= data.size() - 1;
+            if (auto result = appendUpdate(data); !result)
+                return std::unexpected(std::move(result.error()));
+        }
+        if (initialSize() > frameLimit)
+            return std::unexpected(StarPacketException::format(
+                "WorldStart fixed fields and null properties exceed the {} byte legacy frame limit",
+                frameLimit));
+    }
+    if (updates) {
+        if (auto result = finishMap(frames.back(), 0, updates); !result)
+            return std::unexpected(std::move(result.error()));
+    }
+    auto& first = frames.front();
+    for (auto const& entry : selected)
+        first.append(entry.span().subspan(1));
+    first.append(suffix);
+    if (auto result = finishMap(first, countPosition, nulls + selected.size()); !result)
+        return std::unexpected(std::move(result.error()));
+    return frames;
 }
 
 WorldStopPacket::WorldStopPacket() = default;
