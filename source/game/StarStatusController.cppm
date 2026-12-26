@@ -80,6 +80,16 @@ public:
     read_net_delta(DataStream& ds, float interpolationTime, NetCompatibilityRules rules) override;
 };
 
+// Derived only from the notifications already committed by applyDamageRequest.
+// The host owns the callback budget and decides death after the callback returns.
+struct ActorDamageResponse {
+    static std::optional<ActorDamageResponse> prepare(List<DamageNotification> const& notifications);
+    [[nodiscard]] std::expected<void, StarException>
+    notify(LuaActorScript& script, DamageRequest const& request) const;
+
+    float healthLost;
+};
+
 class StatusController : public NetElement {
     struct ConstructionKey {
         explicit ConstructionKey() = default;
@@ -99,6 +109,9 @@ public:
     float stat(String const& statName) const;
     // Returns true if the stat is strictly greater than zero
     bool stat_positive(String const& statName) const;
+    bool invulnerable() const {
+        return statCollection_->invulnerable();
+    }
 
     StringList resource_names() const;
     bool is_resource(String const& resourceName) const;
@@ -485,6 +498,7 @@ export module star.status_controller;
 
 export namespace Star {
 using ::Star::status_effect_call;
+using ::Star::ActorDamageResponse;
 using ::Star::StatusController;
 using ::Star::StatusPropertyMap;
 }  // namespace Star

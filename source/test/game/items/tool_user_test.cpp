@@ -45,8 +45,16 @@ import star.random;
 import star.entity;
 import star.player;
 import star.player_factory;
+import star.player_inventory;
+import star.player_log;
+import star.statistics;
+import star.status_controller;
+import star.test_item;
+import star.test_player_world;
+import star.test_universe;
 import star.instrument_item;
 import star.damage;
+import star.damage_manager;
 import star.damage_types;
 import star.beam_item;
 import star.active_item;
@@ -604,6 +612,201 @@ end
                                      cleanup.release();
                                      EXPECT_FALSE((*tools)->beam_gun_radius());
                                  });
+    });
+
+const GameTestRegistration ACTIVE_ITEM_REMOTE_DUEL(
+    "ToolUserTest", "ReplicatedActiveItemBlocksThenHitsOnceAfterCooldown", [](GameTest& fixture) {
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto overlay = File::relative_to(*directory, "assets");
+        ASSERT_TRUE(File::create_directory(overlay));
+        // Send every tick without interpolation so a released guard reaches the
+        // server during the cooldown, not after it. Keep the stock player status script.
+        String const cadence = R"([{"op":"replace","path":"/interpolationSettings/local",
+                                     "value":{"entityUpdateDelta":1,"interpolationEnabled":false}}])";
+        ASSERT_TRUE(write_test_assets(overlay, {{"client.config.patch", cadence},
+                                                {"worldserver.config.patch", cadence},
+                                                {"duel.activeitem", R"({
+                "itemName":"testduelblade", "rarity":"common", "twoHanded":true,
+                "inventoryIcon":"/assetmissing.png", "animation":{}, "scripts":["/duel.lua"]
+              })"},
+                                                {"duel.lua", R"LUA(
+local function edge(y, damage)
+  return {line={{0,y},{5,y}}, damage=damage, damageSourceKind="broadsword",
+          damageRepeatGroup="testduelblade", damageRepeatTimeout=0.04}
+end
+local swing = {edge(0, 3), edge(0.25, 9)}
+local guard = {{{-2,-2},{-1,-2},{-1,2},{-2,2}}}
+function update(dt, mode)
+  activeItem.setDamageSources(mode == "primary" and swing or {})
+  activeItem.setShieldPolys(mode == "alt" and guard or {})
+end
+)LUA"}}));
+        auto root = headless_player_root(fixture, *directory);
+        ASSERT_TRUE(root) << root.error().what();
+        auto database = (*root)->content().get<ItemDatabase>();
+        ASSERT_TRUE(database);
+        auto storage = File::ephemeral_file((*root)->random());
+        ASSERT_TRUE(storage);
+        auto created = WorldServer::create(**root, Vec2U(2048, 2048), std::move(*storage));
+        ASSERT_TRUE(created) << created.error().what();
+        auto& server = **created;
+        server.set_spawning_enabled(false);
+
+        struct Peer {
+            ConnectionId id;
+            std::shared_ptr<UniverseClient> universe;
+            std::shared_ptr<Player> player;
+            std::shared_ptr<WorldClient> world;
+        };
+        Peer attacker{MIN_CLIENT_CONNECTION_ID, {}, {}, {}};
+        Peer defender{MIN_CLIENT_CONNECTION_ID + 1, {}, {}, {}};
+        auto peers = {std::ref(attacker), std::ref(defender)};
+        auto close = make_scope_exit([&] {
+            for (Peer& peer : peers)
+                if (peer.world)
+                    EXPECT_TRUE(peer.world->close());
+            for (auto id : server.client_ids())
+                EXPECT_TRUE(server.remove_client(id));
+            EXPECT_TRUE(server.close());
+        });
+        for (Peer& peer : peers) {
+            auto path = (*root)->to_storage_path(Star::format("duel-{}", peer.id));
+            auto statistics = Statistics::create(**root, File::relative_to(path, "statistics"));
+            ASSERT_TRUE(statistics) << statistics.error().what();
+            auto universe = UniverseClient::create(**root, {}, *statistics, path);
+            ASSERT_TRUE(universe) << universe.error().what();
+            peer.universe = std::move(*universe);
+            auto player = create_test_player(**root);
+            ASSERT_TRUE(player) << player.error().what();
+            peer.player = std::move(*player);
+            peer.player->set_statistics(*statistics);
+            peer.player->log().set_intro_complete(true);
+            auto uuid = peer.player->uuid();
+            ASSERT_TRUE(uuid);
+            auto context =
+                ClientContext::create((*root)->logger(), Uuid::nil(), *uuid, peer.id, {});
+            ASSERT_TRUE(context);
+            peer.player->set_client_context(*context);
+            peer.player->set_team(EntityDamageTeam(TeamType::PVP, solo_pvp_team(peer.id)));
+            auto client =
+                WorldClient::create(**root, peer.player, peer.universe->lua_root(), *peer.universe);
+            ASSERT_TRUE(client) << client.error().what();
+            peer.world = std::move(*client);
+            Vec2F const position(peer.id == attacker.id ? 1024 : 1027, 1024);
+            auto joined = server.add_client(peer.id, SpawnTargetPosition(position), true, false,
+                                            peer.world->net_compatibility_rules());
+            ASSERT_TRUE(joined && *joined);
+            auto start = server.get_outgoing_packets(peer.id);
+            ASSERT_TRUE(start);
+            auto entered = peer.world->handle_incoming_packets(*start);
+            ASSERT_TRUE(entered) << entered.error().what();
+            ASSERT_TRUE(peer.player->is_master());
+            peer.world->set_client_window(RectI(1016, 1016, 1036, 1036));
+            auto item = item_test::inventory_test_item(**database, "testduelblade");
+            ASSERT_TRUE(item && as<ActiveItem>(*item));
+            ASSERT_TRUE(peer.player->inventory()->set_swap_slot_item(*item));
+            ASSERT_TRUE(peer.player->refresh_items());
+        }
+
+        auto const source = attacker.player->entity_id();
+        auto const target = defender.player->entity_id();
+        auto const health = defender.player->health();
+        unsigned wounds = 0;
+        constexpr float DT = 1.f / 60;
+        // Tick 0 publishes idle owners. Both blade edges overlap the body on
+        // ticks 1-4; the guard wins on 1, and 40 ms first expires on 4.
+        // Stay idle past a second expiry to catch a stale replicated swing.
+        for (int tick = 0; tick <= 8; ++tick) {
+            SCOPED_TRACE(tick);
+            if (tick == 1) {
+                attacker.player->begin_primary_fire();
+                defender.player->begin_alt_fire();
+            } else if (tick == 2) {
+                defender.player->end_alt_fire();
+            } else if (tick == 5) {
+                attacker.player->end_primary_fire();
+            }
+            for (Peer& peer : peers) {
+                auto updated = peer.world->update(DT);
+                ASSERT_TRUE(updated) << updated.error().what();
+                auto received =
+                    server.handle_incoming_packets(peer.id, peer.world->get_outgoing_packets());
+                ASSERT_TRUE(received) << received.error().what();
+            }
+            auto updated = server.update(DT);
+            ASSERT_TRUE(updated) << updated.error().what();
+            auto replica = server.entity(source);
+            ASSERT_TRUE(replica && replica->is_slave());
+            auto sources = replica->damage_sources();
+            ASSERT_TRUE(sources);
+            EXPECT_EQ(sources->size(), tick >= 1 && tick <= 4 ? 2u : 0u);
+
+            unsigned hits = 0, requests = 0;
+            auto check = [&](auto const& event) {
+                EXPECT_EQ(event.causingEntityId, source);
+                EXPECT_EQ(event.targetEntityId, target);
+                auto const& damage = event.damageRequest;
+                EXPECT_EQ(damage.sourceEntityId, source);
+                EXPECT_EQ(damage.damageSourceKind, "broadsword");
+                EXPECT_EQ(damage.damage, 3.f);
+                EXPECT_EQ(damage.hitType, tick == 1 ? HitType::ShieldHit : HitType::Hit);
+            };
+            for (Peer& peer : peers) {
+                auto packets = server.get_outgoing_packets(peer.id);
+                ASSERT_TRUE(packets);
+                for (auto const& packet : *packets) {
+                    if (auto hit = as<HitRequestPacket>(packet)) {
+                        EXPECT_EQ(peer.id, attacker.id);
+                        check(hit->remoteHitRequest);
+                        ++hits;
+                    } else if (auto request = as<DamageRequestPacket>(packet)) {
+                        EXPECT_EQ(peer.id, defender.id);
+                        check(request->remoteDamageRequest);
+                        ++requests;
+                    } else if (auto notice = as<DamageNotificationPacket>(packet)) {
+                        auto const& event = notice->remoteDamageNotification;
+                        if (event.damageNotification.healthLost > 0) {
+                            EXPECT_EQ(tick, 5);
+                            EXPECT_EQ(peer.id, attacker.id);
+                            EXPECT_EQ(event.sourceEntityId, source);
+                            EXPECT_EQ(event.damageNotification.targetEntityId, target);
+                            ++wounds;
+                        }
+                    }
+                }
+                auto received = peer.world->handle_incoming_packets(*packets);
+                ASSERT_TRUE(received) << received.error().what();
+            }
+            unsigned const expected = tick == 1 || tick == 4 ? 1u : 0u;
+            EXPECT_EQ(hits, expected);
+            EXPECT_EQ(requests, expected);
+            if (tick < 4)
+                EXPECT_EQ(defender.player->health(), health);
+        }
+
+        // Read both histories after the defender's notification has made the
+        // return trip. A hit request alone must not count as inflicted damage.
+        auto hits = attacker.player->status_controller().inflicted_hits_since();
+        ASSERT_TRUE(hits);
+        ASSERT_EQ(hits->first.size(), 2u);
+        EXPECT_EQ(hits->first[0].get<String>("hitType"), "ShieldHit");
+        EXPECT_EQ(hits->first[1].get<String>("hitType"), "Hit");
+        auto given = attacker.player->status_controller().inflicted_damage_since();
+        auto taken = defender.player->status_controller().damage_taken_since();
+        ASSERT_TRUE(given && taken);
+        EXPECT_EQ(given->first, taken->first);
+        EXPECT_EQ(wounds, 1u);
+        auto const lost = health - defender.player->health();
+        ASSERT_GT(lost, 0.f);
+        ASSERT_FALSE(given->first.empty());
+        auto const& wound = given->first.back();
+        EXPECT_EQ(wound.get<std::int64_t>("sourceEntityId"), source);
+        EXPECT_EQ(wound.get<std::int64_t>("targetEntityId"), target);
+        EXPECT_EQ(wound.get<String>("damageSourceKind"), "broadsword");
+        auto reported = wound.get<float>("healthLost");
+        ASSERT_TRUE(reported);
+        EXPECT_NEAR(*reported, lost, 0.0001f);
     });
 
 const GameTestRegistration ACTIVE_ITEM_SHIELD_DEBUG(

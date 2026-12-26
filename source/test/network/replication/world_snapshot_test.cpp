@@ -3146,6 +3146,142 @@ const GameTestRegistration CLIENT_SNAPSHOTS_RETAIN_PRESENCE_ACROSS_CAMERA_TRANSI
         }
     });
 
+const GameTestRegistration NESTED_NPC_RETIREMENT(
+    "WorldSnapshot", "NestedDeathsPublishDropsOnceBeforeDetachAndKeepReplacement",
+    [](GameTest& fixture) {
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto overlay = File::relative_to(*directory, "assets");
+        ASSERT_TRUE(File::create_directory(overlay));
+        ASSERT_TRUE(write_test_assets(overlay, {{"retirement.treasurepools", R"({
+                "retirementLoot":[[0,{"fill":[{"item":"dirtmaterial"}],"poolRounds":0}]]
+            })"},
+                                                {"retirement.lua", R"(
+                -- Tool eligibility also asks shouldDie before the world queues
+                -- removal. Record the transition, not the number of polls.
+                local decided = false
+                function shouldDie()
+                  if not decided then
+                    decided = true
+                    world.setProperty("deathDecision", entity.id())
+                  end
+                  return true
+                end
+                function die() world.setProperty("dying", entity.id()) end
+                function uninit() world.setProperty("detached", entity.id()) end
+            )"}}));
+        auto root = create_private_overlay_root(fixture.root_settings(), *directory, overlay);
+        ASSERT_TRUE(root) << root.error().what();
+        auto created = create_scheduling_world(**root);
+        ASSERT_TRUE(created) << created.error().what();
+        auto& world = **created;
+        std::vector<EntityId> decisions, deaths;
+        unsigned detached = 0;
+        auto close = make_scope_exit([&] { EXPECT_TRUE(world.close()); });
+        world.set_spawning_enabled(false);
+        constexpr ConnectionId CLIENT = MIN_CLIENT_CONNECTION_ID;
+        Vec2F const center{1024, 1024};
+        auto joined = world.add_client(CLIENT, SpawnTargetPosition(center), true);
+        ASSERT_TRUE(joined && *joined);
+        ASSERT_TRUE(
+            world.handle_incoming_packets(CLIENT,
+                                          {std::make_shared<WorldStartAcknowledgePacket>()}));
+        auto npcs = (*root)->content().get<NpcDatabase>();
+        auto shots = (*root)->content().get<ProjectileDatabase>();
+        ASSERT_TRUE(npcs && shots);
+        auto replacement =
+            (*shots)->create_projectile("grenade", JsonObject{{"scripts", JsonArray{}}});
+        ASSERT_TRUE(replacement);
+        (*replacement)->set_initial_position(center);
+        (*replacement)->set_initial_velocity({});
+        for (EntityId id : {4001, 4002}) {
+            auto variant =
+                (*npcs)->generate_npc_variant("human", "villager", 1.f, id, JsonObject{});
+            ASSERT_TRUE(variant) << variant.error().what();
+            variant->scripts = {"/retirement.lua"};
+            variant->dropPools = {"retirementLoot"};
+            auto npc = (*npcs)->create_npc(std::move(*variant));
+            ASSERT_TRUE(npc) << npc.error().what();
+            (*npc)->set_position(center);
+            ASSERT_TRUE(world.add_entity(*npc, id));
+        }
+        ASSERT_TRUE(WorldServerTestAccess::snapshot_region(world, CLIENT, center));
+        ASSERT_TRUE(world.get_outgoing_packets(CLIENT));
+
+        auto drops = [&] {
+            return std::ranges::count_if(world.entity_ids(), [&](EntityId id) {
+                return world.entity(id)->entity_type() == EntityType::ItemDrop;
+            });
+        };
+        world.set_property_listener("deathDecision",
+                                    [&](Json const& value) -> std::expected<void, StarException> {
+                                        decisions.push_back(value.as<EntityId>().value());
+                                        return {};
+                                    });
+        world.set_property_listener("detached",
+                                    [&, drops](
+                                        Json const& value) -> std::expected<void, StarException> {
+                                        EXPECT_FALSE(world.entity(value.as<EntityId>().value()));
+                                        ++detached;
+                                        EXPECT_EQ(drops(), detached);
+                                        return {};
+                                    });
+        world.set_property_listener("dying",
+                                    [&](Json const& value) -> std::expected<void, StarException> {
+                                        auto id = value.as<EntityId>().value();
+                                        deaths.push_back(id);
+                                        EXPECT_TRUE(world.entity(id));
+                                        EXPECT_EQ(drops(), 0);
+                                        if (deaths.size() != 1 || decisions.size() != 2)
+                                            return {};
+                                        // Both decisions are pending. Recursive self-removal must not
+                                        // unbind the NPC while its Lua die and native treasure are running.
+                                        if (auto nested = world.remove_entity(id, true); !nested)
+                                            return nested;
+                                        EXPECT_TRUE(world.entity(id));
+                                        auto other = decisions.back();
+                                        if (auto nested = world.remove_entity(other, true); !nested)
+                                            return nested;
+                                        EXPECT_FALSE(world.entity(other));
+                                        EXPECT_EQ(drops(), 1);
+                                        return world.add_entity(*replacement, other);
+                                    });
+        auto tick = world.update(1.f / 60);
+        ASSERT_TRUE(tick) << tick.error().what();
+        ASSERT_EQ(decisions.size(), 2u);
+        EXPECT_EQ(deaths, decisions);
+        auto first = decisions.front(), second = decisions.back();
+        EXPECT_FALSE(world.entity(first));
+        EXPECT_EQ(world.entity(second), *replacement);
+        EXPECT_EQ(drops(), 2);
+
+        ASSERT_TRUE(WorldServerTestAccess::snapshot_region(world, CLIENT, center));
+        auto packets = world.get_outgoing_packets(CLIENT);
+        ASSERT_TRUE(packets) << packets.error().what();
+        std::vector<std::pair<String, EntityId>> order;
+        for (auto const& packet : *packets) {
+            if (auto changed = as<UpdateWorldPropertiesPacket>(packet)) {
+                for (auto const& [name, value] : changed->updatedProperties)
+                    if (name == "dying" || name == "detached")
+                        order.emplace_back(name, value.as<EntityId>().value());
+            } else if (auto removed = as<EntityDestroyPacket>(packet)) {
+                EXPECT_TRUE(removed->death);
+                order.emplace_back("destroy", removed->entityId);
+            } else if (auto added = as<EntityCreatePacket>(packet);
+                       added && added->entityId == second) {
+                EXPECT_EQ(added->entityType, EntityType::Projectile);
+                order.emplace_back("replacement", second);
+            }
+        }
+        EXPECT_EQ(order, (std::vector<std::pair<String, EntityId>>{{"dying", first},
+                                                                   {"dying", second},
+                                                                   {"destroy", second},
+                                                                   {"detached", second},
+                                                                   {"destroy", first},
+                                                                   {"detached", first},
+                                                                   {"replacement", second}}));
+    });
+
 const GameTestRegistration MIXED_PROTOCOL_STATUS_ANIMATORS(
     "WorldSnapshot", "MixedProtocolsPartitionStatusAnimatorCreatesAndDeltas",
     [](GameTest& fixture) {

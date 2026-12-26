@@ -857,7 +857,7 @@ std::expected<Json, StarException> Npc::script_config_parameter(String const& pa
 
 std::expected<std::optional<HitType>, StarException>
 Npc::query_hit(DamageSource const& source) const {
-    if (!in_world() || !(Npc::health() > 0.f) || statusController_->stat_positive("invulnerable"))
+    if (!in_world() || !(Npc::health() > 0.f) || statusController_->invulnerable())
         return {};
 
     {
@@ -892,26 +892,16 @@ Npc::apply_damage(DamageRequest const& damage) {
     if (!in_world())
         return {};
 
-    auto result171 = statusController_->apply_damage_request(damage);
-    if (!result171)
-        return std::unexpected(std::move(result171.error()));
-    auto notifications = std::move(*result171);
+    auto notifications = statusController_->apply_damage_request(damage);
+    if (!notifications)
+        return std::unexpected(std::move(notifications.error()));
 
-    float totalDamage = 0.0f;
-    for (auto const& notification : notifications)
-        totalDamage += notification.healthLost;
-
-    if (totalDamage > 0 && hitDamageNotificationLimiter_ < hitDamageNotificationLimit_) {
-        performance::Span timing(performance::Metric::DamageActorHook);
-        auto result172 = recover_lua_script_error(
-            scriptComponent_.invoke("damage", JsonObject{{"sourceId", damage.sourceEntityId},
-                                                         {"damage", totalDamage},
-                                                         {"sourceDamage", damage.damage},
-                                                         {"sourceKind", damage.damageSourceKind}}));
-        if (!result172)
-            return std::unexpected(std::move(result172.error()));
-
-        hitDamageNotificationLimiter_++;
+    if (hitDamageNotificationLimiter_ < hitDamageNotificationLimit_) {
+        if (auto response = ActorDamageResponse::prepare(*notifications)) {
+            if (auto result = response->notify(scriptComponent_, damage); !result)
+                return std::unexpected(std::move(result.error()));
+            ++hitDamageNotificationLimiter_;
+        }
     }
 
     return notifications;

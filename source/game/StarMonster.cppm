@@ -172,6 +172,8 @@ public:
 
     [[nodiscard]] std::expected<List<LightSource>, StarException> light_sources() const override;
 
+    [[nodiscard]] bool can_receive_hit() const;
+    [[nodiscard]] PolyF damage_body() const;
     [[nodiscard]] std::expected<std::optional<HitType>, StarException>
     query_hit(DamageSource const& source) const override;
     [[nodiscard]] std::expected<std::optional<PolyF>, StarException> hit_poly() const override;

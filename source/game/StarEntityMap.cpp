@@ -29,6 +29,7 @@ import star.directives;
 import star.asset_path;
 
 import star.damage_types;
+import star.damage_manager;
 import star.world_geometry;
 import star.status_types;
 import star.damage;
@@ -494,6 +495,25 @@ std::expected<void, StarException> EntityMap::add_entity(std::shared_ptr<Entity>
     auto slot = registry_.insert_(entityId, std::move(entity));
     if (!slot)
         return std::unexpected(std::move(slot.error()));
+    auto& host = *slot->get().owner;
+    if (activity.damage) {
+        auto emitter = registry_.ensure<DamageManager::Emitter>(slot->get().handle,
+                                                                std::cref(host.damage_state()),
+                                                                as_ref<Projectile>(host));
+        if (!emitter) {
+            registry_.retire_(slot->get());
+            return std::unexpected(std::move(emitter.error()));
+        }
+    }
+    if (activity.hitTarget) {
+        auto receiver =
+            registry_.ensure<DamageManager::Receiver>(slot->get().handle, as_ref<Monster>(host),
+                                                      bool(tile));
+        if (!receiver) {
+            registry_.retire_(slot->get());
+            return std::unexpected(std::move(receiver.error()));
+        }
+    }
     if (is_actor_type(type)) {
         // A type tag alone is not a native binding (script and test hosts).
         if (auto actor = as_ref<ActorEntity>(*slot->get().owner)) {

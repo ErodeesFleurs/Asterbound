@@ -30,6 +30,9 @@ import star.object;
 import star.object_database;
 import star.message_types;
 import star.mixer;
+import star.monster;
+import star.monster_database;
+import star.status_controller;
 import star.net_packets;
 import star.npc;
 import star.npc_database;
@@ -1836,50 +1839,51 @@ const GameTestRegistration CALLBACK_REMOVAL(
         EXPECT_TRUE(manager.pull_remote_damage_notifications().empty());
     });
 
-const GameTestRegistration DAMAGE_REGION_REUSE(
-    "DamageManagerTest", "RepeatedWindowSeesMovesBeforeAndAfterRegionTracking",
-    [](GameTest& fixture) {
-        auto world = damage_world(fixture.root());
-        ASSERT_TRUE(world);
-        auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
-        Trace trace;
-        EntityMap map({2048, 2048}, 1, 4);
-        auto cleanup = make_scope_exit([&] {
-            for (auto id : map.entity_ids())
-                EXPECT_TRUE(map.remove_entity(id)->uninit());
-        });
-        auto add = [&](EntityId id, TeamType team, float x) {
-            auto entity = std::make_shared<TickEntity>(fixture.root(), trace, team);
-            entity->center = {x, 1040};
-            EXPECT_TRUE(entity->init(**world, id, EntityMode::Master));
-            EXPECT_TRUE(map.add_entity(entity));
-            return entity;
-        };
-        auto emitter = add(1, TeamType::Friendly, 1040);
-        auto anchor = add(2, TeamType::Enemy, 1040);
-        auto moving = add(3, TeamType::Enemy, 1048);
-        auto distant = add(4, TeamType::Enemy, 200);
-        auto source = damage_source(1);
-        source.damageType = NoDamage;
-        emitter->sources = {source, source, source, source};
-        unsigned turn = 0;
-        anchor->onQuery = [&](EntityId) -> std::expected<void, StarException> {
-            ++turn;
-            if (turn == 1)
-                moving->center[0] = 1041;
-            else if (turn == 2)
-                distant->center[0] = 201;
-            else if (turn == 3)
-                moving->center[0] = 1048;
-            return map.update_by_type({});
-        };
-        DamageManager manager(**world, map, SERVER_CONNECTION_ID);
-        ASSERT_TRUE(manager.update(0));
-        EXPECT_EQ(turn, 4u);
-        EXPECT_EQ(std::ranges::count(trace, Event{Phase::Query, 3, 1}), 2);
-        EXPECT_EQ(std::ranges::count(trace, Event{Phase::Hit, 1, 3}), 1);
-        EXPECT_EQ(std::ranges::count(trace, Event{Phase::Query, 4, 1}), 0);
-    });
+const GameTestRegistration
+    DAMAGE_REGION_REUSE("DamageManagerTest", "RepeatedWindowSeesMovesBeforeAndAfterRegionTracking",
+                        [](GameTest& fixture) {
+                            auto world = damage_world(fixture.root());
+                            ASSERT_TRUE(world);
+                            auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
+                            Trace trace;
+                            EntityMap map({2048, 2048}, 1, 4);
+                            auto cleanup = make_scope_exit([&] {
+                                for (auto id : map.entity_ids())
+                                    EXPECT_TRUE(map.remove_entity(id)->uninit());
+                            });
+                            auto add = [&](EntityId id, TeamType team, float x) {
+                                auto entity =
+                                    std::make_shared<TickEntity>(fixture.root(), trace, team);
+                                entity->center = {x, 1040};
+                                EXPECT_TRUE(entity->init(**world, id, EntityMode::Master));
+                                EXPECT_TRUE(map.add_entity(entity));
+                                return entity;
+                            };
+                            auto emitter = add(1, TeamType::Friendly, 1040);
+                            auto anchor = add(2, TeamType::Enemy, 1040);
+                            auto moving = add(3, TeamType::Enemy, 1048);
+                            auto distant = add(4, TeamType::Enemy, 200);
+                            auto source = damage_source(1);
+                            source.damageType = NoDamage;
+                            emitter->sources = {source, source, source, source};
+                            unsigned turn = 0;
+                            anchor->onQuery = [&](EntityId) -> std::expected<void, StarException> {
+                                ++turn;
+                                if (turn == 1)
+                                    moving->center[0] = 1041;
+                                else if (turn == 2)
+                                    distant->center[0] = 201;
+                                else if (turn == 3)
+                                    moving->center[0] = 1048;
+                                return map.update_by_type({});
+                            };
+                            DamageManager manager(**world, map, SERVER_CONNECTION_ID);
+                            ASSERT_TRUE(manager.update(0));
+                            EXPECT_EQ(turn, 4u);
+                            EXPECT_EQ(std::ranges::count(trace, Event{Phase::Query, 3, 1}), 2);
+                            EXPECT_EQ(std::ranges::count(trace, Event{Phase::Hit, 1, 3}), 1);
+                            EXPECT_EQ(std::ranges::count(trace, Event{Phase::Query, 4, 1}), 0);
+                        });
 
 const GameTestRegistration NESTED_DAMAGE_QUERY(
     "DamageManagerTest", "NestedQuerySeesLiveTeamsAndNextSourceSeesReplacement",
@@ -2078,6 +2082,14 @@ const GameTestRegistration DAMAGE_ROLES(
         ASSERT_TRUE((*world)->add_entity(passive, 102));
         ASSERT_TRUE((*world)->add_entity(receiver, 103));
         ASSERT_TRUE((*world)->add_entity(std::make_shared<Internal>(fixture.root(), trace), 104));
+        auto const& map = WorldReplayAccess::entities(**world);
+        auto const& registry = map.registry();
+        EXPECT_TRUE(registry.get<DamageManager::Emitter>(map.handle(101)));
+        EXPECT_TRUE(registry.get<DamageManager::Receiver>(map.handle(101)));
+        EXPECT_FALSE(registry.get<DamageManager::Emitter>(map.handle(102)));
+        EXPECT_FALSE(registry.get<DamageManager::Receiver>(map.handle(102)));
+        EXPECT_FALSE(registry.get<DamageManager::Emitter>(map.handle(103)));
+        EXPECT_TRUE(registry.get<DamageManager::Receiver>(map.handle(103)));
         auto poly = damage_source(101);
         poly.damageType = NoDamage;
         auto line = poly;
@@ -2102,6 +2114,69 @@ const GameTestRegistration DAMAGE_ROLES(
         ASSERT_FALSE(error);
         EXPECT_EQ(error.error().diagnostic_summary()->entity->id, 102);
         EXPECT_EQ(trace, (Trace{{Phase::Query, 103, 101}, {Phase::Hit, 101, 103}}));
+    });
+
+const GameTestRegistration WRAPPED_DAMAGE_WAVE(
+    "DamageManagerTest", "WrappedWaveSamplesLiveKnockbackAndNextSourceImmunity",
+    [](GameTest& fixture) {
+        auto& root = fixture.root();
+        auto world = damage_world(root);
+        ASSERT_TRUE(world);
+        Trace trace;
+        auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
+        struct Wave final : TickEntity {
+            using TickEntity::TickEntity;
+            std::vector<std::pair<EntityId, Vec2F>> hits;
+            std::expected<void, StarException> hit_other(EntityId id,
+                                                         DamageRequest const& request) override {
+                EXPECT_EQ(request.hitType, HitType::Hit);
+                hits.emplace_back(id, request.knockbackMomentum);
+                return onHit(id);
+            }
+        };
+        auto wave = std::make_shared<Wave>(root, trace, TeamType::Friendly);
+        wave->center = {0, 1024};
+        ASSERT_TRUE((*world)->add_entity(wave, 101));
+        auto db = root.content().get<MonsterDatabase>();
+        ASSERT_TRUE(db);
+        std::array<std::shared_ptr<Monster>, 2> bodies;
+        for (EntityId id : {102, 103}) {
+            auto variant =
+                (*db)->monster_variant("poptop", 1234, JsonObject{{"scripts", JsonArray{}}});
+            ASSERT_TRUE(variant);
+            auto monster = (*db)->create_monster(std::move(*variant), 1);
+            ASSERT_TRUE(monster);
+            bodies[id - 102] = *monster;
+            (*monster)->set_position({id == 102 ? 2047.f : 1.f, 1024});
+            ASSERT_TRUE((*world)->add_entity(*monster, id));
+            ASSERT_TRUE((*monster)->eval_script("monster.setDamageTeam({type='enemy',team=4})"));
+        }
+        auto source = damage_source(101);
+        source.damageType = NoDamage;
+        source.damageArea = PolyF(RectF(-4, -4, 4, 4));
+        source.knockback = 4.f;
+        wave->sources = {source, source};
+        wave->sources.back().damageRepeatGroup = "echo";
+        wave->onHit = [&](EntityId id) -> std::expected<void, StarException> {
+            if (wave->hits.size() != 1)
+                return {};
+            // The second victim was already selected. It moves to the same
+            // side as the first and becomes immune only for the next wave.
+            auto& other = *bodies[id == 102 ? 1 : 0];
+            other.set_position(bodies[id - 102]->position());
+            return other.status_controller()
+                .add_persistent_effect("ward", StatModifier{StatValueModifier{"invulnerable", 1}});
+        };
+        DamageManager manager(**world, WorldReplayAccess::entities(**world), SERVER_CONNECTION_ID);
+        auto result = manager.update(0);
+        ASSERT_TRUE(result) << result.error().what();
+        ASSERT_EQ(wave->hits.size(), 3u);
+        auto first = wave->hits.front().first;
+        EXPECT_NE(wave->hits[1].first, first);
+        EXPECT_EQ(wave->hits[2].first, first);
+        for (auto const& [id, momentum] : wave->hits)
+            EXPECT_EQ(momentum, Vec2F(first == 102 ? -4.f : 4.f, 0)) << id;
+        EXPECT_TRUE(manager.pull_pending_notifications().empty());
     });
 
 const GameTestRegistration OBJECT_DAMAGE_ACTIVITY(

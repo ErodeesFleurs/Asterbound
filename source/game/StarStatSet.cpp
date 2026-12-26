@@ -44,7 +44,7 @@ std::expected<void, StarException> StatSet::add_stat(String statName, float base
     if (!inserted)
         return std::unexpected(
             StatusException::format("Added duplicate stat named '{}' in StatSet", entry->first));
-    if (modifiersByStat_.empty() && resourceDependencies_.empty())
+    if (modifiersByStat_.empty() && statDependencies_.empty())
         effectiveStats_.try_emplace(entry->first, baseValue);
     else
         recompute_(entry->first, baseValue);
@@ -194,8 +194,8 @@ std::expected<void, StarException> StatSet::add_resource(String resourceName, Re
         balances_.active.push_back(0);
     balances_.rows.emplace_back();
     auto const& definition = entry->second;
-    bind_resource_({definition.row, ResourceDependency::Field::Maximum}, definition.max);
-    bind_resource_({definition.row, ResourceDependency::Field::Rate}, definition.delta);
+    bind_stat_({definition.row, StatDependency::Field::Maximum}, definition.max);
+    bind_stat_({definition.row, StatDependency::Field::Rate}, definition.delta);
     return {};
 }
 
@@ -471,6 +471,8 @@ void StatSet::recompute_changed_(ChangedStats const& changed) {
 }
 
 void StatSet::recompute_(String const& name, std::optional<float> base) {
+    if (performance::ENABLED && performance::gMetricTotals)
+        ++performance::gMetricTotals->combat.statRecomputes;
     auto sequence = modifiersByStat_.find(name);
     if (sequence == modifiersByStat_.end() || sequence->second.inputs.empty()) {
         if (sequence != modifiersByStat_.end())
@@ -502,51 +504,56 @@ void StatSet::recompute_(String const& name, std::optional<float> base) {
 }
 
 void StatSet::publish_stat_(String const& name, std::optional<float> value) {
-    // An absent stat still supplies zero to existing resource definitions.
+    // An absent stat still supplies zero to its dependents.
     float previous = value ? std::exchange(effectiveStats_[name], *value)
                            : effectiveStats_.try_extract_value(name).value_or(0.0f);
     float current = value.value_or(0.0f);
     if (std::bit_cast<std::uint32_t>(previous) == std::bit_cast<std::uint32_t>(current))
         return;
-    if (auto dependencies = resourceDependencies_.find_ref(name)) {
+    if (auto dependencies = statDependencies_.find_ref(name)) {
         for (auto dependency : dependencies->get())
-            refresh_resource_(dependency, current);
+            refresh_dependency_(dependency, current);
     }
 }
 
-void StatSet::bind_resource_(ResourceDependency dependency, ResourceStat const& stat) {
+void StatSet::bind_stat_(StatDependency dependency, ResourceStat const& stat) {
     if (std::holds_alternative<String>(stat)) {
         auto const& name = std::get<String>(stat);
-        resourceDependencies_[name].emplace_back(dependency);
-        refresh_resource_(dependency, stat_effective_value(name));
+        statDependencies_[name].emplace_back(dependency);
+        refresh_dependency_(dependency, stat_effective_value(name));
     } else if (std::holds_alternative<float>(stat)) {
-        refresh_resource_(dependency, std::get<float>(stat));
+        refresh_dependency_(dependency, std::get<float>(stat));
     }
 }
 
 void StatSet::remap_resource_(ResourceDefinition const& definition,
                               std::optional<std::size_t> newRow) {
-    auto remap = [&](ResourceStat const& stat, ResourceDependency::Field field) {
+    auto remap = [&](ResourceStat const& stat, StatDependency::Field field) {
         if (!std::holds_alternative<String>(stat))
             return;
-        auto entry = resourceDependencies_.find(std::get<String>(stat));
+        auto entry = statDependencies_.find(std::get<String>(stat));
         auto& links = entry->second;
-        auto link = std::ranges::find(links, ResourceDependency{definition.row, field});
+        auto link = std::ranges::find(links, StatDependency{definition.row, field});
         if (newRow) {
             link->row = *newRow;
         } else {
             links.erase(link);
             if (links.empty())
-                resourceDependencies_.erase(entry);
+                statDependencies_.erase(entry);
         }
     };
-    remap(definition.max, ResourceDependency::Field::Maximum);
-    remap(definition.delta, ResourceDependency::Field::Rate);
+    remap(definition.max, StatDependency::Field::Maximum);
+    remap(definition.delta, StatDependency::Field::Rate);
 }
 
-void StatSet::refresh_resource_(ResourceDependency dependency, float value) {
+void StatSet::refresh_dependency_(StatDependency dependency, float value) {
+    if (dependency.field == StatDependency::Field::Invulnerable) {
+        invulnerable_ = value > 0.0f;
+        return;
+    }
+
     auto& resource = balances_.rows[dependency.row];
-    if (dependency.field == ResourceDependency::Field::Rate) {
+    if (dependency.field == StatDependency::Field::Rate) {
         if (value != resource.regenRate)
             balances_.wake(dependency.row);
         resource.regenRate = value;

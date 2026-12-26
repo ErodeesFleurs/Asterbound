@@ -34,6 +34,9 @@ public:
     float stat(String const& statName) const;
     // Returns true if the stat is strictly greater than zero
     bool stat_positive(String const& statName) const;
+    bool invulnerable() const {
+        return stats_.invulnerable_;
+    }
 
     StringList resource_names() const;
     bool is_resource(String const& resourceName) const;

@@ -61,6 +61,17 @@ TEST(WorldGeometryTest, All) {
     EXPECT_TRUE(std::fabs(*overlapArea - 4) < 0.0001f);
 }
 
+TEST(WorldGeometryTest, PreparedAttackKeepsBothSeamPiecesBetweenBodies) {
+    WorldGeometry geometry(100, 32);
+    PolyF attack(RectF(98, 5, 103, 9));
+    WorldGeometry::PolygonBatch wave(geometry, attack);
+    EXPECT_TRUE(wave.intersects(PolyF(RectF(1, 4, 4, 8))));
+    EXPECT_FALSE(wave.intersects(PolyF(RectF(4, 5, 5, 9))));
+    EXPECT_TRUE(wave.intersects(PolyF(RectF(96, 6, 99, 7))));
+    EXPECT_FALSE(wave.intersects(PolyF(RectF(-1, 10, 1, 11))));
+    EXPECT_TRUE(wave.intersects(PolyF(RectF(-1, 6, 1, 7))));
+}
+
 TEST(WorldGeometryTest, WrappedCircleInteriorAndTangency) {
     WorldGeometry geometry(100, 32);
     RectF right(98, 0, 104, 10);

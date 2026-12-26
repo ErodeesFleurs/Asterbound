@@ -6,7 +6,6 @@ import star.id_map;
 import star.map;
 import star.set;
 import star.spatial_hash_2d;
-import star.casting;
 import star.bi_map;
 import star.data_stream;
 import star.game_types;
@@ -42,6 +41,9 @@ import star.world_services;
 import star.damage_manager;
 
 import star.entity_map;
+import star.entity_registry;
+import star.monster;
+import star.performance;
 import star.projectile;
 import star.simulation_batches;
 
@@ -50,6 +52,12 @@ import star.algorithm;
 namespace Star {
 
 namespace {
+using CombatWork = performance::MetricTotals::CombatWork;
+inline void account(std::uint64_t CombatWork::* field, std::uint64_t count = 1) {
+    if (performance::ENABLED && performance::gMetricTotals)
+        performance::gMetricTotals->combat.*field += count;
+}
+
 std::string_view damage_type_name(DamageType type) {
     return PerfectEnumMap<DAMAGE_TYPE_NAMES>::find_name(type).value_or("unknown");
 }
@@ -152,6 +160,16 @@ void DamageManager::DamageCooldowns::advance(EntityMap const& entities, float dt
     }
     if (!expired && !changed)
         return;
+    // Contact waves often share one clock across thousands of registrations.
+    // No handles or survivor indices need remapping when that wave is over.
+    if (expired && clocks.size() == 1) {
+        pairs.clear();
+        for (auto const& row : groups)
+            bySlot[row.target.slot] = 0;
+        groups.clear();
+        clocks.clear();
+        return;
+    }
 
     // Rebuild only on expiry or structural edits. Copy a shared countdown
     // once, dropping clocks whose last owner disappeared or was replaced.
@@ -167,8 +185,9 @@ void DamageManager::DamageCooldowns::advance(EntityMap const& entities, float dt
         return true;
     };
     for (auto it = pairs.begin(); it != pairs.end();) {
-        if ((changed && (!entities.contains(it->first.target) ||
-                         !entities.contains(it->first.causing))) || !keep(it->second))
+        if ((changed &&
+             (!entities.contains(it->first.target) || !entities.contains(it->first.causing))) ||
+            !keep(it->second))
             it = pairs.erase(it);
         else
             ++it;
@@ -205,6 +224,14 @@ void DamageManager::DamageCooldowns::advance(EntityMap const& entities, float dt
 
 std::expected<void, StarException> DamageManager::update(float dt) {
     auto const& entities = entities_.get();
+    auto const before = performance::ENABLED ? performance::gAllocations : 0;
+    auto const lookups = performance::ENABLED ? performance::gEntityWork.lookups : 0;
+    auto record = make_scope_exit([&] {
+        if (performance::ENABLED) {
+            account(&CombatWork::allocations, performance::gAllocations - before);
+            account(&CombatWork::lookups, performance::gEntityWork.lookups - lookups);
+        }
+    });
     cooldowns_.advance(entities, dt);
 
     // Detach even the spill buffers: a nested damage pass must not invalidate
@@ -222,9 +249,14 @@ std::expected<void, StarException> DamageManager::update(float dt) {
         buffer.tests.clear();
         queryBuffer_ = std::move(buffer);
     });
-    return entities.for_each_active_damage([&](EntityHandle handle, auto const& entity) {
-        return update_entity_(handle, *entity, buffer);
-    });
+    auto visit = [&](EntityHandle handle,
+                     std::shared_ptr<Entity> const& entity) -> std::expected<void, StarException> {
+        auto emitter = entities.registry().get<Emitter>(handle);
+        if (!emitter)
+            return {};
+        return update_entity_(handle, *entity, emitter->get(), buffer);
+    };
+    return entities.for_each_active_damage(std::ref(visit));
 }
 
 bool DamageManager::DamageCooldowns::begin(EntityHandle target, EntityHandle causing,
@@ -257,8 +289,10 @@ bool DamageManager::DamageCooldowns::begin(EntityHandle target, EntityHandle cau
     return true;
 }
 
-std::expected<void, StarException>
-DamageManager::update_entity_(EntityHandle causing, Entity& causingEntity, QueryBuffer& buffer) {
+std::expected<void, StarException> DamageManager::update_entity_(EntityHandle causing,
+                                                                 Entity& causingEntity,
+                                                                 Emitter emitter,
+                                                                 QueryBuffer& buffer) {
     auto& world = world_.get();
     auto const causingId = causing.id;
     // Server-master projectiles can outlive the launching character. Use the
@@ -272,8 +306,10 @@ DamageManager::update_entity_(EntityHandle causing, Entity& causingEntity, Query
     // damage pass owns a separate QueryBuffer, including its projectile list.
     List<DamageSource> owned;
     auto collect = [&]() -> std::expected<std::span<DamageSource>, StarException> {
-        if (auto shot = as_ref<Projectile>(causingEntity)) {
-            if (auto emitted = shot->get().append_damage_sources_(buffer.projectileSources);
+        account(&CombatWork::emitters);
+        if (emitter.projectile) {
+            if (auto emitted =
+                    emitter.projectile->get().append_damage_sources_(buffer.projectileSources);
                 !emitted)
                 return std::unexpected(std::move(emitted.error()));
             return buffer.projectileSources;
@@ -284,7 +320,7 @@ DamageManager::update_entity_(EntityHandle causing, Entity& causingEntity, Query
         owned = std::move(*emitted);
         return owned;
     };
-    auto sources = causingEntity.damage_state().emitter
+    auto sources = emitter.state.get().emitter
                        ? damage_callback(causingEntity, "damageSources", collect)
                        : std::expected<std::span<DamageSource>, StarException>{};
     auto release = make_scope_exit([&] { buffer.projectileSources.clear(); });
@@ -293,6 +329,7 @@ DamageManager::update_entity_(EntityHandle causing, Entity& causingEntity, Query
     for (auto& source : *sources) {
         if (!entities_.get().contains(causing))
             return {};
+        account(&CombatWork::sources);
         if (source.trackSourceEntity)
             source.translate(causingEntity.position());
 
@@ -312,13 +349,13 @@ DamageManager::update_entity_(EntityHandle causing, Entity& causingEntity, Query
                 return std::unexpected(
                     with_entity_context(std::move(queried.error()), causingEntity, "queryHit"));
         }
-        if (auto result =
-                buffer.inbox.dispatch(*this, causing, causingEntity, source, buffer.active().candidates);
+        if (auto result = buffer.inbox.dispatch(*this, causing, causingEntity, source,
+                                                buffer.active().candidates);
             !result)
             return result;
     }
 
-    if (!causingEntity.damage_state().selfNotifications || !entities_.get().contains(causing))
+    if (!emitter.state.get().selfNotifications || !entities_.get().contains(causing))
         return {};
     auto notifications = damage_callback(causingEntity, "selfDamageNotifications",
                                          [&] { return causingEntity.self_damage_notifications(); });
@@ -332,43 +369,51 @@ DamageManager::update_entity_(EntityHandle causing, Entity& causingEntity, Query
     return {};
 }
 
+DamageManager::Impact::Impact(DamageSource& source)
+    : knockback(source.prepare_knockback()),
+      request{HitType::Hit,
+              source.damageType,
+              source.damage,
+              {},
+              source.sourceEntityId,
+              std::move(source.damageSourceKind),
+              std::move(source.statusEffects)} {
+    if (auto fixed = std::get_if<Vec2F>(&knockback))
+        request.knockbackMomentum = *fixed;
+}
+
+void DamageManager::Impact::aim(HitType type, WorldGeometry const& geometry, Entity const& target) {
+    request.hitType = type;
+    if (auto radial = std::get_if<DamageSource::RadialKnockback>(&knockback))
+        request.knockbackMomentum = radial->momentum(geometry, target.position());
+}
+
 std::expected<void, StarException>
 DamageManager::DamageInbox::dispatch(DamageManager& manager, EntityHandle causing, Entity& owner,
                                      DamageSource& source,
                                      std::span<Candidate const> candidates) const {
     auto const& entities = manager.entities_.get();
-    std::optional<DamageRequest> request;
-    DamageSource::KnockbackPlan knockback;
+    if (hits.empty())
+        return {};
+    std::optional<Impact> impact;
     auto remaining = hits.size();
     for (auto const& hit : hits) {
         --remaining;
         if (!entities.contains(causing))
             return {};
         auto const& candidate = candidates[hit.index];
-        if (!entities.contains(candidate.handle) ||
-            !manager.is_authoritative_(owner, candidate.target.get()) ||
-            !manager.cooldowns_.begin(candidate.handle, causing, source))
+        auto& target = candidate.target.get();
+        if (!entities.contains(candidate.handle) || !manager.is_authoritative_(owner, target))
             continue;
-
-        // Prepare only after the first admission. Earlier hit callbacks can
-        // move later targets, but not the translated source snapshot.
-        if (!request)
-            knockback = source.prepare_knockback();
-        auto momentum = [&] {
-            if (auto fixed = std::get_if<Vec2F>(&knockback))
-                return *fixed;
-            return std::get<DamageSource::RadialKnockback>(knockback).momentum(
-                manager.world_.get().geometry(), candidate.target.get().position());
-        }();
-        if (!request)
-            request.emplace(hit.hitType, source.damageType, source.damage, momentum,
-                            source.sourceEntityId, std::move(source.damageSourceKind),
-                            std::move(source.statusEffects));
-        else {
-            request->hitType = hit.hitType;
-            request->knockbackMomentum = momentum;
+        if (!manager.cooldowns_.begin(candidate.handle, causing, source)) {
+            account(&CombatWork::cooldowns);
+            continue;
         }
-        if (auto result = manager.dispatch_hit_(owner, candidate, *request, remaining == 0);
+        account(&CombatWork::admitted);
+        if (!impact)
+            impact.emplace(source);
+        impact->aim(hit.hitType, manager.world_.get().geometry(), target);
+        if (auto result = manager.dispatch_hit_(owner, candidate, impact->request, remaining == 0);
             !result)
             return result;
     }
@@ -419,6 +464,7 @@ std::expected<void, StarException> DamageManager::apply_damage_(Entity& targetEn
     if constexpr (Star::DEBUG_ENABLED)
         Star::star_assert_failed(targetEntity.is_master());
     EntityTraceScope apply(targetEntity, "applyDamage", request.damageSourceKind.utf8());
+    account(&CombatWork::applied);
     auto notifications = targetEntity.apply_damage(request);
     if (!notifications)
         return std::unexpected(
@@ -532,9 +578,8 @@ std::expected<void, StarException> DamageManager::select_line_(StaticList<Line2F
 
     auto& tests = buffer.tests;
     tests.reserve(count);
-    auto staged = visit([&](std::uint32_t index, auto&& boxes) {
-        tests.emplace_back(std::move(boxes), index);
-    });
+    auto staged = visit(
+        [&](std::uint32_t index, auto&& boxes) { tests.emplace_back(std::move(boxes), index); });
     if (!staged)
         return staged;
     // Assign whole words to workers. Compact only the set bits in traversal
@@ -644,6 +689,7 @@ std::expected<void, StarException> DamageManager::query_hit_(DamageSource const&
     auto const team = source.team;
     auto const sourceId = source.sourceEntityId;
     bool const rayCheck = source.rayCheck;
+    std::optional<WorldGeometry::PolygonBatch> shapes;
 
     // The outer traversal pins storage, not membership. Even re-registering the
     // same object with the same ID invalidates an earlier candidate.
@@ -693,28 +739,49 @@ std::expected<void, StarException> DamageManager::query_hit_(DamageSource const&
     // Do not precompute any of these or dispatch a hit until all queries succeed.
     auto const& candidates = buffer.active().candidates;
     auto const count = polygon ? candidates.size() : buffer.intersections.size();
+    account(&CombatWork::candidates, count);
     for (std::uint32_t i = 0; i < count; ++i) {
         auto index = polygon ? i : buffer.intersections[i];
         auto const& candidate = candidates[index];
         auto& target = candidate.target.get();
         if (candidate.handle.id == causingId)
             continue;
-        // Registration capabilities are stable until retirement. Resolve
-        // once per candidate, never across a permission or hit callback.
-        auto mask = entities.live_capabilities_(candidate.handle);
-        if (!(mask & std::to_underlying(EntityMap::Capability::DamageReceiver)) ||
-            !team.can_damage(target.damage_state().team, candidate.handle.id == sourceId))
+        // The traversal pins the owner, including its live team. Reject allies
+        // before probing the sparse pool; get still validates the generation.
+        if (!team.can_damage(target.damage_state().team, candidate.handle.id == sourceId))
             continue;
-        if (connectionId_ == SERVER_CONNECTION_ID &&
-            (mask & std::to_underlying(EntityMap::Capability::Tile)) &&
+        auto binding = entities.registry().get<Receiver>(candidate.handle);
+        if (!binding)
+            continue;
+        auto receiver = binding->get();
+        if (connectionId_ == SERVER_CONNECTION_ID && receiver.tile &&
             !world.has_world_permission(WorldPermissionType::Build))
             continue;
-        auto hit = damage_callback(target, "queryHit", [&] { return query(candidate); });
-        if (!hit)
-            return std::unexpected(std::move(hit.error()));
-        if (*hit)
-            buffer.inbox.hits.emplace_back(index, **hit);
+        account(&CombatWork::eligible);
+        // Only the translated attack is shared. Shield queries, rays and
+        // custom hosts are ordered barriers; a callback may change any later
+        // body, including immunity or the entity occupying a numeric ID.
+        if (polygon && !rayCheck && receiver.monster) {
+            auto& monster = receiver.monster->get();
+            if (!monster.can_receive_hit())
+                continue;
+            if (!shapes) {
+                shapes.emplace(world.geometry(), std::get<PolyF>(source.damageArea));
+                account(&CombatWork::batches);
+            }
+            account(&CombatWork::bodies);
+            if (shapes->intersects(monster.damage_body()))
+                buffer.inbox.hits.emplace_back(index, HitType::Hit);
+        } else {
+            account(&CombatWork::queries);
+            auto hit = damage_callback(target, "queryHit", [&] { return query(candidate); });
+            if (!hit)
+                return std::unexpected(std::move(hit.error()));
+            if (*hit)
+                buffer.inbox.hits.emplace_back(index, **hit);
+        }
     }
+    account(&CombatWork::hits, buffer.inbox.hits.size());
     return {};
 }
 
@@ -807,6 +874,7 @@ DamageManager::add_damage_notification_(EntityId sourceId, DamageNotification no
         return result;
     if (presentation_ == Presentation::Local)
         pendingNotifications_.push_back(notification);
+    account(&CombatWork::notifications);
     pendingRemoteNotifications_.emplace_back(sourceId, std::move(notification));
     return {};
 }

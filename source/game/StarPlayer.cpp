@@ -1329,8 +1329,7 @@ RectF Player::meta_bound_box() const {
 
 std::expected<std::optional<HitType>, StarException>
 Player::query_hit(DamageSource const& source) const {
-    if (!in_world() || is_dead() || isAdmin_ || is_teleporting() ||
-        statusController_->stat_positive("invulnerable"))
+    if (!in_world() || is_dead() || isAdmin_ || is_teleporting() || statusController_->invulnerable())
         return std::optional<HitType>{};
     auto shieldResult = tools_->query_shield_hit(source);
     if (!shieldResult)

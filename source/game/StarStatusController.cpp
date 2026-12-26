@@ -843,6 +843,17 @@ void StatusController::set_primary_directives(Directives const& directives) {
 std::expected<List<DamageNotification>, StarException>
 StatusController::apply_damage_request(DamageRequest const& request) {
     performance::Span timing(performance::Metric::DamageRequestStatus);
+    auto const allocations = performance::ENABLED ? performance::gAllocations : 0;
+    auto const stats = performance::ENABLED && performance::gMetricTotals
+                           ? performance::gMetricTotals->combat.statRecomputes
+                           : 0;
+    auto record = make_scope_exit([&] {
+        if (performance::ENABLED && performance::gMetricTotals) {
+            auto& work = performance::gMetricTotals->combat;
+            work.requestAllocations += performance::gAllocations - allocations;
+            work.requestRecomputes += work.statRecomputes - stats;
+        }
+    });
     EntityTraceScope source(request.sourceEntityId, "applyDamageRequest",
                             request.damageSourceKind.utf8());
     auto notifications =
@@ -858,6 +869,29 @@ StatusController::apply_damage_request(DamageRequest const& request) {
         return std::move(**notifications);
     }
     return List<DamageNotification>{};
+}
+
+std::optional<ActorDamageResponse>
+ActorDamageResponse::prepare(List<DamageNotification> const& notifications) {
+    float lost = 0.0f;
+    for (auto const& notification : notifications)
+        lost += notification.healthLost;
+    if (lost > 0.0f)
+        return ActorDamageResponse{lost};
+    return std::nullopt;
+}
+
+std::expected<void, StarException> ActorDamageResponse::notify(LuaActorScript& script,
+                                                               DamageRequest const& request) const {
+    performance::Span timing(performance::Metric::DamageActorHook);
+    auto result = recover_lua_script_error(
+        script.invoke("damage", JsonObject{{"sourceId", request.sourceEntityId},
+                                           {"damage", healthLost},
+                                           {"sourceDamage", request.damage},
+                                           {"sourceKind", request.damageSourceKind}}));
+    if (!result)
+        return std::unexpected(std::move(result.error()));
+    return {};
 }
 
 void StatusController::hit_other(EntityId targetId, DamageRequest const& request) {

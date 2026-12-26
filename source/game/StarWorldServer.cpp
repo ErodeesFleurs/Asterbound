@@ -1668,11 +1668,12 @@ std::expected<void, StarException> WorldServer::update(float dt) {
                     }
                 case P::Removal:
                     {
-                        // A dying entity remains visible through storage and its generation callbacks.
-                        return EntityCommands::destroy_batch(worldState_.entities->registry(),
-                                                             toRemove, [&](EntityId id) {
-                                                                 return remove_entity(id, true);
-                                                             });
+                        // Decisions precede damage. Keep the original traversal order
+                        // and registrations through storage, including native expiries.
+                        for (auto handle : toRemove)
+                            if (auto removed = commit_removal_(handle, true); !removed)
+                                return removed;
+                        return {};
                     }
                 case P::Replies:
                     {
@@ -4253,35 +4254,58 @@ std::expected<void, StarException> WorldServer::check_entity_breaks_(RectF const
 
 std::expected<void, StarException> WorldServer::remove_entity(EntityId entityId, bool andDie) {
     auto binding = services().content.pin();
-    auto handle = worldState_.entities->handle(entityId);
-    auto entity = worldState_.entities->resolve(handle);
+    return commit_removal_(worldState_.entities->handle(entityId), andDie);
+}
+
+std::expected<void, StarException> WorldServer::commit_removal_(EntityHandle handle, bool andDie) {
+    auto& map = *worldState_.entities;
+    auto entity = map.resolve(handle);
     if (!entity)
         return {};
-
-    if (auto tileEntity = as<TileEntity>(entity)) {
-        if (!has_world_permission(WorldPermissionType::Build))
-            return {};
-        auto result440 = update_tile_entity_tiles(*tileEntity, true, true);
-        if (!result440)
-            return std::unexpected(
-                with_entity_context(std::move(result440.error()), *entity, "remove"));
-    }
-
-    if (andDie) {
-        EntityTraceScope trace(*entity, "destroy");
-        auto result441 = entity->destroy(std::nullopt);
-        if (!result441)
-            return std::unexpected(
-                with_entity_context(std::move(result441.error()), *entity, "destroy"));
-    }
-
-    if (!worldState_.entities->contains(handle))
+    auto tile = as_ref<TileEntity>(*entity);
+    if (tile && !has_world_permission(WorldPermissionType::Build))
         return {};
-    if (auto retired = replication_.retire_entity(*entity, andDie); !retired)
+
+    // Claim only this registration. A die hook may synchronously retire other
+    // entities, but the owner must stay live until its own drops are published.
+    enum class Retirement { Pending, Committing, Destroyed };
+    auto& registry = map.registry();
+    auto component = registry.ensure<Retirement>(handle, Retirement::Pending);
+    if (!component)
+        return std::unexpected(std::move(component.error()));
+    auto stage = std::exchange(component->get(), Retirement::Committing);
+    if (stage == Retirement::Committing)
+        return {};
+    auto release = make_scope_exit([&] {
+        // A nested removal can relocate the pool. Only failures leave a live
+        // registration; resume a failed destroy, never replay it for a net retry.
+        if (registry.contains(handle))
+            registry.get<Retirement>(handle)->get() = stage;
+    });
+
+    if (tile) {
+        if (auto removed = update_tile_entity_tiles(tile->get(), true, true); !removed)
+            return std::unexpected(
+                with_entity_context(std::move(removed.error()), *entity, "remove"));
+        if (!registry.contains(handle))
+            return {};
+    }
+
+    if (andDie && stage != Retirement::Destroyed) {
+        EntityTraceScope trace(*entity, "destroy");
+        if (auto destroyed = entity->destroy(std::nullopt); !destroyed)
+            return std::unexpected(
+                with_entity_context(std::move(destroyed.error()), *entity, "destroy"));
+        stage = Retirement::Destroyed;
+        if (!registry.contains(handle))
+            return {};
+    }
+
+    if (auto retired = replication_.retire_entity(*entity, stage == Retirement::Destroyed); !retired)
         return std::unexpected(
             with_entity_context(std::move(retired.error()), *entity, "finalNetState"));
 
-    if (!worldState_.entities->remove_entity(handle))
+    if (!map.remove_entity(handle))
         return {};
     return uninit_entity_with_context(*entity);
 }

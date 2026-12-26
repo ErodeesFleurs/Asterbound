@@ -19,12 +19,14 @@ import star.strong_typedef;
 import star.id_map;
 import star.status_types;
 import star.damage;
+import star.entity;
 
 namespace Star {
 
 class World;
-class Entity;
 class EntityMap;
+class Projectile;
+class Monster;
 
 struct RemoteHitRequest {
     friend std::expected<std::reference_wrapper<DataStream>, StarException>
@@ -81,10 +83,18 @@ operator<<(DataStream& ds, RemoteDamageNotification const& notification);
 [[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException>
 operator>>(DataStream& ds, RemoteDamageNotification& notification);
 
-// Right now, handles entity -> entity damage and ensures that no repeat damage
-// is applied within the damage cutoff time from the same causing entity.
 class DamageManager {
 public:
+    // Attached independently. Only the owner is stable across callbacks;
+    // copy bindings before a callback can grow or compact a component pool.
+    struct Emitter {
+        std::reference_wrapper<Entity::DamageState const> state;
+        std::optional<std::reference_wrapper<Projectile>> projectile;
+    };
+    struct Receiver {
+        std::optional<std::reference_wrapper<Monster>> monster;
+        bool tile;
+    };
     enum class Presentation { Local, None };
     DamageManager(World& world, EntityMap const& entities, ConnectionId connectionId,
                   Presentation presentation = Presentation::Local);
@@ -164,6 +174,14 @@ private:
         std::uint32_t index;
         HitType hitType;
     };
+    // A translated source is immutable during dispatch. Only radial momentum
+    // depends on where earlier callbacks left the next admitted receiver.
+    struct Impact {
+        DamageSource::KnockbackPlan knockback;
+        DamageRequest request;
+        explicit Impact(DamageSource& source);
+        void aim(HitType type, WorldGeometry const& geometry, Entity const& target);
+    };
     // One inbox per source, detached with the spatial query on reentry. Keep
     // the payload on the source until the first authoritative, accepted hit.
     struct DamageInbox {
@@ -201,8 +219,10 @@ private:
         List<DamageSource> projectileSources;
     };
 
-    [[nodiscard]] std::expected<void, StarException>
-    update_entity_(EntityHandle causing, Entity& causingEntity, QueryBuffer& buffer);
+    [[nodiscard]] std::expected<void, StarException> update_entity_(EntityHandle causing,
+                                                                    Entity& causingEntity,
+                                                                    Emitter emitter,
+                                                                    QueryBuffer& buffer);
     [[nodiscard]] std::expected<void, StarException> prepare_shapes_(DamageSource const& source,
                                                                      QueryBuffer& buffer) const;
     [[nodiscard]] std::expected<void, StarException>

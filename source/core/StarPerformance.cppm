@@ -206,6 +206,11 @@ struct MetricTotals {
         std::uint64_t environmentPolls{}, sources{}, allocations{}, environmentAllocations{},
             primaryAllocations{}, effectAllocations{};
     } status;
+    struct CombatWork {
+        std::uint64_t emitters{}, sources{}, candidates{}, eligible{}, queries{}, bodies{},
+            batches{}, hits{}, cooldowns{}, admitted{}, applied{}, notifications{}, allocations{},
+            lookups{}, requestAllocations{}, statRecomputes{}, requestRecomputes{};
+    } combat;
 };
 inline thread_local constinit std::optional<MetricTotals> gMetricTotals;
 inline thread_local constinit std::uint64_t gAllocations = 0;

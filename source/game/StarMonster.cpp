@@ -614,31 +614,29 @@ std::expected<String, StarException> Monster::description() const {
     return monsterVariant_.description.value_or("Some indescribable horror");
 }
 
+bool Monster::can_receive_hit() const {
+    return in_world() && !knockedOut_ && !statusController_->invulnerable();
+}
+
 std::expected<std::optional<HitType>, StarException>
 Monster::query_hit(DamageSource const& source) const {
-    if (!in_world() || knockedOut_ || statusController_->stat_positive("invulnerable"))
+    if (!can_receive_hit())
         return {};
 
-    auto body = hit_poly();
-    if (!body)
-        return std::unexpected(std::move(body.error()));
-    if (!*body)
-        return std::unexpected(MonsterException("Monster has no hit polygon"));
-    {
-        auto result91 = world();
-        if (!result91)
-            return std::unexpected(std::move(result91.error()));
-        auto result92 = source.intersects_with_poly(result91->get().geometry(), **body);
-        if (!result92)
-            return std::unexpected(std::move(result92.error()));
-        if (std::move(*result92))
-            return HitType::Hit;
-    }
-
-    return {};
+    auto current = world();
+    if (!current)
+        return std::unexpected(std::move(current.error()));
+    auto hit = source.intersects_with_poly(current->get().geometry(), damage_body());
+    if (!hit)
+        return std::unexpected(std::move(hit.error()));
+    return *hit ? std::optional(HitType::Hit) : std::nullopt;
 }
 
 std::expected<std::optional<PolyF>, StarException> Monster::hit_poly() const {
+    return damage_body();
+}
+
+PolyF Monster::damage_body() const {
     PolyF hitBody = monsterVariant_.selfDamagePoly;
     hitBody.rotate(movementController_->rotation());
     hitBody.translate(position());
@@ -650,24 +648,13 @@ Monster::apply_damage(DamageRequest const& damage) {
     if (!in_world())
         return {};
 
-    auto result93 = statusController_->apply_damage_request(damage);
-    if (!result93)
-        return std::unexpected(std::move(result93.error()));
-    auto notifications = std::move(*result93);
+    auto notifications = statusController_->apply_damage_request(damage);
+    if (!notifications)
+        return std::unexpected(std::move(notifications.error()));
 
-    float totalDamage = 0.0f;
-    for (auto const& notification : notifications)
-        totalDamage += notification.healthLost;
-
-    if (totalDamage > 0.0f) {
-        performance::Span timing(performance::Metric::DamageActorHook);
-        auto result94 = recover_lua_script_error(
-            scriptComponent_.invoke("damage", JsonObject{{"sourceId", damage.sourceEntityId},
-                                                         {"damage", totalDamage},
-                                                         {"sourceDamage", damage.damage},
-                                                         {"sourceKind", damage.damageSourceKind}}));
-        if (!result94)
-            return std::unexpected(std::move(result94.error()));
+    if (auto response = ActorDamageResponse::prepare(*notifications)) {
+        if (auto result = response->notify(scriptComponent_, damage); !result)
+            return std::unexpected(std::move(result.error()));
     }
 
     if (!(Monster::health() > 0.f))

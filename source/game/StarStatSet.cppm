@@ -182,12 +182,12 @@ private:
         std::size_t row;
     };
 
-    struct ResourceDependency {
-        enum class Field { Maximum, Rate };
+    struct StatDependency {
+        enum class Field { Maximum, Rate, Invulnerable };
         std::size_t row;
         Field field;
 
-        bool operator==(ResourceDependency const&) const = default;
+        bool operator==(StatDependency const&) const = default;
     };
 
     struct Resource {
@@ -230,17 +230,18 @@ private:
     void recompute_changed_(ChangedStats const& changed);
     void recompute_(String const& name, std::optional<float> base);
     void publish_stat_(String const& name, std::optional<float> value);
-    void bind_resource_(ResourceDependency dependency, ResourceStat const& stat);
+    void bind_stat_(StatDependency dependency, ResourceStat const& stat);
     void remap_resource_(ResourceDefinition const& definition, std::optional<std::size_t> newRow);
-    void refresh_resource_(ResourceDependency dependency, float value);
+    void refresh_dependency_(StatDependency dependency, float value);
 
     StringMap<float> baseStats_;
     StringMap<float> effectiveStats_;
     StatModifierGroupMap statModifierGroups_;
     StringMap<ModifierSequence> modifiersByStat_;
-    StringMap<SmallList<ResourceDependency, 1>> resourceDependencies_;
+    StringMap<SmallList<StatDependency, 1>> statDependencies_;
     StringMap<ResourceDefinition> resources_;
     ResourceBalances balances_;
+    bool invulnerable_ = false;
 };
 
 }  // namespace Star

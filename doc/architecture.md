@@ -67,6 +67,14 @@ Static effects without work can sleep; timers still subtract each step and
 expiry callbacks see the live results of earlier callbacks. Area sources use
 the spatial index, with current geometry sampled at the normal environment poll.
 
+Combat registers emission and reception independently. A source can reuse its
+wrapped attack geometry, not a victim's team, immunity or pose. It selects hits
+in spatial order before applying any of them. Each admitted hit consumes its
+cooldown, samples radial knockback and runs the attacker's hit hook before the
+target's damage script. The script owns health changes; actor hooks observe
+the resulting damage history. A death hook can retire another entity, but it
+cannot repeat its own drops or retire a replacement that reused the same ID.
+
 World admission is shared within one execution runtime. Under contention,
 three foreground admissions give way to a waiting background world. Parked
 worlds keep fixed simulation steps and can wake for clients or messages.

@@ -64,6 +64,11 @@ StatCollection::create(Json const& config) {
         }
     }
 
+    // Bind even when no base stat exists. Temporary Lua modifiers can create
+    // and remove the effective stat repeatedly between two contact queries.
+    collection->stats_.bind_stat_({std::dynamic_extent, StatSet::StatDependency::Field::Invulnerable},
+                                  String("invulnerable"));
+
     auto resources = borrow_optional_object(config, "resources");
     if (!resources)
         return std::unexpected(std::move(resources.error()));

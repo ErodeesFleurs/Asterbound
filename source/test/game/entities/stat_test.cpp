@@ -6,6 +6,15 @@ import star.strong_typedef;
 import star.status_types;
 import star.status_controller;
 import star.stat_collection;
+import star.damage;
+import star.damage_types;
+import star.poly;
+import star.rect;
+import star.data_stream;
+import star.data_stream_devices;
+import star.data_stream_extra;
+import star.net_compatibility;
+import star.net_element;
 import star.projectile;
 import star.projectile_database;
 import star.game_test;
@@ -135,6 +144,146 @@ const GameTestRegistration
                             ASSERT_TRUE((*world)->remove_entity(101, false));
                         }
                     });
+
+TEST(StatTest, InvulnerabilityAndResourceBoundsFollowTheSameReplicatedStat) {
+    auto config = Json::parse(R"({"stats":{"invulnerable":{"baseValue":2}},
+        "resources":{"ward":{"maxStat":"invulnerable"}}})");
+    ASSERT_TRUE(config);
+    auto master = StatCollection::create(*config);
+    auto peer = StatCollection::create(*config);
+    ASSERT_TRUE(master && peer);
+    EXPECT_TRUE((*master)->invulnerable());
+    EXPECT_EQ((*master)->resource("ward"), 2.f);
+    NetElementVersion version;
+    NetCompatibilityRules rules(2u);
+    (*master)->init_net_version(std::cref(version));
+    auto group = (*master)->add_stat_modifier_group({StatValueModifier{"invulnerable", -2.f}});
+    ASSERT_TRUE(group);
+    DataStreamBuffer full;
+    ASSERT_TRUE((*master)->net_store(full, rules));
+    ASSERT_TRUE(full.seek(0));
+    ASSERT_TRUE((*peer)->net_load(full, rules));
+    EXPECT_FALSE((*peer)->invulnerable());
+    EXPECT_EQ((*peer)->resource("ward"), 0.f);
+
+    auto send = [&](std::uint64_t since, bool immune) {
+        DataStreamBuffer delta;
+        EXPECT_EQ((*master)->invulnerable(), immune);
+        ASSERT_EQ((*master)->write_net_delta(delta, since, rules), true);
+        ASSERT_TRUE(delta.seek(0));
+        ASSERT_TRUE((*peer)->read_net_delta(delta, 0.f, rules));
+        EXPECT_EQ((*peer)->invulnerable(), immune);
+    };
+    auto since = version.increment();
+    ASSERT_TRUE((*master)->set_stat_modifier_group(*group, {StatValueModifier{"invulnerable", 1.f}}));
+    ASSERT_NO_FATAL_FAILURE(send(since, true));
+    since = version.increment();
+    ASSERT_TRUE((*master)->set_stat_modifier_group(*group, {StatValueModifier{"invulnerable", -3.f}}));
+    ASSERT_NO_FATAL_FAILURE(send(since, false));
+    since = version.increment();
+    (*master)->remove_stat_modifier_group(*group);
+    ASSERT_NO_FATAL_FAILURE(send(since, true));
+}
+
+const GameTestRegistration STATUS_RECEIVER_DAMAGE(
+    "StatusControllerTest", "DamageHookSeesCommittedHistoryAndTimedImmunity", [](GameTest& fixture) {
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto overlay = File::relative_to(*directory, "assets");
+        ASSERT_TRUE(File::create_directory(overlay));
+        ASSERT_TRUE(File::create_directory(File::relative_to(overlay, "npcs")));
+        ASSERT_TRUE(write_test_assets(
+            overlay, {{"_metadata", R"({"name":"receiver_damage"})"},
+                      {"npcs/npc.config.patch", R"([
+            {"op":"replace","path":"/hitDamageNotificationLimit","value":1}
+        ])"},
+                      {"ward.statuseffect", R"({"name":"receiverWard","scripts":["ward.lua"]})"},
+                      {"ward.lua", R"LUA(
+            function init()
+              effect.addStatModifierGroup({{stat="invulnerable", amount=1}})
+            end
+        )LUA"},
+                      {"receiver.lua", R"LUA(
+            function applyDamageRequest(request)
+              local function report(loss)
+                return {sourceEntityId=17, targetEntityId=71, position={100,100},
+                        damageDealt=91, healthLost=loss, hitType=request.hitType,
+                        damageSourceKind="secondary", targetMaterialKind="flesh"}
+              end
+              if request.damage == 0 then return {report(2), report(-2)} end
+              status.addEphemeralEffect("receiverWard", 0.5)
+              return {report(2), report(3)}
+            end
+        )LUA"},
+                      {"actor.lua", R"LUA(
+            function damage(hit)
+              local history = status.damageTakenSince()
+              status.setStatusProperty("hook", {hit.sourceId, hit.sourceKind, hit.sourceDamage,
+                                                hit.damage, #history, status.stat("invulnerable")})
+            end
+        )LUA"}}));
+        auto root = create_private_overlay_root(fixture.root_settings(), *directory, overlay);
+        ASSERT_TRUE(root) << root.error().what();
+        auto file = File::ephemeral_file((*root)->random());
+        ASSERT_TRUE(file);
+        auto world = WorldServer::create(**root, Vec2U(2048, 2048), std::move(*file));
+        ASSERT_TRUE(world);
+        auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
+        auto npcs = (*root)->content().get<NpcDatabase>();
+        ASSERT_TRUE(npcs);
+        auto variant = (*npcs)->generate_npc_variant("human", "villager", 1, 1234, JsonObject{});
+        ASSERT_TRUE(variant);
+        variant->scripts = StringList{"/actor.lua"};
+        auto config = variant->statusControllerSettings.set("primaryScriptSources",
+                                                           JsonArray{"/receiver.lua"});
+        ASSERT_TRUE(config);
+        variant->statusControllerSettings = std::move(*config);
+        auto npc = (*npcs)->create_npc(std::move(*variant));
+        ASSERT_TRUE(npc);
+        (*npc)->set_position({100, 100});
+        ASSERT_TRUE((*world)->add_entity(*npc, 71));
+        auto& status = (*npc)->status_controller();
+        DamageSource source;
+        source.damageArea = PolyF(RectF(97, 97, 103, 103));
+        auto expectHit = [&](std::optional<HitType> expected) {
+            auto result = (*npc)->query_hit(source);
+            ASSERT_TRUE(result) << result.error().what();
+            EXPECT_EQ(*result, expected);
+        };
+        expectHit(HitType::Hit);
+        DamageRequest request;
+        request.sourceEntityId = 72;
+        request.damageSourceKind = "primary";
+        auto absorbed = (*npc)->apply_damage(request);
+        ASSERT_TRUE(absorbed);
+        EXPECT_EQ(absorbed->size(), 2u);
+        EXPECT_TRUE(status.status_property("hook").is_null());
+        request.damage = 12;
+        auto applied = (*npc)->apply_damage(request);
+        ASSERT_TRUE(applied);
+        ASSERT_EQ(applied->size(), 2u);
+        EXPECT_EQ(applied->front().healthLost, 2.f);
+        EXPECT_EQ(applied->back().healthLost, 3.f);
+        Json hook = JsonArray{72, "primary", 12, 5, 4, 1};
+        EXPECT_EQ(status.status_property("hook"), hook);
+        expectHit(std::nullopt);
+
+        // Already committed requests still reach status; only the NPC hook is limited.
+        request.damage = 13;
+        auto limited = (*npc)->apply_damage(request);
+        ASSERT_TRUE(limited);
+        EXPECT_EQ(limited->size(), 2u);
+        EXPECT_EQ(status.status_property("hook"), hook);
+        ASSERT_TRUE(status.tick_master(0.25f));
+        expectHit(std::nullopt);
+        ASSERT_TRUE(status.add_persistent_effect("counter",
+                                                StatModifier{StatValueModifier{"invulnerable", -1}}));
+        expectHit(HitType::Hit);
+        ASSERT_TRUE(status.clear_persistent_effects("counter"));
+        expectHit(std::nullopt);
+        ASSERT_TRUE(status.tick_master(0.25f));
+        expectHit(HitType::Hit);
+    });
 
 const GameTestRegistration STATUS_AREA_SOURCES(
     "StatusControllerTest", "AreaSamplingWakesOnBirthAndClearsOnRemovalOrImmunity",

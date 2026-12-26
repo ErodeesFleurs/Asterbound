@@ -126,6 +126,21 @@ public:
     [[nodiscard]] std::expected<bool, StarException> poly_intersects_poly(PolyF const& poly1,
                                                                           PolyF const& poly2) const;
 
+    // Stream live target bodies through one immutable attack. The prepared
+    // span borrows the attack (or its two seam pieces), never a target.
+    class PolygonBatch {
+    public:
+        PolygonBatch(WorldGeometry const& geometry, PolyF const& source);
+        PolygonBatch(WorldGeometry const&, PolyF&&) = delete;
+        PolygonBatch(PolygonBatch const&) = delete;
+        PolygonBatch& operator=(PolygonBatch const&) = delete;
+        [[nodiscard]] bool intersects(PolyF const& target) const;
+    private:
+        float width_;
+        std::array<PolyF, 2> storage_;
+        std::span<PolyF const> parts_;
+    };
+
     [[nodiscard]] std::expected<bool, StarException>
     rect_intersects_circle(RectF const& rect, Vec2F const& center, float radius) const;
     [[nodiscard]] std::expected<bool, StarException>

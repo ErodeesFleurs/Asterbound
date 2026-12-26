@@ -376,11 +376,18 @@ std::expected<bool, StarException> WorldGeometry::line_intersects_poly(Line2F co
 
 std::expected<bool, StarException> WorldGeometry::poly_intersects_poly(PolyF const& polyA,
                                                                        PolyF const& polyB) const {
-    PolygonStorage firstStorage, secondStorage;
-    auto first = polygon_parts(polyA, width(), firstStorage);
-    auto second = polygon_parts(polyB, width(), secondStorage);
-    for (auto const& a : first) {
-        for (auto const& b : second) {
+    return PolygonBatch(*this, polyA).intersects(polyB);
+}
+
+WorldGeometry::PolygonBatch::PolygonBatch(WorldGeometry const& geometry, PolyF const& source)
+    : width_(geometry.width()),
+      parts_(polygon_parts(source, width_, storage_)) {}
+
+bool WorldGeometry::PolygonBatch::intersects(PolyF const& target) const {
+    PolygonStorage storage;
+    auto bodies = polygon_parts(target, width_, storage);
+    for (auto const& a : parts_) {
+        for (auto const& b : bodies) {
             if (b.intersects(a))
                 return true;
         }
