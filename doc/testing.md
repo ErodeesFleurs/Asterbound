@@ -225,6 +225,7 @@ stress_benchmarks -bootconfig "$BOOT" \
 
 | Question | Measure | Do not infer |
 | --- | --- | --- |
+| Media diagnostics? | `performance_benchmarks` → `Assets/Media/`: 64 valid hits, placeholder hits, or distinct long directives with one bad color. Compare CPU per batch, `records` and `error_bytes`. | Preparsed locators, private 2×2 PNG, counting sink; reload is untimed. Not file I/O latency or frame time. |
 | Storage or simulation? | `Game/Components/`, `Game/Motion/` vs `Stress/World/LongEntityTick/10000/` | Projection cost is not server tick or rendered frame time. |
 | Parallel flight? | `Stress/World/FlightWave/10000/{1,4}` | Accelerated projectiles, same plan with one or four budget lanes. Compare final `positions` and accepted plan counts before timing; `EntityTickScalar` disables planning instead. |
 | Dense scripted worlds? | `Stress/World/Villagers/64`, `City`, `Factory/{64,128}` | 32 startup ticks excluded, then 240 server updates. No player, TCP, or rendering. Use the dedicated scene settings below. |

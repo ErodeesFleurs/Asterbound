@@ -414,7 +414,7 @@ void Assets::QueueEntry::join(AssetPath const& first, AssetPath const& path) {
     waiter.directives = path.directives;
 }
 
-// Lifetime follows the failed cache entry and its derived textures/layouts.
+// A receipt may outlive the recent-error window or even a complete reload.
 // A blend can depend on several failed images, each with its own caller set.
 // Only the owning generation reads or mutates these sets, under assetsMutex_.
 struct Assets::MediaReport {
@@ -424,7 +424,7 @@ struct Assets::MediaReport {
         std::vector<MediaCaller> callers;
         bool truncated = false;
 
-        void observe(MediaCaller caller, MediaLog& messages) {
+        void observe(MediaCaller const& caller, MediaLog& messages) {
             if (truncated || !caller.known() || std::ranges::find(callers, caller) != callers.end())
                 return;
             auto summary = std::make_shared<ExceptionSummary>();
@@ -435,7 +435,7 @@ struct Assets::MediaReport {
             } else {
                 summary->category = std::format("Additional requester for media #{}", number);
                 attach_request(*summary, caller.origin, caller.render, caller.script);
-                callers.push_back(std::move(caller));
+                callers.push_back(caller);
             }
             summary->asset = label;
             messages.push_back(std::move(summary));
@@ -445,30 +445,12 @@ struct Assets::MediaReport {
         std::shared_ptr<Failure> failure;
         std::optional<std::size_t> group;
     };
-    std::shared_ptr<MediaEpoch const> epoch;
+    std::weak_ptr<MediaEpoch const> epoch;
     std::vector<Link> links;
+    bool dependencyFailed = false;
 
-    std::uint64_t start(AssetId const& id, ExceptionSummary const& error) {
-        static std::atomic<std::uint64_t> next{1};
-        auto failure = std::make_shared<Failure>();
-        failure->number = next.fetch_add(1, std::memory_order_relaxed);
-        auto const& path = id.path;
-        auto label = ExceptionSummary::prefix(path.basePath.utf8(), 256);
-        failure->label = label;
-        if (label.size() != path.basePath.utf8().size())
-            failure->label += "...";
-        if (path.subPath) {
-            failure->label += ':';
-            failure->label += ExceptionSummary::prefix(path.subPath->utf8(), 128);
-        }
-        auto script = image_call(error.directiveGroup, path);
-        MediaCaller caller{AssetReferenceScope::current(), AssetRenderScope::current(),
-                           script ? script : ImageScriptScope::current()};
-        if (caller.known())
-            failure->callers.push_back(std::move(caller));
-        links.push_back({failure, error.directiveGroup});
-        return failure->number;
-    }
+    void start(Assets const& assets, AssetId const& id, StarException const& error,
+               bool placeholder, MediaLog& messages);
 
     void inherit(MediaReport const& child, std::optional<std::size_t> group) {
         for (auto const& link : child.links)
@@ -487,10 +469,138 @@ struct Assets::MediaReport {
                 if (!caller.script)
                     caller.script = ImageScriptScope::current();
             }
-            link.failure->observe(std::move(caller), messages);
+            link.failure->observe(caller, messages);
         }
     }
 };
+
+// Only plain decoder failures are interchangeable. Script, patch and nested
+// diagnostics carry extra provenance; leave their identity to the logger.
+// Provider resolution is stable within an asset generation.
+struct Assets::MediaEpoch {
+    struct Entry {
+        AssetType type;
+        std::string path;
+        std::optional<String> frame;
+        std::string category, operation, reason;
+        bool debug;
+        std::shared_ptr<MediaReport::Failure> failure;
+        std::uint64_t count = 1;
+    };
+    static constexpr std::size_t CAPACITY = 128;
+    std::vector<Entry> recent;
+    std::size_t next = 0;
+
+    void remember(Entry entry) {
+        if (recent.size() < CAPACITY)
+            recent.push_back(std::move(entry));
+        else {
+            recent[next] = std::move(entry);
+            next = (next + 1) % CAPACITY;
+        }
+    }
+};
+
+static std::string media_label(AssetPath const& path) {
+    auto label = [](std::string_view text, std::size_t limit) {
+        auto prefix = ExceptionSummary::prefix(text, limit);
+        std::string result(prefix);
+        if (prefix.size() != text.size())
+            result += "...";
+        return result;
+    };
+    auto result = label(path.basePath.utf8(), 256);
+    if (path.subPath)
+        result += ':' + label(path.subPath->utf8(), 128);
+    return result;
+}
+
+void Assets::MediaReport::start(Assets const& assets, AssetId const& id, StarException const& error,
+                                bool placeholder, MediaLog& messages) {
+    if (!assets.mediaEpoch_)
+        assets.mediaEpoch_ = std::make_shared<MediaEpoch>();
+    auto& history = *assets.mediaEpoch_;
+    auto const& path = id.path;
+    auto const& summary = *error.diagnostic_summary();
+    bool debug = assets.logger_.loggable(LogLevel::Debug);
+    bool groupable = summary.kind == ExceptionSummaryKind::Resource && summary.media &&
+                     summary.asset == path.basePath.utf8() && summary.patch.empty() &&
+                     summary.locations.empty() && !summary.json && !summary.triggers &&
+                     !summary.entity && summary.asset.size() <= 512 &&
+                     (!path.subPath || path.subPath->utf8().size() <= 128) &&
+                     summary.operation.size() <= 64 && summary.reason.size() <= 1024 &&
+                     !summary.reason.empty() &&
+                     (!path.directives || (summary.directiveGroup && !summary.operation.empty()));
+    if (groupable) {
+        for (auto& entry : history.recent) {
+            if (entry.type != id.type || entry.debug != debug || entry.path != summary.asset ||
+                entry.frame != path.subPath || entry.category != summary.category ||
+                entry.operation != summary.operation || entry.reason != summary.reason)
+                continue;
+            links.push_back({entry.failure, summary.directiveGroup});
+            // Count failed loads only. A draw of an existing placeholder is not a retry.
+            if (entry.count != std::numeric_limits<std::uint64_t>::max() && ++entry.count >= 64 &&
+                std::has_single_bit(entry.count)) {
+                auto notice = std::make_shared<ExceptionSummary>();
+                notice->category = std::format("Media #{}: {} failed loads ({} repeats)",
+                                               entry.failure->number, entry.count, entry.count - 1);
+                notice->asset = entry.failure->label;
+                messages.emplace_back(std::move(notice));
+            }
+            return;
+        }
+    }
+
+    static std::atomic<std::uint64_t> next{1};
+    auto failure = std::make_shared<Failure>();
+    failure->number = next.fetch_add(1, std::memory_order_relaxed);
+    failure->label = media_label(path);
+    auto script = image_call(summary.directiveGroup, path);
+    MediaCaller caller{AssetReferenceScope::current(), AssetRenderScope::current(),
+                       script ? script : ImageScriptScope::current()};
+    if (caller.known())
+        failure->callers.push_back(caller);
+    links.push_back({failure, summary.directiveGroup});
+    if (groupable && (debug || assets.logger_.loggable(LogLevel::Error)))
+        history.remember({id.type, summary.asset, path.subPath, summary.category, summary.operation,
+                          summary.reason, debug, failure});
+
+    // Bound normal log output without materializing a long directive string.
+    std::size_t bytes = 0, count = 0;
+    for (auto const& group : path.directives.list()) {
+        bytes += group.maybe_string()->get().utf8().size();
+        count += group.entries().size();
+    }
+    bool compact = bytes > 256 || path.basePath.utf8().size() > 256 ||
+                   (path.subPath && path.subPath->utf8().size() > 128);
+    auto locator = compact ? failure->label : Star::format("{}", path);
+    if (compact && count)
+        locator += std::format(" [{} directives, hash {:016x}]", count, path.directives.hash());
+    auto operation =
+        placeholder
+            ? std::format("Could not load {} asset '{}', using placeholder default. [media #{}]",
+                          id.type == AssetType::Image ? "image" : "audio", locator, failure->number)
+            : std::format("Error loading asset: {} [media #{}]", locator, failure->number);
+    auto diagnostic = with_referrer(error, caller.origin, caller.render, caller.script);
+    // Some parsers echo the input in their reason. Shorten only the log copy,
+    // never the error returned to a script or stored in the asset cache.
+    if (summary.reason.size() > 512 || summary.asset.size() > 512) {
+        auto limited = *diagnostic.diagnostic_summary();
+        auto shorten = [](std::string& field) {
+            if (field.size() > 512) {
+                field.resize(ExceptionSummary::prefix(field, 512).size());
+                field += "...";
+            }
+        };
+        shorten(limited.reason);
+        shorten(limited.asset);
+        diagnostic = std::move(diagnostic).with_summary(std::move(limited));
+    }
+    if (compact && debug)
+        diagnostic =
+            std::move(diagnostic).with_context(Star::format("Full media locator: {}", path));
+    messages.emplace_back(MediaError{std::move(operation), std::move(diagnostic), failure->number});
+}
 
 void Assets::collect_waiters_(AssetId const& id, MediaTrace const& trace,
                               MediaLog& messages) const {
@@ -506,10 +616,16 @@ void Assets::collect_waiters_(AssetId const& id, MediaTrace const& trace,
 std::expected<void, StarException> Assets::deliver_media_log_(MediaLog const& messages) const {
     for (auto const& message : messages) {
         if (std::holds_alternative<MediaError>(message)) {
-            auto const& [operation, error] = std::get<MediaError>(message);
+            auto const& [operation, error, number] = std::get<MediaError>(message);
             if (auto logged = logger_.error_exception(operation, ExceptionDiagnostic(error));
-                !logged)
+                !logged) {
+                std::lock_guard lock(assetsMutex_);
+                if (mediaEpoch_)
+                    std::erase_if(mediaEpoch_->recent, [number](auto const& entry) {
+                        return entry.failure->number == number;
+                    });
                 return logged;
+            }
         } else {
             auto const& summary = std::get<std::shared_ptr<ExceptionSummary const>>(message);
             if (auto logged = logger_.error("{}", exception_summary(summary)); !logged)
@@ -526,7 +642,7 @@ std::expected<void, StarException> Assets::report_media_request(MediaTrace const
     MediaLog messages;
     {
         std::lock_guard lock(assetsMutex_);
-        if (trace->epoch != mediaEpoch_)
+        if (!mediaEpoch_ || trace->epoch.lock() != mediaEpoch_)
             return {};
         trace->observe(path, messages, true);
     }
@@ -2645,19 +2761,23 @@ std::expected<Assets::AssetId, StarException> Assets::prepare_queued_asset_(Asse
 
 std::expected<std::shared_ptr<Image const>, StarException>
 Assets::image(AssetPath const& path) const {
-    MediaTrace trace;
-    return image_for_cache(path, false, trace);
+    return image_(path, false, std::nullopt);
 }
 
 std::expected<std::shared_ptr<Image const>, StarException>
 Assets::try_image(AssetPath const& path) const {
-    MediaTrace trace;
-    return image_for_cache(path, true, trace);
+    return image_(path, true, std::nullopt);
 }
 
 std::expected<std::shared_ptr<Image const>, StarException>
 Assets::image_for_cache(AssetPath const& path, bool tryImage, MediaTrace& trace) const {
     trace.reset();
+    return image_(path, tryImage, std::ref(trace));
+}
+
+std::expected<std::shared_ptr<Image const>, StarException>
+Assets::image_(AssetPath const& path, bool tryImage,
+               std::optional<std::reference_wrapper<MediaTrace>> receipt) const {
     AssetId id{.type = AssetType::Image, .path = path};
     if (!id.path.referrer)
         id.path.referrer = AssetReferenceScope::current();
@@ -2669,7 +2789,8 @@ Assets::image_for_cache(AssetPath const& path, bool tryImage, MediaTrace& trace)
         return std::unexpected(std::move(data.error()));
     if (!*data)
         return std::shared_ptr<Image const>{};
-    trace = (*data)->mediaTrace_;
+    if (receipt)
+        receipt->get() = (*data)->mediaTrace_;
     return cached_data_ref<ImageData>(**data)->get().image;
 }
 
@@ -4100,16 +4221,16 @@ std::expected<bool, StarException> Assets::do_load_(AssetId const& id) const {
     if (epoch != loadEpoch_)
         return true;  // Recheck the new epoch instead of waiting for or logging an obsolete task.
     if (!loaded) {
-        auto operation = Star::format("Error loading asset: {}", id.path);
-        if (auto failed = assetErrors_.find_ref(id); failed && failed->get().mediaTrace) {
-            auto const& links = failed->get().mediaTrace->links;
-            operation += std::format(" [media #{}]", links.back().failure->number);
+        // Media failures are recorded at their innermost failed dependency.
+        auto failed = assetErrors_.find_ref(id);
+        if (!failed || !failed->get().mediaTrace) {
+            auto operation = Star::format("Error loading asset: {}", id.path);
+            auto error = with_request(std::move(loaded.error()), id.path);
+            auto logged = unlock_during_(
+                [&] { return logger_.error_exception(operation, ExceptionDiagnostic(error)); });
+            if (!logged)
+                return std::unexpected(std::move(logged.error()));
         }
-        auto error = with_request(std::move(loaded.error()), id.path);
-        auto logged = unlock_during_(
-            [&] { return logger_.error_exception(operation, ExceptionDiagnostic(error)); });
-        if (!logged)
-            return std::unexpected(std::move(logged.error()));
     }
     if (!messages.empty() && epoch == loadEpoch_) {
         auto logged = unlock_during_([&] { return deliver_media_log_(messages); });
@@ -4190,8 +4311,13 @@ Assets::load_dependency_(AssetId const& id, MediaLog& messages, MediaReport& tra
         if ((*loaded)->mediaTrace_)
             trace.inherit(*(*loaded)->mediaTrace_, group);
     } else if (!loaded && current_load_epoch_() == loadEpoch_) {
-        if (auto error = assetErrors_.find_ref(id))
+        if (auto error = assetErrors_.find_ref(id)) {
             AssetReadScope::replay(error->get().reads);
+            if (auto const& child = error->get().mediaTrace) {
+                trace.inherit(*child, group);
+                trace.dependencyFailed = true;
+            }
+        }
     }
     return loaded;
 }
@@ -4238,29 +4364,18 @@ Assets::load_asset_(AssetId const& id, MediaLog& messages) const {
         loaded.error() = id.type == AssetType::Image || id.type == AssetType::Audio
                              ? media_failure_(std::move(loaded.error()), id.path.basePath, {})
                              : resource_failure(std::move(loaded.error()), id.path.basePath);
-        auto number = id.type == AssetType::Image || id.type == AssetType::Audio
-                          ? report.start(id, *loaded.error().diagnostic_summary())
-                          : 0;
-        if (id.type == AssetType::Image && settings_.missingImage) {
-            auto script = image_call(loaded.error().diagnostic_summary()->directiveGroup, id.path);
-            messages.emplace_back(
-                MediaError{Star::format("Could not load image asset '{}', using placeholder "
-                                        "default. [media #{}]",
-                                        id.path, number),
-                           with_referrer(std::move(loaded.error()), AssetReferenceScope::current(),
-                                         AssetRenderScope::current(),
-                                         script ? script : ImageScriptScope::current())});
+        bool imageFallback = id.type == AssetType::Image && settings_.missingImage;
+        bool audioFallback = id.type == AssetType::Audio && settings_.missingAudio;
+        if (!report.dependencyFailed &&
+            (id.type == AssetType::Image || id.type == AssetType::Audio))
+            report.start(*this, id, loaded.error(), imageFallback || audioFallback, messages);
+        if (imageFallback) {
             AssetReadScope::record(*settings_.missingImage);
             loaded = load_image_({*settings_.missingImage, {}, {}}, messages, report);
             if (!loaded)
                 loaded.error() =
                     media_failure_(std::move(loaded.error()), *settings_.missingImage, {});
-        } else if (id.type == AssetType::Audio && settings_.missingAudio) {
-            messages.emplace_back(MediaError{Star::format("Could not load audio asset '{}', using "
-                                                          "placeholder default. [media #{}]",
-                                                          id.path, number),
-                                             with_referrer(std::move(loaded.error()),
-                                                           AssetReferenceScope::current())});
+        } else if (audioFallback) {
             AssetReadScope::record(*settings_.missingAudio);
             loaded = load_audio_({*settings_.missingAudio, {}, {}});
             if (!loaded)
@@ -4269,11 +4384,15 @@ Assets::load_asset_(AssetId const& id, MediaLog& messages) const {
         }
         if (task.epoch != loadEpoch_)  // The placeholder load may also have unlocked.
             return superseded_load();
+        if (!loaded && (imageFallback || audioFallback)) {
+            auto const& fallback =
+                imageFallback ? *settings_.missingImage : *settings_.missingAudio;
+            report.start(*this, {.type = id.type, .path = {fallback, {}, {}}}, loaded.error(),
+                         false, messages);
+        }
     }
     MediaTrace trace;
     if (!report.links.empty() && (!loaded || *loaded)) {
-        if (!mediaEpoch_)
-            mediaEpoch_ = std::make_shared<MediaEpoch>();
         report.epoch = mediaEpoch_;
         trace = std::make_shared<MediaReport const>(std::move(report));
         collect_waiters_(id, trace, messages);

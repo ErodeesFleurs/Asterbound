@@ -651,7 +651,15 @@ private:
     publish_post_(AssetId const& id, PostTask task,
                   std::expected<std::shared_ptr<AssetData>, StarException> processed) const;
 
-    using MediaError = std::pair<std::string, StarException>;
+    [[nodiscard]] std::expected<std::shared_ptr<Image const>, StarException>
+    image_(AssetPath const& path, bool tryImage,
+           std::optional<std::reference_wrapper<MediaTrace>> receipt) const;
+
+    struct MediaError {
+        std::string operation;
+        StarException error;
+        std::uint64_t number;
+    };
     using MediaLog = std::vector<std::variant<MediaError, std::shared_ptr<ExceptionSummary const>>>;
     struct QueueEntry {
         QueuePriority priority = QueuePriority::None;
@@ -715,8 +723,8 @@ private:
     mutable std::condition_variable assetsQueued_;
     mutable OrderedHashMap<AssetId, QueueEntry, AssetIdHash> queue_;
     // Identifies the current cache even to receipts surviving a catalog swap.
-    struct MediaEpoch {};
-    mutable std::shared_ptr<MediaEpoch const> mediaEpoch_;
+    struct MediaEpoch;
+    mutable std::shared_ptr<MediaEpoch> mediaEpoch_;
     // Protected by assetsMutex_. One worker claims collection for a drained
     // load burst; in-flight work must not compete with idle full collections.
     mutable bool luaGcPending_ = true;

@@ -219,6 +219,7 @@ TEST(ImageDirectivePipelineTest, LaterParseErrorRetainsSuccessfullyExecutedPrefi
         Image actual = directive_source();
         auto result = group.apply_existing_image(actual);
         ASSERT_FALSE(result);
+        EXPECT_EQ(result.error().diagnostic_summary()->operation, "crop");
         expect_directive_image(actual, expected);
     }
 }
@@ -238,6 +239,8 @@ TEST(ImageDirectivePipelineTest, EarlierExecutionErrorWinsOverLaterInvalidOperat
         ASSERT_FALSE(result);
         EXPECT_TRUE(result.error().is<ImageException>());
         expect_directive_image(actual, expected);
+        EXPECT_EQ(result.error().diagnostic_summary()->operation, "crop");
+        EXPECT_EQ(result.error().diagnostic_summary()->directiveGroup, 0u);
     }
 }
 
@@ -263,6 +266,7 @@ TEST(ImageDirectivePipelineTest, FailedReferenceKeepsEarlierBlendAndPrecedesPars
     auto result = group.apply_existing_image(actual, reference);
     ASSERT_FALSE(result);
     EXPECT_TRUE(result.error().is<DirectiveReferenceFailure>());
+    EXPECT_EQ(result.error().diagnostic_summary()->operation, "blendscreen");
     EXPECT_EQ(calls, (std::vector<String>{"/tile.png", "/missing.png"}));
     expect_directive_image(actual, expected);
 }

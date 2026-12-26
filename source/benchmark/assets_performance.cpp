@@ -263,6 +263,91 @@ void idle_worker_dispatch(benchmark::State& state, PerformanceBenchmarkSession& 
     state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(plain.size()));
 }
 
+// Count formatted Error bytes, not terminal/file latency. Preparse the locators
+// outside the timer: the changing prefix must defeat the image cache, not make
+// the color error or the caller different.
+void media_diagnostics(benchmark::State& state, PerformanceBenchmarkSession& session, bool cached,
+                       bool broken) {
+    struct Counter : LogSink {
+        std::expected<void, StarException> log(std::string_view text, LogLevel) override {
+            bytes += text.size();
+            ++records;
+            return {};
+        }
+        std::size_t bytes = 0, records = 0;
+    };
+    Logger logger;
+    logger.remove_stdout_sink();
+    auto sink = std::make_shared<Counter>();
+    sink->set_level(LogLevel::Error);
+    logger.add_sink(sink);
+    auto directory = File::temporary_directory(session.root.random());
+    if (!directory)
+        return session.fail(state, directory.error());
+    auto cleanup = make_scope_exit([&] {
+        if (auto removed = File::remove_all(*directory); !removed)
+            session.fail(state, removed.error());
+    });
+    if (auto saved =
+            File::write_file(String("[]"), File::relative_to(*directory, "preload.config"));
+        !saved)
+        return session.fail(state, saved.error());
+    Buffer png;
+    if (auto encoded = Image::filled({2, 2}, {255, 255, 255, 255}).write_png(logger, png); !encoded)
+        return session.fail(state, encoded.error());
+    if (auto saved = File::write_file(png.take_data(), File::relative_to(*directory, "pixel.png"));
+        !saved)
+        return session.fail(state, saved.error());
+    Assets::Settings settings{};
+    settings.missingImage = "/pixel.png";
+    auto assets = Assets::create(logger, session.root.random(), session.root.log_map(), settings,
+                                 {*directory});
+    if (!assets)
+        return session.fail(state, assets.error());
+    std::string prefix = "/pixel.png?replace";
+    for (unsigned i = 0; i < 160; ++i)
+        prefix += std::format(";{:06x}=110", i);
+    std::vector<AssetPath> paths;
+    paths.reserve(64);
+    for (unsigned i = 0; i < 64; ++i) {
+        auto& path =
+            paths.emplace_back(String(std::format("{};ffffff={:06x}?replace;110={}", prefix, i,
+                                                  broken ? "1c1d1c.2" : "1c1d1c")));
+        path.render = {.part = {},
+                       .type = "player",
+                       .id = 51,
+                       .master = false,
+                       .layer = 12,
+                       .layerName = "Player"};
+        auto image = (*assets)->image(path);
+        if (!image)
+            return session.fail(state, image.error());
+    }
+    if (broken != (sink->records != 0))
+        return session.fail(state, "Unexpected image diagnostic during warmup");
+    sink->bytes = sink->records = 0;
+    for (auto _ : state) {
+        if (!cached) {
+            state.PauseTiming();
+            (*assets)->hot_reload();
+            state.ResumeTiming();
+        }
+        for (auto const& path : paths) {
+            auto image = (*assets)->image(path);
+            if (!image)
+                return session.fail(state, image.error());
+            benchmark::DoNotOptimize(*image);
+        }
+    }
+    if ((broken && !cached) != (sink->records != 0))
+        return session.fail(state, "Missing first error or redundant cache-hit diagnostic");
+    state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(paths.size()));
+    state.counters["error_bytes"] =
+        benchmark::Counter(sink->bytes, benchmark::Counter::kAvgIterations);
+    state.counters["records"] =
+        benchmark::Counter(sink->records, benchmark::Counter::kAvgIterations);
+}
+
 void narrow_catalog_scan(benchmark::State& state, PerformanceBenchmarkSession& session) {
     auto assets = session.root.assets();
     if (!assets)
@@ -542,6 +627,14 @@ void catalog_work(benchmark::State& state, PerformanceBenchmarkSession& session,
 
 std::expected<void, StarException>
 register_assets_performance_benchmarks(PerformanceBenchmarkSession& session) {
+    for (auto [name, cached, broken] :
+         {std::tuple{"Assets/Media/ValidHits", true, false},
+          std::tuple{"Assets/Media/PlaceholderHits", true, true},
+          std::tuple{"Assets/Media/ChangingDirectives", false, true}}) {
+        benchmark::RegisterBenchmark(name, [&, cached, broken](benchmark::State& state) {
+            media_diagnostics(state, session, cached, broken);
+        });
+    }
     for (auto [name, work] : {std::pair{"Assets/Reload/ColdStart", ReloadWork::Cold},
                               {"Assets/Reload/WarmStart", ReloadWork::Warm},
                               {"Assets/Reload/FullScanEdit", ReloadWork::FullEdit},

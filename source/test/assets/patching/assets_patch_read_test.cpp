@@ -1005,6 +1005,166 @@ const GameTestRegistration MEDIA_FALLBACK_PROVIDERS(
         EXPECT_TRUE(summary.media->framesProvider.contains("layout_owner"));
     });
 
+const GameTestRegistration MEDIA_AGGREGATION(
+    "AssetsPatchReadTest", "ChangingDirectivesGroupByCauseAcrossEvictionButNotReload",
+    [](GameTest& fixture) {
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        ASSERT_TRUE(
+            write_image_patch_fixture(fixture, *directory, "function patch(i) return i end"));
+        ASSERT_TRUE(
+            write_test_assets(*directory, {{"target.frames",
+                                            R"({"frameList":{"0":[0,0,1,1],"1":[1,0,2,1]}})"}}));
+        Logger logger;
+        logger.remove_stdout_sink();
+        auto errors = std::make_shared<PatchErrors>();
+        logger.add_sink(errors);
+        Assets::Settings settings{};
+        settings.missingImage = "/target.png";
+        auto assets = Assets::create(logger, fixture.root().random(), fixture.root().log_map(),
+                                     settings, {*directory});
+        ASSERT_TRUE(assets);
+        auto& service = **assets;
+        auto& log = errors->messages;
+        std::string prefix = "/target.png:0?replace";
+        for (int index = 0; index < 200; ++index)
+            prefix += std::format(";{:06x}=110", index);
+        auto request = [&](int variant, int player) {
+            AssetPath path(String(
+                std::format("{};ffffff={:06x}?replace;110=1c1d1c.2?flipx", prefix, variant)));
+            path.render = {.part = {},
+                           .type = "player",
+                           .id = player,
+                           .master = false,
+                           .layer = 12,
+                           .layerName = "Player"};
+            return path;
+        };
+        ASSERT_TRUE(service.image(request(0, 51)));
+        EXPECT_TRUE(log.contains("/target.png:0 [3 directives, hash "));
+        EXPECT_TRUE(log.contains("Operation: replace"));
+        EXPECT_TRUE(log.contains("Invalid hex digit in color '1c1d1c.2'"));
+        EXPECT_TRUE(log.contains("player #51 (Slave)"));
+        EXPECT_FALSE(log.contains(prefix));
+        auto begin = log.find("media #");
+        ASSERT_NE(begin, std::string::npos);
+        auto number = log.substr(begin, log.find(']', begin) - begin);
+        log.clear();
+        ASSERT_TRUE(service.image(request(1, 52)));
+        EXPECT_TRUE(log.contains("Additional requester for " + number)) << log;
+        EXPECT_TRUE(log.contains("player #52 (Slave)"));
+        EXPECT_FALSE(log.contains("Invalid hex digit"));
+        log.clear();
+        service.clear_cache();
+        for (int i = 2; i < 63; ++i)
+            ASSERT_TRUE(service.image(request(i, 51)));
+        EXPECT_TRUE(log.empty()) << log;
+        ASSERT_TRUE(service.image(request(63, 51)));
+        EXPECT_TRUE(log.contains("64 failed loads (63 repeats)"));
+        log.clear();
+        for (int i = 0; i < 100; ++i)
+            ASSERT_TRUE(service.image(request(63, 52)));
+        EXPECT_TRUE(log.empty());
+        ASSERT_TRUE(service.image("/target.png:1?replace;110=1c1d1c.2"));
+        EXPECT_TRUE(log.contains("/target.png:1?replace;110=1c1d1c.2"));
+        ASSERT_TRUE(service.image("/target.png:0?replace;110=1c1d1c.3"));
+        EXPECT_TRUE(log.contains("1c1d1c.3"));
+        log.clear();
+        service.hot_reload();
+        ASSERT_TRUE(service.image(request(0, 51)));
+        EXPECT_TRUE(log.contains("Invalid hex digit"));
+        EXPECT_FALSE(log.contains("[" + number + "]"));
+        log.clear();
+        errors->set_level(LogLevel::Debug);
+        ASSERT_TRUE(service.image(request(1, 51)));
+        EXPECT_TRUE(log.contains("Full media locator: " + prefix));
+        errors->set_level(LogLevel::Error);
+        service.hot_reload();
+        // Only the oldest cause expires. The surviving report still recognizes
+        // a different directive chain even after its placeholder has gone away.
+        for (int i = 0; i <= 128; ++i) {
+            auto path = String(std::format("/target.png?replace;110={:06x}.2", i));
+            ASSERT_TRUE(service.image(path));
+        }
+        service.clear_cache();
+        log.clear();
+        ASSERT_TRUE(service.image("/target.png?flipx?replace;110=000001.2"));
+        EXPECT_TRUE(log.empty()) << log;
+        ASSERT_TRUE(service.image("/target.png?flipx?replace;110=000000.2"));
+        EXPECT_TRUE(log.contains("Invalid hex digit in color '000000.2'"));
+    });
+
+const GameTestRegistration MEDIA_HARD_FAILURES(
+    "AssetsPatchReadTest", "FailedDependenciesShareReportsWithoutChangingReturnedErrors",
+    [](GameTest& fixture) {
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        ASSERT_TRUE(
+            write_image_patch_fixture(fixture, *directory, "function patch(i) return i end"));
+        ASSERT_TRUE(
+            write_test_assets(*directory, {{"target.frames", R"({"frameList":{"0":[0,0,1,1]}})"}}));
+        Logger logger;
+        logger.remove_stdout_sink();
+        auto errors = std::make_shared<PatchErrors>();
+        logger.add_sink(errors);
+        auto assets = Assets::create(logger, fixture.root().random(), fixture.root().log_map(),
+                                     Assets::Settings{}, {*directory});
+        ASSERT_TRUE(assets);
+        auto& log = errors->messages;
+        auto load = [&](String const& locator, int id) {
+            AssetPath path(locator);
+            path.render = {.part = {},
+                           .type = "player",
+                           .id = id,
+                           .master = true,
+                           .layer = {},
+                           .layerName = {}};
+            return (*assets)->image(path);
+        };
+        auto frame = load("/target.png:4?flipx", 61);
+        ASSERT_FALSE(frame);
+        EXPECT_TRUE(frame.error().diagnostic_summary()->reason.contains("No such frame 4"));
+        auto first = log.find("No such frame 4");
+        ASSERT_NE(first, std::string::npos);
+        EXPECT_EQ(log.find("No such frame 4", first + 1), std::string::npos);
+        log.clear();
+        auto other = load("/target.png:4?flipy", 62);
+        ASSERT_FALSE(other);
+        EXPECT_TRUE(other.error().diagnostic_summary()->reason.contains("No such frame 4"));
+        EXPECT_TRUE(log.contains("Additional requester"));
+        EXPECT_TRUE(log.contains("player #62 (Master)"));
+        EXPECT_FALSE(log.contains("No such frame"));
+        log.clear();
+        ASSERT_FALSE(load("/target.png:5?flipx", 62));
+        EXPECT_TRUE(log.contains("No such frame 5"));
+        log.clear();
+        for (auto path :
+             {"/target.png?replace;110=1c1d1c.2", "/target.png?flipx?replace;110=1c1d1c.2"}) {
+            auto result = load(String(std::string_view(path)), 62);
+            ASSERT_FALSE(result);
+            EXPECT_TRUE(result.error().diagnostic_summary()->reason.contains("1c1d1c.2"));
+        }
+        first = log.find("Invalid hex digit");
+        ASSERT_NE(first, std::string::npos);
+        EXPECT_EQ(log.find("Invalid hex digit", first + 1), std::string::npos);
+
+        // An invalid fallback must not echo the original generated locator,
+        // nor hide the separate error that prevented placeholder recovery.
+        Assets::Settings settings{};
+        settings.missingImage = "/missing-fallback.png";
+        auto broken = Assets::create(logger, fixture.root().random(), fixture.root().log_map(),
+                                     settings, {*directory});
+        ASSERT_TRUE(broken);
+        log.clear();
+        std::string chain = "/target.png";
+        for (int i = 0; i < 100; ++i)
+            chain += "?flipx";
+        ASSERT_FALSE((*broken)->image(String(chain + "?replace;110=1c1d1c.2")));
+        EXPECT_TRUE(log.contains("Invalid hex digit"));
+        EXPECT_TRUE(log.contains("Error loading asset: /missing-fallback.png"));
+        EXPECT_FALSE(log.contains(chain));
+    });
+
 const GameTestRegistration MEDIA_REQUESTER_LIFETIME(
     "AssetsPatchReadTest", "DerivedFallbackRemembersQueuedAndLaterCallersUntilReload",
     [](GameTest& fixture) {

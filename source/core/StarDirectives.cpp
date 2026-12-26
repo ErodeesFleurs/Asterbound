@@ -365,6 +365,21 @@ void DirectivesGroup::append_to(String& string) const {
         string += text;
     }
 }
+
+// Capture the opcode at the point of failure, not the last directive in a
+// generated image. Never copy a replacement table into the operation field.
+static std::unexpected<StarException> directive_failure(StarException error, std::size_t group,
+                                                        Directives const& owner,
+                                                        Directives::Entry const& entry) {
+    auto summary = *error.diagnostic_summary();
+    summary.directiveGroup = group;
+    auto text = owner.entry_string(entry).utf8();
+    auto name = text.substr(0, text.find_first_of("=;"));
+    if (summary.operation.empty() && name.size() <= 64)
+        summary.operation = name;
+    return std::unexpected(std::move(error).with_summary(std::move(summary)));
+}
+
 // When a callback is present, callers pin the owners before borrowing here:
 // even copying the callback can replace or clear the original group.
 static std::expected<void, StarException>
@@ -373,19 +388,17 @@ collect_image_operations(List<Directives> const& owners,
     bool first = true;
     for (std::size_t group = 0; group < owners.size(); ++group) {
         auto const& directives = owners[group];
-        auto failure = [group](StarException error) {
-            auto summary = *error.diagnostic_summary();
-            summary.directiveGroup = group;
-            return std::unexpected(std::move(error).with_summary(std::move(summary)));
-        };
         auto parsed = directives.operations();
         for (auto const& entry : directives.entries()) {
             ImageOperation const& operation = parsed[entry.index];
             if (std::holds_alternative<ErrorImageOperation>(operation))
-                return failure(std::get<ErrorImageOperation>(operation).cause);
+                return directive_failure(std::get<ErrorImageOperation>(operation).cause, group,
+                                         directives, entry);
             if (!first && entry.begin != 0 && std::holds_alternative<NullImageOperation>(operation))
-                return failure(DirectivesException::format("Invalid image operation: {}",
-                                                           directives.entry_string(entry)));
+                return directive_failure(DirectivesException::format("Invalid image operation: {}",
+                                                                     directives.entry_string(
+                                                                         entry)),
+                                         group, directives, entry);
             // Accepted group prefixes only promote 24-bit input, already done by any
             // preceding executable operation. Omit redundant prefixes across groups.
             if (!std::holds_alternative<NullImageOperation>(operation) || operations.empty())
@@ -411,12 +424,11 @@ apply_image_sequence(List<Directives> const& owners,
         return {};
     auto const& failed = operations[failedIndex].get();
     for (std::size_t group = 0; group < owners.size(); ++group) {
-        for (auto const& operation : owners[group].operations()) {
-            if (std::addressof(operation) == std::addressof(failed)) {
-                auto summary = *applied.error().diagnostic_summary();
-                summary.directiveGroup = group;
-                return std::unexpected(std::move(applied.error()).with_summary(std::move(summary)));
-            }
+        auto const& owner = owners[group];
+        auto parsed = owner.operations();
+        for (auto const& entry : owner.entries()) {
+            if (std::addressof(parsed[entry.index]) == std::addressof(failed))
+                return directive_failure(std::move(applied.error()), group, owner, entry);
         }
     }
     return applied;

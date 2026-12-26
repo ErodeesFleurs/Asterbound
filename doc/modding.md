@@ -347,11 +347,18 @@ Requests without a known local definition omit these fields.
 A failed image or sound has a local `media #` number. Look for `Additional
 requester` with that number to find other consumers, including requests
 that shared a background load or reused a cached placeholder. The first
-error gives the full locator and cause. Follow-up lines show the affected
-file and the new caller, not another decode failure. Up to eight distinct
-known callers are shown per failure; further callers produce one omission
-notice. Repeated draws from the same caller do not count again. A reload
-or a fresh decode after eviction can start a new report.
+error gives the cause and, for a failing image directive, its operation.
+Long directive chains (over 256 bytes) are shown as a count and fingerprint.
+Enable Debug **before reproducing** to see the first full locator in the
+details. The fingerprint describes that example, not every later request.
+
+Changing a valid prefix can produce many distinct images with the same
+decoder error. For ordinary media failures the game remembers up to 128
+recent causes per asset generation, distinguishing files, frames, operations
+and error messages. New callers share the report number; after eight known
+callers there is one omission notice. At 64 failed loads and each doubling
+thereafter, a short count replaces another copy of the error. Drawing a
+cached placeholder is not a new failed load. Reloading assets starts fresh.
 
 For images and sounds requested while rendering, `Render entity` identifies
 the runtime entity ID and its `Master` or `Slave` role, not a player name or
