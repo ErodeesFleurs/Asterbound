@@ -39,6 +39,21 @@ Vec2I scroll_limit(Vec2I const& content, Vec2I const& size) {
     return (content - size.piecewise_max(Vec2I{})).piecewise_max(Vec2I{});
 }
 
+Vec2I content_extent(RectI const& bounds) {
+    return {coordinate(std::int64_t{bounds.x_max()} - bounds.x_min()),
+            coordinate(std::int64_t{bounds.y_max()} - bounds.y_min())};
+}
+
+void scroll_input(ScrollArea& area, int axis, std::int64_t delta) {
+    if (!delta)
+        return;
+    auto offset = area.scroll_offset();
+    auto const maximum = area.max_scroll_position()[axis];
+    auto const current = std::clamp(offset[axis], 0, maximum);
+    offset[axis] = static_cast<int>(std::clamp<std::int64_t>(current + delta, 0, maximum));
+    area.set_scroll_offset(offset);
+}
+
 int scale_ceil(int length, int value, int total) {
     return static_cast<int>((std::int64_t{length} * value + total - 1) / total);
 }
@@ -373,9 +388,11 @@ ScrollArea::create(GuiContext& context, ButtonWidget::Defaults& defaults, Json c
                 return std::unexpected(
                     GuiException("Scroll area callback target no longer exists"));
             auto const& button = static_cast<ButtonWidget const&>(widget);
-            target->scroll_area_by(target->repeat_.advance(direction, button.press_id(),
-                                                           target->buttonAdvance_,
-                                                           std::chrono::steady_clock::now()));
+            auto const step =
+                target->repeat_.advance(direction, button.press_id(), target->buttonAdvance_,
+                                        std::chrono::steady_clock::now());
+            int const axis = direction[0] ? 0 : 1;
+            scroll_input(*target, axis, step[axis]);
             return {};
         };
     };
@@ -414,9 +431,7 @@ RectI ScrollArea::content_bound_rect() const {
 }
 
 Vec2I ScrollArea::content_size() const {
-    auto const bounds = content_bound_rect();
-    return {coordinate(std::int64_t{bounds.x_max()} - bounds.x_min()),
-            coordinate(std::int64_t{bounds.y_max()} - bounds.y_min())};
+    return content_extent(content_bound_rect());
 }
 
 Vec2I ScrollArea::area_size() const {
@@ -546,7 +561,7 @@ std::expected<bool, StarException> ScrollArea::send_event(InputEvent const& even
             return false;
         auto const delta =
             std::int64_t{buttonAdvance_} * (wheel->mouseWheel == MouseWheel::Up ? 3 : -3);
-        scrollOffset_[1] = coordinate(scrollOffset_[1] + delta);
+        scroll_input(*this, 1, delta);
     }
 
     return mousePos.has_value();
@@ -584,8 +599,11 @@ std::expected<void, StarException> ScrollArea::draw_children(ChildTraversal& chi
     auto const bounds = content_bound_rect();
     auto const height = std::int64_t{bounds.y_max()} - bounds.y_min();
     auto const padding = std::max<std::int64_t>(0, areaSize[1] - height);
-    Vec2I const offset{coordinate(-std::int64_t{bounds.x_min()} - scrollOffset_[0]),
-                       coordinate(padding - bounds.y_min() - scrollOffset_[1])};
+    // A draw can precede the next update. Keep pending Lua offsets intact.
+    auto const maximum = scroll_limit(content_extent(bounds), size());
+    auto const scroll = scrollOffset_.piecewise_clamp(Vec2I{}, maximum);
+    Vec2I const offset{coordinate(-std::int64_t{bounds.x_min()} - scroll[0]),
+                       coordinate(padding - bounds.y_min() - scroll[1])};
 
     while (auto child = children.next()) {
         auto& widget = child->get();

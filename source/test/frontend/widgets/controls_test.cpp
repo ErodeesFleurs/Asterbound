@@ -540,7 +540,8 @@ void exercise_radio_images(GameTest& fixture, Application const& application) {
     ASSERT_FALSE(misaligned);
     EXPECT_TRUE(misaligned.error().is<WidgetParserException>());
     auto sizedButton = [&](Json size) {
-        return reader.make_single("options", JsonObject{{"type", "button"}, {"invisible", true},
+        return reader.make_single("options", JsonObject{{"type", "button"},
+                                                        {"invisible", true},
                                                         {"fontSize", std::move(size)}});
     };
     EXPECT_FALSE(sizedButton(-0.5));
@@ -745,6 +746,13 @@ void exercise_scroll_buttons(GameTest& fixture, Application const& application) 
     auto click = [](ButtonWidget& button) {
         return button.set_pressed(true).and_then([&] { return button.set_pressed(false); });
     };
+    ASSERT_TRUE(click(**down));
+    EXPECT_EQ(area->scroll_offset(), Vec2I());
+    area->set_scroll_offset(area->max_scroll_position());
+    ASSERT_TRUE(click(**up));
+    ASSERT_TRUE(click(**right));
+    EXPECT_EQ(area->scroll_offset(), area->max_scroll_position());
+    area->set_scroll_offset({});
     // A click may finish between renders. Consecutive clicks must not share a timer.
     ASSERT_TRUE(click(**up));
     ASSERT_TRUE(click(**up));
@@ -995,6 +1003,31 @@ void exercise_scroll_geometry(GameTest& fixture, Application const& application)
     auto pixel = [&](Vec2I point) {
         return (Vec2F(point) + Vec2F(0.25f, 0.25f)) * (*context)->interface_scale();
     };
+    auto verticalThumb = area->require_child<ScrollThumb>("vScrollBar.thumb");
+    ASSERT_TRUE(verticalThumb);
+    for (auto wheel : {MouseWheel::Down, MouseWheel::Up}) {
+        auto const edge = wheel == MouseWheel::Down ? Vec2I{} : area->max_scroll_position();
+        ASSERT_TRUE(place(edge));
+        auto const position = content->screen_position();
+        auto const thumbPosition = (*verticalThumb)->screen_position();
+        auto const point = pixel(origin + Vec2I(40, 40));
+        for (int i = 0; i < 3; ++i)
+            ASSERT_EQ(area->send_event(MouseWheelEvent{wheel, point}), true);
+        EXPECT_EQ(area->scroll_offset(), edge);
+        ASSERT_TRUE(draw());
+        EXPECT_EQ(content->screen_position(), position);
+        EXPECT_EQ((*verticalThumb)->screen_position(), thumbPosition);
+
+        auto const outside = edge + (wheel == MouseWheel::Down ? Vec2I(-20, -20) : Vec2I(20, 20));
+        ASSERT_TRUE(place(outside));
+        EXPECT_EQ(area->scroll_offset(), outside);
+        EXPECT_EQ(content->screen_position(), position);
+        EXPECT_EQ((*verticalThumb)->screen_position(), thumbPosition);
+        auto const reverse = wheel == MouseWheel::Down ? MouseWheel::Up : MouseWheel::Down;
+        ASSERT_EQ(area->send_event(MouseWheelEvent{reverse, point}), true);
+        EXPECT_NE(area->scroll_offset()[1], edge[1]);
+        EXPECT_EQ(area->scroll_offset()[0], outside[0]);
+    }
     auto drag = [&](bool vertical, bool dual, bool tiny) {
         SCOPED_TRACE(testing::Message()
                      << "vertical=" << vertical << " dual=" << dual << " tiny=" << tiny);
