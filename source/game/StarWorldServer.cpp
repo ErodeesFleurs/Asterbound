@@ -4484,6 +4484,19 @@ std::expected<void, StarException> WorldServer::set_property(String const& prope
     return {};
 }
 
+std::expected<Json, StarException> WorldServer::mod_data(String const& key, Json const& def) {
+    return persistence_.storage->mod_data(key, def);
+}
+
+std::expected<bool, StarException> WorldServer::set_mod_data(String const& key, Json const& value) {
+    if (!has_world_permission(WorldPermissionType::Build))
+        return false;
+    auto stored = persistence_.storage->set_mod_data(key, value);
+    if (!stored)
+        return std::unexpected(std::move(stored.error()));
+    return true;
+}
+
 void WorldServer::timer(float delay, WorldAction worldAction) {
     simulation_.schedule(delay, trace_timer(std::move(worldAction)));
 }

@@ -372,6 +372,8 @@ public:
     get_property(String const& propertyName, Json const& def = Json()) const override;
     [[nodiscard]] std::expected<void, StarException> set_property(String const& propertyName,
                                                                   Json const& property) override;
+    [[nodiscard]] std::expected<Json, StarException> mod_data(String const& key, Json const& def);
+    [[nodiscard]] std::expected<bool, StarException> set_mod_data(String const& key, Json const& value);
     void timer(float delay, WorldAction worldAction) override;
     double epoch_time() const override;
     std::uint32_t day() const override;

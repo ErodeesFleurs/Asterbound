@@ -548,6 +548,59 @@ const GameTestRegistration STORAGE_UNLOAD_RELOAD_LIFECYCLE(
         }
     });
 
+const GameTestRegistration MOD_DATA_PERSISTENCE(
+    "WorldStorageLifecycle", "ModPagesSurviveReopenWithoutReplacingProperties",
+    [](GameTest& fixture) {
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto path = File::relative_to(*directory, "mod-data.world");
+        auto file = File::create_new_read_write(path);
+        ASSERT_TRUE(file);
+        auto created = WorldServer::create(fixture.root(), Vec2U{2048, 2048}, std::move(*file));
+        ASSERT_TRUE(created);
+        auto world = std::move(*created);
+        auto close = make_scope_exit([&] {
+            if (world)
+                EXPECT_TRUE(world->close());
+        });
+        String key{"radar:5,9"};
+        Json page = JsonObject{{"map", std::string(600000, 'm')}, {"revision", 7}};
+        ASSERT_TRUE(world->set_property(key, "public"));
+        EXPECT_EQ(world->set_mod_data(key, page), true);
+        EXPECT_EQ(world->set_mod_data("radar:6,9", 12), true);
+        EXPECT_FALSE(world->set_mod_data("", 1));
+        EXPECT_FALSE(world->set_mod_data(String(std::string(513, 'a')), 1));
+        EXPECT_EQ(world->set_mod_data(String(std::string(512, 'a')), 2), true);
+        String first{"world-storage-unique-58850"}, second{"world-storage-unique-102228"};
+        ASSERT_EQ(xx_hash32(first), xx_hash32(second));
+        EXPECT_EQ(world->set_mod_data(first, 11), true);
+        EXPECT_EQ(world->set_mod_data(second, 22), true);
+        EXPECT_EQ(world->set_mod_data(first, {}), true);
+        EXPECT_FALSE(world->set_mod_data(key, std::string(8u << 20, 'x')));
+        ASSERT_TRUE(world->mod_data(key, {}) == page);
+        auto reopen = [&]() {
+            ASSERT_TRUE(world->sync());
+            ASSERT_TRUE(world->close());
+            world.reset();
+            auto saved = File::open(path, IOMode::ReadWrite);
+            ASSERT_TRUE(saved);
+            auto loaded = WorldServer::create(fixture.root(), std::move(*saved));
+            ASSERT_TRUE(loaded);
+            world = std::move(*loaded);
+        };
+        ASSERT_NO_FATAL_FAILURE(reopen());
+        EXPECT_TRUE(world->mod_data(key, {}) == page);
+        EXPECT_EQ(world->mod_data(first, {}), Json());
+        EXPECT_EQ(world->mod_data(second, {}), Json(22));
+        EXPECT_EQ(world->get_property(key), Json("public"));
+        EXPECT_EQ(world->set_mod_data(key, {}), true);
+        EXPECT_EQ(world->set_mod_data("radar:6,9", 13), true);
+        ASSERT_NO_FATAL_FAILURE(reopen());
+        EXPECT_EQ(world->mod_data(key, "absent"), Json("absent"));
+        EXPECT_EQ(world->mod_data("radar:6,9", {}), Json(13));
+        EXPECT_EQ(world->get_property(key), Json("public"));
+    });
+
 const GameTestRegistration STORAGE_SAVE_REOPEN_LIFECYCLE(
     "WorldStorageLifecycle", "SyncCloseAndReopenRestoreTilesAndPersistentEntity",
     [](GameTest& fixture) {

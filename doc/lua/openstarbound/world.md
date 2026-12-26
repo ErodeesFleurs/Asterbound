@@ -18,6 +18,38 @@ Returns whether the script is running on the server or client.
 
 ---
 
+#### `Json` world.getModData(`String` key, [`Json` defaultValue])
+#### `bool` world.setModData(`String` key, `Json` value)
+
+Asterbound server scripts only. Read a page from the current world's save on
+demand, or write it with Build permission (`false` if denied). A missing page
+returns the default or `nil`; writing `nil` deletes it. Writes persist with
+the world save. These pages are not world properties and are never included
+in world entry or property updates. Whole-save transfers such as ship backups
+still include them. Existing properties are not migrated automatically.
+
+Use mod-prefixed keys (1–512 UTF-8 bytes) and split large caches by region.
+Reads and writes are synchronous. Keep each page well below the 8 MiB encoded
+bucket limit; colliding keys share a bucket but retain separate values.
+Keys are shared by all server mods, not a security boundary.
+
+```lua
+-- In a server-side entity script:
+function init()
+  message.setHandler("myRadar.page", function(_, _, x, y)
+    if type(x) ~= "number" or type(y) ~= "number" then return nil end
+    return world.getModData("myRadar:" .. math.floor(x) .. ":" .. math.floor(y))
+  end)
+end
+-- Save a page: world.setModData("myRadar:4:7", {cells = {1, 3}})
+-- Client: world.sendEntityMessage(entityId, "myRadar.page", 4, 7)
+```
+
+Only expose pages intended for clients. Validate requests and keep replies
+within ordinary network limits.
+
+---
+
 #### `bool` world.havePermission([`String` permission = `"Build"`])
 
 Checks the **current operation** in this world. On the server, a script handling

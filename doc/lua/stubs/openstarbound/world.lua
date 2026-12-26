@@ -10,6 +10,18 @@ function world.isServer() end
 ---@return boolean
 function world.isClient() end
 
+--- Asterbound server only. Read a saved page without replicating it on entry.
+---@param key string
+---@param defaultValue? Json
+---@return Json
+function world.getModData(key, defaultValue) end
+
+--- Asterbound server only. Requires Build permission; nil deletes the page.
+---@param key string
+---@param value Json|nil
+---@return boolean accepted
+function world.setModData(key, value) end
+
 ---@alias WorldPermission "Build"|"Container"|"Containers"|"Interact"
 
 --- Effective permission for this operation, not the script host. Expired server origins are denied.

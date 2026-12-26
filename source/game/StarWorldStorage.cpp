@@ -735,6 +735,86 @@ std::expected<VersionedJson, StarException> WorldStorage::world_metadata() {
     return std::move(metadata.userMetadata);
 }
 
+namespace {
+constexpr std::size_t MOD_BUCKET_BYTES = 8u << 20;
+}
+
+// World databases have five-byte keys. As with unique IDs, keep full names
+// in the value so that a hash collision never aliases another mod's data.
+std::expected<std::pair<ByteArray, JsonObject>, StarException>
+WorldStorage::mod_bucket_(String const& name) {
+    if (name.empty() || name.utf8().size() > 512)
+        return std::unexpected(WorldStorageException("Mod data keys require 1 to 512 UTF-8 bytes"));
+    if (auto drained = await_save_(); !drained)
+        return std::unexpected(invalidate_(std::move(drained.error()), "Autosave before mod data"));
+    DataStreamBuffer key(5);
+    if (auto tag = key.write(StoreType::ModData); !tag)
+        return std::unexpected(std::move(tag.error()));
+    if (auto index = key.write(xx_hash32(name)); !index)
+        return std::unexpected(std::move(index.error()));
+    auto found = db_.find(key.data());
+    if (!found)
+        return std::unexpected(std::move(found.error()));
+    if (!*found)
+        return std::pair{key.take_data(), JsonObject{}};
+    auto bytes = decompress((**found).span(), MOD_BUCKET_BYTES);
+    if (!bytes)
+        return std::unexpected(std::move(bytes.error()));
+    DataStreamReader stream(bytes->span());
+    auto record = stream.read<Json>();
+    if (!record)
+        return std::unexpected(std::move(record.error()));
+    auto end = stream.at_end();
+    if (!end || !*end || !record->is_type(Json::Type::Object))
+        return std::unexpected(WorldStorageException("Invalid mod data bucket"));
+    auto entries = record->as<JsonObject>();
+    if (!entries)
+        return std::unexpected(std::move(entries.error()));
+    return std::pair{key.take_data(), std::move(*entries)};
+}
+
+std::expected<Json, StarException> WorldStorage::mod_data(String const& key, Json const& def) {
+    auto bucket = mod_bucket_(key);
+    if (!bucket)
+        return std::unexpected(std::move(bucket.error()));
+    return bucket->second.value(key, def);
+}
+
+std::expected<void, StarException> WorldStorage::set_mod_data(String const& key, Json const& value) {
+    auto bucket = mod_bucket_(key);
+    if (!bucket)
+        return std::unexpected(std::move(bucket.error()));
+    auto& [id, entries] = *bucket;
+    if (value.is_null()) {
+        if (!entries.contains(key))
+            return {};
+        entries.erase(key);
+        if (entries.empty()) {
+            if (auto erased = db_.erase(id); !erased)
+                return std::unexpected(invalidate_(std::move(erased.error()), "Deleting mod data"));
+            return {};
+        }
+    } else {
+        entries[key] = value;
+    }
+    ByteArray raw;
+    DataStreamFunctions writer({}, [&](std::span<char const> bytes)
+                                     -> std::expected<std::size_t, StarException> {
+        if (bytes.size() > MOD_BUCKET_BYTES - raw.size())
+            return std::unexpected(WorldStorageException("Mod data bucket exceeds 8 MiB; split into pages"));
+        raw.append(bytes);
+        return bytes.size();
+    });
+    if (auto written = writer.write(Json(std::move(entries))); !written)
+        return std::unexpected(std::move(written.error()));
+    auto compressed = compress(raw.span());
+    if (!compressed)
+        return std::unexpected(std::move(compressed.error()));
+    if (auto stored = db_.insert(id, *compressed); !stored)
+        return std::unexpected(invalidate_(std::move(stored.error()), "Writing mod data"));
+    return {};
+}
+
 std::expected<void, StarException> WorldStorage::set_world_metadata(VersionedJson const& metadata) {
     if (auto drained = await_save_(); !drained)
         return std::unexpected(

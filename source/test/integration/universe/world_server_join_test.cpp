@@ -909,6 +909,42 @@ const GameTestRegistration WORLD_PERMISSION_INTERACT(
         EXPECT_EQ(probe->received.size(), 4u);
     });
 
+const GameTestRegistration WORLD_MOD_DATA(
+    "WorldServerJoin", "LuaModDataStaysOutOfEntryAndLivePropertyUpdates", [](GameTest& fixture) {
+        auto created = create_scheduling_world(fixture.root());
+        ASSERT_TRUE(created);
+        auto& world = **created;
+        auto close = make_scope_exit([&] { EXPECT_TRUE(world.close()); });
+        auto script = std::make_shared<WorldServer::ScriptComponent>(fixture.root());
+        WorldServerTestAccess::install_join_script(world, script);
+        ASSERT_TRUE(script->init(world));
+        auto result = script->eval(R"LUA(
+            assert(world.getModData("map:1", 27) == 27)
+            assert(world.setModData("map:1", {cell = "private"}))
+            assert(world.getModData("map:1").cell == "private")
+            assert(world.getProperty("map:1") == nil)
+            world.setProperty("public", true)
+        )LUA");
+        ASSERT_TRUE(result) << result.error().what();
+        constexpr auto id = MIN_CLIENT_CONNECTION_ID;
+        ASSERT_EQ(world.add_client(id, SpawnTargetPosition(Vec2F{1024, 1024}), false), true);
+        auto packets = world.get_outgoing_packets(id);
+        ASSERT_TRUE(packets && !packets->empty());
+        auto start = as<WorldStartPacket>(packets->front());
+        ASSERT_TRUE(start);
+        auto properties = start->worldProperties.as<JsonObject>();
+        ASSERT_TRUE(properties && properties->contains("public"));
+        EXPECT_FALSE(properties->contains("map:1"));
+        ASSERT_TRUE(script->eval(R"LUA(
+            assert(world.setModData("map:1", nil))
+            assert(world.getModData("map:1") == nil)
+        )LUA"));
+        auto updates = world.get_outgoing_packets(id);
+        ASSERT_TRUE(updates);
+        EXPECT_TRUE(updates->empty());
+        ASSERT_TRUE(world.remove_client(id));
+    });
+
 const GameTestRegistration WORLD_JOIN_HOOK_FAILURE(
     "WorldServerJoin", "HostFailureWithdrawsOnlyTheOriginalAdmission", [](GameTest& fixture) {
         for (bool replace : {false, true}) {

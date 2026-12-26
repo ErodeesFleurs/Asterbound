@@ -213,6 +213,9 @@ public:
     [[nodiscard]] std::expected<void, StarException>
     set_world_metadata(VersionedJson const& metadata);
 
+    [[nodiscard]] std::expected<Json, StarException> mod_data(String const& key, Json const& def);
+    [[nodiscard]] std::expected<void, StarException> set_mod_data(String const& key, Json const& value);
+
     std::shared_ptr<ServerTileSectorArray> const& tile_array() const;
     std::shared_ptr<EntityMap> const& entity_map() const;
 
@@ -310,8 +313,12 @@ private:
         TileSector = 1,
         EntitySector = 2,
         UniqueIndex = 3,
-        SectorUniques = 4
+        SectorUniques = 4,
+        ModData = 5
     };
+
+    [[nodiscard]] std::expected<std::pair<ByteArray, JsonObject>, StarException>
+    mod_bucket_(String const& name);
 
     using SectorAndPosition = std::pair<Sector, Vec2F>;
 
