@@ -529,8 +529,9 @@ std::expected<void, StarException> EntityMap::add_entity(std::shared_ptr<Entity>
             } else if (auto monster = as_ref<Monster>(actor->get())) {
                 slot->get().native = binding.movement;
                 binding.native = *monster;
-            } else if (as_ref<Player>(actor->get())) {
+            } else if (auto player = as_ref<Player>(actor->get())) {
                 slot->get().native = binding.movement;
+                binding.native = *player;
             }
             auto attached = registry_.ensure<Activity>(slot->get().handle, binding);
             if (!attached) {

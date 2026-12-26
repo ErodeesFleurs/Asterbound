@@ -23,6 +23,7 @@ import star.monster;
 import star.networked_animator;
 import star.npc;
 import star.performance;
+import star.player;
 import star.random;
 import star.root;
 import star.simulation_boundary;
@@ -57,22 +58,16 @@ Humanoid::State locomotion(ActorMovementController const& movement) {
 }
 }  // namespace
 
-// Only borrow owner-resident components. A synchronous Lua call may grow the
-// dense pool, detach this actor, or attach another actor under its numeric ID.
-struct ActorSystem::Turn {
-    struct Registration {
-        EntityRegistry const& registry;
-        EntityHandle handle;
-    };
-    ActorMovementController& movement;
-    StatusController::Component status;
-    float dt;
-    std::optional<Registration> registration{};
+bool ActorSystem::Turn::live(Entity const& actor) const {
+    return registration ? registration->registry.contains(registration->handle) : actor.in_world();
+}
 
-    bool live(Entity const& actor) const {
-        return registration ? registration->registry.contains(registration->handle)
-                            : actor.in_world();
-    }
+Result ActorSystem::Turn::move_master() const {
+    performance::Span timing(performance::Metric::ActorMotion);
+    return movement.tick_master(dt);
+}
+
+struct ActorSystem::AiTurn : Turn {
 
     template <typename Actor>
     Result decide(Actor& actor) const {
@@ -353,11 +348,8 @@ struct ActorSystem::Turn {
             performance::counter(performance::Metric::ActorMasters, 1);
             if (auto decision = decide(actor); !decision || !live(actor))
                 return decision;
-            {
-                performance::Span timing(performance::Metric::ActorMotion);
-                if (auto moved = movement.tick_master(dt); !moved || !live(actor))
-                    return moved;
-            }
+            if (auto moved = move_master(); !moved || !live(actor))
+                return moved;
             if (auto updated = status.tick_master(dt); !updated || !live(actor))
                 return updated;
         } else {
@@ -386,16 +378,16 @@ struct ActorSystem::Turn {
 
 Result ActorSystem::update_registered(EntityRegistry const& registry, EntityHandle handle,
                                       Entity& entity, float dt, std::uint64_t step) {
-    auto type = entity.entity_type();
-    if (type == EntityType::Npc || type == EntityType::Monster) {
+    if (is_actor_type(entity.entity_type())) {
         if (auto row = registry.get<ActorEntity::Activity>(handle)) {
             auto const& binding = row->get();
-            Turn turn{binding.movement.get(), binding.status, dt,
-                      Turn::Registration{registry, handle}};
+            Turn turn{binding.movement.get(), binding.status, dt, Registration{registry, handle}};
+            if (auto player = std::get_if<std::reference_wrapper<Player>>(&binding.native))
+                return turn.advance(player->get());
             if (auto npc = std::get_if<std::reference_wrapper<Npc>>(&binding.native))
-                return turn.advance(npc->get());
+                return AiTurn{turn}.advance(npc->get());
             if (auto monster = std::get_if<std::reference_wrapper<Monster>>(&binding.native))
-                return turn.advance(monster->get());
+                return AiTurn{turn}.advance(monster->get());
         }
     }
     return entity.update(dt, step);
@@ -404,13 +396,18 @@ Result ActorSystem::update_registered(EntityRegistry const& registry, EntityHand
 Result ActorSystem::update(Npc& npc, float dt) {
     if (!npc.in_world())
         return {};
-    return Turn{*npc.movementController_, npc.statusController_->component(), dt}.advance(npc);
+    return AiTurn{{*npc.movementController_, npc.statusController_->component(), dt}}.advance(npc);
 }
 
 Result ActorSystem::update(Monster& monster, float dt) {
     if (!monster.in_world())
         return {};
-    return Turn{*monster.movementController_, monster.statusController_->component(), dt}.advance(
-        monster);
+    return AiTurn{{*monster.movementController_, monster.statusController_->component(), dt}}
+        .advance(monster);
+}
+
+Result ActorSystem::update(Player& player, float dt) {
+    return Turn{player.movement_controller(), player.status_controller().component(), dt}.advance(
+        player);
 }
 }  // namespace Star

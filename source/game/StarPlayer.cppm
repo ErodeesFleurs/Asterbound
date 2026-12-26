@@ -757,6 +757,7 @@ public:
 private:
     friend class UniverseClient;
     friend class Quest;
+    friend class ActorSystem;
     [[nodiscard]] std::expected<void, StarException> update_busy_indicator_(std::uint8_t active,
                                                                             std::uint8_t hidden);
     void reset_team_appearance_();
@@ -781,14 +782,10 @@ private:
     [[nodiscard]] std::expected<void, StarException> reset_humanoid_movement_parameters_() const;
     using GenericScriptComponent = LuaActorScript;
 
-    // handle input and other events (master only) that happen BEFORE movement/tech controller updates
-    [[nodiscard]] std::expected<void, StarException> process_controls_();
     [[nodiscard]] std::expected<void, StarException>
     dispatch_use_interaction_(std::shared_ptr<InteractiveEntity> const& entity);
 
-    // state changes and effect animations (master and slave) that happen AFTER movement/tech controller updates
-    [[nodiscard]] std::expected<void, StarException> process_state_changes_(float dt);
-    void update_movement_animation_state_();
+    bool movement_pose_allowed_() const;
 
     [[nodiscard]] std::expected<void, StarException> get_net_states_(bool initial);
     [[nodiscard]] std::expected<void, StarException> set_net_states_();
@@ -848,8 +845,8 @@ private:
 
     State state_;
     HumanoidEmote emoteState_;
-    std::optional<Humanoid::State> controlMovementState_;
-    std::optional<Humanoid::State> movementAnimationState_;
+    // Resolved for presentation and the legacy state field, never for physics.
+    std::optional<State> movementAnimationState_;
 
     TimedDance dance_;
 
@@ -870,10 +867,23 @@ private:
     std::shared_ptr<NetworkedAnimator> effectsAnimator_;
     NetworkedAnimator::DynamicTarget effectsAnimatorDynamicTarget_;
 
-    std::uint8_t pendingMoves_ = 0;
-    HashSet<MoveControlType> tickMoves_;  // consumed input still needed by tools this tick
-    Vec2F moveVector_;
-    bool shifting_;
+    // Each locally owned player has its own queue, including unfocused ones.
+    // Aim remains a world position across focus changes, not a held control.
+    struct InputIntent {
+        std::uint8_t pending = 0;
+        HashSet<MoveControlType> moves;
+        Vec2F axis{};
+        bool shifting = false;
+        bool useDown = false;
+        bool usePending = false;
+        bool useReady = false;
+        std::optional<State> pose;
+
+        void queue(MoveControlType move);
+        void begin_tick();
+        void admit_use();
+        void clear();
+    } controls_;
 
     List<DamageSource> damageSources_;
 
@@ -887,10 +897,6 @@ private:
     std::shared_ptr<ToolUser> tools_;
     std::shared_ptr<ArmorWearer> armor_;
     HashMap<EquipmentSlot, std::uint64_t> armorSecretNetVersions_;
-
-    bool useDown_ = false;
-    bool useEdgePending_ = false;
-    bool useEdgeReady_ = false;
 
     Vec2F aimPosition_;
 

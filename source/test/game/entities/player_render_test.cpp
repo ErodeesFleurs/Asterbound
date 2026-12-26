@@ -1056,6 +1056,63 @@ const GameTestRegistration STATUS_EFFECT_DRAWABLE_LAYERS(
         replicate(true);
     });
 
+const GameTestRegistration REGISTERED_PLAYER_MOTION(
+    "ActorRegistration", "PlayerPredictsWrappedAimBeforeScriptsAndPublishesPoseOnce",
+    [](GameTest& fixture) {
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto overlay = File::relative_to(*directory, "assets");
+        ASSERT_TRUE(File::create_directory(overlay));
+        ASSERT_TRUE(File::write_file(String(R"([
+            {"op":"replace","path":"/genericScriptContexts","value":{"turn":"/turn.lua"}}
+        ])"),
+                                     File::relative_to(overlay, "player.config.patch")));
+        ASSERT_TRUE(File::write_file(String(R"LUA(
+            function init() script.setUpdateDelta(1) end
+            function update()
+              player.setProperty("movedX", mcontroller.position()[1])
+              player.controlMovementState("duck")
+              if player.getProperty("posts") then
+                local x = mcontroller.position()
+                player.controlAimPosition({x[1]+3, x[2]+2})
+              end
+            end
+            function postUpdate()
+              player.setProperty("posts", player.getProperty("posts", 0) + 1)
+              player.controlMovementState("run")
+            end
+        )LUA"),
+                                     File::relative_to(overlay, "turn.lua")));
+        auto root = create_private_overlay_root(fixture.root_settings(), *directory, overlay);
+        ASSERT_TRUE(root) << root.error().what();
+        PlayerWorldContext setup;
+        auto entered = setup.init(**root, Vec2F{2047.5f, 1024});
+        ASSERT_TRUE(entered) << entered.error().what();
+        auto& player = *setup.player;
+        auto& movement = player.movement_controller();
+        ActorMovementParameters params;
+        params.gravityEnabled = false;
+        params.collisionEnabled = false;
+        params.frictionEnabled = false;
+        ASSERT_TRUE(movement.update_base_parameters(params));
+        movement.set_velocity({12, 0});
+        player.aim({0.5f, 1026});
+        for (int n = 1; n <= 2; ++n) {
+            auto updated = setup.world->update(0.125f);
+            ASSERT_TRUE(updated) << updated.error().what();
+            auto pos = player.position();
+            EXPECT_EQ(player.get_generic_property("posts"), Json(n));
+            EXPECT_EQ(player.get_generic_property("movedX"), Json(pos.x()));
+            auto aim = player.aim_position();
+            ASSERT_TRUE(aim);
+            EXPECT_NE(pos.x(), 2047.5f);
+            EXPECT_EQ(*aim - pos, Vec2F(n == 1 ? 1.f : 3.f, 2.f));
+            EXPECT_EQ(player.humanoid()->state(), Humanoid::Duck);
+            EXPECT_FALSE(movement.crouching());
+            EXPECT_NE(player.current_state(), Player::State::Crouch);
+        }
+    });
+
 const GameTestRegistration TRANSIENT_MOVEMENT_ANIMATION(
     "HumanoidRenderTest", "PlayerMovementRequestIsTransientRotatedAndNetworked",
     [](GameTest& fixture) {

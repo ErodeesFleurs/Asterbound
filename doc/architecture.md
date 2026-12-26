@@ -58,6 +58,18 @@ deriving a new authoritative pose. NPC equipment samples the moved body; monster
 emitters sample the previous position before replica movement. A save restores
 script storage, not pending movement commands or a scheduler phase.
 
+Each locally owned player runs its own turn, even when another character has
+focus. Input is latched before deployment scripts. Interaction presses have a
+later cutoff, just after deployment. Movement preserves the wrapped aim offset;
+tech and generic scripts then see the new position. Their movement requests
+wait for the next tick, while tools still receive the latched moves. Status
+and equipment updates precede tool use; `postUpdate` follows damage and effects.
+
+Remote players interpolate movement, tech and status without replaying local
+input. A scripted movement pose can change the displayed body and legacy
+network state, not collisions, landing events or footsteps. Teleport, death,
+seating and tech overrides take priority even if started after the turn.
+
 Player, NPC and monster controls use the same motion rules. A turn applies
 acceleration, force and velocity targets in order, with speed limits between
 commands. Locomotion uses the last sampled immersion; buoyancy and friction

@@ -26,6 +26,7 @@ import star.net_packet_socket;
 import star.networked_animator;
 import star.player;
 import star.player_factory;
+import star.player_inventory;
 import star.player_log;
 import star.player_storage;
 import star.player_types;
@@ -320,18 +321,56 @@ const GameTestRegistration CREATE_TEMPORARY(
 const GameTestRegistration CONTROL_TEMPORARY(
     "CharacterSession", "TemporaryControlWarpAndDisconnectNeverPersistTemporaryPlayer",
     [](GameTest& fixture) {
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto overlay = File::relative_to(*directory, "assets");
+        ASSERT_TRUE(File::create_directory(overlay));
+        auto written = write_test_assets(overlay, {{"player.config.patch", R"([
+              {"op":"add","path":"/genericScriptContexts/sessionControl","value":"/sessionControl.lua"}
+            ])"},
+                                                   {"sessionControl.lua", R"LUA(
+function update()
+  if player.getProperty("sessionStep") then
+    player.controlAction("up")
+    player.setProperty("sessionStep", nil)
+  end
+end
+)LUA"},
+                                                   {"sessionInput.tech", R"({
+              "name":"sessionInput", "type":"Head", "scripts":["/sessionTech.lua"],
+              "description":"Session input", "shortDescription":"Session input",
+              "rarity":"common", "icon":"/interface/missing.png"
+            })"},
+                                                   {"sessionTech.lua", R"LUA(
+function update(args)
+  player.setProperty("sessionTech", args.moves)
+end
+)LUA"},
+                                                   {"sessionTool.activeitem", R"({
+              "itemName":"sessiontool", "rarity":"common", "twoHanded":true,
+              "inventoryIcon":"/assetmissing.png", "animation":{}, "scripts":["/sessionTool.lua"]
+            })"},
+                                                   {"sessionTool.lua", R"LUA(
+function update(dt, mode, shift, moves)
+  player.setProperty("sessionTool", {mode=mode, shift=shift, left=moves.left or false,
+                                     right=moves.right or false, up=moves.up or false})
+end
+)LUA"}});
+        ASSERT_TRUE(written) << written.error().what();
+        auto root = create_private_overlay_root(fixture.root_settings(), *directory, overlay);
+        ASSERT_TRUE(root) << root.error().what();
         CharacterSession session;
-        auto started = session.start(fixture.root());
+        auto started = session.start(**root);
         ASSERT_TRUE(started) << started.error().what();
         auto& universe = *session.universe;
         auto client = universe.client();
         auto original = client->main_player();
         auto originalUuid = client->client_context()->player_uuid();
-        auto lua = LuaRoot::create(fixture.root());
+        auto lua = LuaRoot::create(**root);
         ASSERT_TRUE(lua) << lua.error().what();
         auto script = (*lua)->create_context(StringList{});
         ASSERT_TRUE(script) << script.error().what();
-        auto callbacks = lua_bindings::make_universe_client_callbacks(fixture.root(), *client);
+        auto callbacks = lua_bindings::make_universe_client_callbacks(**root, *client);
         ASSERT_TRUE(callbacks) << callbacks.error().what();
         ASSERT_TRUE(script->set_callbacks("universe", *callbacks));
         auto login = [&] { return script->eval<String>("return universe.originalPlayerUuid()"); };
@@ -372,9 +411,66 @@ const GameTestRegistration CONTROL_TEMPORARY(
         EXPECT_EQ(universe.world_client()->origin_player(originalOrigin), original->entity_id());
         EXPECT_EQ(login(), originalUuid.hex());
         EXPECT_EQ(script->eval<String>("return universe.clientUuid()"), originalUuid.hex());
-        EXPECT_EQ(client->switch_player(originalUuid), true);
-        EXPECT_EQ(client->main_player(), original);
-        EXPECT_EQ(secondary(*client, *id), temporary);
+        auto items = (*root)->content().get<ItemDatabase>();
+        ASSERT_TRUE(items) << items.error().what();
+        auto descriptor = ItemDescriptor::create("sessiontool", 1, JsonObject{});
+        ASSERT_TRUE(descriptor) << descriptor.error().what();
+        for (auto const& player : {temporary, original}) {
+            ASSERT_TRUE(player->stop_lounging());
+            ASSERT_TRUE(player->override_tech(StringList{"sessionInput"}));
+            auto tool = (*items)->item(*descriptor);
+            ASSERT_TRUE(tool && *tool);
+            ASSERT_TRUE(player->inventory()->set_swap_slot_item(*tool));
+            ASSERT_TRUE(player->refresh_items());
+        }
+
+        // Switch synchronously: no world tick can consume these inputs before the handoff.
+        temporary->move_left();
+        temporary->set_move_vector({-1, 0});
+        temporary->set_shifting(true);
+        temporary->begin_primary_fire();
+        ASSERT_TRUE(temporary->special(1));
+        ASSERT_EQ(client->switch_player(originalUuid), true);
+        ASSERT_EQ(client->main_player(), original);
+        ASSERT_EQ(secondary(*client, *id), temporary);
+
+        auto expectInput = [](Player const& player, std::string_view direction, bool keysHeld) {
+            SCOPED_TRACE(player.entity_id());
+            auto tech = player.get_generic_property("sessionTech");
+            auto tool = player.get_generic_property("sessionTool");
+            for (auto const& sample : {std::cref(tech), std::cref(tool)}) {
+                EXPECT_EQ(sample.get().get<bool>("left"), false);
+                EXPECT_EQ(sample.get().get<bool>("right"), direction == "right");
+                EXPECT_EQ(sample.get().get<bool>("up"), direction == "up");
+            }
+            EXPECT_EQ(tech.get<bool>("special1"), keysHeld);
+            EXPECT_EQ(tech.get<bool>("primaryFire"), keysHeld);
+            EXPECT_EQ(tool.get<String>("mode"), keysHeld ? String("primary") : String("none"));
+            EXPECT_EQ(tool.get<bool>("shift"), keysHeld);
+        };
+        // The secondary's generic script runs after movement. Neither consumer should
+        // see its new command before the next tick, or inherit the old focus's input.
+        temporary->set_generic_property("sessionStep", true);
+        ASSERT_TRUE(universe.update());
+        expectInput(*temporary, "", false);
+        expectInput(*original, "", false);
+
+        auto const& focused = client->main_player();
+        focused->move_right();
+        focused->set_shifting(true);
+        focused->begin_primary_fire();
+        ASSERT_TRUE(focused->special(1));
+        ASSERT_TRUE(universe.update());
+        expectInput(*temporary, "up", false);
+        expectInput(*original, "right", true);
+        focused->end_primary_fire();
+        focused->set_shifting(false);
+        for (auto const& player : {temporary, original}) {
+            ASSERT_TRUE(player->override_tech(std::nullopt));
+            ASSERT_TRUE(player->inventory()->set_swap_slot_item({}));
+            ASSERT_TRUE(player->refresh_items());
+        }
+
         controlled = run_request(universe, Operation::Control, *id);
         ASSERT_TRUE(controlled) << controlled.error().what();
         auto skipped = storage->save_player(*temporary);

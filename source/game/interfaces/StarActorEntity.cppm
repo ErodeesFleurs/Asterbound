@@ -21,6 +21,7 @@ namespace Star {
 class ActorMovementController;
 class Npc;
 class Monster;
+class Player;
 
 class ActorEntity : public virtual MobileEntity {
 public:
@@ -30,7 +31,8 @@ public:
         std::reference_wrapper<ActorEntity> owner;
         std::reference_wrapper<ActorMovementController> movement;
         StatusController::Component status;
-        std::variant<std::monostate, std::reference_wrapper<Npc>, std::reference_wrapper<Monster>>
+        std::variant<std::monostate, std::reference_wrapper<Npc>, std::reference_wrapper<Monster>,
+                     std::reference_wrapper<Player>>
             native{};
     };
 

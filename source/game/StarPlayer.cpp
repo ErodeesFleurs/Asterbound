@@ -92,6 +92,7 @@ import star.physics_entity;
 import star.anchorable_entity;
 import star.mobile_entity;
 import star.actor_entity;
+import star.actor_system;
 import star.tool_user_entity;
 import star.lounging_entities;
 import star.chat_action;
@@ -213,7 +214,6 @@ import star.universe_client_lua_bindings;
 import star.status_controller_lua_bindings;
 import star.dance_database;
 import star.collection_database;
-import star.emote_processor;
 import star.radio_message_database;
 import star.material_database;
 import star.item_database;
@@ -236,44 +236,6 @@ import star.entity_splash;
 
 import star.algorithm;
 namespace Star {
-
-namespace {
-
-std::expected<void, StarException>
-apply_lounge_cosmetic_overrides(Root& root, JsonObject const& overrides, ArmorWearer& armor) {
-    std::shared_ptr<ItemDatabase const> itemDatabase;
-    auto apply = [&]<std::derived_from<ArmorItem> Armor>(std::string_view key, EquipmentSlot slot)
-        -> std::expected<void, StarException> {
-        auto entry = overrides.find(key);
-        if (entry == overrides.end())
-            return {};
-        if (!itemDatabase) {
-            auto acquired = root.content().get<ItemDatabase>();
-            if (!acquired)
-                return std::unexpected(std::move(acquired.error()));
-            itemDatabase = std::move(*acquired);
-        }
-        auto descriptor = ItemDescriptor::create(entry->second);
-        if (!descriptor)
-            return std::unexpected(std::move(descriptor.error()));
-        auto item = itemDatabase->item(std::move(*descriptor));
-        if (!item)
-            return std::unexpected(std::move(item.error()));
-        if (PlayerInventory::item_allowed_as_equipment(*item, slot))
-            armor.set_item(static_cast<std::uint8_t>(slot), as<Armor>(std::move(*item)));
-        return {};
-    };
-
-    if (auto result = apply.operator()<HeadArmor>("head", EquipmentSlot::HeadCosmetic); !result)
-        return result;
-    if (auto result = apply.operator()<ChestArmor>("chest", EquipmentSlot::ChestCosmetic); !result)
-        return result;
-    if (auto result = apply.operator()<LegsArmor>("legs", EquipmentSlot::LegsCosmetic); !result)
-        return result;
-    return apply.operator()<BackArmor>("back", EquipmentSlot::BackCosmetic);
-}
-
-}  // namespace
 
 std::expected<std::shared_ptr<Player>, StarException>
 Player::create(Root& root, std::shared_ptr<PlayerConfig const> config,
@@ -321,8 +283,7 @@ Player::initialize_(std::shared_ptr<PlayerConfig const> config, Uuid uuid,
     teleportTimer_ = 0.0f;
     teleportAnimationType_ = "default";
 
-    shifting_ = false;
-
+    controls_.clear();
     aimPosition_ = Vec2F();
 
     set_unique_id(uuid.hex());
@@ -917,7 +878,7 @@ ClientEntityMode Player::client_entity_mode() const {
 std::expected<void, StarException> Player::init(World& world, EntityId entityId, EntityMode mode) {
     hiddenLoopAudios_.clear();
     presentationBars_.clear();
-    controlMovementState_.reset();
+    controls_.pose.reset();
     movementAnimationState_.reset();
     movementController_->set_network_moving_direction({});
     if (auto result = Entity::init(world, entityId, mode); !result)
@@ -1111,7 +1072,7 @@ std::expected<void, StarException> Player::uninit() {
         remember(scriptedAnimator_.remove_callbacks("animationConfig"));
         remember(scriptedAnimator_.remove_callbacks("entity"));
     }
-    controlMovementState_.reset();
+    controls_.pose.reset();
     movementAnimationState_.reset();
     movementController_->set_network_moving_direction({});
     pendingAltMusic_.reset();
@@ -1329,7 +1290,8 @@ RectF Player::meta_bound_box() const {
 
 std::expected<std::optional<HitType>, StarException>
 Player::query_hit(DamageSource const& source) const {
-    if (!in_world() || is_dead() || isAdmin_ || is_teleporting() || statusController_->invulnerable())
+    if (!in_world() || is_dead() || isAdmin_ || is_teleporting() ||
+        statusController_->invulnerable())
         return std::optional<HitType>{};
     auto shieldResult = tools_->query_shield_hit(source);
     if (!shieldResult)
@@ -1611,11 +1573,11 @@ std::expected<void, StarException> Player::revive(Vec2F const& footPosition) {
 }
 
 bool Player::shifting() const {
-    return shifting_;
+    return controls_.shifting;
 }
 
 void Player::set_shifting(bool shifting) {
-    shifting_ = shifting;
+    controls_.shifting = shifting;
 }
 
 std::expected<void, StarException> Player::special(int specialKey) {
@@ -1647,32 +1609,57 @@ std::expected<void, StarException> Player::special(int specialKey) {
     return {};
 }
 
-void Player::set_move_vector(Vec2F const& vec) {
-    moveVector_ = vec;
+void Player::InputIntent::queue(MoveControlType move) {
+    pending |= static_cast<std::uint8_t>(1u << std::to_underlying(move));
 }
 
-static constexpr std::uint8_t move_control_bit(MoveControlType move) {
-    return static_cast<std::uint8_t>(1u << std::to_underlying(move));
+void Player::InputIntent::begin_tick() {
+    // Tools still need these moves after generic scripts queue the next tick.
+    // Keep any unconsumed moves from a failed turn until it succeeds.
+    for (auto mask = std::exchange(pending, 0); mask; mask &= mask - 1)
+        moves.add(static_cast<MoveControlType>(std::countr_zero(mask)));
+    pose.reset();
+}
+
+void Player::InputIntent::admit_use() {
+    // A failed, not-yet-dispatched press precedes a newer press queued in Lua.
+    if (!useReady)
+        useReady = std::exchange(usePending, false);
+}
+
+void Player::InputIntent::clear() {
+    pending = 0;
+    moves.clear();
+    axis = {};
+    shifting = false;
+    useDown = false;
+    usePending = false;
+    useReady = false;
+    pose.reset();
+}
+
+void Player::set_move_vector(Vec2F const& vec) {
+    controls_.axis = vec;
 }
 
 void Player::move_left() {
-    pendingMoves_ |= move_control_bit(MoveControlType::Left);
+    controls_.queue(MoveControlType::Left);
 }
 
 void Player::move_right() {
-    pendingMoves_ |= move_control_bit(MoveControlType::Right);
+    controls_.queue(MoveControlType::Right);
 }
 
 void Player::move_up() {
-    pendingMoves_ |= move_control_bit(MoveControlType::Up);
+    controls_.queue(MoveControlType::Up);
 }
 
 void Player::move_down() {
-    pendingMoves_ |= move_control_bit(MoveControlType::Down);
+    controls_.queue(MoveControlType::Down);
 }
 
 void Player::jump() {
-    pendingMoves_ |= move_control_bit(MoveControlType::Jump);
+    controls_.queue(MoveControlType::Jump);
 }
 
 std::expected<void, StarException> Player::drop_item() {
@@ -1935,603 +1922,7 @@ MessageResponseResult Player::receive_message(ConnectionId fromConnection, Strin
 }
 
 std::expected<void, StarException> Player::update(float dt, std::uint64_t) {
-    // Scan callbacks are synchronous. A nested tick must not run ahead of the
-    // in-flight delivery or its continuation after a world transition.
-    if (inspectionDelivery_.delivering())
-        return {};
-    auto currentWorldResult = world();
-    if (!currentWorldResult)
-        return std::unexpected(std::move(currentWorldResult.error()));
-    auto& currentWorld = currentWorldResult->get();
-    movementController_->set_timestep(dt);
-
-    // Player scripts run after movement but before the tool tick. Preserve
-    // current input for tools, and keep newly issued moves for the next tick.
-    for (auto moves = std::exchange(pendingMoves_, 0); moves != 0; moves &= moves - 1)
-        tickMoves_.add(static_cast<MoveControlType>(std::countr_zero(moves)));
-
-    if (is_master()) {
-        // Requests from postUpdate, messages before this tick, or a prior world
-        // must not outlive the generic update that actually refreshes them.
-        controlMovementState_.reset();
-        if (emoteCooldownTimer_.tick(dt))
-            emoteState_ = HumanoidEmote::Idle;
-        dance_.tick(dt);
-
-        if (chatMessageUpdated_) {
-            auto state = EmoteProcessor::detect_chat_emote(root(), chatMessage_);
-            if (!state)
-                return std::unexpected(std::move(state.error()));
-            if (*state != HumanoidEmote::Idle)
-                add_emote(*state);
-            chatMessageUpdated_ = false;
-        }
-
-        if (blinkCooldownTimer_.tick(dt)) {
-            auto const& range = config_->blinkInterval;
-            auto blinkIntervalResult = root().random().uniform_float(range[0], range[1]);
-            if (!blinkIntervalResult)
-                return std::unexpected(std::move(blinkIntervalResult.error()));
-            auto blinkInterval = std::move(*blinkIntervalResult);
-            blinkCooldownTimer_ = GameTimer(blinkInterval);
-            auto loungeAnchor = as<LoungeAnchor>(movementController_->entity_anchor());
-            if (emoteState_ == HumanoidEmote::Idle && (!loungeAnchor || !loungeAnchor->emote))
-                add_emote(HumanoidEmote::Blink);
-        }
-
-        lastDamagedOtherTimer_ += dt;
-
-        if (movementController_->zero_g())
-            movementController_->control_parameters(config_->zeroGMovementParameters);
-
-        if (is_teleporting()) {
-            teleportTimer_ -= dt;
-            if (teleportTimer_ <= 0 && state_ == State::TeleportIn) {
-                state_ = State::Idle;
-                {
-                    if (auto result = effectsAnimator_->burst_particle_emitter(
-                            teleportAnimationType_ + "Burst");
-                        !result)
-                        return std::unexpected(std::move(result.error()));
-                }
-            }
-        }
-
-        if (!is_teleporting()) {
-            {
-                if (auto result = process_controls_(); !result)
-                    return std::unexpected(std::move(result.error()));
-            }
-
-            {
-                if (auto result = questManager_->update(dt); !result)
-                    return std::unexpected(std::move(result.error()));
-            }
-            {
-                if (auto result = companions_->update(dt); !result)
-                    return std::unexpected(std::move(result.error()));
-            }
-            {
-                if (auto result = deployment_->update(dt, position()); !result)
-                    return std::unexpected(std::move(result.error()));
-            }
-
-            // Keep the existing input cutoff. A failed eligible edge retries before
-            // a newer press queued by a callback after this point.
-            if (!useEdgeReady_)
-                useEdgeReady_ = std::exchange(useEdgePending_, false);
-
-            {
-                if (auto result = inventory_->cleanup(); !result)
-                    return std::unexpected(std::move(result.error()));
-            }
-            {
-                if (auto result = refresh_equipment(); !result)
-                    return std::unexpected(std::move(result.error()));
-            }
-
-            auto conflictingAnchorResult = in_conflicting_lounge_anchor();
-            if (!conflictingAnchorResult)
-                return std::unexpected(std::move(conflictingAnchorResult.error()));
-            auto conflictingAnchor = std::move(*conflictingAnchorResult);
-            if (conflictingAnchor) {
-                if (auto result = movementController_->reset_anchor_state(); !result)
-                    return std::unexpected(std::move(result.error()));
-            }
-
-            if (state_ == State::Lounge) {
-                if (auto loungeAnchor = as<LoungeAnchor>(movementController_->entity_anchor())) {
-                    {
-                        if (auto result = statusController_
-                                              ->set_persistent_effects("lounging",
-                                                                       loungeAnchor->statusEffects);
-                            !result)
-                            return std::unexpected(std::move(result.error()));
-                    }
-                    {
-                        if (auto result = add_effect_emitters(loungeAnchor->effectEmitters);
-                            !result)
-                            return std::unexpected(std::move(result.error()));
-                    }
-                    if (loungeAnchor->emote) {
-                        if (auto result = request_emote(*loungeAnchor->emote); !result)
-                            return std::unexpected(std::move(result.error()));
-                    }
-
-                    // Equipment refresh has already restored inventory cosmetics for this tick.
-                    auto const& overrides = loungeAnchor->armorCosmeticOverrides;
-                    if (!overrides.empty()) {
-                        if (auto result =
-                                apply_lounge_cosmetic_overrides(root(), overrides, *armor_);
-                            !result)
-                            return std::unexpected(std::move(result.error()));
-                    }
-                } else {
-                    state_ = State::Idle;
-                    {
-                        if (auto result = movementController_->reset_anchor_state(); !result)
-                            return std::unexpected(std::move(result.error()));
-                    }
-                }
-            } else {
-                {
-                    if (auto result = movementController_->reset_anchor_state(); !result)
-                        return std::unexpected(std::move(result.error()));
-                }
-                {
-                    if (auto result = statusController_->set_persistent_effects("lounging", {});
-                        !result)
-                        return std::unexpected(std::move(result.error()));
-                }
-            }
-
-            if (!force_nude()) {
-                if (auto result = armor_->effects(*effectEmitter_); !result)
-                    return std::unexpected(std::move(result.error()));
-            }
-
-            {
-                if (auto result = tools_->effects(*effectEmitter_); !result)
-                    return std::unexpected(std::move(result.error()));
-            }
-
-            auto aimRelative =
-                currentWorld.geometry()
-                    .diff(aimPosition_, position());  // dumb, but due to how things are ordered
-            {
-                if (auto result = movementController_->tick_master(dt); !result)
-                    return std::unexpected(std::move(result.error()));
-            }
-            aimPosition_ = position() + aimRelative;  // it's gonna have to be like this for now
-
-            {
-                if (auto result = techController_->tick_master(dt); !result)
-                    return std::unexpected(std::move(result.error()));
-            }
-
-            for (auto&& p : genericScriptContexts_) {
-                if (auto result = p.second->update(p.second->update_dt(dt)); !result)
-                    return std::unexpected(std::move(result.error()));
-            }
-
-            if (useEdgeReady_) {
-                auto anchor = as<LoungeAnchor>(movementController_->entity_anchor());
-                bool toolAvailable = can_use_tool();
-                if (anchor && (!toolAvailable || anchor->controllable)) {
-                    if (auto result = movementController_->reset_anchor_state(); !result)
-                        return std::unexpected(std::move(result.error()));
-                } else if (toolAvailable) {
-                    auto target = best_interaction_entity(true);
-                    if (!target)
-                        return std::unexpected(std::move(target.error()));
-                    if (*target) {
-                        if (auto result = dispatch_use_interaction_(*target); !result)
-                            return std::unexpected(std::move(result.error()));
-                    }
-                }
-                useEdgeReady_ = false;
-            }
-
-            if (auto result =
-                    synchronize_equipment_status_effects(*armor_, *tools_, *statusController_);
-                !result)
-                return std::unexpected(std::move(result.error()));
-
-            if (auto result = techController_->sync_equipped_tech(techs_.equipped_techs()); !result)
-                return std::unexpected(std::move(result.error()));
-
-            if (!is_dead()) {
-                if (auto result = statusController_->tick_master(dt); !result)
-                    return std::unexpected(std::move(result.error()));
-            }
-
-            if (!modeConfig_.hunger) {
-                if (auto result = statusController_->reset_resource("food"); !result)
-                    return std::unexpected(std::move(result.error()));
-            }
-
-            if (!(statusController_->actor_resource(StatusController::ActorResource::Food) > 0.f)) {
-                if (auto result =
-                        statusController_->set_persistent_effects("hunger",
-                                                                  config_->foodEmptyStatusEffects);
-                    !result)
-                    return std::unexpected(std::move(result.error()));
-            } else {
-                auto foodResult = statusController_->resource_percentage("food");
-                if (!foodResult)
-                    return std::unexpected(std::move(foodResult.error()));
-                auto food = std::move(*foodResult);
-                if (food.value_or(0.0f) <= config_->foodLowThreshold) {
-                    if (auto result =
-                            statusController_
-                                ->set_persistent_effects("hunger", config_->foodLowStatusEffects);
-                        !result)
-                        return std::unexpected(std::move(result.error()));
-                } else {
-                    if (auto result = statusController_->set_persistent_effects("hunger", {});
-                        !result)
-                        return std::unexpected(std::move(result.error()));
-                }
-            }
-
-            auto retained = delayedRadioMessages_.begin();
-            auto const end = delayedRadioMessages_.end();
-            for (auto entry = retained; entry != end; ++entry) {
-                auto& [timer, message] = *entry;
-                if (timer.tick(dt)) {
-                    enqueue_radio_message_(std::move(message));
-                } else {
-                    if (retained != entry)
-                        *retained = std::move(*entry);
-                    ++retained;
-                }
-            }
-            if (retained != end)
-                delayedRadioMessages_.erase(retained, end);
-        }
-
-        if (isAdmin_) {
-            {
-                if (auto result = statusController_->reset_resource("health"); !result)
-                    return std::unexpected(std::move(result.error()));
-            }
-            {
-                if (auto result = statusController_->reset_resource("energy"); !result)
-                    return std::unexpected(std::move(result.error()));
-            }
-            {
-                if (auto result = statusController_->reset_resource("food"); !result)
-                    return std::unexpected(std::move(result.error()));
-            }
-            {
-                if (auto result = statusController_->reset_resource("breath"); !result)
-                    return std::unexpected(std::move(result.error()));
-            }
-        }
-
-        log_.add_play_time(root().timing().time_step());
-
-        if (ageItemsTimer_.wrap_tick(dt)) {
-            auto itemDatabaseResult = root().content().get<ItemDatabase>();
-            if (!itemDatabaseResult)
-                return std::unexpected(std::move(itemDatabaseResult.error()));
-            auto itemDatabase = std::move(*itemDatabaseResult);
-            if (auto result = inventory_->for_each_item(
-                    [&](InventorySlot const&,
-                        std::shared_ptr<Item>& item) -> std::expected<void, StarException> {
-                        if (auto result = itemDatabase->age_item(item, ageItemsTimer_.duration);
-                            !result)
-                            return std::unexpected(std::move(result.error()));
-                        return {};
-                    });
-                !result)
-                return std::unexpected(std::move(result.error()));
-        }
-
-        auto scans = inspectionDelivery_.deliver(
-            [&](InspectionTool::ScanEvent const& event) -> std::expected<void, StarException> {
-                auto dispatched =
-                    questManager_->receive_message("objectScanned", true,
-                                                   {event.objectName, event.entityId});
-                if (!dispatched)
-                    return std::unexpected(std::move(dispatched.error()));
-                return {};
-            },
-            [&](String const& name) { log_.add_scanned_object(name); },
-            [&](String const& message) {
-                return add_chat_message(message,
-                                        JsonObject{
-                                            {"message",
-                                             JsonObject{{"context",
-                                                         JsonObject{{"mode", "RadioMessage"}}},
-                                                        {"fromConnection",
-                                                         currentWorld.connection()},
-                                                        {"text", message}}}});
-            });
-        if (!scans)
-            return std::unexpected(std::move(scans.error()));
-        if (!*scans)
-            return {};
-
-        auto interestingObjects = questManager_->interesting_objects();
-        if (!interestingObjects)
-            return std::unexpected(std::move(interestingObjects.error()));
-        interestingObjects_ = std::move(*interestingObjects);
-
-    } else {
-        {
-            if (auto result = netGroup_.tick_net_interpolation(dt); !result)
-                return std::unexpected(std::move(result.error()));
-        }
-        {
-            if (auto result = movementController_->tick_slave(dt); !result)
-                return std::unexpected(std::move(result.error()));
-        }
-        {
-            if (auto result = techController_->tick_slave(dt); !result)
-                return std::unexpected(std::move(result.error()));
-        }
-        {
-            if (auto result = statusController_->tick_slave(dt); !result)
-                return std::unexpected(std::move(result.error()));
-        }
-    }
-
-    update_movement_animation_state_();
-
-    humanoid()->set_rotation(movementController_->rotation());
-
-    bool suppressedItems = !can_use_tool();
-
-    auto loungeAnchor = as<LoungeAnchor>(movementController_->entity_anchor());
-    if (loungeAnchor && loungeAnchor->dance) {
-        if (auto result = humanoid()->set_dance(*loungeAnchor->dance); !result)
-            return std::unexpected(std::move(result.error()));
-    } else if (dance_.name) {
-        if (auto result = humanoid()->set_dance(dance_.name); !result)
-            return std::unexpected(std::move(result.error()));
-    } else {
-        bool clearDance =
-            !suppressedItems && (tools_->primary_hand_item() || tools_->alt_hand_item());
-        if (!clearDance) {
-            auto cyclicOrEnded = humanoid()->dance_cyclic_or_ended();
-            if (!cyclicOrEnded)
-                return std::unexpected(std::move(cyclicOrEnded.error()));
-            clearDance = *cyclicOrEnded || movementController_->running();
-        }
-        if (clearDance) {
-            if (auto result = humanoid()->set_dance({}); !result)
-                return std::unexpected(std::move(result.error()));
-        }
-    }
-    bool isClient = currentWorld.is_client();
-
-    tools_->suppress_items(suppressedItems);
-    {
-        auto result = tools_->tick(dt, shifting_, tickMoves_);
-        // Take ownership before a later equipment refresh can detach either tool.
-        if (is_master()) {
-            for (auto const& tool : {tools_->primary_hand_item(), tools_->alt_hand_item()})
-                if (auto scanner = as<InspectionTool>(tool))
-                    inspectionDelivery_.append(scanner->take_inspection_results());
-        }
-        if (!result)
-            return std::unexpected(std::move(result.error()));
-    }
-
-    Direction facingDirection = movementController_->facing_direction();
-
-    auto overrideFacingDirectionResult =
-        tools_->setup_humanoid_hand_items(*humanoid(), position(), aimPosition_);
-    if (!overrideFacingDirectionResult)
-        return std::unexpected(std::move(overrideFacingDirectionResult.error()));
-    auto overrideFacingDirection = std::move(*overrideFacingDirectionResult);
-    if (!lounging_in() && overrideFacingDirection)
-        movementController_->control_face(facingDirection = *overrideFacingDirection);
-
-    humanoid()->set_facing_direction(facingDirection);
-    Direction movingDirection = movementController_->moving_direction();
-    if (movementAnimationState_) {
-        auto tangent = Vec2F::with_angle(movementController_->rotation());
-        auto velocity = movementController_->velocity();
-        float tangentVelocity = velocity.x() * tangent.x() + velocity.y() * tangent.y();
-        movingDirection = tangentVelocity == 0.f  ? facingDirection
-                          : tangentVelocity < 0.f ? Direction::Left
-                                                  : Direction::Right;
-    }
-    if (is_master())
-        movementController_->set_network_moving_direction(
-            movementAnimationState_ ? std::optional(movingDirection) : std::nullopt);
-    if (auto result = humanoid()->set_moving_backwards(facingDirection != movingDirection); !result)
-        return std::unexpected(std::move(result.error()));
-
-    {
-        if (auto result = refresh_humanoid(); !result)
-            return std::unexpected(std::move(result.error()));
-    }
-
-    auto scale = Mat3F::scaling(Vec2F(facingDirection == Direction::Right ? 1.f : -1.f, 1.f));
-    {
-        if (auto result = effectsAnimator_->set_transformation_group("flip", scale); !result)
-            return std::unexpected(std::move(result.error()));
-    }
-
-    if (state_ == State::Walk || state_ == State::Run) {
-        if ((footstepTimer_ += dt) > config_->footstepTiming) {
-            footstepPending_ = true;
-            footstepTimer_ = 0.0;
-        }
-    }
-
-    if (isClient) {
-        {
-            if (auto result = effectsAnimator_->update(dt, std::ref(effectsAnimatorDynamicTarget_));
-                !result)
-                return std::unexpected(std::move(result.error()));
-        }
-        effectsAnimatorDynamicTarget_.update_position(position() +
-                                                      techController_->parent_offset());
-    } else {
-        {
-            if (auto result = effectsAnimator_->update(dt, std::nullopt); !result)
-                return std::unexpected(std::move(result.error()));
-        }
-    }
-
-    if (!is_teleporting()) {
-        if (auto result = process_state_changes_(dt); !result)
-            return std::unexpected(std::move(result.error()));
-    }
-
-    auto damageSourcesResult = tools_->damage_sources();
-    if (!damageSourcesResult)
-        return std::unexpected(std::move(damageSourcesResult.error()));
-    auto damageSources = std::move(*damageSourcesResult);
-    damageSources_ = std::move(damageSources);
-    for (auto& damageSource : damageSources_) {
-        damageSource.sourceEntityId = entity_id();
-        damageSource.team = get_team();
-    }
-
-    {
-        if (auto result = songbook_->update(*entity_mode(), currentWorld); !result)
-            return std::unexpected(std::move(result.error()));
-    }
-
-    effectEmitter_->set_source_position("normal", position());
-    auto mouthOffsetResult = mouth_offset(true);
-    if (!mouthOffsetResult)
-        return std::unexpected(std::move(mouthOffsetResult.error()));
-    auto mouthOffset = std::move(*mouthOffsetResult);
-    effectEmitter_->set_source_position("mouth", mouthOffset + position());
-    auto feetOffsetResult = feet_offset();
-    if (!feetOffsetResult)
-        return std::unexpected(std::move(feetOffsetResult.error()));
-    auto feetOffset = std::move(*feetOffsetResult);
-    effectEmitter_->set_source_position("feet", feetOffset + position());
-    auto headArmorOffsetResult = head_armor_offset();
-    if (!headArmorOffsetResult)
-        return std::unexpected(std::move(headArmorOffsetResult.error()));
-    auto headArmorOffset = std::move(*headArmorOffsetResult);
-    effectEmitter_->set_source_position("headArmor", headArmorOffset + position());
-    auto chestArmorOffsetResult = chest_armor_offset();
-    if (!chestArmorOffsetResult)
-        return std::unexpected(std::move(chestArmorOffsetResult.error()));
-    auto chestArmorOffset = std::move(*chestArmorOffsetResult);
-    effectEmitter_->set_source_position("chestArmor", chestArmorOffset + position());
-    auto legsArmorOffsetResult = legs_armor_offset();
-    if (!legsArmorOffsetResult)
-        return std::unexpected(std::move(legsArmorOffsetResult.error()));
-    auto legsArmorOffset = std::move(*legsArmorOffsetResult);
-    effectEmitter_->set_source_position("legsArmor", legsArmorOffset + position());
-    auto backArmorOffsetResult = back_armor_offset();
-    if (!backArmorOffsetResult)
-        return std::unexpected(std::move(backArmorOffsetResult.error()));
-    auto backArmorOffset = std::move(*backArmorOffsetResult);
-    effectEmitter_->set_source_position("backArmor", backArmorOffset + position());
-
-    auto primaryOffsetResult = hand_position(ToolHand::Primary);
-    if (!primaryOffsetResult)
-        return std::unexpected(std::move(primaryOffsetResult.error()));
-    auto primaryOffset = std::move(*primaryOffsetResult);
-    effectEmitter_->set_source_position("primary", primaryOffset + position());
-    auto altOffsetResult = hand_position(ToolHand::Alt);
-    if (!altOffsetResult)
-        return std::unexpected(std::move(altOffsetResult.error()));
-    auto altOffset = std::move(*altOffsetResult);
-    effectEmitter_->set_source_position("alt", altOffset + position());
-
-    effectEmitter_->set_direction(facingDirection);
-
-    {
-        if (auto result = effectEmitter_->tick(dt, *entity_mode()); !result)
-            return std::unexpected(std::move(result.error()));
-    }
-
-    if (isClient) {
-        bool calculateHeadRotation = is_master();
-        if (!calculateHeadRotation) {
-            auto headRotationPropertyResult = get_secret_property("humanoid.headRotation");
-            if (!headRotationPropertyResult)
-                return std::unexpected(std::move(headRotationPropertyResult.error()));
-            auto headRotationProperty = std::move(*headRotationPropertyResult);
-            if (headRotationProperty.is_type(Json::Type::Float)) {
-                auto rotationResult = headRotationProperty.as<float>();
-                if (!rotationResult)
-                    return std::unexpected(std::move(rotationResult.error()));
-                auto rotation = std::move(*rotationResult);
-                humanoid()->set_head_rotation(rotation);
-            } else
-                calculateHeadRotation = true;
-        }
-        if (calculateHeadRotation) {  // master or not an OpenStarbound player
-            float headRotation = 0.f;
-            auto headRotationEnabled = root().humanoid_head_rotation_enabled();
-            if (!headRotationEnabled)
-                return std::unexpected(std::move(headRotationEnabled.error()));
-            if (*headRotationEnabled &&
-                (humanoid()->hand_holding_item(ToolHand::Primary) ||
-                 humanoid()->hand_holding_item(ToolHand::Alt) || humanoid()->dance())) {
-                auto primary = tools_->primary_hand_item();
-                auto alt = tools_->alt_hand_item();
-                String const disableFlag = "disableHeadRotation";
-                auto statusFlag = statusController_->status_property(disableFlag);
-                bool disabled = false;
-                if (statusFlag.is_type(Json::Type::Bool)) {
-                    auto flagResult = statusFlag.as<bool>();
-                    if (!flagResult)
-                        return std::unexpected(std::move(flagResult.error()));
-                    auto flag = std::move(*flagResult);
-                    disabled = flag;
-                }
-                if (!disabled && primary) {
-                    auto flagResult = primary->instance_value(disableFlag);
-                    if (!flagResult)
-                        return std::unexpected(std::move(flagResult.error()));
-                    auto flag = std::move(*flagResult);
-                    disabled = bool(flag);
-                }
-                if (!disabled && alt) {
-                    auto flagResult = alt->instance_value(disableFlag);
-                    if (!flagResult)
-                        return std::unexpected(std::move(flagResult.error()));
-                    auto flag = std::move(*flagResult);
-                    disabled = bool(flag);
-                }
-                if (!disabled) {
-                    auto mouthResult = mouth_position();
-                    if (!mouthResult)
-                        return std::unexpected(std::move(mouthResult.error()));
-                    auto mouth = std::move(*mouthResult);
-                    auto diff = currentWorld.geometry().diff(aimPosition_, mouth);
-                    diff.set_x(std::fabsf(diff.x()));
-                    headRotation =
-                        diff.angle() * .25f * numerical_direction(humanoid()->facing_direction());
-                }
-            }
-            humanoid()->set_head_rotation(headRotation);
-            if (is_master()) {
-                if (auto result = set_secret_property("humanoid.headRotation", headRotation);
-                    !result)
-                    return std::unexpected(std::move(result.error()));
-            }
-        }
-    }
-
-    if (is_master()) {
-        for (auto&& p : genericScriptContexts_) {
-            if (auto result = p.second->invoke("postUpdate"); !result)
-                return std::unexpected(std::move(result.error()));
-        }
-    }
-
-    tickMoves_.clear();
-
-    if (isClient)
-        root().spatial_logger().log_poly("world", movementController_->collision_body(),
-                                         is_master() ? Color::PALETTE_ORANGE.to_rgba()
-                                                     : Color::PALETTE_YELLOW.to_rgba());
-    return {};
+    return ActorSystem::update(*this, dt);
 }
 
 float Player::time_since_last_gave_damage() const {
@@ -2694,7 +2085,7 @@ std::expected<void, StarException> Player::render(RenderCallback& renderCallback
         if (auto result = renderCallback.add_overhead_bars(presentationBars_, position()); !result)
             return std::unexpected(std::move(result.error()));
     }
-    if (auto result = tools_->render(renderCallback, shifting_, layer); !result)
+    if (auto result = tools_->render(renderCallback, controls_.shifting, layer); !result)
         return std::unexpected(std::move(result.error()));
     if (is_master())
         return deployment_->render(renderCallback, position());
@@ -3190,7 +2581,7 @@ Player::dispatch_use_interaction_(std::shared_ptr<InteractiveEntity> const& enti
     bool questIntercepted = false;
     for (auto const& quest : questManager_->list_active_quests()) {
         // A quest can act even if its interaction hook declines or returns an error.
-        useEdgeReady_ = false;
+        controls_.useReady = false;
         auto intercepted = quest->interact_with_entity(entity->entity_id());
         if (!intercepted)
             return std::unexpected(std::move(intercepted.error()));
@@ -3207,7 +2598,7 @@ Player::dispatch_use_interaction_(std::shared_ptr<InteractiveEntity> const& enti
         if (auto quest = questManager_->turn_in_quest(questId)) {
             if (auto result = quest->set_entity_parameter("questReceiver", entity); !result)
                 return std::unexpected(std::move(result.error()));
-            useEdgeReady_ = false;
+            controls_.useReady = false;
             if (auto result = quest->complete(); !result)
                 return std::unexpected(std::move(result.error()));
             anyTurnedIn = true;
@@ -3228,7 +2619,7 @@ Player::dispatch_use_interaction_(std::shared_ptr<InteractiveEntity> const& enti
                 (*quest)->set_server_uuid(client_context()->server_uuid());
                 if (auto result = (*quest)->set_entity_parameter("questGiver", entity); !result)
                     return std::unexpected(std::move(result.error()));
-                useEdgeReady_ = false;
+                controls_.useReady = false;
                 return questManager_->offer(*quest);
             }
         }
@@ -3237,7 +2628,7 @@ Player::dispatch_use_interaction_(std::shared_ptr<InteractiveEntity> const& enti
     if (!currentWorld)
         return std::unexpected(std::move(currentWorld.error()));
     // The world may deliver synchronously and return a handler error afterward.
-    useEdgeReady_ = false;
+    controls_.useReady = false;
     auto action = currentWorld->get().interact(
         InteractRequest{entity_id(), position(), entity->entity_id(), aimPosition_});
     if (!action)
@@ -3322,13 +2713,13 @@ void Player::end_alt_fire() {
 }
 
 void Player::begin_trigger() {
-    if (!useDown_)
-        useEdgePending_ = true;
-    useDown_ = true;
+    if (!controls_.useDown)
+        controls_.usePending = true;
+    controls_.useDown = true;
 }
 
 void Player::end_trigger() {
-    useDown_ = false;
+    controls_.useDown = false;
 }
 
 void Player::clear_local_controls() {
@@ -3336,14 +2727,8 @@ void Player::clear_local_controls() {
     techController_->end_alt_fire();
     // A focus loss or handoff is not a release that can fire a charged tool.
     tools_->cancel_firing();
-    end_trigger();
-    useEdgePending_ = false;
-    useEdgeReady_ = false;
     techController_->reset_moves();
-    pendingMoves_ = 0;
-    tickMoves_.clear();
-    moveVector_ = {};
-    shifting_ = false;
+    controls_.clear();
     pendingInteractActions_.clear();
     pendingWarp_.reset();
 }
@@ -3621,390 +3006,36 @@ std::expected<void, StarException> Player::disable_interpolation() {
     return netGroup_.disable_net_interpolation();
 }
 
-std::expected<void, StarException> Player::process_controls_() {
-    auto currentWorldResult = world();
-    if (!currentWorldResult)
-        return std::unexpected(std::move(currentWorldResult.error()));
-    auto& currentWorld = currentWorldResult->get();
-    bool run = !shifting_ && !statusController_->stat_positive("encumberance");
-
-    bool useMoveVector = moveVector_.x() != 0.0f;
-    if (useMoveVector) {
-        for (auto move : tickMoves_) {
-            if (move == MoveControlType::Left || move == MoveControlType::Right) {
-                useMoveVector = false;
-                break;
-            }
-        }
-    }
-
-    if (useMoveVector) {
-        tickMoves_.insert(moveVector_.x() < 0.0f ? MoveControlType::Left : MoveControlType::Right);
-        movementController_->set_move_speed_multiplier(
-            std::clamp(std::abs(moveVector_.x()), 0.0f, 1.0f));
-    } else
-        movementController_->set_move_speed_multiplier(1.0f);
-
-    if (auto fireableMain = as<FireableItem>(tools_->primary_hand_item())) {
-        if (fireableMain->in_use() && fireableMain->walk_while_firing())
-            run = false;
-    }
-
-    if (auto fireableAlt = as<FireableItem>(tools_->alt_hand_item())) {
-        if (fireableAlt->in_use() && fireableAlt->walk_while_firing())
-            run = false;
-    }
-
-    bool move = true;
-
-    if (auto fireableMain = as<FireableItem>(tools_->primary_hand_item())) {
-        if (fireableMain->in_use() && fireableMain->stop_while_firing())
-            move = false;
-    }
-
-    if (auto fireableAlt = as<FireableItem>(tools_->alt_hand_item())) {
-        if (fireableAlt->in_use() && fireableAlt->stop_while_firing())
-            move = false;
-    }
-
-    auto loungeAnchor = as<LoungeAnchor>(movementController_->entity_anchor());
-    if (loungeAnchor && loungeAnchor->controllable) {
-        auto anchorState = movementController_->anchor_state();
-        if (!anchorState)
-            return std::unexpected(PlayerException("Player lounge anchor has no anchor state"));
-        if (auto loungeableEntity = currentWorld.get<LoungeableEntity>(anchorState->entityId)) {
-            for (auto move : tickMoves_) {
-                if (move == MoveControlType::Up) {
-                    if (auto result = loungeableEntity->lounge_control(anchorState->positionIndex,
-                                                                       LoungeControl::Up);
-                        !result)
-                        return std::unexpected(std::move(result.error()));
-                } else if (move == MoveControlType::Down) {
-                    if (auto result = loungeableEntity->lounge_control(anchorState->positionIndex,
-                                                                       LoungeControl::Down);
-                        !result)
-                        return std::unexpected(std::move(result.error()));
-                } else if (move == MoveControlType::Left) {
-                    if (auto result = loungeableEntity->lounge_control(anchorState->positionIndex,
-                                                                       LoungeControl::Left);
-                        !result)
-                        return std::unexpected(std::move(result.error()));
-                } else if (move == MoveControlType::Right) {
-                    if (auto result = loungeableEntity->lounge_control(anchorState->positionIndex,
-                                                                       LoungeControl::Right);
-                        !result)
-                        return std::unexpected(std::move(result.error()));
-                } else if (move == MoveControlType::Jump) {
-                    if (auto result = loungeableEntity->lounge_control(anchorState->positionIndex,
-                                                                       LoungeControl::Jump);
-                        !result)
-                        return std::unexpected(std::move(result.error()));
-                }
-            }
-            if (tools_->firing_primary()) {
-                if (auto result = loungeableEntity->lounge_control(anchorState->positionIndex,
-                                                                   LoungeControl::PrimaryFire);
-                    !result)
-                    return std::unexpected(std::move(result.error()));
-            }
-            if (tools_->firing_alt()) {
-                if (auto result = loungeableEntity->lounge_control(anchorState->positionIndex,
-                                                                   LoungeControl::AltFire);
-                    !result)
-                    return std::unexpected(std::move(result.error()));
-            }
-            if (shifting_) {
-                if (auto result = loungeableEntity->lounge_control(anchorState->positionIndex,
-                                                                   LoungeControl::Walk);
-                    !result)
-                    return std::unexpected(std::move(result.error()));
-            }
-            {
-                if (auto result =
-                        loungeableEntity->lounge_aim(anchorState->positionIndex, aimPosition_);
-                    !result)
-                    return std::unexpected(std::move(result.error()));
-            }
-        }
-        move = false;
-    }
-
-    techController_->set_should_run(run);
-
-    if (move) {
-        for (auto move : tickMoves_) {
-            switch (move) {
-                case MoveControlType::Right:
-                    techController_->move_right();
-                    break;
-                case MoveControlType::Left:
-                    techController_->move_left();
-                    break;
-                case MoveControlType::Up:
-                    techController_->move_up();
-                    break;
-                case MoveControlType::Down:
-                    techController_->move_down();
-                    break;
-                case MoveControlType::Jump:
-                    techController_->jump();
-                    break;
-            }
-        }
-    }
-
-    if (state_ == State::Lounge && !tickMoves_.empty() && move) {
-        if (auto result = stop_lounging(); !result)
-            return std::unexpected(std::move(result.error()));
-    }
-    return {};
-}
-
 std::expected<void, StarException>
 Player::control_movement_state(std::optional<String> const& state) {
     if (!state) {
-        controlMovementState_.reset();
+        controls_.pose.reset();
         return {};
     }
-    Humanoid::State parsed;
+    State parsed;
     if (*state == "idle")
-        parsed = Humanoid::Idle;
+        parsed = State::Idle;
     else if (*state == "walk")
-        parsed = Humanoid::Walk;
+        parsed = State::Walk;
     else if (*state == "run")
-        parsed = Humanoid::Run;
+        parsed = State::Run;
     else if (*state == "jump")
-        parsed = Humanoid::Jump;
+        parsed = State::Jump;
     else if (*state == "fall")
-        parsed = Humanoid::Fall;
+        parsed = State::Fall;
     else if (*state == "duck")
-        parsed = Humanoid::Duck;
+        parsed = State::Crouch;
     else
         return std::unexpected(
             PlayerException("Movement state must be idle, walk, run, jump, fall, duck, or nil"));
     if (in_world() && is_master())
-        controlMovementState_ = parsed;
+        controls_.pose = parsed;
     return {};
 }
 
-void Player::update_movement_animation_state_() {
-    movementAnimationState_ = is_master() ? controlMovementState_ : std::nullopt;
-    if (is_dead() || is_teleporting() || state_ == State::Lounge ||
-        movementController_->entity_anchor() || techController_->parent_state())
-        movementAnimationState_.reset();
-}
-
-std::expected<void, StarException> Player::process_state_changes_(float dt) {
-    auto currentWorldResult = world();
-    if (!currentWorldResult)
-        return std::unexpected(std::move(currentWorldResult.error()));
-    auto& currentWorld = currentWorldResult->get();
-    if (is_master()) {
-
-        // Set the current player state based on what movement controller tells us
-        // we're doing and do some state transition logic
-        State oldState = state_;
-
-        if (movementController_->zero_g()) {
-            if (movementController_->flying())
-                state_ = State::Swim;
-            else if (state_ != State::Lounge)
-                state_ = State::SwimIdle;
-        } else if (movementController_->ground_movement()) {
-            if (movementController_->running()) {
-                state_ = State::Run;
-            } else if (movementController_->walking()) {
-                state_ = State::Walk;
-            } else if (movementController_->crouching()) {
-                state_ = State::Crouch;
-            } else {
-                if (state_ != State::Lounge)
-                    state_ = State::Idle;
-            }
-        } else if (movementController_->liquid_movement()) {
-            if (movementController_->jumping()) {
-                state_ = State::Swim;
-            } else {
-                if (state_ != State::Lounge)
-                    state_ = State::SwimIdle;
-            }
-        } else {
-            if (movementController_->jumping()) {
-                state_ = State::Jump;
-            } else {
-                if (movementController_->falling()) {
-                    state_ = State::Fall;
-                }
-                if (movementController_->velocity()[1] > 0) {
-                    if (state_ != State::Lounge)
-                        state_ = State::Jump;
-                }
-            }
-        }
-
-        if (moveVector_.x() != 0.0f && (state_ == State::Run))
-            state_ = std::abs(moveVector_.x()) > 0.5f ? State::Run : State::Walk;
-
-        if (state_ == State::Jump && (oldState == State::Idle || oldState == State::Run ||
-                                      oldState == State::Walk || oldState == State::Crouch)) {
-            if (auto result = effectsAnimator_->burst_particle_emitter("jump"); !result)
-                return std::unexpected(std::move(result.error()));
-        }
-
-        if (!movementController_->is_null_colliding()) {
-            if (oldState == State::Fall && oldState != state_ && state_ != State::Swim &&
-                state_ != State::SwimIdle && state_ != State::Jump) {
-                {
-                    if (auto result = effectsAnimator_->burst_particle_emitter("landing"); !result)
-                        return std::unexpected(std::move(result.error()));
-                }
-                landedNetState_.trigger();
-                landingNoisePending_ = true;
-            }
-        }
-    }
-    if (auto result = update_humanoid_directives_(); !result)
-        return std::unexpected(std::move(result.error()));
-    if (currentWorld.is_client()) {
-        {
-            if (auto result = humanoid()->animate(dt, std::ref(humanoidDynamicTarget_)); !result)
-                return std::unexpected(std::move(result.error()));
-        }
-        humanoidDynamicTarget_.update_position(position() + (techController_->parent_offset()));
-    } else {
-        {
-            if (auto result = humanoid()->animate(dt, {}); !result)
-                return std::unexpected(std::move(result.error()));
-        }
-    }
-    if (auto result = recover_lua_script_error(scriptedAnimator_.update()); !result)
-        return std::unexpected(std::move(result.error()));
-
-    if (auto techState = techController_->parent_state()) {
-        if (techState == TechController::ParentState::Stand) {
-            {
-                if (auto result = humanoid()->set_state(Humanoid::Idle); !result)
-                    return std::unexpected(std::move(result.error()));
-            }
-        } else if (techState == TechController::ParentState::Fly) {
-            {
-                if (auto result = humanoid()->set_state(Humanoid::Jump); !result)
-                    return std::unexpected(std::move(result.error()));
-            }
-        } else if (techState == TechController::ParentState::Fall) {
-            {
-                if (auto result = humanoid()->set_state(Humanoid::Fall); !result)
-                    return std::unexpected(std::move(result.error()));
-            }
-        } else if (techState == TechController::ParentState::Sit) {
-            {
-                if (auto result = humanoid()->set_state(Humanoid::Sit); !result)
-                    return std::unexpected(std::move(result.error()));
-            }
-        } else if (techState == TechController::ParentState::Lay) {
-            {
-                if (auto result = humanoid()->set_state(Humanoid::Lay); !result)
-                    return std::unexpected(std::move(result.error()));
-            }
-        } else if (techState == TechController::ParentState::Duck) {
-            {
-                if (auto result = humanoid()->set_state(Humanoid::Duck); !result)
-                    return std::unexpected(std::move(result.error()));
-            }
-        } else if (techState == TechController::ParentState::Walk) {
-            {
-                if (auto result = humanoid()->set_state(Humanoid::Walk); !result)
-                    return std::unexpected(std::move(result.error()));
-            }
-        } else if (techState == TechController::ParentState::Run) {
-            {
-                if (auto result = humanoid()->set_state(Humanoid::Run); !result)
-                    return std::unexpected(std::move(result.error()));
-            }
-        } else if (techState == TechController::ParentState::Swim) {
-            {
-                if (auto result = humanoid()->set_state(Humanoid::Swim); !result)
-                    return std::unexpected(std::move(result.error()));
-            }
-        } else if (techState == TechController::ParentState::SwimIdle) {
-            {
-                if (auto result = humanoid()->set_state(Humanoid::SwimIdle); !result)
-                    return std::unexpected(std::move(result.error()));
-            }
-        }
-    } else if (movementAnimationState_) {
-        if (auto result = humanoid()->set_state(*movementAnimationState_); !result)
-            return std::unexpected(std::move(result.error()));
-    } else {
-        auto loungeAnchor = as<LoungeAnchor>(movementController_->entity_anchor());
-        if (state_ == State::Idle) {
-            {
-                if (auto result = humanoid()->set_state(Humanoid::Idle); !result)
-                    return std::unexpected(std::move(result.error()));
-            }
-        } else if (state_ == State::Walk) {
-            {
-                if (auto result = humanoid()->set_state(Humanoid::Walk); !result)
-                    return std::unexpected(std::move(result.error()));
-            }
-        } else if (state_ == State::Run) {
-            {
-                if (auto result = humanoid()->set_state(Humanoid::Run); !result)
-                    return std::unexpected(std::move(result.error()));
-            }
-        } else if (state_ == State::Jump) {
-            {
-                if (auto result = humanoid()->set_state(Humanoid::Jump); !result)
-                    return std::unexpected(std::move(result.error()));
-            }
-        } else if (state_ == State::Fall) {
-            {
-                if (auto result = humanoid()->set_state(Humanoid::Fall); !result)
-                    return std::unexpected(std::move(result.error()));
-            }
-        } else if (state_ == State::Swim) {
-            {
-                if (auto result = humanoid()->set_state(Humanoid::Swim); !result)
-                    return std::unexpected(std::move(result.error()));
-            }
-        } else if (state_ == State::SwimIdle) {
-            {
-                if (auto result = humanoid()->set_state(Humanoid::SwimIdle); !result)
-                    return std::unexpected(std::move(result.error()));
-            }
-        } else if (state_ == State::Crouch) {
-            {
-                if (auto result = humanoid()->set_state(Humanoid::Duck); !result)
-                    return std::unexpected(std::move(result.error()));
-            }
-        } else if (state_ == State::Lounge && loungeAnchor &&
-                   loungeAnchor->orientation == LoungeOrientation::Sit) {
-            {
-                if (auto result = humanoid()->set_state(Humanoid::Sit); !result)
-                    return std::unexpected(std::move(result.error()));
-            }
-        } else if (state_ == State::Lounge && loungeAnchor &&
-                   loungeAnchor->orientation == LoungeOrientation::Lay) {
-            {
-                if (auto result = humanoid()->set_state(Humanoid::Lay); !result)
-                    return std::unexpected(std::move(result.error()));
-            }
-        } else if (state_ == State::Lounge && loungeAnchor &&
-                   loungeAnchor->orientation == LoungeOrientation::Stand) {
-            {
-                if (auto result = humanoid()->set_state(Humanoid::Idle); !result)
-                    return std::unexpected(std::move(result.error()));
-            }
-        }
-    }
-
-    {
-
-        if (auto result = humanoid()->set_emote_state(emoteState_); !result)
-
-            return std::unexpected(std::move(result.error()));
-    }
-    return humanoid()->prepare_animator_pose();
+bool Player::movement_pose_allowed_() const {
+    return !is_dead() && !is_teleporting() && state_ != State::Lounge &&
+           !movementController_->entity_anchor() && !techController_->parent_state();
 }
 
 std::expected<String, StarException> Player::get_footstep_sound_(Vec2I const& sensor) const {
@@ -4070,7 +3101,7 @@ std::expected<void, StarException> Player::get_net_states_(bool initial) {
         return std::unexpected(std::move(current.error()));
     currentNetHumanoid_ = std::move(*current);
     state_ = static_cast<State>(stateNetState_.get());
-    shifting_ = shiftingNetState_.get();
+    controls_.shifting = shiftingNetState_.get();
     aimPosition_[0] = xAimPositionNetState_.get();
     aimPosition_[1] = yAimPositionNetState_.get();
     if (identityNetState_.pull_updated() && !initial) {
@@ -4108,38 +3139,12 @@ std::expected<void, StarException> Player::set_net_states_() {
     // movement controller or native movement effects. Keep its type and slot.
     // Teleport/lounge/death can start after update (for example in postUpdate).
     // They must not be hidden by a presentation request already resolved above.
-    if (is_dead() || is_teleporting() || state_ == State::Lounge ||
-        movementController_->entity_anchor() || techController_->parent_state()) {
+    if (!movement_pose_allowed_()) {
         movementAnimationState_.reset();
         movementController_->set_network_moving_direction({});
     }
-    State state = state_;
-    if (movementAnimationState_) {
-        switch (*movementAnimationState_) {
-            case Humanoid::Idle:
-                state = State::Idle;
-                break;
-            case Humanoid::Walk:
-                state = State::Walk;
-                break;
-            case Humanoid::Run:
-                state = State::Run;
-                break;
-            case Humanoid::Jump:
-                state = State::Jump;
-                break;
-            case Humanoid::Fall:
-                state = State::Fall;
-                break;
-            case Humanoid::Duck:
-                state = State::Crouch;
-                break;
-            default:
-                break;
-        }
-    }
-    stateNetState_.set(static_cast<unsigned>(state));
-    shiftingNetState_.set(shifting_);
+    stateNetState_.set(static_cast<unsigned>(movementAnimationState_.value_or(state_)));
+    shiftingNetState_.set(controls_.shifting);
     xAimPositionNetState_.set(aimPosition_[0]);
     yAimPositionNetState_.set(aimPosition_[1]);
     if (identityUpdated_) {
