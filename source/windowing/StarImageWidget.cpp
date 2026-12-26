@@ -22,6 +22,8 @@ namespace {
 // A set_image source has at most one directives group entry, retaining the
 // original '?' suffix. Compare its parts without joining or parsing another path.
 bool matches_image(AssetPath const& source, String const& image) {
+    if (source.script != ImageScriptScope::current())
+        return false;
     std::string_view remaining{image.utf8()};
     if (!remaining.starts_with(source.basePath.utf8()))
         return false;

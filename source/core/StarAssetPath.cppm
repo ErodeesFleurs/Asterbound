@@ -138,6 +138,7 @@ struct AssetPath {
     // Local request context only. Never part of locator equality, hash or wire bytes.
     std::shared_ptr<AssetOrigin const> referrer;
     AssetRenderContext render;
+    ImageScriptSource script;
 
     bool operator==(AssetPath const& rhs) const;
 };

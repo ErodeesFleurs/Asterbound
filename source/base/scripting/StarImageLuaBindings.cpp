@@ -136,6 +136,9 @@ std::expected<LuaMethods<Image>, StarException> LuaUserDataMethods<Image>::make(
         !result)
         return std::unexpected(std::move(result.error()));
 
+    if (auto result = methods.track_image_call("process"); !result)
+        return std::unexpected(std::move(result.error()));
+
     if (auto result = methods.register_method("toDataURI", IMAGE_DATA_URI); !result)
         return std::unexpected(std::move(result.error()));
 

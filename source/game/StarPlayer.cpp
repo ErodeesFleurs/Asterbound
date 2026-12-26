@@ -4583,6 +4583,9 @@ std::expected<void, StarException> Player::set_nametag(std::optional<String> nam
 std::expected<void, StarException> Player::update_identity() {
     identityUpdated_ = true;
     auto const& oldIdentity = humanoid()->identity();
+    identity_.record_image_changes(oldIdentity);
+    // Rebuilding the humanoid also reloads unrelated species and equipment assets.
+    ImageScriptScope native({});
     if (identity_.species != oldIdentity.species || identity_.imagePath != oldIdentity.imagePath)
         return refresh_humanoid_parameters();
     return humanoid()->set_identity(identity_);

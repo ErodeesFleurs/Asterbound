@@ -192,9 +192,11 @@ process_image_operations(List<ImageOperation> const& operations, Image input,
 
 // Applies the same optimizer in place to stable operation references. On failure,
 // successful prefix mutations and the failing operation's format promotion remain.
+// The optional index names the original operation, even when the optimizer reordered it.
 [[nodiscard]] std::expected<void, StarException>
 process_image_operations(std::span<std::reference_wrapper<ImageOperation const> const> operations,
-                         Image& image, ImageReferenceCallback refCallback = {});
+                         Image& image, ImageReferenceCallback refCallback = {},
+                         std::optional<std::reference_wrapper<std::size_t>> failedIndex = {});
 }  // namespace Star
 
 export module star.image_processing;

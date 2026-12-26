@@ -6,6 +6,8 @@ import star.list;
 import star.hash;
 import star.data_stream;
 import star.directives;
+import star.asset_path;
+import star.assets;
 import star.ref_ptr;
 import star.logging;
 import star.format;
@@ -262,6 +264,96 @@ const GameTestRegistration
                 }
             }
         }
+    });
+
+const GameTestRegistration ANIMATOR_SCRIPT_IMAGE_SOURCE(
+    "AnimatorTest", "DeferredImageErrorsFollowTagWritersAcrossEqualPathsAndNetworkReads",
+    [](GameTest& fixture) {
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto settings = isolation_settings(fixture.root_settings(), *directory, "animator-tags");
+        ASSERT_TRUE(settings);
+        settings->assetsSettings.missingImage = {};
+        ASSERT_TRUE(write_test_assets(File::relative_to(*directory, "assets"),
+                                      {{"animator-tags.lua", R"LUA(local bad = "?replace;010=373737;110=1c1d1c.2"
+function init() animator.setGlobalTag("suffix", bad)
+                animator.setPartTag("body", "tint", bad) end
+function override() animator.setPartTag("body", "suffix", bad) end
+function rewrite() animator.setPartTag("body", "suffix", bad) end
+function pose() animator.setLocalTag("suffix", bad) end
+function unpose() animator.setLocalTag("suffix", nil) end
+function remove() animator.setPartTag("body", "suffix", nil) end
+)LUA"}}));
+        auto root = Root::create(std::move(*settings));
+        ASSERT_TRUE(root) << root.error().what();
+        auto assets = (*root)->assets();
+        ASSERT_TRUE(assets);
+        auto config = Json::parse(R"({
+          "version":1,
+          "animatedParts":{"parts":{
+            "body":{"properties":{"centered":false,"zLevel":0,
+              "image":"/humanoid/human/malehead.png<suffix>",
+              "imageParts":{"trim":{"image":"/humanoid/human/malehead.png",
+                                    "processingDirectives":"<tint>"}}}},
+            "arm":{"properties":{"centered":false,"zLevel":1,
+              "imageParts":{"cuff":{"image":"/humanoid/human/malehead.png<suffix>"}}}}
+          }}
+        })");
+        ASSERT_TRUE(config);
+        auto animator = NetworkedAnimator::create(**root, *config);
+        ASSERT_TRUE(animator) << animator.error().what();
+        auto callbacks = lua_bindings::make_networked_animator_callbacks(**animator);
+        ASSERT_TRUE(callbacks);
+        auto lua = LuaRoot::create(**root);
+        ASSERT_TRUE(lua);
+        (*lua)->add_callbacks("animator", *callbacks);
+        auto context = (*lua)->create_context("/animator-tags.lua");
+        ASSERT_TRUE(context) << context.error().what();
+        ASSERT_TRUE(context->invoke_path<void>("init"));
+
+        auto check = [&](int bodyLine, int armLine, int trimLine) {
+            auto drawn = (*animator)->sample(1.f).drawables();
+            ASSERT_TRUE(drawn) << drawn.error().what();
+            ASSERT_EQ(drawn->size(), 3u);
+            auto expect = [&](std::size_t index, int line) {
+                auto const& path = (*drawn)[index].image_part().image;
+                auto result = (*assets)->image(path);
+                ASSERT_FALSE(result);
+                EXPECT_TRUE(exception_summary(result.error()).contains("Invalid hex digit"));
+                auto const& call = result.error().diagnostic_summary()->imageCall;
+                if (!line) {
+                    EXPECT_FALSE(call);
+                    return;
+                }
+                ASSERT_TRUE(call);
+                EXPECT_EQ(call->source, "/animator-tags.lua");
+                EXPECT_FALSE(call->provider.empty());
+                EXPECT_EQ(call->line, line);
+                EXPECT_EQ(call->api, line == 2 ? "setGlobalTag"
+                                               : line == 6 ? "setLocalTag" : "setPartTag");
+            };
+            expect(0, bodyLine);
+            expect(1, trimLine);
+            expect(2, armLine);
+        };
+        check(2, 2, 3);
+        ASSERT_TRUE(context->invoke_path<void>("override"));
+        check(4, 2, 3);
+        ASSERT_TRUE(context->invoke_path<void>("rewrite"));
+        check(5, 2, 3);
+        ASSERT_TRUE(context->invoke_path<void>("pose"));
+        check(6, 6, 3);
+        ASSERT_TRUE(context->invoke_path<void>("unpose"));
+        check(5, 2, 3);
+        ASSERT_TRUE(context->invoke_path<void>("remove"));
+        check(2, 2, 3);
+
+        // Receiving identical strings replaces local provenance, even on a warm cache.
+        DataStreamBuffer packet;
+        ASSERT_TRUE((*animator)->net_store(packet, {}));
+        ASSERT_TRUE(packet.seek(0));
+        ASSERT_TRUE((*animator)->net_load(packet, {}));
+        check(0, 0, 0);
     });
 
 // Use authored items with actual handedness instead of test-only overrides.

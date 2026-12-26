@@ -206,7 +206,7 @@ bool AssetPath::operator==(AssetPath const& other) const {
            std::tie(other.basePath, other.subPath, other.directives);
 }
 
-AssetPath::AssetPath(std::string_view path) {
+AssetPath::AssetPath(std::string_view path) : script(ImageScriptScope::current()) {
     auto parts = split_path(path);
     basePath = String(parts.basePath);
     if (!parts.subPath.empty())
@@ -221,6 +221,7 @@ AssetPath::AssetPath(AssetPath&& path) noexcept
     : AssetPath(std::move(path.basePath), std::move(path.subPath), std::move(path.directives)) {
     referrer = std::move(path.referrer);
     render = std::move(path.render);
+    script = std::move(path.script);
 }
 
 AssetPath& AssetPath::operator=(AssetPath&& path) noexcept {
@@ -230,6 +231,7 @@ AssetPath& AssetPath::operator=(AssetPath&& path) noexcept {
         directives = std::move(path.directives);
         referrer = std::move(path.referrer);
         render = std::move(path.render);
+        script = std::move(path.script);
     }
     return *this;
 }
@@ -261,6 +263,7 @@ std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(Data
     auto read = stream.read(bytes);
     if (!read)
         return std::unexpected(std::move(read.error()));
+    ImageScriptScope wire({});
     path = AssetPath::split(bytes);
     return std::ref(stream);
 }

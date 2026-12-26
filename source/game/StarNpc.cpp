@@ -1526,7 +1526,7 @@ std::expected<LuaCallbacks, StarException> Npc::make_npc_callbacks_() {
     if (!result300)
         return std::unexpected(std::move(result300.error()));
     auto result303 =
-        callbacks.register_callback("setHumanoidIdentity",
+        callbacks.register_image_callback("setHumanoidIdentity",
                                     [this](Json const& id) -> std::expected<void, StarException> {
                                         auto result301 = HumanoidIdentity::create(id);
                                         if (!result301)
@@ -1539,7 +1539,7 @@ std::expected<LuaCallbacks, StarException> Npc::make_npc_callbacks_() {
     if (!result303)
         return std::unexpected(std::move(result303.error()));
     auto result305 =
-        callbacks.register_callback("setHumanoidParameter",
+        callbacks.register_image_callback("setHumanoidParameter",
                                     [this](String key, std::optional<Json> value)
                                         -> std::expected<void, StarException> {
                                         auto result304 = set_humanoid_parameter(std::move(key),
@@ -1558,7 +1558,7 @@ std::expected<LuaCallbacks, StarException> Npc::make_npc_callbacks_() {
         return std::unexpected(std::move(result306.error()));
     auto result308 =
         callbacks
-            .register_callback("setHumanoidParameters",
+            .register_image_callback("setHumanoidParameters",
                                [this](JsonObject parameters) -> std::expected<void, StarException> {
                                    auto result307 = set_humanoid_parameters(std::move(parameters));
                                    if (!result307)
@@ -1599,7 +1599,7 @@ std::expected<LuaCallbacks, StarException> Npc::make_npc_callbacks_() {
     if (!result314)
         return std::unexpected(std::move(result314.error()));
     auto result316 =
-        callbacks.register_callback("setBodyDirectives",
+        callbacks.register_image_callback("setBodyDirectives",
                                     [this](
                                         String const& str) -> std::expected<void, StarException> {
                                         auto result315 = set_body_directives(str);
@@ -1615,7 +1615,7 @@ std::expected<LuaCallbacks, StarException> Npc::make_npc_callbacks_() {
     if (!result317)
         return std::unexpected(std::move(result317.error()));
     auto result319 =
-        callbacks.register_callback("setEmoteDirectives",
+        callbacks.register_image_callback("setEmoteDirectives",
                                     [this](
                                         String const& str) -> std::expected<void, StarException> {
                                         auto result318 = set_emote_directives(str);
@@ -1631,7 +1631,7 @@ std::expected<LuaCallbacks, StarException> Npc::make_npc_callbacks_() {
     if (!result320)
         return std::unexpected(std::move(result320.error()));
     auto result322 =
-        callbacks.register_callback("setHairGroup",
+        callbacks.register_image_callback("setHairGroup",
                                     [this](
                                         String const& str) -> std::expected<void, StarException> {
                                         auto result321 = set_hair_group(str);
@@ -1646,7 +1646,7 @@ std::expected<LuaCallbacks, StarException> Npc::make_npc_callbacks_() {
     if (!result323)
         return std::unexpected(std::move(result323.error()));
     auto result325 =
-        callbacks.register_callback("setHairType",
+        callbacks.register_image_callback("setHairType",
                                     [this](
                                         String const& str) -> std::expected<void, StarException> {
                                         auto result324 = set_hair_type(str);
@@ -1661,7 +1661,7 @@ std::expected<LuaCallbacks, StarException> Npc::make_npc_callbacks_() {
     if (!result326)
         return std::unexpected(std::move(result326.error()));
     auto result328 =
-        callbacks.register_callback("setHairDirectives",
+        callbacks.register_image_callback("setHairDirectives",
                                     [this](
                                         String const& str) -> std::expected<void, StarException> {
                                         auto result327 = set_hair_directives(str);
@@ -1677,7 +1677,7 @@ std::expected<LuaCallbacks, StarException> Npc::make_npc_callbacks_() {
     if (!result329)
         return std::unexpected(std::move(result329.error()));
     auto result331 =
-        callbacks.register_callback("setFacialHairGroup",
+        callbacks.register_image_callback("setFacialHairGroup",
                                     [this](
                                         String const& str) -> std::expected<void, StarException> {
                                         auto result330 = set_facial_hair_group(str);
@@ -1692,7 +1692,7 @@ std::expected<LuaCallbacks, StarException> Npc::make_npc_callbacks_() {
     if (!result332)
         return std::unexpected(std::move(result332.error()));
     auto result334 =
-        callbacks.register_callback("setFacialHairType",
+        callbacks.register_image_callback("setFacialHairType",
                                     [this](
                                         String const& str) -> std::expected<void, StarException> {
                                         auto result333 = set_facial_hair_type(str);
@@ -1708,7 +1708,7 @@ std::expected<LuaCallbacks, StarException> Npc::make_npc_callbacks_() {
     if (!result335)
         return std::unexpected(std::move(result335.error()));
     auto result337 =
-        callbacks.register_callback("setFacialHairDirectives",
+        callbacks.register_image_callback("setFacialHairDirectives",
                                     [this](
                                         String const& str) -> std::expected<void, StarException> {
                                         auto result336 = set_facial_hair_directives(str);
@@ -1745,7 +1745,7 @@ std::expected<LuaCallbacks, StarException> Npc::make_npc_callbacks_() {
 
     auto result345 =
         callbacks
-            .register_callback("setFacialHair",
+            .register_image_callback("setFacialHair",
                                [this](std::optional<String> const& group,
                                       std::optional<String> const& type,
                                       std::optional<String> const& directives)
@@ -1779,7 +1779,7 @@ std::expected<LuaCallbacks, StarException> Npc::make_npc_callbacks_() {
 
     auto result350 =
         callbacks
-            .register_callback("setFacialMask",
+            .register_image_callback("setFacialMask",
                                [this](std::optional<String> const& group,
                                       std::optional<String> const& type,
                                       std::optional<String> const& directives)
@@ -1813,7 +1813,7 @@ std::expected<LuaCallbacks, StarException> Npc::make_npc_callbacks_() {
 
     auto result355 =
         callbacks
-            .register_callback("setHair",
+            .register_image_callback("setHair",
                                [this](std::optional<String> const& group,
                                       std::optional<String> const& type,
                                       std::optional<String> const& directives)
@@ -1859,7 +1859,7 @@ std::expected<LuaCallbacks, StarException> Npc::make_npc_callbacks_() {
     if (!result358)
         return std::unexpected(std::move(result358.error()));
     auto result360 =
-        callbacks.register_callback("setName",
+        callbacks.register_image_callback("setName",
                                     [this](
                                         String const& name) -> std::expected<void, StarException> {
                                         auto result359 = set_name(name);
@@ -1871,7 +1871,7 @@ std::expected<LuaCallbacks, StarException> Npc::make_npc_callbacks_() {
         return std::unexpected(std::move(result360.error()));
 
     auto result362 =
-        callbacks.register_callback("setSpecies",
+        callbacks.register_image_callback("setSpecies",
                                     [this](String const& species)
                                         -> std::expected<void, StarException> {
                                         auto result361 = set_species(species);
@@ -1887,7 +1887,7 @@ std::expected<LuaCallbacks, StarException> Npc::make_npc_callbacks_() {
     if (!result363)
         return std::unexpected(std::move(result363.error()));
     auto result365 =
-        callbacks.register_callback("setImagePath",
+        callbacks.register_image_callback("setImagePath",
                                     [this](std::optional<String> const& imagePath)
                                         -> std::expected<void, StarException> {
                                         auto result364 = set_image_path(imagePath);
@@ -1899,7 +1899,7 @@ std::expected<LuaCallbacks, StarException> Npc::make_npc_callbacks_() {
         return std::unexpected(std::move(result365.error()));
 
     auto result368 =
-        callbacks.register_callback("setGender",
+        callbacks.register_image_callback("setGender",
                                     [this](String const& gender)
                                         -> std::expected<void, StarException> {
                                         auto result366 = enum_value<GENDER_NAMES>(gender);
@@ -1919,7 +1919,7 @@ std::expected<LuaCallbacks, StarException> Npc::make_npc_callbacks_() {
     if (!result369)
         return std::unexpected(std::move(result369.error()));
     auto result372 =
-        callbacks.register_callback("setPersonality",
+        callbacks.register_image_callback("setPersonality",
                                     [this](Json const& personalityConfig)
                                         -> std::expected<void, StarException> {
                                         Personality newPersonality = identity().personality;
@@ -2160,7 +2160,7 @@ std::expected<LuaCallbacks, StarException> Npc::make_npc_callbacks_() {
         return std::unexpected(std::move(result405.error()));
 
     auto result407 =
-        callbacks.register_callback("setItemSlot",
+        callbacks.register_image_callback("setItemSlot",
                                     [this](String const& slot, Json const& itemDescriptor)
                                         -> std::expected<Json, StarException> {
                                         auto result406 = ItemDescriptor::create(itemDescriptor);
@@ -3024,6 +3024,8 @@ HumanoidIdentity const& Npc::identity() const {
 
 std::expected<void, StarException> Npc::set_identity(HumanoidIdentity identity) {
     auto const& previous = npcVariant_.humanoidIdentity;
+    identity.record_image_changes(previous);
+    ImageScriptScope native({});
     if (identity.species != previous.species || identity.imagePath != previous.imagePath)
         return replace_humanoid_(std::move(identity));
 

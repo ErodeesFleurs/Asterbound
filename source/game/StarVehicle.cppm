@@ -229,6 +229,7 @@ private:
         NetElementData<std::optional<String>> emote;
         NetElementData<std::optional<String>> dance;
         NetElementData<std::optional<String>> directives;
+        ImageScriptSource directiveSource;
         NetElementData<List<PersistentStatusEffect>> statusEffects;
 
         Map<LoungeControl, MasterControlState> masterControlState;

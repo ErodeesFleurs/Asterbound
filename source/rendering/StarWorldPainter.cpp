@@ -1553,6 +1553,7 @@ WorldPainter::render_particles_(std::span<ParticleSample const> particles, Parti
             bool const animated = particle.type == Particle::Type::Animated;
             // Animated particles resolve a new frame path, not particle.image.
             AssetRenderScope rendering(particle.image.render);
+            ImageScriptScope script(particle.image.script);
             auto drawable =
                 animated ? particle.animation->drawable(1.0f / TILE_PIXELS)
                          : Drawable::make_animation_image(*imageMetadata_, particle.image,

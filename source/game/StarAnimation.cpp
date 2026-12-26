@@ -52,6 +52,7 @@ std::expected<Animation::Preparation, StarException> Animation::prepare_(Root& r
                                                                          String const& directory) {
     std::expected<Preparation, StarException> prepared(std::in_place, root);
     auto& animation = prepared->animation;
+    animation.image_.script = ImageScriptScope::current();
     String sourceDirectory;
     if (directory.empty()) {
         if (config.is_type(Json::Type::String)) {
@@ -250,6 +251,7 @@ void Animation::refresh_image_() {
         path.append(":");
         path.append(index);
     }
+    ImageScriptScope script(image_.script);
     AssetPath next(path);
     next.referrer = std::move(image_.referrer);
     image_ = std::move(next);

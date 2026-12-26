@@ -245,6 +245,56 @@ const GameTestRegistration DEPLOYMENT_LIFECYCLE(
                       "successor's reentrantly queued output survives retirement of the old batch");
     });
 
+const GameTestRegistration DEPLOYMENT_LUA_IMAGE_CALLS(
+    "PlayerDeployment", "DeferredLuaImagesKeepSubmissionSitesAfterUninit", [](GameTest& fixture) {
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto overlay = File::relative_to(*directory, "assets");
+        ASSERT_TRUE(File::create_directory(overlay));
+        ASSERT_TRUE(File::write_file(String(R"({"name":"layer_probe"})"),
+                                     File::relative_to(overlay, "_metadata")));
+        ASSERT_TRUE(File::write_file(String(R"LUA(function update()
+  local path = "/objects/protectorate/objects/protectoratetentacle2/protectoratetentacle2.png"
+  local sprite = {image = path .. "?replace;110=1c1d1c.2", centered = false}
+  localAnimator.addDrawable(sprite)
+  localAnimator.addJsonDrawable(sprite)
+end)LUA"),
+                                     File::relative_to(overlay, "layer.lua")));
+        auto root = headless_player_root(fixture, *directory);
+        ASSERT_TRUE(root) << root.error().what();
+        auto config = DeploymentConfig::parse(
+            JsonObject{{"scripts", JsonArray{"/layer.lua"}}, {"scriptDelta", 1}});
+        ASSERT_TRUE(config);
+        PlayerWorldContext setup;
+        ASSERT_TRUE(setup.init(**root));
+        struct Sink final : NullRenderCallback {
+            List<AssetPath> paths;
+            std::expected<void, StarException> add_drawable(Drawable d,
+                                                            EntityRenderLayer) override {
+                if (d.is_image())
+                    paths.push_back(d.image_part().image);
+                return {};
+            }
+        } sink;
+        PlayerDeployment deployment(**root, *config);
+        ASSERT_TRUE(deployment.init(*setup.player, *setup.world));
+        ASSERT_TRUE(deployment.update(1.f / 60, {}));
+        ASSERT_TRUE(deployment.collect_render_events(sink, {}));
+        ASSERT_TRUE(deployment.render(sink, {}));
+        ASSERT_TRUE(deployment.uninit());
+        ASSERT_EQ(sink.paths.size(), 2u);
+        EXPECT_EQ(sink.paths[0], sink.paths[1]);
+        for (auto const& path : sink.paths) {
+            ASSERT_TRUE(path.script);
+            EXPECT_EQ(path.script->source, "/layer.lua");
+            EXPECT_TRUE(path.script->provider.contains("layer_probe"));
+        }
+        EXPECT_EQ(sink.paths[0].script->api, "addDrawable");
+        EXPECT_EQ(sink.paths[0].script->line, 4);
+        EXPECT_EQ(sink.paths[1].script->api, "addJsonDrawable");
+        EXPECT_EQ(sink.paths[1].script->line, 5);
+    });
+
 const GameTestRegistration DEPLOYMENT_DRAWABLE_MOTION(
     "PlayerDeployment", "SamplesRelativePositionsByTableAcrossTicks", [](GameTest& fixture) {
         TestDirectory directory(fixture.root().random());

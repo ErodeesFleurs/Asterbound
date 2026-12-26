@@ -182,21 +182,24 @@ private:
         !result)
         return std::unexpected(std::move(result.error()));
     if (auto result =
-            callbacks.register_callback("spawnParticle",
-                                        [&self = *this](Json const& config,
-                                                        std::optional<Vec2F> const& position)
-                                            -> std::expected<void, StarException> {
-                                            auto database =
-                                                self.host_.content().get<ParticleDatabase>();
-                                            if (!database)
-                                                return std::unexpected(std::move(database.error()));
-                                            auto particle = (*database)->particle(config);
-                                            if (!particle)
-                                                return std::unexpected(std::move(particle.error()));
-                                            particle->translate(position.value_or(Vec2F{}));
-                                            self.pendingParticles_.push_back(std::move(*particle));
-                                            return {};
-                                        });
+            callbacks.register_image_callback("spawnParticle",
+                                              [&self = *this](Json const& config,
+                                                              std::optional<Vec2F> const& position)
+                                                  -> std::expected<void, StarException> {
+                                                  auto database =
+                                                      self.host_.content().get<ParticleDatabase>();
+                                                  if (!database)
+                                                      return std::unexpected(
+                                                          std::move(database.error()));
+                                                  auto particle = (*database)->particle(config);
+                                                  if (!particle)
+                                                      return std::unexpected(
+                                                          std::move(particle.error()));
+                                                  particle->translate(position.value_or(Vec2F{}));
+                                                  self.pendingParticles_.push_back(
+                                                      std::move(*particle));
+                                                  return {};
+                                              });
         !result)
         return std::unexpected(std::move(result.error()));
     if (auto result = callbacks.register_callback("clearDrawables",
@@ -208,61 +211,68 @@ private:
         !result)
         return std::unexpected(std::move(result.error()));
     if (auto result =
-            callbacks
-                .register_callback("addDrawable",
-                                   [&self = *this](LocalDrawableArgument input,
-                                                   std::optional<String> layerName)
-                                       -> std::expected<void, StarException> {
-                                       std::optional<EntityRenderLayer> layer;
-                                       if (layerName) {
-                                           auto parsed = parse_render_layer(*layerName);
-                                           if (!parsed)
-                                               return std::unexpected(std::move(parsed.error()));
-                                           layer = *parsed;
-                                       }
-                                       if (self.motion_) {
-                                           auto tracked =
-                                               self.motion_->get().submit(input.source,
-                                                                          self.drawables_.size());
-                                           if (!tracked)
-                                               return tracked;
-                                       }
-                                       auto& drawable = input.drawable;
-                                       if (std::holds_alternative<Drawable::ImagePart>(
-                                               drawable.part))
-                                           std::get<Drawable::ImagePart>(drawable.part)
-                                               .transformation.scale(0.125f);
-                                       self.drawables_.push_back({std::move(drawable), layer});
-                                       return {};
-                                   });
+            callbacks.register_image_callback("addDrawable",
+                                              [&self = *this](LocalDrawableArgument input,
+                                                              std::optional<String> layerName)
+                                                  -> std::expected<void, StarException> {
+                                                  std::optional<EntityRenderLayer> layer;
+                                                  if (layerName) {
+                                                      auto parsed = parse_render_layer(*layerName);
+                                                      if (!parsed)
+                                                          return std::unexpected(
+                                                              std::move(parsed.error()));
+                                                      layer = *parsed;
+                                                  }
+                                                  if (self.motion_) {
+                                                      auto tracked =
+                                                          self.motion_->get()
+                                                              .submit(input.source,
+                                                                      self.drawables_.size());
+                                                      if (!tracked)
+                                                          return tracked;
+                                                  }
+                                                  auto& drawable = input.drawable;
+                                                  if (std::holds_alternative<Drawable::ImagePart>(
+                                                          drawable.part))
+                                                      std::get<Drawable::ImagePart>(drawable.part)
+                                                          .transformation.scale(0.125f);
+                                                  self.drawables_.push_back(
+                                                      {std::move(drawable), layer});
+                                                  return {};
+                                              });
         !result)
         return std::unexpected(std::move(result.error()));
     if (auto result =
-            callbacks
-                .register_callback("addJsonDrawable",
-                                   [&self = *this](Json config, std::optional<String> layerName)
-                                       -> std::expected<void, StarException> {
-                                       auto metadata =
-                                           self.host_.content().get<ImageMetadataDatabase>();
-                                       if (!metadata)
-                                           return std::unexpected(std::move(metadata.error()));
-                                       auto drawable = Drawable::create(**metadata, config);
-                                       if (!drawable)
-                                           return std::unexpected(std::move(drawable.error()));
-                                       std::optional<EntityRenderLayer> layer;
-                                       if (layerName) {
-                                           auto parsed = parse_render_layer(*layerName);
-                                           if (!parsed)
-                                               return std::unexpected(std::move(parsed.error()));
-                                           layer = *parsed;
-                                       }
-                                       if (std::holds_alternative<Drawable::ImagePart>(
-                                               drawable->part))
-                                           std::get<Drawable::ImagePart>(drawable->part)
-                                               .transformation.scale(0.125f);
-                                       self.drawables_.push_back({std::move(*drawable), layer});
-                                       return {};
-                                   });
+            callbacks.register_image_callback("addJsonDrawable",
+                                              [&self = *this](Json config,
+                                                              std::optional<String> layerName)
+                                                  -> std::expected<void, StarException> {
+                                                  auto metadata = self.host_.content()
+                                                                      .get<ImageMetadataDatabase>();
+                                                  if (!metadata)
+                                                      return std::unexpected(
+                                                          std::move(metadata.error()));
+                                                  auto drawable =
+                                                      Drawable::create(**metadata, config);
+                                                  if (!drawable)
+                                                      return std::unexpected(
+                                                          std::move(drawable.error()));
+                                                  std::optional<EntityRenderLayer> layer;
+                                                  if (layerName) {
+                                                      auto parsed = parse_render_layer(*layerName);
+                                                      if (!parsed)
+                                                          return std::unexpected(
+                                                              std::move(parsed.error()));
+                                                      layer = *parsed;
+                                                  }
+                                                  if (std::holds_alternative<Drawable::ImagePart>(
+                                                          drawable->part))
+                                                      std::get<Drawable::ImagePart>(drawable->part)
+                                                          .transformation.scale(0.125f);
+                                                  self.drawables_.push_back(
+                                                      {std::move(*drawable), layer});
+                                                  return {};
+                                              });
         !result)
         return std::unexpected(std::move(result.error()));
     if (auto result =

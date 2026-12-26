@@ -121,6 +121,7 @@ Drawable::ImagePart::remove_directives(ImageMetadataDatabase const& imageMetadat
     AssetPath candidate{image.basePath, image.subPath, {}};
     candidate.referrer = image.referrer;
     candidate.render = image.render;
+    candidate.script = image.script;
     return commit_centered_directives(*this, imageMetadata, std::move(candidate));
 }
 
@@ -150,6 +151,8 @@ make_image_drawable(ImageMetadataDatabase const& imageMetadata, AssetPath&& imag
     if (!image.referrer)
         image.referrer = AssetReferenceScope::current();
     AssetRenderScope::capture(image.render);
+    if (!image.script)
+        image.script = ImageScriptScope::current();
     Mat3F transformation = Mat3F::identity();
     Vec2F originalSize;
     if (centered || !processing.empty()) {

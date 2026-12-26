@@ -170,6 +170,40 @@ HumanoidIdentity::HumanoidIdentity()
       hairType("male1"),
       color(51, 117, 237, 255) {}
 
+ImageScriptSource HumanoidIdentity::ImageSources::get(std::string_view field) const {
+    auto found = fields.find(field);
+    return found == fields.end() ? nullptr : found->second;
+}
+
+void HumanoidIdentity::ImageSources::set(std::string_view field, ImageScriptSource const& source) {
+    if (source)
+        fields.insert_or_assign(std::string(field), source);
+    else if (auto found = fields.find(field); found != fields.end())
+        fields.erase(found);
+}
+
+void HumanoidIdentity::record_image_changes(HumanoidIdentity const& previous) {
+    auto const& source = ImageScriptScope::current();
+    if (!source && imageSources.fields.empty())
+        return;
+    auto record = [&](std::string_view key, bool changed) {
+        if (changed)
+            imageSources.set(key, source);
+    };
+    record("name", name != previous.name);
+    record("species", species != previous.species);
+    record("gender", gender != previous.gender);
+    record("imagePath", imagePath != previous.imagePath);
+    record("hairGroup", hairGroup != previous.hairGroup);
+    record("hairType", hairType != previous.hairType);
+    record("facialHairGroup", facialHairGroup != previous.facialHairGroup);
+    record("facialHairType", facialHairType != previous.facialHairType);
+    record("facialMaskGroup", facialMaskGroup != previous.facialMaskGroup);
+    record("facialMaskType", facialMaskType != previous.facialMaskType);
+    record("personalityIdle", personality.idle != previous.personality.idle);
+    record("personalityArmIdle", personality.armIdle != previous.personality.armIdle);
+}
+
 std::expected<HumanoidIdentity, StarException> HumanoidIdentity::create(Json config) {
     using namespace json_fields;
     HumanoidIdentity identity;
@@ -250,6 +284,7 @@ std::expected<Json, StarException> HumanoidIdentity::to_json() const {
 
 std::expected<std::reference_wrapper<DataStream>, StarException>
 operator>>(DataStream& ds, HumanoidIdentity& identity) {
+    identity.imageSources.fields.clear();
     {
         auto checked40 = ds.read(identity.name);
         if (!checked40)
@@ -670,32 +705,45 @@ std::expected<void, StarException> Humanoid::resolve_identity_(HumanoidIdentity 
     String genderName(*gender);
     auto directory = humanoid_directory(identity);
     StringMap<String> tags = templates.tags;
-    tags.set("name", identity.name);
-    tags.set("species", identity.species);
-    tags.set("gender", genderName);
-    tags.set("hairGroup", identity.hairGroup);
-    tags.set("hairType", identity.hairType);
-    tags.set("hairDirectives", identity.hairDirectives.string());
-    tags.set("bodyDirectives", identity.bodyDirectives.string());
-    tags.set("emoteDirectives", identity.emoteDirectives.string());
-    tags.set("facialHairGroup", identity.facialHairGroup);
-    tags.set("facialHairType", identity.facialHairType);
-    tags.set("facialHairDirectives", identity.facialHairDirectives.string());
-    tags.set("facialMaskGroup", identity.facialMaskGroup);
-    tags.set("facialMaskType", identity.facialMaskType);
-    tags.set("facialMaskDirectives", identity.facialMaskDirectives.string());
-    tags.set("personalityIdle", identity.personality.idle);
-    tags.set("personalityArmIdle", identity.personality.armIdle);
+    auto sources = templates.tagSources;
+    auto setField = [&](String const& key, String const& text) {
+        tags.set(key, text);
+        sources.set(key.utf8(), identity.imageSources.get(key.utf8()));
+    };
+    auto setDirectives = [&](String const& key, Directives const& directives) {
+        tags.set(key, directives.string());
+        sources.set(key.utf8(), directives.script_source());
+    };
+    setField("name", identity.name);
+    setField("species", identity.species);
+    setField("gender", genderName);
+    setField("hairGroup", identity.hairGroup);
+    setField("hairType", identity.hairType);
+    setDirectives("hairDirectives", identity.hairDirectives);
+    setDirectives("bodyDirectives", identity.bodyDirectives);
+    setDirectives("emoteDirectives", identity.emoteDirectives);
+    setField("facialHairGroup", identity.facialHairGroup);
+    setField("facialHairType", identity.facialHairType);
+    setDirectives("facialHairDirectives", identity.facialHairDirectives);
+    setField("facialMaskGroup", identity.facialMaskGroup);
+    setField("facialMaskType", identity.facialMaskType);
+    setDirectives("facialMaskDirectives", identity.facialMaskDirectives);
+    setField("personalityIdle", identity.personality.idle);
+    setField("personalityArmIdle", identity.personality.armIdle);
+    auto directorySource = identity.imageSources.get(
+        identity.imagePath && !identity.imagePath->empty() ? "imagePath" : "species");
 
     // An empty identity component disables the whole template, not just the
     // substring (e.g. a bald character must not request "hair/.png").
-    auto expand = [&](String const& text) {
+    auto expand = [&](String const& text, ImageScriptSource& source) {
         bool valid = true;
         auto resolved = text.maybe_lookup_tags_view([&](StringView key) -> StringView {
             auto value = tags.find_ref(key);
             if (!value)
                 return StringView("default");
             valid &= !value->get().empty();
+            if (auto replacement = sources.get(key.utf8()))
+                source = std::move(replacement);
             return StringView(value->get());
         });
         if (!valid)
@@ -716,32 +764,47 @@ std::expected<void, StarException> Humanoid::resolve_identity_(HumanoidIdentity 
     List<DirectionalTag> directions;
     auto resolve = [&](String const& name, String const& leftName, String const& fallback,
                        String Framesets::* field) {
+        auto part = std::string_view(name.utf8());
+        part.remove_suffix(std::string_view("Frameset").size());
         auto entry = templates.framesets.find_ref(name);
-        auto value = expand(entry ? entry->get() : fallback);
+        auto source = templates.framesetSources.get(name.utf8());
+        auto value = expand(entry ? entry->get() : fallback, source);
+        if (!source && !value.empty() && value.utf8().front() != '/')
+            source = directorySource;
         normal.*field = absolute(value);
+        normal.sources.set(part, source);
         if (rebase)
             value = normal.*field;
-        if (flipped)
+        if (flipped) {
             (*flipped).*field = normal.*field;
+            flipped->sources.set(part, source);
+        }
         auto alternate = templates.framesets.find_ref(leftName);
         if (alternate) {
-            auto left = expand(alternate->get());
+            auto leftSource = templates.framesetSources.get(leftName.utf8());
+            auto left = expand(alternate->get(), leftSource);
+            if (!leftSource && !left.empty() && left.utf8().front() != '/')
+                leftSource = directorySource;
             auto path = absolute(left);
             if (rebase)
                 left = path;
-            if (path != normal.*field) {
+            if (path != normal.*field || leftSource != source) {
                 if (!flipped)
                     flipped = std::make_shared<Framesets>(normal);
                 (*flipped).*field = std::move(path);
+                flipped->sources.set(part, leftSource);
             }
             if (useAnimation_) {
                 tags.set(leftName, left);
-                if (left != value)
-                    directions.push_back({name, value, std::move(left)});
+                sources.set(leftName.utf8(), leftSource);
+                if (left != value || leftSource != source)
+                    directions.push_back({name, value, std::move(left), source, leftSource});
             }
         }
-        if (useAnimation_)
+        if (useAnimation_) {
             tags.set(name, std::move(value));
+            sources.set(name.utf8(), source);
+        }
     };
     resolve("bodyFrameset", "bodyFlippedFrameset", "<gender>body.png", &Framesets::body);
     resolve("headFrameset", "headFlippedFrameset", "<gender>head.png", &Framesets::head);
@@ -769,17 +832,21 @@ std::expected<void, StarException> Humanoid::resolve_identity_(HumanoidIdentity 
         if (!arm)
             return std::unexpected(std::move(arm.error()));
         auto const& left = flipped ? *flipped : normal;
-        auto maskTag = [&](String const& name, String const& rightValue, String const& leftValue) {
+        auto maskTag = [&](String const& name, std::string_view part, String const& rightValue,
+                           String const& leftValue) {
+            auto source = normal.sources.get(part);
+            auto leftSource = left.sources.get(part);
             tags.set(name, rightValue);
-            if (rightValue != leftValue)
-                directions.push_back({name, rightValue, leftValue});
+            sources.set(name.utf8(), source);
+            if (rightValue != leftValue || source != leftSource)
+                directions.push_back({name, rightValue, leftValue, source, leftSource});
         };
         if (animator.const_parts().contains("bodyHead")) {
-            maskTag("bodyHeadMaskPath", normal.bodyHeadMask, left.bodyHeadMask);
-            maskTag("bodyHeadSource", normal.bodyHeadMask.empty() ? String{} : normal.body,
+            maskTag("bodyHeadMaskPath", "bodyHeadMask", normal.bodyHeadMask, left.bodyHeadMask);
+            maskTag("bodyHeadSource", "body", normal.bodyHeadMask.empty() ? String{} : normal.body,
                     left.bodyHeadMask.empty() ? String{} : left.body);
         }
-        maskTag("bodyMaskPath", normal.bodyMask, left.bodyMask);
+        maskTag("bodyMaskPath", "bodyMask", normal.bodyMask, left.bodyMask);
         // Custom animation tags can also depend on the animator's own global,
         // part and state tags. Stage them before changing the live pose.
         auto sample = animator.sample(1.f);
@@ -788,8 +855,10 @@ std::expected<void, StarException> Humanoid::resolve_identity_(HumanoidIdentity 
             if (tags.contains(name))
                 continue;
             if (!staged) {
-                for (auto const& [key, text] : tags)
+                for (auto const& [key, text] : tags) {
+                    ImageScriptScope source(sources.get(key.utf8()));
                     sample.set_local_tag(key, text);
+                }
                 staged = true;
             }
             auto key = sample.apply_part_tags("anchor", name);
@@ -798,6 +867,9 @@ std::expected<void, StarException> Humanoid::resolve_identity_(HumanoidIdentity 
             auto text = sample.apply_part_tags("anchor", value);
             if (!text)
                 return std::unexpected(std::move(text.error()));
+            auto script = templates.framesetSources.get(name.utf8());
+            sources.set(key->utf8(), script);
+            ImageScriptScope source(std::move(script));
             sample.set_local_tag(*key, *text);
             tags.set(std::move(*key), std::move(*text));
         }
@@ -821,11 +893,15 @@ std::expected<void, StarException> Humanoid::resolve_identity_(HumanoidIdentity 
         for (auto const& [name, value] : templates_.framesets)
             if (!tags.contains(name))
                 animator.set_local_tag(name);
-        for (auto const& [key, value] : tags)
+        for (auto const& [key, value] : tags) {
+            ImageScriptScope source(sources.get(key.utf8()));
             animator.set_local_tag(key, value);
+        }
         if (facingDirection_ == Direction::Left)
-            for (auto const& tag : directions)
+            for (auto const& tag : directions) {
+                ImageScriptScope source(tag.leftSource);
                 animator.set_local_tag(tag.name, tag.left);
+            }
     }
     directionalTags_ = std::move(directions);
     framesets_ = std::move(normal);
@@ -928,6 +1004,20 @@ std::expected<bool, StarException> Humanoid::apply_config_(Json const& config) {
     if (!parsed)
         return std::unexpected(std::move(parsed.error()));
     if (templates.tags != templates_.tags || templates.framesets != templates_.framesets) {
+        auto retain = [](auto const& values, auto const& oldValues, auto& sources,
+                         auto const& oldSources) {
+            if (!ImageScriptScope::current() && oldSources.fields.empty())
+                return;
+            for (auto const& [key, value] : values) {
+                auto previous = oldValues.find_ref(key);
+                sources.set(key.utf8(), previous && previous->get() == value
+                                            ? oldSources.get(key.utf8())
+                                            : ImageScriptScope::current());
+            }
+        };
+        retain(templates.tags, templates_.tags, templates.tagSources, templates_.tagSources);
+        retain(templates.framesets, templates_.framesets, templates.framesetSources,
+               templates_.framesetSources);
         if (identityReady_) {
             auto resolved = resolve_identity_(identity_, templates);
             if (!resolved)
@@ -1102,7 +1192,7 @@ std::expected<void, StarException> Humanoid::load_animation() {
 void Humanoid::wearable_removed_(Wearable const& wearable) {
     auto& fashion = *fashion_;
 
-    auto setTags = [&](HashMap<String, String> const& tags) {
+    auto setTags = [&](HashMap<String, WornAny::Tag> const& tags) {
         if (useAnimation_)
             for (auto const& tag : tags) {
                 networkedAnimator_->set_local_tag(tag.first);
@@ -1191,10 +1281,14 @@ Humanoid::set_wearable_from_head(std::uint8_t slot, HeadArmor const& head, Gende
     if (!checked246)
         return std::unexpected(std::move(checked246.error()));
     Wearable& current = checked246->get();
-    if (std::holds_alternative<WornHead>(current))
-        fashion.helmetMasksChanged |=
-            std::get<WornHead>(current).maskDirectives != head.mask_directives();
-    else {
+    if (std::holds_alternative<WornHead>(current)) {
+        auto const& previous = std::get<WornHead>(current);
+        auto const& mask = head.mask_directives();
+        fashion.helmetMasksChanged |= previous.maskDirectives != mask ||
+                                      previous.maskDirectives.script_source() != mask.script_source();
+        // Replacing a slot in place also replaces the local tag writer.
+        fashion.wornHeadsChanged |= useAnimation_;
+    } else {
         wearable_removed_(current);
         fashion.wornHeadsChanged = true;
         fashion.helmetMasksChanged |= !head.mask_directives().empty();
@@ -1207,7 +1301,7 @@ Humanoid::set_wearable_from_head(std::uint8_t slot, HeadArmor const& head, Gende
     wornHead.animationTags.clear();
     wornHead.animationTags.set(Star::format("headCosmetic{}Frameset", slot + 1), wornHead.frameset);
     wornHead.animationTags.set(Star::format("headCosmetic{}Directives", slot + 1),
-                               wornHead.directives.string());
+                               {wornHead.directives.string(), wornHead.directives.script_source()});
     return load_wearable_tags(wornHead, head, slot, *networkedAnimator_, headArmorOffsetPoint_.first,
                               "headArmor");
 }
@@ -1224,6 +1318,7 @@ Humanoid::set_wearable_from_chest(std::uint8_t slot, ChestArmor const& chest, Ge
         fashion.wornChestsLegsChanged = true;
     }
 
+    fashion.wornChestsLegsChanged |= useAnimation_;
     auto& wornChest = current.emplace<WornChest>();
     wornChest.directives = chest.directives(facingDirection_ == Direction::Left);
     wornChest.fullbright = chest.fullbright();
@@ -1238,7 +1333,7 @@ Humanoid::set_wearable_from_chest(std::uint8_t slot, ChestArmor const& chest, Ge
     wornChest.animationTags.set(Star::format("backSleeve{}Frameset", slot + 1),
                                 wornChest.backSleeveFrameset);
     wornChest.animationTags.set(Star::format("chestCosmetic{}Directives", slot + 1),
-                                wornChest.directives.string());
+                                {wornChest.directives.string(), wornChest.directives.script_source()});
     auto loaded = load_wearable_tags(wornChest, chest, slot, *networkedAnimator_,
                                      chestArmorOffsetPoint_.first, "chestArmor");
     if (!loaded || useAnimation_)
@@ -1263,6 +1358,7 @@ Humanoid::set_wearable_from_legs(std::uint8_t slot, LegsArmor const& legs, Gende
         fashion.wornChestsLegsChanged = true;
     }
 
+    fashion.wornChestsLegsChanged |= useAnimation_;
     auto& wornLegs = current.emplace<WornLegs>();
     wornLegs.directives = legs.directives(facingDirection_ == Direction::Left);
     wornLegs.fullbright = legs.fullbright();
@@ -1270,7 +1366,7 @@ Humanoid::set_wearable_from_legs(std::uint8_t slot, LegsArmor const& legs, Gende
     wornLegs.animationTags.clear();
     wornLegs.animationTags.set(Star::format("legsCosmetic{}Frameset", slot + 1), wornLegs.frameset);
     wornLegs.animationTags.set(Star::format("legsCosmetic{}Directives", slot + 1),
-                               wornLegs.directives.string());
+                               {wornLegs.directives.string(), wornLegs.directives.script_source()});
     return load_wearable_tags(wornLegs, legs, slot, *networkedAnimator_, legsArmorOffsetPoint_.first,
                               "legsArmor");
 }
@@ -1287,6 +1383,7 @@ Humanoid::set_wearable_from_back(std::uint8_t slot, BackArmor const& back, Gende
         fashion.wornBacksChanged = true;
     }
 
+    fashion.wornBacksChanged |= useAnimation_;
     auto& wornBack = current.emplace<WornBack>();
     wornBack.directives = back.directives(facingDirection_ == Direction::Left);
     wornBack.fullbright = back.fullbright();
@@ -1301,7 +1398,7 @@ Humanoid::set_wearable_from_back(std::uint8_t slot, BackArmor const& back, Gende
     wornBack.animationTags.clear();
     wornBack.animationTags.set(Star::format("backCosmetic{}Frameset", slot + 1), wornBack.frameset);
     wornBack.animationTags.set(Star::format("backCosmetic{}Directives", slot + 1),
-                               wornBack.directives.string());
+                               {wornBack.directives.string(), wornBack.directives.script_source()});
     return load_wearable_tags(wornBack, back, slot, *networkedAnimator_, backArmorOffsetPoint_.first,
                               "backArmor");
 }
@@ -1330,8 +1427,10 @@ void Humanoid::refresh_wearables_(Fashion& fashion, Animator& animator) const {
 
     auto setTags = [&](WornAny const& worn) {
         if (useAnimation_)
-            for (auto const& [name, value] : worn.animationTags)
-                animator.set_local_tag(name, value, worn.renderPart);
+            for (auto const& [name, value] : worn.animationTags) {
+                ImageScriptScope source(value.source);
+                animator.set_local_tag(name, value.text, worn.renderPart);
+            }
     };
 
     std::uint8_t headIndex = 0, chestsLegsIndex = 0, backsIndex = 0;
@@ -1371,9 +1470,25 @@ void Humanoid::refresh_wearables_(Fashion& fashion, Animator& animator) const {
                   });
     }
 
-    if (useAnimation_)
-        animator.set_local_tag("helmetMaskDirectives",
-                               fashion.helmetMaskDirectivesGroup.to_string());
+    if (useAnimation_) {
+        auto const& masks = fashion.helmetMaskDirectivesGroup;
+        ImageScriptSource script;
+        for (auto const& mask : masks.list())
+            if ((script = mask.script_source()))
+                break;
+        if (script && masks.list().size() > 1) {
+            for (auto const& mask : masks.list()) {
+                if (std::ranges::any_of(mask.operations(), [](auto const& operation) {
+                        return std::holds_alternative<ErrorImageOperation>(operation);
+                    })) {
+                    script = mask.script_source();
+                    break;
+                }
+            }
+        }
+        ImageScriptScope source(std::move(script));
+        animator.set_local_tag("helmetMaskDirectives", masks.to_string());
+    }
 
     fashion.wornHeadsChanged = fashion.wornChestsLegsChanged = fashion.wornBacksChanged =
         fashion.helmetMasksChanged = false;
@@ -1530,10 +1645,11 @@ std::expected<void, StarException> Humanoid::set_dance(std::optional<String> con
 
 void Humanoid::set_facing_direction(Direction facingDirection) {
     if (useAnimation_ && facingDirection_ != facingDirection)
-        for (auto const& tag : directionalTags_)
-            networkedAnimator_->set_local_tag(tag.name, facingDirection == Direction::Left
-                                                            ? tag.left
-                                                            : tag.right);
+        for (auto const& tag : directionalTags_) {
+            bool left = facingDirection == Direction::Left;
+            ImageScriptScope source(left ? tag.leftSource : tag.rightSource);
+            networkedAnimator_->set_local_tag(tag.name, left ? tag.left : tag.right);
+        }
     facingDirection_ = facingDirection;
     if (useAnimation_)
         networkedAnimator_->set_flipped(facingDirection_ == Direction::Left);
@@ -1980,6 +2096,7 @@ auto const VAPOR_TRAIL_PART = asset_render_part("vaporTrail");
 struct HumanoidImageLayers {
     Root& root;
     float pixelSize;
+    HumanoidIdentity::ImageSources const& sources;
     std::shared_ptr<ImageMetadataDatabase const> metadata = {};
 
     std::expected<Drawable, StarException>
@@ -1994,7 +2111,13 @@ struct HumanoidImageLayers {
         }
         // All stages keep the same center. Validate intermediate paths in order
         // but build just one owned path and center the final image once.
-        AssetPath path(image);
+        auto path = [&] {
+            if (sources.fields.empty() || !part || !part->slot.empty())
+                return AssetPath(image);
+            auto name = part == BODY_HEAD_PART ? "body" : std::string_view(part->name);
+            ImageScriptScope source(sources.get(name));
+            return AssetPath(image);
+        }();
         path.render.part = part;
         for (auto entry : directives) {
             if (entry.get().empty())
@@ -2117,7 +2240,7 @@ Humanoid::render_pose_(bool withItems, bool withRotationAndScale, float interpol
         backOffset += config_.recoilOffset;
     Vec2F headPosition(0, *bob);
     headPosition += danceStep ? danceStep->get().headOffset / TILE_PIXELS : base_head_offset_();
-    HumanoidImageLayers images{root_, 1.f / TILE_PIXELS};
+    HumanoidImageLayers images{root_, 1.f / TILE_PIXELS, paths.sources};
     List<Drawable> drawables;
     drawables.reserve(legacyLayerCount_);
     appendPrefix(
@@ -2301,6 +2424,7 @@ Humanoid::render_pose_(bool withItems, bool withRotationAndScale, float interpol
         if (!body)
             return std::unexpected(std::move(body.error()));
         if (config_.useBodyMask && !paths.bodyMask.empty()) {
+            ImageScriptScope source(paths.sources.get("bodyMask"));
             Directives mask{
                 String("?addmask=" + bodyImage(paths.bodyMask, NULL_DIRECTIVES) + ";0;0")};
             auto applied = body->image_part().add_directives(*images.metadata, mask, true);
@@ -2309,8 +2433,11 @@ Humanoid::render_pose_(bool withItems, bool withRotationAndScale, float interpol
         }
         addDrawable(std::move(*body), config_.bodyFullbright);
         if (config_.useBodyHeadMask && !paths.bodyHeadMask.empty()) {
-            Directives mask{
-                String("?addmask=" + bodyImage(paths.bodyHeadMask, NULL_DIRECTIVES) + ";0;0")};
+            auto mask = [&] {
+                ImageScriptScope source(paths.sources.get("bodyHeadMask"));
+                return Directives(
+                    String("?addmask=" + bodyImage(paths.bodyHeadMask, NULL_DIRECTIVES) + ";0;0"));
+            }();
             auto placed = addLayer(images.make(BODY_HEAD_PART, image, {}, {directives, mask}),
                                    config_.bodyFullbright, true);
             if (!placed)
@@ -2440,8 +2567,10 @@ std::expected<List<Drawable>, StarException> Humanoid::render_portrait(PortraitM
     auto const& personality = selected.get();
     if (useAnimation_) {
         auto pose = [&](auto& animator) -> std::expected<void, StarException> {
-            for (auto const& tag : directionalTags_)
+            for (auto const& tag : directionalTags_) {
+                ImageScriptScope source(tag.rightSource);
                 animator.set_local_tag(tag.name, tag.right);
+            }
             animator.set_part_drawables(frontItemPart_, {});
             animator.set_part_drawables(backItemPart_, {});
             if (auto reset = animator.reset_local_transformation_group("headRotation"); !reset)
@@ -2511,7 +2640,7 @@ std::expected<List<Drawable>, StarException> Humanoid::render_portrait(PortraitM
         return layers;
     }
 
-    HumanoidImageLayers images{root_, 1.f};
+    HumanoidImageLayers images{root_, 1.f, framesets_.sources};
     List<Drawable> drawables;
     std::optional<Directives> clip;
     if (!neutral && mode != PortraitMode::Full && mode != PortraitMode::FullNude)
@@ -2597,6 +2726,7 @@ std::expected<List<Drawable>, StarException> Humanoid::render_portrait(PortraitM
                               {}, get_body_directives_());
         if (!added || mask.empty())
             return added;
+        ImageScriptScope source(framesets_.sources.get(head ? "bodyHeadMask" : "bodyMask"));
         Directives directive{String(Star::format("?addmask={}:{};0;0", mask, personality.idle))};
         auto applied =
             drawables.back().image_part().add_directives(*images.metadata, directive, true);
@@ -3209,7 +3339,8 @@ Humanoid::extract_scale_from_directives(Directives const& directives) {
         mergedDirectives.append(directives.entry_string(entry.get()));
     }
 
-    return std::make_pair(*scale, Directives(mergedDirectives));
+    ImageScriptScope source(directives.script_source());
+    return std::make_pair(*scale, Directives(std::move(mergedDirectives)));
 }
 
 std::optional<std::reference_wrapper<NetworkedAnimator>> Humanoid::networked_animator() {

@@ -104,8 +104,10 @@ void ProgressWidget::set_color(Color const& color) {
 }
 
 void ProgressWidget::set_overlay(String const& overlay) {
-    if (overlay_.basePath == overlay && !overlay_.subPath && overlay_.directives.empty())
+    if (overlay_.basePath == overlay && !overlay_.subPath && overlay_.directives.empty()) {
+        overlay_.script = ImageScriptScope::current();
         return;
+    }
     // A flashing replacement is decoration, not a new layout source.
     if (!ImageStretchSet::has_image(background_))
         imageRevision_.reset();

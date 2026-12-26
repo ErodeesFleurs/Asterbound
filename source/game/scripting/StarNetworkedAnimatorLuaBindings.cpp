@@ -360,21 +360,21 @@ std::expected<void, StarException> lua_bindings::detail::register_animator_playb
 std::expected<void, StarException>
 lua_bindings::detail::register_animator_drawable_callbacks(LuaCallbacks& callbacks,
                                                            NetworkedAnimator& networkedAnimator) {
-    if (auto result = callbacks.register_callback_with_signature<
+    if (auto result = callbacks.register_image_callback_with_signature<
                       void, String,
                       List<Drawable>>("addPartDrawables",
                                       std::bind_front(&NetworkedAnimator::add_part_drawables,
                                                       std::ref(networkedAnimator)));
         !result)
         return std::unexpected(std::move(result.error()));
-    if (auto result = callbacks.register_callback_with_signature<
+    if (auto result = callbacks.register_image_callback_with_signature<
                       void, String,
                       List<Drawable>>("setPartDrawables",
                                       std::bind_front(&NetworkedAnimator::set_part_drawables,
                                                       std::ref(networkedAnimator)));
         !result)
         return std::unexpected(std::move(result.error()));
-    if (auto result = callbacks.register_callback(
+    if (auto result = callbacks.register_image_callback(
             "addPartJsonDrawables",
             [&networkedAnimator](LuaEngine& engine, String const& part,
                                  JsonArray drawablesConfig) -> std::expected<void, StarException> {
@@ -388,7 +388,7 @@ lua_bindings::detail::register_animator_drawable_callbacks(LuaCallbacks& callbac
             });
         !result)
         return std::unexpected(std::move(result.error()));
-    if (auto result = callbacks.register_callback(
+    if (auto result = callbacks.register_image_callback(
             "setPartJsonDrawables",
             [&networkedAnimator](LuaEngine& engine, String const& part,
                                  JsonArray drawablesConfig) -> std::expected<void, StarException> {
@@ -409,7 +409,7 @@ lua_bindings::detail::register_animator_drawable_callbacks(LuaCallbacks& callbac
                                                               std::ref(networkedAnimator)));
         !result)
         return std::unexpected(std::move(result.error()));
-    if (auto result = callbacks.register_callback(
+    if (auto result = callbacks.register_image_callback(
             "setLocalTag", [&networkedAnimator](String name, std::optional<String> value) {
                 networkedAnimator.set_local_tag(std::move(name), std::move(value));
             });
@@ -438,7 +438,7 @@ lua_bindings::make_networked_animator_callbacks(NetworkedAnimator& networkedAnim
         return std::unexpected(std::move(result.error()));
 
     if (auto result =
-            callbacks.register_callback_with_signature<
+            callbacks.register_image_callback_with_signature<
                 void, String,
                 std::optional<String>>("setGlobalTag",
                                        [&networkedAnimator](String&& name,
@@ -450,7 +450,7 @@ lua_bindings::make_networked_animator_callbacks(NetworkedAnimator& networkedAnim
         !result)
         return std::unexpected(std::move(result.error()));
     if (auto result =
-            callbacks.register_callback_with_signature<
+            callbacks.register_image_callback_with_signature<
                 void, String, String,
                 std::optional<String>>("setPartTag",
                                        [&networkedAnimator](String const& part, String&& name,

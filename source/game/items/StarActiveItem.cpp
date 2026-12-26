@@ -1152,35 +1152,40 @@ std::expected<LuaCallbacks, StarException> ActiveItem::make_active_item_callback
         return drawables;
     };
     if (auto added =
-            callbacks.register_callback("setInventoryIcon",
-                                        [this, loadIcon](
-                                            Json icon) -> std::expected<void, StarException> {
-                                            auto stored = set_instance_value("inventoryIcon", icon);
-                                            if (!stored)
-                                                return std::unexpected(std::move(stored.error()));
-                                            return loadIcon(icon).and_then(
-                                                [&](List<Drawable> drawables) {
-                                                    return set_icon_drawables(std::move(drawables));
-                                                });
-                                        });
+            callbacks.register_image_callback("setInventoryIcon",
+                                              [this, loadIcon](
+                                                  Json icon) -> std::expected<void, StarException> {
+                                                  auto stored =
+                                                      set_instance_value("inventoryIcon", icon);
+                                                  if (!stored)
+                                                      return std::unexpected(
+                                                          std::move(stored.error()));
+                                                  return loadIcon(icon).and_then(
+                                                      [&](List<Drawable> drawables) {
+                                                          return set_icon_drawables(
+                                                              std::move(drawables));
+                                                      });
+                                              });
         !added)
         return std::unexpected(std::move(added.error()));
     if (auto added =
-            callbacks.register_callback("setSecondaryIcon",
-                                        [this, loadIcon](
-                                            Json icon) -> std::expected<void, StarException> {
-                                            auto stored = set_instance_value("secondaryIcon", icon);
-                                            if (!stored)
-                                                return std::unexpected(std::move(stored.error()));
-                                            if (icon.type() == Json::Type::Array ||
-                                                icon.type() == Json::Type::String)
-                                                return loadIcon(icon).and_then(
-                                                    [&](List<Drawable> drawables) {
-                                                        return set_secondary_icon_drawables(
-                                                            std::move(drawables));
-                                                    });
-                                            return set_secondary_icon_drawables(std::nullopt);
-                                        });
+            callbacks.register_image_callback("setSecondaryIcon",
+                                              [this, loadIcon](
+                                                  Json icon) -> std::expected<void, StarException> {
+                                                  auto stored =
+                                                      set_instance_value("secondaryIcon", icon);
+                                                  if (!stored)
+                                                      return std::unexpected(
+                                                          std::move(stored.error()));
+                                                  if (icon.type() == Json::Type::Array ||
+                                                      icon.type() == Json::Type::String)
+                                                      return loadIcon(icon).and_then(
+                                                          [&](List<Drawable> drawables) {
+                                                              return set_secondary_icon_drawables(
+                                                                  std::move(drawables));
+                                                          });
+                                                  return set_secondary_icon_drawables(std::nullopt);
+                                              });
         !added)
         return std::unexpected(std::move(added.error()));
     if (auto added = callbacks.register_callback("setInstanceValue",

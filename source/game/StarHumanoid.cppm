@@ -175,6 +175,17 @@ struct HumanoidIdentity {
     Vec4B color;
 
     std::optional<String> imagePath;
+
+    // Local provenance is indexed by the identity field, never by image text.
+    // It does not participate in the identity JSON or the wire format.
+    struct ImageSources {
+        ImageScriptSource get(std::string_view field) const;
+        void set(std::string_view field, ImageScriptSource const& source);
+
+        std::map<std::string, ImageScriptSource, std::less<>> fields;
+    };
+    ImageSources imageSources;
+    void record_image_changes(HumanoidIdentity const& previous);
 };
 
 [[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException>
@@ -258,7 +269,13 @@ public:
         bool rotateWithHead = false;
         bool bypassNude = false;
         bool fullbright = false;
-        HashMap<String, String> animationTags = {};
+        struct Tag {
+            Tag(String text, ImageScriptSource source = {})
+                : text(std::move(text)), source(std::move(source)) {}
+            String text;
+            ImageScriptSource source;
+        };
+        HashMap<String, Tag> animationTags = {};
         AssetRenderPartPtr renderPart;
     };
 
@@ -576,13 +593,16 @@ private:
     struct Framesets {
         String head, body, bodyMask, bodyHeadMask, backArm, frontArm;
         String emote, hair, facialHair, facialMask, vaporTrail;
+        HumanoidIdentity::ImageSources sources;
     };
     struct DirectionalTag {
         String name, right, left;
+        ImageScriptSource rightSource, leftSource;
     };
     struct IdentityTemplates {
         StringMap<String> tags;
         StringMap<String> framesets;
+        HumanoidIdentity::ImageSources tagSources, framesetSources;
     };
     [[nodiscard]] std::expected<void, StarException>
     resolve_identity_(HumanoidIdentity const& identity, IdentityTemplates const& templates);

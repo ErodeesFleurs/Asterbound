@@ -268,18 +268,63 @@ std::shared_ptr<AssetOrigin const> Assets::reference_origin(Json const& value,
     return origin(AssetPath::relative_to(directory, path));
 }
 
+// Asset scripts are loaded from a particular package, not necessarily the
+// winning provider of their virtual path. Resolve only on an actual failure.
+struct AssetScript {
+    static inline constinit thread_local std::optional<std::reference_wrapper<AssetScript const>>
+        gActive;
+    String const& path;
+    AssetSource const& source;
+    std::optional<std::reference_wrapper<String const>> package;
+    decltype(gActive) previous;
+
+    AssetScript(String const& path, AssetSource const& source,
+                std::optional<std::reference_wrapper<String const>> package)
+        : path(path),
+          source(source),
+          package(package),
+          previous(gActive) {
+        gActive.emplace(std::cref(*this));
+    }
+    AssetScript(AssetScript const&) = delete;
+    AssetScript& operator=(AssetScript const&) = delete;
+    ~AssetScript() {
+        gActive = previous;
+    }
+};
+
+static ImageScriptSource image_call(ExceptionSummary const& error, AssetPath const& path) {
+    auto const& groups = path.directives.list();
+    if (error.directiveGroup && *error.directiveGroup < groups.size()) {
+        if (auto call = groups[*error.directiveGroup].script_source())
+            return call;
+    }
+    return path.script;
+}
+
 // Attach a caller only to the diagnostic being delivered. A cached decoder
 // failure is shared by every definition that requests the same locator.
 static StarException with_referrer(StarException error,
                                    std::shared_ptr<AssetOrigin const> const& origin,
-                                   AssetRenderContext const& render = AssetRenderScope::current()) {
+                                   AssetRenderContext const& render = AssetRenderScope::current(),
+                                   ImageScriptSource const& script = {}) {
     auto const& current = *error.diagnostic_summary();
     bool const addOrigin =
         origin && current.referrer.empty() && current.asset != origin->path.utf8();
     bool const addRender = !current.render && (!render.type.empty() || render.part);
-    if (!addOrigin && !addRender)
+    bool const addScript = script && !current.imageCall;
+    if (!addOrigin && !addRender && !addScript)
         return error;
     auto summary = current;
+    if (addScript) {
+        summary.imageCall = script;
+        if (auto active = AssetScript::gActive;
+            active && script->provider.empty() && active->get().path.utf8() == script->source) {
+            auto site = std::make_shared<ExceptionSummary::ImageCall>(*script);
+            site->provider = Assets::source_diagnostic(active->get().source, active->get().package);
+            summary.imageCall = std::move(site);
+        }
+    }
     if (addOrigin) {
         summary.referrer = origin->path.utf8();
         summary.referrerProvider = origin->provider_diagnostic();
@@ -300,6 +345,11 @@ static StarException with_referrer(StarException error,
         summary.render = std::move(detail);
     }
     return std::move(error).with_summary(std::move(summary));
+}
+
+static StarException with_request(StarException error, AssetPath const& path) {
+    auto script = image_call(*error.diagnostic_summary(), path);
+    return with_referrer(std::move(error), path.referrer, path.render, script);
 }
 
 StarException Assets::with_asset_context(StarException error, String const& path,
@@ -1036,31 +1086,32 @@ std::expected<void, StarException> Assets::initialize_(RandomService& random, Lo
             return std::unexpected(std::move(registered.error()));
 
         registered =
-            callbacks.register_callback("image",
-                                        [this](String const& path)
-                                            -> std::expected<Image, StarException> {
-                                            auto assetImage = image(path);
-                                            if (!assetImage)
-                                                return std::unexpected(
-                                                    std::move(assetImage.error()));
-                                            if ((*assetImage)->bytes_per_pixel() == 3)
-                                                return (*assetImage)->convert(PixelFormat::RGBA32);
-                                            return **assetImage;
-                                        });
+            callbacks.register_image_callback("image",
+                                              [this](String const& path)
+                                                  -> std::expected<Image, StarException> {
+                                                  auto assetImage = image(path);
+                                                  if (!assetImage)
+                                                      return std::unexpected(
+                                                          std::move(assetImage.error()));
+                                                  if ((*assetImage)->bytes_per_pixel() == 3)
+                                                      return (*assetImage)
+                                                          ->convert(PixelFormat::RGBA32);
+                                                  return **assetImage;
+                                              });
         if (!registered)
             return std::unexpected(std::move(registered.error()));
 
-        registered =
-            callbacks.register_callback("frames",
-                                        [this](String const& path)
-                                            -> std::expected<Json, StarException> {
-                                            auto frames = image_frames(path);
-                                            if (!frames)
-                                                return std::unexpected(std::move(frames.error()));
-                                            if (*frames)
-                                                return (*frames)->to_json();
-                                            return Json();
-                                        });
+        registered = callbacks.register_image_callback("frames",
+                                                       [this](String const& path)
+                                                           -> std::expected<Json, StarException> {
+                                                           auto frames = image_frames(path);
+                                                           if (!frames)
+                                                               return std::unexpected(
+                                                                   std::move(frames.error()));
+                                                           if (*frames)
+                                                               return (*frames)->to_json();
+                                                           return Json();
+                                                       });
         if (!registered)
             return std::unexpected(std::move(registered.error()));
 
@@ -1684,6 +1735,8 @@ std::expected<void, StarException> Assets::initialize_(RandomService& random, Lo
                         if (!script)
                             return std::unexpected(script_source_failure(std::move(script.error()),
                                                                          selected.path, provider));
+                        AssetScript executing(selected.path, *selected.source,
+                                              assetSourcePaths_.find_left_ref(selected.source));
                         auto loaded = context->load(script->span(), selected.path);
                         if (!loaded)
                             return std::unexpected(script_source_failure(std::move(loaded.error()),
@@ -2415,6 +2468,8 @@ Assets::image(AssetPath const& path) const {
     if (!id.path.referrer)
         id.path.referrer = AssetReferenceScope::current();
     AssetRenderScope::capture(id.path.render);
+    if (!id.path.script)
+        id.path.script = ImageScriptScope::current();
     auto data = get_asset_(id);
     if (!data)
         return std::unexpected(std::move(data.error()));
@@ -2427,6 +2482,8 @@ Assets::try_image(AssetPath const& path) const {
     if (!id.path.referrer)
         id.path.referrer = AssetReferenceScope::current();
     AssetRenderScope::capture(id.path.render);
+    if (!id.path.script)
+        id.path.script = ImageScriptScope::current();
     auto data = try_asset_(id);
     if (!data)
         return std::unexpected(std::move(data.error()));
@@ -2451,7 +2508,8 @@ Assets::image_frames(String const& path) const {
     auto frames = best_frames_specification_(path);
     if (!frames)
         return std::unexpected(
-            with_referrer(std::move(frames.error()), AssetReferenceScope::current()));
+            with_referrer(std::move(frames.error()), AssetReferenceScope::current(),
+                          AssetRenderScope::current(), ImageScriptScope::current()));
     return frames;
 }
 
@@ -3081,7 +3139,7 @@ Assets::try_asset_(AssetId const& id) const {
         return std::unexpected(AssetException("Asset loading stopped"));
     if (auto error = assetErrors_.find_ref(id)) {
         AssetReadScope::replay(error->get().reads);
-        return std::unexpected(with_referrer(error->get().error, id.path.referrer, id.path.render));
+        return std::unexpected(with_request(error->get().error, id.path));
     }
     if (auto entry = assetsCache_.find(id); entry != assetsCache_.end()) {
         ++cacheUsage_.hits;
@@ -3113,8 +3171,7 @@ Assets::get_asset_(AssetId const& id, bool persist) const {
             return std::unexpected(AssetException("Asset loading stopped"));
         if (auto error = assetErrors_.find_ref(id)) {
             AssetReadScope::replay(error->get().reads);
-            return std::unexpected(
-                with_referrer(error->get().error, id.path.referrer, id.path.render));
+            return std::unexpected(with_request(error->get().error, id.path));
         }
         if (auto entry = assetsCache_.find(id); entry != assetsCache_.end()) {
             if (firstProbe)
@@ -3446,7 +3503,9 @@ Assets::image_size_hint(String const& path) const {
     auto const& descriptor = file->get();
     auto failure = [&](StarException error) {
         return std::unexpected(with_referrer(media_failure_(std::move(error), path, {}),
-                                             AssetReferenceScope::current()));
+                                             AssetReferenceScope::current(),
+                                             AssetRenderScope::current(),
+                                             ImageScriptScope::current()));
     };
     auto stored = descriptor.source->image(descriptor.sourceName);
     if (!stored)
@@ -3576,6 +3635,8 @@ Assets::apply_image_patches_(std::shared_ptr<Image const> image, String const& p
         std::string_view ignoredType;
         lock_with_diagnostics(luaLocker);
         {
+            AssetScript executing(patchPath, *patchSource,
+                                  assetSourcePaths_.find_left_ref(patchSource));
             auto context = load_patch_context_((**patchStream).span(), patchPath, patchSource, path,
                                                patchPath);
             if (!context)
@@ -3738,6 +3799,8 @@ Assets::apply_json_patches_(Json const& input, String const& path,
         if (*isLua) {
             std::unique_lock luaLocker(luaMutex_, std::defer_lock);
             lock_with_diagnostics(luaLocker);
+            AssetScript executing(patchBasePath, *patchSource,
+                                  assetSourcePaths_.find_left_ref(patchSource));
             auto context = load_patch_context_((**patchStream).span(), patchBasePath, patchSource,
                                                path, pair.first);
             if (!context)
@@ -3802,16 +3865,16 @@ std::expected<bool, StarException> Assets::do_load_(AssetId const& id) const {
     // Also covers recursive frame, alias and directive dependency fallbacks.
     AssetReferenceScope reference(id.path.referrer);
     AssetRenderScope rendering(id.path.render);
+    ImageScriptScope script(id.type == AssetType::Image ? id.path.script : ImageScriptSource{});
     auto const epoch = reload_epoch();
     auto loaded = load_asset_(id);
     if (epoch != loadEpoch_)
         return true;  // Recheck the new epoch instead of waiting for or logging an obsolete task.
     if (loaded)
         return static_cast<bool>(*loaded);
-    auto logged =
-        logger_.error_exception(Star::format("Error loading asset: {}", id.path),
-                                ExceptionDiagnostic(
-                                    with_referrer(std::move(loaded.error()), id.path.referrer)));
+    auto logged = logger_.error_exception(Star::format("Error loading asset: {}", id.path),
+                                          ExceptionDiagnostic(
+                                              with_request(std::move(loaded.error()), id.path)));
     if (!logged)
         return std::unexpected(std::move(logged.error()));
     return true;
@@ -3929,13 +3992,17 @@ Assets::load_asset_(AssetId const& id) const {
                              ? media_failure_(std::move(loaded.error()), id.path.basePath, {})
                              : resource_failure(std::move(loaded.error()), id.path.basePath);
         if (id.type == AssetType::Image && settings_.missingImage) {
+            auto script = image_call(*loaded.error().diagnostic_summary(), id.path);
             auto logged =
                 logger_.error_exception(Star::format("Could not load image asset '{}', "
                                                      "using placeholder default.",
                                                      id.path),
                                         ExceptionDiagnostic(
                                             with_referrer(std::move(loaded.error()),
-                                                          AssetReferenceScope::current())));
+                                                          AssetReferenceScope::current(),
+                                                          AssetRenderScope::current(),
+                                                          script ? script
+                                                                 : ImageScriptScope::current())));
             if (logged) {
                 AssetReadScope::record(*settings_.missingImage);
                 loaded = load_image_({*settings_.missingImage, {}, {}});
@@ -4029,24 +4096,36 @@ Assets::load_image_(AssetPath const& path) const {
         auto& source = cached_data_ref<ImageData>(**loaded)->get();
         StringMap<std::shared_ptr<Image const>> references;
         StringList referencePaths;
-        for (auto const& directives : path.directives.list())
-            for (auto const& operation : directives.operations())
+        auto const& groups = path.directives.list();
+        for (std::size_t group = 0; group < groups.size(); ++group) {
+            referencePaths.clear();
+            for (auto const& operation : groups[group].operations())
                 add_image_operation_references(operation, referencePaths);
-        for (auto const& ref : referencePaths) {
-            auto components = AssetPath::split(ref);
-            if (auto valid = validate_path(components, true, false); !valid)
-                return std::unexpected(std::move(valid.error()));
-            auto reference =
-                load_dependency_({.type = AssetType::Image, .path = std::move(components)});
-            if (!reference)
-                return std::unexpected(std::move(reference.error()));
-            if (!*reference)
-                return std::shared_ptr<AssetData>{};
-            auto& image = cached_data_ref<ImageData>(**reference)->get();
-            if (!image.probe_ && settings_.referenceImagePixelBudget &&
-                settings_.referenceImageTimeToLive > settings_.assetTimeToLive)
-                image.probe_ = references_.insert(references_.end(), *image.position_);
-            references[ref] = image.image;
+            if (referencePaths.empty())
+                continue;
+            auto site = groups[group].script_source();
+            ImageScriptScope script(site ? std::move(site) : ImageScriptScope::current());
+            auto failed = [group](StarException error) {
+                auto summary = *error.diagnostic_summary();
+                summary.directiveGroup = group;
+                return std::unexpected(std::move(error).with_summary(std::move(summary)));
+            };
+            for (auto const& ref : referencePaths) {
+                auto components = AssetPath::split(ref);
+                if (auto valid = validate_path(components, true, false); !valid)
+                    return failed(std::move(valid.error()));
+                auto reference =
+                    load_dependency_({.type = AssetType::Image, .path = std::move(components)});
+                if (!reference)
+                    return failed(std::move(reference.error()));
+                if (!*reference)
+                    return std::shared_ptr<AssetData>{};
+                auto& image = cached_data_ref<ImageData>(**reference)->get();
+                if (!image.probe_ && settings_.referenceImagePixelBudget &&
+                    settings_.referenceImageTimeToLive > settings_.assetTimeToLive)
+                    image.probe_ = references_.insert(references_.end(), *image.position_);
+                references[ref] = image.image;
+            }
         }
         return unlock_during_([&]() -> std::expected<std::shared_ptr<AssetData>, StarException> {
             auto image =

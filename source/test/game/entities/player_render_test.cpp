@@ -51,9 +51,11 @@ import star.player_lua_bindings;
 import star.poly;
 import star.random;
 import star.status_controller;
+import star.status_controller_lua_bindings;
 import star.status_types;
 import star.rect;
 import star.root;
+import star.root_base;
 import star.string;
 import star.string_view;
 import star.test_player_world;
@@ -458,6 +460,120 @@ const GameTestRegistration ARMOR_VISIBILITY_TRANSITIONS(
         EXPECT_EQ(model.mouth_offset(true), Vec2F(2, -1));
         EXPECT_EQ(model.default_movement_parameters(), acceptedMovement);
         EXPECT_EQ(model.load_config(overlay), false);
+    });
+
+const GameTestRegistration PLAYER_LUA_IMAGE_SOURCES(
+    "HumanoidRenderTest", "LuaImageErrorsKeepLocalPlayerAndScaledParentCallsOffTheWire",
+    [](GameTest& fixture) {
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto overlay = File::relative_to(*directory, "assets");
+        ASSERT_TRUE(File::create_directory(overlay));
+        ASSERT_TRUE(
+            write_test_assets(overlay, {{"_metadata", R"({"name":"player_image_owner"})"},
+                                        // The probe is the sole primary writer during tick_master.
+                                        {"player.config.patch", R"([
+                        {"op":"replace","path":"/genericScriptContexts","value":{}},
+                        {"op":"replace","path":"/statusControllerSettings/primaryScriptSources","value":[]}
+                      ])"},
+                                        {"player-image.lua", R"LUA(function paint()
+  player.setBodyDirectives("?replace;010=373737;110=1c1d1c.2")
+  player.setHairDirectives("?hueshift=20")
+end
+function tint()
+  player.setBodyDirectives("")
+  status.setPrimaryDirectives("?scalenearest=2?replace;010=373737;110=1c1d1c.2")
+end)LUA"}}));
+        auto settings = fixture.root_settings();
+        settings.assetsSettings.missingImage = {};
+        auto root = create_private_overlay_root(std::move(settings), *directory, overlay);
+        ASSERT_TRUE(root) << root.error().what();
+        auto assets = (*root)->assets();
+        ASSERT_TRUE(assets);
+        PlayerWorldContext setup;
+        auto entered = setup.init(**root);
+        ASSERT_TRUE(entered) << entered.error().what();
+        auto& player = *setup.player;
+        struct Body final : NullRenderCallback {
+            AssetPath path;
+            std::expected<void, StarException> add_drawable(Drawable drawable,
+                                                            EntityRenderLayer) override {
+                if (drawable.is_image()) {
+                    auto& image = drawable.image_part().image;
+                    if (image.render.part && image.render.part->name == "body")
+                        path = std::move(image);
+                }
+                return {};
+            }
+        } painted, tinted;
+        AssetPath replicaPath;
+        {
+            auto lua = LuaRoot::create(**root);
+            ASSERT_TRUE(lua);
+            auto context = (*lua)->create_context(StringList{"/player-image.lua"});
+            ASSERT_TRUE(context) << context.error().what();
+            auto callbacks = lua_bindings::make_player_callbacks(**root, player);
+            ASSERT_TRUE(callbacks);
+            ASSERT_TRUE(context->set_callbacks("player", *callbacks));
+            auto status =
+                lua_bindings::make_status_controller_callbacks(player.status_controller());
+            ASSERT_TRUE(status);
+            ASSERT_TRUE(context->set_callbacks("status", *status));
+            auto applied = context->eval<void>("paint()");
+            ASSERT_TRUE(applied) << applied.error().what();
+            auto rendered = player.render(painted);
+            ASSERT_TRUE(rendered) << rendered.error().what();
+            ASSERT_FALSE(painted.path.basePath.empty());
+
+            NetCompatibilityRules rules(OPEN_PROTOCOL_VERSION);
+            auto stored = player.net_store(rules);
+            ASSERT_TRUE(stored);
+            auto replica = setup.factory->net_load_player(*stored, rules);
+            ASSERT_TRUE(replica) << replica.error().what();
+            auto const& remote = (*replica)->identity().bodyDirectives;
+            EXPECT_EQ(player.identity().bodyDirectives, remote);
+            EXPECT_FALSE(remote.script_source());
+            auto portrait = (*replica)->humanoid()->render_portrait(PortraitMode::FullNude);
+            ASSERT_TRUE(portrait) << portrait.error().what();
+            for (auto const& drawable : *portrait) {
+                if (!drawable.is_image())
+                    continue;
+                auto const& path = drawable.image_part().image;
+                if (path.render.part && path.render.part->name == "body")
+                    replicaPath = path;
+            }
+            ASSERT_EQ(replicaPath, painted.path);
+
+            auto replaced = context->eval<void>("tint()");
+            ASSERT_TRUE(replaced) << replaced.error().what();
+            auto updated = player.update(1.f / 60, 0);
+            ASSERT_TRUE(updated) << updated.error().what();
+            auto drawn = player.render(tinted);
+            ASSERT_TRUE(drawn) << drawn.error().what();
+            ASSERT_FALSE(tinted.path.basePath.empty());
+            EXPECT_FALSE(AssetPath::join(tinted.path).utf8().contains("scalenearest"));
+            ASSERT_TRUE(AssetPath::join(tinted.path).utf8().contains("1c1d1c.2"))
+                << AssetPath::join(tinted.path).utf8();
+        }
+        // The Lua state is gone; even a cache hit on the exact same image
+        // must use the submitting layer's call site, not the first failure's.
+        auto check = [&](AssetPath const& path, std::string_view api, int line) {
+            SCOPED_TRACE(api);
+            auto failed = (*assets)->image(path);
+            ASSERT_FALSE(failed);
+            EXPECT_TRUE(exception_summary(failed.error()).contains("Invalid hex digit"));
+            auto const& call = failed.error().diagnostic_summary()->imageCall;
+            ASSERT_TRUE(call);
+            EXPECT_EQ(call->api, api);
+            EXPECT_TRUE(call->source.ends_with("/player-image.lua"));
+            EXPECT_TRUE(call->provider.contains("player_image_owner"));
+            EXPECT_EQ(call->line, line);
+        };
+        check(painted.path, "setBodyDirectives", 2);
+        auto failed = (*assets)->image(replicaPath);
+        ASSERT_FALSE(failed);
+        EXPECT_FALSE(failed.error().diagnostic_summary()->imageCall);
+        check(tinted.path, "setPrimaryDirectives", 7);
     });
 
 const GameTestRegistration PLAYER_WEARABLE_SOURCES(

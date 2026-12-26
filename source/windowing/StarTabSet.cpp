@@ -183,6 +183,8 @@ std::expected<void, StarException> TabSetWidget::add_tab(String const& widgetNam
             return false;
         button->images_ = first->images_;
         button->checkedImages_ = first->checkedImages_;
+        button->images_.script = tabSetConfig_.normal.script;
+        button->checkedImages_.script = tabSetConfig_.selected.script;
         button->autoDisabled_ = button->autoDisabledChecked_ = true;
         button->buttonBoundSize_ = first->buttonBoundSize_;
         button->imageRevision_ = first->imageRevision_;

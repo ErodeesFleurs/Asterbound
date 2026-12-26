@@ -859,16 +859,18 @@ TechController::make_tech_callbacks_(TechModule& techModule) {
                                         });
         !result)
         return std::unexpected(std::move(result.error()));
-    if (auto result = callbacks.register_callback("setParentDirectives",
-                                                  [this, &techModule](
-                                                      std::optional<String> const& directives) {
-                                                      techModule.parentDirectives =
-                                                          directives.value_or(String{});
-                                                      DirectivesGroup combined;
-                                                      for (auto const& module : techModules_)
-                                                          combined.append(module.parentDirectives);
-                                                      parentDirectives_.set(std::move(combined));
-                                                  });
+    if (auto result = callbacks.register_image_callback(
+            "setParentDirectives", [this, &techModule](std::optional<String> directives) {
+                techModule.parentDirectives = std::move(directives).value_or(String{});
+                DirectivesGroup combined;
+                for (auto const& module : techModules_)
+                    combined.append(module.parentDirectives);
+                parentDirectives_.update([&](DirectivesGroup& current) {
+                    bool changed = current != combined;
+                    current = std::move(combined);
+                    return changed;
+                });
+            });
         !result)
         return std::unexpected(std::move(result.error()));
     if (auto result =

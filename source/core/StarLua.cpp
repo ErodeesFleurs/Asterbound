@@ -6,6 +6,7 @@ extern "C" {
 }
 import std;
 import star.lua;
+import star.directives;
 import star.performance;
 import star.json;
 import star.string;
@@ -545,6 +546,20 @@ std::expected<void, StarException> LuaCallbacks::copy_callback(String srcName, S
     return {};
 }
 
+std::expected<void, StarException>
+LuaCallbacks::track_image_call_(StringMap<lua_detail::LuaWrappedFunction>& callbacks,
+                                String const& name) {
+    auto callback = callbacks.get(name);
+    if (!callback)
+        return std::unexpected(std::move(callback.error()));
+    auto& wrapped = callback->get();
+    wrapped = [api = name, invoke = std::move(wrapped)](LuaStack stack) {
+        ImageScriptScope script(stack.engine().image_source_(stack.state(), api));
+        return invoke(stack);
+    };
+    return {};
+}
+
 bool LuaCallbacks::remove_callback(String name) {
     return callbacks_.remove(name);
 }
@@ -1066,6 +1081,10 @@ std::expected<ByteArray, StarException> LuaEngine::compile(std::span<char const>
     if (!loaded)
         return std::unexpected(std::move(loaded.error()));
 
+    // The same virtual filename may now belong to a different content publication.
+    for (auto& site : imageCalls_)
+        if (site && site->source == name.utf8())
+            site.reset();
     ByteArray compiledScript;
     lua_Writer writer = [](lua_State*, void const* data, std::size_t size, void* output) -> int {
         static_cast<ByteArray*>(output)->append(std::span(static_cast<char const*>(data), size));
@@ -1090,6 +1109,39 @@ std::expected<ByteArray, StarException> LuaEngine::compile(ByteArray const& cont
 
 void LuaEngine::set_source_resolver(SourceResolver resolver) {
     sourceResolver_ = std::move(resolver);
+    imageCalls_.fill({});
+}
+
+ImageScriptSource LuaEngine::image_source_(lua_State& from, String const& api) {
+    // A callback can run on a coroutine. Never use the main stack or short_src.
+    lua_Debug frame{};
+    for (int level = 1; lua_getstack(&from, level, &frame); ++level) {
+        if (!lua_getinfo(&from, "Sl", &frame) || !frame.source)
+            return {};
+        if (frame.what[0] == 'C')
+            continue;
+        std::string_view path(frame.source, frame.srclen);
+        // Generated chunks (e.g. loadstring) are not the surrounding asset.
+        if (path.starts_with('@') || path.starts_with('='))
+            path.remove_prefix(1);
+        if (!path.starts_with('/'))
+            return {};
+        auto index =
+            (std::hash<std::string_view>{}(path) ^ std::hash<std::string_view>{}(api.utf8()) ^
+             static_cast<std::size_t>(frame.currentline)) %
+            imageCalls_.size();
+        auto& slot = imageCalls_[index];
+        if (!slot || slot->line != frame.currentline || slot->source != path ||
+            slot->api != api.utf8()) {
+            String source(path);
+            auto provider = source_diagnostic_(source);
+            slot = std::make_shared<ExceptionSummary::ImageCall const>(source.utf8(),
+                                                                       frame.currentline,
+                                                                       provider.utf8(), api.utf8());
+        }
+        return slot;
+    }
+    return {};
 }
 
 lua_Debug const& LuaEngine::debug_info(int level, String const& what) {
@@ -2049,6 +2101,10 @@ LuaConverter<lua_detail::LuaWrappedFunction>::from(LuaStack stack,
                 for (int i = 1, count = lua_gettop(state); i <= count; ++i) {
                     if (auto valid = validate_native_lua_value(*state, i); !valid)
                         return std::unexpected(std::move(valid.error()));
+                }
+                if (ImageScriptScope::current()) {
+                    ImageScriptScope nested({});
+                    return function(LuaStack(self, *state));
                 }
                 return function(LuaStack(self, *state));
             };

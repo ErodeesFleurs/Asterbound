@@ -355,6 +355,14 @@ held items. Two slots can display the same image. These fields describe the
 consumer, not who authored a directive, sent a packet or created the entity.
 They are local diagnostics and do not travel with serialized images.
 
+`Lua image call` gives the local API, script path and line that submitted an
+image or directive, even if drawing happened later. `Lua image provider` names
+the package that supplied the script when known. For example, a bad color
+reported at `addDrawable` may have come from an item parameter or a network
+message. Check what that line passed to the engine; it need not be the line
+that assembled the string. A native request, generated Lua chunk or remote
+appearance may have no local call site. These fields are not sent over the wire.
+
 A provider identifies the source, not necessarily the cause. Check the most
 specific nested path first. For animation failures inspect the named state and
 its [frame count and cycle](json/openstarbound/animation.md#state-timing).

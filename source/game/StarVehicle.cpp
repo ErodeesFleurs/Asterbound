@@ -1221,7 +1221,10 @@ Vehicle::lounge_anchor(std::size_t positionIndex) const {
     loungePosition->orientation = positionConfig.orientation.get();
     loungePosition->emote = positionConfig.emote.get();
     loungePosition->dance = positionConfig.dance.get();
-    loungePosition->directives = positionConfig.directives.get();
+    {
+        ImageScriptScope source(is_master() ? positionConfig.directiveSource : nullptr);
+        loungePosition->directives = positionConfig.directives.get();
+    }
     loungePosition->statusEffects = positionConfig.statusEffects.get();
     loungePosition->armorCosmeticOverrides = positionConfig.armorCosmeticOverrides;
     loungePosition->cursorOverride = positionConfig.cursorOverride;
@@ -1515,16 +1518,16 @@ std::expected<LuaCallbacks, StarException> Vehicle::make_vehicle_callbacks_() {
     if (!result1111)
         return std::unexpected(std::move(result1111.error()));
 
-    auto result1112 =
-        callbacks.register_callback("setLoungeDirectives",
-                                    [this](String const& name, std::optional<String> directives)
-                                        -> std::expected<void, StarException> {
-                                        auto result990 = loungePositions_.get(name);
-                                        if (!result990)
-                                            return std::unexpected(std::move(result990.error()));
-                                        result990->get().directives.set(std::move(directives));
-                                        return {};
-                                    });
+    auto result1112 = callbacks.register_image_callback(
+        "setLoungeDirectives", [this](String const& name, std::optional<String> directives)
+                                   -> std::expected<void, StarException> {
+            auto position = loungePositions_.get(name);
+            if (!position)
+                return std::unexpected(std::move(position.error()));
+            position->get().directiveSource = directives ? ImageScriptScope::current() : nullptr;
+            position->get().directives.set(directives);
+            return {};
+        });
     if (!result1112)
         return std::unexpected(std::move(result1112.error()));
 

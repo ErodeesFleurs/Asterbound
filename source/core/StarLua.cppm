@@ -467,6 +467,28 @@ public:
     [[nodiscard]] std::expected<void, StarException> register_callback(String name,
                                                                        Function&& func);
 
+    // Enter the image call scope before argument conversion (including Drawable).
+    template <lua_detail::signature_deducible Function>
+    [[nodiscard]] std::expected<void, StarException> register_image_callback(String name,
+                                                                             Function&& func) {
+        if (auto added = register_callback(name, std::forward<Function>(func)); !added)
+            return added;
+        return track_image_call(name);
+    }
+    template <typename Return, typename... Args, typename Function>
+    [[nodiscard]] std::expected<void, StarException>
+    register_image_callback_with_signature(String name, Function&& func) {
+        if (auto added =
+                register_callback_with_signature<Return, Args...>(name,
+                                                                  std::forward<Function>(func));
+            !added)
+            return added;
+        return track_image_call(name);
+    }
+    [[nodiscard]] std::expected<void, StarException> track_image_call(String const& name) {
+        return track_image_call_(callbacks_, name);
+    }
+
     bool remove_callback(String name);
 
     template <typename Return, typename... Args, typename Function>
@@ -477,6 +499,10 @@ public:
 
     StringMap<lua_detail::LuaWrappedFunction> const& callbacks() const;
 private:
+    template <typename T>
+    friend class LuaMethods;
+    static std::expected<void, StarException>
+    track_image_call_(StringMap<lua_detail::LuaWrappedFunction>& callbacks, String const& name);
     StringMap<lua_detail::LuaWrappedFunction> callbacks_;
 };
 
@@ -489,6 +515,10 @@ public:
     template <typename Return, typename... Args, typename Function>
     [[nodiscard]] std::expected<void, StarException>
     register_method_with_signature(String name, Function&& func);
+
+    [[nodiscard]] std::expected<void, StarException> track_image_call(String const& name) {
+        return LuaCallbacks::track_image_call_(methods_, name);
+    }
 
     StringMap<lua_detail::LuaWrappedFunction> const& methods() const;
 private:
@@ -884,6 +914,8 @@ private:
     friend class LuaThread;
     friend class LuaUserData;
     friend class LuaContext;
+    friend class LuaCallbacks;
+    ImageScriptSource image_source_(lua_State& from, String const& api);
     friend std::expected<void, StarException>
     lua_detail::insert_json_metatable(LuaEngine& engine, LuaTable const& table, Json::Type type);
 
@@ -1045,6 +1077,8 @@ private:
     std::unique_ptr<LuaExecutionHost> executionHost_;
     unsigned invocationDepth_ = 0;
     SourceResolver sourceResolver_;
+    // Bounded by active call sites, not the number of distinct image strings.
+    std::array<ImageScriptSource, 32> imageCalls_{};
     std::stop_token promiseLifetime_;
     // Bounded, registry-pinned error-string identities; no Lua reference owns the engine.
     struct DiagnosticTransport {

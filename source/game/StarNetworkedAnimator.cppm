@@ -556,6 +556,7 @@ private:
     struct AnimationTag {
         String value;
         AssetRenderPartPtr source;
+        ImageScriptSource script;
     };
     using AnimationTags = HashMap<String, AnimationTag>;
     class PartTagContext;
@@ -745,8 +746,24 @@ private:
 
     NetElementFloat animationRate_;
 
-    NetElementHashMap<String, String> globalTags_;
-    StableStringMap<NetElementHashMap<String, String>> partTags_;
+    // Keep provenance on the value so even a delayed network replacement
+    // discards it. Only the original string participates in replication.
+    struct NetTag {
+        String value;
+        mutable ImageScriptSource script;
+
+        friend auto operator<<(DataStream& stream, NetTag const& tag) {
+            return stream << tag.value;
+        }
+        friend auto operator>>(DataStream& stream, NetTag& tag) {
+            tag.script.reset();
+            return stream >> tag.value;
+        }
+    };
+    using NetTags = NetElementHashMap<String, NetTag>;
+    static void set_net_tag_(NetTags& tags, String name, std::optional<String> value);
+    NetTags globalTags_;
+    StableStringMap<NetTags> partTags_;
     AnimationTags localTags_;
 
     HashMap<String, List<Drawable>> partDrawables_;
@@ -797,6 +814,7 @@ private:
             bool active = false;
             std::optional<String> value;
             AssetRenderPartPtr source;
+            ImageScriptSource script;
         };
         struct Attachment {
             bool active = false;

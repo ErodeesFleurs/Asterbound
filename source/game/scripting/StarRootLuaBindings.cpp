@@ -365,18 +365,16 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_root_callbacks(
                  std::optional<bool>>("assetData", catalogCallback(root_callbacks::asset_data));
         !r)
         return std::unexpected(std::move(r.error()));
-    if (auto r =
-            callbacks.register_callback_with_signature<std::expected<Image, StarException>,
-                                                       String>("assetImage",
-                                                               catalogCallback(
-                                                                   root_callbacks::asset_image));
+    if (auto r = callbacks.register_image_callback_with_signature<
+                 std::expected<Image, StarException>, String>("assetImage",
+                                                              catalogCallback(
+                                                                  root_callbacks::asset_image));
         !r)
         return std::unexpected(std::move(r.error()));
-    if (auto r =
-            callbacks.register_callback_with_signature<std::expected<Json, StarException>,
-                                                       String>("assetFrames",
-                                                               catalogCallback(
-                                                                   root_callbacks::asset_frames));
+    if (auto r = callbacks.register_image_callback_with_signature<
+                 std::expected<Json, StarException>, String>("assetFrames",
+                                                             catalogCallback(
+                                                                 root_callbacks::asset_frames));
         !r)
         return std::unexpected(std::move(r.error()));
     if (auto r =
@@ -413,20 +411,19 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_root_callbacks(
                  double>("evalFunction2", catalogCallback(root_callbacks::eval_function_2d));
         !r)
         return std::unexpected(std::move(r.error()));
-    if (auto r =
-            callbacks.register_callback_with_signature<std::expected<Vec2U, StarException>,
-                                                       String>("imageSize",
-                                                               catalogCallback(
-                                                                   root_callbacks::image_size));
+    if (auto r = callbacks.register_image_callback_with_signature<
+                 std::expected<Vec2U, StarException>, String>("imageSize",
+                                                              catalogCallback(
+                                                                  root_callbacks::image_size));
         !r)
         return std::unexpected(std::move(r.error()));
-    if (auto r = callbacks.register_callback_with_signature<
+    if (auto r = callbacks.register_image_callback_with_signature<
                  std::expected<List<Vec2I>, StarException>, String, Vec2F, float,
                  bool>("imageSpaces", catalogCallback(root_callbacks::image_spaces));
         !r)
         return std::unexpected(std::move(r.error()));
     if (auto r =
-            callbacks.register_callback_with_signature<
+            callbacks.register_image_callback_with_signature<
                 std::expected<RectU, StarException>, String>("nonEmptyRegion",
                                                              catalogCallback(
                                                                  root_callbacks::non_empty_region));

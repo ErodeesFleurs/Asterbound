@@ -399,10 +399,12 @@ std::optional<AssetPath> ImageMetadataDatabase::filter_processing_(AssetPath con
     AssetPath filtered{path.basePath, path.subPath, {}};
     filtered.referrer = path.referrer;
     filtered.render = path.render;
+    filtered.script = path.script;
     for (std::size_t i = 0; i < groupCount - (prefixSize != 0); ++i)
         filtered.directives.append(groups[i]);
     if (prefixSize) {
         auto const& text = groups[groupCount - 1].maybe_string()->get().utf8();
+        ImageScriptScope script(groups[groupCount - 1].script_source());
         filtered.directives.append(Directives(std::string_view(text).substr(0, prefixSize)));
     }
     return filtered;
@@ -472,6 +474,7 @@ auto ImageMetadataDatabase::calculate_image_size_(Assets const& assets, AssetPat
     auto context = path.render;
     AssetRenderScope::capture(context);
     AssetRenderScope rendering(std::move(context));
+    ImageScriptScope script(path.script ? path.script : ImageScriptScope::current());
     auto fallback = [&]() -> std::expected<ImageLayout, StarException> {
         auto image = assets.image(path);
         if (!image)

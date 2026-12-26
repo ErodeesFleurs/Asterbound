@@ -137,12 +137,14 @@ std::expected<void, StarException> ButtonWidget::render_impl() {
     else if (selected || !invisible_)
         image = std::cref(images.base);
     if (image && !image->get().empty()) {
+        ImageScriptScope scope(images.script);
         auto drawn =
             context().draw_centered_interface_quad(image->get(), position, buttonBoundSize_);
         if (!drawn)
             return std::unexpected(std::move(drawn.error()));
     }
     if (!overlayImage_.empty()) {
+        ImageScriptScope scope(overlayScript_);
         auto drawn =
             context().draw_centered_interface_quad(overlayImage_, position, buttonBoundSize_);
         if (!drawn)
@@ -432,7 +434,8 @@ static std::expected<String, StarException> disabled_image(GuiContext& context, 
 
 std::expected<void, StarException> ButtonWidget::set_images(Images normal, Images selected,
                                                             Defaults& defaults) {
-    if (imageRevision_ && !invisible_ &&
+    if (imageRevision_ && !invisible_ && images_.script == normal.script &&
+        checkedImages_.script == selected.script &&
         same_images(images_, autoDisabled_, normal.base, normal.hover, normal.pressed,
                     normal.disabled) &&
         same_images(checkedImages_, autoDisabledChecked_, selected.base, selected.hover,
@@ -448,7 +451,7 @@ std::expected<void, StarException> ButtonWidget::set_images(Images normal, Image
 std::expected<void, StarException> ButtonWidget::set_images(String const& base, String const& hover,
                                                             String const& pressed,
                                                             String const& disabled) {
-    if (imageRevision_ && !invisible_ &&
+    if (imageRevision_ && !invisible_ && images_.script == ImageScriptScope::current() &&
         same_images(images_, autoDisabled_, base, hover, pressed, disabled))
         return refresh_images_(true);
     Images normal{base, hover, pressed, disabled};
@@ -463,7 +466,7 @@ std::expected<void, StarException> ButtonWidget::set_checked_images(String const
                                                                     String const& hover,
                                                                     String const& pressed,
                                                                     String const& disabled) {
-    if (imageRevision_ && !invisible_ &&
+    if (imageRevision_ && !invisible_ && checkedImages_.script == ImageScriptScope::current() &&
         same_images(checkedImages_, autoDisabledChecked_, base, hover, pressed, disabled))
         return refresh_images_(true);
     Images selected{base, hover, pressed, disabled};
@@ -477,6 +480,7 @@ std::expected<void, StarException> ButtonWidget::set_checked_images(String const
 void ButtonWidget::set_overlay_image(String const& newOverlayImage) {
     if (overlayImage_ != newOverlayImage)
         overlayImage_ = newOverlayImage;
+    overlayScript_ = ImageScriptScope::current();
 }
 
 Vec2I const& ButtonWidget::pressed_offset() const {
@@ -611,6 +615,7 @@ std::expected<void, StarException> ButtonWidget::update_size_(ImageUpdate normal
         }
         if (!revision)
             continue;
+        ImageScriptScope scope(paths.script);
         auto const& disabled = change.generated.empty() ? paths.disabled : change.generated;
         for (auto image : {std::cref(paths.base), std::cref(paths.hover), std::cref(paths.pressed),
                            std::cref(disabled)}) {

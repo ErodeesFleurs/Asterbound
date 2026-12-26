@@ -22,6 +22,27 @@ concept directive_error_reporter =
     std::invocable<Callback&> &&
     std::same_as<std::invoke_result_t<Callback&>, std::expected<void, StarException>>;
 
+using ImageScriptSource = std::shared_ptr<ExceptionSummary::ImageCall const>;
+
+// Only selected image bindings enter this scope. Retained directives own
+// their call site, not a Lua thread, stack frame, or component.
+class ImageScriptScope {
+public:
+    explicit ImageScriptScope(ImageScriptSource source) noexcept
+        : previous_(std::exchange(gCurrent, std::move(source))) {}
+    ImageScriptScope(ImageScriptScope const&) = delete;
+    ImageScriptScope& operator=(ImageScriptScope const&) = delete;
+    ~ImageScriptScope() {
+        gCurrent = std::move(previous_);
+    }
+    static ImageScriptSource const& current() noexcept {
+        return gCurrent;
+    }
+private:
+    static inline constinit thread_local ImageScriptSource gCurrent;
+    ImageScriptSource previous_;
+};
+
 class Directives {
 public:
     struct Entry {
@@ -51,6 +72,7 @@ public:
     Directives& operator=(Directives&& other) noexcept;
     Directives& operator=(Directives const& other);
 
+    ImageScriptSource script_source() const noexcept;
     void load_operations() const;
     std::span<Entry const> entries() const&;
     std::span<Entry const> entries() const&& = delete;
@@ -263,4 +285,6 @@ using ::Star::DirectivesException;
 using ::Star::DirectivesExceptionTag;
 using ::Star::DirectivesGroup;
 using ::Star::ImageDirectives;
+using ::Star::ImageScriptSource;
+using ::Star::ImageScriptScope;
 }  // namespace Star

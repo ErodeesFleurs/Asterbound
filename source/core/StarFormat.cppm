@@ -152,6 +152,17 @@ struct ExceptionSummary {
         bool operator==(RenderDetail const&) const = default;
     };
     std::shared_ptr<RenderDetail const> render;
+    struct ImageCall {
+        std::string source;
+        int line;
+        std::string provider;
+        std::string api;
+        bool operator==(ImageCall const&) const = default;
+    };
+    std::shared_ptr<ImageCall const> imageCall;
+    // Decoder failures are shared. Resolve this group against the requesting
+    // path only when delivering a failure, never against the first cache user.
+    std::optional<std::size_t> directiveGroup;
     struct JsonDetail {
         // Prefixes share their immutable suffix. Keep keys distinct from numeric indices
         // for provenance lookup, even when a key contains dots or brackets.
@@ -221,6 +232,19 @@ inline void append_diagnostic_details(TextBuffer& buffer, ExceptionSummary const
         if (!summary.referrerProvider.empty()) {
             buffer.append("\n  Referrer provider: ");
             buffer.append(summary.referrerProvider);
+        }
+    }
+    if (summary.imageCall) {
+        auto const& call = *summary.imageCall;
+        buffer.append("\n  Lua image call: ");
+        buffer.append(call.api);
+        buffer.append(" at ");
+        buffer.append(call.source);
+        if (call.line > 0)
+            buffer.append(std::format(":{}", call.line));
+        if (!call.provider.empty()) {
+            buffer.append("\n  Lua image provider: ");
+            buffer.append(call.provider);
         }
     }
     if (summary.render) {

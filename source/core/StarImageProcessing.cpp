@@ -1304,8 +1304,13 @@ static bool is_color_operation(ImageOperation const& operation) {
            std::holds_alternative<ScanLinesImageOperation>(operation);
 }
 
+struct OperationFailure {
+    std::size_t index;
+    StarException cause;
+};
+
 template <image_operation_accessor OperationAt>
-static std::expected<void, StarException>
+static std::expected<void, OperationFailure>
 process_color_segment(std::size_t begin, std::size_t end, OperationAt& operationAt, Image& image,
                       ImageReferenceCallback const& refCallback) {
     for (auto i = begin; i < end;) {
@@ -1315,7 +1320,7 @@ process_color_segment(std::size_t begin, std::size_t end, OperationAt& operation
         if (limit - i < 2 || !has_byte_pixels(image)) {
             auto processed = process_image_operation(operationAt(i), image, refCallback);
             if (!processed)
-                return std::unexpected(std::move(processed.error()));
+                return std::unexpected(OperationFailure{i, std::move(processed.error())});
             ++i;
             continue;
         }
@@ -1379,7 +1384,7 @@ process_color_segment(std::size_t begin, std::size_t end, OperationAt& operation
 // An accessor keeps the contiguous List entrypoint allocation-free, while directives
 // can refer to stable, already loaded operations without copying their maps/tables.
 template <image_operation_accessor OperationAt>
-static std::expected<void, StarException>
+static std::expected<void, OperationFailure>
 process_image_operation_sequence(std::size_t count, OperationAt operationAt, Image& image,
                                  ImageReferenceCallback const& refCallback) {
     std::optional<std::reference_wrapper<ColorReplaceImageOperation const>> settled;
@@ -1394,7 +1399,7 @@ process_image_operation_sequence(std::size_t count, OperationAt operationAt, Ima
             auto operationCallback = refCallback;
             auto blended = apply_blend(blend, image, operationCallback);
             if (!blended)
-                return std::unexpected(std::move(blended.error()));
+                return std::unexpected(OperationFailure{i, std::move(blended.error())});
             changed.include(*blended);
             sawBlend = true;
             ++i;
@@ -1435,7 +1440,7 @@ process_image_operation_sequence(std::size_t count, OperationAt operationAt, Ima
                     crop && crop_shrinks(crop->get(), image)) {
                     auto cropped = process_image_operation(operationAt(end), image, refCallback);
                     if (!cropped)
-                        return std::unexpected(std::move(cropped.error()));
+                        return std::unexpected(OperationFailure{end, std::move(cropped.error())});
                     auto processed = process_color_segment(i, end, operationAt, image, refCallback);
                     if (!processed)
                         return std::unexpected(std::move(processed.error()));
@@ -1472,7 +1477,7 @@ process_image_operation_sequence(std::size_t count, OperationAt operationAt, Ima
                         auto const& crop = std::get<CropImageOperation>(operationAt(end));
                         auto fused = process_scale_crop(scale, crop, image);
                         if (!fused)
-                            return std::unexpected(std::move(fused.error()));
+                            return std::unexpected(OperationFailure{i, std::move(fused.error())});
                         if (*fused) {
                             i = end + 1;
                             continue;
@@ -1481,7 +1486,7 @@ process_image_operation_sequence(std::size_t count, OperationAt operationAt, Ima
                 }
                 auto scaled = process_image_operation(operation, image, refCallback);
                 if (!scaled)
-                    return std::unexpected(std::move(scaled.error()));
+                    return std::unexpected(OperationFailure{i, std::move(scaled.error())});
                 i = end;
                 continue;
             }
@@ -1490,7 +1495,7 @@ process_image_operation_sequence(std::size_t count, OperationAt operationAt, Ima
                     auto const& crop = std::get<CropImageOperation>(operationAt(i + 1));
                     auto fused = process_scale_crop(scale, crop, image);
                     if (!fused)
-                        return std::unexpected(std::move(fused.error()));
+                        return std::unexpected(OperationFailure{i, std::move(fused.error())});
                     if (*fused) {
                         i += 2;
                         continue;
@@ -1500,7 +1505,7 @@ process_image_operation_sequence(std::size_t count, OperationAt operationAt, Ima
         }
         auto processed = process_image_operation(operation, image, refCallback);
         if (!processed)
-            return std::unexpected(std::move(processed.error()));
+            return std::unexpected(OperationFailure{i, std::move(processed.error())});
         ++i;
     }
     return {};
@@ -1508,11 +1513,18 @@ process_image_operation_sequence(std::size_t count, OperationAt operationAt, Ima
 
 std::expected<void, StarException>
 process_image_operations(std::span<std::reference_wrapper<ImageOperation const> const> operations,
-                         Image& image, ImageReferenceCallback refCallback) {
-    return process_image_operation_sequence(
+                         Image& image, ImageReferenceCallback refCallback,
+                         std::optional<std::reference_wrapper<std::size_t>> failedIndex) {
+    auto result = process_image_operation_sequence(
         operations.size(),
         [&](std::size_t i) -> ImageOperation const& { return operations[i].get(); }, image,
         refCallback);
+    if (!result) {
+        if (failedIndex)
+            failedIndex->get() = result.error().index;
+        return std::unexpected(std::move(result.error().cause));
+    }
+    return {};
 }
 
 std::expected<Image, StarException> process_image_operations(List<ImageOperation> const& operations,
@@ -1522,7 +1534,7 @@ std::expected<Image, StarException> process_image_operations(List<ImageOperation
         operations.size(), [&](std::size_t i) -> ImageOperation const& { return operations[i]; },
         image, refCallback);
     if (!processed)
-        return std::unexpected(std::move(processed.error()));
+        return std::unexpected(std::move(processed.error().cause));
     return image;
 }
 }  // namespace Star

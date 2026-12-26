@@ -42,6 +42,7 @@ struct Directives::Shared {
     List<Entry> entries;
     String string;
     std::size_t hash;
+    ImageScriptSource script = ImageScriptScope::current();
     mutable std::once_flag loaded;
     mutable List<ImageOperation> operations;
     mutable std::unique_ptr<std::atomic<bool>[]> reported;
@@ -68,7 +69,7 @@ Directives::Directives(Directives const& directives) = default;
 Directives::~Directives() = default;
 
 Directives& Directives::operator=(String const& s) {
-    if (shared_ && shared_->string == s)
+    if (shared_ && shared_->string == s && shared_->script == ImageScriptScope::current())
         return *this;
 
     parse_(String(s));
@@ -76,7 +77,7 @@ Directives& Directives::operator=(String const& s) {
 }
 
 Directives& Directives::operator=(String&& s) {
-    if (shared_ && shared_->string == s) {
+    if (shared_ && shared_->string == s && shared_->script == ImageScriptScope::current()) {
         s.clear();
         return *this;
     }
@@ -86,7 +87,8 @@ Directives& Directives::operator=(String&& s) {
 }
 
 Directives& Directives::operator=(std::string_view s) {
-    if (shared_ && shared_->string.utf8().compare(s) == 0)
+    if (shared_ && shared_->string.utf8().compare(s) == 0 &&
+        shared_->script == ImageScriptScope::current())
         return *this;
 
     parse_(String(s));
@@ -96,6 +98,10 @@ Directives& Directives::operator=(std::string_view s) {
 Directives& Directives::operator=(Directives&& other) noexcept = default;
 
 Directives& Directives::operator=(Directives const& other) = default;
+
+ImageScriptSource Directives::script_source() const noexcept {
+    return shared_ ? shared_->script : nullptr;
+}
 
 void Directives::load_operations() const {
     if (shared_)
@@ -250,6 +256,7 @@ operator>>(DataStream& ds, Directives& directives) {
     auto read = ds.read(string);
     if (!read)
         return std::unexpected(std::move(read.error()));
+    ImageScriptScope wire({});
     directives.parse_(std::move(string));
     return std::ref(ds);
 }
@@ -364,15 +371,21 @@ static std::expected<void, StarException>
 collect_image_operations(List<Directives> const& owners,
                          List<std::reference_wrapper<ImageOperation const>>& operations) {
     bool first = true;
-    for (auto const& directives : owners) {
+    for (std::size_t group = 0; group < owners.size(); ++group) {
+        auto const& directives = owners[group];
+        auto failure = [group](StarException error) {
+            auto summary = *error.diagnostic_summary();
+            summary.directiveGroup = group;
+            return std::unexpected(std::move(error).with_summary(std::move(summary)));
+        };
         auto parsed = directives.operations();
         for (auto const& entry : directives.entries()) {
             ImageOperation const& operation = parsed[entry.index];
             if (std::holds_alternative<ErrorImageOperation>(operation))
-                return std::unexpected(std::get<ErrorImageOperation>(operation).cause);
+                return failure(std::get<ErrorImageOperation>(operation).cause);
             if (!first && entry.begin != 0 && std::holds_alternative<NullImageOperation>(operation))
-                return std::unexpected(DirectivesException::format("Invalid image operation: {}",
-                                                                   directives.entry_string(entry)));
+                return failure(DirectivesException::format("Invalid image operation: {}",
+                                                           directives.entry_string(entry)));
             // Accepted group prefixes only promote 24-bit input, already done by any
             // preceding executable operation. Omit redundant prefixes across groups.
             if (!std::holds_alternative<NullImageOperation>(operation) || operations.empty())
@@ -381,6 +394,32 @@ collect_image_operations(List<Directives> const& owners,
         }
     }
     return {};
+}
+
+// On failure only, map the borrowed operation back to the group that owns it.
+// A shrinking crop and redundant prefixes can already be absent from the sequence.
+static std::expected<void, StarException>
+apply_image_sequence(List<Directives> const& owners,
+                     List<std::reference_wrapper<ImageOperation const>> const& operations,
+                     Image& image, ImageReferenceCallback refCallback) {
+    std::size_t failedIndex{};
+    auto applied =
+        process_image_operations(std::span<std::reference_wrapper<ImageOperation const> const>(
+                                     operations),
+                                 image, std::move(refCallback), std::ref(failedIndex));
+    if (applied)
+        return {};
+    auto const& failed = operations[failedIndex].get();
+    for (std::size_t group = 0; group < owners.size(); ++group) {
+        for (auto const& operation : owners[group].operations()) {
+            if (std::addressof(operation) == std::addressof(failed)) {
+                auto summary = *applied.error().diagnostic_summary();
+                summary.directiveGroup = group;
+                return std::unexpected(std::move(applied.error()).with_summary(std::move(summary)));
+            }
+        }
+    }
+    return applied;
 }
 
 std::expected<Image, StarException>
@@ -430,10 +469,8 @@ DirectivesGroup::apply_new_image(Image const& image, ImageReferenceCallback refC
     }
     if (!result)
         result.emplace(image);
-    auto applied =
-        process_image_operations(std::span<std::reference_wrapper<ImageOperation const> const>(
-                                     operations),
-                                 *result, std::move(refCallback));
+    auto applied = apply_image_sequence(owners ? *owners : directives_, operations, *result,
+                                        std::move(refCallback));
     if (!applied)
         return std::unexpected(std::move(applied.error()));
     if (!collected)
@@ -449,10 +486,8 @@ DirectivesGroup::apply_existing_image(Image& image, ImageReferenceCallback refCa
     auto collected = collect_image_operations(owners ? *owners : directives_, operations);
     // A later parse error must not hide an earlier execution error or discard
     // the successfully applied prefix of an existing-image operation.
-    auto applied =
-        process_image_operations(std::span<std::reference_wrapper<ImageOperation const> const>(
-                                     operations),
-                                 image, std::move(refCallback));
+    auto applied = apply_image_sequence(owners ? *owners : directives_, operations, image,
+                                        std::move(refCallback));
     if (!applied)
         return std::unexpected(std::move(applied.error()));
     return collected;
@@ -491,6 +526,7 @@ operator>>(DataStream& ds, DirectivesGroup& directivesGroup) {
     auto read = ds.read(string);
     if (!read)
         return std::unexpected(std::move(read.error()));
+    ImageScriptScope wire({});
     directivesGroup = DirectivesGroup(std::move(string));
     return std::ref(ds);
 }

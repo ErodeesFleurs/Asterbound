@@ -1,5 +1,6 @@
 import std;
 import star.format;
+import star.directives;
 import star.string;
 import star.list;
 import star.json;
@@ -1569,6 +1570,71 @@ TEST(LuaTest, Require) {
     auto invalid = context.load("require {}");
     ASSERT_FALSE(invalid);
     EXPECT_TRUE(invalid.error().is<LuaException>());
+}
+
+TEST(LuaTest, ImageBindingsRespectNestedCallsAndNeverAttributeGeneratedCodeToOuterScript) {
+    auto created = LuaEngine::create();
+    ASSERT_TRUE(created);
+    auto& engine = **created;
+    String path("/scripts/" + std::string(240, 'x') + "/draw.lua");
+    int lookups = 0;
+    engine.set_source_resolver([&](String const& name) -> std::expected<String, StarException> {
+        ++lookups;
+        EXPECT_EQ(name, path);
+        return String("first-provider");
+    });
+    auto context = engine.create_context();
+    ASSERT_TRUE(context);
+    std::vector<Directives> submitted;
+    LuaCallbacks callbacks;
+    ASSERT_TRUE(callbacks.register_image_callback("submit", [&](String contents) {
+        submitted.emplace_back(std::move(contents));
+    }));
+    ASSERT_TRUE(
+        callbacks.register_callback("ordinary", [&]() { submitted.emplace_back("?flipx"); }));
+    ASSERT_TRUE(
+        callbacks.register_image_callback("outer", [&]() -> std::expected<void, StarException> {
+            auto nested = context->invoke_path<void>("nested");
+            if (!nested)
+                return nested;
+            submitted.emplace_back("?flipx");
+            return {};
+        }));
+    ASSERT_TRUE(context->set_callbacks("images", callbacks));
+    ASSERT_TRUE(context->load(R"lua(function nested()
+  images.ordinary()
+  images.submit("?flipx")
+  loadstring('images.submit("?flipx")', '/not-the-provider.lua')()
+end
+function draw() images.outer() end)lua",
+                              path));
+    for (int run = 0; run < 2; ++run) {
+        submitted.clear();
+        auto drawn = context->invoke_path<void>("draw");
+        ASSERT_TRUE(drawn) << drawn.error().what();
+        ASSERT_EQ(submitted.size(), 4u);
+        EXPECT_FALSE(submitted[0].script_source());
+        auto inner = submitted[1].script_source();
+        ASSERT_TRUE(inner);
+        EXPECT_EQ(inner->source, path.utf8());
+        EXPECT_EQ(inner->line, 3);
+        EXPECT_EQ(inner->api, "submit");
+        EXPECT_EQ(inner->provider, "first-provider");
+        EXPECT_FALSE(submitted[2].script_source());
+        auto outer = submitted[3].script_source();
+        ASSERT_TRUE(outer);
+        EXPECT_EQ(outer->api, "outer");
+        EXPECT_EQ(outer->line, 6);
+        EXPECT_FALSE(ImageScriptScope::current());
+    }
+    EXPECT_GE(lookups, 2);
+    engine.set_source_resolver([](String const&) -> std::expected<String, StarException> {
+        return String("second-provider");
+    });
+    ASSERT_TRUE(context->invoke_path<void>("draw"));
+    ASSERT_TRUE(submitted.back().script_source());
+    EXPECT_EQ(submitted.back().script_source()->provider, "second-provider");
+    EXPECT_EQ(submitted[3].script_source()->provider, "first-provider");
 }
 
 TEST(LuaTest, SourceProvidersUseFullLiveStackAndDeduplicate) {

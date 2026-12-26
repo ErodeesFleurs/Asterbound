@@ -2031,8 +2031,8 @@ std::expected<LuaCallbacks, StarException> Object::make_object_callbacks_() {
     });
     if (!operation12)
         return std::unexpected(std::move(operation12.error()));
-    auto operation13 =
-        callbacks.register_callback("setProcessingDirectives", [this](String const& directives) {
+    auto operation13 = callbacks.register_image_callback(
+        "setProcessingDirectives", [this](String const& directives) {
             networkedAnimator_->set_processing_directives(directives);
         });
     if (!operation13)

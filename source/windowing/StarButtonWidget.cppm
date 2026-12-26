@@ -9,6 +9,7 @@ import star.input_event;
 import star.rect;
 import star.color;
 import star.string;
+import star.directives;
 import star.text;
 import star.anchor_types;
 import star.widget;
@@ -26,6 +27,8 @@ class ButtonWidget : public Widget {
 public:
     struct Images {
         String base, hover, pressed, disabled;
+        // Paths are parsed only when sizing or drawing this state.
+        ImageScriptSource script{ImageScriptScope::current()};
     };
 
     // One construction batch, never shared across readers or asset reloads.
@@ -176,6 +179,7 @@ private:
     Images images_;
     Images checkedImages_;
     String overlayImage_;
+    ImageScriptSource overlayScript_;
     Vec2I pressedOffset_{};
     Vec2U buttonBoundSize_{};
     bool imageSized_ = true;

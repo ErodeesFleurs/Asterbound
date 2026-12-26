@@ -190,8 +190,10 @@ NetworkedAnimator::Sample::Sample(NetworkedAnimator const& animator, float inter
     presentation.partTransforms.resize(presentation.parts.parts.size());
     presentation.groups.resize(animator.transformationGroups_.size());
     presentation.invalidate_state();
-    for (auto&& [name, tag] : presentation.tags)
+    for (auto&& [name, tag] : presentation.tags) {
         tag.active = false;
+        tag.script.reset();
+    }
     // A light-only view may never use a group. Pose overrides can also replace
     // a local matrix outright, without needing its interpolated starting value.
     for (auto& group : presentation.groups) {
@@ -485,7 +487,8 @@ std::expected<bool, StarException> NetworkedAnimator::Sample::set_local_state(St
 
 void NetworkedAnimator::Sample::set_local_tag(String name, std::optional<String> value,
                                               AssetRenderPartPtr source) {
-    presentation_.get().tags.set(std::move(name), {true, std::move(value), std::move(source)});
+    presentation_.get().tags.set(
+        std::move(name), {true, std::move(value), std::move(source), ImageScriptScope::current()});
 }
 
 void NetworkedAnimator::Sample::set_part_drawables(
@@ -1537,11 +1540,22 @@ NetworkedAnimator::query_part_poly_(String const& partName, String const& proper
     return std::optional<PolyF>(std::move(*value));
 }
 
+void NetworkedAnimator::set_net_tag_(NetTags& tags, String name, std::optional<String> value) {
+    if (!value) {
+        tags.remove(name);
+        return;
+    }
+    auto const& script = ImageScriptScope::current();
+    if (auto existing = tags.find_ref(name); existing && existing->get().value == *value) {
+        // A new producer of the same bytes is not a network change.
+        existing->get().script = script;
+        return;
+    }
+    tags.push(std::move(name), {std::move(*value), script});
+}
+
 void NetworkedAnimator::set_global_tag(String tagName, std::optional<String> tagValue) {
-    if (tagValue)
-        globalTags_.set(std::move(tagName), std::move(*tagValue));
-    else
-        globalTags_.remove(tagName);
+    set_net_tag_(globalTags_, std::move(tagName), std::move(tagValue));
 }
 
 void NetworkedAnimator::remove_global_tag(String const& tagName) {
@@ -1550,21 +1564,20 @@ void NetworkedAnimator::remove_global_tag(String const& tagName) {
 
 std::optional<std::reference_wrapper<String const>>
 NetworkedAnimator::global_tag(String const& tagName) const {
-    return globalTags_.find_ref(tagName);
+    return globalTags_.find_ref(tagName).transform(
+        [](auto tag) { return std::cref(tag.get().value); });
 }
 
 void NetworkedAnimator::set_part_tag(String const& partType, String tagName,
                                      std::optional<String> tagValue) {
-    if (tagValue)
-        partTags_[partType].set(std::move(tagName), std::move(*tagValue));
-    else
-        partTags_[partType].remove(tagName);
+    set_net_tag_(partTags_[partType], std::move(tagName), std::move(tagValue));
 }
 
 void NetworkedAnimator::set_local_tag(String tagName, std::optional<String> tagValue,
                                       AssetRenderPartPtr source) {
     if (tagValue)
-        localTags_.set(std::move(tagName), {std::move(*tagValue), std::move(source)});
+        localTags_.set(std::move(tagName),
+                       {std::move(*tagValue), std::move(source), ImageScriptScope::current()});
     else
         localTags_.remove(tagName);
 }
@@ -1583,13 +1596,13 @@ NetworkedAnimator::animation_tags_(SampleView sample) const {
             if (!tag.active)
                 continue;
             if (tag.value)
-                tags.set(name, {*tag.value, tag.source});
+                tags.set(name, {*tag.value, tag.source, tag.script});
             else
                 tags.remove(name);
         }
     }
     if (version() > 0) {
-        tags.set("relativePath", {relativePath_, {}});
+        tags.set("relativePath", {relativePath_, {}, {}});
         auto parts = sample.transform(
             [](auto view) { return std::ref(view.get().presentation_.get().parts); });
         for (auto const& [name, type] : animatedParts_.stateTypes_) {
@@ -1597,9 +1610,11 @@ NetworkedAnimator::animation_tags_(SampleView sample) const {
             if (!active)
                 return std::unexpected(std::move(active.error()));
             auto const& state = active->get();
-            tags.set(name + "_frame", {static_cast<String>(Star::to_string(state.frame + 1)), {}});
-            tags.set(name + "_frameIndex", {static_cast<String>(Star::to_string(state.frame)), {}});
-            tags.set(name + "_state", {state.stateName, {}});
+            tags.set(name + "_frame",
+                     {static_cast<String>(Star::to_string(state.frame + 1)), {}, {}});
+            tags.set(name + "_frameIndex",
+                     {static_cast<String>(Star::to_string(state.frame)), {}, {}});
+            tags.set(name + "_state", {state.stateName, {}, {}});
             if (auto property = state.properties.find_ref("animationTags")) {
                 auto authored = property->get().iterate_object();
                 if (!authored)
@@ -1609,7 +1624,7 @@ NetworkedAnimator::animation_tags_(SampleView sample) const {
                         auto value = entry.as<String>();
                         if (!value)
                             return std::unexpected(std::move(value.error()));
-                        tags.set(tag, {std::move(*value), {}});
+                        tags.set(tag, {std::move(*value), {}, {}});
                     }
                 }
             }
@@ -1620,33 +1635,38 @@ NetworkedAnimator::animation_tags_(SampleView sample) const {
 
 class NetworkedAnimator::PartTagContext {
 public:
-    PartTagContext(AnimationTags const& animation,
-                   NetElementHashMap<String, String> const& part,
-                   NetElementHashMap<String, String> const& global, std::optional<unsigned> frame)
+    PartTagContext(AnimationTags const& animation, NetTags const& part, NetTags const& global,
+                   std::optional<unsigned> frame)
         : animation_(animation),
           part_(part),
           global_(global),
           frame_(frame) {}
 
-    StringView lookup(StringView tag, AssetRenderPartPtr& source) const {
+    StringView lookup(StringView tag, AssetRenderPartPtr& source, ImageScriptSource& script) const {
+        auto expand = [&](auto const& entry) {
+            if (entry.script && !entry.value.empty() &&
+                (!script || entry.value.utf8().contains('?')))
+                script = entry.script;
+            return StringView(entry.value);
+        };
         if (auto value = animation_.get().find_ref(tag)) {
             if (!source && value->get().source && !value->get().value.empty())
                 source = value->get().source;
-            return StringView(value->get().value);
+            return expand(value->get());
         }
         if (auto value = part_.get().find_ref(tag))
-            return StringView(value->get());
+            return expand(value->get());
         if (auto value = global_.get().find_ref(tag))
-            return StringView(value->get());
+            return expand(value->get());
         return StringView("default");
     }
 
-    StringView lookup_image(StringView tag, AssetRenderPartPtr& source) {
+    StringView lookup_image(StringView tag, AssetRenderPartPtr& source, ImageScriptSource& script) {
         if (tag == "frame")
             return frame_tag_(frameText_, 1);
         if (tag == "frameIndex")
             return frame_tag_(frameIndexText_, 0);
-        return lookup(tag, source);
+        return lookup(tag, source, script);
     }
 private:
     StringView frame_tag_(std::optional<String>& text, unsigned offset) const {
@@ -1658,8 +1678,8 @@ private:
     }
 
     std::reference_wrapper<AnimationTags const> animation_;
-    std::reference_wrapper<NetElementHashMap<String, String> const> part_;
-    std::reference_wrapper<NetElementHashMap<String, String> const> global_;
+    std::reference_wrapper<NetTags const> part_;
+    std::reference_wrapper<NetTags const> global_;
     std::optional<unsigned> frame_;
     std::optional<String> frameText_;
     std::optional<String> frameIndexText_;
@@ -1683,13 +1703,19 @@ NetworkedAnimator::query_apply_part_tags_(String const& partName, String apply,
     PartTagContext context(*tags, partTags->get(), globalTags_,
                            state ? std::optional<unsigned>{state->frame} : std::nullopt);
     AssetRenderPartPtr source;
+    ImageScriptSource script;
     auto applied = apply.maybe_lookup_tags_view(
-        [&](StringView tag) { return context.lookup_image(tag, source); });
+        [&](StringView tag) { return context.lookup_image(tag, source, script); });
     return applied ? std::move(*applied) : std::move(apply);
 }
 
 void NetworkedAnimator::set_processing_directives(Directives const& directives) {
-    processingDirectives_.set(directives);
+    processingDirectives_.update([&](Directives& current) {
+        bool changed = current != directives;
+        if (changed || current.script_source() != directives.script_source())
+            current = directives;
+        return changed;
+    });
 }
 
 void NetworkedAnimator::set_zoom(float zoom) {
@@ -2214,6 +2240,9 @@ std::expected<void, StarException> NetworkedAnimator::collect_drawables_(
     if (!partCount)
         return {};
 
+    // A draw may itself run inside a Lua callback. Authored literals and the
+    // shared sprite cache must not capture that caller or a previous tag writer.
+    ImageScriptScope drawing(ImageScriptSource{});
     SmallList<std::reference_wrapper<Directives const>, 4> effectDirectives;
     for (auto const& [name, effect] : effects_) {
         if (!effect.enabled.get())
@@ -2361,10 +2390,13 @@ std::expected<void, StarException> NetworkedAnimator::collect_drawables_(
             if (text->get().empty())
                 return Directives{};
             if (hasAnimationTags) {
+                ImageScriptSource script;
                 auto applied = text->get().maybe_lookup_tags_view(
-                    [&](StringView tag) { return context.lookup(tag, source); });
-                if (applied)
+                    [&](StringView tag) { return context.lookup(tag, source, script); });
+                if (applied) {
+                    ImageScriptScope scope(std::move(script));
                     return Directives(std::move(*applied));
+                }
             }
             return Directives(text->get());
         };
@@ -2389,8 +2421,9 @@ std::expected<void, StarException> NetworkedAnimator::collect_drawables_(
             // An attachment (notably a held item) already has a more specific consumer.
             auto renderPart = AssetRenderScope::current().part;
             AssetRenderPartPtr source;
+            ImageScriptSource script;
             auto processed = text.maybe_lookup_tags_view(
-                [&](StringView tag) { return context.lookup_image(tag, source); });
+                [&](StringView tag) { return context.lookup_image(tag, source, script); });
             String const& usedImage = processed ? *processed : text;
             if (usedImage.empty())
                 return {};
@@ -2449,6 +2482,7 @@ std::expected<void, StarException> NetworkedAnimator::collect_drawables_(
                     path = std::cref(resolved);
                 }
                 AssetPath image(path.get());
+                image.script = script;
                 image.referrer = animationOrigin_;
                 image.render.part = renderPart;
                 auto created = Drawable::make_image(*metadata, std::move(image), 1.0f / TILE_PIXELS,
@@ -2456,6 +2490,7 @@ std::expected<void, StarException> NetworkedAnimator::collect_drawables_(
                 if (!created)
                     return std::unexpected(std::move(created.error()));
                 created->image_part().image.render = {};
+                created->image_part().image.script.reset();
                 cached.path = processed ? std::move(*processed) : String(usedImage);
                 cached.centered = centered;
                 cached.drawable = std::move(*created);
@@ -2463,6 +2498,7 @@ std::expected<void, StarException> NetworkedAnimator::collect_drawables_(
 
             Drawable drawable = cached.drawable;
             auto& imagePart = drawable.image_part();
+            imagePart.image.script = std::move(script);
             imagePart.image.render.part = std::move(renderPart);
             AssetRenderScope::capture(imagePart.image.render);
             auto append = [&](Directives const& directives) -> std::expected<void, StarException> {
@@ -3082,9 +3118,12 @@ void NetworkedAnimator::commit_local_reset_(Sample const& staged) {
         if (auto const& local = presentation.groups[group.presentationIndex].localTransform)
             group.set_local_affine_transform(*local);
     }
-    for (auto const& [name, tag] : presentation.tags)
-        if (tag.active)
+    for (auto const& [name, tag] : presentation.tags) {
+        if (tag.active) {
+            ImageScriptScope scope(tag.script);
             set_local_tag(name, tag.value, tag.source);
+        }
+    }
 }
 
 Mat3F NetworkedAnimator::TransformationGroup::affine_transform() const {

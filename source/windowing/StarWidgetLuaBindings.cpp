@@ -261,6 +261,12 @@ std::expected<LuaMethods<LuaCanvas>, StarException> LuaUserDataMethods<LuaCanvas
         }(std::type_identity<typename FunctionTraits<Function>::ArgumentTypes>{});
         return methods.register_method(std::move(name), std::move(guarded));
     };
+    auto registerImageCommand = [&](String const& name, auto function) {
+        auto registered = registerCanvasMethod(name, std::move(function));
+        if (!registered)
+            return registered;
+        return methods.track_image_call(name);
+    };
     if (auto registered =
             registerCanvasMethod("size", [](CanvasWidget& canvas) { return canvas.size(); });
         !registered)
@@ -286,7 +292,7 @@ std::expected<LuaMethods<LuaCanvas>, StarException> LuaUserDataMethods<LuaCanvas
         !registered)
         return std::unexpected(std::move(registered.error()));
     if (auto registered =
-            registerCanvasMethod("drawDrawable",
+            registerImageCommand("drawDrawable",
                                  [](CanvasWidget& canvas, Drawable drawable,
                                     std::optional<Vec2F> position, std::optional<float> scale,
                                     std::optional<Vec2F> translation,
@@ -300,7 +306,7 @@ std::expected<LuaMethods<LuaCanvas>, StarException> LuaUserDataMethods<LuaCanvas
         !registered)
         return std::unexpected(std::move(registered.error()));
     if (auto registered =
-            registerCanvasMethod("drawDrawables",
+            registerImageCommand("drawDrawables",
                                  [](CanvasWidget& canvas, List<Drawable> drawables,
                                     std::optional<Vec2F> position, std::optional<float> scale,
                                     std::optional<Vec2F> translation,
@@ -314,7 +320,7 @@ std::expected<LuaMethods<LuaCanvas>, StarException> LuaUserDataMethods<LuaCanvas
         !registered)
         return std::unexpected(std::move(registered.error()));
     if (auto registered =
-            registerCanvasMethod("drawJsonDrawable",
+            registerImageCommand("drawJsonDrawable",
                                  [](CanvasWidget& canvas, Json config,
                                     std::optional<Vec2F> position)
                                      -> std::expected<void, StarException> {
@@ -323,7 +329,7 @@ std::expected<LuaMethods<LuaCanvas>, StarException> LuaUserDataMethods<LuaCanvas
                                  });
         !registered)
         return std::unexpected(std::move(registered.error()));
-    if (auto registered = registerCanvasMethod("drawJsonDrawables",
+    if (auto registered = registerImageCommand("drawJsonDrawables",
                                                [](CanvasWidget& canvas, JsonArray configs,
                                                   std::optional<Vec2F> position)
                                                    -> std::expected<void, StarException> {
@@ -333,7 +339,7 @@ std::expected<LuaMethods<LuaCanvas>, StarException> LuaUserDataMethods<LuaCanvas
         !registered)
         return std::unexpected(std::move(registered.error()));
     if (auto registered =
-            registerCanvasMethod("drawImage",
+            registerImageCommand("drawImage",
                                  [](CanvasWidget& canvas, String image, Vec2F position,
                                     std::optional<float> scale, std::optional<Color> color,
                                     std::optional<bool> centered) {
@@ -349,7 +355,7 @@ std::expected<LuaMethods<LuaCanvas>, StarException> LuaUserDataMethods<LuaCanvas
         !registered)
         return std::unexpected(std::move(registered.error()));
     if (auto registered =
-            registerCanvasMethod("drawImageDrawable",
+            registerImageCommand("drawImageDrawable",
                                  [](CanvasWidget& canvas, String image, Vec2F position,
                                     std::variant<std::monostate, Vec2F, float> scale,
                                     std::optional<Color> color, std::optional<float> rotation)
@@ -377,7 +383,7 @@ std::expected<LuaMethods<LuaCanvas>, StarException> LuaUserDataMethods<LuaCanvas
                                  });
         !registered)
         return std::unexpected(std::move(registered.error()));
-    if (auto registered = registerCanvasMethod("drawImageRect",
+    if (auto registered = registerImageCommand("drawImageRect",
                                                [](CanvasWidget& canvas, String image, RectF texture,
                                                   RectF screen, std::optional<Color> color) {
                                                    canvas.draw_image_rect(std::move(image), texture,
@@ -387,7 +393,7 @@ std::expected<LuaMethods<LuaCanvas>, StarException> LuaUserDataMethods<LuaCanvas
         !registered)
         return std::unexpected(std::move(registered.error()));
     if (auto registered =
-            registerCanvasMethod("drawTiledImage",
+            registerImageCommand("drawTiledImage",
                                  [](CanvasWidget& canvas, String image, Vec2D offset, RectF screen,
                                     std::optional<float> scale, std::optional<Color> color)
                                      -> std::expected<void, StarException> {
@@ -511,6 +517,12 @@ make_widget_callbacks(GuiContext& context, Widget& widget, std::shared_ptr<GuiRe
             };
         }(std::type_identity<typename FunctionTraits<Function>::ArgumentTypes>{});
         return callbacks.register_callback(std::move(name), std::move(guarded));
+    };
+    auto bindImage = [&](String const& name, auto action) {
+        auto registered = bindChild(name, std::move(action));
+        if (!registered)
+            return registered;
+        return callbacks.track_image_call(name);
     };
     if (auto registered =
             callbacks
@@ -666,7 +678,7 @@ make_widget_callbacks(GuiContext& context, Widget& widget, std::shared_ptr<GuiRe
                                     });
         !registered)
         return std::unexpected(std::move(registered.error()));
-    if (auto registered = bindChild("addChild",
+    if (auto registered = bindImage("addChild",
                                     [reader = std::move(reader),
                                      &context](Widget& parent, Json const& config,
                                                std::optional<String> const& name) mutable
@@ -815,7 +827,7 @@ make_widget_callbacks(GuiContext& context, Widget& widget, std::shared_ptr<GuiRe
                       });
         !registered)
         return std::unexpected(std::move(registered.error()));
-    if (auto registered = bindChild("setProgressOverlay",
+    if (auto registered = bindImage("setProgressOverlay",
                                     [](ProgressWidget& progress,
                                        String const& image) -> std::expected<void, StarException> {
                                         progress.set_overlay(image);
@@ -864,7 +876,7 @@ make_widget_callbacks(GuiContext& context, Widget& widget, std::shared_ptr<GuiRe
                                    });
         !registered)
         return std::unexpected(std::move(registered.error()));
-    if (auto registered = bindChild("setImage",
+    if (auto registered = bindImage("setImage",
                                     [](ImageWidget& widget,
                                        String const& image) -> std::expected<void, StarException> {
                                         return widget.set_image(image);
@@ -893,26 +905,26 @@ make_widget_callbacks(GuiContext& context, Widget& widget, std::shared_ptr<GuiRe
                       });
         !registered)
         return std::unexpected(std::move(registered.error()));
-    if (auto registered = bindChild("setButtonImage",
+    if (auto registered = bindImage("setButtonImage",
                                     [](ButtonWidget& widget,
                                        String const& image) -> std::expected<void, StarException> {
                                         return widget.set_images(image);
                                     });
         !registered)
         return std::unexpected(std::move(registered.error()));
-    if (auto registered = bindChild("setButtonImages",
+    if (auto registered = bindImage("setButtonImages",
                                     [](ButtonWidget& button, Json const& images) {
                                         return apply_button_images(button, images, false);
                                     });
         !registered)
         return std::unexpected(std::move(registered.error()));
-    if (auto registered = bindChild("setButtonCheckedImages",
+    if (auto registered = bindImage("setButtonCheckedImages",
                                     [](ButtonWidget& button, Json const& images) {
                                         return apply_button_images(button, images, true);
                                     });
         !registered)
         return std::unexpected(std::move(registered.error()));
-    if (auto registered = bindChild("setButtonOverlayImage",
+    if (auto registered = bindImage("setButtonOverlayImage",
                                     [](ButtonWidget& widget,
                                        String const& image) -> std::expected<void, StarException> {
                                         widget.set_overlay_image(image);
@@ -1115,7 +1127,7 @@ make_widget_callbacks(GuiContext& context, Widget& widget, std::shared_ptr<GuiRe
         !registered)
         return std::unexpected(std::move(registered.error()));
     if (auto registered =
-            bindChild("setImageDrawables",
+            bindImage("setImageDrawables",
                       [](ImageWidget& widget, List<Drawable> drawables,
                          std::optional<Vec2F> scale) -> std::expected<void, StarException> {
                           if (scale)
@@ -1252,7 +1264,7 @@ make_widget_callbacks(GuiContext& context, Widget& widget, std::shared_ptr<GuiRe
                       });
         !registered)
         return std::unexpected(std::move(registered.error()));
-    if (auto registered = bindChild("addFlowImage",
+    if (auto registered = bindImage("addFlowImage",
                                     [](FlowLayout& widget, String const& name,
                                        String const& image) -> std::expected<void, StarException> {
                                         auto child = ImageWidget::create(widget.context(), image);
@@ -1262,7 +1274,7 @@ make_widget_callbacks(GuiContext& context, Widget& widget, std::shared_ptr<GuiRe
                                     });
         !registered)
         return std::unexpected(std::move(registered.error()));
-    if (auto registered = bindChild("setImageStretchSet",
+    if (auto registered = bindImage("setImageStretchSet",
                                     [](ImageStretchWidget& widget,
                                        Json const& images) -> std::expected<void, StarException> {
                                         return widget.set_image_stretch_set(images);

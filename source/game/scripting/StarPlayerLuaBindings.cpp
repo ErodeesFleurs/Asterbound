@@ -432,11 +432,10 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
                                                       });
         !registered)
         return std::unexpected(std::move(registered.error()));
-    if (auto registered = callbacks.register_callback("setTeamPortrait",
-                                                      [&player](std::optional<Json> portrait) {
-                                                          return player.set_team_portrait(
-                                                              std::move(portrait).value_or(Json()));
-                                                      });
+    if (auto registered = callbacks.register_image_callback(
+            "setTeamPortrait", [&player](std::optional<Json> portrait) {
+                return player.set_team_portrait(std::move(portrait).value_or(Json()));
+            });
         !registered)
         return std::unexpected(std::move(registered.error()));
 
@@ -474,7 +473,7 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
         !registered)
         return std::unexpected(std::move(registered.error()));
     if (auto registered =
-            callbacks.register_callback("setHumanoidIdentity",
+            callbacks.register_image_callback("setHumanoidIdentity",
                                         [&player](
                                             Json const& id) -> std::expected<void, StarException> {
                                             auto identity = HumanoidIdentity::create(id);
@@ -485,7 +484,7 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
         !registered)
         return std::unexpected(std::move(registered.error()));
     if (auto registered =
-            callbacks.register_callback("setHumanoidParameter",
+            callbacks.register_image_callback("setHumanoidParameter",
                                         [&player](String key, std::optional<Json> value)
                                             -> std::expected<void, StarException> {
                                             return player.set_humanoid_parameter(std::move(key),
@@ -501,7 +500,7 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
                                         });
         !registered)
         return std::unexpected(std::move(registered.error()));
-    if (auto registered = callbacks.register_callback("setHumanoidParameters",
+    if (auto registered = callbacks.register_image_callback("setHumanoidParameters",
                                                       [&player](JsonObject parameters)
                                                           -> std::expected<void, StarException> {
                                                           return player.set_humanoid_parameters(
@@ -554,7 +553,7 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
                                         });
         !registered)
         return std::unexpected(std::move(registered.error()));
-    if (auto registered = callbacks.register_callback("setBodyDirectives",
+    if (auto registered = callbacks.register_image_callback("setBodyDirectives",
                                                       [&player](String const& str)
                                                           -> std::expected<void, StarException> {
                                                           return player.set_body_directives(str);
@@ -569,7 +568,7 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
                                         });
         !registered)
         return std::unexpected(std::move(registered.error()));
-    if (auto registered = callbacks.register_callback("setEmoteDirectives",
+    if (auto registered = callbacks.register_image_callback("setEmoteDirectives",
                                                       [&player](String const& str)
                                                           -> std::expected<void, StarException> {
                                                           return player.set_emote_directives(str);
@@ -584,7 +583,7 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
                                         });
         !registered)
         return std::unexpected(std::move(registered.error()));
-    if (auto registered = callbacks.register_callback("setHairGroup",
+    if (auto registered = callbacks.register_image_callback("setHairGroup",
                                                       [&player](String const& str)
                                                           -> std::expected<void, StarException> {
                                                           return player.set_hair_group(str);
@@ -598,7 +597,7 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
                                         });
         !registered)
         return std::unexpected(std::move(registered.error()));
-    if (auto registered = callbacks.register_callback("setHairType",
+    if (auto registered = callbacks.register_image_callback("setHairType",
                                                       [&player](String const& str)
                                                           -> std::expected<void, StarException> {
                                                           return player.set_hair_type(str);
@@ -612,7 +611,7 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
                                         });
         !registered)
         return std::unexpected(std::move(registered.error()));
-    if (auto registered = callbacks.register_callback("setHairDirectives",
+    if (auto registered = callbacks.register_image_callback("setHairDirectives",
                                                       [&player](String const& str)
                                                           -> std::expected<void, StarException> {
                                                           return player.set_hair_directives(str);
@@ -627,7 +626,7 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
                                         });
         !registered)
         return std::unexpected(std::move(registered.error()));
-    if (auto registered = callbacks.register_callback("setFacialHairGroup",
+    if (auto registered = callbacks.register_image_callback("setFacialHairGroup",
                                                       [&player](String const& str)
                                                           -> std::expected<void, StarException> {
                                                           return player.set_facial_hair_group(str);
@@ -641,7 +640,7 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
                                         });
         !registered)
         return std::unexpected(std::move(registered.error()));
-    if (auto registered = callbacks.register_callback("setFacialHairType",
+    if (auto registered = callbacks.register_image_callback("setFacialHairType",
                                                       [&player](String const& str)
                                                           -> std::expected<void, StarException> {
                                                           return player.set_facial_hair_type(str);
@@ -656,7 +655,7 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
         !registered)
         return std::unexpected(std::move(registered.error()));
     if (auto registered =
-            callbacks.register_callback("setFacialHairDirectives",
+            callbacks.register_image_callback("setFacialHairDirectives",
                                         [&player](String const& str)
                                             -> std::expected<void, StarException> {
                                             return player.set_facial_hair_directives(str);
@@ -671,7 +670,7 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
                                         });
         !registered)
         return std::unexpected(std::move(registered.error()));
-    if (auto registered = callbacks.register_callback("setFacialMaskGroup",
+    if (auto registered = callbacks.register_image_callback("setFacialMaskGroup",
                                                       [&player](String const& str)
                                                           -> std::expected<void, StarException> {
                                                           return player.set_facial_mask_group(str);
@@ -685,7 +684,7 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
                                         });
         !registered)
         return std::unexpected(std::move(registered.error()));
-    if (auto registered = callbacks.register_callback("setFacialMaskType",
+    if (auto registered = callbacks.register_image_callback("setFacialMaskType",
                                                       [&player](String const& str)
                                                           -> std::expected<void, StarException> {
                                                           return player.set_facial_mask_type(str);
@@ -700,7 +699,7 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
         !registered)
         return std::unexpected(std::move(registered.error()));
     if (auto registered =
-            callbacks.register_callback("setFacialMaskDirectives",
+            callbacks.register_image_callback("setFacialMaskDirectives",
                                         [&player](String const& str)
                                             -> std::expected<void, StarException> {
                                             return player.set_facial_mask_directives(str);
@@ -757,7 +756,7 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
 
     if (auto registered =
             callbacks
-                .register_callback("setFacialHair",
+                .register_image_callback("setFacialHair",
                                    [&player](std::optional<String> const& group,
                                              std::optional<String> const& type,
                                              std::optional<String> const& directives)
@@ -788,7 +787,7 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
 
     if (auto registered =
             callbacks
-                .register_callback("setFacialMask",
+                .register_image_callback("setFacialMask",
                                    [&player](std::optional<String> const& group,
                                              std::optional<String> const& type,
                                              std::optional<String> const& directives)
@@ -819,7 +818,7 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
 
     if (auto registered =
             callbacks
-                .register_callback("setHair",
+                .register_image_callback("setHair",
                                    [&player](std::optional<String> const& group,
                                              std::optional<String> const& type,
                                              std::optional<String> const& directives)
@@ -869,7 +868,7 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
                                         });
         !registered)
         return std::unexpected(std::move(registered.error()));
-    if (auto registered = callbacks.register_callback("setName",
+    if (auto registered = callbacks.register_image_callback("setName",
                                                       [&player](String const& name)
                                                           -> std::expected<void, StarException> {
                                                           return player.set_name(name);
@@ -900,7 +899,7 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
                                         });
         !registered)
         return std::unexpected(std::move(registered.error()));
-    if (auto registered = callbacks.register_callback("setSpecies",
+    if (auto registered = callbacks.register_image_callback("setSpecies",
                                                       [&player](String const& species)
                                                           -> std::expected<void, StarException> {
                                                           return player.set_species(species);
@@ -917,7 +916,7 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
         !registered)
         return std::unexpected(std::move(registered.error()));
     if (auto registered =
-            callbacks.register_callback("setImagePath",
+            callbacks.register_image_callback("setImagePath",
                                         [&player](std::optional<String> const& imagePath)
                                             -> std::expected<void, StarException> {
                                             return player.set_image_path(imagePath);
@@ -936,7 +935,7 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
         !registered)
         return std::unexpected(std::move(registered.error()));
     if (auto registered =
-            callbacks.register_callback("setGender",
+            callbacks.register_image_callback("setGender",
                                         [&player](String const& gender)
                                             -> std::expected<void, StarException> {
                                             auto value = enum_value<GENDER_NAMES>(gender);
@@ -956,7 +955,7 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
         !registered)
         return std::unexpected(std::move(registered.error()));
     if (auto registered =
-            callbacks.register_callback("setPersonality",
+            callbacks.register_image_callback("setPersonality",
                                         [&player](Json const& personalityConfig)
                                             -> std::expected<void, StarException> {
                                             Personality personality = player.identity().personality;
@@ -1424,7 +1423,7 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
         return std::unexpected(std::move(registered.error()));
 
     if (auto registered =
-            callbacks.register_callback("setItem",
+            callbacks.register_image_callback("setItem",
                                         [makeItem, &player](InventorySlot const& slot,
                                                             Json const& item)
                                             -> std::expected<void, StarException> {
@@ -1862,7 +1861,7 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
         !registered)
         return std::unexpected(std::move(registered.error()));
 
-    if (auto registered = callbacks.register_callback("giveItem",
+    if (auto registered = callbacks.register_image_callback("giveItem",
                                                       [&player](Json const& item)
                                                           -> std::expected<void, StarException> {
                                                           auto descriptor =
@@ -1876,7 +1875,7 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
         return std::unexpected(std::move(registered.error()));
 
     if (auto registered =
-            callbacks.register_callback("giveEssentialItem",
+            callbacks.register_image_callback("giveEssentialItem",
                                         [makeItem, &player](String const& slotName,
                                                             Json const& item)
                                             -> std::expected<void, StarException> {
@@ -1920,7 +1919,7 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
         return std::unexpected(std::move(registered.error()));
 
     if (auto registered =
-            callbacks.register_callback("setEquippedItem",
+            callbacks.register_image_callback("setEquippedItem",
                                         [makeItem, &player](String const& slotName,
                                                             Json const& item)
                                             -> std::expected<void, StarException> {
@@ -2219,7 +2218,7 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
         return std::unexpected(std::move(registered.error()));
 
     if (auto registered =
-            callbacks.register_callback("setSwapSlotItem",
+            callbacks.register_image_callback("setSwapSlotItem",
                                         [makeItem, &player](Json const& item)
                                             -> std::expected<void, StarException> {
                                             auto created = makeItem(item);

@@ -8,6 +8,7 @@ import star.assets;
 import star.buffer;
 import star.byte_array;
 import star.directory_asset_source;
+import star.directives;
 import star.data_stream_devices;
 import star.drawable;
 import star.file;
@@ -19,6 +20,9 @@ import star.json;
 import star.json_fields;
 import star.list;
 import star.logging;
+import star.lua;
+import star.lua_root;
+import star.root_lua_bindings;
 import star.networked_animator;
 import star.packed_asset_source;
 import star.resource_budget;
@@ -1081,6 +1085,131 @@ const GameTestRegistration MEDIA_REFERENCE_CACHE(
         EXPECT_FALSE(bare.error().diagnostic_summary()->render);
     });
 
+const GameTestRegistration SCRIPT_IMAGE_REQUESTS(
+    "AssetsPatchReadTest", "LuaImageRequestsResolveTheFailingGroupOnEachCacheHit",
+    [](GameTest& fixture) {
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto base = File::relative_to(*directory, "base");
+        auto scripts = File::relative_to(*directory, "scripts");
+        ASSERT_TRUE(
+            write_patch_provider(base, {{"_metadata", R"({"name":"image_owner"})"},
+                                        {"target.frames", R"({"frameList":{"0":[0,0,1,1]}})"}}));
+        ASSERT_TRUE(write_image_patch_fixture(fixture, base, "function patch(i) return i end"));
+        ASSERT_TRUE(write_patch_provider(scripts, {{"_metadata", R"({"name":"drawing_owner"})"},
+                                                   {"entry.lua", R"(require "/helper.lua"
+function draw()
+  output.image("/target.png?flipx")
+  coroutine.wrap(drawOverlay)()
+  output.post("?flipx")
+end
+function frame() return root.assetImage("/target.png:4") end)"},
+                                                   {"helper.lua", R"(function drawOverlay()
+  local color = "1c1d1c" .. ".2"
+  output.post(string.rep("?flipx", 200) .. "?replace;110=" .. color)
+end)"}}));
+        auto settings = private_root_settings(fixture.root_settings(), *directory);
+        settings.assetDirectories.clear();
+        settings.assetSources = {base, scripts};
+        settings.assetsSettings.missingImage = {};
+        auto root = Root::create(std::move(settings));
+        ASSERT_TRUE(root) << root.error().what();
+        auto assets = (*root)->assets();
+        ASSERT_TRUE(assets);
+        AssetPath submitted;
+        {
+            auto lua = LuaRoot::create(**root);
+            ASSERT_TRUE(lua) << lua.error().what();
+            auto callbacks = lua_bindings::make_root_callbacks(**root);
+            ASSERT_TRUE(callbacks);
+            (*lua)->add_callbacks("root", *callbacks);
+            LuaCallbacks output;
+            ASSERT_TRUE(output.register_image_callback("image", [&](String path) {
+                submitted = AssetPath::split(path);
+            }));
+            ASSERT_TRUE(output.register_image_callback("post", [&](String operation) {
+                submitted.directives.append(Directives(std::move(operation)));
+            }));
+            (*lua)->add_callbacks("output", output);
+            auto context = (*lua)->create_context("/entry.lua");
+            ASSERT_TRUE(context) << context.error().what();
+            auto drawn = context->invoke_path<void>("draw");
+            ASSERT_TRUE(drawn) << drawn.error().what();
+            auto frame = context->invoke_path<void>("frame");
+            ASSERT_FALSE(frame);
+            auto const& detail = *frame.error().diagnostic_summary();
+            ASSERT_TRUE(detail.imageCall) << frame.error().what();
+            EXPECT_EQ(detail.imageCall->source, "/entry.lua");
+            EXPECT_EQ(detail.imageCall->line, 7);
+            EXPECT_EQ(detail.imageCall->api, "assetImage");
+            ASSERT_TRUE(detail.media);
+            EXPECT_EQ(detail.media->frames, "/target.frames");
+        }
+        auto failure = (*assets)->image(submitted);
+        ASSERT_FALSE(failure);
+        auto const& detail = *failure.error().diagnostic_summary();
+        EXPECT_TRUE(detail.reason.contains("1c1d1c.2"));
+        ASSERT_TRUE(detail.imageCall) << failure.error().what();
+        EXPECT_EQ(detail.imageCall->source, "/helper.lua");
+        EXPECT_EQ(detail.imageCall->line, 3);
+        EXPECT_EQ(detail.imageCall->api, "post");
+        EXPECT_TRUE(detail.imageCall->provider.contains("drawing_owner"));
+        EXPECT_TRUE(detail.assetProvider.contains("image_owner"));
+        EXPECT_TRUE(failure.error().what().contains("Lua image call: post at /helper.lua:3"));
+
+        AssetPath runtime("/target.png?crop=0;0;1;1");
+        {
+            ImageScriptScope script(detail.imageCall);
+            runtime.directives.append(Directives("?crop=0;0;99;99"));
+            runtime.directives.append(Directives("?invalid"));
+        }
+        runtime.script = submitted.script;
+        auto badCrop = (*assets)->image(runtime);
+        ASSERT_FALSE(badCrop);
+        ASSERT_TRUE(badCrop.error().diagnostic_summary()->imageCall);
+        EXPECT_EQ(badCrop.error().diagnostic_summary()->imageCall->source, "/helper.lua");
+
+        AssetPath mask("/target.png?flipx");
+        {
+            ImageScriptScope script(detail.imageCall);
+            mask.directives.append(Directives("?blendmult=/missing.png"));
+        }
+        auto missing = (*assets)->image(mask);
+        ASSERT_FALSE(missing);
+        ASSERT_TRUE(missing.error().diagnostic_summary()->imageCall);
+        EXPECT_EQ(missing.error().diagnostic_summary()->imageCall->source, "/helper.lua");
+        EXPECT_EQ(missing.error().diagnostic_summary()->asset, "/missing.png");
+
+        // Equal cache key, but a different call site supplied the same bytes.
+        AssetPath other;
+        {
+            ImageScriptScope script(submitted.script);
+            other = AssetPath("/target.png?flipx");
+            other.directives.append(
+                Directives(submitted.directives.list()[1].maybe_string()->get()));
+            other.directives.append(Directives(String("?flipx")));
+        }
+        ASSERT_EQ(other, submitted);
+        auto cached = (*assets)->try_image(other);
+        ASSERT_FALSE(cached);
+        ASSERT_TRUE(cached.error().diagnostic_summary()->imageCall);
+        EXPECT_EQ(cached.error().diagnostic_summary()->imageCall->source, "/entry.lua");
+        EXPECT_EQ(detail.imageCall->source, "/helper.lua");
+        auto wire = DataStreamBuffer::serialize(submitted);
+        ASSERT_TRUE(wire);
+        AssetPath received = submitted;
+        {
+            ImageScriptScope unrelated(submitted.script);
+            ASSERT_TRUE(DataStreamBuffer::deserialize(received, wire->span()));
+        }
+        auto receivedError = (*assets)->image(received);
+        ASSERT_FALSE(receivedError);
+        EXPECT_FALSE(receivedError.error().diagnostic_summary()->imageCall);
+        auto nativeFrame = (*assets)->try_image("/target.png:4");
+        ASSERT_FALSE(nativeFrame);
+        EXPECT_FALSE(nativeFrame.error().diagnostic_summary()->imageCall);
+    });
+
 const GameTestRegistration MEDIA_REFERENCE_FALLBACK(
     "AssetsPatchReadTest", "NestedConfigAndWorkerFallbacksReportTheirOwnDirectReference",
     [](GameTest& fixture) {
@@ -1132,7 +1261,27 @@ const GameTestRegistration MEDIA_REFERENCE_FALLBACK(
                                                          .layer = 0,
                                                          .layerName = {}});
             AssetRenderScope held(asset_render_part("heldItem", "alt", "probe"));
-            return (*assets)->queue_images(StringList{config.get<String>("image").value()});
+            auto engine = LuaEngine::create();
+            if (!engine)
+                return std::expected<void, StarException>(
+                    std::unexpected(std::move(engine.error())));
+            auto context = (*engine)->create_context();
+            if (!context)
+                return std::expected<void, StarException>(
+                    std::unexpected(std::move(context.error())));
+            LuaCallbacks callbacks;
+            auto registered = callbacks.register_image_callback("queue", [&](String path) {
+                return (*assets)->queue_images(StringList{std::move(path)});
+            });
+            if (!registered)
+                return registered;
+            if (auto set = context->set_callbacks("images", callbacks); !set)
+                return set;
+            if (auto loaded =
+                    context->load("function submit(path) images.queue(path) end", "/worker.lua");
+                !loaded)
+                return loaded;
+            return context->invoke_path<void>("submit", config.get<String>("image").value());
         });
         ASSERT_TRUE(queued);
         ASSERT_TRUE(errors->delivered.try_acquire_for(std::chrono::seconds(10)));
@@ -1141,6 +1290,7 @@ const GameTestRegistration MEDIA_REFERENCE_FALLBACK(
         EXPECT_TRUE(errors->messages.contains("Render entity: player #51 (Slave)"));
         EXPECT_TRUE(errors->messages.contains("Render layer: 0"));
         EXPECT_TRUE(errors->messages.contains("Equipment slot: alt (probe)"));
+        EXPECT_TRUE(errors->messages.contains("Lua image call: queue at /worker.lua:1"));
     });
 
 const GameTestRegistration ASSETS_LUA_PATCH_PROVIDER(

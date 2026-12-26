@@ -834,7 +834,8 @@ const Directives& StatusController::primary_directives() const {
 }
 
 void StatusController::set_primary_directives(Directives const& directives) {
-    if (primaryDirectives_ != directives)
+    if (primaryDirectives_ != directives ||
+        primaryDirectives_.script_source() != directives.script_source())
         parentDirectivesDirty_ = true;
     primaryDirectives_ = directives;
 }
@@ -1114,7 +1115,13 @@ std::expected<void, StarException> StatusController::tick_master(float dt) {
         directives.append(primaryDirectives_);
         for (auto const& entry : uniqueEffects_)
             directives.append(entry.second->parentDirectives);
-        parentDirectives_.set(std::move(directives));
+        // An identical value can now come from a different local effect. Keep
+        // the new sources without publishing a network change for them.
+        parentDirectives_.update([&](DirectivesGroup& current) {
+            bool changed = current != directives;
+            current = std::move(directives);
+            return changed;
+        });
         parentDirectivesDirty_ = false;
     }
     return update_animators_(dt);
@@ -1893,19 +1900,17 @@ StatusController::make_unique_effect_callbacks_(UniqueEffectInstance& uniqueEffe
                                    });
         !result)
         return std::unexpected(std::move(result.error()));
-    if (auto result =
-            callbacks.register_callback("setParentDirectives",
-                                        [&controller = *this,
-                                         &uniqueEffect](std::optional<String> directives) {
-                                            if (directives ? uniqueEffect.parentDirectives.equals(
-                                                                 *directives)
-                                                           : uniqueEffect.parentDirectives.empty())
-                                                return;
-                                            uniqueEffect.parentDirectives =
-                                                directives ? std::move(*directives) : String{};
-                                            if (uniqueEffect.active)
-                                                controller.parentDirectivesDirty_ = true;
-                                        });
+    if (auto result = callbacks.register_image_callback(
+            "setParentDirectives", [this, &uniqueEffect](std::optional<String> directives) {
+                auto& current = uniqueEffect.parentDirectives;
+                if (directives ? current.equals(*directives) &&
+                                     current.script_source() == ImageScriptScope::current()
+                               : current.empty())
+                    return;
+                current = std::move(directives).value_or(String{});
+                if (uniqueEffect.active)
+                    parentDirectivesDirty_ = true;
+            });
         !result)
         return std::unexpected(std::move(result.error()));
     if (auto result =

@@ -463,12 +463,10 @@ lua_bindings::make_status_controller_callbacks(StatusController& statController)
                                   });
         !result)
         return std::unexpected(std::move(result.error()));
-    if (auto result =
-            callbacks.register_callback("setPrimaryDirectives",
-                                        [&statController](std::optional<String> const& directives) {
-                                            statController.set_primary_directives(
-                                                directives.value_or(String{}));
-                                        });
+    if (auto result = callbacks.register_image_callback(
+            "setPrimaryDirectives", [&statController](std::optional<String> directives) {
+                statController.set_primary_directives(std::move(directives).value_or(String{}));
+            });
         !result)
         return std::unexpected(std::move(result.error()));
 

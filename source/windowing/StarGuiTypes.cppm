@@ -57,6 +57,8 @@ struct ImageStretchSet {
         auto assign = [](AssetPath& path, std::string_view value) {
             if (path.basePath != value || path.subPath || !path.directives.empty())
                 path = AssetPath(value);
+            else
+                path.script = ImageScriptScope::current();
         };
         assign(begin, *first);
         assign(inner, *middle);

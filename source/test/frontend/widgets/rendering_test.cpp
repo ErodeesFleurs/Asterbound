@@ -56,6 +56,7 @@ import star.resource_budget;
 import star.buffer;
 import star.widget_parsing;
 #if defined(__linux__)
+import star.button_widget;
 import star.fuel_widget;
 import star.application;
 import star.application_controller;
@@ -1082,6 +1083,80 @@ const GameTestRegistration FUEL_GAUGE("FuelWidget", "LayersClippingReloadAndText
                                       [](GameTest& fixture) {
                                           run_surface_scenario(fixture, exercise_fuel_gauge);
                                       });
+
+void exercise_deferred_image_calls(GameTest& fixture, Application const& application) {
+    TestDirectory directory(fixture.root().random());
+    ASSERT_TRUE(directory);
+    auto overlay = File::relative_to(*directory, "assets");
+    ASSERT_TRUE(File::create_directory(overlay));
+    String script = R"LUA(function submit()
+    local path = "/objects/outpost/techlab/techlabscientistportrait.png"
+    local bad = path .. "?replace;010=373737;110=1c1d1c.2"
+    widget.bindCanvas("direct"):drawImage(bad, {0, 0})
+    widget.bindCanvas("batch"):drawDrawables({{image=bad, centered=false}})
+    widget.bindCanvas("json"):drawJsonDrawable({image=bad, centered=false})
+    widget.setButtonCheckedImages("button", {base=bad})
+    widget.setButtonOverlayImage("button", bad)
+end)LUA";
+    ASSERT_TRUE(write_test_assets(overlay, {{"_metadata", R"({"name":"DeferredImageProbe"})"},
+                                            {"submit.lua", script}}));
+    auto settings = fixture.root_settings();
+    settings.assetsSettings.missingImage = {};
+    auto owned = create_private_overlay_root(std::move(settings), *directory, overlay);
+    ASSERT_TRUE(owned) << owned.error().what();
+    auto& root = **owned;
+    auto configuration = root.configuration();
+    ASSERT_TRUE(configuration && (*configuration)->set("bindings", JsonObject{}));
+    auto context = GuiContext::create(root, {}, application.app_controller());
+    ASSERT_TRUE(context) << context.error().what();
+    auto& gui = **context;
+    ASSERT_TRUE(gui.render_init(application.renderer()));
+    auto owner = std::make_shared<Widget>(gui);
+    auto direct = CanvasWidget::create(gui);
+    auto batch = CanvasWidget::create(gui);
+    auto json = CanvasWidget::create(gui);
+    auto button = ButtonWidget::create(gui);
+    ASSERT_TRUE(direct && batch && json && button);
+    ASSERT_TRUE(owner->add_child("direct", *direct));
+    ASSERT_TRUE(owner->add_child("batch", *batch));
+    ASSERT_TRUE(owner->add_child("json", *json));
+    ASSERT_TRUE(owner->add_child("button", *button));
+    {
+        auto luaRoot = LuaRoot::create(root);
+        ASSERT_TRUE(luaRoot) << luaRoot.error().what();
+        auto lua = (*luaRoot)->create_context("/submit.lua");
+        ASSERT_TRUE(lua) << lua.error().what();
+        auto callbacks = lua_bindings::make_widget_callbacks(gui, *owner);
+        ASSERT_TRUE(callbacks && lua->set_callbacks("widget", *callbacks));
+        auto submitted = lua->load("submit()");
+        ASSERT_TRUE(submitted) << submitted.error().what();
+    }
+
+    // All consumers request the same failed texture after the VM is gone.
+    auto check = [](Widget& widget, std::string_view api, int line) {
+        SCOPED_TRACE(api);
+        widget.set_size({20, 20});
+        auto rendered = widget.render(widget.screen_bound_rect());
+        ASSERT_FALSE(rendered);
+        EXPECT_TRUE(exception_summary(rendered.error()).contains("Invalid hex digit"));
+        auto const& call = rendered.error().diagnostic_summary()->imageCall;
+        ASSERT_TRUE(call);
+        EXPECT_EQ(call->source, "/submit.lua");
+        EXPECT_TRUE(call->provider.contains("DeferredImageProbe"));
+        EXPECT_EQ(call->line, line);
+        EXPECT_EQ(call->api, api);
+    };
+    check(**direct, "drawImage", 4);
+    check(**batch, "drawDrawables", 5);
+    check(**json, "drawJsonDrawable", 6);
+    check(**button, "setButtonOverlayImage", 8);
+    (*button)->set_checked(true);
+    check(**button, "setButtonCheckedImages", 7);
+}
+
+const GameTestRegistration DEFERRED_IMAGE_CALLS(
+    "GuiContext", "DeferredImageFailuresKeepLuaCallSites",
+    [](GameTest& fixture) { run_surface_scenario(fixture, exercise_deferred_image_calls); });
 
 void exercise_canvas_geometry(GameTest& fixture, Application const& application) {
     auto configuration = fixture.root().configuration();
