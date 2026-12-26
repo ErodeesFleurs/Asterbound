@@ -1825,6 +1825,8 @@ std::expected<void, StarException> WorldClient::WorldPresentation::prepare_light
     ClientRenderCallback lightingCallback(tileDrawer, presentation, timestep);
     lightingCallback.lightSources = std::move(gatherLights_);
     lightingCallback.lightSources.clear();
+    lightingCallback.lightPoses.swap(gatherLightPoses_);
+    lightingCallback.lightPoses.clear();
     auto gather = [&](EntityHandle handle,
                       std::shared_ptr<Entity> const& entity) -> std::expected<void, StarException> {
         auto sampled = visible_sample(scene.geometry(), scene.entities->registry(), handle, *entity,
@@ -1848,6 +1850,7 @@ std::expected<void, StarException> WorldClient::WorldPresentation::prepare_light
                     {.position = particle.position, .color = particle.light.to_rgb_f()});
     }
     gatherLights_.swap(lightingCallback.lightSources);
+    gatherLightPoses_.swap(lightingCallback.lightPoses);
     if (!lights)
         return lights;
 
@@ -1903,6 +1906,13 @@ std::expected<void, StarException> WorldClient::WorldPresentation::prepare_light
 
     submit_client_lighting_sources(calculator, scene.geometry(), gatherLights_, newLighting);
     gatherLighting.minPosition = lightRange.min();
+    // Only discrete changes (including losing the last held light) fence the
+    // asynchronous map. Multiple displays of one pose share the same revision.
+    if (gatherLightPoses_ != lightPoses_) {
+        lightPoses_.swap(gatherLightPoses_);
+        ++lightPoseRevision_;
+    }
+    gatherLighting.pose = lightPoseRevision_;
     log_lighting_time(log, "client_render_world_async_light_prep",
                       LightingClock::now() - prepStart);
     return lighting.submit(gatherLighting, asyncLighting, log);
@@ -1933,7 +1943,8 @@ WorldClient::LightingPipeline::submit(LightingFrame& frame, bool asynchronous, L
     auto const waitEnd = LightingClock::now();
     if (auto error = std::exchange(error_, {}))
         return std::unexpected(std::move(*error));
-    // Replace unclaimed work with the latest frame and reclaim its storage.
+    // Replacements inherit the pose fence even if the first frame was never claimed.
+    requestedPose_ = frame.pose;
     std::swap(frame, pending_);
     pendingReady_ = true;
     lock.unlock();
@@ -1957,9 +1968,9 @@ std::expected<bool, StarException> WorldClient::LightingPipeline::take(
         validate_display(renderData->get());
         // A missing revision would draw the entire terrain unlit. Only the owner
         // can submit, reset or stop; the worker may still be finishing a retired job.
-        if (!renderData->get().lightMapRevision) {
+        if (!renderData->get().lightMapRevision || completedPose_ != requestedPose_) {
             published_.wait(lock, [&] {
-                return completed_.ready || error_ ||
+                return (completed_.ready && completedPose_ == requestedPose_) || error_ ||
                        (!pendingReady_ && calculatingGeneration_ != generation_);
             });
         }
@@ -1982,6 +1993,7 @@ void WorldClient::LightingPipeline::reset() {
     generation_ = nextGeneration.fetch_add(1, std::memory_order_relaxed);
     publication_ = 0;
     pendingReady_ = false;
+    requestedPose_ = completedPose_ = 0;
     completed_.reset();
     error_.reset();
 }
@@ -2023,6 +2035,9 @@ WorldClient::LightingPipeline::calculate_(LightingFrame& frame, LogMap& log,
     auto const publicationStart = LightingClock::now();
     if (generation && (*generation != generation_ || stopping_))
         return {};
+    if (!generation)
+        requestedPose_ = frame.pose;
+    completedPose_ = frame.pose;
     completed_.publish(output_, frame.minPosition);
     lock.unlock();
     auto const publicationEnd = LightingClock::now();
@@ -2063,6 +2078,7 @@ std::expected<void, StarException> WorldClient::LightingPipeline::run_(LogMap& l
 
 void WorldClient::ClientRenderCallback::clear() {
     lightSources.clear();
+    lightPoses.clear();
     particles.clear();
     audios.clear();
     previewTiles.clear();

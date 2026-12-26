@@ -637,6 +637,13 @@ public:
             return renderer.add_tile_preview(*preview);
         return {};
     }
+    std::expected<void, StarException> render_light_sources(RenderCallback& renderer) override {
+        if (!pose)
+            return {};
+        renderer.track_light_pose(pose);
+        return renderer.add_light_source({.position = position(), .color = {1, 0, 0}});
+    }
+    std::uint64_t pose = 0;
     std::optional<PreviewTile> preview;
 };
 
@@ -812,6 +819,17 @@ const GameTestRegistration CLIENT_LIGHTING_FRAME_HANDOFF(
         ASSERT_TRUE(render(first));
         ASSERT_NO_FATAL_FAILURE(awaitOrigin(first, false));
         ASSERT_EQ(take(), false);
+
+        // A valid old map is not sufficient across a held-light pose change.
+        // Supersede a pending job, then simulate the light disappearing.
+        preview->pose = 1;
+        ASSERT_NO_FATAL_FAILURE(firstLitFrame(seam));
+        ASSERT_TRUE(render(wide));
+        preview->pose = 2;
+        ASSERT_NO_FATAL_FAILURE(firstLitFrame(first));
+        preview->pose = 0;
+        ASSERT_NO_FATAL_FAILURE(firstLitFrame(seam));
+        EXPECT_TRUE(std::ranges::equal(display.lightMap.span(), reference));
 
         ASSERT_TRUE(render(wide));
         for (int x : {70, 80, 90})

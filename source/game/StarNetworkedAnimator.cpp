@@ -2945,6 +2945,8 @@ NetworkedAnimator::update(float dt,
             emissionCycles += static_cast<unsigned>(bursts * count);
             if (emissionCycles == 0 || emitter.particleList.empty())
                 continue;
+            if (bursts && count)
+                ++burstRevision_;
 
             transformation = global_transformation() * transformation;
             auto const& offsetRegion = emitter.offsetRegion.get();

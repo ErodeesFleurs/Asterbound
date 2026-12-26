@@ -213,6 +213,11 @@ public:
         float interpolation_;
     };
     [[nodiscard]] Sample sample(float interpolation) const;
+
+    // Compare across completed updates, including replicated starts of the same state.
+    std::uint64_t pose_revision() const {
+        return animatedParts_.stateRevision_ + burstRevision_;
+    }
     // Unposed portraits keep the current animation. Posed portraits apply the
     // local overrides first and evaluate one zero-duration update before drawing.
     [[nodiscard]] std::expected<List<Drawable>, StarException>
@@ -713,6 +718,7 @@ private:
     std::uint8_t animatorVersion_;
 
     AnimatedPartSet animatedParts_;
+    std::uint64_t burstRevision_ = 0;
     OrderedHashMap<String, StateInfo> stateInfo_;
     OrderedHashMap<String, RotationGroup> rotationGroups_;
     OrderedHashMap<String, TransformationGroup> transformationGroups_;

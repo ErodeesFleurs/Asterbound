@@ -924,7 +924,8 @@ LuaScriptUpdate::finish_shutdown(std::expected<void, StarException> stopped,
 }
 
 [[nodiscard]] std::expected<void, StarException>
-LuaScriptWorld::init(World& world, LuaBaseComponent::EntityOwner owner) {
+LuaScriptWorld::init(World& world, LuaBaseComponent::EntityOwner owner,
+                     std::optional<std::reference_wrapper<std::uint64_t>> projectileRevision) {
     auto binding = host_.content().pin();
     if (host_.initialized()) {
         if (auto result = uninit(); !result)
@@ -936,7 +937,8 @@ LuaScriptWorld::init(World& world, LuaBaseComponent::EntityOwner owner) {
         lua_bindings::make_world_thread_callbacks(host_.root().spatial_logger(), world);
     if (!threadWorldCallbacks)
         return std::unexpected(std::move(threadWorldCallbacks.error()));
-    auto worldCallbacks = lua_bindings::make_world_callbacks(world, *threadWorldCallbacks);
+    auto worldCallbacks =
+        lua_bindings::make_world_callbacks(world, *threadWorldCallbacks, projectileRevision);
     if (!worldCallbacks)
         return std::unexpected(std::move(worldCallbacks.error()));
     if (auto result = host_.add_callbacks("world", std::move(*worldCallbacks)); !result)

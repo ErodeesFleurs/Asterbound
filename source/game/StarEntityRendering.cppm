@@ -85,6 +85,8 @@ public:
     add_drawables(List<Drawable> drawables, EntityRenderLayer renderLayer, Vec2F translate = {});
     [[nodiscard]] virtual std::expected<void, StarException>
     add_light_source(LightSource lightSource) = 0;
+    // A lighting consumer may reuse an older map only within the same set of poses.
+    virtual void track_light_pose(std::uint64_t) {}
     // A failed submission must leave the particle intact for a retry.
     [[nodiscard]] virtual std::expected<void, StarException> add_particle(Particle&& particle) = 0;
     [[nodiscard]] virtual std::expected<void, StarException>

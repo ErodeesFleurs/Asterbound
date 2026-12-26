@@ -111,6 +111,7 @@ import star.config_lua_bindings;
 
 import star.line;
 import star.math_common;
+import star.interpolation;
 import star.algorithm;
 namespace Star {
 namespace {
@@ -195,8 +196,8 @@ std::expected<void, StarException> ActiveItem::init(ToolUserEntity& owner, ToolH
     auto initialized = ToolUserItem::init(owner, hand);
     if (!initialized)
         return std::unexpected(std::move(initialized.error()));
-    handAttackActive_ = false;
-    handAttackStarted_ = false;
+    pose_.reset();
+    snapPose_ = true;
     auto mode = entity_mode();
     if (!mode)
         return std::unexpected(std::move(mode.error()));
@@ -279,7 +280,8 @@ std::expected<void, StarException> ActiveItem::init(ToolUserEntity& owner, ToolH
         auto itemWorld = world();
         if (!itemWorld)
             return std::unexpected(std::move(itemWorld.error()));
-        auto scriptInitialized = recover_lua_script_error(script_.init(itemWorld->get(), owner));
+        auto scriptInitialized =
+            recover_lua_script_error(script_.init(itemWorld->get(), owner, projectileRevision_));
         if (!scriptInitialized)
             return std::unexpected(std::move(scriptInitialized.error()));
         currentFireMode_ = FireMode::None;
@@ -405,11 +407,12 @@ std::expected<void, StarException> ActiveItem::update(float dt, FireMode fireMod
     auto mode = entity_mode();
     if (!mode)
         return std::unexpected(std::move(mode.error()));
+    bool const fireChanged = *mode == EntityMode::Master && fireMode != currentFireMode_;
     if (*mode == EntityMode::Master) {
         auto fireModeName = enum_name<FIRE_MODE_NAMES>(fireMode);
         if (!fireModeName)
             return std::unexpected(std::move(fireModeName.error()));
-        if (fireMode != currentFireMode_) {
+        if (fireChanged) {
             currentFireMode_ = fireMode;
             if (fireMode != FireMode::None) {
                 auto activated = recover_lua_script_error(
@@ -449,11 +452,23 @@ std::expected<void, StarException> ActiveItem::update(float dt, FireMode fireMod
         if (!updated)
             return std::unexpected(std::move(updated.error()));
     }
-    // Only hand-space hitboxes rotate with the weapon. Latch their leading edge
-    // once per tick, after script or network writes, not once per display sample.
-    bool const attacking = !itemDamageSources_.get().empty();
-    handAttackStarted_ = attacking && !handAttackActive_;
-    handAttackActive_ = attacking;
+    // Sample the complete authored pose on an action boundary. Scripts can also
+    // change stance without starting an animation: don't sweep through a large
+    // angular jump, but keep continuous aim (including wraparound) interpolated.
+    constexpr float MAX_AIM_STEP = std::numbers::pi_v<float> / 12;
+    HandPose next{arm_angle(),        itemAnimator_->pose_revision() + projectileRevision_,
+                  facing_direction(), recoil(),
+                  holding_item(),     two_handed_grip()};
+    snapPose_ = !pose_ || fireChanged || next.revision != pose_->revision ||
+                next.facing != pose_->facing || next.recoil != pose_->recoil ||
+                next.holding != pose_->holding || next.twoHanded != pose_->twoHanded ||
+                std::abs(angle_difference(pose_->angle, next.angle)) > MAX_AIM_STEP;
+    previousAngle_ = snapPose_ ? next.angle : pose_->angle;
+    pose_ = next;
+    if (snapPose_ && isClient) {
+        static std::atomic<std::uint64_t> nextEpoch{1};
+        lightPoseEpoch_ = nextEpoch.fetch_add(1, std::memory_order_relaxed);
+    }
     for (auto it = activeAudio_.begin(); it != activeAudio_.end();) {
         auto itemOwner = owner();
         if (!itemOwner)
@@ -637,7 +652,7 @@ std::optional<Direction> ActiveItem::facing_direction() const {
 }
 
 std::expected<List<Drawable>, StarException> ActiveItem::hand_drawables(float interpolation) const {
-    auto sample = itemAnimator_->sample(handAttackStarted_ ? 1.f : interpolation);
+    auto sample = itemAnimator_->sample(snapPose_ ? 1.f : interpolation);
     if (itemAnimator_->const_parts().empty()) {
         auto drawables = Item::icon_drawables();
         if (!drawables)
@@ -658,28 +673,38 @@ std::expected<void, StarException> ActiveItem::append_light_sources(List<LightSo
                                                                     float interpolation) const {
     auto firstLight = lights.size();
     auto rollback = make_scope_exit([&] { lights.resize(firstLight); });
-    auto sample = itemAnimator_->sample(handAttackStarted_ ? 1.f : interpolation);
+    auto sample = itemAnimator_->sample(snapPose_ ? 1.f : interpolation);
     if (auto result = sample.append_light_sources(lights); !result)
         return std::unexpected(std::move(result.error()));
 
     // Like audio, only the item animator's output starts in hand space.
-    for (auto i = firstLight; i < lights.size(); ++i) {
-        auto& light = lights[i];
+    if (lights.size() != firstLight) {
         auto itemOwner = owner();
         if (!itemOwner)
             return std::unexpected(std::move(itemOwner.error()));
-        auto offset = hand_position_(light.position);
-        if (!offset)
-            return std::unexpected(std::move(offset.error()));
-        light.position = itemOwner->get().position() + *offset;
-        light.beamAngle += armAngle_.get();
-        if (itemOwner->get().facing_direction() == Direction::Left) {
-            if (light.beamAngle > 0)
-                light.beamAngle =
-                    std::numbers::pi / 2 + normalize_angle(std::numbers::pi / 2 - light.beamAngle);
-            else
-                light.beamAngle =
-                    -std::numbers::pi / 2 - normalize_angle(light.beamAngle + std::numbers::pi / 2);
+        auto itemHand = hand();
+        if (!itemHand)
+            return std::unexpected(std::move(itemHand.error()));
+        auto const& actor = itemOwner->get();
+        auto const facing = actor.facing_direction();
+        auto const angle = sample.interpolation() == 1.f
+                               ? arm_angle()
+                               : angle_lerp(sample.interpolation(), previousAngle_, arm_angle());
+        for (auto i = firstLight; i < lights.size(); ++i) {
+            auto& light = lights[i];
+            auto offset = active_hand_position(actor, *itemHand, facing, angle, light.position);
+            if (!offset)
+                return std::unexpected(std::move(offset.error()));
+            light.position = actor.position() + *offset;
+            light.beamAngle += angle;
+            if (facing == Direction::Left) {
+                if (light.beamAngle > 0)
+                    light.beamAngle = std::numbers::pi / 2 +
+                                      normalize_angle(std::numbers::pi / 2 - light.beamAngle);
+                else
+                    light.beamAngle = -std::numbers::pi / 2 -
+                                      normalize_angle(light.beamAngle + std::numbers::pi / 2);
+            }
         }
     }
     lights.append_range(scriptedAnimator_.light_sources());

@@ -801,8 +801,8 @@ private:
 
     [[nodiscard]] std::expected<List<Drawable>, StarException>
     drawables_(float interpolation = 1.0f) const;
-    [[nodiscard]] std::expected<List<LightSource>, StarException>
-    presentation_light_sources_(float interpolation) const;
+    [[nodiscard]] std::expected<List<LightSource>, StarException> presentation_light_sources_(
+        std::optional<std::reference_wrapper<RenderCallback>> renderer) const;
     [[nodiscard]] std::expected<void, StarException> update_humanoid_directives_();
     [[nodiscard]] std::expected<List<Particle>, StarException> particles_();
     [[nodiscard]] std::expected<String, StarException>

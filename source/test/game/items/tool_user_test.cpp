@@ -50,6 +50,7 @@ import star.damage;
 import star.damage_types;
 import star.beam_item;
 import star.active_item;
+import star.light_source;
 import star.humanoid;
 import star.force_regions;
 import star.poly;
@@ -397,20 +398,25 @@ void with_scripted_item_owner(GameTest& fixture, String const& script,
 }
 }  // namespace
 
-const GameTestRegistration HAND_ATTACK_PRESENTATION(
-    "ToolUserTest", "HandAttackSnapsOnlyTheOpeningTick", [](GameTest& fixture) {
+const GameTestRegistration HAND_POSE_PRESENTATION(
+    "ToolUserTest", "HandAndBeamShareActionBoundaries", [](GameTest& fixture) {
         String const script = R"(
 function init() step = 0 end
 function update()
   step = step + 1
-  activeItem.setArmAngle(step * 0.3)
+  local angles = {0, 0.05, 0.1, 0.15, -1.0, 0.9, 0.95, 1.0, 1.05, 1.1, 1.15}
+  activeItem.setArmAngle(angles[step])
   animator.resetTransformationGroup("blade")
-  animator.rotateTransformationGroup("blade", step * 0.2)
+  animator.rotateTransformationGroup("blade", step * 0.05)
   local hit = {{damage=3, line={{0,0},{0,2}}, damageSourceKind="slash"}}
-  if step == 2 then activeItem.setDamageSources(hit) end
-  activeItem.setItemDamageSources({})
-  if step == 3 or step == 4 or step == 6 then
-    activeItem.setItemDamageSources(hit)
+  activeItem.setItemDamageSources(step >= 2 and step <= 4 and hit or {})
+  if step == 3 or step == 4 or step == 7 then
+    animator.setAnimationState("fx", "swing", true)
+  elseif step == 9 then
+    world.spawnProjectile("woodenarrow", mcontroller.position(), activeItem.ownerEntityId(), {1,0})
+  elseif step == 10 then
+    world.spawnProjectile("nonexistent-pose-test-projectile", mcontroller.position(),
+                          activeItem.ownerEntityId(), {1,0})
   end
 end
 )";
@@ -424,7 +430,9 @@ end
               "scripts":["/active-item-test.lua"],
               "animation":{
                 "transformationGroups":{"blade":{}},
-                "animatedParts":{"stateTypes":{},"parts":{"edge":{"properties":{
+                "lights":{"beam":{"position":[2,0],"pointLight":true,"transformationGroups":["blade"]}},
+                "animatedParts":{"stateTypes":{"fx":{"default":"idle","states":{"idle":{},"swing":{}}}},
+                  "parts":{"edge":{"properties":{
                   "image":"/interface/inventory/portrait.png","transformationGroups":["blade"]
                 }}}}
               }
@@ -435,14 +443,17 @@ end
             ASSERT_TRUE((*tools)->set_items(*item, {}));
             auto model = player.humanoid();
             constexpr float DT = 1.f / 60;
-            for (int step = 1; step <= 6; ++step) {
+            for (int step = 1; step <= 11; ++step) {
                 SCOPED_TRACE(step);
                 ASSERT_TRUE((*tools)->tick(DT, false, {}));
                 ASSERT_TRUE((*tools)->setup_humanoid_hand_items(*model, {}, {1, 0}));
                 ASSERT_TRUE(model->animate(DT, {}));
                 if (step == 1)
                     continue;
-                auto const opening = step == 3 || step == 6;
+                bool const boundary = (step >= 3 && step <= 7) || step == 9;
+                List<LightSource> endpointLights;
+                ASSERT_TRUE((*item)->append_light_sources(endpointLights));
+                ASSERT_EQ(endpointLights.size(), 1u);
                 auto current = (*item)->hand_drawables(1.f);
                 ASSERT_TRUE(current);
                 ASSERT_EQ(current->size(), 1u);
@@ -455,7 +466,16 @@ end
                 for (float alpha : {0.f, .5f, .25f}) {
                     auto local = (*item)->hand_drawables(alpha);
                     ASSERT_TRUE(local);
-                    EXPECT_EQ(*local == *current, opening);
+                    EXPECT_EQ(*local == *current, boundary);
+                    List<LightSource> lights;
+                    ASSERT_TRUE((*item)->append_light_sources(lights, alpha));
+                    ASSERT_EQ(lights.size(), 1u);
+                    auto const& beam = lights.front();
+                    EXPECT_EQ(beam.position == endpointLights.front().position, boundary);
+                    auto const direction =
+                        player.facing_direction() == Direction::Left ? -1.f : 1.f;
+                    auto const lag = boundary ? 0.f : direction * (1.f - alpha) * .1f;
+                    EXPECT_NEAR(beam.beamAngle, endpointLights.front().beamAngle - lag, .0001f);
                     auto sampled = render(alpha);
                     ASSERT_TRUE(sampled);
                     auto weapon = [](Drawable const& d) {
@@ -466,7 +486,7 @@ end
                     auto b = std::ranges::find_if(*endpoint, weapon);
                     ASSERT_NE(a, sampled->end());
                     ASSERT_NE(b, endpoint->end());
-                    EXPECT_EQ(*a == *b, opening);
+                    EXPECT_EQ(*a == *b, boundary);
                 }
             }
         });

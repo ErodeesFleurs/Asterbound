@@ -327,8 +327,8 @@ public:
 
     bool force_nude() const;
 private:
-    [[nodiscard]] std::expected<List<LightSource>, StarException>
-    presentation_light_sources_(float interpolation) const;
+    [[nodiscard]] std::expected<List<LightSource>, StarException> presentation_light_sources_(
+        std::optional<std::reference_wrapper<RenderCallback>> renderer) const;
     [[nodiscard]] std::expected<void, StarException> update_humanoid_directives_();
     struct TouchDamageTemplate {
         DamageSource source;

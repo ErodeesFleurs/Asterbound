@@ -1284,7 +1284,7 @@ std::expected<void, StarException> Npc::render(RenderCallback& renderCallback) {
 }
 
 std::expected<void, StarException> Npc::render_light_sources(RenderCallback& renderCallback) {
-    auto lights = presentation_light_sources_(renderCallback.presentation().interpolation());
+    auto lights = presentation_light_sources_(renderCallback);
     if (!lights)
         return std::unexpected(std::move(lights.error()));
     return renderCallback.add_light_sources(*lights);
@@ -2722,13 +2722,14 @@ void Npc::disable_worn_armor_(bool disable) {
 }
 
 std::expected<List<LightSource>, StarException> Npc::light_sources() const {
-    return presentation_light_sources_(1.0f);
+    return presentation_light_sources_(std::nullopt);
 }
 
-std::expected<List<LightSource>, StarException>
-Npc::presentation_light_sources_(float interpolation) const {
+std::expected<List<LightSource>, StarException> Npc::presentation_light_sources_(
+    std::optional<std::reference_wrapper<RenderCallback>> renderer) const {
+    auto const interpolation = renderer ? renderer->get().presentation().interpolation() : 1.f;
     List<LightSource> lights;
-    if (auto result = tools_->append_light_sources(lights, interpolation); !result)
+    if (auto result = tools_->append_light_sources(lights, renderer); !result)
         return std::unexpected(std::move(result.error()));
     if (auto result = statusController_->append_light_sources(lights, interpolation); !result)
         return std::unexpected(std::move(result.error()));

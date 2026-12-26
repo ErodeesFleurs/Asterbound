@@ -1088,7 +1088,8 @@ make_world_thread_callbacks(SpatialLogger& debug, World& world) {
 }
 
 [[nodiscard]] std::expected<LuaCallbacks, StarException>
-make_world_callbacks(World& world, LuaCallbacks callbacks) {
+make_world_callbacks(World& world, LuaCallbacks callbacks,
+                     std::optional<std::reference_wrapper<std::uint64_t>> projectileRevision) {
 
     if (auto result = add_world_environment_callbacks(callbacks, world); !result)
         return std::unexpected(std::move(result.error()));
@@ -1188,13 +1189,17 @@ make_world_callbacks(World& world, LuaCallbacks callbacks) {
                       std::optional<EntityId>, String, Vec2F, std::optional<EntityId>,
                       std::optional<Vec2F>, bool,
                       Json>("spawnProjectile",
-                            [&world](String const& type, Vec2F const& position,
-                                     std::optional<EntityId> const& source,
-                                     std::optional<Vec2F> const& direction, bool trackSource,
-                                     Json const& parameters) {
-                                return world_callbacks::spawn_projectile(world, type, position,
-                                                                         source, direction,
-                                                                         trackSource, parameters);
+                            [&world, projectileRevision](String const& type, Vec2F const& position,
+                                                         std::optional<EntityId> const& source,
+                                                         std::optional<Vec2F> const& direction,
+                                                         bool trackSource, Json const& parameters) {
+                                auto result =
+                                    world_callbacks::spawn_projectile(world, type, position, source,
+                                                                      direction, trackSource,
+                                                                      parameters);
+                                if (projectileRevision && result && *result)
+                                    ++projectileRevision->get();
+                                return result;
                             });
         !result)
         return std::unexpected(std::move(result.error()));
@@ -2143,7 +2148,7 @@ make_world_callbacks(World& world, LuaCallbacks callbacks) {
     auto baseCallbacks = make_world_thread_callbacks(debug, world);
     if (!baseCallbacks)
         return std::unexpected(std::move(baseCallbacks.error()));
-    return make_world_callbacks(world, std::move(*baseCallbacks));
+    return make_world_callbacks(world, std::move(*baseCallbacks), std::nullopt);
 }
 
 std::expected<void, StarException> add_world_debug_callbacks(SpatialLogger& debug,

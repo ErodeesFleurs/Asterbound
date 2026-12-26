@@ -346,6 +346,7 @@ std::expected<bool, StarException> AnimatedPartSet::set_active_state(String cons
         stateType.activeState.reverse = reverse;
         stateType.activeStateReference = state->get();
         stateType.activeStateDirty = true;
+        ++stateRevision_;
         invalidate_logical_parts_();
         return true;
     }
@@ -359,6 +360,7 @@ std::expected<void, StarException> AnimatedPartSet::restart_state(String const& 
     stateType->get().activeState.timer = 0.0f;
     stateType->get().previousTimer = stateType->get().timerAdvance = 0;
     stateType->get().activeStateDirty = true;
+    ++stateRevision_;
     invalidate_logical_parts_();
     return {};
 }
@@ -515,6 +517,7 @@ std::expected<void, StarException> AnimatedPartSet::update(float dt) {
                 stateType.activeState.stateName = state.transitionState;
                 stateType.activeStateReference = next->get();
                 stateType.activeStateDirty = true;
+                ++stateRevision_;
             }
             continue;
         }
@@ -533,6 +536,7 @@ std::expected<void, StarException> AnimatedPartSet::update(float dt) {
                 stateType.activeState.timer = 0.0f;
                 stateType.activeStateReference = next->second;
                 stateType.previousTimer = stateType.timerAdvance = 0;
+                ++stateRevision_;
             }
         }
 

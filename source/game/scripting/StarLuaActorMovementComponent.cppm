@@ -539,8 +539,10 @@ public:
     ~LuaActionScript() override {
         update_.destroy();
     }
-    [[nodiscard]] std::expected<void, StarException> init(World& world, EntityOwner owner = {}) {
-        return world_.init(world, owner);
+    [[nodiscard]] std::expected<void, StarException>
+    init(World& world, EntityOwner owner = {},
+         std::optional<std::reference_wrapper<std::uint64_t>> projectileRevision = {}) {
+        return world_.init(world, owner, projectileRevision);
     }
     [[nodiscard]] std::expected<void, StarException> uninit() {
         return world_.uninit();

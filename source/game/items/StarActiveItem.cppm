@@ -149,8 +149,11 @@ public:
     bool outside_of_hand() const;
 
     float arm_angle() const;
-    bool starts_hand_attack() const {
-        return handAttackStarted_;
+    bool snap_pose() const {
+        return snapPose_;
+    }
+    std::uint64_t light_pose_epoch() const {
+        return lightPoseEpoch_;
     }
     std::optional<Direction> facing_direction() const;
 
@@ -184,6 +187,7 @@ private:
     [[nodiscard]]
     std::expected<LuaCallbacks, StarException> make_scripted_animation_callbacks_();
 
+    std::uint64_t projectileRevision_ = 0;
     mutable LuaActionScript script_;
 
     std::shared_ptr<NetworkedAnimator> itemAnimator_;
@@ -194,8 +198,18 @@ private:
     HashMap<std::shared_ptr<AudioInstance>, Vec2F> activeAudio_;
 
     FireMode currentFireMode_;
-    bool handAttackActive_ = false;
-    bool handAttackStarted_ = false;
+    struct HandPose {
+        float angle;
+        std::uint64_t revision;
+        std::optional<Direction> facing;
+        bool recoil;
+        bool holding;
+        bool twoHanded;
+    };
+    std::optional<HandPose> pose_;
+    float previousAngle_ = 0;
+    bool snapPose_ = true;
+    std::uint64_t lightPoseEpoch_ = 0;
     std::optional<String> cursor_;
 
     NetElementBool holdingItem_;

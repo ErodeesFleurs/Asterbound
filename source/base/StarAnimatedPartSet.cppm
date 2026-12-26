@@ -380,6 +380,8 @@ private:
     StringMap<Part> parts_;
 
     std::uint8_t animatorVersion_ = 0;
+    // Logical cursor discontinuities only. Display overrides never advance this.
+    std::uint64_t stateRevision_ = 0;
     // Retain the immutable input for sample identity without allocating an ID.
     std::shared_ptr<JsonObject const> sampleConfiguration_;
     // A retained reference to the map survives assignment; exposure is sticky.

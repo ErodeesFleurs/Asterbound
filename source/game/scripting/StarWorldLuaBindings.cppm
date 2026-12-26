@@ -12,9 +12,10 @@ namespace lua_bindings {
 make_world_thread_callbacks(SpatialLogger& debug, World& world);
 [[nodiscard]] std::expected<LuaCallbacks, StarException> make_world_callbacks(SpatialLogger& debug,
                                                                               World& world);
-// Extend the thread-safe base for the main world context only.
+// Only the main script can spawn projectiles. An observing owner must outlive its callbacks.
 [[nodiscard]] std::expected<LuaCallbacks, StarException>
-make_world_callbacks(World& world, LuaCallbacks callbacks);
+make_world_callbacks(World& world, LuaCallbacks callbacks,
+                     std::optional<std::reference_wrapper<std::uint64_t>> projectileRevision = {});
 }  // namespace lua_bindings
 }  // namespace Star
 

@@ -73,7 +73,8 @@ public:
     ItemDescriptor alt_hand_item_descriptor() const;
 
     [[nodiscard]] std::expected<void, StarException>
-    append_light_sources(List<LightSource>& lights, float interpolation = 1.0f) const;
+    append_light_sources(List<LightSource>& lights,
+                         std::optional<std::reference_wrapper<RenderCallback>> renderer = {}) const;
     [[nodiscard]] std::expected<void, StarException> effects(EffectEmitter& emitter) const;
     [[nodiscard]] std::expected<List<PersistentStatusEffect>, StarException> status_effects() const;
 

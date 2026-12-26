@@ -282,8 +282,9 @@ public:
     explicit LuaScriptWorld(LuaBaseComponent& host) : host_(host) {}
     LuaScriptWorld(LuaScriptWorld const&) = delete;
     LuaScriptWorld& operator=(LuaScriptWorld const&) = delete;
-    [[nodiscard]] std::expected<void, StarException> init(World& world,
-                                                          LuaBaseComponent::EntityOwner owner);
+    [[nodiscard]] std::expected<void, StarException>
+    init(World& world, LuaBaseComponent::EntityOwner owner,
+         std::optional<std::reference_wrapper<std::uint64_t>> projectileRevision = {});
     [[nodiscard]] std::expected<void, StarException> uninit();
 private:
     friend class LuaBaseComponent;

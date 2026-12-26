@@ -512,6 +512,9 @@ private:
                       Vec2F translate) override;
         [[nodiscard]] std::expected<void, StarException>
         add_light_source(LightSource lightSource) override;
+        void track_light_pose(std::uint64_t epoch) override {
+            lightPoses.push_back(epoch);
+        }
         [[nodiscard]] std::expected<void, StarException> add_particle(Particle&& particle) override;
         [[nodiscard]] std::expected<void, StarException>
         add_audio(std::shared_ptr<AudioInstance> audio) override;
@@ -521,6 +524,7 @@ private:
 
         std::optional<std::reference_wrapper<FrameLayers<Drawable>>> drawableTarget;
         List<LightSource> lightSources;
+        std::vector<std::uint64_t> lightPoses;
         List<Particle> particles;
         List<std::shared_ptr<AudioInstance>> audios;
         List<PreviewTile> previewTiles;
@@ -608,6 +612,7 @@ private:
     struct LightingFrame {
         CellularLightingCalculator calculator;
         Vec2I minPosition;
+        std::uint64_t pose = 0;
     };
 
     // Only the owner prepares frames. The worker leases a complete calculator
@@ -635,6 +640,8 @@ private:
         bool stopping_ = false;
         std::uint64_t generation_ = 0;
         std::uint64_t publication_ = 0;
+        std::uint64_t requestedPose_ = 0;
+        std::uint64_t completedPose_ = 0;
         LightingFrame pending_;
         ClientLightingResult completed_;
         std::optional<StarException> error_;
@@ -756,6 +763,9 @@ private:
         std::vector<DisplayInterval> intervals_;
         std::uint64_t lightingContentPublication_ = 0;
         List<LightSource> gatherLights_;
+        std::vector<std::uint64_t> gatherLightPoses_;
+        std::vector<std::uint64_t> lightPoses_;
+        std::uint64_t lightPoseRevision_ = 0;
         HighlightSettings<1> inspectionFlickerSettings_;
 
         std::shared_ptr<Parallax const> currentParallax_;

@@ -289,8 +289,9 @@ ItemDescriptor ToolUser::alt_hand_item_descriptor() const {
     return uninit_item_(altHandItem_.get());
 }
 
-std::expected<void, StarException> ToolUser::append_light_sources(List<LightSource>& lights,
-                                                                  float interpolation) const {
+std::expected<void, StarException> ToolUser::append_light_sources(
+    List<LightSource>& lights,
+    std::optional<std::reference_wrapper<RenderCallback>> renderer) const {
     if (suppress_.get() || !user_)
         return {};
 
@@ -299,8 +300,12 @@ std::expected<void, StarException> ToolUser::append_light_sources(List<LightSour
     for (auto const& item : {primaryHandItem_.get(), altHandItem_.get()}) {
         auto itemRef = optional_ref(item);
         if (auto active = as_ref<ActiveItem>(itemRef)) {
-            if (auto result = active->get().append_light_sources(lights, interpolation); !result)
+            auto const begin = lights.size();
+            auto const alpha = renderer ? renderer->get().presentation().interpolation() : 1.f;
+            if (auto result = active->get().append_light_sources(lights, alpha); !result)
                 return std::unexpected(std::move(result.error()));
+            if (renderer && lights.size() != begin)
+                renderer->get().track_light_pose(active->get().light_pose_epoch());
         }
         if (auto flashlight = as_ref<Flashlight>(itemRef)) {
             if (auto result = flashlight->get().append_light_sources(lights); !result)
@@ -506,7 +511,7 @@ ToolUser::setup_humanoid_hand_items(Humanoid& humanoid, Vec2F position, Vec2F ai
             auto const& active = activeItem->get();
             auto angle = active.arm_angle();
             setRotation(active.holding_item(), angle, angle, active.two_handed_grip(),
-                        active.recoil(), active.outside_of_hand(), active.starts_hand_attack());
+                        active.recoil(), active.outside_of_hand(), active.snap_pose());
             if (auto fd = active.facing_direction())
                 overrideFacingDirection = *fd;
 
