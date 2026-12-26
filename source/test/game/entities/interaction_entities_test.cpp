@@ -236,6 +236,12 @@ const GameTestRegistration GUARD_PERCEPTION(
               range=4, entityTypes={"npc"}, target=71}))
             world.entityQueryCount = count
             assert(#self.notifications == 3 and self.notifications[3].type == "signal")
+            local notify = world.notifyEntities
+            world.notifyEntities = function() error("not the original broadcaster") end
+            assert(broadcastNotification({type="another", position=entity.position(),
+              range=4, entityTypes={"npc"}, target=71}))
+            world.notifyEntities = notify
+            assert(#self.notifications == 4 and self.notifications[4].type == "another")
             self.notifications = {}
             return true
         )LUA");
@@ -273,8 +279,8 @@ const GameTestRegistration GUARD_PERCEPTION(
                              {"goal", 71},
                              {"minMembers", 1},
                              {"maxMembers", 1},
-                             {"npcCombat", JsonObject{{"rangedWeaponRanges",
-                                                      JsonObject{{"default", ranges}}}}}});
+                             {"npcCombat", JsonObject{{"rangedWeaponRanges", JsonObject{{"default", ranges}}},
+                                                      {"meleeWeaponRanges", JsonObject{{"default", ranges}}}}}});
         ASSERT_TRUE(coordinator);
         ASSERT_TRUE(world.add_entity(*coordinator, 73));
         check(**coordinator, R"LUA(
@@ -286,6 +292,28 @@ const GameTestRegistration GUARD_PERCEPTION(
             assert(runFunction(action))
             local p = onGetResource(72, "movePosition")
             assert(world.magnitude(p, world.entityPosition(72)) == 1)
+            local positions = {{2,64}, {2,65}, {126.25,64}, {2,64}}
+            local goal = {126,64}
+            local sample = world.supportedTilePositions
+            local mask = sample(self.npcBounds, positions, goal, 0.1)
+            assert(#mask == 4 and mask[1] and not mask[2] and mask[3] and mask[4])
+            assert(#sample(self.npcBounds, {}, goal) == 0)
+            assert(not pcall(sample, self.npcBounds, {positions[1], false}, goal))
+            local large = {}
+            for i = 1, 4096 do large[i] = positions[2] end
+            assert(#sample(self.npcBounds, large, goal) == 4096)
+            large[4097] = positions[1]
+            assert(not pcall(sample, self.npcBounds, large, goal))
+            -- Compare duplicate and fractional ring points against the live
+            -- scalar helper. A replacement must disable batching on this call.
+            local points = attackPositionsInRange(7.25, 4.25, goal)
+            world.supportedTilePositions = function() error("unexpected batch") end
+            local scalar = attackPositionsInRange(7.25, 4.25, goal)
+            world.supportedTilePositions = sample
+            assert(#points == #scalar and #points >= 4)
+            for i, point in ipairs(points) do
+              assert(point[1] == scalar[i][1] and point[2] == scalar[i][2])
+            end
             self.memberResources[72]:set("movePosition", nil)
             local magnitude = world.magnitude
             world.magnitude = function(a,b)
@@ -294,7 +322,19 @@ const GameTestRegistration GUARD_PERCEPTION(
             end
             assert(runFunction(action))
             p = onGetResource(72, "movePosition")
-            return magnitude(p, world.entityPosition(72)) == 11
+            assert(magnitude(p, world.entityPosition(72)) == 11)
+            world.magnitude = magnitude
+            assert(onRequestTask(72, {taskId="melee", minMembers=1, maxMembers=1}))
+            setMeleeAttackerPositions()
+            p = onGetResource(72, "meleePosition")
+            assert(magnitude(p, goal) == 5 and magnitude(p, world.entityPosition(72)) == 1)
+            world.magnitude = function(a,b)
+              local distance = magnitude(a,b)
+              return a[1] == 2 and -distance or distance
+            end
+            setMeleeAttackerPositions()
+            p = onGetResource(72, "meleePosition")
+            return magnitude(p, goal) == 5 and magnitude(p, world.entityPosition(72)) == 9
         )LUA");
         ASSERT_TRUE(world.remove_entity(73, false));
         ASSERT_TRUE(world.remove_entity(71, false));
@@ -303,6 +343,44 @@ const GameTestRegistration GUARD_PERCEPTION(
         check(**npc, "return entity.targetSight(71, 4) == nil and entity.targetSight(71, 8)");
         ASSERT_TRUE(world.remove_entity(71, false));
         ASSERT_TRUE(world.remove_entity(72, false));
+    });
+
+const GameTestRegistration COORDINATOR_RECT_OVERRIDE(
+    "InteractionEntities", "CoordinatorRespectsCustomFootprintProvider", [](GameTest& fixture) {
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto root = make_entity_asset_root(fixture, *directory,
+                                           {{"scripts/rect.lua", R"LUA(
+            rect = {}
+            function rect.translate(bounds, point)
+              self.samples = self.samples + 1
+              return {0, 0, 0, 0}
+            end
+        )LUA"}});
+        ASSERT_TRUE(root) << root.error().what();
+        auto storage = File::ephemeral_file((*root)->random());
+        ASSERT_TRUE(storage);
+        auto server = WorldServer::create(**root, {128, 128}, std::move(*storage));
+        ASSERT_TRUE(server) << server.error().what();
+        auto close = make_scope_exit([&] { EXPECT_TRUE((*server)->close()); });
+        auto coordinator = Stagehand::create(
+            **root, JsonObject{{"type", "coordinator"},
+                               {"scripts", JsonArray{"/stagehands/coordinator.lua", "/scripts/behavior.lua"}},
+                               {"position", JsonArray{64, 64}},
+                               {"minMembers", 1},
+                               {"maxMembers", 1}});
+        ASSERT_TRUE(coordinator);
+        ASSERT_TRUE((*server)->add_entity(*coordinator, 73));
+        auto result = (*coordinator)->eval_script(R"LUA(
+            require "/stagehands/coordinator/npccombat.lua"
+            self.npcBounds, self.samples = {-0.5, -1, 0.5, 1}, 0
+            local points = attackPositionsInRange(2, 2, {64, 64})
+            return #points == 0 and self.samples == 12
+        )LUA");
+        ASSERT_TRUE(result) << result.error().what();
+        ASSERT_TRUE(*result);
+        EXPECT_EQ(**result, LuaValue(true));
+        ASSERT_TRUE((*server)->remove_entity(73, false));
     });
 
 const GameTestRegistration ACTOR_PERCEPTION(

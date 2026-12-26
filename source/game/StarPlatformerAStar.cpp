@@ -999,8 +999,8 @@ void NavigationQueue::advance(SimulationBatches batches, std::span<RectF const> 
         auto const& p = f.searchParams_;
         // Only accelerate unconstrained horizontal flight. Walk, swim, jump,
         // seam crossings and limited searches retain the exact A* policy.
-        if (f.started_ || f.movementParams_.gravityEnabled.value_or(true) ||
-            p.mustEndOnGround || p.maxNodesToSearch || p.maxFScore)
+        if (f.started_ || f.movementParams_.gravityEnabled.value_or(true) || p.mustEndOnGround ||
+            p.maxNodesToSearch || p.maxFScore)
             continue;
         auto start = f.round_to_node_(f.searchFrom_);
         if (!start || *start != f.searchFrom_ || (*start)[1] != f.searchTo_[1])
@@ -1040,7 +1040,7 @@ void NavigationQueue::advance(SimulationBatches batches, std::span<RectF const> 
                 corridors[i].length = 0;
         return {};
     };
-    if (!corridors.empty() && !batches.run(corridors.size(), 8, solve))
+    if (!corridors.empty() && !batches.shared_world().run_balanced(corridors.size(), 8, solve))
         (void)solve(0, corridors.size(), 0);
     for (auto& job : jobs) {
         auto& f = *job.finder;

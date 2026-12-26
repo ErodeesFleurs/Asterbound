@@ -59,11 +59,25 @@ public:
     std::size_t demand() const {
         return demand_.load(std::memory_order_relaxed);
     }
-    std::size_t helper_limit() const {
-        auto worlds = demand();
-        return worlds ? std::max<std::size_t>(1, lanes_ / worlds) - 1
-                      : std::numeric_limits<std::size_t>::max();
-    }
+    // A joined wave can borrow spare lanes, never wait for one. A queued
+    // owner has priority over the next wave, even on a different pool thread.
+    class Helpers {
+    public:
+        Helpers(WorldBudget& budget, std::size_t requested);
+        Helpers(Helpers const&) = delete;
+        Helpers& operator=(Helpers const&) = delete;
+        ~Helpers() {
+            if (count_)
+                retain(0);
+        }
+        std::size_t count() const {
+            return count_;
+        }
+        void retain(std::size_t count);
+    private:
+        WorldBudget& budget_;
+        std::size_t count_ = 0;
+    };
     bool saturated() const {
         return demand() >= lanes_;
     }
@@ -76,6 +90,7 @@ private:
     std::array<std::deque<std::uint64_t>, 2> queues_;
     std::uint64_t next_ = 0;
     unsigned running_ = 0;
+    std::size_t borrowed_ = 0;
     unsigned streak_ = 0;
     Clock::time_point sampled_ = Clock::now();
     double credit_ = 0;

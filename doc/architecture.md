@@ -41,9 +41,16 @@ queries stop at the first accepted candidate or error.
 The owner controls publication and observable callback order. Parallel work
 uses prepared inputs, not arbitrary access to the owner's Lua state or live
 world. Both direct and [stdexec](building.md#optional-nvidiastdexec-execution-backend)
-batches join before publication. Failure selection follows partition order,
-not completion order. Cancellation can skip unstarted work; already running
-work must retire before its inputs are released.
+batches join before publication. Ordered reductions use fixed partitions.
+Irregular geometry can instead claim shrinking ranges, with results keyed by
+input index: a scratch slot can serve several nonadjacent ranges. The earliest
+failing input range wins, not the first worker to finish. Cancellation can
+skip unstarted work; running work must retire before its inputs are released.
+
+Motion, perception, stat and combat jobs distinguish read-only inputs from
+private results. A worker cannot write back to its inputs. Conflicting access
+or a callback ends the parallel wave. Join and commit locally where the result
+is needed, not at a new world-wide barrier between actors.
 
 NPCs and monsters take one ordered turn per live registration on both server
 and client. Masters run due decisions, consume current or replayed movement
@@ -95,8 +102,10 @@ the resulting damage history. A death hook can retire another entity, but it
 cannot repeat its own drops or retire a replacement that reused the same ID.
 
 World admission is shared within one execution runtime. Under contention,
-three foreground admissions give way to a waiting background world. Parked
-worlds keep fixed simulation steps and can wake for clients or messages.
+three foreground admissions give way to a waiting background world. Joined
+helpers occupy lanes too. Waiting worlds take priority over new helper claims;
+an owner that cannot borrow a lane continues inline. Parked worlds keep fixed
+simulation steps and can wake for clients or messages.
 Admission wait, elapsed owner time and CPU time are different measurements.
 
 `/worldserver.config:navigationNodesPerTick` defaults to `0` for immediate

@@ -12,6 +12,7 @@ import star.game_types;
 import star.logging;
 
 import star.stat_set;
+import star.simulation_batches;
 import star.stat_collection;
 
 namespace Star {
@@ -269,8 +270,9 @@ StatCollection::modify_resource_percentage(String const& resourceName, float res
 }
 
 std::expected<StatModifierGroupId, StarException>
-StatCollection::add_stat_modifier_group(List<StatModifier> modifiers) {
-    auto added = stats_.add_stat_modifier_group(std::move(modifiers));
+StatCollection::add_stat_modifier_group(List<StatModifier> modifiers,
+                                        SimulationBatches const& batches) {
+    auto added = stats_.add_stat_modifier_group(std::move(modifiers), batches);
     if (added)
         modifiers_changed_();
     return added;

@@ -18,6 +18,20 @@ import star.status_types;
 import star.line;
 namespace Star {
 
+// The local shape belongs to a pinned receiver. Sample its pose on the owner
+// and finish using the borrow before calling out to any other system.
+struct DamageBodyPose {
+    std::reference_wrapper<PolyF const> local;
+    float rotation;
+    Vec2F position;
+
+    void transform(PolyF& body) const {
+        body = local.get();
+        body.rotate(rotation);
+        body.translate(position);
+    }
+};
+
 struct DamageSource {
     friend std::expected<std::reference_wrapper<DataStream>, StarException>
     operator<<(DataStream& ds, DamageSource const& source);
@@ -135,6 +149,7 @@ operator>>(DataStream& ds, DamageNotification& notification);
 export module star.damage;
 
 export namespace Star {
+using ::Star::DamageBodyPose;
 using ::Star::DamageSource;
 using ::Star::DamageRequest;
 using ::Star::DamageNotification;

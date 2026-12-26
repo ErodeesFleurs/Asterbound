@@ -9,6 +9,8 @@ import star.id_map;
 import star.status_types;
 import star.math_common;
 import star.performance;
+import star.simulation_batches;
+import star.simulation_graph;
 
 import star.stat_set;
 
@@ -86,13 +88,18 @@ std::expected<void, StarException> StatSet::set_stat_base_value(String const& st
 }
 
 std::expected<StatModifierGroupId, StarException>
-StatSet::add_stat_modifier_group(List<StatModifier> modifiers) {
+StatSet::add_stat_modifier_group(List<StatModifier> modifiers, SimulationBatches const& batches) {
     bool empty = modifiers.empty();
     auto id = statModifierGroups_.emplace(std::move(modifiers));
     if (!id)
         return std::unexpected(std::move(id.error()));
-    if (!empty)
-        change_modifiers_(*id, {}, statModifierGroups_.find_ref(*id)->get());
+    if (!empty) {
+        auto changed = change_modifiers_(*id, {}, statModifierGroups_.find_ref(*id)->get(), batches);
+        if (!changed) {
+            statModifierGroups_.remove(*id);
+            return std::unexpected(std::move(changed.error()));
+        }
+    }
     return *id;
 }
 
@@ -114,17 +121,20 @@ std::expected<void, StarException> StatSet::add_stat_modifier_group(StatModifier
     auto added = statModifierGroups_.try_emplace(groupId, std::move(modifiers));
     if (!added)
         return std::unexpected(std::move(added.error()));
-    if (!empty)
-        change_modifiers_(groupId, {}, statModifierGroups_.find_ref(groupId)->get());
-    return {};
+    if (empty)
+        return {};
+    return change_modifiers_(groupId, {}, statModifierGroups_.find_ref(groupId)->get(), {});
 }
 
 bool StatSet::remove_stat_modifier_group(StatModifierGroupId groupId) {
     auto removed = statModifierGroups_.try_extract_value(groupId);
     if (!removed)
         return false;
-    if (!removed->empty())
-        change_modifiers_(groupId, *removed, {});
+    if (!removed->empty()) {
+        ChangedStats changed;
+        index_modifiers_(changed, groupId, *removed, false);
+        recompute_changed_(changed);
+    }
     return true;
 }
 
@@ -424,12 +434,87 @@ void StatSet::ResourceBalances::advance(float dt) {
     }
 }
 
-void StatSet::change_modifiers_(StatModifierGroupId group, List<StatModifier> const& before,
-                                List<StatModifier> const& after) {
+std::expected<void, StarException>
+StatSet::change_modifiers_(StatModifierGroupId group, List<StatModifier> const& before,
+                           List<StatModifier> const& after, SimulationBatches const& batches) {
     ChangedStats changed;
     index_modifiers_(changed, group, before, false);
     index_modifiers_(changed, group, after, true);
-    recompute_changed_(changed);
+    // A long chain on one stat cannot be split without changing rounding.
+    constexpr std::size_t MIN_ROWS = 16;
+    if (!large_group(after.size()) || !batches.parallel(changed.size(), MIN_ROWS)) {
+        recompute_changed_(changed);
+        return {};
+    }
+
+    auto slots = SimulationBatches::partition_count(after.size(), MODIFIER_GRAIN);
+    auto grain = std::max(MIN_ROWS, changed.size() / slots);
+    auto folded = fold_changed_(changed, batches.shared_world(), grain);
+    if (!folded) {
+        // No values or resource bounds have been published. Undo only the
+        // index splice, after all readers of its inline sequences have joined.
+        changed.clear();
+        index_modifiers_(changed, group, after, false);
+        index_modifiers_(changed, group, before, true);
+        for (auto name : changed) {
+            auto sequence = modifiersByStat_.find(name.get());
+            if (sequence->second.inputs.empty())
+                modifiersByStat_.erase(sequence);
+            else
+                sequence->second.queued = false;
+        }
+    }
+    return folded;
+}
+
+std::expected<void, StarException>
+StatSet::fold_changed_(ChangedStats const& changed, SimulationBatches batches, std::size_t grain) {
+    struct Input {
+        std::span<ModifierInput const> operands;
+        std::optional<float> base;
+    };
+    // No map operations, callbacks or erasures while borrowing the operand
+    // runs. In particular, an inline run can move when a nearby stat retires.
+    std::vector<Input> columns;
+    columns.reserve(changed.size());
+    for (auto name : changed) {
+        auto& sequence = modifiersByStat_.find(name.get())->second;
+        sequence.queued = false;
+        columns.push_back({{sequence.inputs.data(), sequence.inputs.size()},
+                           baseStats_.maybe(name.get())});
+    }
+    auto results = std::make_unique_for_overwrite<float[]>(changed.size());
+    auto fold = [inputs = std::span<Input const>(columns),
+                 values = std::span(results.get(), changed.size())](
+                    std::size_t first, std::size_t end,
+                    std::size_t) -> std::expected<void, StarException> {
+        for (auto i = first; i < end; ++i)
+            values[i] = fold_stat_(inputs[i].operands, inputs[i].base.value_or(0.f));
+        return {};
+    };
+
+    enum class Job { Fold, Publish, Count };
+    using R = TickResource;
+    static constexpr SystemGraph<Job> PIPELINE{
+        {Job::Fold, 0, RESOURCES<R::StatInputs>, RESOURCES<R::StatResults>, SystemThread::Worker},
+        {Job::Publish, 0, RESOURCES<R::StatResults>, RESOURCES<R::Entities>}};
+    return PIPELINE.run(batches, [&](Job job) -> std::expected<void, StarException> {
+        if (job == Job::Fold)
+            return batches.run(changed.size(), grain, fold);
+
+        if (performance::ENABLED && performance::gMetricTotals)
+            performance::gMetricTotals->combat.statRecomputes += changed.size();
+        for (std::size_t i = 0; i < changed.size(); ++i) {
+            auto const& name = changed[i].get();
+            if (columns[i].operands.empty()) {
+                modifiersByStat_.remove(name);
+                publish_stat_(name, columns[i].base);
+            } else {
+                publish_stat_(name, results[i]);
+            }
+        }
+        return {};
+    });
 }
 
 void StatSet::index_modifiers_(ChangedStats& changed, StatModifierGroupId group,
@@ -483,7 +568,10 @@ void StatSet::recompute_(String const& name, std::optional<float> base) {
 
     sequence->second.queued = false;
     auto const& inputs = sequence->second.inputs;
-    float initial = base.value_or(0.0f);
+    publish_stat_(name, fold_stat_({inputs.data(), inputs.size()}, base.value_or(0.f)));
+}
+
+float StatSet::fold_stat_(std::span<ModifierInput const> inputs, float initial) {
     float value = initial;
     bool multiply = false;
     for (auto const& input : inputs) {
@@ -500,7 +588,7 @@ void StatSet::recompute_(String const& name, std::optional<float> base) {
                 value *= input.amount;
         }
     }
-    publish_stat_(name, value);
+    return value;
 }
 
 void StatSet::publish_stat_(String const& name, std::optional<float> value) {

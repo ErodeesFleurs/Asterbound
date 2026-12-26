@@ -970,25 +970,40 @@ EntityMap::update_entries_(LiveCallback const& callback, SortOrder const& sortOr
 
     // Workers read the same stable spatial nodes, never the owner-only LRU,
     // virtual getters or selectors. Publish cursors only after the whole join.
-    enum class Job { Collect, Integrate, Actors, Damage, Sample, Order, Commit, Count };
+    enum class Job {
+        Collect, Integrate, Actors, Damage, Sample, Forces, Gather, Terrain, Order, Commit, Count
+    };
     using R = TickResource;
     using G = SystemGraph<Job>;
     static constexpr G PIPELINE{{Job::Collect, 0, RESOURCES<R::Spatial>, RESOURCES<R::Entries>,
                                  SystemThread::Worker},
                                 {Job::Integrate, 0,
-                                 RESOURCES<R::Motion, R::FlightState, R::Classification>,
-                                 RESOURCES<R::Plans, R::LocalBounds>, SystemThread::Worker},
+                                 RESOURCES<R::Motion, R::FlightState, R::Classification,
+                                           R::LocalBounds>,
+                                 RESOURCES<R::Plans, R::Classification>, SystemThread::Worker},
                                 {Job::Actors, 0, RESOURCES<R::Spatial>, RESOURCES<R::ActorView>,
                                  SystemThread::Worker},
                                 {Job::Damage, 0, RESOURCES<R::Spatial>, RESOURCES<R::DamageView>,
                                  SystemThread::Worker},
-                                {Job::Sample, 0, RESOURCES<R::Plans, R::Tiles, R::LocalBounds>,
-                                 RESOURCES<R::EnvironmentSamples>},
+                                {Job::Sample, G::bit(Job::Integrate),
+                                 RESOURCES<R::Plans, R::Tiles, R::LocalBounds>,
+                                 RESOURCES<R::EnvironmentSamples, R::LocalBounds>,
+                                 SystemThread::Owner, true},
+                                {Job::Forces, G::bit(Job::Sample),
+                                 RESOURCES<R::EnvironmentSamples, R::Motion>,
+                                 RESOURCES<R::MotionResults>, SystemThread::Worker},
+                                {Job::Gather, G::bit(Job::Integrate),
+                                 RESOURCES<R::Plans, R::Motion, R::LocalBounds, R::Entities>,
+                                 RESOURCES<R::MotionInputs, R::LocalBounds>},
+                                {Job::Terrain, G::bit(Job::Gather), RESOURCES<R::MotionInputs>,
+                                 RESOURCES<R::ContactCandidates>, SystemThread::Worker},
                                 {Job::Order, 0, RESOURCES<R::Entities>, RESOURCES<R::Entries>,
                                  SystemThread::Owner, true},
-                                {Job::Commit, G::bit(Job::Order) | G::bit(Job::Sample),
-                                 RESOURCES<R::Entries, R::EnvironmentSamples, R::Plans>,
-                                 (1u << unsigned(R::Count)) - 1, SystemThread::Owner, true}};
+                                {Job::Commit, G::bit(Job::Order) | G::bit(Job::Forces) |
+                                                  G::bit(Job::Terrain),
+                                 RESOURCES<R::Entries, R::MotionResults, R::Plans,
+                                           R::ContactCandidates>,
+                                 ALL_TICK_RESOURCES, SystemThread::Owner, true}};
     auto& storage = registry_.motion();
     struct Preparation {
         LiveView& view;
@@ -1046,6 +1061,13 @@ EntityMap::update_entries_(LiveCallback const& callback, SortOrder const& sortOr
     // helper wakeup than a wave that also computes flight trajectories.
     constexpr std::size_t VIEW_FORK_SIZE = 8192;
     bool const share = (active & G::bit(Job::Integrate)) || size() >= VIEW_FORK_SIZE;
+    if (active & G::bit(Job::Integrate)) {
+        if (motion->sample)
+            active |= G::bit(Job::Forces);
+        if (motion->removals)
+            active |= G::bit(Job::Terrain);
+    }
+    bool current = false;
     return PIPELINE.run(
         share ? motion->batches.shared_world() : SimulationBatches{},
         [&](Job job) -> std::expected<void, StarException> {
@@ -1069,47 +1091,24 @@ EntityMap::update_entries_(LiveCallback const& callback, SortOrder const& sortOr
                         }
                         publish(actors);
                         publish(damage);
-                        storage.sample_(motion->sample);
-                        // Pack only previous singleton contacts. Partition by
-                        // candidate count even when all contacts share a few
-                        // words. Commit rechecks the body and live terrain.
-                        constexpr std::size_t GRAIN = 64;
-                        if (!motion->removals || storage.predictions_.empty() ||
-                            !motion->batches.parallel(storage.rows_.size(), GRAIN))
-                            break;
-                        auto& rows = storage.islandRows_;
-                        rows.clear();
-                        for (std::size_t w = 0; w < storage.islandCandidates_.size(); ++w) {
-                            auto bits =
-                                storage.islandCandidates_[w] & storage.activity_[w].collision;
-                            for (; bits; bits &= bits - 1) {
-                                auto i = w * 64 + std::countr_zero(bits);
-                                if (i >= storage.predictions_.size())
-                                    break;
-                                auto const& prediction = storage.predictions_[i];
-                                auto const& plan = prediction.integration;
-                                if (prediction.handle == storage.handles_[i] && plan.steps &&
-                                    std::holds_alternative<RectF>(plan.path))
-                                    rows.push_back(static_cast<std::uint32_t>(i));
-                            }
-                        }
-                        if (!motion->batches.parallel(rows.size(), GRAIN))
-                            break;
-                        return motion->batches
-                            .run(rows.size(), GRAIN,
-                                 [&](std::size_t first, std::size_t end,
-                                     std::size_t) -> std::expected<void, StarException> {
-                                     for (auto j = first; j < end; ++j) {
-                                         auto i = rows[j];
-                                         auto const& plan = storage.predictions_[i].integration;
-                                         auto flight = storage.rows_[i].flight;
-                                         auto& body = storage.flights_[flight].controller.get();
-                                         body.solve_island_(plan.movement, motion->dt / plan.steps);
-                                     }
-                                     return {};
-                                 });
+                        current = storage.sample_(motion->sample);
+                        break;
                     }
+                case Job::Forces:
+                    if (current)
+                        return storage.apply_samples_(motion->batches);
+                    break;
+                case Job::Gather:
+                    if (current && (active & G::bit(Job::Terrain)) && !storage.predictions_.empty())
+                        MovementController::gather_islands_(storage);
+                    break;
+                case Job::Terrain:
+                    if (current && !storage.islandInputs_.empty())
+                        return MovementController::solve_islands_(storage, motion->batches);
+                    break;
                 case Job::Order:
+                    if (current)
+                        storage.sampledReady_ = !storage.passive_.empty();
                     order();
                     break;
                 case Job::Commit:

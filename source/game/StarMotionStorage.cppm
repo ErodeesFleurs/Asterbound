@@ -9,6 +9,8 @@ import star.line;
 import star.rect;
 import star.vector;
 import star.world_geometry;
+import star.collision_block;
+import star.physics_entity;
 
 namespace Star {
 
@@ -213,7 +215,6 @@ private:
     std::vector<std::uint64_t> pendingImpulses_;
     // Keep the collision-only scan off the common 64-byte activity rows.
     std::vector<std::uint64_t> islandCandidates_;
-    std::vector<std::uint32_t> islandRows_;
     bool trackChanges_ = false;
     static constexpr std::uint64_t bit_(std::size_t i) {
         return std::uint64_t{1} << (i % 64);
@@ -261,8 +262,78 @@ private:
         float gravity;
         float friction;
     };
-    std::vector<std::optional<Passive>> passive_;
-    void sample_(Sampler const& sample);
+    // Packed side streams have an independent rank directory per 64 rows.
+    // A single wet shot no longer initializes an optional for every entity.
+    struct BatchWord {
+        std::uint64_t mask = 0;
+        std::uint32_t first = 0;
+
+        void append(std::size_t i, std::size_t index) {
+            if (!mask)
+                first = static_cast<std::uint32_t>(index);
+            mask |= bit_(i);
+        }
+        std::optional<std::size_t> lookup(std::size_t i) const {
+            auto bit = bit_(i);
+            if (!(mask & bit))
+                return {};
+            return first + std::popcount(mask & (bit - 1));
+        }
+    };
+    std::uint64_t preparation_ = 0;
+    std::vector<BatchWord> sampled_;
+    struct SampleRow {
+        std::uint32_t row;
+        Passive value;
+    };
+    std::vector<SampleRow> passive_;
+    bool sampledReady_ = false;
+    bool sample_(Sampler const& sample);
+    [[nodiscard]] std::expected<void, StarException> apply_samples_(SimulationBatches batches);
+
+    struct CollisionResult {
+        Vec2F movement;
+        Vec2F correction;
+        std::optional<MovingCollisionId> surfaceMovingCollisionId;
+        bool isStuck = false;
+        bool onGround = false;
+        Vec2F groundSlope;
+        CollisionKind collisionKind = CollisionKind::Null;
+    };
+    struct CollisionPoly {
+        PolyF poly;
+        RectF polyBounds;
+        Vec2F sortPosition;
+        std::optional<MovingCollisionId> movingCollisionId;
+        CollisionKind collisionKind = CollisionKind::Null;
+        float sortDistance = 0;
+        std::uint32_t ordinal = 0;
+    };
+    // The shape and previous terrain are frozen only between gather and join.
+    // No controller or world access is needed by the range solver.
+    struct IslandInput {
+        std::reference_wrapper<PolyF const> shape;
+        std::span<CollisionPoly const> terrain;
+        Vec2F position;
+        float rotation;
+        Vec2F movement;
+        float dt;
+        float correction;
+        std::size_t offset;
+    };
+    struct TerrainIsland {
+        PolyF body;
+        Vec2F movement;
+        float dt;
+        float correction;
+        std::size_t offset;
+        std::size_t count;
+        std::optional<CollisionResult> result;
+    };
+    std::vector<IslandInput> islandInputs_;
+    std::vector<BatchWord> islandIndex_;
+    std::vector<CollisionPoly> islandTerrain_;
+    std::vector<TerrainIsland> islands_;
     std::size_t reusedPredictions_ = 0;
     std::size_t acceptedPredictions_ = 0;
     std::size_t directCommits_ = 0;
@@ -529,8 +600,9 @@ class MotionRow {
 
     std::optional<MotionStorage::Passive> passive_() const {
         auto const& [storage, i] = std::get<Bound>(location_);
-        if (i < storage.passive_.size())
-            return storage.passive_[i];
+        if (storage.sampledReady_ && i / 64 < storage.sampled_.size())
+            if (auto index = storage.sampled_[i / 64].lookup(i))
+                return storage.passive_[*index].value;
         return {};
     }
 

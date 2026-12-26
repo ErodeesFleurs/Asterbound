@@ -1013,11 +1013,25 @@ std::expected<void, StarException> MovementController::tick_master(float dt) {
             }
             // No revision covers both terrain and live moving shapes. Reuse geometry
             // only within this query, even when two substeps have identical bounds.
+            // A nested query may detach this controller, prepare another
+            // turn, or change its motion while keeping the same registration.
+            auto islandStamp = [&]() -> std::optional<std::pair<std::uint64_t, std::uint64_t>> {
+                if (i || !predicted || !motion_.islandCandidate_ || !motion_.bound())
+                    return {};
+                auto const& [storage, row] = std::get<MotionRow::Bound>(motion_.location_);
+                return std::pair{storage.preparation_, storage.revisions_[row].version};
+            };
+            auto stamp = islandStamp();
             if (auto query = query_collisions_(queryBounds); !query)
                 return std::unexpected(std::move(query.error()));
-            motion_.set_island_candidate_(
-                workingCollisions_.size() == 1 && !workingCollisions_.front().movingCollisionId &&
-                workingCollisions_.front().collisionKind == CollisionKind::Block);
+            if (motion_.native_flight_()) {
+                bool eligible =
+                    !workingCollisions_.empty() && workingCollisions_.size() <= ISLAND_LIMIT;
+                motion_.set_island_candidate_(
+                    eligible && std::ranges::all_of(workingCollisions_, [](auto const& cp) {
+                        return !cp.movingCollisionId && cp.collisionKind == CollisionKind::Block;
+                    }));
+            }
             CollisionResult result{movement,           Vec2F(), {}, false, false, Vec2F(1, 0),
                                    CollisionKind::None};
             float velocityMagnitude = 0;
@@ -1025,7 +1039,7 @@ std::expected<void, StarException> MovementController::tick_master(float dt) {
                 auto body = collision_body();
                 velocityMagnitude = vmag(relativeVelocity);
                 bool slope = *parameters().enableSurfaceSlopeCorrection && !zero_g();
-                auto staged = i == 0 && !slope && island_
+                auto staged = stamp && !slope && stamp == islandStamp()
                                   ? take_island_(body, movement, stepDt, maximumCorrection)
                                   : std::nullopt;
                 if (staged) {
@@ -1038,11 +1052,11 @@ std::expected<void, StarException> MovementController::tick_master(float dt) {
                     float maximumPlatformCorrection =
                         *parameters().maximumPlatformCorrection +
                         *parameters().maximumPlatformCorrectionVelocityFactor * velocityMagnitude;
+                    auto center = workingCollisions_.size() > 1 ? body.center() : Vec2F{};
                     auto resolved =
                         collision_move_(workingCollisions_, body, movement, ignorePlatforms, slope,
-                                        maximumCorrection, maximumPlatformCorrection, body.center(),
-                                        stepDt, root_.simulation_batches().shared_world(),
-                                        collisionWorkspace_);
+                                        maximumCorrection, maximumPlatformCorrection, center, stepDt,
+                                        root_.simulation_batches().shared_world(), collisionWorkspace_);
                     if (!resolved)
                         return std::unexpected(std::move(resolved.error()));
                     result = *resolved;
@@ -1472,48 +1486,129 @@ std::expected<std::reference_wrapper<World>, StarException> MovementController::
     return *world_;
 }
 
-void MovementController::solve_island_(Vec2F movement, float dt) {
-    // Called only for independent native projectile controllers, before
-    // callbacks. No world reads, virtual pose overrides or network writes.
-    if (workingCollisions_.size() != 1 || resting_)
+void MovementController::gather_islands_(MotionStorage& storage) {
+    auto& inputs = storage.islandInputs_;
+    std::size_t contacts = 0;
+    for (std::size_t w = 0; w < storage.islandCandidates_.size(); ++w) {
+        auto bits = storage.islandCandidates_[w] & storage.activity_[w].collision;
+        for (; bits; bits &= bits - 1) {
+            auto i = w * 64 + std::countr_zero(bits);
+            auto const& prediction = storage.predictions_[i];
+            auto const& plan = prediction.integration;
+            if (!plan.steps || !std::holds_alternative<RectF>(plan.path) ||
+                prediction.version != storage.revisions_[i].version ||
+                prediction.handle != storage.handles_[i])
+                continue;
+            auto const& controller = storage.flights_[storage.rows_[i].flight].controller.get();
+            auto const& terrain = controller.workingCollisions_;
+            if (controller.resting_ || terrain.empty() || terrain.size() > ISLAND_LIMIT)
+                continue;
+            auto position = controller.MovementController::position();
+            auto rotation = controller.MovementController::rotation();
+            auto target = controller.motion_.local_bounds_(rotation).translated(position)
+                              .translated(plan.movement);
+            // A failed or nested query can have replaced the previous snapshot.
+            // A dynamic member cannot be solved as an independent static patch.
+            bool touches = false;
+            for (auto const& cp : terrain) {
+                if (cp.movingCollisionId || cp.collisionKind != CollisionKind::Block) {
+                    touches = false;
+                    break;
+                }
+                touches |= target.intersects(cp.polyBounds, false);
+            }
+            if (!touches)
+                continue;
+            if (storage.islandIndex_.empty())
+                storage.islandIndex_.resize(storage.activity_.size());
+            storage.islandIndex_[w].append(i, inputs.size());
+            inputs.push_back({std::cref(controller.motion_.shape_), terrain, position, rotation,
+                              plan.movement, storage.predictionDt_ / plan.steps,
+                              controller.motion_.scalar_(MotionScalar::MaxCorrection), contacts});
+            contacts += terrain.size();
+        }
+    }
+    if (inputs.size() < 2 * ISLAND_GRAIN) {
+        // A tiny patch is cheaper to solve once against the live candidates.
+        inputs.clear();
+        storage.islandIndex_.clear();
         return;
-    auto const& terrain = workingCollisions_.front();
-    if (terrain.movingCollisionId || terrain.collisionKind != CollisionKind::Block)
-        return;
-    auto rotation = MovementController::rotation();
-    auto position = MovementController::position();
-    auto bounds = motion_.local_bounds_(rotation).translated(position);
-    if (!bounds.translated(movement).intersects(terrain.polyBounds, false))
-        return;
-    if (!island_)
-        island_ = std::make_unique<TerrainIsland>();
-    auto& plan = *island_;
-    plan.body = collision_poly();
-    plan.body.rotate(rotation);
-    plan.body.translate(position);
-    plan.movement = movement;
-    plan.dt = dt;
-    plan.correction = *parameters().maximumCorrection;
-    // A single non-platform block makes both platform parameters irrelevant.
-    auto solved =
-        collision_move_(workingCollisions_, plan.body, movement, false, false, plan.correction, 0,
-                        plan.body.center(), dt, {}, collisionWorkspace_);
-    plan.terrain = terrain;
-    plan.result = solved ? std::optional{*solved} : std::nullopt;
+    }
+    storage.islands_.resize(inputs.size());
+    storage.islandTerrain_.resize(contacts);
+}
+
+std::expected<void, StarException> MovementController::solve_islands_(MotionStorage& storage,
+                                                                      SimulationBatches batches) {
+    auto inputs = std::span(std::as_const(storage.islandInputs_));
+    auto islands = std::span(storage.islands_);
+    auto candidates = std::span(storage.islandTerrain_);
+    std::array<CollisionWorkspace, SimulationBatches::MAX_PARTITIONS> workspaces;
+    auto solve = [&](std::size_t first, std::size_t end,
+                     std::size_t slot) -> std::expected<void, StarException> {
+        auto& workspace = workspaces[slot];
+        for (auto j = first; j < end; ++j) {
+            auto const& input = inputs[j];
+            auto& plan = islands[j];
+            plan.body = input.shape.get();
+            plan.body.rotate(input.rotation);
+            plan.body.translate(input.position);
+            plan.movement = input.movement;
+            plan.dt = input.dt;
+            plan.correction = input.correction;
+            plan.offset = input.offset;
+            plan.count = input.terrain.size();
+            auto patch = candidates.subspan(plan.offset, plan.count);
+            // The last solve may have permuted even equal-distance contacts.
+            // Replay the original enumeration, not its final sorted order.
+            for (auto const& cp : input.terrain)
+                patch[cp.ordinal] = cp;
+            auto center = plan.count > 1 ? plan.body.center() : Vec2F{};
+            auto solved = collision_move_(patch, plan.body, plan.movement, false, false,
+                                          plan.correction, 0, center, plan.dt, {}, workspace);
+            plan.result = solved ? std::optional{*solved} : std::nullopt;
+        }
+        return {};
+    };
+    auto ran = batches.shared_world().run_balanced(inputs.size(), ISLAND_GRAIN, solve);
+    storage.islandInputs_.clear();
+    if (!ran)
+        storage.islandIndex_.clear();
+    return ran;
 }
 
 std::optional<MovementController::CollisionResult>
 MovementController::take_island_(PolyF const& body, Vec2F movement, float dt, float correction) {
-    auto& plan = *island_;
+    // The live query can reenter and repack the pool. Resolve membership
+    // again before touching any compact index, even for an unchanged pose.
+    auto link = std::get_if<MotionRow::Bound>(&motion_.location_);
+    if (!link)
+        return {};
+    auto& [storage, i] = *link;
+    if (i / 64 >= storage.islandIndex_.size() || i >= storage.predictions_.size() ||
+        storage.predictions_[i].handle != storage.handles_[i])
+        return {};
+    auto index = storage.islandIndex_[i / 64].lookup(i);
+    if (!index)
+        return {};
+    auto& plan = storage.islands_[*index];
     auto solved = std::exchange(plan.result, std::nullopt);
-    if (!solved || workingCollisions_.size() != 1 || plan.movement != movement || plan.dt != dt ||
-        plan.correction != correction || plan.body != body)
+    auto same = [](auto const& a, auto const& b) {
+        using Bits = std::array<std::byte, sizeof(a)>;
+        return std::bit_cast<Bits>(a) == std::bit_cast<Bits>(b);
+    };
+    if (!solved || workingCollisions_.size() != plan.count || !same(plan.movement, movement) ||
+        !same(plan.dt, dt) || !same(plan.correction, correction) ||
+        !std::ranges::equal(plan.body, body, same))
         return {};
-    auto const& live = workingCollisions_.front();
-    if (live.movingCollisionId || live.collisionKind != CollisionKind::Block ||
-        live.polyBounds != plan.terrain.polyBounds ||
-        live.sortPosition != plan.terrain.sortPosition || live.poly != plan.terrain.poly)
-        return {};
+    auto patch = std::span(storage.islandTerrain_).subspan(plan.offset, plan.count);
+    for (auto const& cp : patch) {
+        auto const& live = workingCollisions_[cp.ordinal];
+        if (live.movingCollisionId || live.collisionKind != CollisionKind::Block ||
+            !same(live.polyBounds, cp.polyBounds) || !same(live.sortPosition, cp.sortPosition) ||
+            !std::ranges::equal(live.poly, cp.poly, same))
+            return {};
+    }
     return solved;
 }
 
@@ -1525,7 +1620,7 @@ CollisionKind MovementController::max_or_null_collision_(CollisionKind a, Collis
 }
 
 std::expected<MovementController::CollisionResult, StarException>
-MovementController::collision_move_(List<CollisionPoly>& collisionPolys, PolyF const& body,
+MovementController::collision_move_(std::span<CollisionPoly> collisionPolys, PolyF const& body,
                                     Vec2F const& movement, bool ignorePlatforms,
                                     bool enableSurfaceSlopeCorrection, float maximumCorrection,
                                     float maximumPlatformCorrection, Vec2F sortCenter, float dt,
@@ -1544,8 +1639,9 @@ MovementController::collision_move_(List<CollisionPoly>& collisionPolys, PolyF c
 
     // The center and candidate positions stay fixed through all separation passes.
     // Cache their distances, but not an unstable sort's permutation of equal keys.
-    for (auto& cp : collisionPolys)
-        cp.sortDistance = vmag_squared(cp.sortPosition - sortCenter);
+    if (collisionPolys.size() > 1)
+        for (auto& cp : collisionPolys)
+            cp.sortDistance = vmag_squared(cp.sortPosition - sortCenter);
 
     auto& [checkBody, scratch] = workspace;
     checkBody = body;
@@ -1555,8 +1651,10 @@ MovementController::collision_move_(List<CollisionPoly>& collisionPolys, PolyF c
     std::optional<MovingCollisionId> surfaceMovingCollisionId;
 
     CollisionSeparation separation = {};
-    bool firstSeparation = true;
+    bool firstSeparation = collisionPolys.size() > 1;
     std::optional<bool> repeatSort;
+    if (!firstSeparation)
+        repeatSort = false;
     auto separate = [&](bool platformsIgnored, bool upward) -> std::expected<void, StarException> {
         bool sortRequired = std::exchange(firstSeparation, false);
         if (!sortRequired) {
@@ -1771,7 +1869,7 @@ std::expected<Contact, StarException> first_contact(std::size_t first, std::size
 }  // namespace
 
 std::expected<MovementController::CollisionSeparation, StarException>
-MovementController::collision_separate_(List<CollisionPoly> const& collisionPolys,
+MovementController::collision_separate_(std::span<CollisionPoly const> collisionPolys,
                                         PolyF const& poly, bool ignorePlatforms,
                                         float maximumPlatformCorrection, bool upward,
                                         float separationTolerance, PolyF& scratch,
@@ -2052,6 +2150,7 @@ std::expected<void, StarException> MovementController::query_collisions_(RectF c
         if (terrainCount == candidates.size())
             candidates.emplace_back();
         auto& candidate = candidates[terrainCount++];
+        candidate.ordinal = static_cast<std::uint32_t>(terrainCount - 1);
         // A moving shape may have sorted ahead of terrain. It brings fresh
         // storage on every query; don't accumulate displaced terrain buffers.
         if (candidate.movingCollisionId)

@@ -379,7 +379,8 @@ struct CpuLoad {
         }
         threads.reserve(worlds.size());
         for (auto const& world : worlds) {
-            threads.emplace_back([this, world, index = threads.size()] {
+            threads.emplace_back([this, world, index = threads.size(),
+                                  &budget = root.kernel().execution().world_budget()] {
                 {
                     std::unique_lock lock(gate.mutex);
                     gate.changed.wait(lock, [&] { return gate.go || gate.stop; });
@@ -392,6 +393,7 @@ struct CpuLoad {
                         if (gate.stop)
                             return;
                     }
+                    WorldBudget::Turn turn(budget, false, {});
                     auto updated = world->update(STRESS_DT);
                     if (!updated) {
                         std::lock_guard lock(errorMutex);
@@ -1061,9 +1063,13 @@ std::expected<void, StarException> perform_network_tick(NetworkFixture& fixture,
             return std::unexpected(std::move(applied.error()));
     }
 
-    auto updated = fixture.world->update(STRESS_DT);
-    if (!updated)
-        return std::unexpected(std::move(updated.error()));
+    {
+        std::optional<WorldBudget::Turn> turn;
+        if (fixture.cpuLoad)
+            turn.emplace(root.kernel().execution().world_budget(), true, std::stop_token{});
+        if (auto updated = fixture.world->update(STRESS_DT); !updated)
+            return std::unexpected(std::move(updated.error()));
+    }
     auto pushed = push_world_outgoing(fixture);
     if (!pushed)
         return std::unexpected(std::move(pushed.error()));
@@ -1185,7 +1191,8 @@ struct TickSamples {
     }
 
     std::expected<void, StarException>
-    advance(WorldServer& world, std::function<std::expected<void, StarException>()> const& beforeTick = {}) {
+    advance(WorldServer& world,
+            std::function<std::expected<void, StarException>()> const& beforeTick = {}) {
         auto before = performance::gAllocations;
         auto start = Clock::now();
         if (beforeTick)
@@ -1325,11 +1332,11 @@ std::expected<void, StarException> run_population(benchmark::State& state, Stres
         auto validated = scene.validate();
         if (!validated)
             return std::unexpected(std::move(validated.error()));
-        auto label = population == Population::City ? "city_objects"
-                   : population == Population::Factory ? "factory_batches"
-                   : population == Population::Drops ? "drops"
-                   : population == Population::BuildingChurn ? "replacements"
-                   : "building_objects";
+        auto label = population == Population::City            ? "city_objects"
+                     : population == Population::Factory       ? "factory_batches"
+                     : population == Population::Drops         ? "drops"
+                     : population == Population::BuildingChurn ? "replacements"
+                                                               : "building_objects";
         state.counters[label] = double(*validated);
     }
     return {};
@@ -1353,7 +1360,8 @@ void benchmark_population(benchmark::State& state, PerformanceBenchmarkSession& 
         if (population == Population::Drops)
             return prepare_stress_drops(scene, root, count);
         if (population == Population::Building || population == Population::BuildingChurn)
-            return prepare_stress_building(scene, root, count, population == Population::BuildingChurn);
+            return prepare_stress_building(scene, root, count,
+                                           population == Population::BuildingChurn);
         return prepare_villagers(scene, root, count);
     };
     auto result =
@@ -1910,7 +1918,8 @@ register_stress_network_benchmarks(PerformanceBenchmarkSession& session) {
             *benchmark::RegisterBenchmark(name, [&session, kind](benchmark::State& state) {
                 benchmark_population(state, session, kind);
             });
-        if (kind == Population::Building || kind == Population::BuildingChurn || kind == Population::Drops)
+        if (kind == Population::Building || kind == Population::BuildingChurn ||
+            kind == Population::Drops)
             registered.Arg(256)->Arg(1024);
         else if (kind != Population::City)
             registered.Arg(64);

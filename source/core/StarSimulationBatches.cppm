@@ -48,6 +48,51 @@ public:
 #endif
     }
 
+    // Irregular kernels publish by input index, NOT slot. Workers can revisit
+    // their scratch slot. Claims shrink towards the tail, never below grain
+    // except for a final remainder. No extra pool jobs or per-row bookkeeping.
+    template <typename Compute>
+    [[nodiscard]] std::expected<void, StarException>
+    run_balanced(std::size_t count, std::size_t grain, Compute&& compute) const {
+        grain = std::max<std::size_t>(1, grain);
+        if (!runtime_ || count / grain <= MAX_PARTITIONS)
+            return run(count, grain, compute);
+
+        std::atomic<std::size_t> cursor{0};
+        std::mutex failure;
+        std::size_t earliest = count;
+        std::optional<StarException> error;
+        auto drain = [&](std::size_t, std::size_t,
+                         std::size_t slot) -> std::expected<void, StarException> {
+            auto first = cursor.load(std::memory_order_relaxed);
+            while (first < count) {
+                auto remaining = count - first;
+                auto width = std::max(grain, remaining / (2 * MAX_PARTITIONS));
+                auto last = first + std::min(width, remaining);
+                if (!cursor.compare_exchange_weak(first, last, std::memory_order_relaxed))
+                    continue;
+                if (auto result = compute(first, last, slot); !result) {
+                    // All earlier claims are already in flight. Drain them and
+                    // prefer the earliest input, regardless of the winning lane.
+                    cursor.store(count, std::memory_order_relaxed);
+                    std::lock_guard lock(failure);
+                    if (first < earliest) {
+                        earliest = first;
+                        error = std::move(result.error());
+                    }
+                    break;
+                }
+                first = cursor.load(std::memory_order_relaxed);
+            }
+            return {};
+        };
+        if (auto ran = run(count, grain, drain); !ran)
+            return ran;
+        if (error)
+            return std::unexpected(std::move(*error));
+        return {};
+    }
+
     template <typename Compute>
     [[nodiscard]] std::expected<void, StarException> run(std::size_t count, std::size_t grain,
                                                          Compute&& compute,
@@ -173,8 +218,10 @@ private:
         if (gSharingHelpers || pool->get().is_worker_thread())
             return serial();
         auto requested = slots - 1;
+        std::optional<WorldBudget::Helpers> reservation;
         if (sharedWorld_) {
-            requested = std::min(requested, runtime_->get().world_budget().helper_limit());
+            reservation.emplace(runtime_->get().world_budget(), requested);
+            requested = reservation->count();
             if (!requested)
                 return serial();
         }
@@ -216,6 +263,8 @@ private:
         };
         auto start = performance::ENABLED ? Clock::now() : Clock::time_point{};
         auto helpers = pool->get().admit_batch_(requested, lane, sharedWorld_, published);
+        if (reservation && helpers < requested)
+            reservation->retain(helpers);
         if (performance::ENABLED) {
             performance::duration(M::BatchSubmit, start, Clock::now());
             performance::counter(M::BatchHelpers, helpers);

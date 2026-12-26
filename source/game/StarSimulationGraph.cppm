@@ -69,8 +69,20 @@ enum class TickResource : std::uint32_t {
     Departures,
     DisplaySpeeds,
     DisplayIntervals,
+    MotionInputs,
+    MotionResults,
+    StatInputs,
+    StatResults,
+    CombatInputs,
+    CombatResults,
+    PerceptionInputs,
+    PerceptionResults,
     Count
 };
+
+static_assert(unsigned(TickResource::Count) <= 32);
+inline constexpr std::uint32_t ALL_TICK_RESOURCES =
+    std::numeric_limits<std::uint32_t>::max() >> (32 - unsigned(TickResource::Count));
 
 template <TickResource... fields>
 inline constexpr std::uint32_t RESOURCES = (0u | ... | (1u << unsigned(fields)));
@@ -97,8 +109,7 @@ struct SystemGraph {
     std::size_t waves = 0;
 
     static constexpr bool valid(Node const& node) {
-        constexpr auto KNOWN = (1u << unsigned(TickResource::Count)) - 1;
-        if (std::size_t(node.phase) >= COUNT || ((node.reads | node.writes) & ~KNOWN))
+        if (std::size_t(node.phase) >= COUNT || ((node.reads | node.writes) & ~ALL_TICK_RESOURCES))
             return false;
         if (node.thread == SystemThread::Owner)
             return true;
@@ -107,7 +118,9 @@ struct SystemGraph {
                       TickResource::LocalBounds, TickResource::EnvironmentSamples,
                       TickResource::ContactCandidates, TickResource::ActorView,
                       TickResource::DamageView, TickResource::Visibility, TickResource::Departures,
-                      TickResource::DisplaySpeeds, TickResource::DisplayIntervals>;
+                      TickResource::DisplaySpeeds, TickResource::DisplayIntervals,
+                      TickResource::MotionResults, TickResource::StatResults,
+                      TickResource::CombatResults, TickResource::PerceptionResults>;
         return !node.callbacks && node.writes && !(node.writes & ~OUTPUTS) &&
                !(node.reads & RESOURCES<TickResource::World, TickResource::Scripts,
                                         TickResource::Network, TickResource::Storage>);
@@ -252,7 +265,7 @@ consteval SimulationGraph world_graph(std::initializer_list<TickPhase> phases) {
             case P::Effects:
                 node.callbacks = true;
                 node.reads |= RESOURCES<R::World>;
-                node.writes = (1u << unsigned(R::Count)) - 1;
+                node.writes = ALL_TICK_RESOURCES;
                 break;
             case P::Finish:
                 node.reads |= RESOURCES<R::Entities, R::Tiles, R::Scripts>;
@@ -413,6 +426,7 @@ using ::Star::SystemGraph;
 using ::Star::SystemThread;
 using ::Star::TickResource;
 using ::Star::RESOURCES;
+using ::Star::ALL_TICK_RESOURCES;
 using ::Star::world_graph;
 using ::Star::TickTrace;
 using ::Star::TickEntitySet;

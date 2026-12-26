@@ -291,6 +291,113 @@ TEST(SimulationDifferential, ConcurrentWorldsDrainNestedWorkWithoutSharingResult
 
 // --- SimulationBatches contract -------------------------------------------------
 
+TEST(SimulationDifferential, GuidedClaimsDrainEarlierErrorsBeforePublishingAndRecover) {
+    using R = TickResource;
+    static_assert(!Graph::valid({Stage::Plan, 0, 0, RESOURCES<R::PerceptionInputs>, WORKER}));
+    constexpr Graph pipeline{{Stage::Plan, 0, RESOURCES<R::PerceptionInputs>,
+                              RESOURCES<R::PerceptionResults>, WORKER},
+                             {Stage::Reduce, 0, RESOURCES<R::PerceptionResults>,
+                              RESOURCES<R::CombatResults>, WORKER},
+                             {Stage::Publish, 0, RESOURCES<R::CombatResults>, ALL_TICK_RESOURCES,
+                              SystemThread::Owner, true}};
+    static_assert(pipeline.waves == 3);
+    for_each_parallel_runtime([&](unsigned, SimulationBatches pool) {
+        auto batches = pool.shared_world();
+        std::array<unsigned, 513> rows{};
+        std::counting_semaphore<> later{0};
+        bool fail = true;
+        unsigned sum = 0, published = 0;
+        auto execute = [&](Stage stage) -> std::expected<void, StarException> {
+            if (stage == Stage::Plan)
+                return batches
+                    .run_balanced(rows.size(), 7,
+                                  [&](auto first, auto last,
+                                      auto) -> std::expected<void, StarException> {
+                                      if (fail) {
+                                          if (first) {
+                                              later.release();
+                                              return std::unexpected(StarException("later claim"));
+                                          }
+                                          if (!later.try_acquire_for(std::chrono::seconds(5)))
+                                              return std::unexpected(
+                                                  StarException("no parallel claim"));
+                                          return std::unexpected(StarException("earliest claim"));
+                                      }
+                                      for (auto i = first; i != last; ++i)
+                                          rows[i] += i + 1;
+                                      return {};
+                                  });
+            if (stage == Stage::Reduce)
+                sum = std::accumulate(rows.begin(), rows.end(), 0u);
+            if (stage == Stage::Publish)
+                published = sum;
+            return {};
+        };
+        auto result = pipeline.run(batches, execute);
+        ASSERT_FALSE(result);
+        EXPECT_EQ(result.error().what(), StarException("earliest claim").what());
+        EXPECT_EQ(published, 0u);
+        fail = false;
+        ASSERT_TRUE(pipeline.run(batches, execute));
+        EXPECT_EQ(published, rows.size() * (rows.size() + 1) / 2);
+        for (unsigned i = 0; i < rows.size(); ++i)
+            ASSERT_EQ(rows[i], i + 1);
+    });
+}
+
+TEST(SimulationDifferential, SharedWorldTurnsRetainSeparateResultsUnderSustainedLoad) {
+    constexpr unsigned LANES = 6, WORLDS = 4, TICKS = 1024;
+    ExecutionRuntime runtime("mixed turns", LANES);
+    auto batches = SimulationBatches(runtime).shared_world();
+    auto& budget = runtime.world_budget();
+    std::barrier start(WORLDS);
+    std::atomic<unsigned> occupied = 0;
+    std::array<unsigned, WORLDS> completed{};
+    std::vector<std::jthread> owners;
+    for (unsigned id = 0; id < WORLDS; ++id) {
+        owners.emplace_back([&, id] {
+            auto owner = std::this_thread::get_id();
+            std::array<std::uint64_t, 257> rows{};
+            start.arrive_and_wait();
+            for (unsigned tick = 0; tick < TICKS; ++tick) {
+                WorldBudget::Turn turn(budget, id != 0, {});
+                ASSERT_TRUE(turn);
+                EXPECT_LE(++occupied, LANES);
+                auto seed = mix64(TEST_SEED ^ (std::uint64_t(id) << 32) ^ tick);
+                auto ran = batches.run_balanced(rows.size(), 4,
+                                                [&](auto first, auto last,
+                                                    auto) -> std::expected<void, StarException> {
+                                                    bool helper =
+                                                        std::this_thread::get_id() != owner;
+                                                    if (helper)
+                                                        EXPECT_LE(++occupied, LANES);
+                                                    for (auto i = first; i < last; ++i)
+                                                        rows[i] ^= mix64(seed + i);
+                                                    if (helper)
+                                                        --occupied;
+                                                    return {};
+                                                });
+                --occupied;
+                ASSERT_TRUE(ran);
+                ++completed[id];
+            }
+            for (std::size_t i = 0; i < rows.size(); ++i) {
+                std::uint64_t expected = 0;
+                for (unsigned tick = 0; tick < TICKS; ++tick)
+                    expected ^= mix64(mix64(TEST_SEED ^ (std::uint64_t(id) << 32) ^ tick) + i);
+                ASSERT_EQ(rows[i], expected);
+            }
+        });
+    }
+    for (auto& owner : owners)
+        owner.join();
+    EXPECT_EQ(occupied.load(), 0u);
+    EXPECT_EQ(budget.demand(), 0u);
+    for (auto count : completed)
+        EXPECT_EQ(count, TICKS);
+    EXPECT_TRUE(runtime.finish());
+}
+
 TEST(SimulationDifferential, SharedHelpersDrainSurplusPartitionsBeforeSelectingError) {
     ExecutionRuntime runtime("shared assist", 2);
     auto batches = SimulationBatches(runtime).shared_world();

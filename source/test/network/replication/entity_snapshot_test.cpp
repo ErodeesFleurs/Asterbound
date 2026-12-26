@@ -652,6 +652,73 @@ const GameTestRegistration COASTING_FLIGHTS(
             EXPECT_EQ(subject.velocity(), reference.velocity());
             EXPECT_TRUE(runtime.finish());
         }
+        // Dense passive rows cross several rank words and an uneven range
+        // boundary. Missing samples must not shift the next body's drag.
+        {
+            ExecutionRuntime runtime("passive rows", 4);
+            constexpr float DT = 1.f / 60;
+            constexpr std::size_t WET = 4353;
+            auto start = lanes.size();
+            auto reset = [&](MovementController& body, std::size_t i) {
+                auto parameters = passive;
+                parameters.airFriction = 1.f + float(i % 3);
+                ASSERT_TRUE(body.apply_parameters(parameters));
+                body.set_position({400, 850});
+                body.set_velocity({4, 1});
+            };
+            for (std::size_t i = 0; i < 3; ++i) {
+                auto& body = shots[i]->movement_controller();
+                reset(body, i);
+                ASSERT_TRUE(body.tick_master(DT));
+            }
+            for (std::size_t i = 0; i < WET; ++i)
+                reset(shots[start + i]->movement_controller(), i);
+            unsigned index = 0;
+            EntityMap::MotionUpdate update{
+                DT, SimulationBatches(runtime), setup.world->geometry(),
+                [&](Vec2F p, RectF) -> std::optional<MotionStorage::Sample> {
+                    auto i = index++;
+                    if (i % 65 == 63 || i % 65 == 64)
+                        return {};
+                    return MotionStorage::Sample{setup.world->gravity(p).value(), 0};
+                }};
+            ASSERT_TRUE(map.update_by_type(
+                [&](EntityHandle handle, auto const&) -> std::expected<void, StarException> {
+                    auto i = std::size_t(handle.id) - 1;
+                    if (i >= start && i < start + WET)
+                        return shots[i]->movement_controller().tick_master(DT);
+                    return {};
+                },
+                update));
+            EXPECT_EQ(index, WET);
+            for (std::size_t i = 0; i < WET; ++i) {
+                EXPECT_EQ(shots[start + i]->position(), shots[i % 3]->position()) << i;
+                EXPECT_EQ(shots[start + i]->velocity(), shots[i % 3]->velocity()) << i;
+            }
+
+            // Nested preparation can release every plan while the owner is
+            // sampling. Neither earlier nor later rows may see its stale inputs.
+            reset(reference, 0);
+            reset(subject, 0);
+            ASSERT_TRUE(reference.tick_master(DT));
+            index = 0;
+            update.sample = [&](Vec2F, RectF) -> std::optional<MotionStorage::Sample> {
+                if (++index == 65)
+                    EXPECT_TRUE(motion.prepare(DT, {}, setup.world->geometry()));
+                return MotionStorage::Sample{999.f, 1.f};
+            };
+            ASSERT_TRUE(map.update_by_type(
+                [&](EntityHandle, auto const& entity) -> std::expected<void, StarException> {
+                    if (entity == shots[start])
+                        return subject.tick_master(DT);
+                    return {};
+                },
+                update));
+            EXPECT_EQ(index, 65u);
+            EXPECT_EQ(subject.position(), reference.position());
+            EXPECT_EQ(subject.velocity(), reference.velocity());
+            EXPECT_TRUE(runtime.finish());
+        }
         // A queued shape can move across activity words when an earlier
         // entity retires. Do not clear the adjacent word or keep a dead row.
         (void)motion.column<MotionScalar::Right>();

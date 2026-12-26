@@ -17,7 +17,12 @@ namespace Star {
 // scripts, hits and removals have had their chance to invalidate a result.
 std::expected<void, StarException> MotionStorage::prepare(float dt, SimulationBatches batches,
                                                           WorldGeometry const& geometry) {
+    ++preparation_;
+    sampledReady_ = false;
+    sampled_.clear();
     passive_.clear();
+    islandInputs_.clear();
+    islandIndex_.clear();
     reusedPredictions_ = 0;
     acceptedPredictions_ = 0;
     acceptedIslands_ = 0;
@@ -90,12 +95,12 @@ std::expected<void, StarException> MotionStorage::prepare(float dt, SimulationBa
             grain = (COAST_GRAIN * flights_.size() / (flights_.size() + 7 * heavy) + 3) &
                     ~std::size_t{3};
     }
-    auto result = batches.run(rows_.size(), grain,
-                              [&](std::size_t first, std::size_t end,
-                                  std::size_t) -> std::expected<void, StarException> {
-                                  (void)prepare_range_(first, end, true);
-                                  return {};
-                              });
+    auto result = batches.shared_world().run(
+        rows_.size(), grain,
+        [&](std::size_t first, std::size_t end, std::size_t) -> std::expected<void, StarException> {
+            (void)prepare_range_(first, end, true);
+            return {};
+        });
     if (!result)
         predictions_.clear();
     return result;
@@ -103,6 +108,13 @@ std::expected<void, StarException> MotionStorage::prepare(float dt, SimulationBa
 
 namespace {
 using simd::Float4;
+
+RectF rotated_bounds(PolyF const& shape, float angle) {
+    auto bounds = RectF::null();
+    for (auto const& vertex : shape)
+        bounds.combine(vertex.rotate(angle));
+    return bounds;
+}
 
 bool safe_magnitude(auto u, auto v) {
     if constexpr (simd::STANDARD) {
@@ -146,7 +158,7 @@ std::size_t MotionStorage::prepare_range_(std::size_t first, std::size_t end, bo
 
     // Four adjacent SoA lanes, never beyond a worker's range. Mixed groups
     // and the tail use the same scalar path as a detached controller.
-    auto coast = [&](std::size_t i, bool sweep) {
+    auto coast = [&](std::size_t i, bool sweep, bool accelerated) {
         auto const& columns = tile_(i).scalars;
         auto lane = i % 64;
         auto load = [&](MotionScalar field) {
@@ -155,6 +167,26 @@ std::size_t MotionStorage::prepare_range_(std::size_t first, std::size_t end, bo
         };
         auto u = load(MotionScalar::Vx);
         auto v = load(MotionScalar::Vy);
+        if (accelerated) {
+            // A coherent volley needs one normalization, not a vector
+            // reciprocal approximation. Keep even signed-zero inputs distinct.
+            auto impulse = [&](unsigned j) {
+                return flightStates_[rows_[i + j].flight].acceleration;
+            };
+            auto same = [](float a, float b) {
+                return std::bit_cast<std::uint32_t>(a) == std::bit_cast<std::uint32_t>(b);
+            };
+            float acceleration = impulse(0);
+            for (unsigned j = 1; j < 4; ++j)
+                if (!same(u[0], u[j]) || !same(v[0], v[j]) || !same(acceleration, impulse(j)))
+                    return false;
+            Vec2F velocity(u[0], v[0]);
+            velocity += (velocity.normalized() * acceleration) * dt;
+            for (unsigned j = 0; j < 4; ++j) {
+                u[j] = velocity[0];
+                v[j] = velocity[1];
+            }
+        }
         // Non-finite or overflowing magnitudes need the original normalization
         // and validation at their own turn, not a speculative conversion.
         if (!safe_magnitude(u, v))
@@ -177,11 +209,9 @@ std::size_t MotionStorage::prepare_range_(std::size_t first, std::size_t end, bo
             // The first sweep of each independent body is pure geometry. Do
             // not speculate about terrain, platform state or later corrections.
             for (unsigned j = 0; j < 4; ++j) {
-                auto& row = rows_[i + j].owner.get();
-                if (row.shape_.empty() || !std::isfinite(rotation[i + j]))
+                auto const& row = rows_[i + j].owner.get();
+                if (row.boundsDirty_ || row.shape_.empty() || !is_finite(rotation[i + j]))
                     return false;
-                if (row.boundsDirty_)
-                    (void)row.local_bounds_(rotation[i + j]);
             }
             auto pad = load(MotionScalar::MaxCorrection);
             Float4 left = (load(MotionScalar::Left) + px) - pad;
@@ -251,10 +281,13 @@ std::size_t MotionStorage::prepare_range_(std::size_t first, std::size_t end, bo
         }
         auto collision = word.collision >> offset;
         bool sweep = collision & 1;
-        auto coherent = lanes & ~(word.accelerated >> offset) & (sweep ? collision : ~collision);
+        auto impulses = word.accelerated >> offset;
+        bool accelerated = impulses & 1;
+        auto coherent = lanes & (accelerated ? impulses : ~impulses) &
+                        (sweep ? collision : ~collision);
         if (packed && (coherent & 15) == 15 && end - i >= 4) {
             auto stop = i + std::min<std::size_t>(end - i, std::countr_one(coherent));
-            while (stop - i >= 4 && coast(i, sweep)) {
+            while (stop - i >= 4 && coast(i, sweep, accelerated)) {
                 packedRows += 4;
                 i += 4;
             }
@@ -263,8 +296,11 @@ std::size_t MotionStorage::prepare_range_(std::size_t first, std::size_t end, bo
         }
         auto const& row = rows_[i];
         Vec2F velocity(vx[i], vy[i]);
-        auto acceleration = flightStates_[row.flight].acceleration;
-        velocity += (velocity.normalized() * acceleration) * dt;
+        // Match accelerate_projectile_: mixed packets and scalar tails need
+        // neither a flight-state load nor a normalization for finite coasting.
+        if ((word.accelerated & bit_(i)) || !is_finite(dt) || !is_finite(velocity[0]) ||
+            !is_finite(velocity[1]))
+            velocity += (velocity.normalized() * flightStates_[row.flight].acceleration) * dt;
         unsigned steps = step_count(velocity, dt, limit[i]);
         if (!steps) {
             predictions_[i++] = {};
@@ -278,10 +314,18 @@ std::size_t MotionStorage::prepare_range_(std::size_t first, std::size_t end, bo
         auto& plan = prediction.integration;
         Vec2F position(x[i], y[i]);
         if (collisions[i] && !row.owner.get().shape_.empty()) {
-            auto region = row.owner.get()
-                              .local_bounds_(rotation[i])
-                              .translated(position)
-                              .padded(correction[i]);
+            // The range may read a clean shape cache, but only the owner
+            // publishes refreshed bounds. Dirty poses stay local to this plan.
+            auto const& owner = row.owner.get();
+            auto const& columns = tile_(i).scalars;
+            auto read = [&](MotionScalar field) {
+                return columns[std::to_underlying(field)][i % 64];
+            };
+            using enum MotionScalar;
+            auto bounds = owner.boundsDirty_ || !is_finite(rotation[i])
+                              ? rotated_bounds(owner.shape_, rotation[i])
+                              : RectF(read(Left), read(Bottom), read(Right), read(Top));
+            auto region = bounds.translated(position).padded(correction[i]);
             region.combine(region.translated(plan.movement));
             plan.path = region;
         } else if (steps <= 64) {
@@ -294,39 +338,66 @@ std::size_t MotionStorage::prepare_range_(std::size_t first, std::size_t end, bo
     return packedRows;
 }
 
-void MotionStorage::sample_(Sampler const& sample) {
+bool MotionStorage::sample_(Sampler const& sample) {
     if (!sample || predictions_.empty())
-        return;
+        return true;
     performance::Span timing(performance::Metric::MotionEnvironment);
-    using enum MotionScalar;
+    auto const epoch = preparation_;
     for (std::size_t w = 0; w < activity_.size(); ++w) {
-        auto const& word = activity_[w];
-        auto lanes = word.passive & ~word.collision;
-        if (lanes && passive_.empty())
-            passive_.resize(rows_.size());
+        auto lanes = activity_[w].passive & ~activity_[w].collision;
         for (; lanes; lanes &= lanes - 1) {
             auto i = w * 64 + std::countr_zero(lanes);
-            auto const& plan = predictions_[i].integration;
+            auto const& prediction = predictions_[i];
+            auto const& plan = prediction.integration;
             auto target = std::get_if<Vec2F>(&plan.path);
-            if (!plan.steps || !target || !is_finite((*target)[0]) || !is_finite((*target)[1]))
+            if (!plan.steps || !target || !is_finite((*target)[0]) || !is_finite((*target)[1]) ||
+                prediction.version != revisions_[i].version)
                 continue;
             auto pos = *target;
             auto& row = rows_[i].owner.get();
             auto bounds = row.shape_.empty()
                               ? RectF(pos, pos)
-                              : row.local_bounds_(column<Rotation>()[i]).translated(pos);
+                              : row.local_bounds_(column<MotionScalar::Rotation>()[i]).translated(pos);
             auto input = sample(pos, bounds);
-            if (!input)
+            // A nested prepare owns the buffers now. A structural edit can
+            // also retire a previously gathered row before its range runs.
+            if (epoch != preparation_)
+                return false;
+            if (!input || prediction.version != revisions_[i].version)
                 continue;
-            passive_[i] = Passive{pos, *input,
-                                  input->effective_gravity(column<GravityMultiplier>()[i],
-                                                           column<LiquidBuoyancy>()[i],
-                                                           column<AirBuoyancy>()[i]),
-                                  Sample::drag(input->immersion, column<LiquidFriction>()[i],
-                                               column<AirFriction>()[i], {}, column<Mass>()[i],
-                                               predictionDt_)};
+            if (sampled_.empty())
+                sampled_.resize(activity_.size());
+            sampled_[w].append(i, passive_.size());
+            passive_.push_back({static_cast<std::uint32_t>(i), {pos, *input, 0, 0}});
         }
     }
+    return true;
+}
+
+std::expected<void, StarException> MotionStorage::apply_samples_(SimulationBatches batches) {
+    if (passive_.empty())
+        return {};
+    performance::Span timing(performance::Metric::MotionEnvironment);
+    using enum MotionScalar;
+    // Only the owner calls the tile sampler. Each range sees frozen columns
+    // and writes its own packed gravity/drag pairs, never a controller field.
+    auto apply = [&](std::size_t first, std::size_t end,
+                     std::size_t) -> std::expected<void, StarException> {
+        for (auto j = first; j < end; ++j) {
+            auto& [i, value] = passive_[j];
+            auto const& columns = tile_(i).scalars;
+            auto scalar = [&](MotionScalar field) {
+                return columns[std::to_underlying(field)][i % 64];
+            };
+            value.gravity = value.input.effective_gravity(scalar(GravityMultiplier),
+                                                           scalar(LiquidBuoyancy),
+                                                           scalar(AirBuoyancy));
+            value.friction = Sample::drag(value.input.immersion, scalar(LiquidFriction),
+                                           scalar(AirFriction), {}, scalar(Mass), predictionDt_);
+        }
+        return {};
+    };
+    return batches.shared_world().run(passive_.size(), 2048, apply);
 }
 
 MotionStorage::~MotionStorage() {
@@ -344,6 +415,7 @@ MotionRow::~MotionRow() {
 
 void MotionStorage::bind_(EntityHandle handle, MotionRow& row,
                           std::optional<FlightBinding> projectile, Role role) {
+    ++preparation_;
     auto i = static_cast<std::uint32_t>(rows_.size());
     auto index = ABSENT;
     if (projectile) {
@@ -417,6 +489,7 @@ void MotionStorage::release_(EntityHandle handle) {
 }
 
 void MotionStorage::detach_(std::uint32_t i) {
+    ++preparation_;
     auto& row = rows_[i].owner.get();
     if (auto index = rows_[i].flight; index != ABSENT) {
         auto& location = flights_[index].owner.get().location_;
@@ -490,9 +563,7 @@ RectF MotionRow::local_bounds_(float angle) {
     // transient transform into the controller's physical shape cache.
     bool physical = angle == scalar_(Rotation);
     if (!physical || boundsDirty_) {
-        auto bounds = RectF::null();
-        for (auto const& vertex : shape_)
-            bounds.combine(vertex.rotate(angle));
+        auto bounds = rotated_bounds(shape_, angle);
         if (physical) {
             scalar_(Left) = bounds.x_min();
             scalar_(Bottom) = bounds.y_min();

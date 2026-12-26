@@ -109,6 +109,42 @@ TEST(SimulationBatches, WorldOwnerConsumesLastLaneWithoutChangingLogicalRanges) 
               (std::array<unsigned, 17>{1, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8}));
 }
 
+TEST(SimulationBatches, QueuedWorldCannotTakeAnInFlightHelperLane) {
+    ExecutionRuntime runtime("joined budget", 2);
+    auto& budget = runtime.world_budget();
+    WorldBudget::Turn owner(budget, true, {});
+    auto batches = SimulationBatches(runtime).shared_world();
+    std::atomic<bool> entered = false;
+    std::binary_semaphore release{0};
+    std::jthread queued;
+    auto done = batches.run(2, 1, [&](auto, auto, auto slot) -> std::expected<void, StarException> {
+        if (slot) {
+            if (!release.try_acquire_for(std::chrono::seconds(5)))
+                return std::unexpected(StarException("helper was not released"));
+            return std::unexpected(StarException("failed helper"));
+        }
+        queued = std::jthread([&](std::stop_token stop) {
+            WorldBudget::Turn turn(budget, false, stop);
+            entered = bool(turn);
+        });
+        auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (budget.demand() < 2 && !entered && std::chrono::steady_clock::now() < deadline)
+            std::this_thread::yield();
+        EXPECT_EQ(budget.demand(), 2u);
+        queued.request_stop();
+        queued.join();
+        release.release();
+        return {};
+    });
+    ASSERT_FALSE(done);
+    EXPECT_EQ(done.error().what(), StarException("failed helper").what());
+    EXPECT_FALSE(entered);
+    EXPECT_EQ(budget.demand(), 1u);
+    // The failed wave has retired even though its owner is still admitted.
+    WorldBudget::Helpers available(budget, 1);
+    EXPECT_EQ(available.count(), 1u);
+}
+
 TEST(SimulationBatches, NestedOwnerCannotBorrowWorldHelpersTwice) {
     ExecutionRuntime runtime("nested owner", 2);
     WorldBudget::Turn turn(runtime.world_budget(), true, {});

@@ -60,6 +60,32 @@ void WorldBudget::refill_(Clock::time_point now) {
     sampled_ = now;
 }
 
+WorldBudget::Helpers::Helpers(WorldBudget& budget, std::size_t requested) : budget_(budget) {
+    std::unique_lock lock(budget.mutex_, std::try_to_lock);
+    if (!lock)
+        return;
+    auto worlds = budget.demand();
+    auto occupied = worlds + budget.borrowed_;
+    if (occupied >= budget.lanes_)
+        return;
+    auto spare = budget.lanes_ - occupied;
+    auto share = worlds ? budget.lanes_ / worlds - 1 : spare;
+    count_ = std::min({requested, spare, share});
+    budget.borrowed_ += count_;
+}
+
+void WorldBudget::Helpers::retain(std::size_t count) {
+    if (count >= count_)
+        return;
+    std::unique_lock lock(budget_.mutex_);
+    budget_.borrowed_ -= count_ - count;
+    count_ = count;
+    bool waiting = budget_.running_ < budget_.demand();
+    lock.unlock();
+    if (waiting)
+        budget_.wake_.notify_all();
+}
+
 WorldBudget::Turn::Turn(WorldBudget& budget, bool foreground, std::stop_token stop)
     : budget_(budget) {
     if (stop.stop_requested())
@@ -74,7 +100,7 @@ WorldBudget::Turn::Turn(WorldBudget& budget, bool foreground, std::stop_token st
         auto const& active = budget.queues_[0];
         auto const& idle = budget.queues_[1];
         bool preferActive = idle.empty() || (!active.empty() && budget.streak_ < 3);
-        return budget.running_ < budget.lanes_ && foreground == preferActive &&
+        return budget.running_ + budget.borrowed_ < budget.lanes_ && foreground == preferActive &&
                queue.front() == ticket;
     };
     while (!stop.stop_requested()) {

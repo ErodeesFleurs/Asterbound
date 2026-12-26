@@ -489,6 +489,15 @@ const GameTestRegistration WORLD_QUERY_CALL_SCRIPT(
           includedTypes = {"stagehand"}, withoutEntityId = id, boundMode = "Position"
         })
       end
+      function notify(payload)
+        local trace = payload.trace
+        trace[#trace + 1] = stagehand.id()
+        payload.visits = (payload.visits or 0) + 1
+        if payload.nested and payload.visits == 1 then
+          payload.matches = world.notifyEntities({27, 27}, 4.5, {"stagehand"}, payload.nested)
+        end
+        return stagehand.id() ~= 12
+      end
       function moveQueryTarget(position)
         stagehand.setPosition(position)
       end
@@ -627,6 +636,21 @@ const GameTestRegistration WORLD_QUERY_CALL_SCRIPT(
     checkTrace(candidates, 3)
     checkIds(args[3], candidates)
 
+    -- Stagehand 13's box touches the broad-phase square but misses the circle;
+    -- 12 receives the notification and returns false. Every callback (including
+    -- the nested walk) mutates the same table supplied by its caller.
+    local broad = world.entityQuery({22.5, 22.5}, {31.5, 31.5}, {includedTypes = types})
+    assert(#broad == 3)
+    local payload = {trace = {}, nested = {trace = {}}}
+    assert(world.notifyEntities({27, 27}, 4.5, types, payload) == 1)
+    assert(payload.matches == 1 and payload.visits == 3 and payload.nested.visits == 3)
+    checkIds(payload.trace, broad)
+    checkIds(payload.nested.trace, broad)
+    assert(world.notifyEntities({27, 27}, 4.5, {}, payload) == 0)
+    assert(not pcall(world.notifyEntities, {27, 27}, 4.5, {"badType"}, payload))
+    assert(not pcall(world.notifyEntities, {27, 27}, 4.5, types, false))
+    assert(payload.visits == 3)
+
     local ok, err = pcall(world.entities, {includedTypes = types, callScriptArgs = false,
       order = "invalid-query-order"})
     assert(not ok and err:find("Error converting LuaValue", 1, true))
@@ -685,7 +709,8 @@ const GameTestRegistration WORLD_QUERY_PARALLEL_GEOMETRY(
             make_scope_exit([&] { checked((*world)->close(), "close the parallel query world"); });
 
         constexpr std::size_t COLUMNS = 16;
-        constexpr std::size_t ROWS = 16;
+        // Cross a full count window with a partial tail and repeated nearest keys.
+        constexpr std::size_t ROWS = 33;
         constexpr std::size_t TARGET_COUNT = COLUMNS * ROWS;
         constexpr std::array<std::size_t, 4> SCRIPTED_PROBES{0, 37, 128, 255};
         std::vector<std::shared_ptr<Stagehand>> targets;
@@ -701,7 +726,7 @@ const GameTestRegistration WORLD_QUERY_PARALLEL_GEOMETRY(
         });
         for (std::size_t i = 0; i < TARGET_COUNT; ++i) {
             Vec2F position(10.0f + 6.0f * static_cast<float>(i % COLUMNS),
-                           20.0f + 6.0f * static_cast<float>(i / COLUMNS));
+                           20.0f + 6.0f * static_cast<float>((i / COLUMNS) % 16));
             auto target =
                 Stagehand::create(test.root(),
                                   JsonObject{{"type", "ParallelQueryTarget"},
@@ -852,7 +877,8 @@ const GameTestRegistration WORLD_CALLBACK_PERMISSIONS(
       function init()
         message.setHandler("capabilities", function()
           local wrote = pcall(function() world.setProperty("permissionProbe", "worker") end)
-          return {world.size()[1], world.magnitude({3, 4}), type(world.entityQuery), wrote}
+          return {world.size()[1], world.magnitude({3, 4}), type(world.entityQuery), wrote,
+                  type(world.notifyEntities), type(world.supportedTilePositions)}
         end)
       end
     )LUA"),
@@ -905,7 +931,7 @@ const GameTestRegistration WORLD_CALLBACK_PERMISSIONS(
             auto reply = (**worker).result();
             auto marker = (*world)->get_property("permissionProbe", {});
             if (!checked(reply, "receive the Lua worker's capability receipt") ||
-                !GameTest::check(*reply == Json(JsonArray{width, 5, "nil", false}),
+                !GameTest::check(*reply == Json(JsonArray{width, 5, "nil", false, "nil", "nil"}),
                                  "the worker uses current-world geometry without query or write "
                                  "permissions") ||
                 !checked(marker, "read the persisted world marker") ||

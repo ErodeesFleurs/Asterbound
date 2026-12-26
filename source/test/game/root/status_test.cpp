@@ -508,6 +508,26 @@ const GameTestRegistration STATUS_LUA_CODEC(
         for (std::size_t index : {4u, 2u, 0u})
             legacyKeys.try_emplace(names[index], false);
         checkExport({JsonObject{{"stat", "protection"}, {"baseMultiplier", 2}}});
+
+        auto wide = context->eval<void>(R"LUA(
+    local entries = {}
+    for i = 1, 257 do
+      for n = 1, 8 do
+        entries[#entries + 1] = {stat = "wide" .. i, amount = n}
+      end
+    end
+    status.setPersistentEffects("wide", entries)
+    assert(status.stat("wide257") == 36)
+    status.addPersistentEffect("wide", {stat = "wide257", amount = 4})
+    assert(status.stat("wide257") == 40)
+    entries[1].amount = -5
+    status.setPersistentEffects("wide", entries)
+    assert(status.stat("wide1") == 30 and status.stat("wide257") == 36)
+    assert(status.getPersistentEffects("wide")[1].amount == -5)
+    status.clearPersistentEffects("wide")
+    assert(status.stat("wide1") == 0 and status.stat("wide257") == 0)
+  )LUA");
+        ASSERT_TRUE(wide) << wide.error().what();
     });
 
 const GameTestRegistration

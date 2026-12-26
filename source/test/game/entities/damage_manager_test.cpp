@@ -32,6 +32,7 @@ import star.message_types;
 import star.mixer;
 import star.monster;
 import star.monster_database;
+import star.movement_controller;
 import star.status_controller;
 import star.net_packets;
 import star.npc;
@@ -2177,6 +2178,115 @@ const GameTestRegistration WRAPPED_DAMAGE_WAVE(
         for (auto const& [id, momentum] : wave->hits)
             EXPECT_EQ(momentum, Vec2F(first == 102 ? -4.f : 4.f, 0)) << id;
         EXPECT_TRUE(manager.pull_pending_notifications().empty());
+    });
+
+const GameTestRegistration DENSE_DAMAGE_BODIES(
+    "DamageManagerTest", "DenseBodiesRespectSeamRotationQueryFailureAndNestedMutation",
+    [](GameTest& fixture) {
+        auto& root = fixture.root();
+        auto world = damage_world(root);
+        ASSERT_TRUE(world);
+        Trace trace;
+        auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
+        auto const& map = WorldReplayAccess::entities(**world);
+        DamageManager manager(**world, map, SERVER_CONNECTION_ID);
+        struct Wave final : TickEntity {
+            using TickEntity::TickEntity;
+            std::vector<EntityId> hits;
+            std::expected<void, StarException> hit_other(EntityId id,
+                                                         DamageRequest const& request) override {
+                EXPECT_EQ(request.hitType, id < 200 ? HitType::StrongHit : HitType::Hit);
+                hits.push_back(id);
+                return {};
+            }
+        };
+        auto wave = std::make_shared<Wave>(root, trace, TeamType::Friendly);
+        ASSERT_TRUE((*world)->add_entity(wave, 101));
+        RectF window(-0.75f, 1023, 0.75f, 1025);
+        auto source = damage_source(101);
+        source.trackSourceEntity = false;
+        source.damageType = NoDamage;
+        source.damageArea = PolyF(window);
+        wave->sources = {source};
+
+        auto db = root.content().get<MonsterDatabase>();
+        ASSERT_TRUE(db);
+        auto variant = (*db)->monster_variant("poptop", 1234, JsonObject{{"scripts", JsonArray{}}});
+        ASSERT_TRUE(variant);
+        variant->damageTeamType = TeamType::Enemy;
+        variant->metaBoundBox = RectF(-2, -2, 2, 2);
+        variant->selfDamagePoly = PolyF(RectF(-0.5f, -0.125f, 0.5f, 0.125f));
+        std::vector<std::shared_ptr<Monster>> monsters;
+        // Multiple full result words and an incomplete tail. The third pose
+        // misses only after rotation; the first two straddle the world seam.
+        for (EntityId id = 200; id < 331; ++id) {
+            auto monster = (*db)->create_monster(*variant, 1);
+            ASSERT_TRUE(monster);
+            (*monster)->set_position({id % 4 == 0 ? 0.f : id % 4 == 1 ? 2047.75f : 1.f, 1024});
+            ASSERT_TRUE((*world)->add_entity(*monster, id));
+            if (id % 4 == 2)
+                (*monster)->movement_controller().set_rotation(std::numbers::pi_v<float> / 2);
+            monsters.push_back(*monster);
+        }
+        std::vector<EntityId> order;
+        auto collect = [&] {
+            order.clear();
+            return map.for_each_live_in(
+                window,
+                [&](EntityHandle h, auto const&) -> std::expected<void, StarException> {
+                    if (h.id < 200 || h.id % 4 != 2)
+                        order.push_back(h.id);
+                    return {};
+                },
+                EntityMap::Capability::DamageReceiver);
+        };
+        ASSERT_TRUE(collect());
+        ASSERT_EQ(order.size(), 98u);
+        auto result = manager.update(0);
+        ASSERT_TRUE(result) << result.error().what();
+        EXPECT_EQ(wave->hits, order);
+        wave->hits.clear();
+
+        auto a = std::make_shared<TickEntity>(root, trace, TeamType::Enemy);
+        auto b = std::make_shared<TickEntity>(root, trace, TeamType::Enemy);
+        a->center = b->center = {0, 1024};
+        ASSERT_TRUE((*world)->add_entity(a, 102));
+        ASSERT_TRUE((*world)->add_entity(b, 103));
+        ASSERT_TRUE(collect());
+        auto barrier = std::ranges::find_if(order, [](EntityId id) { return id < 200; });
+        ASSERT_NE(barrier, order.end());
+        auto first = *barrier;
+        a->onQuery = b->onQuery = [](EntityId) -> std::expected<void, StarException> {
+            return std::unexpected(EntityException("blocked wave", false));
+        };
+        auto failure = manager.update(1);
+        ASSERT_FALSE(failure);
+        ASSERT_TRUE(failure.error().diagnostic_summary()->entity);
+        EXPECT_EQ(failure.error().diagnostic_summary()->entity->id, first);
+        EXPECT_EQ(trace, (Trace{{Phase::Query, first, 101}}));
+        EXPECT_TRUE(wave->hits.empty());
+
+        // The nested wave sees both custom receivers as allies. In the outer
+        // wave only the native hits before the callback survive the move.
+        trace.clear();
+        a->onQuery = b->onQuery = [&](EntityId) -> std::expected<void, StarException> {
+            a->set_team(EntityDamageTeam(TeamType::Friendly));
+            b->set_team(EntityDamageTeam(TeamType::Friendly));
+            wave->sources.front().damageRepeatGroup = "nested";
+            if (auto nested = manager.update(0); !nested)
+                return nested;
+            for (auto const& monster : monsters)
+                monster->set_position({8, 1024});
+            return {};
+        };
+        std::vector<EntityId> expected;
+        std::ranges::copy_if(order, std::back_inserter(expected),
+                             [](EntityId id) { return id >= 200; });
+        expected.insert(expected.end(), order.begin(), std::next(barrier));
+        result = manager.update(0);
+        ASSERT_TRUE(result) << result.error().what();
+        EXPECT_EQ(trace, (Trace{{Phase::Query, first, 101}}));
+        EXPECT_EQ(wave->hits, expected);
     });
 
 const GameTestRegistration OBJECT_DAMAGE_ACTIVITY(

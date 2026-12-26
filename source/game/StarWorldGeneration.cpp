@@ -2069,7 +2069,7 @@ WorldGenerator::prepare_tiles_(ContentSnapshot const& content, WorldStorage& wor
         return {};
     auto const slotCount = SimulationBatches::partition_count(count, GENERATION_TILE_GRAIN);
     std::array<List<PreparedBaseTile>, SimulationBatches::MAX_PARTITIONS> partitions;
-    auto batches = worldServer_.root().simulation_batches();
+    auto batches = worldServer_.root().simulation_batches().shared_world();
     auto ran = batches.run(count, GENERATION_TILE_GRAIN,
                            [&](std::size_t first, std::size_t last,
                                std::size_t slot) -> std::expected<void, StarException> {
@@ -2193,7 +2193,7 @@ WorldGenerator::collect_micro_dungeon_trials_(WorldTemplate const& worldTemplate
         }
         return {};
     };
-    auto batches = worldServer_.root().simulation_batches();
+    auto batches = worldServer_.root().simulation_batches().shared_world();
     if (auto ran = batches.run(range.count(), GENERATION_TILE_GRAIN, sample); !ran)
         return ran;
     std::size_t total = 0;
@@ -2443,7 +2443,7 @@ WorldGenerator::prepare_sector_(ContentSnapshot const& content, WorldStorage& wo
     auto const& materialDatabase = **materialDatabaseResult;
     auto tileArray = worldStorage.tile_array();
     RectI sectorTiles = tileArray->sector_region(sector);
-    auto batches = worldServer_.root().simulation_batches();
+    auto batches = worldServer_.root().simulation_batches().shared_world();
     auto finalized = finalize_sector_tiles(*worldTemplate, materialDatabase, *tileArray,
                                            sectorTiles, batches, true);
     if (!finalized)
@@ -2483,7 +2483,7 @@ WorldGenerator::prepare_sector_biome_blocks_(ContentSnapshot const& content,
     if (!materialDatabaseResult)
         return std::unexpected(std::move(materialDatabaseResult.error()));
     RectI sectorTiles = tileArray->sector_region(sector);
-    auto batches = worldServer_.root().simulation_batches();
+    auto batches = worldServer_.root().simulation_batches().shared_world();
     return finalize_sector_tiles(*worldTemplate, **materialDatabaseResult, *tileArray, sectorTiles,
                                  batches, false);
 }

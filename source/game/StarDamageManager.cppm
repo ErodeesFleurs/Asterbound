@@ -6,6 +6,7 @@ import star.map;
 import star.hash;
 import star.rect;
 import star.line;
+import star.poly;
 import star.json;
 import star.format;
 
@@ -194,6 +195,10 @@ private:
         StaticList<RectF, 2> boxes;
         std::uint32_t index;
     };
+    struct BodyTest {
+        DamageBodyPose pose;
+        std::uint32_t index;
+    };
     struct CandidateBatch {
         std::optional<RectF> bounds;
         std::uint64_t revision = 0;
@@ -214,6 +219,8 @@ private:
         DamageInbox inbox;
         SmallList<std::uint32_t, 8> intersections;
         std::vector<HitShape> tests;
+        std::vector<BodyTest> bodies;
+        PolyF bodyScratch;
         std::vector<std::uint64_t> hitWords;
         // A shot can emit a swept line and an impact polygon in the same turn.
         List<DamageSource> projectileSources;

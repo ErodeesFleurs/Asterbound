@@ -4,6 +4,7 @@ import std;
 import star.data_stream;
 import star.data_stream_devices;
 import star.data_stream_extra;
+import star.execution;
 import star.id_map;
 import star.json;
 import star.list;
@@ -12,6 +13,8 @@ import star.net_element;
 import star.net_element_basic_fields;
 import star.net_element_containers;
 import star.net_element_float_fields;
+import star.performance;
+import star.simulation_batches;
 import star.stat_collection;
 import star.stat_set;
 import star.status_controller;
@@ -266,6 +269,105 @@ TEST(StatTest, ModifierEditsMatchOrderedRebuildAndScaleOnlyFinalCaps) {
     stats.clear_stat_modifiers();
     ASSERT_NO_FATAL_FAILURE(compare());
     EXPECT_FALSE(stats.is_effective_stat("cap"));
+}
+
+TEST(StatBoundaryTest, SharedModifierFoldPreservesOrderedBitsAndRejectsPartialEdits) {
+    ExecutionRuntime runtime("stat fold", 2);
+    SimulationBatches batches(runtime);
+    auto config = Json::parse(R"({"stats":{"speed":{"baseValue":3}},
+        "resources":{"health":{"maxStat":"cap","deltaStat":"rate"}}})");
+    ASSERT_TRUE(config);
+    auto serial = StatCollection::create(*config);
+    auto pooled = StatCollection::create(*config);
+    ASSERT_TRUE(serial && pooled);
+    auto& reference = **serial;
+    auto& master = **pooled;
+
+    List<StatModifier> wide{StatValueModifier{"cap", 10.f}, StatValueModifier{"old", 1.f},
+                            StatValueModifier{"invulnerable", 1.f}, StatValueModifier{"rate", 4.f}};
+    // Uneven ranges. The low bit of each cancellation depends on list order;
+    // both effective multipliers must run after the ordinary additions.
+    for (unsigned i = 0; i < 257; ++i) {
+        String name(std::to_string(i));
+        wide.emplace_back(StatValueModifier{name, 0x1p24f});
+        wide.emplace_back(StatEffectiveMultiplier{name, 1.125f});
+        wide.emplace_back(StatValueModifier{name, 1.f});
+        wide.emplace_back(StatBaseMultiplier{name, 0.5f});
+        wide.emplace_back(StatValueModifier{name, -0x1p24f});
+        wide.emplace_back(StatEffectiveMultiplier{name, -0.75f});
+        wide.emplace_back(StatValueModifier{name, float(i)});
+        wide.emplace_back(StatValueModifier{name, 0.125f});
+    }
+    wide.emplace_back(StatBaseMultiplier{"speed", 1.5f});
+    wide.emplace_back(StatEffectiveMultiplier{"sign", -1.f});
+    auto expectedId = reference.add_stat_modifier_group(wide);
+    ASSERT_TRUE(expectedId);
+    WorldBudget::Turn turn(runtime.world_budget(), true, {});
+    ASSERT_TRUE(turn);
+    auto saved = std::exchange(performance::gMetricTotals, performance::MetricTotals{});
+    auto id = master.add_stat_modifier_group(wide, batches);
+    auto work = std::exchange(performance::gMetricTotals, std::move(saved));
+    ASSERT_TRUE(id);
+    if (performance::ENABLED)
+        EXPECT_GT(work->values[std::size_t(performance::Metric::BatchHelpers)], 0);
+    for (auto& collection : {std::ref(reference), std::ref(master)}) {
+        ASSERT_TRUE(collection.get().set_resource("health", 7.f));
+        ASSERT_TRUE(collection.get().add_stat_modifier_group(
+            {StatValueModifier{"speed", 1.f}, StatEffectiveMultiplier{"speed", 0.5f}}));
+    }
+    auto compare = [&] {
+        auto names = reference.stat_names();
+        auto actual = master.stat_names();
+        std::ranges::sort(names);
+        std::ranges::sort(actual);
+        ASSERT_EQ(actual, names);
+        for (auto const& name : names) {
+            EXPECT_EQ(std::bit_cast<std::uint32_t>(master.stat(name)),
+                      std::bit_cast<std::uint32_t>(reference.stat(name)))
+                << name.utf8();
+        }
+        EXPECT_EQ(master.resource("health"), reference.resource("health"));
+        EXPECT_EQ(master.invulnerable(), reference.invulnerable());
+    };
+    ASSERT_NO_FATAL_FAILURE(compare());
+    EXPECT_EQ(master.stat("256"), -216.10546875f);
+
+    auto replacement = wide;
+    replacement[0] = StatValueModifier{"cap", 3.f};
+    replacement[1] = StatValueModifier{"new", 9.f};
+    replacement[2] = std::monostate{};
+    replacement[3] = StatValueModifier{"rate", -1.f};
+    replacement.emplace_back(StatValueModifier{"speed", 5.f});
+    ASSERT_TRUE(reference.set_stat_modifier_group(*expectedId, replacement));
+    ASSERT_TRUE(master.set_stat_modifier_group(*id, replacement, batches));
+    ASSERT_NO_FATAL_FAILURE(compare());
+    EXPECT_EQ(master.stat("speed"), 5.25f);
+    EXPECT_FALSE(master.invulnerable());
+    EXPECT_EQ(std::bit_cast<std::uint32_t>(master.resource("health")),
+              std::bit_cast<std::uint32_t>(0x1.0ccccep1f));
+
+    // A dead domain must reject a real fork, but not a one-row edit.
+    ASSERT_TRUE(runtime.finish());
+    auto revision = master.modifier_revision();
+    EXPECT_FALSE(master.set_stat_modifier_group(*id, wide, batches));
+    EXPECT_FALSE(master.add_stat_modifier_group(wide, batches));
+    EXPECT_EQ(master.modifier_revision(), revision);
+    ASSERT_NO_FATAL_FAILURE(compare());
+    master.tick_master(0.5f);
+    reference.tick_master(0.5f);
+    ASSERT_NO_FATAL_FAILURE(compare());
+    // Revisit every name after rollback: a stale queued bit or duplicate
+    // operand in the index would survive a read of the old published values.
+    ASSERT_TRUE(master.set_stat_modifier_group(*id, wide));
+    ASSERT_TRUE(reference.set_stat_modifier_group(*expectedId, wide));
+    ASSERT_NO_FATAL_FAILURE(compare());
+    DataStreamBuffer committed, expected;
+    ASSERT_TRUE(master.net_store(committed, NetCompatibilityRules(2u)));
+    ASSERT_TRUE(reference.net_store(expected, NetCompatibilityRules(2u)));
+    EXPECT_TRUE(std::ranges::equal(committed.span(), expected.span()));
+    ASSERT_TRUE(master.set_stat_modifier_group(*id, {StatValueModifier{"cap", 5.f}}, batches));
+    EXPECT_EQ(master.stat("old"), 0.f);
+    EXPECT_EQ(master.stat("speed"), 2.f);
 }
 
 TEST(StatTest, ResourceDependenciesFollowSwappedRowsAndMissingStats) {

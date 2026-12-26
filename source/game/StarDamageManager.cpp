@@ -46,6 +46,7 @@ import star.monster;
 import star.performance;
 import star.projectile;
 import star.simulation_batches;
+import star.simulation_graph;
 
 import star.line;
 import star.algorithm;
@@ -56,6 +57,47 @@ using CombatWork = performance::MetricTotals::CombatWork;
 inline void account(std::uint64_t CombatWork::* field, std::uint64_t count = 1) {
     if (performance::ENABLED && performance::gMetricTotals)
         performance::gMetricTotals->combat.*field += count;
+}
+
+// Both broad-phase lines and exact body tests write complete words. The owner
+// alone compacts them into candidate indices, in traversal order, after success.
+template <typename Scratch, typename Row>
+std::expected<void, StarException>
+select_batch(SimulationBatches batches, std::size_t grain, std::vector<Row> const& rows,
+             std::vector<std::uint64_t>& words, auto test, auto accept) {
+    enum class Job { Intersect, Compact, Count };
+    using R = TickResource;
+    using G = SystemGraph<Job>;
+    static constexpr G PIPELINE{{Job::Intersect, 0, RESOURCES<R::CombatInputs>,
+                                 RESOURCES<R::CombatResults>, SystemThread::Worker},
+                                {Job::Compact, G::bit(Job::Intersect), RESOURCES<R::CombatResults>,
+                                 RESOURCES<R::Damage>}};
+    constexpr std::size_t WIDTH = 64;
+    words.resize((rows.size() + WIDTH - 1) / WIDTH);
+    auto intersect = [&](std::size_t first, std::size_t last,
+                         std::size_t) -> std::expected<void, StarException> {
+        Scratch scratch;
+        for (auto w = first; w < last; ++w) {
+            auto begin = w * WIDTH;
+            auto end = std::min(begin + WIDTH, rows.size());
+            std::uint64_t hits = 0;
+            for (auto i = begin; i < end; ++i)
+                if (test(scratch, rows[i]))
+                    hits |= std::uint64_t{1} << (i - begin);
+            words[w] = hits;
+        }
+        return {};
+    };
+    auto shared = batches.shared_world();
+    return PIPELINE.run(shared, [&](Job job) -> std::expected<void, StarException> {
+        if (job == Job::Intersect)
+            return shared.run_balanced(words.size(), std::max<std::size_t>(grain / WIDTH, 1),
+                                       intersect);
+        for (std::size_t w = 0; w < words.size(); ++w)
+            for (auto bits = words[w]; bits; bits &= bits - 1)
+                accept(rows[w * WIDTH + std::countr_zero(bits)].index);
+        return {};
+    });
 }
 
 std::string_view damage_type_name(DamageType type) {
@@ -582,33 +624,12 @@ std::expected<void, StarException> DamageManager::select_line_(StaticList<Line2F
         [&](std::uint32_t index, auto&& boxes) { tests.emplace_back(std::move(boxes), index); });
     if (!staged)
         return staged;
-    // Assign whole words to workers. Compact only the set bits in traversal
-    // order after joining; indices still address the original live snapshot.
-    auto& words = buffer.hitWords;
-    constexpr std::size_t WIDTH = 64;
-    words.resize((tests.size() + WIDTH - 1) / WIDTH);
-    auto ran = batches.run(words.size(), grain / WIDTH,
-                           [&](std::size_t first, std::size_t last,
-                               std::size_t) -> std::expected<void, StarException> {
-                               LineBatch batch;
-                               for (auto w = first; w < last; ++w) {
-                                   auto begin = w * WIDTH;
-                                   auto end = std::min(begin + WIDTH, tests.size());
-                                   std::uint64_t hits = 0;
-                                   for (auto i = begin; i < end; ++i)
-                                       if (batch.test(lines, tests[i].boxes))
-                                           hits |= std::uint64_t{1} << (i - begin);
-                                   words[w] = hits;
-                               }
-                               return {};
-                           });
-    if (!ran)
-        return ran;
-    for (std::size_t w = 0; w < words.size(); ++w)
-        for (auto bits = words[w]; bits; bits &= bits - 1)
-            intersections.emplace_back(tests[w * WIDTH + std::countr_zero(bits)].index);
+    auto result = select_batch<LineBatch>(
+        batches, grain, tests, buffer.hitWords,
+        [&](LineBatch& batch, HitShape const& row) { return batch.test(lines, row.boxes); },
+        [&](std::uint32_t index) { intersections.emplace_back(index); });
     tests.clear();
-    return {};
+    return result;
 }
 
 std::expected<void, StarException> DamageManager::prepare_shapes_(DamageSource const& source,
@@ -690,6 +711,29 @@ std::expected<void, StarException> DamageManager::query_hit_(DamageSource const&
     auto const sourceId = source.sourceEntityId;
     bool const rayCheck = source.rayCheck;
     std::optional<WorldGeometry::PolygonBatch> shapes;
+    constexpr std::size_t BODY_GRAIN = 64;
+    SimulationBatches batches;
+    auto& bodies = buffer.bodies;
+    auto intersects = [&](PolyF& scratch, BodyTest const& row) {
+        row.pose.transform(scratch);
+        return shapes->intersects(scratch);
+    };
+    auto accept = [&](std::uint32_t index) { buffer.inbox.hits.emplace_back(index, HitType::Hit); };
+    auto flush = [&]() -> std::expected<void, StarException> {
+        // Ineligible targets and callback barriers can leave a short run even
+        // inside a dense window. Keep it local and reuse the scalar polygon.
+        std::expected<void, StarException> result;
+        if (batches.parallel(bodies.size(), BODY_GRAIN)) {
+            result = select_batch<PolyF>(batches, BODY_GRAIN, bodies, buffer.hitWords, intersects,
+                                         accept);
+        } else {
+            for (auto const& row : bodies)
+                if (intersects(buffer.bodyScratch, row))
+                    accept(row.index);
+        }
+        bodies.clear();
+        return result;
+    };
 
     // The outer traversal pins storage, not membership. Even re-registering the
     // same object with the same ID invalidates an earlier candidate.
@@ -754,24 +798,32 @@ std::expected<void, StarException> DamageManager::query_hit_(DamageSource const&
         if (!binding)
             continue;
         auto receiver = binding->get();
+        bool const nativeBody = polygon && !rayCheck && receiver.monster;
+        // Finish the current borrow before a permission check or virtual query
+        // can re-enter, move a later body, change teams or replace a receiver.
+        if ((!nativeBody || receiver.tile) && !bodies.empty())
+            if (auto result = flush(); !result)
+                return result;
         if (connectionId_ == SERVER_CONNECTION_ID && receiver.tile &&
             !world.has_world_permission(WorldPermissionType::Build))
             continue;
         account(&CombatWork::eligible);
-        // Only the translated attack is shared. Shield queries, rays and
-        // custom hosts are ordered barriers; a callback may change any later
-        // body, including immunity or the entity occupying a numeric ID.
-        if (polygon && !rayCheck && receiver.monster) {
+        if (nativeBody) {
             auto& monster = receiver.monster->get();
             if (!monster.can_receive_hit())
                 continue;
             if (!shapes) {
                 shapes.emplace(world.geometry(), std::get<PolyF>(source.damageArea));
                 account(&CombatWork::batches);
+                if (count - i >= 2 * BODY_GRAIN)
+                    batches = SimulationBatches(world.services().execution);
             }
             account(&CombatWork::bodies);
-            if (shapes->intersects(monster.damage_body()))
-                buffer.inbox.hits.emplace_back(index, HitType::Hit);
+            if (batches.parallel(count, BODY_GRAIN)) {
+                bodies.emplace_back(monster.prepare_damage_body(), index);
+            } else if (intersects(buffer.bodyScratch, {monster.prepare_damage_body(), index})) {
+                accept(index);
+            }
         } else {
             account(&CombatWork::queries);
             auto hit = damage_callback(target, "queryHit", [&] { return query(candidate); });
@@ -781,6 +833,9 @@ std::expected<void, StarException> DamageManager::query_hit_(DamageSource const&
                 buffer.inbox.hits.emplace_back(index, **hit);
         }
     }
+    if (!bodies.empty())
+        if (auto result = flush(); !result)
+            return result;
     account(&CombatWork::hits, buffer.inbox.hits.size());
     return {};
 }

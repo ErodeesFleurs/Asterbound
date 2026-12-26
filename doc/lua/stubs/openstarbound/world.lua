@@ -47,6 +47,14 @@ function world.name() end
 ---@return boolean
 function world.rectTileSupported(bounds, liquidLimit) end
 
+--- Test a local footprint for support and a clear line from each position to the target.
+---@param bounds RectF
+---@param positions Vec2F[] Maximum 4096 positions.
+---@param target Vec2F
+---@param liquidLimit? number
+---@return boolean[]
+function world.supportedTilePositions(bounds, positions, target, liquidLimit) end
+
 --- Counts world.entityQuery matches without building the ID list. Same option writes and ordering effects.
 --- Runs all eligible callScript callbacks before testing each candidate's final geometry.
 ---@param position Vec2F
@@ -54,6 +62,14 @@ function world.rectTileSupported(bounds, liquidLimit) end
 ---@param options? table
 ---@return integer
 function world.entityQueryCount(position, positionOrRadius, options) end
+
+--- Call notify in query order with the same table. Counts matches, not deliveries.
+---@param position Vec2F
+---@param radius number
+---@param includedTypes string[]|nil
+---@param notification table
+---@return integer
+function world.notifyEntities(position, radius, includedTypes, notification) end
 
 --- Local copies in input order; false for missing entities. Maximum 4096 IDs.
 ---@param ids EntityId[]

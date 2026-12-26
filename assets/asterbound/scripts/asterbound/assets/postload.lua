@@ -44,7 +44,8 @@ patchVanilla(
       __asterboundNpc = {
         exists = world.entityExists, position = world.entityPosition, magnitude = world.magnitude,
         origin = entity.position, sight = entity.entityInSight, track = entity.targetSight,
-        query = world.entityQuery, queryCount = world.entityQueryCount
+        query = world.entityQuery, queryCount = world.entityQueryCount, notify = world.notifyEntities,
+        isNpc = world.isNpc, team = entity.damageTeam
       }
     end]]),
   1,
@@ -65,7 +66,7 @@ local function monsterBindings(script)
     fast.valid, fast.sight = entity.isValidTarget, entity.entityInSight
     fast.exists, fast.position = world.entityExists, world.entityPosition
     fast.magnitude, fast.query = world.magnitude, world.entityQuery
-    fast.id, fast.queryCount = entity.id, world.entityQueryCount
+    fast.id, fast.queryCount, fast.notify = entity.id, world.entityQueryCount, world.notifyEntities
   else
     __asterboundBehavior = nil
   end]])
@@ -179,22 +180,40 @@ patchVanilla("/scripts/actions/npc.lua", 10414, 0x90853cdeeab314ba,
       "world%.entityQuery%(entity%.position%(%), args%.trackingRange,",
       [[local query = world.entityQuery
     if fast and query == fast.query and world.entityQueryCount == fast.queryCount then
+      if fast.notify and world.notifyEntities == fast.notify and type(args) == "table"
+         and type(rawget(args, "trackingRange")) == "number" then
+        world.notifyEntities(entity.position(), args.trackingRange, {"npc"}, notification)
+        return
+      end
       query = fast.queryCount
     end
     query(entity.position(), args.trackingRange,]])
-    if count == 1 then return result end
+    if count ~= 1 then return end
+    -- Only reuse a team inside one predicate, with no intervening Lua calls.
+    -- A subsequent notification or setDamageTeam must see live faction data.
+    local filtered, matches = result:gsub("if world%.isNpc%(entityId%) then",
+      [[%0
+      if fast and entity.damageTeam == fast.team and world.isNpc == fast.isNpc then
+        local team = entity.damageTeam()
+        return team.type == "pvp" or team.team ~= 1 or not world.isNpc(entityId, team.team)
+      end]])
+    if matches == 1 then return filtered end
   end
 )
 
--- notify has side effects on every candidate, including those outside the
--- final circle. Count accepted results without manufacturing the ID array.
+-- Keep the shared notification table and the full broad-phase dispatch. The
+-- positional form avoids manufacturing options, an arguments array and IDs.
 patchVanilla("/scripts/actions/notification.lua", 1301, 0x9c79381dd813cf01,
-  'local notified = world%.entityQuery%(args%.position, args%.range, (%b{})%)%s+if #notified > 0 then',
-  [[local options = %1
+  'local notified = world%.entityQuery%(args%.position, args%.range, %b{}%)%s+if #notified > 0 then',
+  [[local types = args.entityTypes
   local fast = __asterboundTargetConfig and __asterboundBehavior or __asterboundNpc
-  if fast and world.entityQuery == fast.query and world.entityQueryCount == fast.queryCount then
-    return world.entityQueryCount(args.position, args.range, options) > 0
+  local count = fast and world.entityQuery == fast.query and world.entityQueryCount == fast.queryCount
+  if count and fast.notify and world.notifyEntities == fast.notify and type(args) == "table"
+     and type(rawget(args, "range")) == "number" then
+    return world.notifyEntities(args.position, args.range, types, notification) > 0
   end
+  local options = {includedTypes = types, callScript = "notify", callScriptArgs = {notification}}
+  if count then return world.entityQueryCount(args.position, args.range, options) > 0 end
   if #world.entityQuery(args.position, args.range, options) > 0 then]],
   1,
   function(script)
@@ -205,7 +224,7 @@ if fast then
   local broadcast = broadcastNotification
   fast[broadcast] = function(args)
     if __asterboundTargetConfig and entity.id == fast.id and world.entityQuery == fast.query
-       and world.entityQueryCount == fast.queryCount then
+       and world.entityQueryCount == fast.queryCount and world.notifyEntities == fast.notify then
       return broadcast(args)
     end
   end
@@ -303,17 +322,35 @@ patchVanilla(
   "(for y=groundLine%[1%]%[2%], groundPoint%[2%], %-1 do%s+)y = math%.floor%(y%)",
   "%1local y = math.floor(y)"
 )
+
+-- Record vanilla helper identities at require time. A provider override or
+-- a later Lua replacement must still receive every individual point.
+patchVanilla("/scripts/rect.lua", 3477, 0x4d005b7d2e29e040, "$", [[
+
+local geometry = rawget(_ENV, "__asterboundCoordinatorGeometry")
+if geometry then geometry.translate = rect.translate end
+]])
+patchVanilla("/scripts/vec2.lua", 3405, 0x9c85d55286e80015, "$", [[
+
+local geometry = rawget(_ENV, "__asterboundCoordinatorGeometry")
+if geometry then geometry.add = vec2.add end
+]])
 patchVanilla("/stagehands/coordinator.lua", 4881, 0xf0bb59cd95dc99e2, "function init%(%)",
   bindAtInit([[    local scripts = config.getParameter("scripts")
     if scripts and #scripts == 2 and scripts[1] == "/stagehands/coordinator.lua"
        and scripts[2] == "/scripts/behavior.lua" then
       __asterboundCoordinator = {
         sort = table.sort, magnitude = world.magnitude, position = world.entityPosition,
-        debugPoint = world.debugPoint, line = world.lineTileCollision
+        debugPoint = world.debugPoint, line = world.lineTileCollision,
+        supported = world.rectTileSupported, samples = world.supportedTilePositions,
+        geometry = __asterboundCoordinatorGeometry, insert = table.insert,
+        ceil = math.ceil, min = math.min, cos = math.cos, asin = math.asin, abs = math.abs
       }
     end]]),
   1,
-  rememberInit
+  function(script)
+    return "__asterboundCoordinatorGeometry = {}\n" .. rememberInit(script)
+  end
 )
 
 patchVanilla(
@@ -334,9 +371,45 @@ patchVanilla(
 end]])
     if matches ~= 1 then return end
 
+    -- Keep the original Lua trigonometry, fractional alignment and duplicates.
+    -- One ring has at most 104 samples. Consume its mask in encounter order
+    -- before reusing the scratch array for the next (possibly smaller) ring.
+    local rings, ringCount = result:gsub("local range = maxRange", [[%0
+  local fast = rawget(_ENV, "__asterboundCoordinator")
+  local samples
+  if fast and fast.samples and world.supportedTilePositions == fast.samples
+     and world.rectTileSupported == fast.supported and world.lineTileCollision == fast.line
+     and world.debugPoint == fast.debugPoint and table.insert == fast.insert
+     and math.min == fast.min and math.ceil == fast.ceil and math.cos == fast.cos
+     and math.asin == fast.asin and fast.geometry.translate and fast.geometry.add
+     and rect.translate == fast.geometry.translate and vec2.add == fast.geometry.add
+     and validAttackPosition == vanillaPoint and attackPositionsInRange == vanillaScan
+     and getmetatable(center) == nil and getmetatable(self.npcBounds) == nil then
+    samples = {}
+  end]])
+    if ringCount ~= 1 then return end
+    local collected, points = rings:gsub("if validAttackPosition%(position, self%.npcBounds, true%)",
+      [[if samples then
+            samples[#samples + 1] = position
+          else%0]])
+    if points ~= 1 then return end
+    local batched, batches = collected:gsub("range = range %- 1", [[if samples and #samples > 0 then
+      local mask = world.supportedTilePositions(self.npcBounds, samples, vec2.add(center, {0, -1}), 0.1)
+      for i = 1, #samples do
+        local point = samples[i]
+        if mask[i] then
+          world.debugPoint(point, "green")
+          table.insert(positions, point)
+        end
+        samples[i] = nil
+      end
+    end
+    %0]])
+    if batches ~= 1 then return end
+
     -- npcCombat is called through runFunction. Keep Lua's exact sort and
     -- tie order, but sample each wrapped key once per member, not per comparison.
-    local sorted, sorts = result:gsub("table%.sort%(rangedPositions, function%(a,b%).-end%)",
+    local sorted, sorts = batched:gsub("table%.sort%(rangedPositions, function%(a,b%).-end%)",
       [[local fast = rawget(_ENV, "__asterboundCoordinator")
         if fast and table.sort == fast.sort and world.magnitude == fast.magnitude
            and world.entityPosition == fast.position and world.debugPoint == fast.debugPoint
@@ -353,10 +426,35 @@ end]])
         else
           %0
         end]])
-    if sorts == 1 then
-      return "local vanillaScan, vanillaPoint\n" .. sorted ..
-        "\nvanillaScan, vanillaPoint = attackPositionsInRange, validAttackPosition\n"
-    end
+    if sorts ~= 1 then return end
+    -- Melee uses two different wrapped keys. Keep the half-tile comparison
+    -- inside table.sort (it is not equivalent to sorting by a tuple).
+    local melee, meleeSorts = sorted:gsub("table%.sort%(validPositions, function%(a,b%).-end%)",
+      [[local fast = rawget(_ENV, "__asterboundCoordinator")
+      if fast and npcPosition and #validPositions > 2 and table.sort == fast.sort
+         and math.abs == fast.abs and world.magnitude == fast.magnitude
+         and world.entityPosition == fast.position and world.debugPoint == fast.debugPoint
+         and attackPositionsAlongGround == vanillaGround and findGroundAttackPosition == vanillaFind
+         and validAttackPosition == vanillaPoint and fast.geometry.add == vec2.add then
+        local goal, member = {}, {}
+        for i = 1, #validPositions do
+          local p = validPositions[i]
+          goal[p] = world.magnitude(targetPosition, p)
+          member[p] = world.magnitude(npcPosition, p)
+        end
+        table.sort(validPositions, function(a,b)
+          if math.abs(goal[a] - goal[b]) < 0.5 then return member[a] < member[b] end
+          return goal[a] < goal[b]
+        end)
+      else
+        %0
+      end]])
+    if meleeSorts ~= 1 then return end
+    return "local vanillaScan, vanillaPoint, vanillaGround, vanillaFind\n" .. melee .. [[
+
+vanillaScan, vanillaPoint = attackPositionsInRange, validAttackPosition
+vanillaGround, vanillaFind = attackPositionsAlongGround, findGroundAttackPosition
+]]
   end
 )
 

@@ -9,6 +9,7 @@ import star.strong_typedef;
 import star.data_stream;
 import star.id_map;
 import star.status_types;
+import star.simulation_batches;
 
 namespace Star {
 
@@ -63,19 +64,26 @@ public:
     [[nodiscard]] std::expected<List<StatModifier>, StarException>
     stat_modifier_group(StatModifierGroupId groupId) const;
 
+    // The owner can use this upper bound before materializing a persistent
+    // category. The actual fork also requires enough independent stat names.
+    static constexpr bool large_group(std::size_t count) {
+        return count >= 2 * MODIFIER_GRAIN;
+    }
     [[nodiscard]] std::expected<StatModifierGroupId, StarException>
-    add_stat_modifier_group(List<StatModifier> modifiers = {});
+    add_stat_modifier_group(List<StatModifier> modifiers = {}, SimulationBatches const& batches = {});
     [[nodiscard]] std::expected<void, StarException>
     add_stat_modifier_group(StatModifierGroupId groupId, List<StatModifier> modifiers);
     template <stat_modifier_list Modifiers = List<StatModifier>>
     [[nodiscard]] std::expected<bool, StarException>
-    set_stat_modifier_group(StatModifierGroupId groupId, Modifiers&& modifiers) {
+    set_stat_modifier_group(StatModifierGroupId groupId, Modifiers&& modifiers,
+                            SimulationBatches const& batches = {}) {
         auto group = statModifierGroups_.get(groupId);
         if (!group)
             return std::unexpected(std::move(group.error()));
         if (group->get() == modifiers)
             return false;
-        change_modifiers_(groupId, group->get(), modifiers);
+        if (auto result = change_modifiers_(groupId, group->get(), modifiers, batches); !result)
+            return std::unexpected(std::move(result.error()));
         group->get() = std::forward<Modifiers>(modifiers);
         return true;
     }
@@ -223,8 +231,13 @@ private:
     [[nodiscard]] std::expected<bool, StarException>
     consume_resource_value_(String const& resourceName, float amount, bool allowOverConsume);
 
-    void change_modifiers_(StatModifierGroupId group, List<StatModifier> const& before,
-                           List<StatModifier> const& after);
+    static constexpr std::size_t MODIFIER_GRAIN = 1024;
+    [[nodiscard]] std::expected<void, StarException>
+    change_modifiers_(StatModifierGroupId group, List<StatModifier> const& before,
+                      List<StatModifier> const& after, SimulationBatches const& batches);
+    [[nodiscard]] std::expected<void, StarException>
+    fold_changed_(ChangedStats const& changed, SimulationBatches batches, std::size_t grain);
+    static float fold_stat_(std::span<ModifierInput const> inputs, float initial);
     void index_modifiers_(ChangedStats& changed, StatModifierGroupId group,
                           List<StatModifier> const& modifiers, bool adding);
     void recompute_changed_(ChangedStats const& changed);

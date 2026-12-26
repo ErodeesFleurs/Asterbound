@@ -3,6 +3,11 @@
 import std;
 import star.format;
 import star.game_test;
+import star.entity_map;
+import star.projectile;
+import star.projectile_database;
+import star.simulation_batches;
+import star.execution;
 import star.root;
 import star.file;
 import star.algorithm;
@@ -463,4 +468,61 @@ const GameTestRegistration MOVEMENT_TERRAIN_CONTACT_PRESERVES_POSITION_AND_VELOC
         controller->set_velocity({10, 0});
         fixture.check(!controller->tick_master(1.0f / 60),
                       "reject unrepresentable movement substep count");
+
+        // Alternate seam contacts with single-cell contacts. Changing one
+        // side of the wall between sweeps invalidates only the affected patch.
+        // Detached shots see the same live world without a staged solution.
+        auto database = root.content().get<ProjectileDatabase>();
+        ASSERT_TRUE(database);
+        auto config = Json::parse(R"({
+            "scripts":[], "periodicActions":[], "actionOnCollide":[], "actionOnHit":[],
+            "timeToLive":10, "onlyHitTerrain":true, "acceleration":0, "bounces":-1,
+            "movementSettings":{
+                "collisionEnabled":true, "gravityEnabled":false, "frictionEnabled":false,
+                "stickyCollision":false, "bounceFactor":1, "stopOnFirstBounce":true,
+                "maxMovementPerStep":0, "maximumCorrection":0.2,
+                "enableSurfaceSlopeCorrection":false,
+                "collisionPoly":[[-0.125,-0.125],[0.125,-0.125],[0.125,0.125],[-0.125,0.125]]
+            }
+        })");
+        ASSERT_TRUE(config);
+        EntityMap map({2048, 2048}, 1, 2048);
+        std::vector<std::shared_ptr<Projectile>> shots;
+        auto release = make_scope_exit([&] {
+            for (auto const& shot : shots) {
+                map.remove_entity(shot->entity_id());
+                EXPECT_TRUE(shot->uninit());
+            }
+        });
+        for (unsigned i = 0; i < 1027; ++i) {
+            auto shot = (*database)->create_projectile("grenade", *config);
+            ASSERT_TRUE(shot);
+            (*shot)->set_initial_position(Vec2F(origin) + Vec2F(7.5f, i % 2 ? 7.f : 4.5f));
+            (*shot)->set_initial_velocity({15, 0});
+            ASSERT_TRUE((*shot)->init(*world, EntityId(i + 1), EntityMode::Master));
+            shots.push_back(*shot);
+            if (i >= 2)
+                ASSERT_TRUE(map.add_entity(*shot));
+        }
+        ExecutionRuntime runtime("terrain patches", 4);
+        std::pmr::vector<EntityHandle> removals;
+        constexpr float DT = 1.f / 60;
+        EntityMap::MotionUpdate turn{DT, SimulationBatches(runtime), world->geometry(), {},
+                                     std::ref(removals)};
+        for (unsigned tick = 1; tick <= 2; ++tick) {
+            if (tick == 2)
+                ASSERT_TRUE(place(origin + Vec2I(7, 4), TileCollisionOverride::Block));
+            ASSERT_TRUE(shots[0]->update(DT, tick));
+            ASSERT_TRUE(shots[1]->update(DT, tick));
+            ASSERT_TRUE(map.update_by_type({}, turn));
+            EXPECT_TRUE(removals.empty());
+            for (std::size_t i = 2; i < shots.size(); ++i) {
+                EXPECT_EQ(shots[i]->position(), shots[i % 2]->position()) << i;
+                EXPECT_EQ(shots[i]->velocity(), shots[i % 2]->velocity()) << i;
+                EXPECT_EQ(shots[i]->movement_controller().is_collision_stuck(),
+                          shots[i % 2]->movement_controller().is_collision_stuck()) << i;
+            }
+        }
+        EXPECT_LT(shots[1]->velocity()[0], 0.f);
+        EXPECT_TRUE(runtime.finish());
     });

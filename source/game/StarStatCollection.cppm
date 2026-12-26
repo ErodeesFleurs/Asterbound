@@ -11,6 +11,7 @@ import star.id_map;
 import star.status_types;
 
 import star.stat_set;
+import star.simulation_batches;
 
 import star.net_element_basic_fields;
 import star.net_element_float_fields;
@@ -85,11 +86,13 @@ public:
     modify_resource_percentage(String const& resourceName, float resourcePercentage);
 
     [[nodiscard]] std::expected<StatModifierGroupId, StarException>
-    add_stat_modifier_group(List<StatModifier> modifiers = {});
+    add_stat_modifier_group(List<StatModifier> modifiers = {}, SimulationBatches const& batches = {});
     template <stat_modifier_list Modifiers = List<StatModifier>>
     [[nodiscard]] std::expected<void, StarException>
-    set_stat_modifier_group(StatModifierGroupId groupId, Modifiers&& modifiers) {
-        auto changed = stats_.set_stat_modifier_group(groupId, std::forward<Modifiers>(modifiers));
+    set_stat_modifier_group(StatModifierGroupId groupId, Modifiers&& modifiers,
+                            SimulationBatches const& batches = {}) {
+        auto changed =
+            stats_.set_stat_modifier_group(groupId, std::forward<Modifiers>(modifiers), batches);
         if (!changed)
             return std::unexpected(std::move(changed.error()));
         if (*changed)

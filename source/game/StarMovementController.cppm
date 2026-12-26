@@ -295,15 +295,8 @@ private:
     friend class EntityMap;
     [[nodiscard]] std::expected<void, StarException> initialize_net_fields_();
 
-    struct CollisionResult {
-        Vec2F movement;
-        Vec2F correction;
-        std::optional<MovingCollisionId> surfaceMovingCollisionId;
-        bool isStuck = false;
-        bool onGround = false;
-        Vec2F groundSlope;
-        CollisionKind collisionKind = CollisionKind::Null;
-    };
+    using CollisionResult = MotionStorage::CollisionResult;
+    using CollisionPoly = MotionStorage::CollisionPoly;
 
     struct CollisionSeparation {
         Vec2F correction;
@@ -312,46 +305,31 @@ private:
         CollisionKind collisionKind = CollisionKind::Null;
     };
 
-    struct CollisionPoly {
-        PolyF poly;
-        RectF polyBounds;
-        Vec2F sortPosition;
-        std::optional<MovingCollisionId> movingCollisionId;
-        CollisionKind collisionKind = CollisionKind::Null;
-        float sortDistance;
-    };
-
     // Borrowed only during a synchronous solve, after the live world query.
     // No pose or candidate is valid across calls; only vertex capacity survives.
     struct CollisionWorkspace {
         PolyF checkBody;
         PolyF scratch;
     };
-    CollisionWorkspace collisionWorkspace_;
 
-    // A singleton terrain island has no shared dynamic member. Its solution
-    // is speculative until the owner repeats the live candidate query.
-    struct TerrainIsland {
-        PolyF body;
-        CollisionPoly terrain;
-        Vec2F movement;
-        float dt;
-        float correction;
-        std::optional<CollisionResult> result;
-    };
-    std::unique_ptr<TerrainIsland> island_;
-    void solve_island_(Vec2F movement, float dt);
+    // Small static patches, including a pair straddling a terrain seam.
+    // Moving surfaces, platforms and slope correction remain owner-only.
+    static constexpr std::size_t ISLAND_LIMIT = 4;
+    static constexpr std::size_t ISLAND_GRAIN = 64;
+    static void gather_islands_(MotionStorage& storage);
+    [[nodiscard]] static std::expected<void, StarException>
+    solve_islands_(MotionStorage& storage, SimulationBatches batches);
     std::optional<CollisionResult> take_island_(PolyF const& body, Vec2F movement, float dt,
                                                 float correction);
 
     static CollisionKind max_or_null_collision_(CollisionKind a, CollisionKind b);
     [[nodiscard]] static std::expected<CollisionResult, StarException>
-    collision_move_(List<CollisionPoly>& collisionPolys, PolyF const& body, Vec2F const& movement,
-                    bool ignorePlatforms, bool enableSurfaceSlopeCorrection,
+    collision_move_(std::span<CollisionPoly> collisionPolys, PolyF const& body,
+                    Vec2F const& movement, bool ignorePlatforms, bool enableSurfaceSlopeCorrection,
                     float maximumCorrection, float maximumPlatformCorrection, Vec2F sortCenter,
                     float dt, SimulationBatches const& batches, CollisionWorkspace& workspace);
     [[nodiscard]] static std::expected<CollisionSeparation, StarException>
-    collision_separate_(List<CollisionPoly> const& collisionPolys, PolyF const& poly,
+    collision_separate_(std::span<CollisionPoly const> collisionPolys, PolyF const& poly,
                         bool ignorePlatforms, float maximumPlatformCorrection, bool upward,
                         float separationTolerance, PolyF& scratch,
                         SimulationBatches const& batches);
@@ -370,9 +348,33 @@ private:
     std::variant<MovementParameters, std::shared_ptr<MovementParameters const>> parameters_;
     Root& root_;
 
+    // Keep the owner-side commit state together, out of the collision scratch
+    // and replication adapters. Wire order is set by initialize_net_fields_.
     std::optional<std::reference_wrapper<World>> world_;
+    float timeStep_;
+    bool resting_;
+    bool appliedForceRegion_ = false;
+    int restTicks_;
+    Vec2F surfaceMovingCollisionPosition_;
 
-    Set<EntityId> ignorePhysicsEntities_;
+    // Last committed medium and contact geometry. The grounded bit stays in
+    // MotionRow; gravity is sampled at the live position, never carried over.
+    struct Environment {
+        LiquidLevel liquid;
+        Vec2F correction;
+        Vec2F slope;
+        Vec2F surfaceVelocity;
+
+        [[nodiscard]] std::expected<void, StarException>
+        sample_liquid(World& world, Vec2F const& pos, RectF const& bounds);
+        void begin_integration() {
+            correction = {};
+            slope = {1, 0};
+        }
+        Vec2F gravity_delta(float gravity, float dt, bool grounded, float sliding) const;
+        Vec2F apply_drag(Vec2F velocity, MovementParameters const& params, float mass, float dt,
+                         bool grounded, std::optional<float> staged) const;
+    } environment_;
 
     mutable MotionRow motion_;
     template <MotionScalar field>
@@ -395,38 +397,13 @@ private:
     NetElementData<std::optional<float>> stickingDirection_;
     Flag<MotionFlag::Grounded> onGround_{MotionRow::Flag<MotionFlag::Grounded>{motion_}};
     Flag<MotionFlag::ZeroG> zeroG_{MotionRow::Flag<MotionFlag::ZeroG>{motion_}};
-
-    // Last committed medium and contact geometry. The grounded bit stays in
-    // MotionRow; gravity is sampled at the live position, never carried over.
-    struct Environment {
-        LiquidLevel liquid;
-        Vec2F correction;
-        Vec2F slope;
-        Vec2F surfaceVelocity;
-
-        [[nodiscard]] std::expected<void, StarException>
-        sample_liquid(World& world, Vec2F const& pos, RectF const& bounds);
-        void begin_integration() {
-            correction = {};
-            slope = {1, 0};
-        }
-        Vec2F gravity_delta(float gravity, float dt, bool grounded, float sliding) const;
-        Vec2F apply_drag(Vec2F velocity, MovementParameters const& params, float mass, float dt,
-                         bool grounded, std::optional<float> staged) const;
-    } environment_;
-
     NetElementData<std::optional<MovingCollisionId>> surfaceMovingCollision_;
     NetElementFloat xRelativeSurfaceMovingCollisionPosition_;
     NetElementFloat yRelativeSurfaceMovingCollisionPosition_;
-
-    bool appliedForceRegion_ = false;
-    Vec2F surfaceMovingCollisionPosition_;
-
-    bool resting_;
-    int restTicks_;
-    float timeStep_;
     std::uint64_t presentationEpoch_ = 0;
 
+    Set<EntityId> ignorePhysicsEntities_;
+    CollisionWorkspace collisionWorkspace_;
     List<CollisionPoly> workingCollisions_;
     List<PolyF> collisionBuffers_;
 };

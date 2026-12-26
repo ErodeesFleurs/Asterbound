@@ -634,10 +634,13 @@ std::expected<std::optional<PolyF>, StarException> Monster::hit_poly() const {
     return damage_body();
 }
 
+DamageBodyPose Monster::prepare_damage_body() const& {
+    return {std::cref(monsterVariant_.selfDamagePoly), movementController_->rotation(), position()};
+}
+
 PolyF Monster::damage_body() const {
-    PolyF hitBody = monsterVariant_.selfDamagePoly;
-    hitBody.rotate(movementController_->rotation());
-    hitBody.translate(position());
+    PolyF hitBody;
+    prepare_damage_body().transform(hitBody);
     return hitBody;
 }
 

@@ -1081,6 +1081,34 @@ const GameTestRegistration
                                  EXPECT_EQ(finalIndex->content, Json(JsonObject{}));
                              });
 
+void attach_guest_replica(Root& root, WorldServerThread& thread, ConnectionId guest, Vec2F position,
+                          EntityId id, std::shared_ptr<Entity>& replica) {
+    auto factory = root.content().get<PlayerFactory>();
+    ASSERT_TRUE(factory) << factory.error().what();
+    auto player = (*factory)->create();
+    ASSERT_TRUE(player) << player.error().what();
+    ASSERT_TRUE((*player)->finalize_creation());
+    ASSERT_TRUE((*player)->move_to(position));
+    auto store = (*player)->net_store({});
+    ASSERT_TRUE(store) << store.error().what();
+    auto state = (*player)->write_net_state(0, {});
+    ASSERT_TRUE(state) << state.error().what();
+    auto create = std::make_shared<EntityCreatePacket>(EntityType::Player, std::move(*store),
+                                                       std::move(state->first), id);
+    auto attached = thread.execute_action(
+        [&](WorldServerThread&, WorldServer& world) -> std::expected<void, StarException> {
+            if (auto received =
+                    world.handle_incoming_packets(guest,
+                                                  {std::make_shared<WorldStartAcknowledgePacket>(),
+                                                   create});
+                !received)
+                return received;
+            replica = world.entity(id);
+            return world.set_property("shipDeparture", Json(42));
+        });
+    ASSERT_TRUE(attached) << attached.error().what();
+}
+
 const GameTestRegistration SHIP_OWNER_DEPARTURE(
     "ContextSession", "ShipOwnerExportsLiveWorldBeforeGuestDetaches", [](GameTest& fixture) {
         using Access = UniverseServerPersistenceTestAccess;
@@ -1103,26 +1131,10 @@ const GameTestRegistration SHIP_OWNER_DEPARTURE(
         Vec2F const position{1024, 1024};
         ASSERT_EQ(thread.add_client(guest->id, SpawnTargetPosition(position), true), true);
         Access::context(server, guest->id)->set_player_world(*ship);
-        auto player = root.content().get<PlayerFactory>().value()->create().value();
-        ASSERT_TRUE(player->finalize_creation());
-        ASSERT_TRUE(player->move_to(position));
         auto id = connection_entity_space(guest->id).value().first;
-        auto create =
-            std::make_shared<EntityCreatePacket>(EntityType::Player, player->net_store({}).value(),
-                                                 player->write_net_state(0, {}).value().first, id);
         std::shared_ptr<Entity> replica;
-        auto attached = thread.execute_action([&](WorldServerThread&, WorldServer& world)
-                                                  -> std::expected<void, StarException> {
-            if (auto received =
-                    world.handle_incoming_packets(guest->id,
-                                                  {std::make_shared<WorldStartAcknowledgePacket>(),
-                                                   create});
-                !received)
-                return received;
-            replica = world.entity(id);
-            return world.set_property("shipDeparture", Json(42));
-        });
-        ASSERT_TRUE(attached) << attached.error().what();
+        ASSERT_NO_FATAL_FAILURE(
+            attach_guest_replica(root, thread, guest->id, position, id, replica));
         ASSERT_TRUE(replica);
         auto disconnected = Access::disconnect(server, owner->id);
         ASSERT_TRUE(disconnected) << disconnected.error().what();

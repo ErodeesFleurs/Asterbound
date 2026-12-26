@@ -51,6 +51,8 @@ import star.mixer;
 import star.networked_animator;
 import star.entity_rendering_types;
 import star.stat_collection;
+import star.stat_set;
+import star.simulation_batches;
 import star.status_effect_database;
 import star.status_controller;
 import star.asset_source;
@@ -578,13 +580,43 @@ requires(std::same_as<EffectsType, StringList> ||
             return {};
     }
 
-    persistentEffectsCurrent_ = false;
-    if (!category.modifierEffectsGroupId) {
+    // A wide native fold may fail to acquire its execution domain. Build
+    // the list that the group will own first; leave the Lua/disk category
+    // and its unique-effect order untouched until the join succeeds.
+    auto upper = (replace ? 0 : category.statModifiers.size()) + std::ranges::size(effects);
+    bool staged = !std::same_as<EffectsType, StringList> && StatSet::large_group(upper);
+    if (staged) {
+        List<StatModifier> pending;
+        pending.reserve(upper);
+        if (!replace)
+            pending.append_range(category.statModifiers);
+        visit(
+            [&](StatModifier const& modifier) {
+                pending.push_back(modifier);
+                return true;
+            },
+            [](String const&) { return true; });
+        auto batches = root_.simulation_batches();
+        if (category.modifierEffectsGroupId) {
+            auto result = statCollection_->set_stat_modifier_group(*category.modifierEffectsGroupId,
+                                                                    std::move(pending), batches);
+            if (!result)
+                return result;
+        } else {
+            auto id = statCollection_->add_stat_modifier_group(std::move(pending), batches);
+            if (!id) {
+                persistentEffects_.remove(categoryName);
+                return std::unexpected(std::move(id.error()));
+            }
+            category.modifierEffectsGroupId = *id;
+        }
+    } else if (!category.modifierEffectsGroupId) {
         auto id = statCollection_->add_stat_modifier_group();
         if (!id)
             return std::unexpected(std::move(id.error()));
         category.modifierEffectsGroupId = *id;
     }
+    persistentEffectsCurrent_ = false;
     if (replace) {
         category.statModifiers.clear();
         category.uniqueEffects.clear();
@@ -598,10 +630,12 @@ requires(std::same_as<EffectsType, StringList> ||
             category.uniqueEffects.try_emplace(name, false);
             return true;
         });
-    if (auto set = statCollection_->set_stat_modifier_group(*category.modifierEffectsGroupId,
-                                                            category.statModifiers);
-        !set)
-        return std::unexpected(std::move(set.error()));
+    if (!staged) {
+        if (auto set = statCollection_->set_stat_modifier_group(*category.modifierEffectsGroupId,
+                                                                category.statModifiers);
+            !set)
+            return std::unexpected(std::move(set.error()));
+    }
     return update_persistent_unique_effects_();
 }
 
@@ -2033,7 +2067,7 @@ StatusController::make_unique_effect_callbacks_(UniqueEffectInstance& uniqueEffe
                                             -> std::expected<StatModifierGroupId, StarException> {
                                             auto id =
                                                 controller.statCollection_->add_stat_modifier_group(
-                                                    modifiers);
+                                                    modifiers, controller.root_.simulation_batches());
                                             if (!id)
                                                 return std::unexpected(std::move(id.error()));
                                             uniqueEffect.modifierGroups.add(*id);
@@ -2051,8 +2085,9 @@ StatusController::make_unique_effect_callbacks_(UniqueEffectInstance& uniqueEffe
                                                 return std::unexpected(StatusException(
                                                     "Cannot set stat modifier group that was not "
                                                     "added from this effect"));
+                                            auto batches = controller.root_.simulation_batches();
                                             return controller.statCollection_
-                                                ->set_stat_modifier_group(groupId, modifiers);
+                                                ->set_stat_modifier_group(groupId, modifiers, batches);
                                         });
         !result)
         return std::unexpected(std::move(result.error()));

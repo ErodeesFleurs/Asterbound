@@ -107,6 +107,15 @@ position. Omit it to ignore liquids. This does not test sight or a path.
 
 ---
 
+#### `List<bool>` world.supportedTilePositions(`RectF` bounds, `List<Vec2F>` positions, `Vec2F` target, [`float` liquidLimit])
+
+Translates the local footprint `bounds` by each position. Returns `true` for
+a position if `world.rectTileSupported` accepts the translated footprint and
+`world.lineTileCollision(position, target)` finds no obstruction. Results keep
+input order, including duplicates. Maximum 4096 positions.
+
+---
+
 #### `int` world.entityQueryCount(`Vec2F` position, `Vec2F | float` positionOrRadius, [`LuaTable` options])
 
 Returns the number of matches (zero if none) without building the ID list.
@@ -118,6 +127,15 @@ This counts matches, **not** `callScript` invocations. The query calls every
 eligible candidate in encounter order, even after a match. A candidate can
 still fail the final geometry check after its script runs. `order = "random"`
 advances the world random stream just as the ID query does.
+
+---
+
+#### `int` world.notifyEntities(`Vec2F` position, `float` radius, `List<string> | nil` includedTypes, `LuaTable` notification)
+
+Equivalent to `world.entityQueryCount` with `includedTypes`, `callScript = "notify"`
+and `callScriptArgs = {notification}`. Pass `nil` for all types. Receivers run in
+query order with the same notification table. The return value counts matches,
+not deliveries: a receiver may run before being excluded by the circle test.
 
 ---
 
