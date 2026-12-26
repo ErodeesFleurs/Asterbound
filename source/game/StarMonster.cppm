@@ -261,6 +261,10 @@ public:
     using Entity::set_keep_alive;
     using Entity::set_unique_id;
 private:
+    friend class ActorSystem;
+    [[nodiscard]] std::expected<void, StarException> decide_(float dt);
+    [[nodiscard]] std::expected<void, StarException> finish_master_(float dt);
+    [[nodiscard]] std::expected<void, StarException> animate_(float dt);
     [[nodiscard]] std::expected<void, StarException> initialize_(std::optional<float> level);
     [[nodiscard]] std::expected<void, StarException> load_state_(Json const& diskStore);
 

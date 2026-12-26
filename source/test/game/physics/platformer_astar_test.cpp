@@ -313,6 +313,43 @@ const GameTestRegistration NAVIGATION_QUEUE(
         });
     });
 
+const GameTestRegistration NAVIGATION_SEARCH_HISTORY(
+    "PlatformerAStar", "QueuedSlicesKeepStartedHistoryAndSurvivingOwners", [](GameTest& fixture) {
+        with_platform_world(fixture, [&](WorldServer& world, Vec2F origin,
+                                         ActorMovementParameters parameters) {
+            using namespace platformer_a_star;
+            parameters.gravityEnabled = false;
+            Vec2F start = origin + Vec2F(0, 8.25f);
+            auto make = [&] {
+                return PathFinder::create(world, start, start + Vec2F(1, 0), parameters);
+            };
+            auto started = make();
+            auto cancelled = make();
+            auto survivor = make();
+            ASSERT_TRUE(started && cancelled && survivor);
+            auto first = (*started)->explore(1);
+            ASSERT_TRUE(first);
+            ASSERT_FALSE(first->has_value());
+
+            NavigationQueue queue(1);
+            ASSERT_TRUE(queue.poll(*started, 1));
+            ASSERT_TRUE(queue.poll(*cancelled, 1));
+            ASSERT_TRUE(queue.poll(*survivor, 1));
+            cancelled->reset();
+            auto batches = fixture.root().simulation_batches();
+            queue.advance(batches);
+            ASSERT_TRUE((*started)->result());
+            EXPECT_FALSE((*survivor)->result());  // No inherited expansion from the first owner.
+            queue.advance(batches);
+            EXPECT_FALSE((*survivor)->result());
+            ASSERT_TRUE(queue.poll(*survivor, 1));
+            queue.advance(batches);
+            ASSERT_TRUE((*survivor)->result());
+            EXPECT_EQ((*survivor)->result()->back().target.position, start + Vec2F(1, 0));
+            EXPECT_FALSE(queue.pending());
+        });
+    });
+
 const GameTestRegistration PLATFORM_SIMULATED_LANDINGS(
     "PlatformerAStar", "FallingAndPlatformDropProduceArcLandTransitions", [](GameTest& fixture) {
         with_platform_world(fixture, [&](WorldServer& world, Vec2F origin,
@@ -686,6 +723,101 @@ const GameTestRegistration ACTOR_PATH_BUDGET(
             expectStep(controller.move(actor, parameters, actor.base_modifiers(), false, 0.0f), {});
             expectStep(controller.move(actor, parameters, actor.base_modifiers(), false, 0.0f),
                        false);
+        });
+    });
+
+const GameTestRegistration ACTOR_NAVIGATION_REPLACEMENT(
+    "PathController", "ActorReplacesProbeWithoutInheritingControlOrSearchProgress",
+    [](GameTest& fixture) {
+        with_platform_world(fixture, [&](WorldServer& world, Vec2F origin,
+                                         ActorMovementParameters parameters) {
+            parameters.gravityEnabled = false;
+            parameters.pathExploreRate = 1;
+            auto created = ActorMovementController::create(fixture.root(), parameters);
+            ASSERT_TRUE(created) << created.error().what();
+            auto& actor = **created;
+            actor.init(world);
+            auto uninit = make_scope_exit([&] { actor.uninit(); });
+            Vec2F start = origin + Vec2F(0, 8.25f);
+            actor.set_position(start);
+            auto step = [](auto status, std::optional<bool> expected) {
+                ASSERT_TRUE(status) << status.error().what();
+                EXPECT_EQ(*status, expected);
+            };
+            platformer_a_star::Parameters policy;
+            policy.maxNodesToSearch = 1;
+            step(actor.control_path_move(start + Vec2F(1, 0), true, policy), {});
+            step(actor.path_move(start), true);  // Nearby, but not the previous search's goal.
+            EXPECT_FALSE(actor.pathfinding());
+
+            Vec2F blocked = origin + Vec2F(2, 3.25f);
+            step(actor.control_path_move(blocked, false, policy), {});
+            actor.clear_controls();
+            EXPECT_FALSE(actor.pathfinding());
+            step(actor.path_move(blocked, policy), {});
+            ActorMovementParameters profile;
+            profile.standingPoly = PolyF(RectF(-0.4f, -0.25f, 0.4f, 0.25f));
+            ASSERT_TRUE(actor.update_base_parameters(profile));
+            step(actor.path_move(blocked, policy), {});  // New collision bounds, fresh frontier.
+            ActorMovementParameters force;
+            force.airForce = 256;
+            ASSERT_TRUE(actor.update_base_parameters(force));
+            step(actor.path_move(blocked, policy), false);  // Force alone leaves A* intact.
+
+            parameters.pathExploreRate = 1000;
+            ASSERT_TRUE(actor.reset_base_parameters(parameters));
+            policy.maxNodesToSearch.reset();
+            Vec2F right = start + Vec2F(6, 0);
+            Vec2F left = start - Vec2F(6, 0);
+            step(actor.control_path_move(right, true, policy), {});
+            step(actor.path_move(left), {});
+            ASSERT_TRUE(actor.tick_master(0.0625f));
+            EXPECT_EQ(actor.velocity(), Vec2F());  // A replacement probe doesn't schedule a move.
+            // Opposite one-tile goals are within the moving route's two-tile
+            // tracking tolerance. An unstarted route must still switch sides.
+            step(actor.path_move(start + Vec2F(1, 0)), {});
+            step(actor.control_path_move(start - Vec2F(1, 0)), {});
+            step(actor.path_move(start - Vec2F(1, 0)), {});  // Matching probe keeps the control.
+            ASSERT_TRUE(actor.tick_master(0.0625f));
+            EXPECT_TRUE(actor.flying());
+            EXPECT_LT(actor.x_velocity(), 0);
+        });
+    });
+
+const GameTestRegistration ACTOR_NAVIGATION_TRACKING(
+    "PathController", "MovingGoalRetainsSlicesButNotAnOldArrival", [](GameTest& fixture) {
+        with_platform_world(fixture, [&](WorldServer& world, Vec2F origin,
+                                         ActorMovementParameters parameters) {
+            parameters.gravityEnabled = false;
+            parameters.pathExploreRate = 1;
+            auto created = ActorMovementController::create(fixture.root(), parameters);
+            ASSERT_TRUE(created) << created.error().what();
+            auto& actor = **created;
+            actor.init(world);
+            auto uninit = make_scope_exit([&] { actor.uninit(); });
+            Vec2F start = origin + Vec2F(0, 8.25f);
+            actor.set_position(start);
+            Vec2F goal = start + Vec2F(4, 0);
+            for (int tick = 0; tick < 5; ++tick) {
+                auto status = actor.control_path_move(goal + Vec2F(tick * 0.25f, 0));
+                ASSERT_TRUE(status) << status.error().what();
+                EXPECT_FALSE(status->has_value());
+                ASSERT_TRUE(actor.tick_master(0.0625f));
+            }
+            EXPECT_GT(actor.x_velocity(), 0);  // The target drifts faster than a full search.
+            goal += Vec2F(1, 0);
+            bool arrived = false;
+            for (int tick = 0; tick < 60; ++tick) {
+                auto status = actor.control_path_move(goal);
+                ASSERT_TRUE(status) << status.error().what();
+                if (*status) {
+                    arrived = **status;
+                    break;
+                }
+                ASSERT_TRUE(actor.tick_master(0.0625f));
+            }
+            ASSERT_TRUE(arrived);
+            EXPECT_EQ(actor.position(), goal);
         });
     });
 

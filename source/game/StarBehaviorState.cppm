@@ -4,7 +4,6 @@ import std;
 import star.string;
 import star.list;
 import star.map;
-import star.set;
 import star.format;
 import star.json;
 import star.game_types;
@@ -92,7 +91,17 @@ public:
 
     std::weak_ptr<Blackboard> blackboard() const;
 private:
+    // Only functions explicitly marked by the supplying script are synchronous.
+    enum class Policy { Script, Invert, Fail, Succeed, Optional };
+    struct Function {
+        LuaFunction script;
+        std::variant<Policy, LuaFunction> execution = Policy::Script;
+    };
     struct NodeState;
+    struct SimpleDecorator {
+        Policy policy;
+        std::unique_ptr<NodeState> child;
+    };
     struct DecoratorState {
         LuaThread thread;
         std::unique_ptr<NodeState> child;
@@ -106,7 +115,9 @@ private:
         std::size_t index = 0;
     };
     struct NodeState {
-        std::variant<std::monostate, LuaThread, DecoratorState, CursorState, BranchState> value;
+        std::variant<std::monostate, LuaThread, SimpleDecorator, DecoratorState, CursorState,
+                     BranchState>
+            value;
         bool empty() const {
             return std::holds_alternative<std::monostate>(value);
         }
@@ -116,10 +127,15 @@ private:
     };
 
     using NodeResult = std::expected<NodeStatus, StarException>;
-    [[nodiscard]] std::expected<LuaTable, StarException>
-    resolve_parameters_(Blackboard& board, StringMap<NodeParameter> const& inputs,
-                        std::uint64_t nodeId);
-    [[nodiscard]] std::expected<LuaThread, StarException> node_thread_(String const& name);
+    struct Binding {
+        LuaTable parameters;
+        std::reference_wrapper<Function const> function;
+    };
+    [[nodiscard]] std::expected<std::reference_wrapper<Binding const>, StarException>
+    resolve_parameters_(Blackboard& board, String const& name,
+                        StringMap<NodeParameter> const& inputs, std::uint64_t nodeId,
+                        std::optional<Binding>& transient);
+    [[nodiscard]] std::expected<LuaThread, StarException> node_thread_(LuaFunction const& function);
 
     [[nodiscard]] NodeResult run_node_(BehaviorNode const& node, NodeState& state);
     [[nodiscard]] NodeResult run_child_(BehaviorNode const& node,
@@ -140,9 +156,9 @@ private:
     LuaTable luaContext_;
     std::shared_ptr<Blackboard> ownedBoard_;
     std::weak_ptr<Blackboard> board_;
-    HashSet<std::uint64_t> parameterIds_;
-
-    StringMap<LuaFunction> functions_;
+    StringMap<Function> functions_;
+    // Every key owns one subscription. Only an owned board can keep a binding here.
+    HashMap<std::uint64_t, std::optional<Binding>> bindings_;
 
     float lastDt_ = 0;
     bool running_ = false;

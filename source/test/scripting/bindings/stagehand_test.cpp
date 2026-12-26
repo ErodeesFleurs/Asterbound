@@ -26,6 +26,7 @@ import star.map;
 import star.message_types;
 import star.net_compatibility;
 import star.net_packets;
+import star.random;
 import star.root;
 import star.rect;
 import star.rpc_promise;
@@ -481,6 +482,13 @@ const GameTestRegistration WORLD_QUERY_CALL_SCRIPT(
           return "matched"
         end
       end
+      function nestedQuery(seen)
+        local id = stagehand.id()
+        seen[#seen + 1] = id
+        return world.entityQueryCount({32, 32}, 10, {
+          includedTypes = {"stagehand"}, withoutEntityId = id, boundMode = "Position"
+        })
+      end
       function moveQueryTarget(position)
         stagehand.setPosition(position)
       end
@@ -545,6 +553,10 @@ const GameTestRegistration WORLD_QUERY_CALL_SCRIPT(
       end
     })
     checkIds(world.entityQuery({32, 32}, 9, proxy), {12})
+    fields.center, fields.radius = nil, nil
+    assert(world.entityQueryCount({32, 32}, 9, proxy) == 1 and fields.radius == 3)
+    assert(world.entityQueryCount({30, 32}, 0.5) == 1)
+    assert(world.entityQueryCount({29.5, 31}, {30.5, 33}) == 1)
     local samples = world.entityPositions({12, 2147483647, 11, 12})
     assert(#samples == 4 and samples[2] == false)
     for i, id in pairs({[1]=12, [3]=11, [4]=12}) do
@@ -577,6 +589,21 @@ const GameTestRegistration WORLD_QUERY_CALL_SCRIPT(
     local bounds = {includedTypes = types, boundMode = "Position"}
     local candidates = world.entityQuery({27, 27}, {37, 37}, bounds)
     assert(#candidates == 3 and bounds.rect[1] == 27 and bounds.rect[4] == 37)
+    bounds.rect = nil
+    assert(world.entityQueryCount({27, 27}, {37, 37}, bounds) == #candidates)
+    assert(bounds.rect[1] == 27 and bounds.rect[4] == 37)
+    -- Every outer selector runs in encounter order, including the corner that
+    -- fails the final radius check. Nested counts exclude just the caller.
+    local seen = {}
+    local nested = {includedTypes = types, boundMode = "Position",
+      callScript = "nestedQuery", callScriptArgs = {seen}, callScriptResult = 2}
+    assert(world.entityQueryCount({32, 32}, 5, nested) == 2)
+    assert(nested.center[1] == 32 and nested.center[2] == 32 and nested.radius == 5)
+    checkIds(seen, candidates)
+    assert(world.entityQueryCount({32, 32}, 5, {
+      includedTypes = types, callScript = "queryProbe", callScriptResult = false
+    }) == 0)
+    checkTrace(candidates, 0)
     -- The broad phase includes the corner; the compacted nearest keys must
     -- still refer to the two circle matches, in order, without a selector.
     checkIds(world.entityQuery({32, 32}, 5, {
@@ -595,6 +622,10 @@ const GameTestRegistration WORLD_QUERY_CALL_SCRIPT(
     -- The corner target in the broad-phase square lies outside the actual circle.
     checkTrace(candidates, 3)
     checkIds(shared, candidates)
+    args[3] = {}
+    assert(world.entityQueryCount({32, 32}, 5, options) == 2)
+    checkTrace(candidates, 3)
+    checkIds(args[3], candidates)
 
     local ok, err = pcall(world.entities, {includedTypes = types, callScriptArgs = false,
       order = "invalid-query-order"})
@@ -604,6 +635,15 @@ const GameTestRegistration WORLD_QUERY_CALL_SCRIPT(
       order = "invalid-query-order"})
     assert(not ok and err:find("Unsupported query order invalid-query-order", 1, true))
     checkTrace(allIds, 0)
+    ok, err = pcall(world.entityQueryCount, {32, 32}, 5, {
+      includedTypes = types, callScript = "queryProbe", callScriptArgs = false,
+      order = "invalid-query-order"})
+    assert(not ok and err:find("Error converting LuaValue", 1, true))
+    checkTrace({}, 0)
+    ok, err = pcall(world.entityQueryCount, {32, 32}, 5, {
+      includedTypes = types, callScript = "queryProbe", order = "invalid-query-order"})
+    assert(not ok and err:find("Unsupported query order invalid-query-order", 1, true))
+    checkTrace(candidates, 0)
     -- The first candidate matched before it moved out of range; the distance
     -- sort, unlike the filter, must observe the second callback's mutation.
     checkIds(world.entityQuery({32, 32}, 5, {
@@ -612,8 +652,28 @@ const GameTestRegistration WORLD_QUERY_CALL_SCRIPT(
     }), {candidates[2], candidates[1]})
     return true
   )LUA");
-        if (checked(result, "run queries from the real Lua world context"))
-            GameTest::check(*result == true, "the query receipt completed");
+        if (!checked(result, "run queries from the real Lua world context") ||
+            !GameTest::check(*result == true, "the query receipt completed"))
+            return;
+
+        auto& random = test.root().random();
+        auto before = random.capture_state();
+        auto restore = make_scope_exit([&] { random.restore_state(before); });
+        auto shuffled = caller.eval<int>(R"LUA(
+            return #world.entityQuery({32, 32}, 20, {order = "random"})
+                 + #world.entityQuery({32, 32}, 20, {order = "random", includedTypes = {}})
+        )LUA");
+        if (!checked(shuffled, "shuffle matching and empty entity lists"))
+            return;
+        auto after = random.capture_state();
+        random.restore_state(before);
+        auto counted = caller.eval<int>(R"LUA(
+            return world.entityQueryCount({32, 32}, 20, {order = "random"})
+                 + world.entityQueryCount({32, 32}, 20, {order = "random", includedTypes = {}})
+        )LUA");
+        if (checked(counted, "count the same randomly ordered queries"))
+            GameTest::check(*shuffled == 3 && *counted == *shuffled && random.capture_state() == after,
+                            "counts preserve the world random stream even on an empty shuffle");
     });
 
 const GameTestRegistration WORLD_QUERY_PARALLEL_GEOMETRY(
@@ -739,6 +799,10 @@ const GameTestRegistration WORLD_QUERY_PARALLEL_GEOMETRY(
               {includedTypes = types, boundMode = "CollisionArea"})
             local nearest = world.entityQuery({55, 65}, 55,
               {includedTypes = types, boundMode = "Position", order = "nearest"})
+            assert(world.entityQueryCount({55, 65}, 35,
+              {includedTypes = types, boundMode = "CollisionArea"}) == #circle)
+            assert(world.entityQueryCount({55, 65}, 55,
+              {includedTypes = types, boundMode = "Position", order = "nearest"}) == #nearest)
             world.setProperty("parallelTrace", "")
             local callbacks = world.entityQuery({55, 65}, 55,
               {includedTypes = types, boundMode = "Position", order = "nearest",

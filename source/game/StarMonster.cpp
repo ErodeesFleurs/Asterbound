@@ -75,6 +75,7 @@ import star.lua_animation_component;
 import star.lua_actor_movement_component;
 import star.mobile_entity;
 import star.actor_entity;
+import star.actor_system;
 import star.effect_emitter;
 import star.damage_types;
 import star.world_geometry;
@@ -1089,57 +1090,50 @@ std::expected<void, StarException> Monster::damaged_other(DamageNotification con
     return {};
 }
 
+std::expected<void, StarException> Monster::decide_(float dt) {
+    networkedAnimator_->set_flipped((movementController_->facing_direction() == Direction::Left) !=
+                                    monsterVariant_.reversed);
+    if (knockedOut_) {
+        knockoutTimer_ -= dt;
+        return {};
+    }
+    std::optional<performance::Span> ai;
+    if (scriptComponent_.update_ready()) {
+        physicsForces_.set({});
+        if (performance::ENABLED)
+            ai.emplace(performance::Metric::MonsterAI);
+    }
+    auto script = recover_lua_script_error(scriptComponent_.update(scriptComponent_.update_dt(dt)));
+    if (!script)
+        return std::unexpected(std::move(script.error()));
+    return {};
+}
+
+std::expected<void, StarException> Monster::finish_master_(float dt) {
+    if (auto result = update_status_(dt); !result)
+        return result;
+    return animate_(dt);
+}
+
 std::expected<void, StarException> Monster::update(float dt, std::uint64_t) {
     if (!in_world())
         return {};
-
+    if (is_master())
+        return ActorSystem::tick_master(*this, *movementController_, dt,
+                                        [this] { return in_world(); });
     movementController_->set_timestep(dt);
+    if (auto result = netGroup_.tick_net_interpolation(dt); !result)
+        return result;
+    if (auto result = statusController_->tick_slave(dt); !result)
+        return result;
+    if (auto result = update_status_(dt); !result)
+        return result;
+    if (auto result = movementController_->tick_slave(dt); !result)
+        return result;
+    return animate_(dt);
+}
 
-    if (is_master()) {
-        networkedAnimator_->set_flipped((movementController_->facing_direction() ==
-                                         Direction::Left) != monsterVariant_.reversed);
-
-        if (knockedOut_) {
-            knockoutTimer_ -= dt;
-        } else {
-            {
-                std::optional<performance::Span> ai;
-                if (scriptComponent_.update_ready()) {
-                    physicsForces_.set({});
-                    if (performance::ENABLED)
-                        ai.emplace(performance::Metric::MonsterAI);
-                }
-                auto script = recover_lua_script_error(
-                    scriptComponent_.update(scriptComponent_.update_dt(dt)));
-                if (!script)
-                    return std::unexpected(std::move(script.error()));
-            }
-            auto dying = should_die();
-            if (!dying)
-                return std::unexpected(std::move(dying.error()));
-            if (*dying) {
-                if (auto result = knockout(); !result)
-                    return result;
-            }
-        }
-
-        if (auto result = movementController_->tick_master(dt); !result)
-            return result;
-        if (auto result = statusController_->tick_master(dt); !result)
-            return result;
-        if (auto result = update_status_(dt); !result)
-            return result;
-    } else {
-        if (auto result = netGroup_.tick_net_interpolation(dt); !result)
-            return result;
-        if (auto result = statusController_->tick_slave(dt); !result)
-            return result;
-        if (auto result = update_status_(dt); !result)
-            return result;
-        if (auto result = movementController_->tick_slave(dt); !result)
-            return result;
-    }
-
+std::expected<void, StarException> Monster::animate_(float dt) {
     auto currentWorld = world();
     if (!currentWorld)
         return std::unexpected(std::move(currentWorld.error()));

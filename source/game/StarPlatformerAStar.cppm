@@ -35,6 +35,10 @@ public:
     explore(std::optional<unsigned> maxExploreNodes = {});
     std::optional<Path> const& result() const;
     std::optional<Path> extract_result();
+    bool queued() const {
+        return submitted_;
+    }
+    static bool same_movement(ActorMovementParameters const& a, ActorMovementParameters const& b);
 private:
     enum class BoundBoxKind { Full, Drop, Stand };
     enum class Slope { None, Up, Down };
@@ -148,7 +152,6 @@ private:
     struct Request {
         std::weak_ptr<PathFinder> finder;
         unsigned rate;
-        bool fresh;
         unsigned sleeps = 0;
     };
     std::deque<Request> pending_;

@@ -23,6 +23,7 @@ import std;
 import star.format;
 
 import star.npc;
+import star.actor_system;
 import star.item;
 import star.item_database;
 import star.item_descriptor;
@@ -999,142 +1000,148 @@ std::expected<void, StarException> Npc::damaged_other(DamageNotification const& 
     return {};
 }
 
-std::expected<void, StarException> Npc::update(float dt, std::uint64_t) {
-    if (!in_world())
-        return {};
+std::expected<void, StarException> Npc::decide_(float dt) {
+    std::optional<performance::Span> ai;
+    if (performance::ENABLED && scriptComponent_.update_ready())
+        ai.emplace(performance::Metric::NpcAI);
+    auto updated =
+        recover_lua_script_error(scriptComponent_.update(scriptComponent_.update_dt(dt)));
+    if (!updated)
+        return std::unexpected(std::move(updated.error()));
+    return {};
+}
 
-    movementController_->set_timestep(dt);
+std::expected<void, StarException> Npc::prepare_motion_() {
+    auto conflict = in_conflicting_lounge_anchor();
+    if (!conflict)
+        return std::unexpected(std::move(conflict.error()));
+    if (*conflict) {
+        if (auto reset = movementController_->reset_anchor_state(); !reset)
+            return std::unexpected(std::move(reset.error()));
+    }
 
-    if (is_master()) {
-        {
-            std::optional<performance::Span> ai;
-            if (performance::ENABLED && scriptComponent_.update_ready())
-                ai.emplace(performance::Metric::NpcAI);
-            auto updated =
-                recover_lua_script_error(scriptComponent_.update(scriptComponent_.update_dt(dt)));
-            if (!updated)
-                return std::unexpected(std::move(updated.error()));
+    auto anchor = movementController_->entity_anchor();
+    if (auto loungeAnchor = anchor ? as_ref<LoungeAnchor>(*anchor) : std::nullopt) {
+        auto const& lounge = loungeAnchor->get();
+        if (lounge.emote) {
+            if (auto emote = request_emote(*lounge.emote); !emote)
+                return emote;
         }
-
-        auto conflict = in_conflicting_lounge_anchor();
-        if (!conflict)
-            return std::unexpected(std::move(conflict.error()));
-        if (*conflict) {
-            if (auto reset = movementController_->reset_anchor_state(); !reset)
-                return std::unexpected(std::move(reset.error()));
+        if (lounge.dance) {
+            if (auto dance = set_dance_(lounge.dance); !dance)
+                return dance;
         }
-
-        auto anchor = movementController_->entity_anchor();
-        if (auto loungeAnchor = anchor ? as_ref<LoungeAnchor>(*anchor) : std::nullopt) {
-            auto const& lounge = loungeAnchor->get();
-            if (lounge.emote) {
-                if (auto emote = request_emote(*lounge.emote); !emote)
-                    return emote;
-            }
-            if (lounge.dance) {
-                if (auto dance = set_dance_(lounge.dance); !dance)
-                    return dance;
-            }
-            if (auto effects =
-                    statusController_->set_persistent_effects("lounging", lounge.statusEffects);
-                !effects)
-                return effects;
-            effectEmitter_->add_effect_sources("normal", lounge.effectEmitters);
-
-            auto state = Humanoid::Idle;
-            switch (lounge.orientation) {
-                case LoungeOrientation::Sit:
-                    state = Humanoid::Sit;
-                    break;
-                case LoungeOrientation::Lay:
-                    state = Humanoid::Lay;
-                    break;
-                default:
-                    break;
-            }
-            auto pose = humanoid();
-            if (!pose)
-                return std::unexpected(std::move(pose.error()));
-            if (auto applied = (*pose)->set_state(state); !applied)
-                return applied;
-        } else if (auto effects = statusController_->set_persistent_effects("lounging", {});
-                   !effects) {
+        if (auto effects =
+                statusController_->set_persistent_effects("lounging", lounge.statusEffects);
+            !effects)
             return effects;
+        effectEmitter_->add_effect_sources("normal", lounge.effectEmitters);
+
+        auto state = Humanoid::Idle;
+        switch (lounge.orientation) {
+            case LoungeOrientation::Sit:
+                state = Humanoid::Sit;
+                break;
+            case LoungeOrientation::Lay:
+                state = Humanoid::Lay;
+                break;
+            default:
+                break;
         }
-
-        if (auto effects = armor_->effects(*effectEmitter_); !effects)
-            return std::unexpected(std::move(effects.error()));
-        if (auto effects = tools_->effects(*effectEmitter_); !effects)
-            return std::unexpected(std::move(effects.error()));
-        if (auto synced = synchronize_equipment_status_effects(*armor_, *tools_, *statusController_,
-                                                               disableWornArmor_.get());
-            !synced)
-            return std::unexpected(std::move(synced.error()));
-
-        if (auto moved = movementController_->tick_master(dt); !moved)
-            return std::unexpected(std::move(moved.error()));
-        if (auto updated = statusController_->tick_master(dt); !updated)
-            return std::unexpected(std::move(updated.error()));
-        if (auto updated = tick_shared_(dt); !updated)
-            return updated;
-
-        // Movement can release the anchor; recheck before applying locomotion.
-        if (!is<LoungeAnchor>(movementController_->entity_anchor())) {
-            auto const& movement = *movementController_;
-            auto state = Humanoid::Idle;
-            if (movement.ground_movement()) {
-                if (movement.running())
-                    state = Humanoid::Run;
-                else if (movement.walking())
-                    state = Humanoid::Walk;
-                else if (movement.crouching())
-                    state = Humanoid::Duck;
-            } else if (movement.liquid_movement()) {
-                state = std::abs(movement.x_velocity()) > 0 ? Humanoid::Swim : Humanoid::SwimIdle;
-            } else {
-                state = movement.y_velocity() > 0 ? Humanoid::Jump : Humanoid::Fall;
-            }
-            auto pose = humanoid();
-            if (!pose)
-                return std::unexpected(std::move(pose.error()));
-            if (auto applied = (*pose)->set_state(state); !applied)
-                return applied;
-        }
-
-        if (emoteCooldownTimer_.tick(dt))
-            emoteState_ = HumanoidEmote::Idle;
-        dance_.tick(dt);
-
-        if (chatMessageUpdated_) {
-            auto state = EmoteProcessor::detect_chat_emote(root(), chatMessage_.get());
-            if (!state)
-                return std::unexpected(std::move(state.error()));
-            if (*state != HumanoidEmote::Idle) {
-                if (auto emote = add_emote_(*state); !emote)
-                    return emote;
-            }
-            chatMessageUpdated_ = false;
-        }
-
-        if (blinkCooldownTimer_.tick(dt)) {
-            auto interval = root().random().uniform_float(blinkInterval_[0], blinkInterval_[1]);
-            if (!interval)
-                return std::unexpected(std::move(interval.error()));
-            blinkCooldownTimer_ = GameTimer(*interval);
-            if (emoteState_ == HumanoidEmote::Idle) {
-                if (auto emote = add_emote_(HumanoidEmote::Blink); !emote)
-                    return emote;
-            }
-        }
-
         auto pose = humanoid();
         if (!pose)
             return std::unexpected(std::move(pose.error()));
-        if (auto applied = (*pose)->set_emote_state(emoteState_); !applied)
+        if (auto applied = (*pose)->set_state(state); !applied)
             return applied;
-        if (auto applied = (*pose)->set_dance(dance_.name); !applied)
+    } else if (auto effects = statusController_->set_persistent_effects("lounging", {}); !effects) {
+        return effects;
+    }
+
+    if (auto effects = armor_->effects(*effectEmitter_); !effects)
+        return std::unexpected(std::move(effects.error()));
+    if (auto effects = tools_->effects(*effectEmitter_); !effects)
+        return std::unexpected(std::move(effects.error()));
+    if (auto synced = synchronize_equipment_status_effects(*armor_, *tools_, *statusController_,
+                                                           disableWornArmor_.get());
+        !synced)
+        return std::unexpected(std::move(synced.error()));
+
+    return {};
+}
+
+std::expected<void, StarException> Npc::finish_master_(float dt) {
+    if (auto updated = tick_shared_(dt); !updated)
+        return updated;
+
+    // Movement can release the anchor; recheck before applying locomotion.
+    if (!is<LoungeAnchor>(movementController_->entity_anchor())) {
+        auto const& movement = *movementController_;
+        auto state = Humanoid::Idle;
+        if (movement.ground_movement()) {
+            if (movement.running())
+                state = Humanoid::Run;
+            else if (movement.walking())
+                state = Humanoid::Walk;
+            else if (movement.crouching())
+                state = Humanoid::Duck;
+        } else if (movement.liquid_movement()) {
+            state = std::abs(movement.x_velocity()) > 0 ? Humanoid::Swim : Humanoid::SwimIdle;
+        } else {
+            state = movement.y_velocity() > 0 ? Humanoid::Jump : Humanoid::Fall;
+        }
+        auto pose = humanoid();
+        if (!pose)
+            return std::unexpected(std::move(pose.error()));
+        if (auto applied = (*pose)->set_state(state); !applied)
             return applied;
+    }
+
+    if (emoteCooldownTimer_.tick(dt))
+        emoteState_ = HumanoidEmote::Idle;
+    dance_.tick(dt);
+
+    if (chatMessageUpdated_) {
+        auto state = EmoteProcessor::detect_chat_emote(root(), chatMessage_.get());
+        if (!state)
+            return std::unexpected(std::move(state.error()));
+        if (*state != HumanoidEmote::Idle) {
+            if (auto emote = add_emote_(*state); !emote)
+                return emote;
+        }
+        chatMessageUpdated_ = false;
+    }
+
+    if (blinkCooldownTimer_.tick(dt)) {
+        auto interval = root().random().uniform_float(blinkInterval_[0], blinkInterval_[1]);
+        if (!interval)
+            return std::unexpected(std::move(interval.error()));
+        blinkCooldownTimer_ = GameTimer(*interval);
+        if (emoteState_ == HumanoidEmote::Idle) {
+            if (auto emote = add_emote_(HumanoidEmote::Blink); !emote)
+                return emote;
+        }
+    }
+
+    auto pose = humanoid();
+    if (!pose)
+        return std::unexpected(std::move(pose.error()));
+    if (auto applied = (*pose)->set_emote_state(emoteState_); !applied)
+        return applied;
+    return (*pose)->set_dance(dance_.name);
+}
+
+std::expected<void, StarException> Npc::update(float dt, std::uint64_t) {
+    if (!in_world())
+        return {};
+    if (is_master()) {
+        if (auto result = ActorSystem::tick_master(*this, *movementController_, dt,
+                                                   [this] { return in_world(); });
+            !result)
+            return result;
+        if (!in_world())
+            return {};
     } else {
+        movementController_->set_timestep(dt);
         if (auto interpolated = netGroup_.tick_net_interpolation(dt); !interpolated)
             return std::unexpected(std::move(interpolated.error()));
         if (auto moved = movementController_->tick_slave(dt); !moved)

@@ -30,6 +30,10 @@ import star.time;
 import star.uuid;
 import star.vector;
 
+import star.actor_entity;
+import star.actor_system;
+import star.npc;
+import star.monster;
 import star.assets;
 import star.biome;
 import star.biome_database;
@@ -1608,6 +1612,8 @@ std::expected<void, StarException> WorldServer::refresh_physics_() {
 }
 
 std::expected<void, StarException> WorldServer::update(float dt) {
+    static bool const timings = std::getenv("ASTERBOUND_WORLD_TIMINGS") != nullptr;
+    auto const started = timings ? performance::Clock::now() : performance::Clock::time_point{};
     auto binding = services().content.pin();
     if (auto refreshed = refresh_physics_(); !refreshed)
         return refreshed;
@@ -1621,85 +1627,96 @@ std::expected<void, StarException> WorldServer::update(float dt) {
     static constexpr auto GRAPH =
         world_graph({P::Timers, P::Entities, P::Scripts, P::Damage, P::Environment, P::Blocks,
                      P::Storage, P::Removal, P::Replies, P::Replication, P::Finish});
-    return executor_.execute(GRAPH, tick, [&](P phase) -> std::expected<void, StarException> {
-        switch (phase) {
-            case P::Timers:
-                {
-                    for (auto const& action : triggeredActions) {
-                        if (!action)
-                            return std::unexpected(
-                                WorldServerException("Empty world timer action"));
-                        if (auto result = action(*this); !result)
-                            return result;
+    auto updated =
+        executor_.execute(GRAPH, tick, [&](P phase) -> std::expected<void, StarException> {
+            switch (phase) {
+                case P::Timers:
+                    {
+                        for (auto const& action : triggeredActions) {
+                            if (!action)
+                                return std::unexpected(
+                                    WorldServerException("Empty world timer action"));
+                            if (auto result = action(*this); !result)
+                                return result;
+                        }
+
+                        return {};
                     }
+                case P::Entities:
+                    {
+                        return update_entities_(dt, toRemove);
+                    }
+                case P::Scripts:
+                    {
+                        return scripts_.update(dt);
+                    }
+                case P::Damage:
+                    {
+                        return update_damage_and_wiring_(dt);
+                    }
+                case P::Environment:
+                    {
+                        return update_environment_(dt);
+                    }
+                case P::Blocks:
+                    {
+                        return update_blocks_(binding.snapshot(), dt);
+                    }
+                case P::Storage:
+                    {
+                        return persistence_.update(*this);
+                    }
+                case P::Removal:
+                    {
+                        // A dying entity remains visible through storage and its generation callbacks.
+                        return EntityCommands::destroy_batch(worldState_.entities->registry(),
+                                                             toRemove, [&](EntityId id) {
+                                                                 return remove_entity(id, true);
+                                                             });
+                    }
+                case P::Replies:
+                    {
+                        if (auto drained = replication_.drain_replies(); !drained)
+                            return drained;
+                        if (persistence_.closing())
+                            tick.interrupt();
+                        return {};
+                    }
+                case P::Replication:
+                    {
+                        return replication_.flush(*this, binding.snapshot(), dt);
+                    }
+                case P::Finish:
+                    {
+                        expiryTimer_.tick(dt);
 
-                    return {};
-                }
-            case P::Entities:
-                {
-                    return update_entities_(dt, toRemove);
-                }
-            case P::Scripts:
-                {
-                    return scripts_.update(dt);
-                }
-            case P::Damage:
-                {
-                    return update_damage_and_wiring_(dt);
-                }
-            case P::Environment:
-                {
-                    return update_environment_(dt);
-                }
-            case P::Blocks:
-                {
-                    return update_blocks_(binding.snapshot(), dt);
-                }
-            case P::Storage:
-                {
-                    return persistence_.update(*this);
-                }
-            case P::Removal:
-                {
-                    // A dying entity remains visible through storage and its generation callbacks.
-                    return EntityCommands::destroy_batch(worldState_.entities->registry(), toRemove,
-                                                         [&](EntityId id) {
-                                                             return remove_entity(id, true);
-                                                         });
-                }
-            case P::Replies:
-                {
-                    if (auto drained = replication_.drain_replies(); !drained)
-                        return drained;
-                    if (persistence_.closing())
-                        tick.interrupt();
-                    return {};
-                }
-            case P::Replication:
-                {
-                    return replication_.flush(*this, binding.snapshot(), dt);
-                }
-            case P::Finish:
-                {
-                    expiryTimer_.tick(dt);
-
-                    services().logMap.set(Star::format("server_{}_entities", worldId_),
-                                          Star::format("{} in {} sectors",
-                                                       worldState_.entities->size(),
-                                                       worldState_.tiles->loaded_sector_count()));
-                    services().logMap.set(Star::format("server_{}_time", worldId_),
-                                          Star::format("age = {:4.2f}, day = {:4.2f}/{:4.2f}s",
-                                                       epoch_time(), time_of_day(), day_length()));
-                    services().logMap.set(Star::format("server_{}_active_liquid", worldId_),
-                                          liquidEngine_->active_cells());
-                    services().logMap.set(Star::format("server_{}_lua_mem", worldId_),
-                                          scripts_.lua->lua_memory_usage());
-                    return {};
-                }
-            default:
-                std::unreachable();
-        }
-    });
+                        services()
+                            .logMap.set(Star::format("server_{}_entities", worldId_),
+                                        Star::format("{} in {} sectors",
+                                                     worldState_.entities->size(),
+                                                     worldState_.tiles->loaded_sector_count()));
+                        services().logMap.set(Star::format("server_{}_time", worldId_),
+                                              Star::format("age = {:4.2f}, day = {:4.2f}/{:4.2f}s",
+                                                           epoch_time(), time_of_day(),
+                                                           day_length()));
+                        services().logMap.set(Star::format("server_{}_active_liquid", worldId_),
+                                              liquidEngine_->active_cells());
+                        services().logMap.set(Star::format("server_{}_lua_mem", worldId_),
+                                              scripts_.lua->lua_memory_usage());
+                        return {};
+                    }
+                default:
+                    std::unreachable();
+            }
+        });
+    if (timings && updated) {
+        auto elapsed =
+            std::chrono::duration<double, std::micro>(performance::Clock::now() - started);
+        std::fprintf(stderr, "world_tick,%llu,%.3f,%zu\n",
+                     static_cast<unsigned long long>(tick.trace.step), elapsed.count(),
+                     worldState_.entities->size());
+    }
+    return updated;
 }
 
 std::expected<void, StarException>
@@ -1744,6 +1761,25 @@ WorldServer::update_entities_(float dt, std::pmr::vector<EntityHandle>& toRemove
                     if (performance::ENABLED)
                         ++performance::gEntityWork.plants;
                     return plant->get().tick_master_(dt);
+                }
+                auto type = entity->entity_type();
+                if (type == EntityType::Npc || type == EntityType::Monster) {
+                    if (auto actor = registry.get<ActorEntity::Activity>(handle)) {
+                        // Copy the binding before Lua can relocate the pool. The
+                        // traversal borrow pins its owner, not the registration.
+                        auto binding = actor->get();
+                        auto advance = [&](auto& host) {
+                            performance::counter(performance::Metric::ActorMasters, 1);
+                            return ActorSystem::tick_master(host, binding.movement.get(), dt, [&] {
+                                return registry.contains(handle);
+                            });
+                        };
+                        if (auto npc = std::get_if<std::reference_wrapper<Npc>>(&binding.master))
+                            return advance(npc->get());
+                        if (auto monster =
+                                std::get_if<std::reference_wrapper<Monster>>(&binding.master))
+                            return advance(monster->get());
+                    }
                 }
                 return entity->update(dt, world.worldState_.current_step());
             };

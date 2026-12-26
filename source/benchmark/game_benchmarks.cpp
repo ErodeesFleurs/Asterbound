@@ -1515,16 +1515,17 @@ std::expected<void, StarException> run_search(Fixture const& fixture, bool check
         StarException("Platformer benchmark exceeded its bounded exploration calls"));
 }
 
-enum class ActorPath { Search, Mixed, Scripted, Combat, CombatWarm, Interaction };
+enum class ActorPath { Search, Mixed, Scripted, Combat, CombatWarm, GuardBattle, Interaction };
 
 void benchmark_npc_wave(benchmark::State& state, BenchmarkSession& session, Fixture& fixture,
                         unsigned count, bool mixed, ActorPath path) {
     bool const combat = path == ActorPath::Combat || path == ActorPath::CombatWarm;
-    if (path == ActorPath::CombatWarm) {
+    bool const battle = path == ActorPath::GuardBattle;
+    if (path == ActorPath::CombatWarm || battle) {
         if (auto catalog = session.root.content().get<DamageDatabase>(); !catalog)
             return session.fail(state, catalog.error());
     }
-    bool const scripted = combat || path == ActorPath::Scripted;
+    bool const scripted = combat || battle || path == ActorPath::Scripted;
     auto database = session.root.content().get<NpcDatabase>();
     if (!database)
         return session.fail(state, database.error());
@@ -1542,17 +1543,17 @@ void benchmark_npc_wave(benchmark::State& state, BenchmarkSession& session, Fixt
         actors.reserve(count);
     auto& entities = WorldServerTestAccess::world_storage(*fixture.world).entity_map();
     ActorMovementParameters movement;
-    movement.gravityEnabled = false;
+    movement.gravityEnabled = battle;
     movement.pathExploreRate = fixture.budget;
     auto add = [&](auto actor, unsigned i) -> std::expected<void, StarException> {
-        auto start = fixture.start + Vec2F(float(i % 8), 3.0f);
+        auto start = fixture.start + Vec2F((battle ? 14.f : 0.f) + float(i % 8), 3.0f);
         actor->set_position(start);
         if (auto added = fixture.world->add_entity(actor); !added)
             return std::unexpected(std::move(added.error()));
         auto& controller = actor->movement_controller();
         if (auto applied = controller.update_base_parameters(movement); !applied)
             return std::unexpected(std::move(applied.error()));
-        if (combat) {
+        if (combat || battle) {
             // Contact attacks remain live, but must not shrink the measured wave.
             auto& status = actor->status_controller();
             if (auto buff = status.add_persistent_effect("benchmark",
@@ -1578,7 +1579,7 @@ void benchmark_npc_wave(benchmark::State& state, BenchmarkSession& session, Fixt
         return {};
     };
     for (unsigned i = 0; i < count; ++i) {
-        if (combat && i == count / 2) {
+        if ((combat || battle) && i == count / 2) {
             for (int step = 0; step < 3; ++step)
                 if (auto result = fixture.world->update(1.f / 60); !result)
                     return session.fail(state, result.error());
@@ -1590,7 +1591,7 @@ void benchmark_npc_wave(benchmark::State& state, BenchmarkSession& session, Fixt
             JsonObject overrides;
             if (!scripted)
                 overrides.emplace("scripts", JsonArray{});
-            String kind = combat && i % 4 == 3 ? String("gleap") : String("poptop");
+            String kind = (combat || battle) && i % 4 == 3 ? String("gleap") : String("poptop");
             auto variant = (*monsters)->monster_variant(kind, 1234 + i, overrides);
             if (!variant)
                 return session.fail(state, variant.error());
@@ -1600,8 +1601,10 @@ void benchmark_npc_wave(benchmark::State& state, BenchmarkSession& session, Fixt
             if (auto added = add(*monster, i); !added)
                 return session.fail(state, added.error());
         } else {
-            auto variant = (*database)->generate_npc_variant("human", "villager", 1.0f, 1234 + i,
-                                                             JsonObject{});
+            auto variant =
+                (*database)->generate_npc_variant("human",
+                                                  battle ? String("guard") : String("villager"),
+                                                  1.0f, 1234 + i, JsonObject{});
             if (!variant)
                 return session.fail(state, variant.error());
             // Villager init enables interaction; don't benchmark only rejected candidates.
@@ -1632,6 +1635,19 @@ void benchmark_npc_wave(benchmark::State& state, BenchmarkSession& session, Fixt
         return;
     }
     if (path != ActorPath::Search) {
+        std::vector<float> before;
+        if (battle) {
+            for (unsigned step = 0; step < 60; ++step)
+                if (auto result = fixture.world->update(1.f / 60); !result)
+                    return session.fail(state, result.error());
+            before.reserve(count);
+            for (auto handle : actors) {
+                auto binding = entities->registry().get<ActorEntity::Activity>(handle);
+                if (!binding)
+                    return session.fail(state, "Guard battle lost an actor during warmup");
+                before.push_back(binding->get().owner.get().status_controller().resource("health"));
+            }
+        }
         std::vector<double> ticks;
         std::vector<performance::MetricTotals> samples;
         bool profile = scripted && performance::ENABLED;
@@ -1691,7 +1707,14 @@ void benchmark_npc_wave(benchmark::State& state, BenchmarkSession& session, Fixt
                          "entity_queries,candidates,results,tile_rays,line_rays,"
                          "entity_query_us,tile_ray_us,line_ray_us,"
                          "geometry_us,sort_us,table_us,damage_requests,actor_hooks,"
-                         "damage_catalog_us,damage_status_us,damage_hook_us\n");
+                         "damage_catalog_us,damage_status_us,damage_hook_us,"
+                         "actor_masters,behavior_nodes,board_reads,board_writes,actions,decorators,"
+                         "threads,resumes,validations,path_requests,path_reused,searches,nodes,"
+                         "collision_queries,solves,lua_allocations,lua_growth_bytes,"
+                         "action_us,decorator_us,parameters_us,thread_us,resume_us,validation_us,"
+                         "motion_us,gc_step_us,gc_full_us,timers_us,entities_us,scripts_us,"
+                         "damage_us,environment_us,blocks_us,storage_us,removal_us,replies_us,"
+                         "replication_us,finish_us\n");
             for (std::size_t i = 0; i < samples.size(); ++i) {
                 auto const& sample = samples[i];
                 std::fprintf(stderr, "actor_tick,%zu,%.3f,%u,%u", i, ticks[i],
@@ -1708,11 +1731,48 @@ void benchmark_npc_wave(benchmark::State& state, BenchmarkSession& session, Fixt
                              calls(LuaLineTileCollision), calls(LuaLineCollision),
                              value(LuaEntityQuery) / 1000., value(LuaLineTileCollision) / 1000.,
                              value(LuaLineCollision) / 1000.);
-                std::fprintf(stderr, ",%.3f,%.3f,%.3f,%u,%u,%.3f,%.3f,%.3f\n",
+                std::fprintf(stderr, ",%.3f,%.3f,%.3f,%u,%u,%.3f,%.3f,%.3f",
                              value(LuaQueryGeometry) / 1000., value(LuaQuerySort) / 1000.,
                              value(LuaQueryTable) / 1000., calls(DamageRequestStatus),
                              calls(DamageActorHook), value(DamageCatalog) / 1000.,
                              value(DamageRequestStatus) / 1000., value(DamageActorHook) / 1000.);
+                auto countValue = [&](auto metric) {
+                    std::fprintf(stderr, ",%lld", static_cast<long long>(value(metric)));
+                };
+                for (auto metric : {ActorMasters, BehaviorNodes, BoardReads, BoardWrites})
+                    countValue(metric);
+                for (auto metric : {BehaviorAction, BehaviorDecorator, BehaviorThread,
+                                    BehaviorResume, TargetValidation})
+                    std::fprintf(stderr, ",%u", calls(metric));
+                countValue(ActorPathRequests);
+                countValue(ActorPathReused);
+                std::fprintf(stderr, ",%u", calls(NavigationSearch));
+                countValue(NavigationNodes);
+                std::fprintf(stderr, ",%u,%u", calls(CollisionQuery), calls(CollisionSolve));
+                countValue(LuaAllocations);
+                countValue(LuaGrowthBytes);
+                for (auto metric : {BehaviorAction,
+                                    BehaviorDecorator,
+                                    BehaviorParameters,
+                                    BehaviorThread,
+                                    BehaviorResume,
+                                    TargetValidation,
+                                    ActorMotion,
+                                    LuaGCStep,
+                                    LuaGCFull,
+                                    Timers,
+                                    Entities,
+                                    Scripts,
+                                    Damage,
+                                    Environment,
+                                    Blocks,
+                                    Storage,
+                                    Removal,
+                                    Replies,
+                                    Replication,
+                                    Finish})
+                    std::fprintf(stderr, ",%.3f", value(metric) / 1000.);
+                std::fputc('\n', stderr);
             }
         }
         if (!ticks.empty()) {
@@ -1721,18 +1781,29 @@ void benchmark_npc_wave(benchmark::State& state, BenchmarkSession& session, Fixt
             state.counters["p99_us"] = ticks[(ticks.size() * 99 - 1) / 100];
         }
         std::uint64_t digest = 14695981039346656037ULL;
+        unsigned guardsHit = 0, monstersHit = 0;
+        std::size_t index = 0;
         for (auto handle : actors) {
             if (!entities->contains(handle) ||
                 !entities->registry().get<ActorEntity::Activity>(handle))
                 return session.fail(state, "Actor retired or lost movement binding");
             auto owner = fixture.world->entity(handle.id);
             fingerprint_vector(digest, owner->position());
-            if (auto npc = as_ref<Npc>(*owner))
+            if (auto npc = as_ref<Npc>(*owner)) {
                 fingerprint_float(digest, npc->get().health());
-            else if (auto monster = as_ref<Monster>(*owner))
+                guardsHit += battle && npc->get().health() < before[index];
+            } else if (auto monster = as_ref<Monster>(*owner)) {
                 fingerprint_float(digest, monster->get().health());
-            else
+                monstersHit += battle && monster->get().health() < before[index];
+            } else
                 return session.fail(state, "Unexpected actor type");
+            ++index;
+        }
+        if (battle) {
+            if (!guardsHit || !monstersHit)
+                return session.fail(state, "Guard battle requires damage on both sides");
+            state.counters["guards_hit"] = guardsHit;
+            state.counters["monsters_hit"] = monstersHit;
         }
         state.SetLabel(std::format("state={:016x}", digest));
         state.SetItemsProcessed(state.iterations() * count);
@@ -3989,6 +4060,20 @@ int main(int argc, char** argv) {
             ->Iterations(120)
             ->Unit(benchmark::kMicrosecond);
     }
+    benchmark::RegisterBenchmark("Game/ActorTick/GuardBattle",
+                                 [&](benchmark::State& state) {
+                                     platformer_benchmarks::
+                                         benchmark_platformer(state, session, false, 32, 4,
+                                                              unsigned(state.range(0)), true,
+                                                              platformer_benchmarks::ActorPath::
+                                                                  GuardBattle);
+                                 })
+        ->Arg(32)
+        ->Arg(64)
+        ->Arg(128)
+        ->Iterations(120)
+        ->UseRealTime()
+        ->Unit(benchmark::kMicrosecond);
     benchmark::
         RegisterBenchmark("Game/ActorTick/Scripted",
                           [&](benchmark::State& state) {

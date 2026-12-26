@@ -370,12 +370,15 @@ private:
     public:
         bool pathfinding() const;
         std::optional<Direction> facing() const;
-        void clear_control();
+        void finish_tick();
+        void cancel();
         void stop();
+        void movement_changed(ActorMovementParameters const& before,
+                              ActorMovementParameters const& after);
 
         // A probe advances the search but only a control schedules movement.
         [[nodiscard]] std::expected<std::optional<bool>, StarException>
-        request(ActorMovementController& actor, Vec2F const& target,
+        request(ActorMovementController& actor, Vec2F target,
                 std::optional<platformer_a_star::Parameters> const& policy,
                 std::optional<bool> run = {});
         // True when a path step replaced normal movement integration.
@@ -396,6 +399,7 @@ private:
     [[nodiscard]] std::expected<void, StarException>
     do_set_anchor_state_(std::optional<EntityAnchorState> anchorState);
     void set_moving_direction_(Direction direction);
+    void finish_controls_();
 
     ActorMovementParameters baseParameters_;
     ActorMovementModifiers baseModifiers_;
@@ -446,6 +450,7 @@ private:
 };
 
 class PathController {
+    friend class ActorMovementController;
 public:
     PathController(World& world);
 
@@ -476,6 +481,8 @@ private:
 
     std::reference_wrapper<World> world_;
     platformer_a_star::Parameters parameters_;
+    // A door script can retire this controller while its edge is being validated.
+    bool retired_ = false;
 
     std::optional<Vec2F> startPosition_;
     std::optional<Vec2F> targetPosition_;

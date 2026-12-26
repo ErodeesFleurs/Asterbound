@@ -19,6 +19,8 @@ namespace Star {
 
 class StatusController;
 class ActorMovementController;
+class Npc;
+class Monster;
 
 class ActorEntity : public virtual MobileEntity {
 public:
@@ -26,7 +28,9 @@ public:
     // before calling scripts that may add or remove other actors.
     struct Activity {
         std::reference_wrapper<ActorEntity> owner;
-        std::reference_wrapper<ActorMovementController::MotionIntent const> intent;
+        std::reference_wrapper<ActorMovementController> movement;
+        std::variant<std::monostate, std::reference_wrapper<Npc>, std::reference_wrapper<Monster>>
+            master{};
     };
 
     void query_type(TypeQuery& query) const noexcept override {

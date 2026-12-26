@@ -169,11 +169,9 @@ std::expected<void, StarException> LuaConverter<CollisionKind>::from(LuaStack st
 
 std::expected<std::optional<CollisionKind>, StarException>
 LuaConverter<CollisionKind>::to(LuaStackValue v) {
-    if (v.is<LuaString>()) {
-        auto name = v.to_string();
-        return maybe_enum_value<COLLISION_KIND_NAMES>(name);
-    }
-    return std::nullopt;
+    if (!v.is<LuaString>())
+        return std::nullopt;
+    return maybe_enum_value<COLLISION_KIND_NAMES>(v.string_view());
 }
 
 std::expected<void, StarException> LuaConverter<CollisionSet>::from(LuaStack stack,
@@ -197,12 +195,12 @@ std::expected<std::optional<CollisionSet>, StarException>
 LuaConverter<CollisionSet>::to(LuaStackValue v) {
     if (!v.is<LuaTable>())
         return std::nullopt;
-    auto const& table = v;
     CollisionSet result;
     bool compatible = true;
-    auto iterated = table.iterate(
+    auto iterated = v.iterate(
         [&](LuaStackValue, LuaStackValue value) -> std::expected<bool, StarException> {
-            auto kind = value.maybe_to<CollisionKind>();
+            // iterate already validates both stack slots before invoking us.
+            auto kind = LuaConverter<CollisionKind>::to(value);
             if (!kind)
                 return std::unexpected(std::move(kind.error()));
             if (!*kind) {

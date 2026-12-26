@@ -249,6 +249,7 @@ stress_benchmarks -bootconfig "$BOOT" \
 | Monster AI phases? | Check `monster_calls` across each five-tick window of the scripted wave. All 16 poptops should run once per period, distributed across the five ticks. | Only the fingerprinted base `/monsters/monster.lua` running alone with delta 5 opts in. Other sources, extra scripts and custom cadences retain their original schedule. |
 | Mixed combat phases? | `Game/ActorTick/Combat/64` spawns two waves three ticks apart, each with 16 villagers, eight poptops and eight gleaps. All 32 monsters must lose health on a direct hit at measured tick 12. | 120 timed ticks after both waves arrive. Extra health keeps contact attacks from shrinking the wave. Includes damage callbacks, not projectile delivery. Check five-tick `monster_calls` totals separately with tracing enabled. |
 | Concentrated damage? | Run `Game/ActorTick/Combat/64` once in a fresh process for first use. Compare `CombatWarm/64` with the damage catalog loaded before timing. `burst_us` covers the 32 direct hits; `hit_tick_us` also includes the following world update. | Traced `actor_tick` rows cover all requests in the tick. `damage_catalog_us` can be nested in `damage_status_us`; `damage_hook_us` includes NPC and monster hook dispatch even if no Lua handler is defined. Do not sum inclusive timings. |
+| Sustained actor combat? | `Game/ActorTick/GuardBattle/{32,64,128}`: human guards against poptops and gleaps, two waves three ticks apart on a dry floor with gravity. After 60 warmup ticks, time 120 server ticks. | No forced damage. `guards_hit` and `monsters_hit` count actors with net health loss during measurement; both must be positive. Seeds and initial positions are fixed, not AI decisions. |
 | Static object collision? | `Game/TileFootprint/Rescan` vs `Tracked`, with 0 or 1 of 100 objects moving. Both check final collision at both positions. | Only footprint reconciliation, not object scripts, neighbor checks, or a whole tick. |
 | Client pose history? | `Game/PresentationIdle/Untracked` vs `Tracked` at 0, 1 and 100 percent moving tiles. Compare position reads and sampled travel for 1,000 entities. | One history update and two fractional display samples in ID order. Excludes scripts, drawing and GPU work. |
 | Entity diagnostics overhead? | `Game/EntityDiagnostic/` on the same projectile; compare median CPU time for `Receive` and `Dispatch` | `Snapshot` times a retained trigger chain, not an ordinary update. |
@@ -256,6 +257,23 @@ stress_benchmarks -bootconfig "$BOOT" \
 | Network under contention? | `Stress/Network/` with active background worlds; check delivery and slowest-world progress | A final drain outside timing is not sustained throughput. |
 | Save latency? | `Stress/Save/Autosave/` with unchanged and sparse edits; reopen the committed file | Request time is not disk completion or durability. |
 | Lua or native work? | Compare equivalent scalar and batch calls with matching ordered results | Allocation growth is not retained heap size. |
+
+For scripted actor benchmarks, set `ASTERBOUND_TRACE` to a private trace path
+and capture `actor_tick,` rows on stderr. `actor_masters` counts registered
+NPC and monster turns, including replay between decisions. Compare node visits,
+board accesses, coroutine starts and resumes, target validations, navigation
+requests and expansions, collision work, Lua allocations and GC with the slow
+ticks. `validations` counts `entity.isValidTarget`, `entity.entityInSight` and
+`world.entityCanDamage` calls. GC times cover explicit collections, not automatic
+work inside Lua. `timers_us` through `finish_us` are successive world phases; AI, action,
+coroutine, movement and query times are nested, not additional phases.
+For a separate per-action breakdown set `ASTERBOUND_BEHAVIOR_HOTSPOTS` to a
+fresh CSV path; exit normally to flush the inclusive times.
+
+For a single isolated server world, `ASTERBOUND_WORLD_TIMINGS=1` prints
+`world_tick,step,elapsed_us,entities` on stderr after each successful update.
+Keep tracing and action profiling off for latency comparisons. Multiple worlds
+may interleave and reuse the same steps; client UPS is not a server measurement.
 
 `Villagers` runs 64 human villagers with their AI scripts. For `City`, set
 `ASTERBOUND_STRESS_SCENE=city` and add Arcana to a separate private boot

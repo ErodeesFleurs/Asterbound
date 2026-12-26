@@ -327,6 +327,10 @@ public:
 
     bool force_nude() const;
 private:
+    friend class ActorSystem;
+    [[nodiscard]] std::expected<void, StarException> decide_(float dt);
+    [[nodiscard]] std::expected<void, StarException> prepare_motion_();
+    [[nodiscard]] std::expected<void, StarException> finish_master_(float dt);
     [[nodiscard]] std::expected<List<LightSource>, StarException> presentation_light_sources_(
         std::optional<std::reference_wrapper<RenderCallback>> renderer) const;
     [[nodiscard]] std::expected<void, StarException> update_humanoid_directives_();

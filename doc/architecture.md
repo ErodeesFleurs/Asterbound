@@ -45,6 +45,12 @@ batches join before publication. Failure selection follows partition order,
 not completion order. Cancellation can skip unstarted work; already running
 work must retire before its inputs are released.
 
+Server NPCs and monsters take one ordered turn per live registration. A turn
+runs due decisions, consumes each script's current or replayed movement intent,
+then advances status and post-motion reactions before the next actor. Removal
+during a callback ends that registration's turn; reusing its ID does not hand
+the remaining work to the replacement.
+
 World admission is shared within one execution runtime. Under contention,
 three foreground admissions give way to a waiting background world. Parked
 worlds keep fixed simulation steps and can wake for clients or messages.

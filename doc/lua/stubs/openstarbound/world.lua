@@ -41,6 +41,20 @@ function world.setConnectionHasPermission(connectionId, permission, hasPermissio
 ---@return string?
 function world.name() end
 
+--- Checks for a clear body and at least one supporting tile below it.
+---@param bounds RectF
+---@param liquidLimit? number Reject a liquid level at or above this threshold.
+---@return boolean
+function world.rectTileSupported(bounds, liquidLimit) end
+
+--- Counts world.entityQuery matches without building the ID list. Same option writes and ordering effects.
+--- Runs all eligible callScript callbacks before testing each candidate's final geometry.
+---@param position Vec2F
+---@param positionOrRadius Vec2F|number
+---@param options? table
+---@return integer
+function world.entityQueryCount(position, positionOrRadius, options) end
+
 --- Local copies in input order; false for missing entities. Maximum 4096 IDs.
 ---@param ids EntityId[]
 ---@return (Vec2F|false)[]

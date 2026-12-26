@@ -101,6 +101,7 @@ PathFinder::create(World& world, Vec2F searchFrom, Vec2F searchTo,
 std::expected<std::optional<bool>, StarException>
 PathFinder::explore(std::optional<unsigned> maxExploreNodes) {
     performance::Span timing(performance::Metric::NavigationSearch);
+    started_ = true;
     // No callbacks into scripts during a slice. Between slices, even in the
     // same tick, terrain may have been edited or a sector replaced.
     for (auto& entry : terrain_)
@@ -815,19 +816,20 @@ std::expected<Vec2F, StarException> PathFinder::round_to_node_(Vec2F pos) const 
     return Vec2F(x, y);
 }
 
-bool PathFinder::equivalent_(PathFinder const& other) const {
-    if (std::addressof(world_.get()) != std::addressof(other.world_.get()) ||
-        searchFrom_ != other.searchFrom_ || searchTo_ != other.searchTo_ ||
-        searchParams_ != other.searchParams_)
-        return false;
-    auto const& a = movementParams_;
-    auto const& b = other.movementParams_;
+bool PathFinder::same_movement(ActorMovementParameters const& a, ActorMovementParameters const& b) {
     return a.gravityEnabled == b.gravityEnabled && a.gravityMultiplier == b.gravityMultiplier &&
            a.mass == b.mass && a.airBuoyancy == b.airBuoyancy && a.walkSpeed == b.walkSpeed &&
            a.runSpeed == b.runSpeed && a.airJumpProfile.jumpSpeed == b.airJumpProfile.jumpSpeed &&
            a.minimumLiquidPercentage == b.minimumLiquidPercentage &&
            a.standingPoly.has_value() == b.standingPoly.has_value() &&
-           (!a.standingPoly || standing_bounds_() == other.standing_bounds_());
+           (!a.standingPoly || a.standingPoly->bounding_box() == b.standingPoly->bounding_box());
+}
+
+bool PathFinder::equivalent_(PathFinder const& other) const {
+    return std::addressof(world_.get()) == std::addressof(other.world_.get()) &&
+           searchFrom_ == other.searchFrom_ && searchTo_ == other.searchTo_ &&
+           searchParams_ == other.searchParams_ &&
+           same_movement(movementParams_, other.movementParams_);
 }
 
 std::expected<std::optional<bool>, StarException>
@@ -841,8 +843,9 @@ NavigationQueue::poll(std::shared_ptr<PathFinder>& finder, unsigned rate) {
     if (!finder->started_) {
         unsigned remaining = 32;
         for (auto i = pending_.rbegin(); i != pending_.rend() && remaining; ++i, --remaining) {
-            if (i->fresh && i->rate == rate)
-                if (auto shared = i->finder.lock(); shared && shared->equivalent_(*finder)) {
+            if (i->rate == rate)
+                if (auto shared = i->finder.lock();
+                    shared && !shared->started_ && shared->equivalent_(*finder)) {
                     finder = std::move(shared);
                     if (performance::ENABLED)
                         performance::counter(performance::Metric::NavigationCacheHit, 1);
@@ -851,7 +854,7 @@ NavigationQueue::poll(std::shared_ptr<PathFinder>& finder, unsigned rate) {
         }
     }
     finder->submitted_ = true;
-    pending_.push_back({finder, rate, !finder->started_});
+    pending_.push_back({finder, rate});
     return std::nullopt;
 }
 
@@ -945,7 +948,7 @@ void NavigationQueue::advance(SimulationBatches batches, std::span<RectF const> 
         auto const& p = f.searchParams_;
         // Only accelerate unconstrained horizontal flight. Walk, swim, jump,
         // seam crossings and limited searches retain the exact A* policy.
-        if (!request.fresh || f.movementParams_.gravityEnabled.value_or(true) ||
+        if (f.started_ || f.movementParams_.gravityEnabled.value_or(true) ||
             p.mustEndOnGround || p.maxNodesToSearch || p.maxFScore)
             continue;
         auto start = f.round_to_node_(f.searchFrom_);
@@ -992,8 +995,8 @@ void NavigationQueue::advance(SimulationBatches batches, std::span<RectF const> 
     for (auto& job : jobs) {
         auto& f = *job.finder;
         f.submitted_ = false;
-        f.started_ = true;
         if (job.corridor && corridors[*job.corridor].length) {
+            f.started_ = true;
             auto const& grid = corridors[*job.corridor];
             auto& path = f.corridor_.emplace();
             Node previous{grid.start, {}};

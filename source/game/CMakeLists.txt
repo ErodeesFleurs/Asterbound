@@ -108,6 +108,7 @@ target_sources(
         StarItemDrop.cppm
         StarMonster.cppm
         StarNpc.cppm
+        StarActorSystem.cppm
         StarObject.cppm
         StarPlant.cppm
         StarPlayer.cppm

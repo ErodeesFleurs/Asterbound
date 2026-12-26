@@ -94,6 +94,33 @@ geometry does not cross Lua or recompute cropped bounds. Tokens belong to this
 world callback group: reset a cached known token on script init/service rebind.
 The service does not choose fitting, translation, clipping or health-bar state.
 
+---
+
+#### `bool` world.rectTileSupported(`RectF` bounds, [`float` liquidLimit])
+
+Checks a possible standing footprint against the current tiles. The nonempty
+body must be clear of `Null` and `Block`, and the one-tile strip below its
+bottom edge must touch `Null`, `Block`, `Dynamic` or `Platform`. Both tests use
+`world.rectTileCollision` rounding. If `liquidLimit` is supplied, a liquid
+level at or above that threshold in the original fractional body rejects the
+position. Omit it to ignore liquids. This does not test sight or a path.
+
+---
+
+#### `int` world.entityQueryCount(`Vec2F` position, `Vec2F | float` positionOrRadius, [`LuaTable` options])
+
+Returns the number of matches (zero if none) without building the ID list.
+Accepts the same circle or rectangle and options as
+[`world.entityQuery`](../world.md). The query writes `center` and `radius`
+or `rect` into supplied options before reading the filters.
+
+This counts matches, **not** `callScript` invocations. The query calls every
+eligible candidate in encounter order, even after a match. A candidate can
+still fail the final geometry check after its script runs. `order = "random"`
+advances the world random stream just as the ID query does.
+
+---
+
 #### `List<Vec2F | false>` world.entityPositions(`List<EntityId>` ids)
 
 Samples local positions in input order. Missing entities yield `false` rather

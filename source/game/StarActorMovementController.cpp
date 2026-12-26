@@ -89,6 +89,7 @@ import star.entity_rendering;
 import star.object;
 
 import star.platformer_astar;
+import star.performance;
 
 import star.algorithm;
 namespace Star {
@@ -582,6 +583,7 @@ ActorMovementController::update_base_parameters(ActorMovementParameters const& p
     auto applied = apply_mc_parameters_(merged);
     if (!applied)
         return std::unexpected(std::move(applied.error()));
+    navigation_.movement_changed(baseParameters_, merged);
     baseParameters_ = std::move(merged);
     return {};
 }
@@ -595,6 +597,7 @@ ActorMovementController::reset_base_parameters(ActorMovementParameters const& pa
     auto applied = apply_mc_parameters_(*defaults);
     if (!applied)
         return std::unexpected(std::move(applied.error()));
+    navigation_.movement_changed(baseParameters_, *defaults);
     baseParameters_ = std::move(*defaults);
     return {};
 }
@@ -839,70 +842,121 @@ std::expected<std::optional<bool>, StarException> ActorMovementController::contr
 }
 
 struct ActorMovementController::Navigation::State {
-    struct Control {
+    // A probe owns a search but not movement. A control arms it for this tick;
+    // completion belongs to that exact request until collected once.
+    struct Request {
         Vec2F target;
-        bool run;
-    };
-    struct Receipt {
-        Vec2F target;
-        bool reached;
+        std::optional<bool> run;
+        std::optional<bool> completed;
+        bool tracking;
     };
 
     explicit State(World& world) : controller(world) {}
 
     PathController controller;
-    std::optional<Control> control;
-    std::optional<Receipt> receipt;
+    std::optional<Request> active;
 };
 
 bool ActorMovementController::Navigation::pathfinding() const {
-    return state_ && !state_->receipt && state_->controller.pathfinding();
+    return state_ && state_->active && !state_->active->completed && state_->controller.pathfinding();
 }
 
 std::optional<Direction> ActorMovementController::Navigation::facing() const {
-    return state_ && state_->control ? state_->controller.facing() : std::nullopt;
+    return state_ && state_->active && state_->active->run ? state_->controller.facing()
+                                                          : std::nullopt;
 }
 
-void ActorMovementController::Navigation::clear_control() {
-    if (state_)
-        state_->control.reset();
+void ActorMovementController::Navigation::finish_tick() {
+    if (state_ && state_->active)
+        state_->active->run.reset();
+}
+
+void ActorMovementController::Navigation::cancel() {
+    if (state_ && !(state_->active && state_->active->completed))
+        stop();
 }
 
 void ActorMovementController::Navigation::stop() {
-    state_.reset();
+    if (state_) {
+        state_->controller.retired_ = true;
+        state_.reset();
+    }
+}
+
+void ActorMovementController::Navigation::movement_changed(ActorMovementParameters const& before,
+                                                           ActorMovementParameters const& after) {
+    if (!state_ || !state_->active)
+        return;
+    if (before.pathExploreRate == after.pathExploreRate &&
+        platformer_a_star::PathFinder::same_movement(before, after))
+        return;
+    if (state_.use_count() > 1 || state_->active->completed)
+        stop();
+    else
+        state_->controller.reset();
 }
 
 std::expected<std::optional<bool>, StarException> ActorMovementController::Navigation::request(
-    ActorMovementController& actor, Vec2F const& target,
+    ActorMovementController& actor, Vec2F target,
     std::optional<platformer_a_star::Parameters> const& policy, std::optional<bool> run) {
-    if (!state_) {
+    performance::counter(performance::Metric::ActorPathRequests, 1);
+    if (state_ && state_->active && state_->active->target == target &&
+        (!policy || state_->controller.parameters_ == *policy)) {
+        auto& active = *state_->active;
+        if (auto completed = active.completed) {
+            state_->active.reset();
+            return completed;
+        }
+
+        // Only skip work that cannot make progress. Synchronous probes each
+        // spend a slice; queued searches must poll again once the owner ran them.
+        auto const& controller = state_->controller;
+        if (state_.use_count() > 1 ||
+            (controller.targetPosition_ == target &&
+             (controller.pathFinder_ ? controller.pathFinder_->queued()
+                                     : controller.current_action().has_value()))) {
+            if (run)
+                active.run = run;
+            performance::counter(performance::Metric::ActorPathReused, 1);
+            return std::nullopt;
+        }
+    }
+
+    // The local lease below pins edges across door script callbacks. A nested
+    // replacement needs its own controller, not a mutation of the borrowed edge.
+    if (!state_ || state_.use_count() > 1) {
         auto world = actor.world();
         if (!world)
             return std::unexpected(std::move(world.error()));
-        state_ = std::make_shared<State>(world->get());
+        auto next = std::make_shared<State>(world->get());
+        if (state_ && !policy)
+            next->controller.parameters_ = state_->controller.parameters_;
+        stop();
+        state_ = std::move(next);
     }
 
-    // Edge validation can call door scripts. Keep this world's controller alive
-    // until the call returns, without publishing into a replacement state.
     auto state = state_;
-    if (policy && state->controller.set_parameters(*policy))
-        state->receipt.reset();
-
-    if (auto completed = std::exchange(state->receipt, {});
-        completed && completed->target == target) {
-        state->controller.reset();
-        state->control.reset();
-        return completed->reached;
+    auto& controller = state->controller;
+    auto& active = state->active;
+    bool changed = policy && controller.set_parameters(*policy);
+    if (!active || changed || active->target != target) {
+        // Replacement probes don't inherit controls. Once the actor is tracking
+        // a moving target, preserve the controller's drift tolerance and splice
+        // policy, or small changes every tick can starve a budgeted search.
+        bool tracking = active && active->tracking && !changed && target != actor.position();
+        if (active && !changed && !tracking)
+            controller.reset();
+        active.emplace(target, run, std::nullopt, tracking);
+    } else if (run) {
+        active->run = run;
     }
 
-    auto result = state->controller.find_path(actor, target);
-    if (!result)
-        return std::unexpected(std::move(result.error()));
-    if (*result) {
-        state->controller.reset();
-        state->control.reset();
-    } else if (run) {
-        state->control.emplace(target, *run);
+    auto result = controller.find_path(actor, target);
+    if (result && state != state_)
+        return std::nullopt;
+    if (!result || *result) {
+        controller.reset();
+        active.reset();
     }
     return result;
 }
@@ -911,20 +965,14 @@ std::expected<bool, StarException>
 ActorMovementController::Navigation::advance(ActorMovementController& actor,
                                              ActorMovementParameters const& parameters,
                                              ActorMovementModifiers const& modifiers, float dt) {
-    if (!state_)
+    if (!state_ || (state_->active && state_->active->completed))
         return false;
 
-    // Direct movement wins, but a completed tick is still available to its caller.
     auto const& commands = actor.intent_.current;
-    if (modifiers.movementSuppressed || commands.move || commands.crouch ||
-        commands.down || commands.jump || commands.fly ||
+    if (!state_->active || !state_->active->run || modifiers.movementSuppressed || commands.move ||
+        commands.crouch || commands.down || commands.jump || commands.fly ||
         !actor.controlApproachVelocities_.empty() ||
-        !actor.controlApproachVelocityAlongAngles_.empty())
-        clear_control();
-
-    if (state_->receipt)
-        return false;
-    if (!state_->control) {
+        !actor.controlApproachVelocityAlongAngles_.empty()) {
         stop();
         return false;
     }
@@ -934,24 +982,34 @@ ActorMovementController::Navigation::advance(ActorMovementController& actor,
     }
 
     auto state = state_;
-    auto const [target, run] = *state->control;
-    bool searching = state->controller.pathfinding();
-    auto result = searching ? state->controller.find_path(actor, target)
-                            : state->controller.move(actor, parameters, modifiers, run, dt);
+    auto& controller = state->controller;
+    auto& active = *state->active;
+    active.tracking = true;
+    bool run = *active.run;
+    bool searching = controller.pathfinding();
+    auto routeTarget = controller.target_position();
+    auto result = searching ? controller.find_path(actor, active.target)
+                            : controller.move(actor, parameters, modifiers, run, dt);
     if (!result)
         return std::unexpected(std::move(result.error()));
+    if (state != state_)
+        return false;
+
+    // A small target drift can keep the previous route until its last edge.
+    // Reaching that waypoint isn't a receipt for the replacement destination.
+    if (*result && (searching || routeTarget == active.target))
+        active.completed = **result;
+    auto action = controller.current_action();
+    auto facing = controller.facing();
     if (*result)
-        state->receipt.emplace(target, **result);
+        controller.reset();
 
     // A search that just found its first edge still takes a normal physics tick.
-    if (searching || state != state_)
+    if (searching)
         return false;
-    auto applied = actor.apply_path_step_(parameters, run, state->controller.current_action(),
-                                          state->controller.facing());
+    auto applied = actor.apply_path_step_(parameters, run, action, facing);
     if (!applied)
         return std::unexpected(std::move(applied.error()));
-    if (state->receipt)
-        state->controller.reset();
     return true;
 }
 
@@ -1003,13 +1061,18 @@ void ActorMovementController::set_move_speed_multiplier(float scale) {
 }
 
 void ActorMovementController::clear_controls() {
+    navigation_.cancel();
+    finish_controls_();
+}
+
+void ActorMovementController::finish_controls_() {
     controlRotationRate_ = 0.0f;
     controlAcceleration_ = Vec2F();
     controlForce_ = Vec2F();
     controlApproachVelocities_.clear();
     controlApproachVelocityAlongAngles_.clear();
     intent_.current = {};
-    navigation_.clear_control();
+    navigation_.finish_tick();
     controlParameters_.reset();
     controlModifiers_ = ActorMovementModifiers();
 }
@@ -1035,6 +1098,7 @@ std::expected<void, StarException> ActorMovementController::tick_master(float dt
         return std::unexpected(std::move(result.error()));
 
     if (entityAnchor_) {
+        navigation_.cancel();
         walking_.set(false);
         running_.set(false);
         crouching_.set(false);
@@ -1063,7 +1127,7 @@ std::expected<void, StarException> ActorMovementController::tick_master(float dt
         if (!moved)
             return std::unexpected(std::move(moved.error()));
         if (*moved) {
-            clear_controls();
+            finish_controls_();
             return {};
         }
 
@@ -1288,7 +1352,7 @@ std::expected<void, StarException> ActorMovementController::tick_master(float dt
                                                   (*activeParameters.airJumpProfile.multiJump)));
     }
 
-    clear_controls();
+    finish_controls_();
     return {};
 }
 
@@ -1600,6 +1664,17 @@ PathController::find_path(ActorMovementController& movementController,
         auto explored = *exploration;
         if (explored) {
             auto pathfinder = std::move(pathFinder_);
+            // A retained frontier may still produce a useful route, but its
+            // terminal outcome must not be delivered to a different target.
+            auto terminal = [&](bool reached) -> std::optional<bool> {
+                if (*targetPosition_ != targetPosition) {
+                    reset();
+                    return {};
+                }
+                if (!reached)
+                    reset();
+                return reached;
+            };
 
             if (*explored) {
                 auto pathResult = pathfinder.use_count() == 1 ? pathfinder->extract_result()
@@ -1697,20 +1772,16 @@ PathController::find_path(ActorMovementController& movementController,
                         return std::unexpected(std::move(edgeValid.error()));
                     valid = *edgeValid;
                 }
-                if (!valid) {
-                    // reset if the first edge is invalid
-                    reset();
-                    return false;
-                }
+                if (!valid)
+                    return terminal(false);
 
                 edgeTimer_ = newEdgeTimer;
                 edgeIndex_ = newEdgeIndex;
                 path_ = std::move(path);
                 if (path_->empty())
-                    return true;
+                    return terminal(true);
             } else {
-                reset();
-                return false;
+                return terminal(false);
             }
         }
     }
@@ -1836,8 +1907,8 @@ PathController::validate_edge_(ActorMovementController& movementController,
                                               CollisionKind::Slippery, CollisionKind::Platform};
     auto const solidCollision =
         CollisionSet{CollisionKind::Null, CollisionKind::Block, CollisionKind::Slippery};
-    auto openDoors = [&world =
-                          world_.get()](RectF const& bounds) -> std::expected<bool, StarException> {
+    auto openDoors = [this, &world = world_.get()](
+                         RectF const& bounds) -> std::expected<bool, StarException> {
         auto objects = world.entity_query(bounds, entity_type_filter<Object>());
         if (!objects)
             return std::unexpected(std::move(objects.error()));
@@ -1851,11 +1922,15 @@ PathController::validate_edge_(ActorMovementController& movementController,
                     object->dispatch_script("hasCapability", LuaVariadic<LuaValue>{*arg});
                 if (!response)
                     return std::unexpected(std::move(response.error()));
+                if (retired_)
+                    return false;
                 if (*response && std::holds_alternative<LuaBoolean>(**response) &&
                     std::get<LuaBoolean>(**response)) {
                     auto sent = world.send_entity_message(entity->entity_id(), "openDoor");
                     if (!sent)
                         return std::unexpected(std::move(sent.error()));
+                    if (retired_)
+                        return false;
                     opened = true;
                 }
             }

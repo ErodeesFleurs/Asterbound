@@ -5,6 +5,7 @@ import star.json;
 import star.json_extra;
 import star.id_map;
 import star.lua;
+import star.performance;
 import star.casting;
 import star.vector;
 import star.data_stream;
@@ -201,6 +202,7 @@ lua_bindings::entity_callbacks::damage_team(Entity const& entity, LuaEngine& eng
 
 std::expected<bool, StarException>
 lua_bindings::entity_callbacks::is_valid_target(Entity const& entity, EntityId entityId) {
+    performance::Span timing(performance::Metric::TargetValidation);
     auto world = entity.world();
     if (!world)
         return std::unexpected(std::move(world.error()));
@@ -209,12 +211,12 @@ lua_bindings::entity_callbacks::is_valid_target(Entity const& entity, EntityId e
     if (!target || !entity.get_team().can_damage(target->get_team(), false))
         return false;
 
-    if (auto monster = as<Monster>(target))
-        return monster->aggressive();
+    if (auto monster = as_ref<Monster>(*target))
+        return monster->get().aggressive();
 
-    if (auto npc = as<Npc>(target)) {
+    if (auto npc = as_ref<Npc>(*target)) {
         if (auto attackerNpc = as_ref<Npc>(entity))
-            return npc->aggressive() || attackerNpc->get().aggressive();
+            return npc->get().aggressive() || attackerNpc->get().aggressive();
         return true;
     }
 
@@ -234,6 +236,7 @@ lua_bindings::entity_callbacks::distance_to_entity(Entity const& entity, EntityI
 
 std::expected<bool, StarException>
 lua_bindings::entity_callbacks::entity_in_sight(Entity const& entity, EntityId entityId) {
+    performance::Span timing(performance::Metric::TargetValidation);
     auto world = entity.world();
     if (!world)
         return std::unexpected(std::move(world.error()));

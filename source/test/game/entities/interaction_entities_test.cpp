@@ -257,6 +257,12 @@ const GameTestRegistration ACTOR_PERCEPTION(
             assert(world.npcQuery(origin, 5)[1] == 72)
             assert(world.monsterQuery(origin, 5)[1] == 71)
             assert(#world.entities({includedTypes={'creature'}}) == 3)
+            local box = world.entityQuery({-5,1019}, {5,1029},
+              {includedTypes={'creature'},boundMode='MetaBoundBox',order='random'})
+            table.sort(box)
+            local expectedBox = {71,72,player}
+            table.sort(expectedBox)
+            assert(table.concat(box, ',') == table.concat(expectedBox, ','))
             assert(#world.entityQuery(origin, 5, {includedTypes={'mobile'}}) == 4)
             local all = world.entityLineQuery(origin, {4,1024}, {boundMode='MetaBoundBox'})
             local actorsOnLine = world.entityLineQuery(origin, {4,1024},
@@ -278,6 +284,7 @@ const GameTestRegistration ACTOR_PERCEPTION(
             assert(#world.entityQuery(origin, 5, opts) == 3)
             assert(world.entityAggressive(71) and not world.entityAggressive(72))
             assert(not world.entityCanDamage(71,72) and world.entityCanDamage(71,player))
+            assert(not world.entityCanDamage(71,71) and not world.entityCanDamage(99999,99999))
             local chosen = world.entityQuery(origin, 5, {includedTypes={'monster'},callScript='choose'})
             assert(#chosen == 1 and chosen[1] == 71 and world.entityDamageTeam(71).team == 5)
             assert(world.entityCanDamage(71,72))
@@ -287,6 +294,17 @@ const GameTestRegistration ACTOR_PERCEPTION(
         )");
         ASSERT_TRUE(checked) << checked.error().what();
         ASSERT_TRUE(checked->value_or(false));
+
+        // The Lua predicate uses the faction matrix even for the same ID.
+        // Team-zero PvP can target itself by that matrix, unlike physical hits.
+        ASSERT_TRUE((*monster)->eval_script("monster.setDamageTeam({type='pvp',team=0})"));
+        auto pvp = caller.eval<bool>("return world.entityCanDamage(71,71)");
+        ASSERT_TRUE(pvp) << pvp.error().what();
+        EXPECT_TRUE(pvp->value_or(false));
+        ASSERT_TRUE((*monster)->eval_script("monster.setDamageTeam({type='pvp',team=1})"));
+        auto allied = caller.eval<bool>("return world.entityCanDamage(71,71)");
+        ASSERT_TRUE(allied) << allied.error().what();
+        EXPECT_FALSE(allied->value_or(true));
 
         // Remove a future candidate, then recycle its ID for a different kind.
         // A nested walk sees the replacement; the original walk must not.
@@ -352,6 +370,19 @@ const GameTestRegistration ACTOR_PERCEPTION(
             local ids = world.monsterQuery({100,1024}, 21, {boundMode='Position', order='nearest'})
             assert(#ids == 64)
             for i,id in ipairs(ids) do assert(id == 1000 + 2*(i-1)) end
+            -- Keep only one key after removing earlier candidates. A single
+            -- accepted key still indexes its original, non-compacted row.
+            local opts = {boundMode='Position', order='nearest'}
+            local lone = world.monsterQuery({115.75,1024}, 0.125, opts)
+            assert(#lone == 1 and lone[1] == 1126)
+            assert(#world.monsterQuery({115.875,1024}, 0.0625, opts) == 0)
+            -- A reused options table may still contain center/radius. A box
+            -- takes precedence for both membership and nearest distance.
+            local box = world.monsterQuery({100,1023}, {101,1025}, opts)
+            assert(#box == 5 and box[1] == 1004)
+            local unsorted = world.monsterQuery({100,1024}, 21, {boundMode='Position'})
+            table.sort(unsorted)
+            assert(table.concat(unsorted, ',') == table.concat(ids, ','))
             return true
         )");
         ASSERT_TRUE(ordered) << ordered.error().what();

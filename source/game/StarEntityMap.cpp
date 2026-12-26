@@ -65,6 +65,8 @@ import star.projectile;
 import star.entity_map;
 import star.entity_registry;
 import star.actor_entity;
+import star.npc;
+import star.monster;
 import star.actor_movement_controller;
 import star.mobile_entity;
 import star.movement_controller;
@@ -491,9 +493,14 @@ std::expected<void, StarException> EntityMap::add_entity(std::shared_ptr<Entity>
         // A type tag alone is not a native binding (script and test hosts).
         if (auto actor = as_ref<ActorEntity>(*slot->get().owner)) {
             using Activity = ActorEntity::Activity;
-            auto const& intent = actor->get().movement_controller().motion_intent();
-            auto attached =
-                registry_.ensure<Activity>(slot->get().handle, Activity{*actor, intent});
+            Activity binding{*actor, actor->get().movement_controller()};
+            if (actor->get().is_master()) {
+                if (auto npc = as_ref<Npc>(actor->get()))
+                    binding.master = *npc;
+                else if (auto monster = as_ref<Monster>(actor->get()))
+                    binding.master = *monster;
+            }
+            auto attached = registry_.ensure<Activity>(slot->get().handle, binding);
             if (!attached) {
                 registry_.retire_(slot->get());
                 return std::unexpected(std::move(attached.error()));

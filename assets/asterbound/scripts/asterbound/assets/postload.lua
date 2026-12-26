@@ -1,6 +1,6 @@
 -- Only patch known vanilla sources. Normalize line endings for the fingerprint
 -- but edit the original bytes.
-local function patchVanilla(path, size, expected, pattern, replacement, expectedCount)
+local function patchVanilla(path, size, expected, pattern, replacement, expectedCount, extra)
   local source = assets.origin(path)
   if not source then return end
   local metadata = assets.sourceMetadata(source)
@@ -16,7 +16,12 @@ local function patchVanilla(path, size, expected, pattern, replacement, expected
   if hash ~= expected then return end
 
   local repaired, count = bytes:gsub(pattern, replacement)
-  if count == (expectedCount or 1) then assets.add(path, repaired) end
+  if count ~= (expectedCount or 1) then return end
+  if extra then
+    repaired = extra(repaired)
+    if not repaired then return end
+  end
+  assets.add(path, repaired)
 end
 
 -- Spread a spawn wave over its first AI period without changing update(dt).
@@ -28,6 +33,22 @@ patchVanilla(
   "%0; script.setUpdatePhase(entity.id() %% 10)"
 )
 
+-- Entry scripts load before host callbacks exist. Collect function identities
+-- during require, then bind the live callbacks before constructing the tree.
+local function monsterBindings(script)
+  local result, count = script:gsub("function init%(%)", [[%0
+  local fast = __asterboundBehavior
+  local scripts = config.getParameter("scripts")
+  if scripts and #scripts == 1 and scripts[1] == "/monsters/monster.lua" then
+    fast.valid, fast.sight = entity.isValidTarget, entity.entityInSight
+    fast.exists, fast.position = world.entityExists, world.entityPosition
+    fast.magnitude, fast.query = world.magnitude, world.entityQuery
+  else
+    __asterboundBehavior = nil
+  end]])
+  if count == 1 then return "__asterboundBehavior = {}\n" .. result end
+end
+
 -- Keep custom cadences and multi-script hosts on their original schedule.
 patchVanilla(
   "/monsters/monster.lua",
@@ -37,8 +58,7 @@ patchVanilla(
   [[local delta = config.getParameter("initialScriptDelta", 5)
   script.setUpdateDelta(delta)
   if delta == 5 then
-    local scripts = config.getParameter("scripts")
-    if scripts and #scripts == 1 and scripts[1] == "/monsters/monster.lua" then
+    if __asterboundBehavior then
       script.setUpdatePhase(entity.id() %% 5)
       -- Monster variant parameters are fixed for this controller lifetime.
       -- Never share mutable JSON tables or cache a replacement Lua getter.
@@ -50,8 +70,69 @@ patchVanilla(
         end
       end
     end
-  end]]
+  end]],
+  1,
+  monsterBindings
 )
+
+-- These decorators only gate a child or transform its terminal status.
+-- The engine keeps a running child and does not resample the gate on resume.
+patchVanilla("/scripts/behavior.lua", 4847, 0x79a5bbfcfe344efa, "$", [[
+
+local fast = rawget(_ENV, "__asterboundBehavior")
+if fast then
+  fast[inverter], fast[optional] = "invert", "optional"
+  fast[succeeder], fast[failer] = "succeed", "fail"
+end
+]])
+
+-- Return nil before invoking a replaced dependency: the ordinary coroutine
+-- must handle any yield, results or blackboard access in that case.
+patchVanilla("/scripts/actions/world.lua", 10177, 0x487b50a45ef5e061, "$", [[
+
+local fast = rawget(_ENV, "__asterboundBehavior")
+if fast then
+  local exists, inRange = entityExists, entityInRange
+  fast[exists] = function(args)
+    if __asterboundTargetConfig and world.entityExists == fast.exists then
+      return exists(args)
+    end
+  end
+  fast[inRange] = function(args)
+    if __asterboundTargetConfig and args.range and world.entityExists == fast.exists
+       and world.entityPosition == fast.position and world.magnitude == fast.magnitude then
+      if args.entity == nil or args.position == nil then return false end
+      local position = world.entityPosition(args.entity)
+      return position ~= nil and world.magnitude(position, args.position) <= args.range
+    end
+  end
+end
+]])
+
+patchVanilla("/scripts/actions/pets.lua", 878, 0x64847570ecc74368, "$", [[
+
+local fast = rawget(_ENV, "__asterboundBehavior")
+if fast then
+  fast[hasOwner] = function(args)
+    local cached = __asterboundTargetConfig
+    if cached and args.owner == nil and fast.owner and capturable.ownerUuid == fast.owner
+       and cached.get == config.getParameter then
+      return cached.owner ~= nil
+    end
+  end
+end
+]])
+
+-- notify has side effects on every candidate, including those outside the
+-- final circle. Count accepted results without manufacturing the ID array.
+patchVanilla("/scripts/actions/notification.lua", 1301, 0x9c79381dd813cf01,
+  'local notified = world%.entityQuery%(args%.position, args%.range, (%b{})%)%s+if #notified > 0 then',
+  [[local options = %1
+  local fast = __asterboundBehavior
+  if fast and __asterboundTargetConfig and world.entityQuery == fast.query then
+    return world.entityQueryCount(args.position, args.range, options) > 0
+  end
+  if #world.entityQuery(args.position, args.range, options) > 0 then]])
 
 -- Vertical and zero impulses never use the gravity-dependent diagonal.
 -- Avoid exporting the entire movement configuration for those hits.
@@ -73,7 +154,15 @@ patchVanilla(
   'return config%.getParameter%("ownerUuid"%)',
   [[local cached = __asterboundTargetConfig
   if cached and cached.get == config.getParameter then return cached.owner end
-  %0]]
+  %0]],
+  1,
+  function(script)
+    return script .. [[
+
+local fast = rawget(_ENV, "__asterboundBehavior")
+if fast then fast.owner = capturable.ownerUuid end
+]]
+  end
 )
 
 patchVanilla(
@@ -88,7 +177,30 @@ patchVanilla(
   else
     throughLiquid = config.getParameter("seeThroughLiquid", true)
   end
-  if not throughLiquid then]]
+  if not throughLiquid then]],
+  1,
+  function(script)
+    return script .. [[
+
+local fast = rawget(_ENV, "__asterboundBehavior")
+if fast then
+  local valid, sight = isValidTarget, entityInSight
+  fast[valid] = function(args)
+    if __asterboundTargetConfig and entity.isValidTarget == fast.valid then
+      return valid(args)
+    end
+  end
+  fast[sight] = function(args)
+    local cached = __asterboundTargetConfig
+    if cached and cached.liquid and cached.get == config.getParameter
+       and world.entityExists == fast.exists and entity.entityInSight == fast.sight then
+      -- entityInSight already rejects entities removed during this tick.
+      return args.entity ~= nil and entity.entityInSight(args.entity)
+    end
+  end
+end
+]]
+  end
 )
 
 -- Select just the requested section, still returning fresh tables from the
@@ -116,7 +228,19 @@ patchVanilla(
   9214,
   0xecffb7696e759933,
   "(for range = math%.floor%(minRange%), math%.ceil%(maxRange%) do%s+)range = math%.max%(minRange, math%.min%(maxRange, range%)%)",
-  "%1local range = math.max(minRange, math.min(maxRange, range))"
+  "%1local range = math.max(minRange, math.min(maxRange, range))",
+  1,
+  function(script)
+    -- Preserve the order and duplicate points on each ring. Project the
+    -- footprint once instead of exporting two masks and a floor per point.
+    local scan, count = script:gsub("for _,([xy]Dir) in ipairs%(%{1, %-1%}%) do", "for %1 = 1, -1, -2 do")
+    if count ~= 2 then return end
+    local result, matches = scan:gsub("function validAttackPosition%(position, bounds, avoidLiquid%).-\nend",
+      [[function validAttackPosition(position, bounds, avoidLiquid)
+  return world.rectTileSupported(rect.translate(bounds, position), avoidLiquid and 0.1 or nil)
+end]])
+    if matches == 1 then return result end
+  end
 )
 
 -- The fossil minigame uses a zero-based working index with a one-based iterator.

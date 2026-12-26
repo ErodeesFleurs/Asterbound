@@ -3,7 +3,7 @@ import star.lua_root;
 import star.root;
 import star.string;
 import star.list;
-import star.set;
+import star.performance;
 import star.format;
 import star.output_proxy;
 import star.json;
@@ -48,6 +48,7 @@ std::expected<void, StarException> Blackboard::set(NodeParameterType type, Strin
     auto index = std::to_underlying(type);
     if (index >= buckets_.size())
         return std::unexpected(invalid_parameter_type(type));
+    performance::counter(performance::Metric::BoardWrites, 1);
     auto& bucket = buckets_[index];
     // A Lua __newindex may register or retire nodes, even for this very key.
     auto snapshot = bucket.subscribers.value(key);
@@ -77,6 +78,7 @@ std::expected<LuaValue, StarException> Blackboard::get(NodeParameterType type,
     auto index = std::to_underlying(type);
     if (index >= buckets_.size())
         return std::unexpected(invalid_parameter_type(type));
+    performance::counter(performance::Metric::BoardReads, 1);
     return buckets_[index].values.value(key, LUA_NIL);
 }
 
@@ -106,6 +108,7 @@ Blackboard::parameters(StringMap<NodeParameter> const& parameters, std::uint64_t
             if (!fieldKey)
                 return std::unexpected(std::move(fieldKey.error()));
             // Only a fresh, unpublished table is known to have no __newindex.
+            performance::counter(performance::Metric::BoardReads, 1);
             if (auto initial = buckets_[index].values.maybe(key)) {
                 auto updated = table.set(*fieldKey, *initial);
                 if (!updated)
@@ -142,6 +145,7 @@ Blackboard::parameters(StringMap<NodeParameter> const& parameters, std::uint64_t
                     return std::unexpected(std::move(key.error()));
                 auto const& numbers =
                     buckets_[std::to_underlying(NodeParameterType::Number)].values;
+                performance::counter(performance::Metric::BoardReads, 1);
                 if (auto initial = numbers.maybe(*key)) {
                     auto updated = componentTable->set(i + 1, *initial);
                     if (!updated)
@@ -275,6 +279,64 @@ namespace {
 
 using ActionReturn = LuaTupleReturn<NodeStatus, ActionOutput>;
 
+template <typename Result, typename... Args>
+auto resume_node(LuaThread const& thread, Args const&... args) {
+    performance::Span span(performance::Metric::BehaviorResume);
+    return thread.resume<Result>(args...);
+}
+
+// Unlike the trace ring this covers the whole run. Register a private map once
+// per producer and merge only after the engine has joined its worker threads.
+auto const HOTSPOT_PATH = [] {
+    auto path = std::getenv("ASTERBOUND_BEHAVIOR_HOTSPOTS");
+    return path ? std::string(path) : std::string{};
+}();
+
+struct ActionHotspots {
+    struct Cost {
+        std::uint64_t calls{}, totalNs{}, maxNs{};
+    };
+    using Costs = std::unordered_map<std::string, Cost>;
+    std::mutex registration;
+    std::list<Costs> threads;
+
+    Costs& attach() {
+        std::lock_guard lock(registration);
+        return threads.emplace_back();
+    }
+
+    ~ActionHotspots() {
+        std::map<std::string, Cost> totals;
+        for (auto const& thread : threads) {
+            for (auto const& [name, cost] : thread) {
+                auto& sum = totals[name];
+                sum.calls += cost.calls;
+                sum.totalNs += cost.totalNs;
+                sum.maxNs = std::max(sum.maxNs, cost.maxNs);
+            }
+        }
+        std::ofstream out(HOTSPOT_PATH, std::ios::binary);
+        out.imbue(std::locale::classic());
+        out << "action,calls,total_ns,max_ns\n";
+        for (auto const& [name, cost] : totals)
+            out << std::quoted(name, '"', '"') << ',' << cost.calls << ',' << cost.totalNs << ','
+                << cost.maxNs << '\n';
+        if (!out.flush())
+            std::cerr << "Failed to write ASTERBOUND_BEHAVIOR_HOTSPOTS: " << HOTSPOT_PATH << '\n';
+    }
+};
+
+void record_action(String const& name, performance::Clock::time_point start) {
+    auto elapsed = std::chrono::duration_cast<performance::Ns>(performance::Clock::now() - start);
+    static ActionHotspots report;
+    thread_local auto& costs = report.attach();
+    auto& cost = costs[name.utf8()];
+    auto ns = static_cast<std::uint64_t>(elapsed.count());
+    ++cost.calls;
+    cost.totalNs += ns;
+    cost.maxNs = std::max(cost.maxNs, ns);
+}
+
 template <typename Node>
 concept executable_node = std::same_as<Node, ActionNode> || std::same_as<Node, DecoratorNode> ||
                           std::same_as<Node, CompositeNode> || std::same_as<Node, SequenceNode> ||
@@ -306,7 +368,7 @@ BehaviorState::BehaviorState(ConstructionKey, std::shared_ptr<BehaviorTree const
 
 BehaviorState::~BehaviorState() {
     if (auto board = board_.lock()) {
-        for (auto id : parameterIds_)
+        for (auto id : bindings_.key_view())
             board->release_parameters(id);
     }
 }
@@ -326,11 +388,34 @@ BehaviorState::create(std::shared_ptr<BehaviorTree const> tree, LuaTable context
     }
     auto state = std::make_shared<BehaviorState>(ConstructionKey{}, std::move(tree),
                                                  std::move(context), std::move(board));
+    // Resolve by Lua function identity, never the node's name or the tree.
+    // A later require can replace a vanilla global with a yielding Mod function.
+    auto modes = state->luaContext_.raw_get<LuaValue>("__asterboundBehavior");
+    if (!modes)
+        return std::unexpected(std::move(modes.error()));
     for (auto const& name : state->tree_->functions) {
         auto function = state->luaContext_.get<LuaFunction>(name);
         if (!function)
             return std::unexpected(std::move(function.error()));
-        state->functions_.set(name, std::move(*function));
+        Function entry{std::move(*function)};
+        if (auto table = std::get_if<LuaTable>(&*modes)) {
+            auto mode = table->raw_get<LuaValue>(entry.script);
+            if (!mode)
+                return std::unexpected(std::move(mode.error()));
+            if (auto predicate = std::get_if<LuaFunction>(&*mode))
+                entry.execution = std::move(*predicate);
+            else if (auto policy = std::get_if<LuaString>(&*mode)) {
+                if (*policy == "invert")
+                    entry.execution = Policy::Invert;
+                else if (*policy == "fail")
+                    entry.execution = Policy::Fail;
+                else if (*policy == "succeed")
+                    entry.execution = Policy::Succeed;
+                else if (*policy == "optional")
+                    entry.execution = Policy::Optional;
+            }
+        }
+        state->functions_.set(name, std::move(entry));
     }
     return state;
 }
@@ -368,31 +453,47 @@ std::weak_ptr<Blackboard> BehaviorState::blackboard() const {
     return board_;
 }
 
-std::expected<LuaTable, StarException>
-BehaviorState::resolve_parameters_(Blackboard& board, StringMap<NodeParameter> const& inputs,
-                                   std::uint64_t nodeId) {
+std::expected<std::reference_wrapper<BehaviorState::Binding const>, StarException>
+BehaviorState::resolve_parameters_(Blackboard& board, String const& name,
+                                   StringMap<NodeParameter> const& inputs, std::uint64_t nodeId,
+                                   std::optional<Binding>& transient) {
+    performance::Span span(performance::Metric::BehaviorParameters);
+    // The functions are frozen at create(), and run() excludes same-state
+    // reentry. Other behaviors may grow the board's flat map during any Lua call.
+    if (ownedBoard_) {
+        auto found = bindings_.find(nodeId);
+        if (found != bindings_.end() && found->second)
+            return std::cref(*found->second);
+    }
     auto table = board.parameters(inputs, nodeId);
-    if (table && parameterIds_.add(nodeId))
+    if (!table)
+        return std::unexpected(std::move(table.error()));
+    auto [entry, inserted] = bindings_.try_emplace(nodeId);
+    if (inserted)
         board.retain_parameters(nodeId);
-    return table;
-}
-
-std::expected<LuaThread, StarException> BehaviorState::node_thread_(String const& name) {
     auto function = functions_.get(name);
     if (!function)
         return std::unexpected(std::move(function.error()));
+    // Never keep a borrowed board's Lua objects alive past the call.
+    auto& binding = ownedBoard_ ? entry->second : transient;
+    return std::cref(binding.emplace(Binding{std::move(*table), std::cref(function->get())}));
+}
+
+std::expected<LuaThread, StarException> BehaviorState::node_thread_(LuaFunction const& function) {
+    performance::Span span(performance::Metric::BehaviorThread);
     // Even a dead coroutine can have escaped through coroutine.running().
     // Reusing it would let a script resume or close an unrelated node.
     auto thread = luaContext_.engine().create_thread();
     if (!thread)
         return std::unexpected(std::move(thread.error()));
-    auto pushed = thread->push_function(function->get());
+    auto pushed = thread->push_function(function);
     if (!pushed)
         return std::unexpected(std::move(pushed.error()));
     return thread;
 }
 
 auto BehaviorState::run_node_(BehaviorNode const& node, NodeState& state) -> NodeResult {
+    performance::counter(performance::Metric::BehaviorNodes, 1);
     auto status =
         std::visit([&](executable_node auto const& value) { return execute_(value, state); }, node);
     if (status && *status != NodeStatus::Running)
@@ -413,6 +514,13 @@ auto BehaviorState::run_child_(BehaviorNode const& node, std::unique_ptr<NodeSta
 }
 
 auto BehaviorState::execute_(ActionNode const& node, NodeState& state) -> NodeResult {
+    auto start =
+        HOTSPOT_PATH.empty() ? performance::Clock::time_point{} : performance::Clock::now();
+    auto report = make_scope_exit([&] {
+        if (!HOTSPOT_PATH.empty())
+            record_action(node.name, start);
+    });
+    performance::Span span(performance::Metric::BehaviorAction);
     auto borrowed = ownedBoard_ ? std::shared_ptr<Blackboard>{} : board_.lock();
     auto const& board = ownedBoard_ ? ownedBoard_ : borrowed;
     if (!board)
@@ -430,20 +538,34 @@ auto BehaviorState::execute_(ActionNode const& node, NodeState& state) -> NodeRe
         return status;
     };
     if (starting) {
-        auto inputs = resolve_parameters_(*board, node.parameters, node.nodeId);
-        if (!inputs)
-            return std::unexpected(std::move(inputs.error()));
-        auto thread = node_thread_(node.name);
+        std::optional<Binding> transient;
+        auto binding =
+            resolve_parameters_(*board, node.name, node.parameters, node.nodeId, transient);
+        if (!binding)
+            return std::unexpected(std::move(binding.error()));
+        auto const& function = binding->get().function.get();
+        if (auto predicate = std::get_if<LuaFunction>(&function.execution)) {
+            // The guard returns nil before doing any work if a dependency changed.
+            // Only these boolean leaves can omit the thread and blackboard userdata.
+            auto result = predicate->invoke<NodeStatus>(binding->get().parameters);
+            if (!result)
+                return std::unexpected(node_error(std::move(result.error()), "running action",
+                                                  node.name, tree_->name));
+            if (*result == NodeStatus::Success || *result == NodeStatus::Failure)
+                return *result;
+        }
+        auto thread = node_thread_(function.script);
         if (!thread)
             return std::unexpected(std::move(thread.error()));
-        auto resumed = thread->resume<ActionReturn>(*inputs, board_, node.nodeId, lastDt_);
+        auto resumed = resume_node<ActionReturn>(*thread, binding->get().parameters, board_,
+                                                 node.nodeId, lastDt_);
         if (!resumed)
             return std::unexpected(
                 node_error(std::move(resumed.error()), "running action", node.name, tree_->name));
         return finish(*resumed, *thread);
     }
     auto& thread = std::get<LuaThread>(state.value);
-    auto resumed = thread.resume<ActionReturn>(lastDt_);
+    auto resumed = resume_node<ActionReturn>(thread, lastDt_);
     if (!resumed)
         return std::unexpected(
             node_error(std::move(resumed.error()), "resuming action", node.name, tree_->name));
@@ -451,25 +573,58 @@ auto BehaviorState::execute_(ActionNode const& node, NodeState& state) -> NodeRe
 }
 
 auto BehaviorState::execute_(DecoratorNode const& node, NodeState& state) -> NodeResult {
+    performance::Span span(performance::Metric::BehaviorDecorator);
     if (state.empty()) {
         auto borrowed = ownedBoard_ ? std::shared_ptr<Blackboard>{} : board_.lock();
         auto const& board = ownedBoard_ ? ownedBoard_ : borrowed;
         if (!board)
             return std::unexpected(BehaviorException("Behavior blackboard has expired"));
-        auto inputs = resolve_parameters_(*board, node.parameters, node.nodeId);
-        if (!inputs)
-            return std::unexpected(std::move(inputs.error()));
-        auto thread = node_thread_(node.name);
-        if (!thread)
-            return std::unexpected(std::move(thread.error()));
-        auto resumed = thread->resume<NodeStatus>(*inputs, board_, node.nodeId);
-        if (!resumed)
-            return std::unexpected(node_error(std::move(resumed.error()), "initializing decorator",
-                                              node.name, tree_->name));
-        auto status = resumed->value_or(NodeStatus::Invalid);
-        if (status != NodeStatus::Running)
-            return status;
-        state.value.emplace<DecoratorState>(DecoratorState{std::move(*thread), {}});
+        std::optional<Binding> transient;
+        auto binding =
+            resolve_parameters_(*board, node.name, node.parameters, node.nodeId, transient);
+        if (!binding)
+            return std::unexpected(std::move(binding.error()));
+        auto const& function = binding->get().function.get();
+        if (auto policy = std::get_if<Policy>(&function.execution);
+            policy && *policy != Policy::Script) {
+            // Sample the gate once. Its child may suspend across changes to shouldRun.
+            if (*policy == Policy::Optional) {
+                auto enabled = binding->get().parameters.get<bool>("shouldRun");
+                if (!enabled)
+                    return std::unexpected(node_error(std::move(enabled.error()),
+                                                      "initializing decorator", node.name,
+                                                      tree_->name));
+                if (!*enabled)
+                    return NodeStatus::Failure;
+            }
+            state.value.emplace<SimpleDecorator>(*policy, nullptr);
+        } else {
+            auto thread = node_thread_(function.script);
+            if (!thread)
+                return std::unexpected(std::move(thread.error()));
+            auto resumed =
+                resume_node<NodeStatus>(*thread, binding->get().parameters, board_, node.nodeId);
+            if (!resumed)
+                return std::unexpected(node_error(std::move(resumed.error()),
+                                                  "initializing decorator", node.name,
+                                                  tree_->name));
+            auto status = resumed->value_or(NodeStatus::Invalid);
+            if (status != NodeStatus::Running)
+                return status;
+            state.value.emplace<DecoratorState>(DecoratorState{std::move(*thread), {}});
+        }
+    }
+    if (auto simple = std::get_if<SimpleDecorator>(&state.value)) {
+        auto child = run_child_(*node.child, simple->child);
+        if (!child)
+            return std::unexpected(std::move(child.error()));
+        if (*child != NodeStatus::Success && *child != NodeStatus::Failure)
+            return NodeStatus::Running;
+        if (simple->policy == Policy::Invert)
+            return *child == NodeStatus::Success ? NodeStatus::Failure : NodeStatus::Success;
+        if (simple->policy == Policy::Optional)
+            return *child;
+        return simple->policy == Policy::Succeed ? NodeStatus::Success : NodeStatus::Failure;
     }
     auto& decorator = std::get<DecoratorState>(state.value);
     for (;;) {
@@ -478,7 +633,7 @@ auto BehaviorState::execute_(DecoratorNode const& node, NodeState& state) -> Nod
             return std::unexpected(std::move(child.error()));
         if (*child != NodeStatus::Success && *child != NodeStatus::Failure)
             return NodeStatus::Running;
-        auto resumed = decorator.thread.resume<NodeStatus>(*child);
+        auto resumed = resume_node<NodeStatus>(decorator.thread, *child);
         if (!resumed)
             return std::unexpected(node_error(std::move(resumed.error()), "resuming decorator",
                                               node.name, tree_->name));

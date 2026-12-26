@@ -1081,6 +1081,76 @@ const GameTestRegistration CLOSE_DRAINS_QUEUED_DECODE(
     [](GameTest& fixture) { close_with_queued_prefetch(fixture, ExecutionDomain::Cpu); });
 }  // namespace
 
+const GameTestRegistration COORDINATOR_FOOTPRINTS(
+    "WorldSnapshot", "CombatPositionsRespectGroundAndPartialImmersion", [](GameTest& fixture) {
+        auto& root = fixture.root();
+        auto storage = File::ephemeral_file(root.random());
+        ASSERT_TRUE(storage);
+        auto server = WorldServer::create(root, {128, 128}, std::move(*storage));
+        ASSERT_TRUE(server) << server.error().what();
+        auto& world = **server;
+        auto close = make_scope_exit([&] { EXPECT_TRUE(world.close()); });
+        ASSERT_TRUE(world.generate_region({0, 15, 128, 17}));
+        for (int x : {127, 0, 1, 2}) {
+            auto ground = world.modify_server_tile({x, 15});
+            auto body = world.modify_server_tile({x, 16});
+            ASSERT_TRUE(ground && *ground && body && *body);
+            (*ground)->get().collision = x == 1 ? CollisionKind::None : CollisionKind::Platform;
+            (*body)->get().collision = x == 2 ? CollisionKind::Block : CollisionKind::None;
+            (*body)->get().liquid = x == 0 ? LiquidStore{1, 0.25f, 0, false} : LiquidStore{};
+        }
+        auto lua = LuaRoot::create(root);
+        ASSERT_TRUE(lua);
+        auto context = (*lua)->create_context("/stagehands/coordinator/npccombat.lua");
+        ASSERT_TRUE(context) << context.error().what();
+        auto callbacks = lua_bindings::make_world_callbacks(root.spatial_logger(), world);
+        ASSERT_TRUE(callbacks);
+        ASSERT_TRUE(context->set_callbacks("world", *callbacks));
+        auto filters = context->eval<bool>(R"(
+            local ground = {0, 15, 1, 16}
+            local collision = world.rectTileCollision
+            local kinds = setmetatable({[3] = "Block", extra = "pLaTfOrM"}, {
+              __index = function() error("unexpected lookup") end,
+              __pairs = function() error("unexpected pairs") end
+            })
+            assert(collision(ground, kinds))
+            kinds.extra = false
+            assert(not pcall(collision, ground, kinds))
+            kinds.extra = "Block"
+            return not collision(ground, kinds) and not collision(ground, {})
+        )");
+        ASSERT_TRUE(filters) << filters.error().what();
+        EXPECT_TRUE(*filters);
+        auto checked = context->eval<bool>(R"(
+            local bounds = {-0.5, 0, 0.5, 1}
+            local function check(x, avoid)
+              return validAttackPosition({x,16}, bounds, avoid)
+            end
+            local wet = {127.5,16,128.5,17}
+            assert(not world.rectTileSupported(wet, 0.125))
+            assert(world.rectTileSupported(wet, 0.126))
+            assert(not world.rectTileSupported({0,16,0,17}))
+            assert(not world.rectTileSupported({0,16,math.huge,17}))
+            for x = 126, 130, 0.25 do
+              for y = 15.75, 16.5, 0.25 do
+                local body = {x,y,x+1,y+1}
+                local floor = {x,y-1,x+1,y}
+                local allowed = not world.rectTileCollision(body, {"Null","Block"})
+                  and world.rectTileCollision(floor, {"Null","Block","Dynamic","Platform"})
+                local liquid = world.liquidAt(body)
+                assert(world.rectTileSupported(body) == allowed)
+                assert(world.rectTileSupported(body, 0.1) ==
+                  (allowed and (not liquid or liquid[2] < 0.1)))
+              end
+            end
+            -- A quarter of the footprint across the seam is wet, then half.
+            return check(127.75, true) and not check(128, true) and check(128, false)
+              and not check(1.5, false) and not check(2.5, true)
+        )");
+        ASSERT_TRUE(checked) << checked.error().what();
+        EXPECT_TRUE(*checked);
+    });
+
 const GameTestRegistration LIQUID_ALONG_LINE(
     "WorldSnapshot", "LuaLiquidAlongLineMatchesRegionalSampling", [](GameTest& fixture) {
         auto& root = fixture.root();

@@ -3557,6 +3557,132 @@ const GameTestRegistration BEHAVIOR_NOTIFICATIONS(
         EXPECT_EQ(context->get<int>("deliveries"), 1);
     });
 
+const GameTestRegistration BEHAVIOR_SHARED_BINDINGS(
+    "Behavior", "SharedParametersKeepStateLocalFunctionsAndLiveDecoratorInputs",
+    [](GameTest& fixture) {
+        auto lua = LuaRoot::create(fixture.root());
+        ASSERT_TRUE(lua);
+        auto context = (*lua)->create_context();
+        ASSERT_TRUE(context);
+        ASSERT_TRUE(context->load(R"(
+    function gate(p, board)
+      assert(p.limit == board:getNumber("source"))
+      if gateInputs then assert(gateInputs == p) end
+      gateInputs = p
+      local success = coroutine.yield(nil)
+      return success
+    end
+    function probe(p, board)
+      if actionInputs then assert(actionInputs == p) end
+      actionInputs = p
+      p.visits = (p.visits or 0) + 1
+      board:setNumber("source", p.visits)
+      assert(other:run(0) == false)
+      return gateInputs.limit == p.visits
+    end
+  )"));
+        auto env = context->eval<LuaTable>("_ENV");
+        ASSERT_TRUE(env);
+        auto tree = std::make_shared<BehaviorTree>();
+        tree->functions.add("gate");
+        tree->functions.add("probe");
+        StringMap<NodeParameter> parameters;
+        parameters.set("limit", {NodeParameterType::Number, String("source")});
+        auto child = std::make_shared<BehaviorNode>(ActionNode("probe", {}, {}));
+        tree->root = std::make_shared<BehaviorNode>(
+            DecoratorNode("gate", std::move(parameters), std::move(child)));
+        auto owner = BehaviorState::create(tree, *env);
+        ASSERT_TRUE(owner);
+        auto board = (*owner)->blackboard();
+        ASSERT_TRUE(context->load(R"(
+    function probe(p)
+      assert(p == actionInputs and p.visits == gateInputs.limit)
+      return false
+    end
+  )"));
+        auto other = BehaviorState::create(tree, *env, board);
+        ASSERT_TRUE(other);
+        ASSERT_TRUE(context->set("other", std::weak_ptr(*other)));
+        ASSERT_EQ((*owner)->run(0), NodeStatus::Success);
+        (*owner)->clear();
+        ASSERT_EQ((*owner)->run(0), NodeStatus::Success);
+        EXPECT_EQ(context->eval<int>("actionInputs.visits"), 2);
+        owner->reset();
+        EXPECT_TRUE(board.expired());
+        EXPECT_FALSE((*other)->run(0));
+    });
+
+const GameTestRegistration BEHAVIOR_PREDICATES(
+    "Behavior", "GuardedPredicatesAndDecoratorsKeepYieldingOverrides", [](GameTest& fixture) {
+        auto lua = LuaRoot::create(fixture.root());
+        ASSERT_TRUE(lua);
+        auto context = (*lua)->create_context();
+        ASSERT_TRUE(context);
+        List<std::shared_ptr<BehaviorState>> states;
+        auto callbacks = lua_bindings::make_behavior_callbacks(fixture.root(), states);
+        ASSERT_TRUE(callbacks);
+        ASSERT_TRUE(context->set_callbacks("behavior", std::move(*callbacks)));
+        auto checked = context->eval<bool>(R"LUA(
+            __asterboundBehavior = {}
+            require "/scripts/behavior.lua"
+            local function make()
+              local child = {type = "action", name = "entityExists",
+                parameters = {entity = {key = "candidate"}}}
+              for _,name in ipairs({"inverter", "optional"}) do
+                child = {type = "decorator", name = name, child = child,
+                  parameters = {shouldRun = {key = "enabled"}}}
+              end
+              return behavior.behavior({name = "test", root = child}, {}, _ENV)
+            end
+            local function suspend(args, board, id, dt)
+              assert(dt == 1 and args.entity == 43 and board:getEntity("candidate") == 43)
+              local original = coroutine.running()
+              local nextDt = coroutine.yield()
+              assert(nextDt == 2 and coroutine.running() == original)
+              return true
+            end
+            local enabled = true
+            entityExists = suspend
+            __asterboundBehavior[suspend] = function(args)
+              if enabled then return args.entity == 43 end
+            end
+            local function enter(state)
+              local b = state:blackboard()
+              b:setBool("enabled", true)
+              b:setEntity("candidate", 43)
+              assert(state:run(1) == nil)
+              b:setBool("enabled", false)
+              -- A running optional gate must not short-circuit its child.
+              assert(state:run(2) == false)
+              assert(state:run(1) == false)
+            end
+            local original = make()
+            local b = original:blackboard()
+            b:setBool("enabled", true)
+            b:setEntity("candidate", 42)
+            assert(original:run(1) == true)
+            b:setEntity("candidate", 43)
+            assert(original:run(1) == false)
+            enabled = false
+            enter(original)
+            enabled = true
+            entityExists = function(...) return suspend(...) end
+            enter(make())
+            -- An override of a registered decorator has its own continuation.
+            inverter = function()
+              local child = coroutine.yield()
+              return child
+            end
+            entityExists = suspend
+            local changed = make()
+            changed:blackboard():setBool("enabled", true)
+            changed:blackboard():setEntity("candidate", 43)
+            return changed:run(1) == true
+        )LUA");
+        ASSERT_TRUE(checked) << checked.error().what();
+        EXPECT_TRUE(*checked);
+    });
+
 const GameTestRegistration BEHAVIOR_ESCAPED_THREAD(
     "Behavior", "EscapedCoroutineCannotControlTheNextAction", [](GameTest& fixture) {
         auto lua = LuaRoot::create(fixture.root());
