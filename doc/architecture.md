@@ -184,11 +184,12 @@ origins are local to the running world, not part of saves or replication.
   tracking and extrapolation, not transmission. Initial synchronization needs
   a heartbeat followed by a logic update. Later heartbeats affect subsequent
   packets immediately; smoothing and distance limits run on the next update.
-- Remote world entry has its own budget, separate from the 16 MiB ordinary
-  backlog. A server can have eight large entries in flight, with a combined
-  send window budget of 512 MiB. The window limits buffered frames, not total
-  entry size. Progress renews the 120-second idle timeout. Exceeding a limit
-  disconnects the affected peer.
+- Remote world entry and individual oversized entity creations share a
+  transfer budget, separate from the 16 MiB ordinary backlog. Each connection
+  can have one such transfer in flight; the server allows eight with a combined
+  send window of 512 MiB. An entity creation must fit a 64 MiB frame. Other
+  packets in the batch still count toward the ordinary backlog. Progress
+  renews the 120-second idle timeout. Exceeding a limit disconnects the affected peer.
 - Asterbound peers that negotiate `asterboundWorldStartFragmentsV2` stream
   large entries in 512 KiB pieces. The client decodes the ordered stream as
   it arrives and initializes the world only after the final piece. Both ends

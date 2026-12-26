@@ -262,7 +262,8 @@ After installing dependencies, restart and check the actual asset-source names. 
 Use [separate storage, mods and logs](building.md#runtime-paths-and-data-import).
 Start `asterbound -loglevel debug` or `asterbound_server -loglevel debug`
 **before** reproducing. `-verbose` enables stdout, not Debug; `-quiet` disables
-stdout, not the log file. Keep the first failure, its full traceback and the
+stdout, not the log file. If console output fails, logging continues in the
+file. Keep the first failure, its full traceback and the
 loaded asset-source list. Later errors may be consequences.
 
 ### Identifying a failing entity

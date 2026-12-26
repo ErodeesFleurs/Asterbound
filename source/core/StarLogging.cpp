@@ -1,8 +1,12 @@
 #include <stdio.h>
 #ifdef STAR_SYSTEM_FAMILY_WINDOWS
+#include <io.h>
 #include <windows.h>
 import star.windows_crt;
 #else
+#include <errno.h>
+#include <pthread.h>
+#include <signal.h>
 #include <syslog.h>
 #endif
 import std;
@@ -38,12 +42,85 @@ LogLevel LogSink::level() const noexcept {
     return level_;
 }
 
+namespace {
+
+bool write_stdout_log(std::string_view line) {
+#ifdef STAR_SYSTEM_FAMILY_WINDOWS
+    // Inspect the CRT's actual destination: it can differ from GetStdHandle
+    // after redirection, and a closed descriptor must not terminate the process.
+    auto previous = ::_set_thread_local_invalid_parameter_handler(
+        [](wchar_t const*, wchar_t const*, wchar_t const*, unsigned, std::uintptr_t) {});
+    auto restore =
+        make_scope_exit([previous] { ::_set_thread_local_invalid_parameter_handler(previous); });
+    auto descriptor = ::_fileno(stdout);
+    if (descriptor < 0)
+        return false;
+    auto handle = reinterpret_cast<HANDLE>(::_get_osfhandle(descriptor));
+    DWORD mode;
+    if (!GetConsoleMode(handle, &mode))
+        return Star::write_text(*stdout, line).has_value();
+
+    // Bypass the console code page. Bound each conversion and console write
+    // without splitting UTF-8 characters between chunks.
+    std::array<wchar_t, 4096> wide;
+    while (!line.empty()) {
+        auto chunk = ExceptionSummary::prefix(line, wide.size());
+        auto count = MultiByteToWideChar(CP_UTF8, 0, chunk.data(), static_cast<int>(chunk.size()),
+                                         wide.data(), static_cast<int>(wide.size()));
+        if (!count)
+            return false;
+        DWORD written;
+        if (!WriteConsoleW(handle, wide.data(), count, &written, nullptr) ||
+            written != static_cast<DWORD>(count))
+            return false;
+        line.remove_prefix(chunk.size());
+    }
+    return true;
+#else
+    // A closed reader can terminate the process before stdio reports EPIPE.
+    // Block only this thread and leave any previously pending SIGPIPE alone.
+    sigset_t mask, previous, pending;
+    sigemptyset(&mask);
+    sigaddset(&mask, SIGPIPE);
+    if (pthread_sigmask(SIG_BLOCK, &mask, &previous) != 0)
+        return false;
+    auto restore = make_scope_exit([&] { pthread_sigmask(SIG_SETMASK, &previous, nullptr); });
+    bool alreadyPending = sigismember(&previous, SIGPIPE) && sigpending(&pending) == 0 &&
+                          sigismember(&pending, SIGPIPE);
+    if (Star::write_text(*stdout, line))
+        return true;
+    if (!alreadyPending) {
+#ifdef STAR_SYSTEM_LINUX
+        // No signal is queued for some failures (e.g. ENOSPC or ignored
+        // SIGPIPE). Never wait for a future signal to complete a log call.
+        constexpr timespec NO_WAIT{};
+        while (sigtimedwait(&mask, nullptr, &NO_WAIT) == -1 && errno == EINTR) {}
+#else
+        // Darwin has sigwait but not sigtimedwait.
+        if (sigpending(&pending) == 0 && sigismember(&pending, SIGPIPE)) {
+            int signal;
+            sigwait(&mask, &signal);
+        }
+#endif
+    }
+    return false;
+#endif
+}
+
+}  // namespace
+
 std::expected<void, StarException> StdoutLogSink::log(std::string_view msg, LogLevel level) {
     std::lock_guard locker(logMutex_);
+    if (disabled_)
+        return {};
     auto name = enum_name<LOG_LEVEL_NAMES>(level);
     if (!name)
         return std::unexpected(std::move(name.error()));
-    return Star::print("[{}] {}\n", *name, msg);
+    TextBuffer line;
+    std::format_to(std::back_inserter(line), "[{}] {}\n", *name, msg);
+    if (!write_stdout_log(line.view()))
+        disabled_ = true;
+    return {};
 }
 
 std::expected<std::shared_ptr<FileLogSink>, StarException>
@@ -152,7 +229,7 @@ std::shared_ptr<Logger::SinkRegistry const> Logger::sink_snapshot_(LogLevel leve
 
 bool Logger::accepts_(SinkRegistry const& sinks, LogLevel level) {
     return std::any_of(sinks.begin(), sinks.end(), [level](std::shared_ptr<LogSink> const& sink) {
-        return sink->level() <= level;
+        return sink->accepts(level);
     });
 }
 
@@ -167,7 +244,7 @@ Logger::dispatch_locked_(SinkRegistry const& sinks, LogLevel level, std::string_
     // The pre-format check is only a hint. Threshold changes during
     // formatting or while waiting for another dispatch remain effective.
     for (auto const& sink : sinks) {
-        if (sink->level() <= level) {
+        if (sink->accepts(level)) {
             auto result = sink->log(message, level);
             if (!result)
                 return std::unexpected(
@@ -324,7 +401,7 @@ void EmergencyLog::log(LogLevel, std::string_view message) {
 
     // Diagnostics cannot decide the caller's control flow or prevent its error
     // dialog. Keep the write failure and original message on a stdio-independent
-    // system channel; ordinary Logger sinks still propagate their I/O errors.
+    // system channel; file and custom sinks still propagate their I/O errors.
     auto diagnostic = Star::format("Asterbound emergency output failed: {}\n{}",
                                    Star::exception_summary(emitted.error()), message);
 #ifdef STAR_SYSTEM_FAMILY_WINDOWS

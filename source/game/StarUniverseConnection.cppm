@@ -145,7 +145,7 @@ public:
 
     // High and low watermarks bound the socket's unsent wire tail feeding from
     // prepared batches. The hard limit bounds ordinary backlog independently
-    // of a single world initialization window on each connection.
+    // of a single world initialization or large entity transfer per connection.
     struct SendLimits {
         constexpr SendLimits()
             : lowWatermarkBytes(1u << 20),
@@ -158,6 +158,7 @@ public:
         // Per remote connection per shard pass. A first indivisible P2P
         // datagram can exceed this quantum; TCP retains the unsent suffix.
         std::size_t writeBudgetBytes;
+        // Shared by both kinds of transfer, including their unsent wire tails.
         std::size_t maxWorldTransfers = 8;
         std::size_t maxWorldTransferBytes = 512u << 20;
         std::chrono::milliseconds worldTransferTimeout = PreparedPacketBatch::WORLD_TRANSFER_TIMEOUT;
@@ -214,8 +215,8 @@ private:
         Deque<std::shared_ptr<Packet>> receiveQueue;
         Deque<PreparedPacketBatch> preparedQueue;
         std::size_t preparedBytes = 0;
-        std::size_t preparedWorldStart = 0;
-        std::size_t wireWorldStart = 0;
+        std::size_t preparedTransfer = 0;
+        std::size_t wireTransfer = 0;
         std::shared_ptr<PreparedPacketBatch::Transfer> transfer;
         [[nodiscard]] std::string_view reserve(PreparedPacketBatch& batch, std::size_t pending,
                                                UniverseConnectionServer const& server);

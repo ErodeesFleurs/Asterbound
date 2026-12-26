@@ -48,28 +48,33 @@ std::expected<bool, StarException> PreparedPacketBatch::send_next(PacketSocket& 
         return std::unexpected(std::move(sent.error()));
     if (!transfer) {
         reservedBytes = 0;
-        worldStartBytes = 0;
+        transferBytes = 0;
         return true;
     }
 
     auto& group = groups[transfer->next];
     if (entry) {
+        // A legacy frame can contain several creates. Only one has credit,
+        // but committing the frame retires the whole group's reservation.
+        bool create = group.type == PacketType::EntityCreate ||
+                      group.type == PacketType::ClientSubWorldPackets;
+        auto retired = create ? reservation(group) : transferBytes;
         group.payload = ByteArray{};
         if (transfer->produce) {
             if (group.type == PacketType::WorldStart)
                 group.type = PacketType::UpdateWorldProperties;
             return false;
         }
-        reservedBytes -= std::exchange(worldStartBytes, 0);
+        reservedBytes -= retired;
+        transferBytes = 0;
     } else {
-        reservedBytes -= reservation(group, transfer->headerCapacity, 0);
+        reservedBytes -= reservation(group);
         group.payload = ByteArray{};
     }
     return ++transfer->next == groups.size();
 }
 
-std::size_t PreparedPacketBatch::reservation(Group const& group, std::size_t headerCapacity,
-                                              std::size_t minimum) const {
+std::size_t PreparedPacketBatch::reservation(Group const& group, std::size_t minimum) const {
     auto size = std::max(group.bytes().size(), minimum);
     auto bytes = headerCapacity + size;
     if (streamCompression || group.compressionMode != PacketCompressionMode::Disabled)
@@ -265,6 +270,7 @@ prepare_packet_batch(PacketList packets, PacketGrouping grouping, bool streaming
                      NetCompatibilityRules rules, std::size_t headerCapacity, bool fragments) {
     PreparedPacketBatch batch;
     batch.streamCompression = streaming;
+    batch.headerCapacity = headerCapacity;
     if (grouping == PacketGrouping::Single)
         batch.groups.reserve(packets.size());
     auto next = packets.cbegin();
@@ -296,7 +302,7 @@ prepare_packet_batch(PacketList packets, PacketGrouping grouping, bool streaming
                         frozen = *next;
                     else
                         frozen = std::make_shared<WorldStartPacket>(start->get());
-                    batch.transfer = std::make_shared<Batch::Transfer>(index, headerCapacity);
+                    batch.transfer = std::make_shared<Batch::Transfer>(index);
                     batch.transfer->produce = [packet = std::move(frozen), rules,
                                                writer = std::make_shared<WorldWriter>()] {
                         return writer->pull(packet, rules);
@@ -313,24 +319,61 @@ prepare_packet_batch(PacketList packets, PacketGrouping grouping, bool streaming
                     if (batch.transfer)
                         return std::unexpected(Batch::EntryError("Overlapping world entries"));
                     window = plan->largestUpdate;
-                    batch.transfer = std::make_shared<Batch::Transfer>(index, headerCapacity);
+                    batch.transfer = std::make_shared<Batch::Transfer>(index);
                     batch.transfer->produce = std::move(plan->next);
                 }
             }
             // Incompressible data must never expand beyond the frame cap.
             if (group.compressionMode == PacketCompressionMode::Enabled)
                 group.compressionMode = PacketCompressionMode::Automatic;
-            auto bytes = batch.reservation(group, headerCapacity, window);
+            auto bytes = batch.reservation(group, window);
             batch.reservedBytes += bytes;
-            if (!batch.worldStartBytes || (batch.transfer && batch.transfer->first == index))
-                batch.worldStartBytes = bytes;
+            if (!batch.transferBytes || (batch.transfer && batch.transfer->first == index))
+                batch.transferBytes = bytes;
             ++next;
             continue;
         }
+        auto first = next;
         auto group = encode_packet_group(next, end, grouping, rules);
         if (!group)
             return std::unexpected(std::move(group.error()));
-        batch.reservedBytes += batch.reservation(*group, headerCapacity, 0);
+        auto bytes = batch.reservation(*group, 0);
+        if (group->type == PacketType::EntityCreate ||
+            group->type == PacketType::ClientSubWorldPackets) {
+            if (group->bytes().size() > PACKET_SIZE_LIMIT)
+                return std::unexpected(PreparedPacketBatch::EntryError::format(
+                    "Entity or subworld frame exceeds {} bytes", PACKET_SIZE_LIMIT));
+            if (group->compressionMode == PacketCompressionMode::Enabled)
+                group->compressionMode = PacketCompressionMode::Automatic;
+            // A run of small creates must not qualify as one large entity.
+            // For nested/batched creates leave all framing and siblings charged.
+            auto credit = std::size_t{};
+            if (group->type == PacketType::EntityCreate && std::next(first) == next) {
+                credit = bytes;
+            } else {
+                auto consider = [&](Packet const& packet) {
+                    if (auto create = as_ref<EntityCreatePacket>(packet)) {
+                        auto size = create->get().storeData.size() + create->get().firstNetState.size();
+                        credit = std::max(credit, size);
+                    }
+                };
+                for (; first != next; ++first) {
+                    if (auto sub = as_ref<ClientSubWorldPackets>(**first)) {
+                        for (auto const& child : sub->get().packets)
+                            consider(*child);
+                    } else {
+                        consider(**first);
+                    }
+                }
+                if (streaming || group->compressionMode != PacketCompressionMode::Disabled)
+                    credit += credit / 64;
+            }
+            if (credit > batch.largestCreateBytes) {
+                batch.largestCreateBytes = credit;
+                batch.largestCreateGroup = batch.groups.size();
+            }
+        }
+        batch.reservedBytes += bytes;
         batch.groups.push_back(std::move(*group));
     }
     return batch;

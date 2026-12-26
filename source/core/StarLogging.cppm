@@ -34,10 +34,17 @@ public:
 
     void set_level(LogLevel level);
     [[nodiscard]] LogLevel level() const noexcept;
+    [[nodiscard]] bool accepts(LogLevel level) const noexcept {
+        return level_ <= level && !disabled_;
+    }
+protected:
+    std::atomic<bool> disabled_{false};
 private:
     std::atomic<LogLevel> level_;
 };
 
+// Best effort: retire this sink on output failure without losing the record
+// for other sinks. Changing the verbosity does not reopen a broken stream.
 class StdoutLogSink : public LogSink {
 public:
     [[nodiscard]] std::expected<void, StarException> log(std::string_view msg,

@@ -1,15 +1,17 @@
 import std;
 import star.performance;
-import star.algorithm;
-import star.byte_array;
+ import star.algorithm;
+ import star.bi_map;
+ import star.byte_array;
 import star.casting;
 import star.format;
 import star.hash;
 import star.json;
 import star.json_codec;
 import star.json_extra;
-import star.list;
-import star.map;
+ import star.list;
+ import star.logging;
+ import star.map;
 import star.net_compatibility;
 import star.ordered_map;
 import star.random;
@@ -31,20 +33,23 @@ import star.entity_factory;
 import star.entity_map;
 import star.entity_message_promise_queue;
 import star.game_timers;
-import star.game_types;
-import star.interpolation_tracker;
+ import star.game_types;
+ import star.humanoid;
+ import star.interpolation_tracker;
 import star.liquid_types;
 import star.lua_components;
 import star.lua;
 import star.multi_array;
-import star.net_packets;
-import star.root;
+ import star.net_packets;
+ import star.player;
+ import star.root;
 import star.simulation_batches;
 import star.simulation_graph;
 import star.sky;
 import star.tile_damage;
-import star.tile_sector_array;
-import star.weather;
+ import star.tile_sector_array;
+ import star.universe_connection;
+ import star.weather;
 import star.world;
 import star.world_client_state;
 import star.world_scripts;
@@ -94,6 +99,21 @@ void write_net_tile(ServerTile const& tile, NetTile& netTile) {
     netTile.blockBiomeIndex = tile.blockBiomeIndex;
     netTile.environmentBiomeIndex = tile.environmentBiomeIndex;
     netTile.dungeonId = tile.dungeonId;
+}
+
+void warn_large_create(Entity const& entity, EntityCreatePacket const& packet, ConnectionId owner,
+                       ConnectionId recipient) {
+    auto type = PerfectEnumMap<ENTITY_TYPE_NAMES>::find_name(packet.entityType).value_or("unknown");
+    std::string_view name = entity.trace_name();
+    if (auto player = as_ref<Player>(entity))
+        name = player->get().identity().name.utf8();
+    auto label = ExceptionSummary::prefix(name, 128);
+    auto pos = entity.position();
+    (void)entity.root().logger().warn(
+        "WorldServer: oversized EntityCreate for client {}: type={} id={} owner={} name={:?}{} "
+        "position=({}, {}) storeData={} bytes firstNetState={} bytes",
+        recipient, type, packet.entityId, owner, label, label.size() < name.size() ? "..." : "",
+        pos[0], pos[1], packet.storeData.size(), packet.firstNetState.size());
 }
 
 List<std::shared_ptr<Packet>> wrap_packets(ClientSubWorldId id,
@@ -1068,7 +1088,8 @@ WorldServer::WorldReplication::queue_entities_(ClientInfo& client, ContentSnapsh
                 }
                 auto const& packet = created->second.first;
                 // Include both length prefixes, type, ID and framing allowance.
-                auto bytes = packet->storeData.size() + packet->firstNetState.size() + 64;
+                auto payloadBytes = packet->storeData.size() + packet->firstNetState.size();
+                auto bytes = payloadBytes + 64;
                 if (!client.local && createBytes && bytes > CREATE_BUDGET - createBytes) {
                     createBytes = CREATE_BUDGET;
                     continue;
@@ -1079,7 +1100,11 @@ WorldServer::WorldReplication::queue_entities_(ClientInfo& client, ContentSnapsh
                 if (!registered)
                     return std::unexpected(with_entity_context(std::move(registered.error()),
                                                                *monitoredEntity, "register"));
-                client.outgoingPackets.push_back(created->second.first);
+                client.outgoingPackets.push_back(packet);
+                // Report only admitted remote creates, never budget retries or later deltas.
+                constexpr auto DEFAULT_LIMIT = UniverseConnectionServer::SendLimits{}.hardLimitBytes;
+                if (!client.local && payloadBytes > DEFAULT_LIMIT)
+                    warn_large_create(*monitoredEntity, *packet, *owner, client.clientId);
             }
         }
     }

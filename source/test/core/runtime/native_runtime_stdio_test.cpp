@@ -7,6 +7,8 @@
 #include <windows.h>
 #else
 #include <fcntl.h>
+#include <pthread.h>
+#include <signal.h>
 #include <unistd.h>
 #endif
 
@@ -120,8 +122,11 @@ int inherit_absent() {
     if (!checked_failure(Star::print(*stdout, "required CLI output")) ||
         !checked_failure(Star::print(*stderr, "required CLI diagnostic")))
         return 22;
+#ifdef STAR_SYSTEM_FAMILY_WINDOWS
+    _set_invalid_parameter_handler(nullptr);
+#endif
     Logger logger;
-    if (!checked_failure(logger.info("required CLI log")))
+    if (!logger.info("optional console log") || logger.loggable(LogLevel::Error))
         return 23;
     return 0;
 }
@@ -139,6 +144,9 @@ int redirected_file() {
     constexpr std::string_view PAYLOAD("redirected\0stdout\n", 18);
     if (!Star::print(*stdout, "{}", PAYLOAD) || !Star::print(*stderr, "redirected stderr\n"))
         return 32;
+    Logger logger;
+    if (!logger.info("聊天记录"))
+        return 33;
     auto exactContents = [](FILE* file, std::string_view expected) {
         if (fseek(file, 0, SEEK_SET) != 0)
             return false;
@@ -146,7 +154,8 @@ int redirected_file() {
         auto size = fread(bytes.data(), 1, bytes.size(), file);
         return !ferror(file) && feof(file) && std::string_view(bytes.data(), size) == expected;
     };
-    if (!exactContents(output.get(), PAYLOAD) || !exactContents(error.get(), "redirected stderr\n"))
+    if (!exactContents(output.get(), std::string(PAYLOAD) + "[Info] 聊天记录\n") ||
+        !exactContents(error.get(), "redirected stderr\n"))
         return 34;
     return 0;
 }
@@ -226,6 +235,68 @@ int file_logger_without_console() {
     return 0;
 }
 
+int broken_stdout_pipe() {
+    auto random = RandomService::create();
+    if (!random)
+        return 100;
+    auto directory = File::temporary_directory(**random);
+    if (!directory)
+        return 101;
+    auto cleanup = make_scope_exit([&] { (void)File::remove_all(*directory); });
+    auto path = File::relative_to(*directory, "broken-pipe.log");
+    auto file = FileLogSink::create(path, LogLevel::Info, true);
+    if (!file)
+        return 102;
+    Logger logger;
+    logger.add_sink(*file);
+    logger.set_stdout_level(LogLevel::Debug);
+
+    int pipeFds[2];
+#ifdef STAR_SYSTEM_FAMILY_WINDOWS
+    if (_pipe(pipeFds, 4096, _O_BINARY) != 0)
+        return 103;
+#else
+    sigset_t mask;
+    sigemptyset(&mask);
+    sigaddset(&mask, SIGPIPE);
+    if (signal(SIGPIPE, SIG_DFL) == SIG_ERR || pthread_sigmask(SIG_UNBLOCK, &mask, nullptr) != 0 ||
+        pipe(pipeFds) != 0)
+        return 103;
+#endif
+    if (!duplicate_to(pipeFds[1], descriptor(stdout)) || !close_descriptor(pipeFds[1]) ||
+        !close_descriptor(pipeFds[0]))
+        return 104;
+    if (!logger.info("聊天消息") || logger.loggable(LogLevel::Debug))
+        return 105;
+#ifndef STAR_SYSTEM_FAMILY_WINDOWS
+    struct sigaction disposition{};
+    if (sigaction(SIGPIPE, nullptr, &disposition) != 0 || disposition.sa_handler != SIG_DFL ||
+        pthread_sigmask(SIG_BLOCK, nullptr, &mask) != 0 || sigismember(&mask, SIGPIPE))
+        return 106;
+#endif
+
+    // Give stdout a working destination again. The failed sink must stay
+    // retired, but the same Logger must still deliver the next diagnostic.
+    std::unique_ptr<FILE, decltype(&fclose)> output(tmpfile(), &fclose);
+    if (!output || !duplicate_to(descriptor(output.get()), descriptor(stdout)))
+        return 107;
+    clearerr(stdout);
+    logger.set_stdout_level(LogLevel::Info);
+    if (!logger.error_exception("after chat", ExceptionDiagnostic(IOException("marker", false))) ||
+        fflush(stdout) != 0 || fseek(output.get(), 0, SEEK_END) != 0 || ftell(output.get()) != 0)
+        return 108;
+    auto contents = File::read_file_string(path);
+    if (!contents)
+        return 109;
+    auto const& bytes = contents->utf8();
+    auto first = bytes.find("[Info] 聊天消息\n");
+    auto second = bytes.find("[Error] after chat:");
+    if (first == std::string::npos || second == std::string::npos || first >= second ||
+        bytes.find("marker", second) == std::string::npos)
+        return 110;
+    return 0;
+}
+
 int configured_errors(char const* device, char const* mode) {
     prepare_child();
     if (!freopen(device, mode, stdout) || !freopen(device, mode, stderr))
@@ -237,7 +308,7 @@ int configured_errors(char const* device, char const* mode) {
         !checked_failure(Star::print(*stderr, "must not be discarded")))
         return 62;
     Logger logger;
-    if (!checked_failure(logger.error("normal logger must remain checked")))
+    if (!logger.error("optional console log") || logger.loggable(LogLevel::Error))
         return 63;
     // A diagnostic failure must return to the caller's error handling instead
     // of terminating before that code can choose its own outcome.
@@ -328,6 +399,10 @@ TEST_F(NativeRuntimeStdioDeathTest, RepairingOneOutputPreservesOtherRedirectedPi
 
 TEST_F(NativeRuntimeStdioDeathTest, OptionalAllowsNormalLoggerToWriteRealFileWithoutConsole) {
     EXPECT_EXIT(std::_Exit(file_logger_without_console()), ::testing::ExitedWithCode(0), "");
+}
+
+TEST_F(NativeRuntimeStdioDeathTest, BrokenStdoutPipeRetiresOnlyConsoleAndPreservesFileDelivery) {
+    EXPECT_EXIT(std::_Exit(broken_stdout_pipe()), ::testing::ExitedWithCode(0), "");
 }
 
 TEST_F(NativeRuntimeStdioDeathTest, OptionalDoesNotRepairConfiguredReadOnlyStreams) {

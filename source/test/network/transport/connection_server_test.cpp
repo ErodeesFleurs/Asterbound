@@ -11,6 +11,7 @@ import star.casting;
 import star.compression;
 import star.data_stream;
 import star.data_stream_devices;
+import star.entity;
 import star.execution;
 import star.format;
 import star.test_check;
@@ -489,6 +490,114 @@ TEST(UniverseConnections, LargeWorldStartKeepsOrderAndReleasesBudgetAcrossProtoc
             }
         }
         ASSERT_TRUE((*server)->remove_connection(1));
+    }
+    ASSERT_TRUE((*server)->close());
+}
+
+TEST(UniverseConnections, OversizedEntityCreateKeepsOrderAndReleasesTransferCredit) {
+    Logger logger;
+    ExecutionRuntime runtime("Entity encoder", 1);
+    auto scheduler = runtime.scheduler(ExecutionDomain::Cpu);
+    ASSERT_TRUE(scheduler);
+    auto server = UniverseConnectionServer::create(
+        logger,
+        [](UniverseConnectionServer&, ConnectionId,
+           List<std::shared_ptr<Packet>>) -> std::expected<void, StarException> { return {}; },
+        1, {}, *scheduler);
+    ASSERT_TRUE(server);
+    // Reproduce the reported 17,911,828-byte frame against the real 16 MiB
+    // limit. Both arrays have four-byte VLQ lengths; type and ID take one each.
+    auto large = std::make_shared<EntityCreatePacket>(
+        EntityType::Player, ByteArray(8u << 20, 's'), ByteArray(17911828 - (8u << 20) - 10, 'n'), 7);
+    auto small = std::make_shared<EntityCreatePacket>(
+        EntityType::Player, ByteArray(200, 'p'), ByteArray{}, 8);
+    for (VersionNumber version : {0u, 16u, 21u}) {
+        SCOPED_TRACE(version);
+        auto pair = connection_test_tcp_pair(logger);
+        ASSERT_TRUE(pair);
+        auto tx = TcpPacketSocket::open(logger, std::move(pair->second));
+        auto rx = TcpPacketSocket::open(logger, std::move(pair->first));
+        ASSERT_TRUE(tx && rx);
+        (*tx)->set_net_rules(version);
+        (*rx)->set_net_rules(version);
+        (*tx)->set_compression_stream_enabled(version != 0);
+        (*rx)->set_compression_stream_enabled(version != 0);
+        if (version == 21) {
+            (*tx)->enable_world_start_send();
+            (*rx)->enable_world_start_receive();
+        }
+        ASSERT_TRUE((*server)->add_connection(1, UniverseConnection(std::move(*tx))));
+        UniverseConnection client(std::move(*rx));
+        for (unsigned trip : {1u, 2u}) {
+            ASSERT_TRUE((*server)->send_packets(
+                1, {std::make_shared<ProtocolRequestPacket>(trip), large, small}));
+            ASSERT_TRUE((*server)->enqueue_packet(1, std::make_shared<ProtocolRequestPacket>(42)));
+            ASSERT_EQ(client.receive_any(5000), true);
+            EXPECT_EQ(connection_test_version(client), trip);
+            for (auto const& expected : {large, small}) {
+                ASSERT_EQ(client.receive_any(5000), true);
+                auto packet = client.pull_single();
+                ASSERT_TRUE(packet);
+                auto actual = as<EntityCreatePacket>(*packet);
+                ASSERT_TRUE(actual);
+                EXPECT_EQ(actual->entityId, expected->entityId);
+                EXPECT_TRUE(actual->storeData == expected->storeData);
+                EXPECT_TRUE(actual->firstNetState == expected->firstNetState);
+            }
+            ASSERT_EQ(client.receive_any(5000), true);
+            EXPECT_EQ(connection_test_version(client), 42u);
+        }
+        ASSERT_TRUE((*server)->remove_connection(1));
+    }
+    ASSERT_TRUE((*server)->close());
+}
+
+TEST(UniverseConnections, OnlyOneOversizedCreateCanUseTransferCredit) {
+    Logger logger;
+    PacketDatagramWire wire;
+    wire.sendLimit = 0;
+    UniverseConnectionServer::SendLimits limits;
+    limits.lowWatermarkBytes = 0;
+    limits.highWatermarkBytes = 1;
+    limits.hardLimitBytes = 4096;
+    auto server = UniverseConnectionServer::create(
+        logger,
+        [](UniverseConnectionServer&, ConnectionId,
+           List<std::shared_ptr<Packet>>) -> std::expected<void, StarException> { return {}; },
+        1, limits);
+    ASSERT_TRUE(server);
+    auto create = [](std::size_t size) {
+        auto packet = std::make_shared<EntityCreatePacket>(
+            EntityType::Player, ByteArray{}, ByteArray(size, 'n'), 7);
+        packet->set_compression_mode(PacketCompressionMode::Disabled);
+        return packet;
+    };
+    auto large = create(8192);
+    auto small = create(2500);
+    for (ConnectionId id : {1, 2, 3, 4}) {
+        auto socket = P2PPacketSocket::open(logger, std::make_unique<DatagramLoopback>(wire));
+        ASSERT_TRUE(socket);
+        ASSERT_TRUE((*server)->add_connection(id, UniverseConnection(std::move(*socket))));
+        if (id == 1) {
+            ASSERT_TRUE((*server)->send_packets(id, {small, small}));
+        } else if (id == 2) {
+            ASSERT_TRUE((*server)->send_packets(id, {large, small, small}));
+        } else {
+            auto nested = std::make_shared<ClientSubWorldPackets>();
+            nested->packets = {large, small};
+            nested->set_compression_mode(PacketCompressionMode::Disabled);
+            ASSERT_TRUE((*server)->enqueue_packet(id, nested));
+            ASSERT_TRUE(wait_for_test_condition(
+                [&] {
+                    auto status = (*server)->connection_status(id);
+                    return status && status->open && status->sendPaused;
+                },
+                std::chrono::seconds(2)));
+            EXPECT_FALSE((*server)->enqueue_packet(id, id == 3 ? large : small));
+        }
+        auto status = (*server)->connection_status(id);
+        ASSERT_TRUE(status);
+        EXPECT_FALSE(status->open);
     }
     ASSERT_TRUE((*server)->close());
 }

@@ -57,8 +57,8 @@ private:
 
 class PacketSocket;
 
-// Ordinary groups reserve all queued bytes. World entry reserves one window
-// and retains its immutable source until the final frame is committed.
+// Ordinary groups reserve all queued bytes. One bounded transfer can carry
+// a world entry window or an indivisible oversized entity creation.
 struct PreparedPacketBatch {
     static constexpr std::size_t WORLD_CHUNK_BYTES = 512u << 10;
     static constexpr std::size_t WORLD_HEADER_BYTES = sizeof(std::uint64_t) + 1;
@@ -83,7 +83,7 @@ struct PreparedPacketBatch {
             return std::get<Snapshot>(payload)->span();
         }
     };
-    // Only multi-frame entries need a cursor. The sealed snapshot stays in
+    // Transfers need a cursor. The sealed snapshot stays in
     // one FIFO position; each worker turn frames at most one group from it.
     struct Transfer {
         struct Budget {
@@ -91,14 +91,12 @@ struct PreparedPacketBatch {
             std::size_t active = 0;
             std::size_t bytes = 0;
         };
-        Transfer(std::size_t first, std::size_t headerCapacity)
-            : first(first), headerCapacity(headerCapacity) {}
+        explicit Transfer(std::size_t first) : first(first) {}
         Transfer(Transfer const&) = delete;
         Transfer& operator=(Transfer const&) = delete;
         ~Transfer();
 
         std::size_t first;
-        std::size_t headerCapacity;
         std::size_t next = 0;
         using Frame = std::pair<ByteArray, bool>; // payload and final flag
         std::function<std::expected<Frame, StarException>()> produce;
@@ -114,14 +112,14 @@ struct PreparedPacketBatch {
     std::shared_ptr<Transfer> transfer;
     List<Group> groups;
     bool streamCompression = false;
-    // Outstanding ordinary reservations plus the current entry window.
+    std::size_t headerCapacity = 0;
     std::size_t reservedBytes = 0;
-    // Included in reservedBytes. At most one entry per connection can
-    // spend the initialization budget, never the surrounding groups.
-    std::size_t worldStartBytes = 0;
+    // Included in reservedBytes. Never exempt adjacent packets.
+    std::size_t transferBytes = 0;
+    std::size_t largestCreateBytes = 0;
+    std::size_t largestCreateGroup = 0;
 
-    [[nodiscard]] std::size_t reservation(Group const& group, std::size_t headerCapacity,
-                                           std::size_t minimum) const;
+    [[nodiscard]] std::size_t reservation(Group const& group, std::size_t minimum = 0) const;
     [[nodiscard]] std::span<Group const> active_groups() const& {
         if (transfer)
             return std::span(groups).subspan(transfer->next, 1);
