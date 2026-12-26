@@ -149,6 +149,9 @@ public:
     bool outside_of_hand() const;
 
     float arm_angle() const;
+    bool starts_hand_attack() const {
+        return handAttackStarted_;
+    }
     std::optional<Direction> facing_direction() const;
 
     // Hand drawables are in hand-space, everything else is in world space.
@@ -191,6 +194,8 @@ private:
     HashMap<std::shared_ptr<AudioInstance>, Vec2F> activeAudio_;
 
     FireMode currentFireMode_;
+    bool handAttackActive_ = false;
+    bool handAttackStarted_ = false;
     std::optional<String> cursor_;
 
     NetElementBool holdingItem_;

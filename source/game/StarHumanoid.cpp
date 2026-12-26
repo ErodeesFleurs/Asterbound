@@ -1586,13 +1586,14 @@ bool Humanoid::moving_backwards() const {
 }
 
 void Humanoid::set_hand_parameters(ToolHand hand, bool holdingItem, float angle, float itemAngle,
-                                   bool twoHanded, bool recoil, bool outsideOfHand) {
+                                   bool twoHanded, bool recoil, bool outsideOfHand, bool snapPose) {
     auto& handInfo = const_cast<HandDrawingInfo&>(get_hand_(hand));
     handInfo.holdingItem = holdingItem;
     handInfo.angle = angle;
     handInfo.itemAngle = itemAngle;
     handInfo.recoil = recoil;
     handInfo.outsideOfHand = outsideOfHand;
+    handInfo.snapPose = snapPose;
     if (hand == ToolHand::Primary)
         twoHanded_ = twoHanded;
 }
@@ -1910,7 +1911,7 @@ Humanoid::SampledHands Humanoid::sample_hands_(float interpolation) const {
     bool blend = presentationHistory_ && previousPose_.facing == facingDirection_ &&
                  previousPose_.twoHanded == twoHanded_;
     auto sample = [&](HandDrawingInfo const& hand, PresentationPose::Grip const& previous) {
-        if (!blend || hand.holdingItem != previous.holding)
+        if (!blend || hand.snapPose || hand.holdingItem != previous.holding)
             return SampledHand{hand, hand.angle, {}};
         return SampledHand{hand, angle_lerp(interpolation, previous.angle, hand.angle),
                            previous.itemAngle};

@@ -476,10 +476,10 @@ ToolUser::setup_humanoid_hand_items(Humanoid& humanoid, Vec2F position, Vec2F ai
         std::optional<Direction> overrideFacingDirection;
 
         auto setRotation = [&](bool holdingItem, float angle, float itemAngle, bool twoHanded,
-                               bool recoil, bool outsideOfHand) {
+                               bool recoil, bool outsideOfHand, bool snapPose = false) {
             ToolHand hand = primary || twoHanded ? ToolHand::Primary : ToolHand::Alt;
             humanoid.set_hand_parameters(hand, holdingItem, angle, itemAngle, twoHanded, recoil,
-                                         outsideOfHand);
+                                         outsideOfHand, snapPose);
         };
 
         auto [handItem, pose] = (primary ? primaryHandItem_ : altHandItem_).presentation();
@@ -506,7 +506,7 @@ ToolUser::setup_humanoid_hand_items(Humanoid& humanoid, Vec2F position, Vec2F ai
             auto const& active = activeItem->get();
             auto angle = active.arm_angle();
             setRotation(active.holding_item(), angle, angle, active.two_handed_grip(),
-                        active.recoil(), active.outside_of_hand());
+                        active.recoil(), active.outside_of_hand(), active.starts_hand_attack());
             if (auto fd = active.facing_direction())
                 overrideFacingDirection = *fd;
 

@@ -50,6 +50,7 @@ import star.damage;
 import star.damage_types;
 import star.beam_item;
 import star.active_item;
+import star.humanoid;
 import star.force_regions;
 import star.poly;
 import star.actor_movement_controller;
@@ -395,6 +396,81 @@ void with_scripted_item_owner(GameTest& fixture, String const& script,
     test(root, player);
 }
 }  // namespace
+
+const GameTestRegistration HAND_ATTACK_PRESENTATION(
+    "ToolUserTest", "HandAttackSnapsOnlyTheOpeningTick", [](GameTest& fixture) {
+        String const script = R"(
+function init() step = 0 end
+function update()
+  step = step + 1
+  activeItem.setArmAngle(step * 0.3)
+  animator.resetTransformationGroup("blade")
+  animator.rotateTransformationGroup("blade", step * 0.2)
+  local hit = {{damage=3, line={{0,0},{0,2}}, damageSourceKind="slash"}}
+  if step == 2 then activeItem.setDamageSources(hit) end
+  activeItem.setItemDamageSources({})
+  if step == 3 or step == 4 or step == 6 then
+    activeItem.setItemDamageSources(hit)
+  end
+end
+)";
+        with_scripted_item_owner(fixture, script, [](Root& root, Player& player) {
+            auto tools = ToolUser::create(root);
+            ASSERT_TRUE(tools);
+            ASSERT_TRUE((*tools)->init(player));
+            auto cleanup = make_scope_exit([&] { EXPECT_TRUE((*tools)->uninit()); });
+            auto config = Json::parse(R"({
+              "itemName":"blade", "rarity":"common", "twoHanded":true,
+              "scripts":["/active-item-test.lua"],
+              "animation":{
+                "transformationGroups":{"blade":{}},
+                "animatedParts":{"stateTypes":{},"parts":{"edge":{"properties":{
+                  "image":"/interface/inventory/portrait.png","transformationGroups":["blade"]
+                }}}}
+              }
+            })");
+            ASSERT_TRUE(config);
+            auto item = ActiveItem::create(root, *config, "/");
+            ASSERT_TRUE(item) << item.error().what();
+            ASSERT_TRUE((*tools)->set_items(*item, {}));
+            auto model = player.humanoid();
+            constexpr float DT = 1.f / 60;
+            for (int step = 1; step <= 6; ++step) {
+                SCOPED_TRACE(step);
+                ASSERT_TRUE((*tools)->tick(DT, false, {}));
+                ASSERT_TRUE((*tools)->setup_humanoid_hand_items(*model, {}, {1, 0}));
+                ASSERT_TRUE(model->animate(DT, {}));
+                if (step == 1)
+                    continue;
+                auto const opening = step == 3 || step == 6;
+                auto current = (*item)->hand_drawables(1.f);
+                ASSERT_TRUE(current);
+                ASSERT_EQ(current->size(), 1u);
+                auto render = [&](float alpha) {
+                    EXPECT_TRUE((*tools)->setup_humanoid_hand_item_drawables(*model, alpha));
+                    return model->render(true, true, alpha);
+                };
+                auto endpoint = render(1.f);
+                ASSERT_TRUE(endpoint);
+                for (float alpha : {0.f, .5f, .25f}) {
+                    auto local = (*item)->hand_drawables(alpha);
+                    ASSERT_TRUE(local);
+                    EXPECT_EQ(*local == *current, opening);
+                    auto sampled = render(alpha);
+                    ASSERT_TRUE(sampled);
+                    auto weapon = [](Drawable const& d) {
+                        return d.is_image() &&
+                               d.image_part().image.basePath == "/interface/inventory/portrait.png";
+                    };
+                    auto a = std::ranges::find_if(*sampled, weapon);
+                    auto b = std::ranges::find_if(*endpoint, weapon);
+                    ASSERT_NE(a, sampled->end());
+                    ASSERT_NE(b, endpoint->end());
+                    EXPECT_EQ(*a == *b, opening);
+                }
+            }
+        });
+    });
 
 const GameTestRegistration TOOL_HAND_GEOMETRY(
     "ToolUserTest", "DamageAndShieldGeometryFollowEquippedHands", [](GameTest& fixture) {

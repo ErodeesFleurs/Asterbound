@@ -348,7 +348,8 @@ public:
     // angle parameter should be in the range [-pi/2, pi/2] (the facing direction
     // should not be included in the angle).
     void set_hand_parameters(ToolHand hand, bool holdingItem, float angle, float itemAngle,
-                             bool twoHanded, bool recoil, bool outsideOfHand);
+                             bool twoHanded, bool recoil, bool outsideOfHand,
+                             bool snapPose = false);
     void set_hand_frame_overrides(ToolHand hand, StringView back, StringView front);
     void set_hand_drawables(ToolHand hand, List<Drawable> drawables);
     void set_hand_non_rotated_drawables(ToolHand hand, List<Drawable> drawables);
@@ -466,6 +467,7 @@ private:
         float frameAngleAdjust = 0.0f;
         bool recoil = false;
         bool outsideOfHand = false;
+        bool snapPose = false;
     };
 
     HandDrawingInfo const& get_hand_(ToolHand hand) const;

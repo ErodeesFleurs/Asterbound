@@ -195,6 +195,8 @@ std::expected<void, StarException> ActiveItem::init(ToolUserEntity& owner, ToolH
     auto initialized = ToolUserItem::init(owner, hand);
     if (!initialized)
         return std::unexpected(std::move(initialized.error()));
+    handAttackActive_ = false;
+    handAttackStarted_ = false;
     auto mode = entity_mode();
     if (!mode)
         return std::unexpected(std::move(mode.error()));
@@ -447,6 +449,11 @@ std::expected<void, StarException> ActiveItem::update(float dt, FireMode fireMod
         if (!updated)
             return std::unexpected(std::move(updated.error()));
     }
+    // Only hand-space hitboxes rotate with the weapon. Latch their leading edge
+    // once per tick, after script or network writes, not once per display sample.
+    bool const attacking = !itemDamageSources_.get().empty();
+    handAttackStarted_ = attacking && !handAttackActive_;
+    handAttackActive_ = attacking;
     for (auto it = activeAudio_.begin(); it != activeAudio_.end();) {
         auto itemOwner = owner();
         if (!itemOwner)
@@ -630,7 +637,7 @@ std::optional<Direction> ActiveItem::facing_direction() const {
 }
 
 std::expected<List<Drawable>, StarException> ActiveItem::hand_drawables(float interpolation) const {
-    auto sample = itemAnimator_->sample(interpolation);
+    auto sample = itemAnimator_->sample(handAttackStarted_ ? 1.f : interpolation);
     if (itemAnimator_->const_parts().empty()) {
         auto drawables = Item::icon_drawables();
         if (!drawables)
@@ -651,7 +658,7 @@ std::expected<void, StarException> ActiveItem::append_light_sources(List<LightSo
                                                                     float interpolation) const {
     auto firstLight = lights.size();
     auto rollback = make_scope_exit([&] { lights.resize(firstLight); });
-    auto sample = itemAnimator_->sample(interpolation);
+    auto sample = itemAnimator_->sample(handAttackStarted_ ? 1.f : interpolation);
     if (auto result = sample.append_light_sources(lights); !result)
         return std::unexpected(std::move(result.error()));
 
