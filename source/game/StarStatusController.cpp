@@ -842,6 +842,7 @@ void StatusController::set_primary_directives(Directives const& directives) {
 
 std::expected<List<DamageNotification>, StarException>
 StatusController::apply_damage_request(DamageRequest const& request) {
+    performance::Span timing(performance::Metric::DamageRequestStatus);
     EntityTraceScope source(request.sourceEntityId, "applyDamageRequest",
                             request.damageSourceKind.utf8());
     auto notifications =
@@ -1900,17 +1901,22 @@ StatusController::make_unique_effect_callbacks_(UniqueEffectInstance& uniqueEffe
                                    });
         !result)
         return std::unexpected(std::move(result.error()));
-    if (auto result = callbacks.register_image_callback(
-            "setParentDirectives", [this, &uniqueEffect](std::optional<String> directives) {
-                auto& current = uniqueEffect.parentDirectives;
-                if (directives ? current.equals(*directives) &&
-                                     current.script_source() == ImageScriptScope::current()
-                               : current.empty())
-                    return;
-                current = std::move(directives).value_or(String{});
-                if (uniqueEffect.active)
-                    parentDirectivesDirty_ = true;
-            });
+    if (auto result =
+            callbacks.register_image_callback("setParentDirectives",
+                                              [this,
+                                               &uniqueEffect](std::optional<String> directives) {
+                                                  auto& current = uniqueEffect.parentDirectives;
+                                                  if (directives
+                                                          ? current.equals(*directives) &&
+                                                                current.script_source() ==
+                                                                    ImageScriptScope::current()
+                                                          : current.empty())
+                                                      return;
+                                                  current =
+                                                      std::move(directives).value_or(String{});
+                                                  if (uniqueEffect.active)
+                                                      parentDirectivesDirty_ = true;
+                                              });
         !result)
         return std::unexpected(std::move(result.error()));
     if (auto result =

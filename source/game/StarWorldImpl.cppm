@@ -408,17 +408,44 @@ rect_tile_collision(std::shared_ptr<TileSectorArray> const& tileSectorArray, Rec
                          });
 }
 
+// Borrow only during synchronous grid walks, never across an entity callback.
+// Cache the sector, not its collision values. Clip partial sectors to the world:
+// unwrapped coordinates and missing rows must still use the normal tile rules.
 template <collision_tile_source Tiles>
-[[nodiscard]]
-std::expected<bool, StarException>
-line_tile_collision_along_delta(Tiles const& tiles, Vec2F const& begin, Vec2F const& delta,
-                                CollisionSet const& collisionSet) {
-    auto clear =
-        for_each_block_along_line(begin, delta,
-                                  [&tiles, &collisionSet](int x, int y)
-                                      -> std::expected<bool, StarException> {
-                                      return !tiles.tile({x, y}).is_colliding(collisionSet);
-                                  });
+auto ray_blocker(Tiles const& tiles, CollisionSet const& kinds) {
+    if constexpr (world_tile_array<Tiles>) {
+        using Block = std::optional<std::reference_wrapper<typename Tiles::Array const>>;
+        return [&tiles, &kinds, block = Block{}, left = 0u, bottom = 0u, width = 0u,
+                height = 0u](int x, int y) mutable {
+            constexpr auto SIDE = Tiles::SECTOR_SIZE;
+            auto ux = unsigned(x), uy = unsigned(y);
+            if (ux - left >= width || uy - bottom >= height) {
+                auto size = tiles.size();
+                if (ux >= size[0] || uy >= size[1])
+                    return tiles.tile({x, y}).is_colliding(kinds);
+                auto sector = tiles.sector_array({ux / SIDE, uy / SIDE});
+                if (!sector)
+                    return tiles.tile({x, y}).is_colliding(kinds);
+                block = sector;
+                left = ux - ux % SIDE;
+                bottom = uy - uy % SIDE;
+                width = std::min(SIDE, size[0] - left);
+                height = std::min(SIDE, size[1] - bottom);
+            }
+            return block->get()(ux - left, uy - bottom).is_colliding(kinds);
+        };
+    } else {
+        return [&tiles, &kinds](int x, int y) { return tiles.tile({x, y}).is_colliding(kinds); };
+    }
+}
+
+template <typename Blocker>
+[[nodiscard]] std::expected<bool, StarException> ray_blocked(Vec2F const& begin, Vec2F const& delta,
+                                                             Blocker& blocked) {
+    auto clear = for_each_block_along_line(begin, delta,
+                                           [&](int x, int y) -> std::expected<bool, StarException> {
+                                               return !blocked(x, y);
+                                           });
     if (!clear)
         return std::unexpected(std::move(clear.error()));
     return !*clear;
@@ -429,7 +456,8 @@ template <collision_tile_source Tiles>
 std::expected<bool, StarException>
 line_tile_collision(WorldGeometry const& geometry, Tiles const& tiles, Vec2F const& begin,
                     Vec2F const& end, CollisionSet const& collisionSet) {
-    return line_tile_collision_along_delta(tiles, begin, geometry.diff(end, begin), collisionSet);
+    auto blocked = ray_blocker(tiles, collisionSet);
+    return ray_blocked(begin, geometry.diff(end, begin), blocked);
 }
 
 template <collision_tile_source Tiles>
@@ -438,11 +466,11 @@ std::expected<bool, StarException>
 line_tile_collision_excluding(WorldGeometry const& geometry, Tiles const& tiles, Vec2F const& begin,
                               Vec2F const& end, Vec2I const& excludedPosition,
                               Set<Vec2I> const& excludedSpaces, CollisionSet const& collisionSet) {
+    auto blocked = ray_blocker(tiles, collisionSet);
     return for_each_block_along_line(begin, geometry.diff(end, begin),
                                      [&](int x, int y) -> std::expected<bool, StarException> {
                                          Vec2I const block(x, y);
-                                         return !tiles.tile(block).is_colliding(collisionSet) ||
-                                                block == excludedPosition ||
+                                         return !blocked(x, y) || block == excludedPosition ||
                                                 excludedSpaces.contains(block);
                                      })
         .transform(std::logical_not<>{});
@@ -455,10 +483,11 @@ line_tile_collision_point(WorldGeometry const& geometry, Tiles const& tiles, Vec
                           Vec2F const& end, CollisionSet const& collisionSet) {
     Vec2I collidingBlock;
     auto delta = geometry.diff(end, begin);
+    auto blocked = ray_blocker(tiles, collisionSet);
     auto clear = for_each_block_along_line(begin, delta,
-                                           [&tiles, &collisionSet, &collidingBlock](int x, int y)
+                                           [&blocked, &collidingBlock](int x, int y)
                                                -> std::expected<bool, StarException> {
-                                               if (!tiles.tile({x, y}).is_colliding(collisionSet))
+                                               if (!blocked(x, y))
                                                    return true;
                                                collidingBlock = Vec2I(x, y);
                                                return false;
@@ -592,12 +621,11 @@ colliding_tiles_along_line(WorldGeometry const& geometry, Tiles const& tiles, Ve
                            Vec2F const& end, CollisionSet const& collisionSet, std::size_t maxSize,
                            bool includeEdges) {
     List<Vec2I> candidates;
+    auto blocked = ray_blocker(tiles, collisionSet);
     auto traversed =
         for_each_block_along_line(begin, geometry.diff(end, begin),
-                                  [&tiles, &collisionSet, &candidates,
-                                   &maxSize](int x, int y) -> std::expected<bool, StarException> {
-                                      if (candidates.size() < maxSize &&
-                                          tiles.tile({x, y}).is_colliding(collisionSet))
+                                  [&](int x, int y) -> std::expected<bool, StarException> {
+                                      if (candidates.size() < maxSize && blocked(x, y))
                                           candidates.emplace_back(x, y);
                                       return candidates.size() < maxSize;
                                   });
@@ -1018,13 +1046,13 @@ can_reach_entity(WorldGeometry const& geometry, Tiles const& tiles, EntityMap co
     auto canReachTile = [&geometry, &tiles, &sourcePosition](Vec2F const& end, Vec2F const& delta)
         -> std::expected<bool, StarException> {
         auto endTile = Vec2I::floor(end);
+        auto blocked = ray_blocker(tiles, DEFAULT_COLLISION_SET);
         return for_each_block_along_line(sourcePosition, delta,
-                                         [&geometry, &tiles, &endTile](int x, int y)
+                                         [&geometry, &blocked, &endTile](int x, int y)
                                              -> std::expected<bool, StarException> {
                                              if (geometry.diff(endTile, Vec2I(x, y)) == Vec2I(0, 0))
                                                  return true;
-                                             return !tiles.tile({x, y}).is_colliding(
-                                                 DEFAULT_COLLISION_SET);
+                                             return !blocked(x, y);
                                          });
     };
 
@@ -1056,12 +1084,13 @@ can_reach_entity(WorldGeometry const& geometry, Tiles const& tiles, EntityMap co
         if (!*intersects)
             return false;
 
+        auto blocked = ray_blocker(tiles, DEFAULT_COLLISION_SET);
         for (auto const& target :
              {geometry.nearest_coord_in_box(entityBounds, sourcePosition), entityBounds.min(),
               Vec2F(entityBounds.x_min(), entityBounds.y_max()), entityBounds.max(),
               Vec2F(entityBounds.x_max(), entityBounds.y_min())}) {
             auto collision =
-                line_tile_collision(geometry, tiles, sourcePosition, target, DEFAULT_COLLISION_SET);
+                ray_blocked(sourcePosition, geometry.diff(target, sourcePosition), blocked);
             if (!collision)
                 return std::unexpected(std::move(collision.error()));
             if (!*collision)
@@ -1071,8 +1100,8 @@ can_reach_entity(WorldGeometry const& geometry, Tiles const& tiles, EntityMap co
     } else {
         auto delta = geometry.diff(entity->position(), sourcePosition);
         if (delta.magnitude() <= maxRange) {
-            auto collision = line_tile_collision_along_delta(tiles, sourcePosition, delta,
-                                                             DEFAULT_COLLISION_SET);
+            auto blocked = ray_blocker(tiles, DEFAULT_COLLISION_SET);
+            auto collision = ray_blocked(sourcePosition, delta, blocked);
             if (!collision)
                 return std::unexpected(std::move(collision.error()));
             return !*collision;

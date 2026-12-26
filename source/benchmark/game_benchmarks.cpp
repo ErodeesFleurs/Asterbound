@@ -4,6 +4,7 @@
 import std;
 import star.byte_array;
 import star.damage;
+import star.damage_database;
 import star.damage_manager;
 import star.damage_types;
 import star.line;
@@ -409,8 +410,7 @@ void benchmark_damage_density(benchmark::State& state, BenchmarkSession& session
                                              request.damage, request.damage, request.hitType,
                                              request.damageSourceKind, "flesh"}};
         }
-        std::expected<void, StarException>
-        damaged_other(DamageNotification const& event) override {
+        std::expected<void, StarException> damaged_other(DamageNotification const& event) override {
             if (event.sourceEntityId != entity_id())
                 return std::unexpected(StarException("Wrong battle notification owner"));
             ++counts.notified;
@@ -424,7 +424,8 @@ void benchmark_damage_density(benchmark::State& state, BenchmarkSession& session
     };
     struct ChurnReceiver final : Participant {
         ChurnReceiver(Root& root, Counts& counts, EntityMap& map)
-            : Participant(root, counts, true, true, false), map(map) {}
+            : Participant(root, counts, true, true, false),
+              map(map) {}
         std::expected<std::optional<HitType>, StarException>
         query_hit(DamageSource const& source) const override {
             // Mutate the global revision between repeated local sweeps.
@@ -496,10 +497,10 @@ void benchmark_damage_density(benchmark::State& state, BenchmarkSession& session
                 auto const& event = remote.damageNotification;
                 auto id = event.targetEntityId;
                 if (id < 1 || id > population || (id - 1) % 10 ||
-                    event.sourceEntityId != remote.sourceEntityId ||
-                    remote.sourceEntityId <= id || remote.sourceEntityId > id + 9 ||
-                    event.damageDealt != 3.5f || event.healthLost != 3.5f ||
-                    event.hitType != HitType::Hit || event.damageSourceKind != "battle-pulse" ||
+                    event.sourceEntityId != remote.sourceEntityId || remote.sourceEntityId <= id ||
+                    remote.sourceEntityId > id + 9 || event.damageDealt != 3.5f ||
+                    event.healthLost != 3.5f || event.hitType != HitType::Hit ||
+                    event.damageSourceKind != "battle-pulse" ||
                     event.targetMaterialKind != "flesh" || lastHit[id / 10] == tick)
                     return session.fail(state, "Invalid or duplicate battle event");
                 lastHit[id / 10] = tick;
@@ -1514,11 +1515,15 @@ std::expected<void, StarException> run_search(Fixture const& fixture, bool check
         StarException("Platformer benchmark exceeded its bounded exploration calls"));
 }
 
-enum class ActorPath { Search, Mixed, Scripted, Combat };
+enum class ActorPath { Search, Mixed, Scripted, Combat, CombatWarm, Interaction };
 
 void benchmark_npc_wave(benchmark::State& state, BenchmarkSession& session, Fixture& fixture,
                         unsigned count, bool mixed, ActorPath path) {
-    bool const combat = path == ActorPath::Combat;
+    bool const combat = path == ActorPath::Combat || path == ActorPath::CombatWarm;
+    if (path == ActorPath::CombatWarm) {
+        if (auto catalog = session.root.content().get<DamageDatabase>(); !catalog)
+            return session.fail(state, catalog.error());
+    }
     bool const scripted = combat || path == ActorPath::Scripted;
     auto database = session.root.content().get<NpcDatabase>();
     if (!database)
@@ -1550,8 +1555,10 @@ void benchmark_npc_wave(benchmark::State& state, BenchmarkSession& session, Fixt
         if (combat) {
             // Contact attacks remain live, but must not shrink the measured wave.
             auto& status = actor->status_controller();
-            if (auto buff = status.add_persistent_effect(
-                    "benchmark", StatModifier{StatValueModifier{"maxHealth", 10000.f}}); !buff)
+            if (auto buff = status.add_persistent_effect("benchmark",
+                                                         StatModifier{StatValueModifier{"maxHealth",
+                                                                                        10000.f}});
+                !buff)
                 return std::unexpected(std::move(buff.error()));
             if (auto healed = status.set_resource("health", 10000.f); !healed)
                 return std::unexpected(std::move(healed.error()));
@@ -1597,7 +1604,8 @@ void benchmark_npc_wave(benchmark::State& state, BenchmarkSession& session, Fixt
                                                              JsonObject{});
             if (!variant)
                 return session.fail(state, variant.error());
-            if (!scripted)
+            // Villager init enables interaction; don't benchmark only rejected candidates.
+            if (!scripted && path != ActorPath::Interaction)
                 variant->scripts.clear();
             auto npc = (*database)->create_npc(std::move(*variant));
             if (!npc)
@@ -1605,6 +1613,23 @@ void benchmark_npc_wave(benchmark::State& state, BenchmarkSession& session, Fixt
             if (auto added = add(*npc, i); !added)
                 return session.fail(state, added.error());
         }
+    }
+    if (path == ActorPath::Interaction) {
+        auto origin = fixture.start + Vec2F(0, 3);
+        std::uint64_t hits = 0;
+        for (auto _ : state) {
+            for (unsigned i = 0; i < 8; ++i) {
+                auto target = entities->interactive_entity_near(origin + Vec2F(float(i), 0));
+                if (!target)
+                    return session.fail(state, target.error());
+                hits += bool(*target);
+            }
+        }
+        if (!hits)
+            return session.fail(state, "No interactive villagers in lookup wave");
+        state.SetItemsProcessed(state.iterations() * 8);
+        state.counters["hits"] = double(hits);
+        return;
     }
     if (path != ActorPath::Search) {
         std::vector<double> ticks;
@@ -1619,6 +1644,7 @@ void benchmark_npc_wave(benchmark::State& state, BenchmarkSession& session, Fixt
         if (scripted)
             ticks.reserve(120);
         unsigned damaged = 0;
+        double burstUs = 0;
         for (auto _ : state) {
             using Clock = std::chrono::steady_clock;
             if (profile)
@@ -1636,14 +1662,17 @@ void benchmark_npc_wave(benchmark::State& state, BenchmarkSession& session, Fixt
                     auto events = target->apply_damage(hit);
                     if (!events)
                         return session.fail(state, events.error());
-                    if (std::ranges::any_of(*events, [](auto const& e) { return e.healthLost > 0; }))
+                    if (std::ranges::any_of(*events,
+                                            [](auto const& e) { return e.healthLost > 0; }))
                         ++damaged;
                 }
+                burstUs = std::chrono::duration<double, std::micro>(Clock::now() - start).count();
             }
             if (auto result = fixture.world->update(1.f / 60); !result)
                 return session.fail(state, result.error());
             if (scripted)
-                ticks.push_back(std::chrono::duration<double, std::micro>(Clock::now() - start).count());
+                ticks.push_back(
+                    std::chrono::duration<double, std::micro>(Clock::now() - start).count());
             if (profile)
                 samples.push_back(*performance::gMetricTotals);
         }
@@ -1651,19 +1680,39 @@ void benchmark_npc_wave(benchmark::State& state, BenchmarkSession& session, Fixt
             if (damaged != count / 2)
                 return session.fail(state, "Not all combat targets lost health");
             state.counters["damaged"] = damaged;
+            state.counters["burst_us"] = burstUs;
+            state.counters["hit_tick_us"] = ticks[12];
         }
         if (profile) {
             using enum performance::Metric;
-            std::fprintf(stderr, "actor_tick,index,wall_us,npc_calls,monster_calls,npc_us,monster_us,"
-                                 "search_us,query_us,solve_us,status_us,refresh_us,lua_us\n");
+            std::fprintf(stderr,
+                         "actor_tick,index,wall_us,npc_calls,monster_calls,npc_us,monster_us,"
+                         "search_us,query_us,solve_us,status_us,refresh_us,lua_us,"
+                         "entity_queries,candidates,results,tile_rays,line_rays,"
+                         "entity_query_us,tile_ray_us,line_ray_us,"
+                         "geometry_us,sort_us,table_us,damage_requests,actor_hooks,"
+                         "damage_catalog_us,damage_status_us,damage_hook_us\n");
             for (std::size_t i = 0; i < samples.size(); ++i) {
                 auto const& sample = samples[i];
                 std::fprintf(stderr, "actor_tick,%zu,%.3f,%u,%u", i, ticks[i],
-                             sample.calls[std::size_t(NpcAI)], sample.calls[std::size_t(MonsterAI)]);
+                             sample.calls[std::size_t(NpcAI)],
+                             sample.calls[std::size_t(MonsterAI)]);
                 for (auto metric : {NpcAI, MonsterAI, NavigationSearch, CollisionQuery,
                                     CollisionSolve, StatusUpdate, EntityRefresh, LuaCall})
                     std::fprintf(stderr, ",%.3f", sample.values[std::size_t(metric)] / 1000.);
-                std::fprintf(stderr, "\n");
+                auto calls = [&](auto metric) { return sample.calls[std::size_t(metric)]; };
+                auto value = [&](auto metric) { return sample.values[std::size_t(metric)]; };
+                std::fprintf(stderr, ",%u,%lld,%lld,%u,%u,%.3f,%.3f,%.3f", calls(LuaEntityQuery),
+                             static_cast<long long>(value(LuaQueryCandidates)),
+                             static_cast<long long>(value(LuaQueryResults)),
+                             calls(LuaLineTileCollision), calls(LuaLineCollision),
+                             value(LuaEntityQuery) / 1000., value(LuaLineTileCollision) / 1000.,
+                             value(LuaLineCollision) / 1000.);
+                std::fprintf(stderr, ",%.3f,%.3f,%.3f,%u,%u,%.3f,%.3f,%.3f\n",
+                             value(LuaQueryGeometry) / 1000., value(LuaQuerySort) / 1000.,
+                             value(LuaQueryTable) / 1000., calls(DamageRequestStatus),
+                             calls(DamageActorHook), value(DamageCatalog) / 1000.,
+                             value(DamageRequestStatus) / 1000., value(DamageActorHook) / 1000.);
             }
         }
         if (!ticks.empty()) {
@@ -3160,20 +3209,37 @@ int main(int argc, char** argv) {
             ->Arg(50)
             ->Iterations(64);
     for (bool filtered : {false, true})
-        benchmark::RegisterBenchmark(
-            filtered ? "Game/DamageBattle/Filtered" : "Game/DamageBattle/Exhaustive",
-            [&, filtered](benchmark::State& state) {
-                benchmark_damage_density(state, session, filtered, DamageWorkload::Battle);
-            })->Arg(10)->Arg(90)->Iterations(64);
-    benchmark::RegisterBenchmark("Game/DamageCooldown/Idle", [&](benchmark::State& state) {
-        benchmark_damage_density(state, session, true, DamageWorkload::Cooldown);
-    })->Arg(90)->Iterations(512);
-    benchmark::RegisterBenchmark("Game/DamageRegion/Churn", [&](benchmark::State& state) {
-        benchmark_damage_density(state, session, true, DamageWorkload::Churn);
-    })->Arg(50)->Iterations(64);
-    benchmark::RegisterBenchmark("Game/DamageDensity/Paired", [&](benchmark::State& state) {
-        benchmark_damage_density(state, session, true, DamageWorkload::Paired);
-    })->Arg(10)->Arg(50)->Iterations(64);
+        benchmark::RegisterBenchmark(filtered ? "Game/DamageBattle/Filtered"
+                                              : "Game/DamageBattle/Exhaustive",
+                                     [&, filtered](benchmark::State& state) {
+                                         benchmark_damage_density(state, session, filtered,
+                                                                  DamageWorkload::Battle);
+                                     })
+            ->Arg(10)
+            ->Arg(90)
+            ->Iterations(64);
+    benchmark::RegisterBenchmark("Game/DamageCooldown/Idle",
+                                 [&](benchmark::State& state) {
+                                     benchmark_damage_density(state, session, true,
+                                                              DamageWorkload::Cooldown);
+                                 })
+        ->Arg(90)
+        ->Iterations(512);
+    benchmark::RegisterBenchmark("Game/DamageRegion/Churn",
+                                 [&](benchmark::State& state) {
+                                     benchmark_damage_density(state, session, true,
+                                                              DamageWorkload::Churn);
+                                 })
+        ->Arg(50)
+        ->Iterations(64);
+    benchmark::RegisterBenchmark("Game/DamageDensity/Paired",
+                                 [&](benchmark::State& state) {
+                                     benchmark_damage_density(state, session, true,
+                                                              DamageWorkload::Paired);
+                                 })
+        ->Arg(10)
+        ->Arg(50)
+        ->Iterations(64);
     for (bool force : {false, true})
         benchmark::RegisterBenchmark(force ? "Game/TileFootprint/Rescan"
                                            : "Game/TileFootprint/Tracked",
@@ -3908,21 +3974,56 @@ int main(int argc, char** argv) {
         ->MinTime(0.1)
         ->UseRealTime()
         ->Unit(benchmark::kMicrosecond);
-    benchmark::RegisterBenchmark("Game/ActorTick/Combat", [&](benchmark::State& state) {
-        platformer_benchmarks::benchmark_platformer(state, session, true, 32, 4,
-                                                    unsigned(state.range(0)), true,
-                                                    platformer_benchmarks::ActorPath::Combat);
-    })->Arg(64)->Iterations(120)->Unit(benchmark::kMicrosecond);
-    benchmark::RegisterBenchmark("Game/ActorTick/Scripted", [&](benchmark::State& state) {
-        platformer_benchmarks::benchmark_platformer(state, session, true, 32, 4,
-                                                    unsigned(state.range(0)), true,
-                                                    platformer_benchmarks::ActorPath::Scripted);
-    })->Arg(32)->Iterations(120)->Unit(benchmark::kMicrosecond);
-    benchmark::RegisterBenchmark("Game/ActorTick/Mixed", [&](benchmark::State& state) {
-        platformer_benchmarks::benchmark_platformer(state, session, true, 32, 4,
-                                                    unsigned(state.range(0)), true,
-                                                    platformer_benchmarks::ActorPath::Mixed);
-    })->Arg(32)->Arg(256)->Iterations(60)->Unit(benchmark::kMicrosecond);
+    for (auto path :
+         {platformer_benchmarks::ActorPath::Combat, platformer_benchmarks::ActorPath::CombatWarm}) {
+        auto name = path == platformer_benchmarks::ActorPath::Combat ? "Game/ActorTick/Combat"
+                                                                     : "Game/ActorTick/CombatWarm";
+        benchmark::RegisterBenchmark(name,
+                                     [&, path](benchmark::State& state) {
+                                         platformer_benchmarks::
+                                             benchmark_platformer(state, session, true, 32, 4,
+                                                                  unsigned(state.range(0)), true,
+                                                                  path);
+                                     })
+            ->Arg(64)
+            ->Iterations(120)
+            ->Unit(benchmark::kMicrosecond);
+    }
+    benchmark::
+        RegisterBenchmark("Game/ActorTick/Scripted",
+                          [&](benchmark::State& state) {
+                              platformer_benchmarks::
+                                  benchmark_platformer(state, session, true, 32, 4,
+                                                       unsigned(state.range(0)), true,
+                                                       platformer_benchmarks::ActorPath::Scripted);
+                          })
+            ->Arg(32)
+            ->Iterations(120)
+            ->Unit(benchmark::kMicrosecond);
+    benchmark::RegisterBenchmark("Game/Interaction/Near",
+                                 [&](benchmark::State& state) {
+                                     platformer_benchmarks::
+                                         benchmark_platformer(state, session, true, 32, 4,
+                                                              unsigned(state.range(0)), true,
+                                                              platformer_benchmarks::ActorPath::
+                                                                  Interaction);
+                                 })
+        ->Arg(32)
+        ->Arg(256)
+        ->Iterations(256)
+        ->Unit(benchmark::kMicrosecond);
+    benchmark::
+        RegisterBenchmark("Game/ActorTick/Mixed",
+                          [&](benchmark::State& state) {
+                              platformer_benchmarks::
+                                  benchmark_platformer(state, session, true, 32, 4,
+                                                       unsigned(state.range(0)), true,
+                                                       platformer_benchmarks::ActorPath::Mixed);
+                          })
+            ->Arg(32)
+            ->Arg(256)
+            ->Iterations(60)
+            ->Unit(benchmark::kMicrosecond);
     benchmark::RegisterBenchmark("Game/AStar/NpcWave",
                                  [&](benchmark::State& state) {
                                      platformer_benchmarks::benchmark_platformer(state, session,

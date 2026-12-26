@@ -743,6 +743,13 @@ const GameTestRegistration HIGHLIGHT_SETTINGS_ASSET_INVALIDATION(
         auto aimed = scene.player().best_interaction_entity(false);
         ASSERT_TRUE(aimed && *aimed);
         ASSERT_EQ((*aimed)->entity_id(), (*object)->entity_id());
+        ASSERT_TRUE((*object)->eval_script("object.setInteractive(false)"));
+        auto disabled = scene.player().best_interaction_entity(false);
+        ASSERT_TRUE(disabled && !*disabled);
+        ASSERT_TRUE((*object)->eval_script("object.setInteractive(true)"));
+        auto restored = scene.player().best_interaction_entity(false);
+        ASSERT_TRUE(restored && *restored);
+        EXPECT_EQ((*restored)->entity_id(), (*object)->entity_id());
 
         auto config = root.configuration();
         ASSERT_TRUE(config) << config.error().what();

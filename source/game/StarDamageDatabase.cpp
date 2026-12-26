@@ -6,6 +6,7 @@ import star.damage_types;
 import star.format;
 import star.json;
 import star.map;
+import star.performance;
 import star.string;
 
 namespace Star {
@@ -23,6 +24,7 @@ Json const& empty_effect_payload() {
 
 std::expected<std::shared_ptr<DamageDatabase>, StarException>
 DamageDatabase::create(Assets const& assets) {
+    performance::Span timing(performance::Metric::DamageCatalog);
     auto database = std::make_shared<DamageDatabase>(ConstructionKey{});
     String const elementalPath = "/damage/elementaltypes.config";
     auto elements = database->load_elemental_types_(assets, elementalPath);

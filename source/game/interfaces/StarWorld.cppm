@@ -171,9 +171,11 @@ public:
     for_each_entity(RectF const& boundBox, EntityCallback entityCallback) const = 0;
     // Same encounter order and callback lifetime as the exhaustive query.
     [[nodiscard]] virtual std::expected<void, StarException>
-    for_each_actor(std::optional<RectF> const& bounds, EntityCallback callback) const {
+    for_each_actor(std::optional<RectF> const& bounds, EntityCallback callback,
+                   ActorFilter filter = {}) const {
         auto visit = [&](auto const& owner) -> std::expected<void, StarException> {
-            if (is_actor_type(owner->entity_type()))
+            auto type = owner->entity_type();
+            if (is_actor_type(type) && filter.accepts(type, owner->entity_id()))
                 return callback(owner);
             return {};
         };

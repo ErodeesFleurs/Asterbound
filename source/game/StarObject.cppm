@@ -289,7 +289,7 @@ protected:
     mutable LuaAnimationScript scriptedAnimator;
 
     NetElementTopGroup netGroup;
-    NetElementBool interactive;
+    InteractionField interactive{InteractionFlag{*this}};
 private:
     friend class EntityMap;
     friend class WorldServer;

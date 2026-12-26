@@ -282,7 +282,7 @@ private:
     ClientEntityMode clientEntityMode_;
 
     NetElementTopGroup netGroup_;
-    NetElementBool interactive_;
+    InteractionField interactive_{InteractionFlag{*this}};
     std::shared_ptr<MovementController> movementController_;
     std::shared_ptr<NetworkedAnimator> networkedAnimator_;
     NetworkedAnimator::DynamicTarget networkedAnimatorDynamicTarget_;

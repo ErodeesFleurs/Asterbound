@@ -659,6 +659,7 @@ Monster::apply_damage(DamageRequest const& damage) {
         totalDamage += notification.healthLost;
 
     if (totalDamage > 0.0f) {
+        performance::Span timing(performance::Metric::DamageActorHook);
         auto result94 = recover_lua_script_error(
             scriptComponent_.invoke("damage", JsonObject{{"sourceId", damage.sourceEntityId},
                                                          {"damage", totalDamage},

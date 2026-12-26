@@ -536,6 +536,55 @@ register_collision_performance_benchmarks(PerformanceBenchmarkSession& session) 
                                          }
                                      });
     }
+    auto sight = [&session]<bool Reuse>(benchmark::State& state) {
+        WorldGeometry geometry(512, 32);
+        ClientTile empty;
+        empty.collision = CollisionKind::None;
+        ClientTileSectorArray tiles(geometry.size(), empty);
+        int last = 3 + int(state.range(0)) - 1;
+        for (int x = 3; x <= last; ++x) {
+            auto sector = tiles.sector_for({x, 4});
+            if (!tiles.is_sector_loaded(sector))
+                tiles.load_default_sector(sector);
+        }
+        tiles.modify_tile({last, 4})->get().collision = CollisionKind::Block;
+        struct Direct {
+            ClientTileSectorArray const& source;
+            ClientTile const& tile(Vec2I const& pos) const {
+                return source.tile(pos);
+            }
+        };
+        auto measure = [&](auto const& source) {
+            CollisionSet const kinds{CollisionKind::Block};
+            Vec2F begin(3.25f, 4.5f), end(last + .75f, 4.5f);
+            for (auto _ : state) {
+                benchmark::DoNotOptimize(end);
+                auto hit = world_impl::line_tile_collision(geometry, source, begin, end, kinds);
+                if (!hit || !*hit)
+                    return session.fail(state, "Sight ray missed the final blocker");
+            }
+        };
+        if constexpr (Reuse)
+            measure(tiles);
+        else
+            measure(Direct{tiles});
+    };
+    benchmark::RegisterBenchmark("GridRay/Sight/Direct",
+                                 [sight](benchmark::State& state) {
+                                     sight.template operator()<false>(state);
+                                 })
+        ->Arg(1)
+        ->Arg(8)
+        ->Arg(32)
+        ->Arg(221);
+    benchmark::RegisterBenchmark("GridRay/Sight/Sector",
+                                 [sight](benchmark::State& state) {
+                                     sight.template operator()<true>(state);
+                                 })
+        ->Arg(1)
+        ->Arg(8)
+        ->Arg(32)
+        ->Arg(221);
     for (bool filter : {false, true}) {
         benchmark::
             RegisterBenchmark(filter ? "GridRay/MultiGlance" : "GridRay/LoadedTileQuery",

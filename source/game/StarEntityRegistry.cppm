@@ -67,10 +67,12 @@ class EntityRegistry {
         std::uint32_t next = NONE;
         std::uint16_t capabilities = 0;
         EntityType type{};
+        bool interactionActive = true;
         // The registration borrow pins the concrete owner through retirement.
         // Never cache a reference into a movable component pool here.
         std::variant<std::monostate, std::reference_wrapper<Projectile>,
-                     std::reference_wrapper<ItemDrop>> native{};
+                     std::reference_wrapper<ItemDrop>>
+            native{};
     };
 
     struct Storage {

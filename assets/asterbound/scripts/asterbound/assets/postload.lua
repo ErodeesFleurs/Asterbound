@@ -53,6 +53,17 @@ patchVanilla(
   end]]
 )
 
+-- Vertical and zero impulses never use the gravity-dependent diagonal.
+-- Avoid exporting the entire movement configuration for those hits.
+local function patchKnockback(path, size, hash)
+  patchVanilla(path, size, hash,
+    "mcontroller%.baseParameters%(%)%.gravityEnabled and math%.abs%(momentum%[1%]%) > 0",
+    "math.abs(momentum[1]) > 0 and mcontroller.baseParameters().gravityEnabled")
+end
+patchKnockback("/stats/monster_primary.lua", 4327, 0xb1cda0dfdfac24bf)
+patchKnockback("/stats/npc_primary.lua", 6052, 0x26009de97bdc9264)
+patchKnockback("/stats/spacemonster_primary.lua", 5424, 0xf31081e77deb3bf)
+
 -- Shared helpers also run outside monsters. Only the guarded host above
 -- provides these values; other hosts retain the original callbacks.
 patchVanilla(

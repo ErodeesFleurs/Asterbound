@@ -423,7 +423,7 @@ private:
     GameTimer blinkCooldownTimer_;
     Vec2F blinkInterval_;
 
-    NetElementBool isInteractive_;
+    InteractionField isInteractive_{InteractionFlag{*this}};
 
     QuestOfferField offeredQuests_;
     NetElementData<StringSet> turnInQuests_;

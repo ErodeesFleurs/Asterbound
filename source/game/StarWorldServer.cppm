@@ -285,7 +285,8 @@ public:
     [[nodiscard]] std::expected<void, StarException>
     for_each_entity(RectF const& boundBox, EntityCallback callback) const override;
     [[nodiscard]] std::expected<void, StarException>
-    for_each_actor(std::optional<RectF> const& bounds, EntityCallback callback) const override;
+    for_each_actor(std::optional<RectF> const& bounds, EntityCallback callback,
+                   ActorFilter filter = {}) const override;
     std::optional<EntityDamageTeam> entity_damage_team(EntityId id) const override;
     [[nodiscard]] std::expected<void, StarException>
     for_each_entity_line(Vec2F const& begin, Vec2F const& end,

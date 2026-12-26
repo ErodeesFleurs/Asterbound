@@ -1404,10 +1404,11 @@ std::optional<EntityDamageTeam> WorldClient::entity_damage_team(EntityId id) con
 }
 
 std::expected<void, StarException> WorldClient::for_each_actor(std::optional<RectF> const& bounds,
-                                                               EntityCallback callback) const {
+                                                               EntityCallback callback,
+                                                               ActorFilter filter) const {
     if (!in_world())
         return {};
-    return worldState_.entities->for_each_actor(bounds, callback);
+    return worldState_.entities->for_each_actor(bounds, callback, filter);
 }
 
 std::expected<void, StarException> WorldClient::add_entity(std::shared_ptr<Entity> const& entity,

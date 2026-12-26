@@ -901,6 +901,7 @@ Npc::apply_damage(DamageRequest const& damage) {
         totalDamage += notification.healthLost;
 
     if (totalDamage > 0 && hitDamageNotificationLimiter_ < hitDamageNotificationLimit_) {
+        performance::Span timing(performance::Metric::DamageActorHook);
         auto result172 = recover_lua_script_error(
             scriptComponent_.invoke("damage", JsonObject{{"sourceId", damage.sourceEntityId},
                                                          {"damage", totalDamage},
@@ -1526,28 +1527,31 @@ std::expected<LuaCallbacks, StarException> Npc::make_npc_callbacks_() {
     if (!result300)
         return std::unexpected(std::move(result300.error()));
     auto result303 =
-        callbacks.register_image_callback("setHumanoidIdentity",
-                                    [this](Json const& id) -> std::expected<void, StarException> {
-                                        auto result301 = HumanoidIdentity::create(id);
-                                        if (!result301)
-                                            return std::unexpected(std::move(result301.error()));
-                                        auto result302 = set_identity(std::move(*result301));
-                                        if (!result302)
-                                            return std::unexpected(std::move(result302.error()));
-                                        return {};
-                                    });
+        callbacks
+            .register_image_callback("setHumanoidIdentity",
+                                     [this](Json const& id) -> std::expected<void, StarException> {
+                                         auto result301 = HumanoidIdentity::create(id);
+                                         if (!result301)
+                                             return std::unexpected(std::move(result301.error()));
+                                         auto result302 = set_identity(std::move(*result301));
+                                         if (!result302)
+                                             return std::unexpected(std::move(result302.error()));
+                                         return {};
+                                     });
     if (!result303)
         return std::unexpected(std::move(result303.error()));
     auto result305 =
         callbacks.register_image_callback("setHumanoidParameter",
-                                    [this](String key, std::optional<Json> value)
-                                        -> std::expected<void, StarException> {
-                                        auto result304 = set_humanoid_parameter(std::move(key),
-                                                                                std::move(value));
-                                        if (!result304)
-                                            return std::unexpected(std::move(result304.error()));
-                                        return {};
-                                    });
+                                          [this](String key, std::optional<Json> value)
+                                              -> std::expected<void, StarException> {
+                                              auto result304 =
+                                                  set_humanoid_parameter(std::move(key),
+                                                                         std::move(value));
+                                              if (!result304)
+                                                  return std::unexpected(
+                                                      std::move(result304.error()));
+                                              return {};
+                                          });
     if (!result305)
         return std::unexpected(std::move(result305.error()));
     auto result306 = callbacks.register_callback("getHumanoidParameter",
@@ -1556,15 +1560,16 @@ std::expected<LuaCallbacks, StarException> Npc::make_npc_callbacks_() {
                                                  });
     if (!result306)
         return std::unexpected(std::move(result306.error()));
-    auto result308 =
-        callbacks
-            .register_image_callback("setHumanoidParameters",
-                               [this](JsonObject parameters) -> std::expected<void, StarException> {
-                                   auto result307 = set_humanoid_parameters(std::move(parameters));
-                                   if (!result307)
-                                       return std::unexpected(std::move(result307.error()));
-                                   return {};
-                               });
+    auto result308 = callbacks.register_image_callback("setHumanoidParameters",
+                                                       [this](JsonObject parameters)
+                                                           -> std::expected<void, StarException> {
+                                                           auto result307 = set_humanoid_parameters(
+                                                               std::move(parameters));
+                                                           if (!result307)
+                                                               return std::unexpected(
+                                                                   std::move(result307.error()));
+                                                           return {};
+                                                       });
     if (!result308)
         return std::unexpected(std::move(result308.error()));
     auto result309 = callbacks.register_callback("getHumanoidParameters", [this]() -> JsonObject {
@@ -1598,15 +1603,16 @@ std::expected<LuaCallbacks, StarException> Npc::make_npc_callbacks_() {
                                                  [this]() { return identity().bodyDirectives; });
     if (!result314)
         return std::unexpected(std::move(result314.error()));
-    auto result316 =
-        callbacks.register_image_callback("setBodyDirectives",
-                                    [this](
-                                        String const& str) -> std::expected<void, StarException> {
-                                        auto result315 = set_body_directives(str);
-                                        if (!result315)
-                                            return std::unexpected(std::move(result315.error()));
-                                        return {};
-                                    });
+    auto result316 = callbacks.register_image_callback("setBodyDirectives",
+                                                       [this](String const& str)
+                                                           -> std::expected<void, StarException> {
+                                                           auto result315 =
+                                                               set_body_directives(str);
+                                                           if (!result315)
+                                                               return std::unexpected(
+                                                                   std::move(result315.error()));
+                                                           return {};
+                                                       });
     if (!result316)
         return std::unexpected(std::move(result316.error()));
 
@@ -1614,15 +1620,16 @@ std::expected<LuaCallbacks, StarException> Npc::make_npc_callbacks_() {
                                                  [this]() { return identity().emoteDirectives; });
     if (!result317)
         return std::unexpected(std::move(result317.error()));
-    auto result319 =
-        callbacks.register_image_callback("setEmoteDirectives",
-                                    [this](
-                                        String const& str) -> std::expected<void, StarException> {
-                                        auto result318 = set_emote_directives(str);
-                                        if (!result318)
-                                            return std::unexpected(std::move(result318.error()));
-                                        return {};
-                                    });
+    auto result319 = callbacks.register_image_callback("setEmoteDirectives",
+                                                       [this](String const& str)
+                                                           -> std::expected<void, StarException> {
+                                                           auto result318 =
+                                                               set_emote_directives(str);
+                                                           if (!result318)
+                                                               return std::unexpected(
+                                                                   std::move(result318.error()));
+                                                           return {};
+                                                       });
     if (!result319)
         return std::unexpected(std::move(result319.error()));
 
@@ -1630,45 +1637,46 @@ std::expected<LuaCallbacks, StarException> Npc::make_npc_callbacks_() {
         callbacks.register_callback("hairGroup", [this]() { return identity().hairGroup; });
     if (!result320)
         return std::unexpected(std::move(result320.error()));
-    auto result322 =
-        callbacks.register_image_callback("setHairGroup",
-                                    [this](
-                                        String const& str) -> std::expected<void, StarException> {
-                                        auto result321 = set_hair_group(str);
-                                        if (!result321)
-                                            return std::unexpected(std::move(result321.error()));
-                                        return {};
-                                    });
+    auto result322 = callbacks.register_image_callback("setHairGroup",
+                                                       [this](String const& str)
+                                                           -> std::expected<void, StarException> {
+                                                           auto result321 = set_hair_group(str);
+                                                           if (!result321)
+                                                               return std::unexpected(
+                                                                   std::move(result321.error()));
+                                                           return {};
+                                                       });
     if (!result322)
         return std::unexpected(std::move(result322.error()));
     auto result323 =
         callbacks.register_callback("hairType", [this]() { return identity().hairType; });
     if (!result323)
         return std::unexpected(std::move(result323.error()));
-    auto result325 =
-        callbacks.register_image_callback("setHairType",
-                                    [this](
-                                        String const& str) -> std::expected<void, StarException> {
-                                        auto result324 = set_hair_type(str);
-                                        if (!result324)
-                                            return std::unexpected(std::move(result324.error()));
-                                        return {};
-                                    });
+    auto result325 = callbacks.register_image_callback("setHairType",
+                                                       [this](String const& str)
+                                                           -> std::expected<void, StarException> {
+                                                           auto result324 = set_hair_type(str);
+                                                           if (!result324)
+                                                               return std::unexpected(
+                                                                   std::move(result324.error()));
+                                                           return {};
+                                                       });
     if (!result325)
         return std::unexpected(std::move(result325.error()));
     auto result326 = callbacks.register_callback("hairDirectives",
                                                  [this]() { return identity().hairDirectives; });
     if (!result326)
         return std::unexpected(std::move(result326.error()));
-    auto result328 =
-        callbacks.register_image_callback("setHairDirectives",
-                                    [this](
-                                        String const& str) -> std::expected<void, StarException> {
-                                        auto result327 = set_hair_directives(str);
-                                        if (!result327)
-                                            return std::unexpected(std::move(result327.error()));
-                                        return {};
-                                    });
+    auto result328 = callbacks.register_image_callback("setHairDirectives",
+                                                       [this](String const& str)
+                                                           -> std::expected<void, StarException> {
+                                                           auto result327 =
+                                                               set_hair_directives(str);
+                                                           if (!result327)
+                                                               return std::unexpected(
+                                                                   std::move(result327.error()));
+                                                           return {};
+                                                       });
     if (!result328)
         return std::unexpected(std::move(result328.error()));
 
@@ -1676,30 +1684,32 @@ std::expected<LuaCallbacks, StarException> Npc::make_npc_callbacks_() {
                                                  [this]() { return identity().facialHairGroup; });
     if (!result329)
         return std::unexpected(std::move(result329.error()));
-    auto result331 =
-        callbacks.register_image_callback("setFacialHairGroup",
-                                    [this](
-                                        String const& str) -> std::expected<void, StarException> {
-                                        auto result330 = set_facial_hair_group(str);
-                                        if (!result330)
-                                            return std::unexpected(std::move(result330.error()));
-                                        return {};
-                                    });
+    auto result331 = callbacks.register_image_callback("setFacialHairGroup",
+                                                       [this](String const& str)
+                                                           -> std::expected<void, StarException> {
+                                                           auto result330 =
+                                                               set_facial_hair_group(str);
+                                                           if (!result330)
+                                                               return std::unexpected(
+                                                                   std::move(result330.error()));
+                                                           return {};
+                                                       });
     if (!result331)
         return std::unexpected(std::move(result331.error()));
     auto result332 = callbacks.register_callback("facialHairType",
                                                  [this]() { return identity().facialHairType; });
     if (!result332)
         return std::unexpected(std::move(result332.error()));
-    auto result334 =
-        callbacks.register_image_callback("setFacialHairType",
-                                    [this](
-                                        String const& str) -> std::expected<void, StarException> {
-                                        auto result333 = set_facial_hair_type(str);
-                                        if (!result333)
-                                            return std::unexpected(std::move(result333.error()));
-                                        return {};
-                                    });
+    auto result334 = callbacks.register_image_callback("setFacialHairType",
+                                                       [this](String const& str)
+                                                           -> std::expected<void, StarException> {
+                                                           auto result333 =
+                                                               set_facial_hair_type(str);
+                                                           if (!result333)
+                                                               return std::unexpected(
+                                                                   std::move(result333.error()));
+                                                           return {};
+                                                       });
     if (!result334)
         return std::unexpected(std::move(result334.error()));
     auto result335 = callbacks.register_callback("facialHairDirectives", [this]() {
@@ -1707,15 +1717,16 @@ std::expected<LuaCallbacks, StarException> Npc::make_npc_callbacks_() {
     });
     if (!result335)
         return std::unexpected(std::move(result335.error()));
-    auto result337 =
-        callbacks.register_image_callback("setFacialHairDirectives",
-                                    [this](
-                                        String const& str) -> std::expected<void, StarException> {
-                                        auto result336 = set_facial_hair_directives(str);
-                                        if (!result336)
-                                            return std::unexpected(std::move(result336.error()));
-                                        return {};
-                                    });
+    auto result337 = callbacks.register_image_callback("setFacialHairDirectives",
+                                                       [this](String const& str)
+                                                           -> std::expected<void, StarException> {
+                                                           auto result336 =
+                                                               set_facial_hair_directives(str);
+                                                           if (!result336)
+                                                               return std::unexpected(
+                                                                   std::move(result336.error()));
+                                                           return {};
+                                                       });
     if (!result337)
         return std::unexpected(std::move(result337.error()));
 
@@ -1744,104 +1755,121 @@ std::expected<LuaCallbacks, StarException> Npc::make_npc_callbacks_() {
         return std::unexpected(std::move(result340.error()));
 
     auto result345 =
-        callbacks
-            .register_image_callback("setFacialHair",
-                               [this](std::optional<String> const& group,
-                                      std::optional<String> const& type,
-                                      std::optional<String> const& directives)
-                                   -> std::expected<void, StarException> {
-                                   if (group && type && directives) {
-                                       auto result341 = set_facial_hair(*group, *type, *directives);
-                                       if (!result341)
-                                           return std::unexpected(std::move(result341.error()));
+        callbacks.register_image_callback("setFacialHair",
+                                          [this](std::optional<String> const& group,
+                                                 std::optional<String> const& type,
+                                                 std::optional<String> const& directives)
+                                              -> std::expected<void, StarException> {
+                                              if (group && type && directives) {
+                                                  auto result341 =
+                                                      set_facial_hair(*group, *type, *directives);
+                                                  if (!result341)
+                                                      return std::unexpected(
+                                                          std::move(result341.error()));
 
-                                   } else {
-                                       if (group) {
-                                           auto result342 = set_facial_hair_group(*group);
-                                           if (!result342)
-                                               return std::unexpected(std::move(result342.error()));
-                                       }
-                                       if (type) {
-                                           auto result343 = set_facial_hair_type(*type);
-                                           if (!result343)
-                                               return std::unexpected(std::move(result343.error()));
-                                       }
-                                       if (directives) {
-                                           auto result344 = set_facial_hair_directives(*directives);
-                                           if (!result344)
-                                               return std::unexpected(std::move(result344.error()));
-                                       }
-                                   }
-                                   return {};
-                               });
+                                              } else {
+                                                  if (group) {
+                                                      auto result342 =
+                                                          set_facial_hair_group(*group);
+                                                      if (!result342)
+                                                          return std::unexpected(
+                                                              std::move(result342.error()));
+                                                  }
+                                                  if (type) {
+                                                      auto result343 = set_facial_hair_type(*type);
+                                                      if (!result343)
+                                                          return std::unexpected(
+                                                              std::move(result343.error()));
+                                                  }
+                                                  if (directives) {
+                                                      auto result344 =
+                                                          set_facial_hair_directives(*directives);
+                                                      if (!result344)
+                                                          return std::unexpected(
+                                                              std::move(result344.error()));
+                                                  }
+                                              }
+                                              return {};
+                                          });
     if (!result345)
         return std::unexpected(std::move(result345.error()));
 
     auto result350 =
-        callbacks
-            .register_image_callback("setFacialMask",
-                               [this](std::optional<String> const& group,
-                                      std::optional<String> const& type,
-                                      std::optional<String> const& directives)
-                                   -> std::expected<void, StarException> {
-                                   if (group && type && directives) {
-                                       auto result346 = set_facial_mask(*group, *type, *directives);
-                                       if (!result346)
-                                           return std::unexpected(std::move(result346.error()));
+        callbacks.register_image_callback("setFacialMask",
+                                          [this](std::optional<String> const& group,
+                                                 std::optional<String> const& type,
+                                                 std::optional<String> const& directives)
+                                              -> std::expected<void, StarException> {
+                                              if (group && type && directives) {
+                                                  auto result346 =
+                                                      set_facial_mask(*group, *type, *directives);
+                                                  if (!result346)
+                                                      return std::unexpected(
+                                                          std::move(result346.error()));
 
-                                   } else {
-                                       if (group) {
-                                           auto result347 = set_facial_mask_group(*group);
-                                           if (!result347)
-                                               return std::unexpected(std::move(result347.error()));
-                                       }
-                                       if (type) {
-                                           auto result348 = set_facial_mask_type(*type);
-                                           if (!result348)
-                                               return std::unexpected(std::move(result348.error()));
-                                       }
-                                       if (directives) {
-                                           auto result349 = set_facial_mask_directives(*directives);
-                                           if (!result349)
-                                               return std::unexpected(std::move(result349.error()));
-                                       }
-                                   }
-                                   return {};
-                               });
+                                              } else {
+                                                  if (group) {
+                                                      auto result347 =
+                                                          set_facial_mask_group(*group);
+                                                      if (!result347)
+                                                          return std::unexpected(
+                                                              std::move(result347.error()));
+                                                  }
+                                                  if (type) {
+                                                      auto result348 = set_facial_mask_type(*type);
+                                                      if (!result348)
+                                                          return std::unexpected(
+                                                              std::move(result348.error()));
+                                                  }
+                                                  if (directives) {
+                                                      auto result349 =
+                                                          set_facial_mask_directives(*directives);
+                                                      if (!result349)
+                                                          return std::unexpected(
+                                                              std::move(result349.error()));
+                                                  }
+                                              }
+                                              return {};
+                                          });
     if (!result350)
         return std::unexpected(std::move(result350.error()));
 
     auto result355 =
-        callbacks
-            .register_image_callback("setHair",
-                               [this](std::optional<String> const& group,
-                                      std::optional<String> const& type,
-                                      std::optional<String> const& directives)
-                                   -> std::expected<void, StarException> {
-                                   if (group && type && directives) {
-                                       auto result351 = set_hair(*group, *type, *directives);
-                                       if (!result351)
-                                           return std::unexpected(std::move(result351.error()));
+        callbacks.register_image_callback("setHair",
+                                          [this](std::optional<String> const& group,
+                                                 std::optional<String> const& type,
+                                                 std::optional<String> const& directives)
+                                              -> std::expected<void, StarException> {
+                                              if (group && type && directives) {
+                                                  auto result351 =
+                                                      set_hair(*group, *type, *directives);
+                                                  if (!result351)
+                                                      return std::unexpected(
+                                                          std::move(result351.error()));
 
-                                   } else {
-                                       if (group) {
-                                           auto result352 = set_hair_group(*group);
-                                           if (!result352)
-                                               return std::unexpected(std::move(result352.error()));
-                                       }
-                                       if (type) {
-                                           auto result353 = set_hair_type(*type);
-                                           if (!result353)
-                                               return std::unexpected(std::move(result353.error()));
-                                       }
-                                       if (directives) {
-                                           auto result354 = set_hair_directives(*directives);
-                                           if (!result354)
-                                               return std::unexpected(std::move(result354.error()));
-                                       }
-                                   }
-                                   return {};
-                               });
+                                              } else {
+                                                  if (group) {
+                                                      auto result352 = set_hair_group(*group);
+                                                      if (!result352)
+                                                          return std::unexpected(
+                                                              std::move(result352.error()));
+                                                  }
+                                                  if (type) {
+                                                      auto result353 = set_hair_type(*type);
+                                                      if (!result353)
+                                                          return std::unexpected(
+                                                              std::move(result353.error()));
+                                                  }
+                                                  if (directives) {
+                                                      auto result354 =
+                                                          set_hair_directives(*directives);
+                                                      if (!result354)
+                                                          return std::unexpected(
+                                                              std::move(result354.error()));
+                                                  }
+                                              }
+                                              return {};
+                                          });
     if (!result355)
         return std::unexpected(std::move(result355.error()));
 
@@ -1858,27 +1886,27 @@ std::expected<LuaCallbacks, StarException> Npc::make_npc_callbacks_() {
     auto result358 = callbacks.register_callback("name", [this]() { return name(); });
     if (!result358)
         return std::unexpected(std::move(result358.error()));
-    auto result360 =
-        callbacks.register_image_callback("setName",
-                                    [this](
-                                        String const& name) -> std::expected<void, StarException> {
-                                        auto result359 = set_name(name);
-                                        if (!result359)
-                                            return std::unexpected(std::move(result359.error()));
-                                        return {};
-                                    });
+    auto result360 = callbacks.register_image_callback("setName",
+                                                       [this](String const& name)
+                                                           -> std::expected<void, StarException> {
+                                                           auto result359 = set_name(name);
+                                                           if (!result359)
+                                                               return std::unexpected(
+                                                                   std::move(result359.error()));
+                                                           return {};
+                                                       });
     if (!result360)
         return std::unexpected(std::move(result360.error()));
 
-    auto result362 =
-        callbacks.register_image_callback("setSpecies",
-                                    [this](String const& species)
-                                        -> std::expected<void, StarException> {
-                                        auto result361 = set_species(species);
-                                        if (!result361)
-                                            return std::unexpected(std::move(result361.error()));
-                                        return {};
-                                    });
+    auto result362 = callbacks.register_image_callback("setSpecies",
+                                                       [this](String const& species)
+                                                           -> std::expected<void, StarException> {
+                                                           auto result361 = set_species(species);
+                                                           if (!result361)
+                                                               return std::unexpected(
+                                                                   std::move(result361.error()));
+                                                           return {};
+                                                       });
     if (!result362)
         return std::unexpected(std::move(result362.error()));
 
@@ -1888,28 +1916,31 @@ std::expected<LuaCallbacks, StarException> Npc::make_npc_callbacks_() {
         return std::unexpected(std::move(result363.error()));
     auto result365 =
         callbacks.register_image_callback("setImagePath",
-                                    [this](std::optional<String> const& imagePath)
-                                        -> std::expected<void, StarException> {
-                                        auto result364 = set_image_path(imagePath);
-                                        if (!result364)
-                                            return std::unexpected(std::move(result364.error()));
-                                        return {};
-                                    });
+                                          [this](std::optional<String> const& imagePath)
+                                              -> std::expected<void, StarException> {
+                                              auto result364 = set_image_path(imagePath);
+                                              if (!result364)
+                                                  return std::unexpected(
+                                                      std::move(result364.error()));
+                                              return {};
+                                          });
     if (!result365)
         return std::unexpected(std::move(result365.error()));
 
-    auto result368 =
-        callbacks.register_image_callback("setGender",
-                                    [this](String const& gender)
-                                        -> std::expected<void, StarException> {
-                                        auto result366 = enum_value<GENDER_NAMES>(gender);
-                                        if (!result366)
-                                            return std::unexpected(std::move(result366.error()));
-                                        auto result367 = set_gender(*result366);
-                                        if (!result367)
-                                            return std::unexpected(std::move(result367.error()));
-                                        return {};
-                                    });
+    auto result368 = callbacks.register_image_callback("setGender",
+                                                       [this](String const& gender)
+                                                           -> std::expected<void, StarException> {
+                                                           auto result366 =
+                                                               enum_value<GENDER_NAMES>(gender);
+                                                           if (!result366)
+                                                               return std::unexpected(
+                                                                   std::move(result366.error()));
+                                                           auto result367 = set_gender(*result366);
+                                                           if (!result367)
+                                                               return std::unexpected(
+                                                                   std::move(result367.error()));
+                                                           return {};
+                                                       });
     if (!result368)
         return std::unexpected(std::move(result368.error()));
 
@@ -1920,20 +1951,22 @@ std::expected<LuaCallbacks, StarException> Npc::make_npc_callbacks_() {
         return std::unexpected(std::move(result369.error()));
     auto result372 =
         callbacks.register_image_callback("setPersonality",
-                                    [this](Json const& personalityConfig)
-                                        -> std::expected<void, StarException> {
-                                        Personality newPersonality = identity().personality;
-                                        auto result370 =
-                                            parse_personality(newPersonality, personalityConfig);
-                                        if (!result370)
-                                            return std::unexpected(std::move(result370.error()));
+                                          [this](Json const& personalityConfig)
+                                              -> std::expected<void, StarException> {
+                                              Personality newPersonality = identity().personality;
+                                              auto result370 = parse_personality(newPersonality,
+                                                                                 personalityConfig);
+                                              if (!result370)
+                                                  return std::unexpected(
+                                                      std::move(result370.error()));
 
-                                        auto result371 = set_personality(newPersonality);
-                                        if (!result371)
-                                            return std::unexpected(std::move(result371.error()));
+                                              auto result371 = set_personality(newPersonality);
+                                              if (!result371)
+                                                  return std::unexpected(
+                                                      std::move(result371.error()));
 
-                                        return {};
-                                    });
+                                              return {};
+                                          });
     if (!result372)
         return std::unexpected(std::move(result372.error()));
 
@@ -2161,13 +2194,15 @@ std::expected<LuaCallbacks, StarException> Npc::make_npc_callbacks_() {
 
     auto result407 =
         callbacks.register_image_callback("setItemSlot",
-                                    [this](String const& slot, Json const& itemDescriptor)
-                                        -> std::expected<Json, StarException> {
-                                        auto result406 = ItemDescriptor::create(itemDescriptor);
-                                        if (!result406)
-                                            return std::unexpected(std::move(result406.error()));
-                                        return set_item_slot_(slot, std::move(*result406));
-                                    });
+                                          [this](String const& slot, Json const& itemDescriptor)
+                                              -> std::expected<Json, StarException> {
+                                              auto result406 =
+                                                  ItemDescriptor::create(itemDescriptor);
+                                              if (!result406)
+                                                  return std::unexpected(
+                                                      std::move(result406.error()));
+                                              return set_item_slot_(slot, std::move(*result406));
+                                          });
     if (!result407)
         return std::unexpected(std::move(result407.error()));
 

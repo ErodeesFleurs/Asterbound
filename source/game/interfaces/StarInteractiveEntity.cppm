@@ -45,6 +45,28 @@ private:
 };
 
 class InteractiveEntity : public virtual Entity {
+    friend class EntityMap;
+    // Hosts without a replicated flag stay eligible for the virtual check.
+    bool interactionEnabled_ = true;
+    std::optional<std::reference_wrapper<bool>> interactionSlot_;
+protected:
+    // Publish on storage writes, including delayed net interpolation and load,
+    // not when a future wire value is merely queued.
+    struct InteractionFlag {
+        InteractiveEntity& owner;
+        explicit InteractionFlag(InteractiveEntity& entity) : owner(entity) {
+            set(false);
+        }
+        bool const& get() const {
+            return owner.interactionEnabled_;
+        }
+        void set(bool enabled) const {
+            owner.interactionEnabled_ = enabled;
+            if (owner.interactionSlot_)
+                owner.interactionSlot_->get() = enabled;
+        }
+    };
+    using InteractionField = NetElementStoredBool<InteractionFlag>;
 public:
     void query_type(TypeQuery& query) const noexcept override {
         query_type_of<InteractiveEntity, Entity>(*this, query);

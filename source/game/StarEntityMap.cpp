@@ -241,10 +241,21 @@ EntityMap::EntityMap(Vec2U const& worldSize, EntityId beginIdSpace, EntityId end
       endIdSpace_(endIdSpace) {}
 
 EntityMap::~EntityMap() {
-    if (!damageWords_.empty())
-        for (auto const& slot : registry_.slots_)
-            if (slot.handle.generation)
-                detach_damage_(*slot.owner);
+    for (auto& slot : registry_.slots_) {
+        if (!slot.handle.generation)
+            continue;
+        detach_interaction_(slot);
+        if (!damageWords_.empty())
+            detach_damage_(*slot.owner);
+    }
+}
+
+void EntityMap::detach_interaction_(SlotRef slot) const {
+    if (!matches_capability(slot.get().capabilities, Capability::Interactive))
+        return;
+    auto& binding = as_ref<InteractiveEntity>(*slot.get().owner)->get().interactionSlot_;
+    if (binding && std::addressof(binding->get()) == std::addressof(slot.get().interactionActive))
+        binding.reset();
 }
 
 void EntityMap::detach_damage_(Entity& entity) const {
@@ -459,7 +470,8 @@ std::expected<void, StarException> EntityMap::add_entity(std::shared_ptr<Entity>
     auto tile = as_ref<TileEntity>(*entity);
     if (tile)
         mask |= std::to_underlying(Capability::Tile);
-    if (as_ref<InteractiveEntity>(*entity))
+    auto interactive = as_ref<InteractiveEntity>(*entity);
+    if (interactive)
         mask |= std::to_underlying(Capability::Interactive);
     auto activity = entity->tick_activity();
     if (activity.damage)
@@ -480,7 +492,8 @@ std::expected<void, StarException> EntityMap::add_entity(std::shared_ptr<Entity>
         if (auto actor = as_ref<ActorEntity>(*slot->get().owner)) {
             using Activity = ActorEntity::Activity;
             auto const& intent = actor->get().movement_controller().motion_intent();
-            auto attached = registry_.ensure<Activity>(slot->get().handle, Activity{*actor, intent});
+            auto attached =
+                registry_.ensure<Activity>(slot->get().handle, Activity{*actor, intent});
             if (!attached) {
                 registry_.retire_(slot->get());
                 return std::unexpected(std::move(attached.error()));
@@ -528,6 +541,14 @@ std::expected<void, StarException> EntityMap::add_entity(std::shared_ptr<Entity>
     publications_[index] = {raw, spatial, identity};
     slot->get().capabilities = mask;
     slot->get().type = type;
+    if (interactive) {
+        auto& owner = interactive->get();
+        auto& active = slot->get().interactionActive;
+        // A second registration must not steal another map's publication.
+        active = owner.interactionSlot_ || owner.interactionEnabled_;
+        if (!owner.interactionSlot_)
+            owner.interactionSlot_ = std::ref(active);
+    }
     if (matches_capability(mask, Capability::Drop)) {
         auto drop = as_ref<ItemDrop>(*slot->get().owner);
         if (drop->get().scriptComponent_.scripts().empty())
@@ -595,6 +616,7 @@ std::shared_ptr<Entity> EntityMap::remove_entity(EntityId entityId) {
     if (matches_capability(removed->get().capabilities, Capability::Drop) &&
         !removed->get().native.index())
         --scriptedDrops_;
+    detach_interaction_(*removed);
     detach_damage_(*removed->get().owner);
     return registry_.retire_(removed->get());
 }
@@ -659,10 +681,10 @@ EntityMap::update_entries_(LiveCallback const& callback, SortOrder const& sortOr
                 if (boundBox.is_negative() || boundBox.width() > MAXIMUM_ENTITY_BOUND_BOX ||
                     boundBox.height() > MAXIMUM_ENTITY_BOUND_BOX) {
                     return std::unexpected(
-                        EntityMapException::format(
-                            "Entity id: {} type: {} bound box is negative or beyond the "
-                            "maximum entity bound box size during refresh",
-                            entity->entity_id(), static_cast<int>(entity->entity_type())));
+                        EntityMapException::
+                            format("Entity id: {} type: {} bound box is negative or beyond the "
+                                   "maximum entity bound box size during refresh",
+                                   entity->entity_id(), static_cast<int>(entity->entity_type())));
                 }
                 raw = boundBox.translated(position);
             }
@@ -814,7 +836,8 @@ EntityMap::update_entries_(LiveCallback const& callback, SortOrder const& sortOr
                         auto expired = [&]() -> std::expected<bool, StarException> {
                             if constexpr (std::same_as<T, ItemDrop>) {
                                 EntityTraceScope trace(owner, "update");
-                                if (auto result = owner.tick_(motion->dt, std::cref(*this)); !result)
+                                if (auto result = owner.tick_(motion->dt, std::cref(*this));
+                                    !result)
                                     return std::unexpected(std::move(result.error()));
                                 return slot.handle.generation && owner.expired_();
                             } else {
@@ -834,7 +857,8 @@ EntityMap::update_entries_(LiveCallback const& callback, SortOrder const& sortOr
                                 with_entity_context(std::move(result.error()), owner, "refresh"));
                         mark(refresh);
                     } while (!remaining.empty() &&
-                             std::holds_alternative<std::reference_wrapper<T>>(remaining.front().native));
+                             std::holds_alternative<std::reference_wrapper<T>>(
+                                 remaining.front().native));
                     return {};
                 };
                 auto result = std::holds_alternative<std::reference_wrapper<ItemDrop>>(
@@ -993,7 +1017,8 @@ EntityMap::update_entries_(LiveCallback const& callback, SortOrder const& sortOr
                         auto& rows = storage.islandRows_;
                         rows.clear();
                         for (std::size_t w = 0; w < storage.islandCandidates_.size(); ++w) {
-                            auto bits = storage.islandCandidates_[w] & storage.activity_[w].collision;
+                            auto bits =
+                                storage.islandCandidates_[w] & storage.activity_[w].collision;
                             for (; bits; bits &= bits - 1) {
                                 auto i = w * 64 + std::countr_zero(bits);
                                 if (i >= storage.predictions_.size())
@@ -1007,19 +1032,19 @@ EntityMap::update_entries_(LiveCallback const& callback, SortOrder const& sortOr
                         }
                         if (!motion->batches.parallel(rows.size(), GRAIN))
                             break;
-                        return motion->batches.run(
-                            rows.size(), GRAIN,
-                            [&](std::size_t first, std::size_t end,
-                                std::size_t) -> std::expected<void, StarException> {
-                                for (auto j = first; j < end; ++j) {
-                                    auto i = rows[j];
-                                    auto const& plan = storage.predictions_[i].integration;
-                                    auto flight = storage.rows_[i].flight;
-                                    auto& body = storage.flights_[flight].controller.get();
-                                    body.solve_island_(plan.movement, motion->dt / plan.steps);
-                                }
-                                return {};
-                            });
+                        return motion->batches
+                            .run(rows.size(), GRAIN,
+                                 [&](std::size_t first, std::size_t end,
+                                     std::size_t) -> std::expected<void, StarException> {
+                                     for (auto j = first; j < end; ++j) {
+                                         auto i = rows[j];
+                                         auto const& plan = storage.predictions_[i].integration;
+                                         auto flight = storage.rows_[i].flight;
+                                         auto& body = storage.flights_[flight].controller.get();
+                                         body.solve_island_(plan.movement, motion->dt / plan.steps);
+                                     }
+                                     return {};
+                                 });
                     }
                 case Job::Order:
                     order();
@@ -1115,11 +1140,31 @@ std::optional<EntityDamageTeam> EntityMap::damage_team(EntityId id) const {
 }
 
 std::expected<void, StarException> EntityMap::for_each_actor(std::optional<RectF> const& bounds,
-                                                             EntityCallback const& callback) const {
-    if (bounds)
-        return for_each_entity(*bounds, callback, Capability::Actor);
-    return for_each_checked([&](EntityHandle, auto const& owner) { return callback(owner); },
-                            Capability::Actor);
+                                                             EntityCallback const& callback,
+                                                             ActorFilter filter) const {
+    if (!callback)
+        return std::unexpected(EntityMapException("Missing EntityMap::for_each_actor callback"));
+    if (!bounds)
+        return for_each_checked(
+            [&](EntityHandle handle, auto const& owner) -> std::expected<void, StarException> {
+                if (filter.accepts(owner->entity_type(), handle.id))
+                    return callback(owner);
+                return {};
+            },
+            Capability::Actor);
+    auto result = visit_region_(
+        *bounds,
+        [&](auto const& slot) -> std::expected<bool, StarException> {
+            if (filter.accepts(slot.type, slot.handle.id)) {
+                if (auto visited = callback(slot.owner); !visited)
+                    return std::unexpected(std::move(visited.error()));
+            }
+            return false;
+        },
+        Capability::Actor);
+    if (!result)
+        return std::unexpected(std::move(result.error()));
+    return {};
 }
 
 std::expected<void, StarException> EntityMap::for_each_entity(RectF const& boundBox,
@@ -1129,8 +1174,8 @@ std::expected<void, StarException> EntityMap::for_each_entity(RectF const& bound
         return std::unexpected(EntityMapException("Missing EntityMap::for_each_entity callback"));
     auto result = visit_region_(
         boundBox,
-        [&](EntityHandle, auto const& entity) -> std::expected<bool, StarException> {
-            if (auto visited = callback(entity); !visited)
+        [&](auto const& slot) -> std::expected<bool, StarException> {
+            if (auto visited = callback(slot.owner); !visited)
                 return std::unexpected(std::move(visited.error()));
             return false;
         },
@@ -1147,8 +1192,8 @@ std::expected<void, StarException> EntityMap::for_each_live_in(RectF const& boun
         return std::unexpected(EntityMapException("Missing EntityMap::for_each_live_in callback"));
     auto result = visit_region_(
         bounds,
-        [&](EntityHandle handle, auto const& entity) -> std::expected<bool, StarException> {
-            if (auto visited = callback(handle, entity); !visited)
+        [&](auto const& slot) -> std::expected<bool, StarException> {
+            if (auto visited = callback(slot.handle, slot.owner); !visited)
                 return std::unexpected(std::move(visited.error()));
             return false;
         },
@@ -1341,7 +1386,7 @@ EntityMap::visit_region_(RectF const& bounds, Filter const& filter, Capability r
             auto const& slot = hit.get();
             if (!slot.handle.generation)
                 continue;
-            auto matched = filter(slot.handle, slot.owner);
+            auto matched = filter(slot);
             if (!matched || (*matched && slot.handle.generation))
                 return matched;
         }
@@ -1477,9 +1522,10 @@ EntityMap::for_each_active_damage(LiveCallback const& callback) const {
     return visit_live_(callback, {}, Capability::Damage, true);
 }
 
-std::expected<void, StarException>
-EntityMap::visit_live_(LiveCallback const& callback, SortOrder const& sortOrder,
-                       Capability required, bool activeDamage) const {
+std::expected<void, StarException> EntityMap::visit_live_(LiveCallback const& callback,
+                                                          SortOrder const& sortOrder,
+                                                          Capability required,
+                                                          bool activeDamage) const {
     if (!callback)
         return std::unexpected(EntityMapException("Missing EntityMap::for_each_live callback"));
     auto mask = std::to_underlying(required);
@@ -1519,9 +1565,8 @@ EntityMap::visit_live_(LiveCallback const& callback, SortOrder const& sortOrder,
     }
     if (activeDamage) {
         std::size_t dispatched = 0;
-        auto report = make_scope_exit([&] {
-            performance::counter(performance::Metric::DamageActive, dispatched);
-        });
+        auto report = make_scope_exit(
+            [&] { performance::counter(performance::Metric::DamageActive, dispatched); });
         auto dispatch = [&](SlotRef entry) -> std::expected<void, StarException> {
             auto const& slot = entry.get();
             if (!slot.handle.generation || !slot.owner->damage_state().active())
@@ -1579,8 +1624,8 @@ EntityMap::visit_live_(LiveCallback const& callback, SortOrder const& sortOrder,
     return {};
 }
 
-std::expected<void, StarException>
-EntityMap::combine_drop_(ItemDrop& receiver, World& world, RectF const& bounds) const {
+std::expected<void, StarException> EntityMap::combine_drop_(ItemDrop& receiver, World& world,
+                                                            RectF const& bounds) const {
     // The random draw has already happened. A full stack cannot accept a
     // nonempty source, but even a failed scripted canTake is observable.
     if (!scriptedDrops_ && receiver.item_->count() >= receiver.item_->max_stack() &&
@@ -1591,8 +1636,8 @@ EntityMap::combine_drop_(ItemDrop& receiver, World& world, RectF const& bounds) 
     }
     auto merged = visit_region_(
         bounds,
-        [&](EntityHandle, auto const& owner) {
-            return receiver.try_merge_(world, as_ref<ItemDrop>(*owner)->get());
+        [&](auto const& slot) {
+            return receiver.try_merge_(world, as_ref<ItemDrop>(*slot.owner)->get());
         },
         Capability::Drop);
     if (!merged)
@@ -1607,10 +1652,10 @@ EntityMap::find_entity(RectF const& boundBox, EntityFilter const& filter) const 
     std::shared_ptr<Entity> found;
     auto result = visit_region_(
         boundBox,
-        [&](EntityHandle, auto const& entity) {
-            auto accepted = filter(entity);
+        [&](auto const& slot) {
+            auto accepted = filter(slot.owner);
             if (accepted && *accepted)
-                found = entity;
+                found = slot.owner;
             return accepted;
         },
         Capability::Any);
@@ -1720,49 +1765,41 @@ EntityMap::interactive_entity_near(Vec2F const& pos, float maxRadius) const {
     std::shared_ptr<InteractiveEntity> interactiveEntity;
     double bestDistance = maxRadius + 100;
     double bestCenterDistance = maxRadius + 100;
-    auto result = for_each_entity(
+    auto result = visit_region_(
         rect,
-        [&](std::shared_ptr<Entity> const& entity) -> std::expected<void, StarException> {
-            if (auto interactive = as_ref<InteractiveEntity>(*entity)) {
-                auto& ie = interactive->get();
-                if (ie.is_interactive()) {
-                    if (auto tile = as_ref<TileEntity>(*entity)) {
-                        auto& tileEntity = tile->get();
-                        auto spaces = tileEntity.interactive_spaces();
-                        if (spaces.empty())
-                            return {};
-                        auto tilePosition = tileEntity.tile_position();
-                        auto centerDistance =
-                            geometry_
-                                .diff(tileEntity.meta_bound_box().center() + tileEntity.position(),
-                                      pos)
-                                .magnitude();
-                        for (auto const& space : spaces) {
-                            auto dist = geometry_.diff(pos, center_of_tile(space + tilePosition))
-                                            .magnitude();
-                            if ((dist < bestDistance) ||
-                                ((dist == bestDistance) && (centerDistance < bestCenterDistance))) {
-                                interactiveEntity =
-                                    std::shared_ptr<InteractiveEntity>(entity, std::addressof(ie));
-                                bestDistance = dist;
-                                bestCenterDistance = centerDistance;
-                            }
-                        }
-                    } else {
-                        auto box = ie.interactive_bound_box().translated(entity->position());
-                        auto dist = geometry_.diff_to_nearest_coord_in_box(box, pos).magnitude();
-                        auto centerDist = geometry_.diff(box.center(), pos).magnitude();
-                        if ((dist < bestDistance) ||
-                            ((dist == bestDistance) && (centerDist < bestCenterDistance))) {
-                            interactiveEntity =
-                                std::shared_ptr<InteractiveEntity>(entity, std::addressof(ie));
-                            bestDistance = dist;
-                            bestCenterDistance = centerDist;
-                        }
-                    }
+        [&](auto const& slot) -> std::expected<bool, StarException> {
+            if (!slot.interactionActive)
+                return false;
+            auto const& entity = slot.owner;
+            auto& ie = as_ref<InteractiveEntity>(*entity)->get();
+            if (!ie.is_interactive())
+                return false;
+            auto consider = [&](float distance, float centerDistance) {
+                if (distance < bestDistance ||
+                    (distance == bestDistance && centerDistance < bestCenterDistance)) {
+                    interactiveEntity =
+                        std::shared_ptr<InteractiveEntity>(entity, std::addressof(ie));
+                    bestDistance = distance;
+                    bestCenterDistance = centerDistance;
                 }
+            };
+            if (matches_capability(slot.capabilities, Capability::Tile)) {
+                auto& tile = as_ref<TileEntity>(*entity)->get();
+                auto spaces = tile.interactive_spaces();
+                if (spaces.empty())
+                    return false;
+                auto origin = tile.tile_position();
+                auto center = geometry_.diff(tile.meta_bound_box().center() + tile.position(), pos)
+                                  .magnitude();
+                for (auto const& space : spaces)
+                    consider(geometry_.diff(pos, center_of_tile(space + origin)).magnitude(),
+                             center);
+            } else {
+                auto box = ie.interactive_bound_box().translated(entity->position());
+                consider(geometry_.diff_to_nearest_coord_in_box(box, pos).magnitude(),
+                         geometry_.diff(box.center(), pos).magnitude());
             }
-            return {};
+            return false;
         },
         Capability::Interactive);
     if (!result)

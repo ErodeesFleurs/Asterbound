@@ -204,6 +204,23 @@ const GameTestRegistration ACTOR_PERCEPTION(
         ASSERT_TRUE(npc);
         (*npc)->set_position({2, 1024});
         ASSERT_TRUE(world.add_entity(*npc, 72));
+        // Warm the same wrapped window, then change eligibility without moving
+        // either registration or advancing the world.
+        auto expectTarget = [&](EntityId expected) {
+            auto target = world.get_interactive_in_range({0, 1024}, {0, 1024}, 5);
+            ASSERT_TRUE(target) << target.error().what();
+            EXPECT_EQ(*target ? (*target)->entity_id() : NULL_ENTITY_ID, expected);
+        };
+        ASSERT_TRUE((*npc)->eval_script("npc.setInteractive(false)"));
+        ASSERT_TRUE((*monster)->eval_script("monster.setInteractive(false)"));
+        expectTarget(NULL_ENTITY_ID);
+        ASSERT_TRUE((*npc)->eval_script("npc.setInteractive(true)"));
+        expectTarget(72);
+        ASSERT_TRUE((*npc)->eval_script("npc.setInteractive(false)"));
+        ASSERT_TRUE((*monster)->eval_script("monster.setInteractive(true)"));
+        expectTarget(71);
+        ASSERT_TRUE((*monster)->eval_script("monster.setInteractive(false)"));
+        expectTarget(NULL_ENTITY_ID);
         auto shot = (*shots)->create_projectile("grenade", JsonObject{{"scripts", JsonArray{}}});
         ASSERT_TRUE(shot);
         (*shot)->set_initial_position({1, 1024});
@@ -229,6 +246,13 @@ const GameTestRegistration ACTOR_PERCEPTION(
             local actors = world.entityQuery(origin, 5, opts)
             assert(#actors == 3 and actors[1] == 71 and actors[2] == 72)
             local player = actors[3]
+            local filtered = world.entityQuery(origin, 2, {
+              includedTypes={'creature'}, boundMode='Position', order='nearest'})
+            assert(#filtered == 2 and filtered[1] == 71 and filtered[2] == 72)
+            local shuffled = world.entityQuery(origin, 2, {
+              includedTypes={'creature'}, boundMode='Position', order='random'})
+            table.sort(shuffled)
+            assert(#shuffled == 2 and shuffled[1] == 71 and shuffled[2] == 72)
             assert(world.playerQuery(origin, 5)[1] == player)
             assert(world.npcQuery(origin, 5)[1] == 72)
             assert(world.monsterQuery(origin, 5)[1] == 71)
@@ -244,6 +268,14 @@ const GameTestRegistration ACTOR_PERCEPTION(
             assert(#expected == #all - 1 and #expected >= 2)
             assert(table.concat(actorsOnLine, ',') == table.concat(expected, ','))
             assert(#world.npcQuery(origin, 5, {includedTypes={'monster'}}) == 0)
+            local subset = {includedTypes={'npc','monster'}, withoutEntityId=71}
+            local nearby = world.entityQuery(origin, 5, subset)
+            assert(#nearby == 1 and nearby[1] == 72)
+            local players = world.entities({includedTypes={'player','npc'}, withoutEntityId=72})
+            assert(#players == 1 and players[1] == player)
+            assert(#world.entityQuery(origin, 5, {includedTypes={}}) == 0)
+            assert(#world.monsterQuery(origin, 5, {withoutEntityId=71}) == 0)
+            assert(#world.entityQuery(origin, 5, opts) == 3)
             assert(world.entityAggressive(71) and not world.entityAggressive(72))
             assert(not world.entityCanDamage(71,72) and world.entityCanDamage(71,player))
             local chosen = world.entityQuery(origin, 5, {includedTypes={'monster'},callScript='choose'})
@@ -304,6 +336,26 @@ const GameTestRegistration ACTOR_PERCEPTION(
         )");
         ASSERT_TRUE(remaining) << remaining.error().what();
         EXPECT_TRUE(remaining->value_or(false));
+
+        // Cross the two-partition threshold with rejected corners interleaved
+        // among targets. Distinct distances give an unambiguous expected order.
+        auto wave =
+            (*monsters)->monster_variant("poptop", 1234, JsonObject{{"scripts", JsonArray{}}});
+        ASSERT_TRUE(wave);
+        for (int i = 0; i < 128; ++i) {
+            auto target = (*monsters)->create_monster(*wave, 1);
+            ASSERT_TRUE(target);
+            (*target)->set_position(i % 2 ? Vec2F(120, 1044) : Vec2F(100 + i / 8.f, 1024));
+            ASSERT_TRUE(world.add_entity(*target, 1000 + i));
+        }
+        auto ordered = caller.eval<bool>(R"(
+            local ids = world.monsterQuery({100,1024}, 21, {boundMode='Position', order='nearest'})
+            assert(#ids == 64)
+            for i,id in ipairs(ids) do assert(id == 1000 + 2*(i-1)) end
+            return true
+        )");
+        ASSERT_TRUE(ordered) << ordered.error().what();
+        EXPECT_TRUE(ordered->value_or(false));
     });
 
 const GameTestRegistration VEHICLE_SEATS(

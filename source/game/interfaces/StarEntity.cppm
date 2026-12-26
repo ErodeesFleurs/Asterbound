@@ -492,6 +492,17 @@ using EntityFilterOf =
     std::function<std::expected<bool, StarException>(std::shared_ptr<EntityT> const&)>;
 
 using EntityCallback = EntityCallbackOf<Entity>;
+
+// Applied only to actor registrations, never cached with the spatial window.
+struct ActorFilter {
+    using Types = std::bitset<std::to_underlying(ENTITY_TYPE_NAMES.back().first) + 1>;
+    Types types = ~Types{};
+    EntityId excluded = NULL_ENTITY_ID;
+
+    bool accepts(EntityType type, EntityId id) const noexcept {
+        return id != excluded && types[std::to_underlying(type)];
+    }
+};
 using EntityFilter = EntityFilterOf<Entity>;
 
 // Filters based first on dynamic casting to the given type, then optionally on
@@ -540,6 +551,7 @@ using ::Star::ENTITY_TYPE_NAMES;
 using ::Star::EntityCallbackOf;
 using ::Star::EntityFilterOf;
 using ::Star::EntityCallback;
+using ::Star::ActorFilter;
 using ::Star::EntityFilter;
 using ::Star::entity_type_filter;
 }  // namespace Star

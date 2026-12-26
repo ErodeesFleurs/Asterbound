@@ -349,7 +349,7 @@ private:
     NetElementString activeSkillNameNetState_;
     NetElementData<std::optional<String>> name_;
     NetElementBool displayNametag_;
-    NetElementBool interactive_;
+    InteractionField interactive_{InteractionFlag{*this}};
 
     List<ChatAction> pendingChatActions_;
     NetElementEvent newChatMessageEvent_;

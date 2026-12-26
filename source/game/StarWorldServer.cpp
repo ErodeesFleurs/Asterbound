@@ -2025,8 +2025,9 @@ std::optional<EntityDamageTeam> WorldServer::entity_damage_team(EntityId id) con
 }
 
 std::expected<void, StarException> WorldServer::for_each_actor(std::optional<RectF> const& bounds,
-                                                               EntityCallback callback) const {
-    return worldState_.entities->for_each_actor(bounds, callback);
+                                                               EntityCallback callback,
+                                                               ActorFilter filter) const {
+    return worldState_.entities->for_each_actor(bounds, callback, filter);
 }
 
 std::expected<void, StarException> WorldServer::add_entity(std::shared_ptr<Entity> const& entity,
@@ -3141,8 +3142,9 @@ std::expected<void, StarException> WorldServer::init_(ContentSnapshot const& con
             Vec2I pos) -> std::expected<std::reference_wrapper<ServerTile const>, StarException> {
         return std::cref(world.worldState_.tiles->tile(pos));
     };
-    damageManager_ = std::make_shared<DamageManager>(
-        *this, *worldState_.entities, SERVER_CONNECTION_ID, DamageManager::Presentation::None);
+    damageManager_ =
+        std::make_shared<DamageManager>(*this, *worldState_.entities, SERVER_CONNECTION_ID,
+                                        DamageManager::Presentation::None);
     auto result306 = LuaRoot::create(this->root());
     if (!result306)
         return std::unexpected(std::move(result306.error()));

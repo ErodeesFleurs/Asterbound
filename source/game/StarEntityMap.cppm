@@ -118,7 +118,8 @@ public:
     }
     // For repeated queries of the same closed window. Tracking starts on
     // first use; client-only maps and unobserved worlds need no grid.
-    [[nodiscard]] std::expected<std::uint64_t, StarException> region_revision(RectF const& bounds) const;
+    [[nodiscard]] std::expected<std::uint64_t, StarException>
+    region_revision(RectF const& bounds) const;
     [[nodiscard]] std::expected<void, StarException>
     for_each_live_in(RectF const& bounds, LiveCallback const& callback,
                      Capability required = Capability::Any) const;
@@ -173,7 +174,8 @@ public:
     std::shared_ptr<Entity> entity(EntityId entityId) const;
     [[nodiscard]] std::optional<EntityDamageTeam> damage_team(EntityId id) const;
     [[nodiscard]] std::expected<void, StarException>
-    for_each_actor(std::optional<RectF> const& bounds, EntityCallback const& callback) const;
+    for_each_actor(std::optional<RectF> const& bounds, EntityCallback const& callback,
+                   ActorFilter filter = {}) const;
     std::shared_ptr<Entity> unique_entity(String const& uniqueId) const;
 
     // Queries entities based on meta_bound_box
@@ -362,18 +364,20 @@ private:
     };
     friend class ItemDrop;
     std::size_t scriptedDrops_ = 0;
-    [[nodiscard]] std::expected<void, StarException>
-    combine_drop_(ItemDrop& receiver, World& world, RectF const& bounds) const;
+    [[nodiscard]] std::expected<void, StarException> combine_drop_(ItemDrop& receiver, World& world,
+                                                                   RectF const& bounds) const;
     // Index zero is the exhaustive view. Only queried capabilities allocate rows.
     static constexpr auto VIEW_COUNT = 1 + std::bit_width(std::to_underlying(Capability::Drop));
     mutable std::array<LiveView, VIEW_COUNT> liveViews_;
     mutable EntityChanges::Cursor damageRevision_;
     mutable Entity::ActivityWords damageWords_;
+    void detach_interaction_(SlotRef slot) const;
     void detach_damage_(Entity& entity) const;
     void bind_damage_(List<SlotRef> const& entries) const;
-    [[nodiscard]] std::expected<void, StarException>
-    visit_live_(LiveCallback const& callback, SortOrder const& sortOrder, Capability required,
-                bool activeDamage) const;
+    [[nodiscard]] std::expected<void, StarException> visit_live_(LiveCallback const& callback,
+                                                                 SortOrder const& sortOrder,
+                                                                 Capability required,
+                                                                 bool activeDamage) const;
     void collect_live_(List<SlotRef>& entries, Capability required) const;
 };
 
