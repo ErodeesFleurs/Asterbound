@@ -471,7 +471,11 @@ const GameTestRegistration FRAME_ALIAS_FAILURES(
             ASSERT_FALSE(frames) << image.utf8();
             EXPECT_EQ(frames.error().is<AssetException>(), expected.is<AssetException>());
             EXPECT_EQ(frames.error().is<JsonException>(), expected.is<JsonException>());
-            EXPECT_EQ(std::string_view(frames.error().what()), std::string_view(expected.what()));
+            auto const& summary = *frames.error().diagnostic_summary();
+            EXPECT_EQ(summary.reason, expected.diagnostic_summary()->reason);
+            ASSERT_TRUE(summary.media);
+            EXPECT_TRUE(summary.media->framesProvider.contains((*directory).utf8()));
+            EXPECT_TRUE(frames.error().what().contains(summary.media->framesProvider));
         };
         checkError("/cycle.png",
                    AssetException(Star::format("Infinite alias loop detected for alias '{}'",

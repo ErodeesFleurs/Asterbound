@@ -48,6 +48,18 @@ patch_test_assets(GameTest& fixture, String const& directory, Logger& logger) {
                           {directory});
 }
 
+class PatchErrors : public LogSink {
+public:
+    PatchErrors() {
+        set_level(LogLevel::Error);
+    }
+    std::expected<void, StarException> log(std::string_view message, LogLevel) override {
+        messages.append(message);
+        return {};
+    }
+    std::string messages;
+};
+
 struct PatchReadContext {
     std::expected<void, StarException> init(GameTest& fixture, String const& directory,
                                             String const& suffix) {
@@ -884,6 +896,81 @@ const GameTestRegistration REENTRANT_IMAGE_PATCH_CONTEXT(
         EXPECT_EQ(checked->get<std::int64_t>("calls"), 2);
     });
 
+const GameTestRegistration MEDIA_FALLBACK_PROVIDERS(
+    "AssetsPatchReadTest", "PlaceholderLogsSeparateMediaFramesAndPatchProviders",
+    [](GameTest& fixture) {
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto base = File::relative_to(*directory, "base");
+        auto layout = File::relative_to(*directory, "layout");
+        auto overlay = File::relative_to(*directory, "overlay");
+        ASSERT_TRUE(write_patch_provider(base, {{"_metadata", R"({"name":"media_owner"})"},
+                                                {"broken.ogg", "not an audio stream"}}));
+        ASSERT_TRUE(write_image_patch_fixture(fixture, base, "function patch(i) return i end"));
+        ASSERT_TRUE(write_patch_provider(
+            layout, {{"_metadata", R"({"name":"layout_owner"})"},
+                     {"default.frames", R"({"frameList":{"1":[0,0,1,1]}})"},
+                     {"broken.frames", "{invalid"}}));
+        ASSERT_TRUE(write_patch_provider(
+            overlay, {{"_metadata", R"({"name":"media_overlay"})"},
+                      {"target.png.patch.lua", "function patch(i) return i end"},
+                      {"default.frames.patch", R"({"frameList":{"4":null}})"},
+                      {"broken.ogg.patch", "{}"}}));
+        auto installed = fixture.root().assets();
+        ASSERT_TRUE(installed);
+        auto audio = (*installed)->bytes("/sfx/interface/voice_on.ogg");
+        ASSERT_TRUE(audio);
+        ASSERT_TRUE(File::write_file(**audio, File::relative_to(layout, "fallback.ogg")));
+
+        Logger logger;
+        logger.remove_stdout_sink();
+        auto errors = std::make_shared<PatchErrors>();
+        logger.add_sink(errors);
+        Assets::Settings settings{};
+        settings.missingImage = "/target.png";
+        settings.missingAudio = "/fallback.ogg";
+        auto assets = Assets::create(logger, fixture.root().random(), fixture.root().log_map(),
+                                     settings, {base, layout, overlay});
+        ASSERT_TRUE(assets) << assets.error().what();
+        auto& log = errors->messages;
+        auto color = (*assets)->image("/target.png?replace;010=373737;110=1c1d1c.2");
+        ASSERT_TRUE(color) << color.error().what();
+        EXPECT_TRUE(log.contains("Invalid hex digit in color '1c1d1c.2'")) << log;
+        EXPECT_TRUE(log.contains("Asset provider: asset source '" + base.utf8() + "'"));
+        EXPECT_TRUE(log.contains("Candidate patch: /target.png.patch.lua from asset source '" +
+                                 overlay.utf8() + "'"));
+        EXPECT_TRUE(log.contains("Candidate patch: /later.lua"));
+        EXPECT_FALSE(log.contains("Frames provider:"));
+        EXPECT_FALSE(log.contains("Patch provider:"));
+
+        log.clear();
+        auto frame = (*assets)->image("/target.png:4");
+        ASSERT_TRUE(frame) << frame.error().what();
+        EXPECT_TRUE(log.contains("No such frame 4 in frames spec /default.frames")) << log;
+        EXPECT_TRUE(log.contains("Asset: /target.png"));
+        EXPECT_TRUE(log.contains("name 'media_owner'"));
+        EXPECT_TRUE(log.contains("Frames: /default.frames"));
+        EXPECT_TRUE(log.contains("Frames provider: asset source '" + layout.utf8() + "'"));
+        EXPECT_TRUE(log.contains("Candidate frames patch: /default.frames.patch from asset source '" +
+                                 overlay.utf8() + "'"));
+
+        log.clear();
+        auto clip = (*assets)->audio("/broken.ogg");
+        ASSERT_TRUE(clip) << clip.error().what();
+        EXPECT_TRUE(log.contains("Asset: /broken.ogg")) << log;
+        EXPECT_TRUE(log.contains("name 'media_owner'"));
+        EXPECT_TRUE(log.contains("Candidate patch: /broken.ogg.patch"));
+        EXPECT_FALSE(log.contains("layout_owner"));
+
+        auto broken = (*assets)->image_frames("/broken.png");
+        ASSERT_FALSE(broken);
+        auto const& summary = *broken.error().diagnostic_summary();
+        EXPECT_TRUE(summary.assetProvider.empty());
+        ASSERT_TRUE(summary.media);
+        EXPECT_EQ(summary.media->frames, "/broken.frames");
+        EXPECT_TRUE(summary.media->framesProvider.contains("layout_owner"));
+    });
+
 const GameTestRegistration ASSETS_LUA_PATCH_PROVIDER(
     "AssetsPatchReadTest", "LuaPatchFailureUsesExecutingProviderInsteadOfOverriddenPath",
     [](GameTest& fixture) {
@@ -956,6 +1043,8 @@ const GameTestRegistration ASSETS_LUA_PATCH_PROVIDER(
                     EXPECT_EQ(summary->kind, syntax ? ExceptionSummaryKind::PatchSyntax
                                                     : ExceptionSummaryKind::PatchRuntime);
                     EXPECT_EQ(summary->asset, targetPath.utf8());
+                    if (image)
+                        EXPECT_TRUE(summary->assetProvider.contains("diagnostic_target"));
                     EXPECT_EQ(summary->patch, patchPath.utf8());
                     EXPECT_NE(summary->patchProvider.find(failing->utf8()), std::string::npos);
                     EXPECT_NE(summary->patchProvider.find("diagnostic_failure"), std::string::npos);
@@ -1513,21 +1602,9 @@ const GameTestRegistration ASSETS_LOAD_SCRIPT_REPLACEMENT_PROVIDER(
                   R"({"name":"unexecuted_load_shadow","friendlyName":"Unexecuted load replacement shadow","scripts":{"postLoad":["/shared-load.lua"]}})"},
                  {"shared-load.lua", "assets.add('/shadow-load.json', {executed = true})"},
                  {"replacement.lua", "error('wrong_shadow_load_failure')"}}));
-            class Errors : public LogSink {
-            public:
-                Errors() {
-                    set_level(LogLevel::Error);
-                }
-                std::expected<void, StarException> log(std::string_view message,
-                                                       LogLevel) override {
-                    messages.append(message);
-                    return {};
-                }
-                std::string messages;
-            };
             Logger logger;
             logger.remove_stdout_sink();
-            auto errors = std::make_shared<Errors>();
+            auto errors = std::make_shared<PatchErrors>();
             logger.add_sink(errors);
             Assets::Settings settings{};
             settings.workerPoolSize = 1;

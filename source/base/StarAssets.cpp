@@ -345,6 +345,52 @@ static StarException resource_failure(StarException error, String const& path) {
     return std::move(error).with_summary(std::move(summary));
 }
 
+StarException Assets::media_failure_(StarException error, String const& path,
+                                     String const& frames) const {
+    auto const& current = *error.diagnostic_summary();
+    if (current.media)
+        return error;
+    // Keep the innermost failed dependency, including the actual Lua patch target.
+    bool const framesTarget = !frames.empty() && current.asset == frames.utf8();
+    if (!current.asset.empty() && current.asset != path.utf8() && !framesTarget)
+        return error;
+
+    // As in read_image_, consult the installed index directly. The caller may
+    // already hold assetsMutex_; diagnostics must not register new asset reads.
+    auto describe = [&](auto const& source) {
+        return source_diagnostic(*source, assetSourcePaths_.find_left_ref(source));
+    };
+    auto resolve = [&](String const& file, std::string& provider, auto& patches) {
+        if (AssetPath::is_embedded(file))
+            return;
+        auto key = CaseInsensitiveStringView::create(file);
+        if (!key)
+            return;
+        auto descriptor = files_.find_ref(*key);
+        if (!descriptor)
+            return;
+        if (provider.empty())
+            provider = describe(descriptor->get().source);
+        if (current.patch.empty()) {
+            for (auto const& [patch, source] : descriptor->get().patchSources)
+                patches.emplace_back(patch.utf8(), describe(source));
+        }
+    };
+    auto summary = current;
+    if (summary.kind == ExceptionSummaryKind::Native)
+        summary.kind = ExceptionSummaryKind::Resource;
+    if (summary.asset.empty())
+        summary.asset = path.utf8();
+    auto media = std::make_shared<ExceptionSummary::MediaDetail>();
+    resolve(framesTarget ? frames : path, summary.assetProvider, media->patchSources);
+    if (!frames.empty() && !framesTarget) {
+        media->frames = frames.utf8();
+        resolve(frames, media->framesProvider, media->framePatchSources);
+    }
+    summary.media = std::move(media);
+    return std::move(error).with_summary(std::move(summary));
+}
+
 static StarException script_source_failure(StarException error, String const& path,
                                            std::string const& provider) {
     if (std::ranges::any_of(error.diagnostic_summary()->locations,
@@ -3263,7 +3309,7 @@ Assets::best_frames_specification_(String const& image) const {
             continue;  // Drop stale success or failure; only top-level lookups may retry.
         AssetReadScope::replay(frameReads);
         if (!parsed)
-            return std::unexpected(std::move(parsed.error()));
+            return std::unexpected(media_failure_(std::move(parsed.error()), image, framesFile));
         FrameEntry entry{std::move(*parsed), std::move(frameReads)};
         if (shareable)
             return cache.try_emplace(std::move(framesFile), std::move(entry)).first->second.spec;
@@ -3331,20 +3377,20 @@ Assets::image_size_hint(String const& path) const {
     auto const& descriptor = file->get();
     auto stored = descriptor.source->image(descriptor.sourceName);
     if (!stored)
-        return std::unexpected(std::move(stored.error()));
+        return std::unexpected(media_failure_(std::move(stored.error()), path, {}));
     if (*stored)
         return std::pair{(*stored)->size(), (*stored)->pixel_format()};
     auto device = descriptor.source->open(descriptor.sourceName);
     if (!device)
-        return std::unexpected(std::move(device.error()));
+        return std::unexpected(media_failure_(std::move(device.error()), path, {}));
     auto png = Image::is_png(**device);
     if (!png)
-        return std::unexpected(std::move(png.error()));
+        return std::unexpected(media_failure_(std::move(png.error()), path, {}));
     if (!*png)
         return std::nullopt;
     auto metadata = Image::read_png_metadata(logger_, **device);
     if (!metadata)
-        return std::unexpected(std::move(metadata.error()));
+        return std::unexpected(media_failure_(std::move(metadata.error()), path, {}));
     return std::pair{std::get<0>(*metadata), std::get<1>(*metadata)};
 }
 
@@ -3705,7 +3751,7 @@ Assets::publish_post_(AssetId const& id, PostTask task,
     std::expected<void, StarException> logged;
     if (!processed) {
         source.promotionBytes = 0;
-        auto error = resource_failure(std::move(processed.error()), id.path.basePath);
+        auto error = media_failure_(std::move(processed.error()), source.audio->name(), {});
         logged = logger_.error_exception(Star::format("Error post-processing asset: {}", id.path),
                                          ExceptionDiagnostic(error));
     } else if (*processed != task.original) {
@@ -3799,7 +3845,9 @@ Assets::load_asset_(AssetId const& id) const {
         return superseded_load();
     if (!loaded) {
         AssetReadScope::record_generation_local();
-        loaded.error() = resource_failure(std::move(loaded.error()), id.path.basePath);
+        loaded.error() = id.type == AssetType::Image || id.type == AssetType::Audio
+                             ? media_failure_(std::move(loaded.error()), id.path.basePath, {})
+                             : resource_failure(std::move(loaded.error()), id.path.basePath);
         if (id.type == AssetType::Image && settings_.missingImage) {
             auto logged = logger_.error_exception(Star::format("Could not load image asset '{}', "
                                                                "using placeholder default.",
@@ -3810,7 +3858,7 @@ Assets::load_asset_(AssetId const& id) const {
                 loaded = load_image_({*settings_.missingImage, {}, {}});
                 if (!loaded)
                     loaded.error() =
-                        resource_failure(std::move(loaded.error()), *settings_.missingImage);
+                        media_failure_(std::move(loaded.error()), *settings_.missingImage, {});
             } else {
                 loaded = std::unexpected(std::move(logged.error()));
             }
@@ -3824,7 +3872,7 @@ Assets::load_asset_(AssetId const& id) const {
                 loaded = load_audio_({*settings_.missingAudio, {}, {}});
                 if (!loaded)
                     loaded.error() =
-                        resource_failure(std::move(loaded.error()), *settings_.missingAudio);
+                        media_failure_(std::move(loaded.error()), *settings_.missingAudio, {});
             } else {
                 loaded = std::unexpected(std::move(logged.error()));
             }
@@ -3961,16 +4009,18 @@ Assets::load_image_(AssetPath const& path) const {
         }
         auto frame = source.frames->frames.find_ref(*path.subPath);
         if (!frame)
-            return std::unexpected(
+            return std::unexpected(media_failure_(
                 AssetException(Star::format("No such frame {} in frames spec {}", *path.subPath,
-                                            source.frames->framesFile)));
+                                            source.frames->framesFile)),
+                path.basePath, source.frames->framesFile));
         return unlock_during_([&]() -> std::expected<std::shared_ptr<AssetData>, StarException> {
             auto image =
                 source.image->sub_image(Vec2U(frame->get().x_min(),
                                               source.image->height() - frame->get().y_max()),
                                         frame->get().size());
             if (!image)
-                return std::unexpected(std::move(image.error()));
+                return std::unexpected(media_failure_(std::move(image.error()), path.basePath,
+                                                      source.frames->framesFile));
             auto data = std::make_shared<ImageData>();
             data->image = std::make_shared<Image>(std::move(*image));
             return data;
@@ -4006,7 +4056,7 @@ Assets::load_image_(AssetPath const& path) const {
                 frameName = std::move(std::get<ExternalFramesPath>(embedded->frameSource).path);
                 auto frames = json(frameName);
                 if (!frames)
-                    return std::unexpected(std::move(frames.error()));
+                    return std::unexpected(media_failure_(std::move(frames.error()), frameName, {}));
                 frameConfig = std::move(*frames);
             } else if (std::holds_alternative<EmbeddedFramesPath>(embedded->frameSource)) {
                 frameName = "<embedded frames>";
@@ -4021,9 +4071,10 @@ Assets::load_image_(AssetPath const& path) const {
                 frameConfig = std::move(*config);
             }
             if (frameConfig) {
-                auto frames = parse_frames_specification_(*frameConfig, std::move(frameName));
+                auto frames = parse_frames_specification_(*frameConfig, frameName);
                 if (!frames)
-                    return std::unexpected(std::move(frames.error()));
+                    return std::unexpected(media_failure_(std::move(frames.error()), path.basePath,
+                                                          frameName));
                 data->frames = std::make_shared<FramesSpecification>(std::move(*frames));
             }
             return data;

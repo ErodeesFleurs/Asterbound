@@ -329,6 +329,13 @@ script-provided text for personal information before sharing.
 | Patch provider         | The executing JSON or image patch, even when another source overrides the same path.                                                     |
 | `Config provider`      | The selected base definition, which can differ from the script, nested asset and caller.                                                 |
 
+Image and audio errors report the effective asset provider even when a
+placeholder is used. For frame errors, `Frames` and `Frames provider` identify
+the selected layout, which may be a shared `default.frames` from another mod.
+`Candidate patch` and `Candidate frames patch` list registered patches, not
+proof that they ran or caused the error. In particular, the PNG provider does
+not identify who supplied a bad image directive or requested a missing frame.
+
 A provider identifies the source, not necessarily the cause. Check the most
 specific nested path first. For animation failures inspect the named state and
 its [frame count and cycle](json/openstarbound/animation.md#state-timing).

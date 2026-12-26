@@ -130,6 +130,16 @@ struct ExceptionSummary {
     std::string assetProvider;
     std::string patch;
     std::string patchProvider;
+    // The image and its selected frame layout may come from different sources.
+    // Registered patches are candidates, not necessarily the cause of a failure.
+    struct MediaDetail {
+        std::vector<std::pair<std::string, std::string>> patchSources;
+        std::string frames;
+        std::string framesProvider;
+        std::vector<std::pair<std::string, std::string>> framePatchSources;
+        bool operator==(MediaDetail const&) const = default;
+    };
+    std::shared_ptr<MediaDetail const> media;
     struct JsonDetail {
         // Prefixes share their immutable suffix. Keep keys distinct from numeric indices
         // for provenance lookup, even when a key contains dots or brackets.
@@ -197,6 +207,33 @@ inline void append_diagnostic_details(TextBuffer& buffer, ExceptionSummary const
         summary.entity->append_to(buffer, concise);
     if (summary.triggers)
         summary.triggers->append_to(buffer);
+    auto patches = [&](std::string_view label, auto const& sources) {
+        for (auto const& [patch, provider] : sources) {
+            buffer.append(label);
+            buffer.append(patch);
+            buffer.append(" from ");
+            buffer.append(provider);
+        }
+    };
+    if (summary.media) {
+        if (!concise && !summary.assetProvider.empty()) {
+            buffer.append("\n  Asset: ");
+            buffer.append(summary.asset);
+            buffer.append("\n  Asset provider: ");
+            buffer.append(summary.assetProvider);
+        }
+        auto const& media = *summary.media;
+        patches("\n  Candidate patch: ", media.patchSources);
+        if (!media.frames.empty()) {
+            buffer.append("\n  Frames: ");
+            buffer.append(media.frames);
+            if (!media.framesProvider.empty()) {
+                buffer.append("\n  Frames provider: ");
+                buffer.append(media.framesProvider);
+            }
+            patches("\n  Candidate frames patch: ", media.framePatchSources);
+        }
+    }
     if (!summary.json)
         return;
     auto const& detail = *summary.json;
@@ -214,12 +251,7 @@ inline void append_diagnostic_details(TextBuffer& buffer, ExceptionSummary const
         buffer.append("\n  Value: ");
         buffer.append(detail.value);
     }
-    for (auto const& [patch, provider] : detail.patchSources) {
-        buffer.append("\n  Candidate patch: ");
-        buffer.append(patch);
-        buffer.append(" from ");
-        buffer.append(provider);
-    }
+    patches("\n  Candidate patch: ", detail.patchSources);
 }
 
 // Owning diagnostics remain valid after the originating error value is gone.
@@ -438,7 +470,7 @@ inline void append_exception_summary(TextBuffer& buffer,
     appendField(": ", reason);
     appendField("\n  Operation: ", summary->operation);
     appendField("\n  Asset: ", summary->asset);
-    if (summary->assetProvider != summary->patchProvider)
+    if (summary->media || summary->assetProvider != summary->patchProvider)
         appendField("\n  Asset provider: ", summary->assetProvider);
     appendField("\n  Patch: ", summary->patch);
     appendField("\n  Patch provider: ", summary->patchProvider);

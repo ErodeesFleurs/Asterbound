@@ -217,6 +217,8 @@ std::expected<void, StarException> Logger::log_exception(LogLevel level, std::st
                    (other.triggers == summary->triggers ||
                     (other.triggers && summary->triggers &&
                      *other.triggers == *summary->triggers)) &&
+                   (other.media == summary->media ||
+                    (other.media && summary->media && *other.media == *summary->media)) &&
                    (other.json == summary->json ||
                     (other.json && summary->json && *other.json == *summary->json)) &&
                    std::ranges::equal(other.locations, summary->locations,

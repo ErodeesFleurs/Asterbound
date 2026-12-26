@@ -497,6 +497,8 @@ private:
                                 StarException>
     scan_extension_(String const& prefix, String const& extension) const;
     void record_patch_lists_(CaseInsensitiveStringView const& key) const;
+    StarException media_failure_(StarException error, String const& path,
+                                 String const& frames) const;
 
     static String const& queue_path_(String const& path) {
         return path;
