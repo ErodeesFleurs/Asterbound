@@ -342,8 +342,16 @@ a missing frame can name an animation, its sprite sheet and a separate frame
 layout. Check the animation's frame count before blaming the sheet provider.
 A definition may use merged, patched or dynamically supplied values. This is
 not proof of which patch wrote the value or which player displayed it.
-Requests without a known local definition omit these fields. A cached
-placeholder does not produce a new error for each subsequent user.
+Requests without a known local definition omit these fields.
+
+A failed image or sound has a local `media #` number. Look for `Additional
+requester` with that number to find other consumers, including requests
+that shared a background load or reused a cached placeholder. The first
+error gives the full locator and cause. Follow-up lines show the affected
+file and the new caller, not another decode failure. Up to eight distinct
+known callers are shown per failure; further callers produce one omission
+notice. Repeated draws from the same caller do not count again. A reload
+or a fresh decode after eviction can start a new report.
 
 For images and sounds requested while rendering, `Render entity` identifies
 the runtime entity ID and its `Master` or `Slave` role, not a player name or

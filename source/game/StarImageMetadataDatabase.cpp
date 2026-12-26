@@ -80,7 +80,8 @@ ImageMetadataDatabase::cache_assets_(std::unique_lock<std::mutex>& lock) const {
 
 std::expected<Vec2U, StarException> ImageMetadataDatabase::image_size(AssetPath const& path) const {
     auto binding = content_.pin();
-    auto layout = cached_image_layout_(path);
+    Assets::MediaTrace trace;
+    auto layout = cached_image_layout_(path, trace);
     if (!layout)
         return std::unexpected(std::move(layout.error()));
     return layout->first;
@@ -94,9 +95,23 @@ auto capture_inputs(AssetPath const& path, auto&& load) {
     AssetReadScope scope(reads, path.basePath.utf8());
     return std::pair{load(), scope.finish()};
 }
+
+// Take an owning result before unlocking: a log sink may reenter this cache.
+template <typename T>
+std::expected<T, StarException> deliver_hit(std::unique_lock<std::mutex>& lock, Assets const& assets,
+                                            AssetPath const& path, Assets::MediaTrace const& trace,
+                                            T value) {
+    if (trace) {
+        lock.unlock();
+        if (auto reported = assets.report_media_request(trace, path); !reported)
+            return std::unexpected(std::move(reported.error()));
+    }
+    return value;
+}
 }  // namespace
 
-auto ImageMetadataDatabase::cached_image_layout_(AssetPath const& path) const
+auto ImageMetadataDatabase::cached_image_layout_(AssetPath const& path,
+                                                 Assets::MediaTrace& trace) const
     -> std::expected<ImageLayout, StarException> {
     AssetReadScope::record(path.basePath);
     std::unique_lock locker(mutex_);
@@ -106,12 +121,14 @@ auto ImageMetadataDatabase::cached_image_layout_(AssetPath const& path) const
     auto cached = sizeCache_.find_ref(path);
     if (!cached)
         return std::unexpected(std::move(cached.error()));
-    if (*cached)
-        return (*cached)->get().read();
+    if (*cached) {
+        auto layout = (*cached)->get().read(trace);
+        return deliver_hit(locker, **assets, path, trace, layout);
+    }
     auto revision = cachedRevision_;
     locker.unlock();
     auto [size, inputs] =
-        capture_inputs(path, [&] { return calculate_image_size_(**assets, path); });
+        capture_inputs(path, [&] { return calculate_image_size_(**assets, path, trace); });
     AssetReadScope::replay(inputs);
     if (!size)
         return std::unexpected(std::move(size.error()));
@@ -120,7 +137,7 @@ auto ImageMetadataDatabase::cached_image_layout_(AssetPath const& path) const
     // already have switched this shared cache to a different generation.
     if (revision == cachedRevision_) {
         auto stored =
-            sizeCache_.insert_or_assign(path, Cached<ImageLayout>{*size, std::move(inputs)});
+            sizeCache_.insert_or_assign(path, Cached<ImageLayout>{*size, std::move(inputs), trace});
         if (!stored)
             return std::unexpected(std::move(stored.error()));
     }
@@ -300,8 +317,11 @@ auto ImageMetadataDatabase::cached_geometry_(Cache& cache, typename Cache::key_t
     auto cached = cache.find_ref(key);
     if (!cached)
         return std::unexpected(std::move(cached.error()));
-    if (*cached)
-        return (*cached)->get().read();
+    Assets::MediaTrace trace;
+    if (*cached) {
+        auto value = (*cached)->get().read(trace);
+        return deliver_hit(lock, **assets, path, trace, std::move(value));
+    }
 
     auto revision = cachedRevision_;
     lock.unlock();
@@ -318,21 +338,23 @@ auto ImageMetadataDatabase::cached_geometry_(Cache& cache, typename Cache::key_t
             if (!alias)
                 return std::unexpected(std::move(alias.error()));
             if (*alias) {
-                auto value = (*alias)->get();
-                if (auto stored = cache.insert_or_assign(key, value); !stored)
+                auto entry = (*alias)->get();
+                if (auto stored = cache.insert_or_assign(key, entry); !stored)
                     return std::unexpected(std::move(stored.error()));
-                return value.read();
+                AssetReadScope::replay(entry.dependencies);
+                return deliver_hit(lock, **assets, path, entry.trace, std::move(entry.value));
             }
         }
         lock.unlock();
     }
 
     auto [image, inputs] = capture_inputs(path, [&] {
-        auto loaded = (*assets)->image(filtered ? geometry_path(*filtered) : path);
+        auto loaded = (*assets)->image_for_cache(filtered ? geometry_path(*filtered) : path,
+                                                 false, trace);
         if (filtered && (!loaded || !byte_image(**loaded))) {
             // Preserve the original directives and diagnostics outside the byte-format fast path.
             filtered.reset();
-            return (*assets)->image(path);
+            return (*assets)->image_for_cache(path, false, trace);
         }
         return loaded;
     });
@@ -344,7 +366,7 @@ auto ImageMetadataDatabase::cached_geometry_(Cache& cache, typename Cache::key_t
     lock.lock();
     if (revision != cachedRevision_)
         return value;
-    typename Cache::mapped_type entry{std::move(*value), std::move(inputs)};
+    typename Cache::mapped_type entry{std::move(*value), std::move(inputs), std::move(trace)};
     if (auto stored = cache.insert_or_assign(key, entry); !stored)
         return std::unexpected(std::move(stored.error()));
     if (filtered) {
@@ -467,7 +489,8 @@ struct ImageLayoutAdjust {
 };
 }  // namespace
 
-auto ImageMetadataDatabase::calculate_image_size_(Assets const& assets, AssetPath const& path) const
+auto ImageMetadataDatabase::calculate_image_size_(Assets const& assets, AssetPath const& path,
+                                                  Assets::MediaTrace& trace) const
     -> std::expected<ImageLayout, StarException> {
     // Header and frame lookups below use just the base name, not the full locator.
     AssetReferenceScope reference(path.referrer ? path.referrer : AssetReferenceScope::current());
@@ -476,7 +499,7 @@ auto ImageMetadataDatabase::calculate_image_size_(Assets const& assets, AssetPat
     AssetRenderScope rendering(std::move(context));
     ImageScriptScope script(path.script ? path.script : ImageScriptScope::current());
     auto fallback = [&]() -> std::expected<ImageLayout, StarException> {
-        auto image = assets.image(path);
+        auto image = assets.image_for_cache(path, false, trace);
         if (!image)
             return std::unexpected(std::move(image.error()));
         return ImageLayout{(*image)->size(), (*image)->pixel_format()};
@@ -490,7 +513,7 @@ auto ImageMetadataDatabase::calculate_image_size_(Assets const& assets, AssetPat
         return fallback();
     }
 
-    auto base = cached_image_layout_({path.basePath, {}, {}});
+    auto base = cached_image_layout_({path.basePath, {}, {}}, trace);
     if (!base)
         return std::unexpected(std::move(base.error()));
     auto [size, format] = *base;

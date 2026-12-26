@@ -321,6 +321,78 @@ const GameTestRegistration METADATA_RELOAD(
         check(16);
     });
 
+const GameTestRegistration METADATA_PLACEHOLDER_REQUESTERS(
+    "ImageMetadataTest", "CachedPlaceholderReportsLayoutAndGeometryRequesters",
+    [](GameTest& fixture) {
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto png = png_test_bytes(fixture.root().logger());
+        ASSERT_TRUE(png);
+        ASSERT_TRUE(File::write_file(*png, File::relative_to(*directory, "fallback.png")));
+        ASSERT_TRUE(write_test_assets(*directory, {{"preload.config", "[]"}}));
+        auto settings = private_root_settings(fixture.root_settings(), *directory);
+        settings.assetDirectories.clear();
+        settings.assetSources = {*directory};
+        settings.assetsSettings.missingImage = "/fallback.png";
+        settings.assetsSettings.workerPoolSize = 0;
+        auto root = Root::create(std::move(settings));
+        ASSERT_TRUE(root) << root.error().what();
+        auto assets = (*root)->assets();
+        ASSERT_TRUE(assets) << assets.error().what();
+        ImageMetadataDatabase metadata((*root)->content(), (*root)->presentation_random());
+
+        struct Requests : LogSink {
+            std::vector<std::string> messages;
+            std::expected<void, StarException> log(std::string_view message, LogLevel) override {
+                if (message.contains("/absent.png"))
+                    messages.emplace_back(message);
+                return {};
+            }
+        };
+        auto requests = std::make_shared<Requests>();
+        (*root)->logger().remove_stdout_sink();
+        (*root)->logger().add_sink(requests);
+        auto check = [&](int id, auto query) {
+            SCOPED_TRACE(id);
+            AssetRenderScope render(AssetRenderContext{.part = {},
+                                                        .type = "player",
+                                                        .id = id,
+                                                        .master = false,
+                                                        .layer = {},
+                                                        .layerName = {}});
+            requests->messages.clear();
+            query();
+            query();
+            ASSERT_EQ(requests->messages.size(), 1u);
+            auto const& message = requests->messages.front();
+            EXPECT_EQ(message.contains("Additional requester"), id != 51) << message;
+            EXPECT_TRUE(message.contains(std::format("Render entity: player #{} (Slave)", id)))
+                << message;
+        };
+        AssetPath const base("/absent.png"), scaled("/absent.png?scalenearest=2");
+        AssetPath const tinted("/absent.png?setcolor=123456");
+        auto region = RectU::with_size({0, 0}, {2, 2});
+        List<Vec2I> const spaces{{0, 0}};
+        check(51, [&] {
+            EXPECT_EQ(metadata.image_size(base), Vec2U(2, 2));
+            EXPECT_EQ(metadata.non_empty_region(tinted), region);
+            EXPECT_EQ(metadata.image_spaces(base, {}, 1.f / 64, false), spaces);
+        });
+
+        // Evict the pixels. The derived layout must inherit the base hit's trace,
+        // and both directions of the color alias must work without fetching pixels.
+        (*assets)->clear_cache();
+        auto before = (*assets)->cache_usage();
+        check(52, [&] { EXPECT_EQ(metadata.image_size(scaled), Vec2U(4, 4)); });
+        check(53, [&] { EXPECT_EQ(metadata.image_size(scaled), Vec2U(4, 4)); });
+        check(54, [&] { EXPECT_EQ(metadata.non_empty_region(base), region); });
+        check(55, [&] { EXPECT_EQ(metadata.image_spaces(tinted, {}, 1.f / 64, false), spaces); });
+        check(56, [&] { EXPECT_EQ(metadata.image_spaces(tinted, {}, 1.f / 64, false), spaces); });
+        auto after = (*assets)->cache_usage();
+        EXPECT_EQ(after.hits, before.hits);
+        EXPECT_EQ(after.misses, before.misses);
+    });
+
 const GameTestRegistration METADATA_RELOAD_DURING_FRAME_PATCH(
     "ImageMetadataTest", "ReloadFencesInFlightLayout", [](GameTest& fixture) {
         TestDirectory directory(fixture.root().random());

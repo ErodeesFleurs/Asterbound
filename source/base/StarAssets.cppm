@@ -185,6 +185,11 @@ public:
         std::size_t operator()(AssetId const& id) const;
     };
 
+    // Opaque cache receipt. Only failed media and values derived from a
+    // placeholder have one. A receipt owns neither the catalog nor its pixels.
+    struct MediaReport;
+    using MediaTrace = std::shared_ptr<MediaReport const>;
+
     struct AssetData;
 private:
     // The index owns stable nodes in TTL order. Secondary queues only splice iterators;
@@ -220,6 +225,7 @@ public:
         AssetReadScope::Snapshot reads;
     private:
         friend class Assets;
+        MediaTrace mediaTrace_;
         Tier* tier_ = nullptr;
         Recency::iterator position_;
         // Only reference images and promotable compressed clips need secondary probes.
@@ -449,6 +455,13 @@ public:
     [[nodiscard]] std::expected<std::shared_ptr<Image const>, StarException>
     try_image(AssetPath const& path) const;
 
+    // Secondary caches must replay a fallback against the *current* caller,
+    // without touching the decoder cache or resubmitting a load.
+    [[nodiscard]] std::expected<std::shared_ptr<Image const>, StarException>
+    image_for_cache(AssetPath const& path, bool tryImage, MediaTrace& trace) const;
+    [[nodiscard]] std::expected<void, StarException>
+    report_media_request(MediaTrace const& trace, AssetPath const& path) const;
+
     // Returns the best associated FramesSpecification for a given image path, if
     // it exists.  The given path must not contain sub-paths or directives, and
     // this function may return nullptr if no frames file is associated with the
@@ -638,19 +651,36 @@ private:
     publish_post_(AssetId const& id, PostTask task,
                   std::expected<std::shared_ptr<AssetData>, StarException> processed) const;
 
+    using MediaError = std::pair<std::string, StarException>;
+    using MediaLog = std::vector<std::variant<MediaError, std::shared_ptr<ExceptionSummary const>>>;
+    struct QueueEntry {
+        QueuePriority priority = QueuePriority::None;
+        std::vector<AssetPath> waiters;
+        void join(AssetPath const& first, AssetPath const& path);
+    };
+    void collect_waiters_(AssetId const& id, MediaTrace const& trace, MediaLog& messages) const;
+    [[nodiscard]] std::expected<void, StarException>
+    deliver_media_log_(MediaLog const& messages) const;
+    [[nodiscard]] std::expected<std::shared_ptr<AssetData>, StarException>
+    deliver_cached_(AssetId const& id, std::shared_ptr<AssetData> data) const;
+    struct AssetFailure;
+    [[nodiscard]] std::expected<std::shared_ptr<AssetData>, StarException>
+    deliver_failure_(AssetId const& id, AssetFailure const& failure) const;
+
     // A successful null result means loading is blocked by another busy asset.
     [[nodiscard]] std::expected<std::shared_ptr<AssetData>, StarException>
-    load_asset_(AssetId const& id) const;
+    load_asset_(AssetId const& id, MediaLog& messages) const;
     [[nodiscard]] std::expected<std::shared_ptr<AssetData>, StarException>
-    load_dependency_(AssetId const& id) const;
+    load_dependency_(AssetId const& id, MediaLog& messages, MediaReport& trace,
+                     std::optional<std::size_t> group) const;
     void publish_asset_failure_(AssetId const& id, StarException const& error,
-                                AssetReadScope::Snapshot reads) const;
+                                AssetReadScope::Snapshot reads, MediaTrace trace) const;
     [[nodiscard]] std::uint64_t current_load_epoch_() const;
 
     [[nodiscard]] std::expected<std::shared_ptr<AssetData>, StarException>
     load_json_(AssetPath const& path) const;
     [[nodiscard]] std::expected<std::shared_ptr<AssetData>, StarException>
-    load_image_(AssetPath const& path) const;
+    load_image_(AssetPath const& path, MediaLog& messages, MediaReport& trace) const;
     [[nodiscard]] std::expected<std::shared_ptr<AssetData>, StarException>
     load_audio_(AssetPath const& path) const;
     [[nodiscard]] std::expected<std::shared_ptr<AssetData>, StarException>
@@ -683,7 +713,10 @@ private:
     mutable std::atomic<std::uint64_t> loadEpoch_{0};
 
     mutable std::condition_variable assetsQueued_;
-    mutable OrderedHashMap<AssetId, QueuePriority, AssetIdHash> queue_;
+    mutable OrderedHashMap<AssetId, QueueEntry, AssetIdHash> queue_;
+    // Identifies the current cache even to receipts surviving a catalog swap.
+    struct MediaEpoch {};
+    mutable std::shared_ptr<MediaEpoch const> mediaEpoch_;
     // Protected by assetsMutex_. One worker claims collection for a drained
     // load burst; in-flight work must not compete with idle full collections.
     mutable bool luaGcPending_ = true;
@@ -699,6 +732,7 @@ private:
     struct AssetFailure {
         StarException error;
         AssetReadScope::Snapshot reads;
+        MediaTrace mediaTrace;
     };
     mutable HashMap<AssetId, AssetFailure, AssetIdHash> assetErrors_;
 

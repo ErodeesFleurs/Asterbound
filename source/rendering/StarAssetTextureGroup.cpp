@@ -51,6 +51,7 @@ bool AssetTextureGroup::refresh() {
         return false;
     publication_ = publication;
     textureMap_.clear();
+    traceOwner_.reset();
     images_.clear();
     usage_.clear();
     textureTimeout_.reset();
@@ -108,12 +109,21 @@ bool AssetTextureGroup::cleanup(std::int64_t textureTimeout) {
 std::expected<TexturePtr, StarException>
 AssetTextureGroup::load_texture_(AssetPath const& imagePath, bool tryTexture) {
     refresh();
-    auto cached = textureMap_.find(imagePath);
-    if (cached != textureMap_.end()) {
+    if (auto cached = textureMap_.find(imagePath); cached != textureMap_.end()) {
         usage_.hit();
         cached->second.lastUsed = texture_time();
         textureMap_.move_to_back(cached);
-        return cached->second.image.get().second.texture;
+        auto texture = cached->second.image.get().second.texture;
+        if (cached->second.trace) {
+            // A log sink can evict the path and its image during delivery.
+            auto trace = cached->second.trace;
+            if (auto assets = traceOwner_.lock()) {
+                auto reported = assets->report_media_request(trace, imagePath);
+                if (!reported)
+                    return std::unexpected(std::move(reported.error()));
+            }
+        }
+        return texture;
     }
 
     // Hits need only the publication check. A miss may have crossed a
@@ -124,12 +134,17 @@ AssetTextureGroup::load_texture_(AssetPath const& imagePath, bool tryTexture) {
     if (!assetsResult)
         return std::unexpected(std::move(assetsResult.error()));
     auto const& assets = *assetsResult;
-    auto imageResult = tryTexture ? assets->try_image(imagePath) : assets->image(imagePath);
+    Assets::MediaTrace trace;
+    auto imageResult = assets->image_for_cache(imagePath, tryTexture, trace);
     if (!imageResult)
         return std::unexpected(std::move(imageResult.error()));
     auto image = std::move(*imageResult);
     if (!image)
         return TexturePtr{};
+    if (trace) {
+        refresh();
+        traceOwner_ = assets;
+    }
 
     // Frame aliases share the same Image. Retain it until the last path expires.
     auto entry = images_.find(image);
@@ -144,9 +159,12 @@ AssetTextureGroup::load_texture_(AssetPath const& imagePath, bool tryTexture) {
     } else {
         usage_.hit();
     }
-    textureMap_.insert(imagePath, {std::ref(*entry), texture_time()});
-    ++entry->second.paths;
-    return entry->second.texture;
+    auto [path, inserted] =
+        textureMap_.insert(imagePath, {std::ref(*entry), texture_time(), std::move(trace)});
+    // Reporting a fallback on a miss can itself populate this path.
+    if (inserted)
+        ++entry->second.paths;
+    return path->second.image.get().second.texture;
 }
 
 }  // namespace Star

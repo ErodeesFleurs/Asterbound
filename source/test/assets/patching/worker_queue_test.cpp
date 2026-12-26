@@ -7,6 +7,7 @@ import star.string;
 import star.file;
 import star.format;
 import std;
+import star.asset_path;
 import star.assets;
 import star.resource_budget;
 import star.asset_source;
@@ -219,6 +220,120 @@ end
             EXPECT_EQ(*count, 33);
             EXPECT_FALSE((*assets)->json(paths[17]));
             assets->reset();
+        }
+    });
+
+const GameTestRegistration QUEUED_IMAGE_REQUESTERS(
+    "AssetsTest", "QueuedImageFailuresKeepDistinctRenderRequesters", [](GameTest& fixture) {
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        String pausePatch = R"(
+            function patch(data)
+              sb.logInfo("image queue paused")
+              return data
+            end
+        )";
+        ASSERT_TRUE(write_test_assets(*directory, {{"preload.config", "[]"},
+                                                   {"gate.json", "{}"},
+                                                   {"gate.json.patch.lua", pausePatch},
+                                                   {"fence.json", "{}"},
+                                                   {"fence.json.patch.lua", pausePatch},
+                                                   {"broken.png", "not a PNG"}}));
+        auto png = png_test_bytes(fixture.root().logger());
+        ASSERT_TRUE(png);
+        ASSERT_TRUE(File::write_file(*png, File::relative_to(*directory, "fallback.png")));
+
+        struct Gate : LogSink {
+            std::binary_semaphore entered{0}, resume{0};
+            std::vector<std::string> failures;
+
+            std::expected<void, StarException> log(std::string_view message, LogLevel) override {
+                if (message == "image queue paused") {
+                    entered.release();
+                    if (!resume.try_acquire_for(std::chrono::seconds(10)))
+                        return std::unexpected(StarException("Image queue was not resumed"));
+                } else if (message.contains("/broken.png")) {
+                    failures.emplace_back(message);
+                }
+                return {};
+            }
+        };
+        auto player = [](int id) {
+            return AssetRenderContext{.part = {},
+                                      .type = "player",
+                                      .id = id,
+                                      .master = false,
+                                      .layer = {},
+                                      .layerName = {}};
+        };
+        for (bool fallback : {false, true}) {
+            SCOPED_TRACE(fallback);
+            Logger logger;
+            logger.remove_stdout_sink();
+            auto gate = std::make_shared<Gate>();
+            logger.add_sink(gate);
+            Assets::Settings settings{};
+            settings.workerPoolSize = 1;
+            settings.assetTimeToLive = 600;
+            if (fallback)
+                settings.missingImage = "/fallback.png";
+            auto assets = Assets::create(logger, fixture.root().random(), fixture.root().log_map(),
+                                         settings, {*directory});
+            ASSERT_TRUE(assets) << assets.error().what();
+
+            // Keep the sole worker in an unrelated patch until all three callers have joined.
+            ASSERT_TRUE((*assets)->queue_jsons(StringList{"/gate.json"}));
+            auto resume = make_scope_exit([&] { gate->resume.release(); });
+            ASSERT_TRUE(gate->entered.try_acquire_for(std::chrono::seconds(10)));
+            StringList paths{"/broken.png"};
+            for (int id : {51, 52, 51, 52}) {
+                AssetRenderScope renderer(player(id));
+                ASSERT_TRUE((*assets)->queue_images(paths));
+            }
+            for (int repeat = 0; repeat < 2; ++repeat) {
+                AssetRenderScope renderer(player(53));
+                auto pending = (*assets)->try_image(paths.front());
+                ASSERT_TRUE(pending) << pending.error().what();
+                ASSERT_FALSE(*pending);
+            }
+            gate->resume.release();
+            resume.release();
+            auto drained = AssetWorkerTestAccess::drain(**assets);
+            ASSERT_TRUE(drained) << drained.error().what();
+
+            // A second patch on the same worker fences publication of the failure logs.
+            ASSERT_TRUE((*assets)->queue_jsons(StringList{"/fence.json"}));
+            auto releaseFence = make_scope_exit([&] { gate->resume.release(); });
+            ASSERT_TRUE(gate->entered.try_acquire_for(std::chrono::seconds(10)));
+            EXPECT_EQ(gate->failures.size(), 3u);
+            gate->resume.release();
+            releaseFence.release();
+            ASSERT_TRUE(AssetWorkerTestAccess::drain(**assets));
+            // A cache hit must not inherit the worker's first caller or log it again.
+            for (int id : {53, 52, 51, 52}) {
+                AssetRenderScope renderer(player(id));
+                auto cached = (*assets)->try_image(paths.front());
+                if (fallback) {
+                    ASSERT_TRUE(cached) << cached.error().what();
+                    ASSERT_TRUE(*cached);
+                    EXPECT_EQ((*cached)->size(), Vec2U(2, 2));
+                } else {
+                    ASSERT_FALSE(cached);
+                    auto const& render = cached.error().diagnostic_summary()->render;
+                    ASSERT_TRUE(render);
+                    EXPECT_EQ(render->id, id);
+                }
+            }
+            assets->reset();
+            auto count = [&](std::string_view text) {
+                return std::ranges::count_if(gate->failures, [&](auto const& message) {
+                    return message.contains(text);
+                });
+            };
+            EXPECT_EQ(gate->failures.size(), 3u);
+            EXPECT_EQ(count("Additional requester"), 2);
+            for (int id : {51, 52, 53})
+                EXPECT_EQ(count(std::format("Render entity: player #{} (Slave)", id)), 1);
         }
     });
 

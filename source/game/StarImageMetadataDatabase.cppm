@@ -2,6 +2,7 @@ module;
 import std;
 import star.asset_path;
 import star.asset_dependencies;
+import star.assets;
 import star.format;
 import star.image;
 import star.list;
@@ -9,7 +10,6 @@ import star.rect;
 import star.ttl_cache;
 import star.vector;
 namespace Star {
-class Assets;
 class ContentRuntime;
 class RandomService;
 
@@ -26,9 +26,10 @@ private:
     static std::optional<AssetPath> filter_processing_(AssetPath const& path);
     using ImageLayout = std::pair<Vec2U, PixelFormat>;
     [[nodiscard]] std::expected<ImageLayout, StarException>
-    cached_image_layout_(AssetPath const& path) const;
+    cached_image_layout_(AssetPath const& path, Assets::MediaTrace& trace) const;
     [[nodiscard]] std::expected<ImageLayout, StarException>
-    calculate_image_size_(Assets const& assets, AssetPath const& path) const;
+    calculate_image_size_(Assets const& assets, AssetPath const& path,
+                          Assets::MediaTrace& trace) const;
 
     struct Revision {
         std::uint64_t generation;
@@ -44,8 +45,10 @@ private:
         using Value = T;
         T value;
         AssetReadScope::Snapshot dependencies;
-        T const& read() const& {
+        Assets::MediaTrace trace;
+        T read(Assets::MediaTrace& requestTrace) const {
             AssetReadScope::replay(dependencies);
+            requestTrace = trace;
             return value;
         }
     };

@@ -488,6 +488,72 @@ TEST_F(VulkanRendererRegression, AssetTextureAliasesExpireTogetherAndReloadBefor
     EXPECT_EQ(checked(group.texture_timeout()), 0);
 }
 
+TEST_F(VulkanRendererRegression, AssetTextureHitsReportOnlyTheFailedLocator) {
+    TileTestAssets assets;
+    assets.write_png(logger, "base.png", Image::filled({4, 4}, Vec4B::filled(255)));
+    // A generated image, unlike a decoded file, supplies the same Image to both paths.
+    assets.write_asset("_metadata", R"({"scripts":{"onLoad":["/setup.lua"]}})");
+    assets.write_asset("setup.lua", R"(assets.add("/fallback.png", assets.image("/base.png")))");
+    auto root = assets.open_root();
+    root->settings().assetsSettings.missingImage = "/fallback.png";
+    root->logger().remove_stdout_sink();
+    AssetTextureGroup group(*root, checked(renderer->create_texture_group()));
+    struct Requests : LogSink {
+        std::string messages;
+        std::optional<std::reference_wrapper<AssetTextureGroup>> evict;
+
+        std::expected<void, StarException> log(std::string_view message, LogLevel) override {
+            messages.append(message);
+            if (evict && message.contains("Additional requester")) {
+                evict->get().cleanup(0);
+                evict.reset();
+            }
+            return {};
+        }
+    };
+    auto requests = std::make_shared<Requests>();
+    requests->set_level(LogLevel::Error);
+    root->logger().add_sink(requests);
+    auto& log = requests->messages;
+    AssetPath missing("/missing.png");
+    missing.render.type = "player";
+    missing.render.id = 51;
+    missing.render.master = false;
+    auto first = checked(group.load_texture(missing));
+    ASSERT_TRUE(first);
+    EXPECT_TRUE(log.contains("Render entity: player #51 (Slave)")) << log;
+    EXPECT_FALSE(log.contains("Additional requester"));
+    log.clear();
+
+    AssetPath good("/fallback.png");
+    EXPECT_EQ(checked(group.load_texture(good)), first);
+    good.render = missing.render;
+    good.render.id = 53;
+    EXPECT_EQ(checked(group.try_texture(good)), first);
+    EXPECT_EQ(checked(group.load_texture(missing)), first);
+    EXPECT_TRUE(log.empty()) << log;
+
+    missing.render.id = 52;
+    EXPECT_EQ(checked(group.try_texture(missing)), first);
+    EXPECT_TRUE(log.contains("Additional requester")) << log;
+    EXPECT_TRUE(log.contains("/missing.png"));
+    EXPECT_TRUE(log.contains("Render entity: player #52 (Slave)"));
+    EXPECT_FALSE(log.contains("player #51"));
+    log.clear();
+    EXPECT_EQ(checked(group.try_texture(missing)), first);
+    EXPECT_EQ(checked(group.load_texture(missing)), first);
+    EXPECT_EQ(checked(group.load_texture(good)), first);
+    EXPECT_TRUE(log.empty()) << log;
+
+    // Delivery can retire the texture cache before the caller receives its texture.
+    requests->evict = std::ref(group);
+    missing.render.id = 53;
+    EXPECT_EQ(checked(group.load_texture(missing)), first);
+    EXPECT_TRUE(log.contains("Render entity: player #53 (Slave)")) << log;
+    EXPECT_FALSE(requests->evict);
+    EXPECT_NE(checked(group.load_texture(good)), first);
+}
+
 TEST_F(VulkanRendererRegression, TextureBudgetCountsAliasesAndKeepsSubmittedPixels) {
     TileTestAssets assets;
     assets.write_png(logger, "sprite.png", Image::filled({4, 4}, {255, 0, 0, 255}));

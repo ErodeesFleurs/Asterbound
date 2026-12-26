@@ -966,12 +966,35 @@ const GameTestRegistration MEDIA_FALLBACK_PROVIDERS(
                          overlay.utf8() + "'"));
 
         log.clear();
+        AssetRenderScope audioOwner(AssetRenderContext{.part = {},
+                                                       .type = "object",
+                                                       .id = 80,
+                                                       .master = true,
+                                                       .layer = {},
+                                                       .layerName = {}});
         auto clip = (*assets)->audio("/broken.ogg");
         ASSERT_TRUE(clip) << clip.error().what();
         EXPECT_TRUE(log.contains("Asset: /broken.ogg")) << log;
         EXPECT_TRUE(log.contains("name 'media_owner'"));
         EXPECT_TRUE(log.contains("Candidate patch: /broken.ogg.patch"));
         EXPECT_FALSE(log.contains("layout_owner"));
+        EXPECT_TRUE(log.contains("Render entity: object #80 (Master)"));
+        log.clear();
+        {
+            AssetRenderScope other(AssetRenderContext{.part = {},
+                                                      .type = "object",
+                                                      .id = 81,
+                                                      .master = true,
+                                                      .layer = {},
+                                                      .layerName = {}});
+            EXPECT_EQ((*assets)->try_audio("/broken.ogg"), *clip);
+            EXPECT_TRUE(log.contains("Additional requester"));
+            EXPECT_TRUE(log.contains("Render entity: object #81 (Master)"));
+            EXPECT_FALSE(log.contains("object #80"));
+            log.clear();
+            ASSERT_TRUE((*assets)->queue_audios(StringList{"/broken.ogg"}));
+            EXPECT_TRUE(log.empty());
+        }
 
         auto broken = (*assets)->image_frames("/broken.png");
         ASSERT_FALSE(broken);
@@ -980,6 +1003,142 @@ const GameTestRegistration MEDIA_FALLBACK_PROVIDERS(
         ASSERT_TRUE(summary.media);
         EXPECT_EQ(summary.media->frames, "/broken.frames");
         EXPECT_TRUE(summary.media->framesProvider.contains("layout_owner"));
+    });
+
+const GameTestRegistration MEDIA_REQUESTER_LIFETIME(
+    "AssetsPatchReadTest", "DerivedFallbackRemembersQueuedAndLaterCallersUntilReload",
+    [](GameTest& fixture) {
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        ASSERT_TRUE(
+            write_image_patch_fixture(fixture, *directory, "function patch(i) return i end"));
+        ASSERT_TRUE(
+            write_test_assets(*directory, {{"target.frames", R"({"frameList":{"0":[0,0,1,1]}})"},
+                                           {"first.config", "{}"},
+                                           {"second.config", "{}"}}));
+        Logger logger;
+        logger.remove_stdout_sink();
+        auto errors = std::make_shared<PatchErrors>();
+        logger.add_sink(errors);
+        Assets::Settings settings{};
+        settings.missingImage = "/target.png";
+        // Explicitly let the blocking request overtake the pending try_image.
+        settings.workerPoolSize = 0;
+        auto assets = Assets::create(logger, fixture.root().random(), fixture.root().log_map(),
+                                     settings, {*directory});
+        ASSERT_TRUE(assets);
+        auto& service = **assets;
+        auto& log = errors->messages;
+        auto request = [&](int id, String const& origin, std::string_view slot = "head") {
+            AssetPath path("/target.png:4?flipx");
+            path.referrer = service.origin(origin);
+            path.render = {.part = asset_render_part("helmet", slot, "hat"),
+                           .type = "player",
+                           .id = id,
+                           .master = false,
+                           .layer = 12,
+                           .layerName = "Player"};
+            return path;
+        };
+        auto queued = service.try_image(request(11, "/first.config"));
+        ASSERT_TRUE(queued);
+        ASSERT_FALSE(*queued);
+        Assets::MediaTrace trace;
+        auto first = service.image_for_cache(request(12, "/second.config"), false, trace);
+        ASSERT_TRUE(first) << first.error().what();
+        ASSERT_TRUE(trace);
+        EXPECT_TRUE(log.contains("No such frame 4"));
+        EXPECT_TRUE(log.contains("player #11 (Slave)"));
+        EXPECT_TRUE(log.contains("player #12 (Slave)"));
+        EXPECT_TRUE(log.contains("Referenced by: /first.config"));
+        EXPECT_TRUE(log.contains("Referenced by: /second.config"));
+        EXPECT_TRUE(log.contains("Additional requester"));
+        log.clear();
+        for (int id : {11, 12, 11, 12})
+            EXPECT_EQ(service.try_image(request(id, id == 11 ? String("/first.config")
+                                                             : String("/second.config"))),
+                      *first);
+        EXPECT_TRUE(log.empty()) << log;
+        EXPECT_EQ(service.image(request(12, "/second.config", "cosmetic1")), *first);
+        EXPECT_TRUE(log.contains("Equipment slot: cosmetic1 (hat)"));
+        EXPECT_FALSE(log.contains("No such frame"));
+        log.clear();
+        for (int id = 13; id <= 17; ++id)
+            EXPECT_EQ(service.image(request(id, "/first.config")), *first);
+        EXPECT_TRUE(log.contains("player #17 (Slave)"));
+        EXPECT_FALSE(log.contains("further requesters omitted"));
+        log.clear();
+        EXPECT_EQ(service.image(request(18, "/first.config")), *first);
+        EXPECT_TRUE(log.contains("further requesters omitted"));
+        log.clear();
+        EXPECT_EQ(service.image(request(19, "/first.config")), *first);
+        EXPECT_TRUE(log.empty());
+
+        Assets::MediaTrace normal = trace;
+        ASSERT_TRUE(service.image_for_cache("/target.png?flipx", false, normal));
+        EXPECT_FALSE(normal);
+        EXPECT_TRUE(log.empty());
+        service.hot_reload();
+        auto refreshed = service.image(request(18, "/second.config"));
+        ASSERT_TRUE(refreshed);
+        EXPECT_TRUE(log.contains("No such frame 4"));
+        EXPECT_TRUE(log.contains("player #18 (Slave)"));
+        EXPECT_FALSE(log.contains("player #11"));
+        log.clear();
+        Assets::MediaTrace beforeReload;
+        ASSERT_TRUE(service.image_for_cache(request(18, "/second.config"), false, beforeReload));
+        ASSERT_TRUE(beforeReload);
+        service.hot_reload();
+        ASSERT_TRUE(service.report_media_request(beforeReload, request(20, "/first.config")));
+        EXPECT_TRUE(log.empty());
+    });
+
+const GameTestRegistration MEDIA_SCRIPT_WAITERS(
+    "AssetsPatchReadTest", "EqualBadDirectivesReportEachLuaSiteButNotUnrelatedGroups",
+    [](GameTest& fixture) {
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        ASSERT_TRUE(
+            write_image_patch_fixture(fixture, *directory, "function patch(i) return i end"));
+        Logger logger;
+        logger.remove_stdout_sink();
+        auto errors = std::make_shared<PatchErrors>();
+        logger.add_sink(errors);
+        Assets::Settings settings{};
+        settings.missingImage = "/target.png";
+        auto assets = Assets::create(logger, fixture.root().random(), fixture.root().log_map(),
+                                     settings, {*directory});
+        ASSERT_TRUE(assets);
+        auto request = [](int line, int other) {
+            AssetPath path("/target.png");
+            auto add = [&](int at, String text) {
+                ImageScriptScope scope(
+                    std::make_shared<ExceptionSummary::ImageCall const>("/paint.lua", at, "probe",
+                                                                        "addDrawable"));
+                path.directives.append(Directives(std::move(text)));
+            };
+            add(other, "?flipx");
+            add(line, "?replace;110=1c1d1c.2");
+            return path;
+        };
+        auto& log = errors->messages;
+        for (int line : {41, 42, 41}) {
+            auto result = (*assets)->try_image(request(line, 100));
+            ASSERT_TRUE(result);
+            ASSERT_FALSE(*result);
+        }
+        auto loaded = (*assets)->image(request(43, 100));
+        ASSERT_TRUE(loaded);
+        for (int line : {41, 42, 43})
+            EXPECT_TRUE(log.contains(std::format("addDrawable at /paint.lua:{}", line))) << log;
+        EXPECT_FALSE(log.contains("paint.lua:100"));
+        log.clear();
+        EXPECT_EQ((*assets)->image(request(42, 101)), *loaded);
+        EXPECT_TRUE(log.empty()) << log;
+        EXPECT_EQ((*assets)->try_image(request(44, 101)), *loaded);
+        EXPECT_TRUE(log.contains("Additional requester"));
+        EXPECT_TRUE(log.contains("addDrawable at /paint.lua:44"));
+        EXPECT_FALSE(log.contains("1c1d1c.2"));
     });
 
 const GameTestRegistration MEDIA_REFERENCE_CACHE(

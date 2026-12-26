@@ -7,6 +7,7 @@ import star.ref_ptr;
 import star.renderer;
 import star.resource_budget;
 import star.asset_path;
+import star.assets;
 
 namespace Star {
 class Root;
@@ -49,6 +50,8 @@ private:
     struct TextureEntry {
         std::reference_wrapper<ImageMap::value_type> image;
         TextureTime lastUsed;
+        // A valid locator can share the fallback's pixels without sharing its failure.
+        Assets::MediaTrace trace;
     };
 
     [[nodiscard]] std::expected<TexturePtr, StarException> load_texture_(AssetPath const& imagePath,
@@ -60,6 +63,7 @@ private:
     TextureCacheUsage usage_;
     ImageMap images_;
     OrderedHashMap<AssetPath, TextureEntry> textureMap_;
+    std::weak_ptr<Assets const> traceOwner_;
     std::uint64_t publication_;
     std::uint64_t revision_;
     std::optional<std::int64_t> textureTimeout_;
