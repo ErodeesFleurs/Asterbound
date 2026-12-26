@@ -10,6 +10,11 @@ import star.asset_path;
 
 namespace Star {
 
+AssetRenderContext& AssetRenderScope::storage_() noexcept {
+    static constinit thread_local AssetRenderContext context;
+    return context;
+}
+
 AssetRenderPartPtr asset_render_part(std::string_view name, std::string_view slot,
                                      std::string_view item) {
     auto label = [](std::string_view text) {

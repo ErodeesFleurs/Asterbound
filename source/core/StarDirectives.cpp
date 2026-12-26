@@ -16,6 +16,12 @@ import star.rect;
 
 namespace Star {
 
+ImageScriptSource& ImageScriptScope::storage_() noexcept {
+    // Keep non-trivial TLS initialization and teardown in one TU on MinGW.
+    static constinit thread_local ImageScriptSource source;
+    return source;
+}
+
 struct Directives::Shared {
     Shared(List<Entry>&& entries, String&& string)
         : entries(std::move(entries)),

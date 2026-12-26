@@ -45,24 +45,29 @@ struct AssetRenderContext {
 class AssetRenderScope {
 public:
     explicit AssetRenderScope(AssetRenderContext context) noexcept
-        : previous_(std::exchange(gCurrent, std::move(context))) {}
-    explicit AssetRenderScope(AssetRenderPartPtr part) noexcept : previous_(gCurrent) {
-        gCurrent.part = std::move(part);
+        : previous_(std::exchange(storage_(), std::move(context))) {}
+    explicit AssetRenderScope(AssetRenderPartPtr part) noexcept {
+        auto& context = storage_();
+        previous_ = context;
+        context.part = std::move(part);
     }
     AssetRenderScope(AssetRenderScope const&) = delete;
     AssetRenderScope& operator=(AssetRenderScope const&) = delete;
     ~AssetRenderScope() {
-        gCurrent = std::move(previous_);
+        storage_() = std::move(previous_);
     }
     static AssetRenderContext const& current() noexcept {
-        return gCurrent;
+        return storage_();
     }
     static void capture(AssetRenderContext& target) noexcept {
-        if (target.type.empty() && (!gCurrent.type.empty() || gCurrent.part))
-            target.submit(gCurrent);
+        if (!target.type.empty())
+            return;
+        auto const& context = current();
+        if (!context.type.empty() || context.part)
+            target.submit(context);
     }
 private:
-    static inline constinit thread_local AssetRenderContext gCurrent;
+    static AssetRenderContext& storage_() noexcept;
     AssetRenderContext previous_;
 };
 

@@ -4,6 +4,7 @@ import star.byte_array;
 import star.data_stream;
 import star.data_stream_devices;
 import star.directives;
+import star.format;
 import star.hash;
 import star.string;
 import star.text_formatter;
@@ -235,6 +236,45 @@ TEST(AssetPathTest, ComponentMoveConsumesOptionalAndDirectiveArguments) {
     EXPECT_TRUE(emptyPath.subPath->empty());
     EXPECT_FALSE(emptySubPath);
     EXPECT_EQ(AssetPath::join(emptyPath), "/empty.png:");
+}
+
+TEST(AssetPathTest, ImageAttributionFollowsNestedScopesButNotNewThreads) {
+    AssetPath captured;
+    {
+        ImageScriptScope script(std::make_shared<ExceptionSummary::ImageCall const>(
+            ExceptionSummary::ImageCall{"/draw.lua", 7, "probe", "addDrawable"}));
+        AssetRenderContext player;
+        player.type = "player";
+        player.id = 23;
+        player.part = asset_render_part("head", "cosmetic1", "hat");
+        AssetRenderScope renderer(std::move(player));
+        {
+            AssetRenderScope held(asset_render_part("heldItem", "alt", "sword"));
+            captured = AssetPath("/item.png?flipx");
+            AssetRenderScope::capture(captured.render);
+            ImageScriptScope native(nullptr);
+            EXPECT_FALSE(AssetPath("/native.png").script);
+        }
+        std::thread worker([] {
+            AssetPath path("/worker.png");
+            AssetRenderScope::capture(path.render);
+            EXPECT_FALSE(path.script);
+            EXPECT_TRUE(path.render.type.empty());
+            EXPECT_FALSE(path.render.part);
+        });
+        worker.join();
+        EXPECT_EQ(Directives("?flipx").script_source(), captured.script);
+        ASSERT_TRUE(AssetRenderScope::current().part);
+        EXPECT_EQ(AssetRenderScope::current().part->item, "hat");
+    }
+    ASSERT_TRUE(captured.script);
+    EXPECT_EQ(captured.script->source, "/draw.lua");
+    EXPECT_EQ(captured.render.id, 23);
+    ASSERT_TRUE(captured.render.part);
+    EXPECT_EQ(captured.render.part->item, "sword");
+    EXPECT_FALSE(ImageScriptScope::current());
+    EXPECT_TRUE(AssetRenderScope::current().type.empty());
+    EXPECT_FALSE(AssetRenderScope::current().part);
 }
 
 TEST(AssetPathTest, JoinTextAndWireUseTheSameCanonicalDirectiveEntries) {

@@ -29,17 +29,17 @@ using ImageScriptSource = std::shared_ptr<ExceptionSummary::ImageCall const>;
 class ImageScriptScope {
 public:
     explicit ImageScriptScope(ImageScriptSource source) noexcept
-        : previous_(std::exchange(gCurrent, std::move(source))) {}
+        : previous_(std::exchange(storage_(), std::move(source))) {}
     ImageScriptScope(ImageScriptScope const&) = delete;
     ImageScriptScope& operator=(ImageScriptScope const&) = delete;
     ~ImageScriptScope() {
-        gCurrent = std::move(previous_);
+        storage_() = std::move(previous_);
     }
     static ImageScriptSource const& current() noexcept {
-        return gCurrent;
+        return storage_();
     }
 private:
-    static inline constinit thread_local ImageScriptSource gCurrent;
+    static ImageScriptSource& storage_() noexcept;
     ImageScriptSource previous_;
 };
 
