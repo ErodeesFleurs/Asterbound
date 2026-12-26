@@ -318,14 +318,13 @@ void MotionStorage::sample_(Sampler const& sample) {
             auto input = sample(pos, bounds);
             if (!input)
                 continue;
-            float wet = input->immersion;
-            float buoyancy =
-                column<LiquidBuoyancy>()[i] * wet + column<AirBuoyancy>()[i] * (1.f - wet);
-            float drag = wet * column<LiquidFriction>()[i] + (1.f - wet) * column<AirFriction>()[i];
-            passive_[i] =
-                Passive{pos, *input,
-                        input->gravity * column<GravityMultiplier>()[i] * (1.f - buoyancy),
-                        std::clamp(drag / column<Mass>()[i] * predictionDt_, 0.f, 1.f)};
+            passive_[i] = Passive{pos, *input,
+                                  input->effective_gravity(column<GravityMultiplier>()[i],
+                                                           column<LiquidBuoyancy>()[i],
+                                                           column<AirBuoyancy>()[i]),
+                                  Sample::drag(input->immersion, column<LiquidFriction>()[i],
+                                               column<AirFriction>()[i], {}, column<Mass>()[i],
+                                               predictionDt_)};
         }
     }
 }
@@ -344,8 +343,7 @@ MotionRow::~MotionRow() {
 }
 
 void MotionStorage::bind_(EntityHandle handle, MotionRow& row,
-                          std::optional<FlightBinding> projectile,
-                          Role role) {
+                          std::optional<FlightBinding> projectile, Role role) {
     auto i = static_cast<std::uint32_t>(rows_.size());
     auto index = ABSENT;
     if (projectile) {

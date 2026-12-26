@@ -280,6 +280,10 @@ protected:
     explicit MovementController(Root& root);
     [[nodiscard]] std::expected<void, StarException>
     initialize(MovementParameters const& parameters);
+    // Actor bodies are initialized with mutable settings. Borrow the two
+    // variable-size fields until the merge actually finds a change.
+    void apply_body_parameters(MovementParameters const& scalars, std::optional<PolyF> const& shape,
+                               std::optional<StringSet> const& categories);
     Root& root() const;
 private:
     // The collision benchmark invokes the production solver without a substitute world.
@@ -317,6 +321,14 @@ private:
         float sortDistance;
     };
 
+    // Borrowed only during a synchronous solve, after the live world query.
+    // No pose or candidate is valid across calls; only vertex capacity survives.
+    struct CollisionWorkspace {
+        PolyF checkBody;
+        PolyF scratch;
+    };
+    CollisionWorkspace collisionWorkspace_;
+
     // A singleton terrain island has no shared dynamic member. Its solution
     // is speculative until the owner repeats the live candidate query.
     struct TerrainIsland {
@@ -337,7 +349,7 @@ private:
     collision_move_(List<CollisionPoly>& collisionPolys, PolyF const& body, Vec2F const& movement,
                     bool ignorePlatforms, bool enableSurfaceSlopeCorrection,
                     float maximumCorrection, float maximumPlatformCorrection, Vec2F sortCenter,
-                    float dt, SimulationBatches const& batches);
+                    float dt, SimulationBatches const& batches, CollisionWorkspace& workspace);
     [[nodiscard]] static std::expected<CollisionSeparation, StarException>
     collision_separate_(List<CollisionPoly> const& collisionPolys, PolyF const& poly,
                         bool ignorePlatforms, float maximumPlatformCorrection, bool upward,
@@ -350,8 +362,6 @@ private:
     void update_position_interpolators_();
 
     [[nodiscard]] std::expected<void, StarException> query_collisions_(RectF const& region);
-    [[nodiscard]] std::expected<void, StarException> sample_liquid_(World& world, Vec2F const& pos,
-                                                                    RectF const& bounds);
     [[nodiscard]] std::expected<void, StarException>
     apply_force_regions_(World& world, Vec2F const& pos, RectF const& bounds);
 
@@ -386,18 +396,31 @@ private:
     Flag<MotionFlag::Grounded> onGround_{MotionRow::Flag<MotionFlag::Grounded>{motion_}};
     Flag<MotionFlag::ZeroG> zeroG_{MotionRow::Flag<MotionFlag::ZeroG>{motion_}};
 
-    float liquidPercentage_;
-    LiquidId liquidId_;
+    // Last committed medium and contact geometry. The grounded bit stays in
+    // MotionRow; gravity is sampled at the live position, never carried over.
+    struct Environment {
+        LiquidLevel liquid;
+        Vec2F correction;
+        Vec2F slope;
+        Vec2F surfaceVelocity;
+
+        [[nodiscard]] std::expected<void, StarException>
+        sample_liquid(World& world, Vec2F const& pos, RectF const& bounds);
+        void begin_integration() {
+            correction = {};
+            slope = {1, 0};
+        }
+        Vec2F gravity_delta(float gravity, float dt, bool grounded, float sliding) const;
+        Vec2F apply_drag(Vec2F velocity, MovementParameters const& params, float mass, float dt,
+                         bool grounded, std::optional<float> staged) const;
+    } environment_;
 
     NetElementData<std::optional<MovingCollisionId>> surfaceMovingCollision_;
     NetElementFloat xRelativeSurfaceMovingCollisionPosition_;
     NetElementFloat yRelativeSurfaceMovingCollisionPosition_;
 
     bool appliedForceRegion_ = false;
-    Vec2F collisionCorrection_;
-    Vec2F surfaceSlope_;
     Vec2F surfaceMovingCollisionPosition_;
-    Vec2F surfaceVelocity_;
 
     bool resting_;
     int restTicks_;

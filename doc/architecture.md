@@ -51,6 +51,13 @@ then advances status and post-motion reactions before the next actor. Removal
 during a callback ends that registration's turn; reusing its ID does not hand
 the remaining work to the replacement.
 
+Player, NPC and monster controls use the same motion rules. A turn applies
+acceleration, force and velocity targets in order, with speed limits between
+commands. Locomotion uses the last sampled immersion; buoyancy and friction
+use the new footprint after contact resolution. Path steps replace integration
+but still sample liquids and force regions. The spatial index publishes the
+final pose, including a moving seat, before the next entity's turn.
+
 World admission is shared within one execution runtime. Under contention,
 three foreground admissions give way to a waiting background world. Parked
 worlds keep fixed simulation steps and can wake for clients or messages.

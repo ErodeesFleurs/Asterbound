@@ -16,6 +16,7 @@ namespace Star {
 
 class EntityMap;
 class EntityCommands;
+class ActorMovementController;
 class Projectile;
 class ItemDrop;
 
@@ -71,7 +72,8 @@ class EntityRegistry {
         // The registration borrow pins the concrete owner through retirement.
         // Never cache a reference into a movable component pool here.
         std::variant<std::monostate, std::reference_wrapper<Projectile>,
-                     std::reference_wrapper<ItemDrop>>
+                     std::reference_wrapper<ItemDrop>,
+                     std::reference_wrapper<ActorMovementController>>
             native{};
     };
 

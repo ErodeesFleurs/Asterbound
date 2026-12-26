@@ -23,10 +23,11 @@ class PathFinder {
 public:
     [[nodiscard]] static std::expected<std::shared_ptr<PathFinder>, StarException>
     create(World& world, Vec2F searchFrom, Vec2F searchTo,
-           ActorMovementParameters movementParameters, Parameters searchParameters = Parameters());
+           ActorMovementParameters const& movementParameters,
+           Parameters searchParameters = Parameters());
 
     PathFinder(ConstructionKey, World& world, Vec2F searchFrom, Vec2F searchTo,
-               ActorMovementParameters movementParameters, Parameters searchParameters);
+               ActorMovementParameters const& movementParameters, Parameters searchParameters);
 
     PathFinder(PathFinder const&) = delete;
     PathFinder& operator=(PathFinder const&) = delete;
@@ -35,6 +36,9 @@ public:
     explore(std::optional<unsigned> maxExploreNodes = {});
     std::optional<Path> const& result() const;
     std::optional<Path> extract_result();
+    // Coalesced queued searches publish immutable edges. Holding this lease
+    // doesn't retain the finder, its world, or its probe storage.
+    std::shared_ptr<Path const> shared_result() const;
     bool queued() const {
         return submitted_;
     }
@@ -105,7 +109,6 @@ private:
     [[nodiscard]] std::expected<RectF, StarException>
     bound_box_(Vec2F pos, BoundBoxKind boundKind = BoundBoxKind::Full) const;
     static RectI ground_collision_rect_(RectI const& tileBounds);
-    RectF const& standing_bounds_() const;
 
     [[nodiscard]] std::expected<Vec2F, StarException> round_to_node_(Vec2F pos) const;
     float distance_(Vec2F a, Vec2F b) const;
@@ -114,19 +117,42 @@ private:
         RectI bounds;
         std::optional<bool> blocked;
         std::optional<bool> grounded;
+        std::optional<bool> solidGround;
+        // Liquid coverage uses precise (not integral) translated bounds.
+        std::optional<Vec2F> liquidPosition;
+        float liquidLevel = 0;
     };
     Probe& probe_(RectI const& bounds) const;
+    void begin_slice_();
     mutable std::array<std::optional<Probe>, 16> terrain_;
+    mutable std::optional<std::pair<Vec2F, Vec2F>> lastAcceleration_;
     mutable unsigned expanded_ = 0;
     bool submitted_ = false;
     bool started_ = false;
     std::expected<std::optional<bool>, StarException> scheduled_{std::nullopt};
     bool equivalent_(PathFinder const& other) const;
-    std::optional<Path> corridor_;
+    // A queued route can outlive the search when several actors share it.
+    std::optional<Path> queuedPath_;
+    std::shared_ptr<std::optional<Path>> sharedPath_;
     std::reference_wrapper<World> world_;
     Vec2F searchFrom_;
     Vec2F searchTo_;
-    ActorMovementParameters movementParams_;
+    // Capture only data read by the solver. No polygon storage, controller
+    // effects or script-owned state is needed by a queued search.
+    struct Movement {
+        explicit Movement(ActorMovementParameters const& actor);
+        bool operator==(Movement const&) const = default;
+        std::optional<bool> gravityEnabled;
+        std::optional<float> gravityMultiplier;
+        std::optional<float> mass;
+        std::optional<float> airBuoyancy;
+        std::optional<float> walkSpeed;
+        std::optional<float> runSpeed;
+        std::optional<float> jumpSpeed;
+        std::optional<float> minimumLiquidPercentage;
+        std::optional<RectF> standingBounds;
+    };
+    Movement movementParams_;
     Parameters searchParams_;
     struct NodeHash {
         std::size_t operator()(Node const& node) const noexcept;
@@ -134,7 +160,6 @@ private:
     using Search = a_star::Search<Edge, Node, NodeHash>;
     std::optional<Search> astar_;
     std::optional<LocalBounds> localBounds_;
-    mutable std::optional<RectF> standingBounds_;
 };
 
 // Controllers own searches. Resetting the last controller cancels a request

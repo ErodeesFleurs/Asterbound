@@ -140,6 +140,19 @@ public:
     struct Sample {
         float gravity;
         float immersion;
+
+        float effective_gravity(float multiplier, float liquid, float air) const {
+            float buoyancy = liquid * immersion + air * (1.f - immersion);
+            return gravity * multiplier * (1.f - buoyancy);
+        }
+
+        static float drag(float wet, float liquid, float air, std::optional<float> ground,
+                          float mass, float dt) {
+            float friction = wet * liquid + (1.f - wet) * air;
+            if (ground)
+                friction = std::max(friction, *ground);
+            return std::clamp(friction / mass * dt, 0.f, 1.f);
+        }
     };
     using Sampler = std::function<std::optional<Sample>(Vec2F, RectF)>;
 private:

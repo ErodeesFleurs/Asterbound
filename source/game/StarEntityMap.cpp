@@ -67,6 +67,7 @@ import star.entity_registry;
 import star.actor_entity;
 import star.npc;
 import star.monster;
+import star.player;
 import star.actor_movement_controller;
 import star.mobile_entity;
 import star.movement_controller;
@@ -494,11 +495,19 @@ std::expected<void, StarException> EntityMap::add_entity(std::shared_ptr<Entity>
         if (auto actor = as_ref<ActorEntity>(*slot->get().owner)) {
             using Activity = ActorEntity::Activity;
             Activity binding{*actor, actor->get().movement_controller()};
-            if (actor->get().is_master()) {
-                if (auto npc = as_ref<Npc>(actor->get()))
+            // Only these concrete owners have invariant local meta bounds
+            // (not their mutable collision bodies) and delegate position to
+            // this controller. Actor-tagged hosts still need both live getters.
+            if (auto npc = as_ref<Npc>(actor->get())) {
+                slot->get().native = binding.movement;
+                if (actor->get().is_master())
                     binding.master = *npc;
-                else if (auto monster = as_ref<Monster>(actor->get()))
+            } else if (auto monster = as_ref<Monster>(actor->get())) {
+                slot->get().native = binding.movement;
+                if (actor->get().is_master())
                     binding.master = *monster;
+            } else if (as_ref<Player>(actor->get())) {
+                slot->get().native = binding.movement;
             }
             auto attached = registry_.ensure<Activity>(slot->get().handle, binding);
             if (!attached) {
@@ -545,7 +554,10 @@ std::expected<void, StarException> EntityMap::add_entity(std::shared_ptr<Entity>
     auto index = slot->get().handle.slot;
     if (index >= publications_.size())
         publications_.resize(std::size_t(index) + 1);
-    publications_[index] = {raw, spatial, identity};
+    if (std::holds_alternative<std::reference_wrapper<ActorMovementController>>(slot->get().native))
+        publications_[index] = {boundBox, std::bit_cast<std::uint64_t>(position), identity};
+    else
+        publications_[index] = {raw, spatial, identity};
     slot->get().capabilities = mask;
     slot->get().type = type;
     if (interactive) {
@@ -662,8 +674,16 @@ EntityMap::update_entries_(LiveCallback const& callback, SortOrder const& sortOr
         auto const index = slot.handle.slot;
         auto const& entity = slot.owner;
 
-        auto spatial = object.spatial_version();
-        bool refresh = !spatial || publications_[index].spatial != spatial;
+        // Sample only after the whole owner callback. A live anchor can move
+        // without changing the packed position or its revision. Never retain
+        // a dense row across that callback or consume another reader's bits.
+        using ActorMotion = std::reference_wrapper<ActorMovementController>;
+        bool const actor = std::holds_alternative<ActorMotion>(slot.native);
+        auto spatial =
+            actor
+                ? std::bit_cast<std::uint64_t>(std::get<ActorMotion>(slot.native).get().position())
+                : object.spatial_version();
+        bool refresh = (!actor && !spatial) || publications_[index].spatial != spatial;
         if (entity->entity_id() != entityId)
             return std::unexpected(
                 EntityMapException::format("Entity id {} changed to {} while indexed", entityId,
@@ -675,11 +695,14 @@ EntityMap::update_entries_(LiveCallback const& callback, SortOrder const& sortOr
         StaticList<RectF, 2> rects;
         // Generic traversals also visit native registrations. Select the
         // cache interpretation by slot, never by the traversal's static type.
-        bool const fixed = std::holds_alternative<std::reference_wrapper<Projectile>>(slot.native);
+        bool const fixed =
+            actor || std::holds_alternative<std::reference_wrapper<Projectile>>(slot.native);
         if (refresh) {
             if (performance::ENABLED)
                 ++performance::gEntityWork.checked;
-            if (fixed) {
+            if (actor) {
+                raw = publications_[index].bounds.translated(std::bit_cast<Vec2F>(spatial));
+            } else if (fixed) {
                 auto& shot = std::get<std::reference_wrapper<Projectile>>(slot.native).get();
                 raw = publications_[index].bounds.translated(shot.Projectile::position());
             } else {
@@ -822,7 +845,12 @@ EntityMap::update_entries_(LiveCallback const& callback, SortOrder const& sortOr
         });
         auto remaining = std::span(entries.data(), entries.size());
         while (!remaining.empty()) {
-            if (motion && motion->removals && remaining.front().native.index()) {
+            // Actor bindings accelerate publication, never replace the update.
+            if (motion && motion->removals &&
+                (std::holds_alternative<std::reference_wrapper<Projectile>>(
+                     remaining.front().native) ||
+                 std::holds_alternative<std::reference_wrapper<ItemDrop>>(
+                     remaining.front().native))) {
                 // Keep the original order within each native run. A permission
                 // callback or force query may observe the preceding publication.
                 auto run = [&]<typename T>() -> std::expected<void, StarException> {

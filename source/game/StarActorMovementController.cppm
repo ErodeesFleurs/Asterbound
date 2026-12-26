@@ -211,6 +211,16 @@ class ActorMovementController : public virtual MovementController {
     };
 public:
     struct MotionIntent {
+        struct Approach {
+            Vec2F targetVelocity;
+            float maxControlForce;
+        };
+        struct AxialApproach {
+            float alongAngle;
+            float targetVelocity;
+            float maxControlForce;
+            bool positiveOnly;
+        };
         struct Commands {
             std::optional<Direction> move;
             std::optional<Direction> face;
@@ -227,6 +237,15 @@ public:
                 run = crouch = down = jump = false;
             }
         } current;
+        // Per-turn accumulators. Approach order and per-command velocity limits
+        // are observable; clearing a turn retains the list capacity.
+        float rotationRate = 0;
+        Vec2F acceleration;
+        Vec2F force;
+        List<Approach> approaches;
+        List<AxialApproach> axialApproaches;
+        std::optional<ActorMovementParameters> parameters;
+        ActorMovementModifiers modifiers;
         bool previousJump = false;
         bool previousDown = false;
 
@@ -234,6 +253,8 @@ public:
             previousJump = current.jump;
             previousDown = current.down;
         }
+        void apply_forces(MovementController& body, float speedModifier) const;
+        void clear();
     };
     MotionIntent const& motion_intent() const noexcept {
         return intent_;
@@ -354,16 +375,27 @@ public:
 
     [[nodiscard]] std::expected<void, StarException> tick_slave(float dt);
 private:
-    struct ApproachVelocityCommand {
-        Vec2F targetVelocity;
-        float maxControlForce;
-    };
+    // Persistent motor state. Kinematics and contact flags remain exclusively
+    // in the controller's registered motion row.
+    struct Motor {
+        int dropFrames = 0;
+        float speedScale = 1;
+        float targetX = 0;
+        GameTimer reJump;
+        std::optional<GameTimer> hold;
+        GameTimer ground;
 
-    struct ApproachVelocityAlongAngleCommand {
-        float alongAngle;
-        float targetVelocity;
-        float maxControlForce;
-        bool positiveOnly;
+        void prepare(MotionIntent& intent, ActorMovementParameters const& parameters);
+        bool probe_ground(ActorMovementParameters const& parameters, bool grounded, float dt);
+        bool jump(MotionIntent const& intent, ActorJumpProfile const& profile,
+                  ActorMovementModifiers const& modifiers, bool liquid, float impedance,
+                  float correctionY, bool jumping, float dt, MovementController& body);
+        void walk(MotionIntent const& intent, ActorMovementParameters const& parameters,
+                  ActorMovementModifiers const& modifiers, bool running, bool liquid,
+                  float impedance, float surfaceX, MovementController& body);
+        std::optional<Direction> fly(Vec2F velocity, ActorMovementParameters const& parameters,
+                                     ActorMovementModifiers const& modifiers, bool liquid,
+                                     float impedance, MovementController& body);
     };
 
     class Navigation {
@@ -394,8 +426,12 @@ private:
     apply_path_step_(ActorMovementParameters const& parameters, bool run,
                      std::optional<platformer_a_star::Action> action,
                      std::optional<Direction> pathFacing);
+    [[nodiscard]] static std::expected<void, StarException>
+    validate_motion_(ActorMovementParameters const& parameters);
+    void apply_mc_parameters_(ActorMovementParameters const& parameters);
     [[nodiscard]] std::expected<void, StarException>
-    apply_mc_parameters_(ActorMovementParameters const& parameters);
+    drive_(World& world, MotionIntent& input, ActorMovementParameters const& parameters,
+           ActorMovementModifiers const& modifiers, float dt);
     [[nodiscard]] std::expected<void, StarException>
     do_set_anchor_state_(std::optional<EntityAnchorState> anchorState);
     void set_moving_direction_(Direction direction);
@@ -421,32 +457,9 @@ private:
     NetElementData<std::optional<EntityAnchorState>> anchorState_;
     std::shared_ptr<EntityAnchor const> entityAnchor_;
 
-    // Command data
-
-    float controlRotationRate_;
-    Vec2F controlAcceleration_;
-    Vec2F controlForce_;
-    List<ApproachVelocityCommand> controlApproachVelocities_;
-    List<ApproachVelocityAlongAngleCommand> controlApproachVelocityAlongAngles_;
-
     MotionIntent intent_;
-
+    Motor motor_;
     Navigation navigation_;
-
-    std::optional<ActorMovementParameters> controlParameters_;
-    ActorMovementModifiers controlModifiers_;
-
-    // Internal state data
-
-    int fallThroughSustain_;
-    float moveSpeedMultiplier_;
-
-    GameTimer reJumpTimer_;
-    std::optional<GameTimer> jumpHoldTimer_;
-    GameTimer groundMovementSustainTimer_;
-
-    // Target horizontal velocity for walking / running
-    float targetHorizontalAmbulatingVelocity_;
 };
 
 class PathController {
@@ -470,8 +483,8 @@ public:
          ActorMovementModifiers const& modifiers, bool run, float dt);
 private:
     [[nodiscard]] std::expected<bool, StarException>
-    validate_edge_(ActorMovementController& movementController,
-                   platformer_a_star::Edge const& edge);
+    validate_edge_(ActorMovementController& movementController, platformer_a_star::Edge const& edge,
+                   bool& openingDoor);
     [[nodiscard]] std::expected<bool, StarException>
     moving_collision_(ActorMovementController& movementController, PolyF const& collisionPoly);
 private:
@@ -484,15 +497,43 @@ private:
     // A door script can retire this controller while its edge is being validated.
     bool retired_ = false;
 
-    std::optional<Vec2F> startPosition_;
-    std::optional<Vec2F> targetPosition_;
-    std::shared_ptr<platformer_a_star::PathFinder> pathFinder_;
+    // A tracked destination can have a pending search and a live route at
+    // once. Replacing the search must not overwrite the live edge's clock.
+    struct SearchTask {
+        Vec2F start;
+        Vec2F target;
+        std::shared_ptr<platformer_a_star::PathFinder> finder;
 
+        [[nodiscard]] std::expected<std::optional<bool>, StarException> advance(World& world,
+                                                                                unsigned rate);
+    };
+
+    struct Route {
+        struct Sample {
+            Vec2F position;
+            Vec2F velocity;
+        };
+
+        Vec2F target;
+        // Only coalesced, completed queue entries are shared. Their frontier
+        // is released before publication. Each actor owns its own cursor.
+        std::variant<platformer_a_star::Path, std::shared_ptr<platformer_a_star::Path const>> storage;
+        std::size_t index = 0;
+        float timer = 0;
+        bool openingDoor = false;
+
+        platformer_a_star::Path const& edges() const;
+        bool merge(Route const& previous);
+        void prepend(platformer_a_star::Path prefix);
+        std::optional<Sample> advance(Vec2F delta, Vec2F velocity, float mass,
+                                      ActorMovementParameters const& parameters,
+                                      ActorMovementModifiers const& modifiers, bool run, float dt);
+    };
+    bool reusable_(Vec2F target) const;
+    std::optional<SearchTask> task_;
+    std::optional<Route> route_;
     std::optional<Direction> controlFace_;
-
-    std::size_t edgeIndex_;
-    float edgeTimer_;
-    std::optional<platformer_a_star::Path> path_;
+    PolyF collisionScratch_;
 };
 
 }  // namespace Star

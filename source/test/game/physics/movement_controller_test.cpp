@@ -7,6 +7,15 @@ import star.root;
 import star.file;
 import star.algorithm;
 import star.movement_controller;
+import star.actor_movement_controller;
+import star.string;
+import star.json;
+import star.player;
+import star.npc;
+import star.npc_database;
+import star.monster;
+import star.monster_database;
+import star.test_player_world;
 import star.world_server;
 import star.world_tiles;
 import star.material_database;
@@ -21,6 +30,161 @@ import star.vector;
 import star.line;
 
 using namespace Star;
+
+const GameTestRegistration SHARED_ACTOR_MOTOR(
+    "MovementController", "RegisteredHostsAgreeAcrossControlEdgesAndMediumChanges",
+    [](GameTest& fixture) {
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        ASSERT_TRUE(File::create_directory(File::relative_to(*directory, "assets")));
+        auto root = headless_player_root(fixture, *directory);
+        ASSERT_TRUE(root) << root.error().what();
+        PlayerWorldContext setup;
+        ASSERT_TRUE(setup.init(**root, Vec2F(1024, 1024)));
+        auto& world = *setup.world;
+        ASSERT_TRUE(world.generate_region({1008, 1008, 1040, 1040}));
+        ASSERT_TRUE(world.set_dungeon_gravity(NO_DUNGEON_ID, 32.f));
+        ASSERT_TRUE(world.set_liquid({1026, 1024}, LiquidId(1), 0.5f, 1));
+        auto monsters = (*root)->content().get<MonsterDatabase>();
+        auto npcs = (*root)->content().get<NpcDatabase>();
+        ASSERT_TRUE(monsters && npcs);
+        auto variant =
+            (*monsters)->monster_variant("poptop", 1234, JsonObject{{"scripts", JsonArray{}}});
+        ASSERT_TRUE(variant);
+        auto monster = (*monsters)->create_monster(std::move(*variant), 1);
+        ASSERT_TRUE(monster);
+        auto villager = (*npcs)->generate_npc_variant("human", "villager", 1, 1234, JsonObject{});
+        ASSERT_TRUE(villager);
+        villager->scripts.clear();
+        auto npc = (*npcs)->create_npc(std::move(*villager));
+        ASSERT_TRUE(npc);
+        (*npc)->set_position({1024, 1024});
+        (*monster)->set_position({1024, 1024});
+        ASSERT_TRUE(world.add_entity(*npc, 71));
+        ASSERT_TRUE(world.add_entity(*monster, 72));
+
+        ActorMovementParameters params;
+        params.mass = 1;
+        params.standingPoly = PolyF{};
+        params.crouchingPoly = PolyF{};
+        params.collisionEnabled = false;
+        params.frictionEnabled = false;
+        params.gravityEnabled = false;
+        params.gravityMultiplier = 1;
+        params.airBuoyancy = 0;
+        params.liquidBuoyancy = 1;
+        params.speedLimit = 16;
+        params.maxMovementPerStep = 0;
+        params.fallThroughSustainFrames = 2;
+        params.minimumLiquidPercentage = 0.25f;
+        params.liquidImpedance = 0.5f;
+        params.walkSpeed = 4;
+        params.flySpeed = 8;
+        params.airForce = 256;
+        params.liquidForce = 256;
+        params.airJumpProfile.jumpSpeed = 8;
+        params.airJumpProfile.jumpInitialPercentage = 0.5f;
+        params.airJumpProfile.jumpHoldTime = 0.125f;
+        params.airJumpProfile.jumpControlForce = 16;
+        params.airJumpProfile.autoJump = false;
+        params.airJumpProfile.reJumpDelay = 0;
+        params.airJumpProfile.multiJump = true;
+        constexpr float DT = 0.125f;
+        for (auto host : {std::ref(setup.player->movement_controller()),
+                          std::ref((*npc)->movement_controller()),
+                          std::ref((*monster)->movement_controller())}) {
+            auto& actor = host.get();
+            actor.clear_controls();
+            actor.reset_base_modifiers();
+            ASSERT_TRUE(actor.reset_base_parameters(params));
+            actor.set_timestep(DT);
+            actor.set_position({1024, 1024});
+            actor.set_velocity({});
+            actor.control_acceleration({160, 0});
+            actor.control_force({-32, 0});
+            actor.control_approach_velocity({10, 0}, 8);
+            actor.control_approach_x_velocity(4, 8);
+            actor.control_approach_velocity_along_angle(0, -8, 64, true);
+            ASSERT_TRUE(actor.tick_master(DT));
+            // Clamp after acceleration, then integrate force, vector and axial controls.
+            EXPECT_EQ(actor.velocity(), Vec2F(10, 0));
+            EXPECT_EQ(actor.position(), Vec2F(1025.25f, 1024));
+            ASSERT_TRUE(actor.tick_master(DT));
+            EXPECT_EQ(actor.velocity(), Vec2F(10, 0));
+            EXPECT_FLOAT_EQ(actor.liquid_percentage(), 0.5f);
+            EXPECT_FALSE(actor.liquid_movement());
+
+            // Control sees the previous immersion; drag and gravity see the endpoint.
+            actor.control_move(Direction::Left, false);
+            actor.control_fly({1, 0});
+            actor.control_face(Direction::Left);
+            ActorMovementParameters wet;
+            wet.gravityEnabled = true;
+            wet.frictionEnabled = true;
+            wet.airFriction = 2;
+            actor.control_parameters(wet);
+            ASSERT_TRUE(actor.tick_master(DT));
+            EXPECT_TRUE(actor.flying() && actor.liquid_movement());
+            EXPECT_EQ(actor.moving_direction(), Direction::Right);
+            EXPECT_EQ(actor.facing_direction(), Direction::Left);
+            EXPECT_FLOAT_EQ(actor.x_position(), 1027.25f);
+            EXPECT_FLOAT_EQ(actor.liquid_percentage(), 0);
+            EXPECT_EQ(actor.velocity(), Vec2F(4.5f, -3.f));
+
+            actor.set_position({1031, 1024});
+            actor.set_velocity({});
+            actor.control_move(Direction::Left, false);
+            actor.control_jump();
+            ASSERT_TRUE(actor.tick_master(DT));
+            EXPECT_TRUE(actor.jumping() && !actor.flying() && !actor.liquid_movement());
+            EXPECT_EQ(actor.velocity(), Vec2F(-4, 4));
+            actor.control_jump();
+            ASSERT_TRUE(actor.tick_master(DT));
+            EXPECT_NEAR(actor.y_velocity(), 6.f, 0.00001f);
+            actor.control_jump();
+            ASSERT_TRUE(actor.tick_master(DT));
+            EXPECT_FALSE(actor.jumping());
+            EXPECT_NEAR(actor.y_velocity(), 6.f, 0.00001f);
+            ActorMovementModifiers suppressed;
+            suppressed.movementSuppressed = true;
+            actor.control_modifiers(suppressed);
+            actor.control_jump(true);
+            actor.control_fly({0, -1});
+            actor.control_down();
+            ASSERT_TRUE(actor.tick_master(DT));
+            EXPECT_FALSE(actor.flying() || actor.jumping());
+            EXPECT_FALSE(*actor.parameters().ignorePlatformCollision);
+            actor.control_jump();
+            ASSERT_TRUE(actor.tick_master(DT));
+            EXPECT_NEAR(actor.y_velocity(), 10.f, 0.00001f);
+
+            // Reusing a wet footprint must not pin the gravity of a previous turn.
+            for (auto gravity : {32.f, 0.f, -32.f}) {
+                ASSERT_TRUE(world.set_dungeon_gravity(NO_DUNGEON_ID, gravity));
+                actor.set_velocity({1, 0});
+                actor.set_position({1026.25f, 1024.25f});
+                ActorMovementParameters drift;
+                drift.gravityEnabled = true;
+                actor.control_parameters(drift);
+                ASSERT_TRUE(actor.tick_master(DT));
+                EXPECT_EQ(actor.zero_g(), gravity == 0);
+                EXPECT_FLOAT_EQ(actor.y_velocity(), -gravity * DT * 0.5f);
+            }
+            ASSERT_TRUE(world.set_dungeon_gravity(NO_DUNGEON_ID, 32.f));
+
+            ActorMovementParameters swim;
+            swim.liquidJumpProfile.jumpSpeed = 6;
+            swim.liquidJumpProfile.jumpInitialPercentage = 1;
+            swim.liquidJumpProfile.multiJump = true;
+            actor.control_parameters(swim);
+            actor.set_velocity({});
+            actor.control_jump();
+            actor.control_move(Direction::Right, false);
+            ASSERT_TRUE(actor.tick_master(DT));
+            EXPECT_TRUE(actor.jumping() && actor.liquid_movement());
+            EXPECT_EQ(actor.velocity(), Vec2F(3, 4.5f));
+        }
+    });
 
 // Exercise the real WorldServer collision query and tickMaster consumer rather
 // than a local solver or a fake World. The ephemeral storage cannot touch saves.

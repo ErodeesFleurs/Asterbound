@@ -63,17 +63,32 @@ std::size_t PathFinder::NodeHash::operator()(Node const& node) const noexcept {
     return hash ^ (hash >> 16);
 }
 
+PathFinder::Movement::Movement(ActorMovementParameters const& actor)
+    : gravityEnabled(actor.gravityEnabled),
+      gravityMultiplier(actor.gravityMultiplier),
+      mass(actor.mass),
+      airBuoyancy(actor.airBuoyancy),
+      walkSpeed(actor.walkSpeed),
+      runSpeed(actor.runSpeed),
+      jumpSpeed(actor.airJumpProfile.jumpSpeed),
+      minimumLiquidPercentage(actor.minimumLiquidPercentage) {
+    if (actor.standingPoly)
+        standingBounds = actor.standingPoly->bounding_box();
+}
+
 PathFinder::PathFinder(ConstructionKey, World& world, Vec2F searchFrom, Vec2F searchTo,
-                       ActorMovementParameters movementParameters, Parameters searchParameters)
+                       ActorMovementParameters const& movementParameters,
+                       Parameters searchParameters)
     : world_(world),
       searchFrom_(searchFrom),
       searchTo_(searchTo),
-      movementParams_(std::move(movementParameters)),
+      movementParams_(movementParameters),
       searchParams_(std::move(searchParameters)) {
-    if (!searchParams_.boundBox && !movementParams_.standingPoly)
+    if (!searchParams_.boundBox && !movementParams_.standingBounds)
         return;
 
-    RectF const& full = searchParams_.boundBox ? *searchParams_.boundBox : standing_bounds_();
+    RectF const& full =
+        searchParams_.boundBox ? *searchParams_.boundBox : *movementParams_.standingBounds;
     RectF const scaledFull = full.scaled(BOUND_BOX_ROUNDING_ERROR_SCALING);
     auto const scaledVariant = [&scaledFull](std::optional<RectF> const& variant) {
         return variant ? variant->scaled(BOUND_BOX_ROUNDING_ERROR_SCALING) : scaledFull;
@@ -88,25 +103,39 @@ PathFinder::PathFinder(ConstructionKey, World& world, Vec2F searchFrom, Vec2F se
 
 std::expected<std::shared_ptr<PathFinder>, StarException>
 PathFinder::create(World& world, Vec2F searchFrom, Vec2F searchTo,
-                   ActorMovementParameters movementParameters, Parameters searchParameters) {
-    auto finder =
-        std::make_shared<PathFinder>(ConstructionKey{}, world, searchFrom, searchTo,
-                                     std::move(movementParameters), std::move(searchParameters));
-    auto initialized = finder->init_a_star_();
-    if (!initialized)
-        return std::unexpected(std::move(initialized.error()));
-    return finder;
+                   ActorMovementParameters const& movementParameters, Parameters searchParameters) {
+    if (!searchParameters.boundBox && !movementParameters.standingPoly)
+        return std::unexpected(
+            MovementControllerException("PathFinder requires standingPoly or boundBox"));
+    // The frontier allocates its node arena at start(). Don't build it for
+    // requests that are cancelled, coalesced or solved as a flight corridor.
+    return std::make_shared<PathFinder>(ConstructionKey{}, world, searchFrom, searchTo,
+                                        movementParameters, std::move(searchParameters));
 }
 
-std::expected<std::optional<bool>, StarException>
-PathFinder::explore(std::optional<unsigned> maxExploreNodes) {
-    performance::Span timing(performance::Metric::NavigationSearch);
-    started_ = true;
+void PathFinder::begin_slice_() {
     // No callbacks into scripts during a slice. Between slices, even in the
     // same tick, terrain may have been edited or a sector replaced.
     for (auto& entry : terrain_)
         entry.reset();
+    lastAcceleration_.reset();
     expanded_ = 0;
+}
+
+std::expected<std::optional<bool>, StarException>
+PathFinder::explore(std::optional<unsigned> maxExploreNodes) {
+    if (!scheduled_ || scheduled_->has_value())
+        return scheduled_;
+    performance::Span timing(performance::Metric::NavigationSearch);
+    started_ = true;
+    if (!astar_) {
+        if (maxExploreNodes == 0)
+            return std::nullopt;
+        auto initialized = init_a_star_();
+        if (!initialized)
+            return std::unexpected(std::move(initialized.error()));
+    }
+    begin_slice_();
     auto outcome = astar_->explore(maxExploreNodes);
     if (performance::ENABLED)
         performance::counter(performance::Metric::NavigationNodes, expanded_);
@@ -114,13 +143,25 @@ PathFinder::explore(std::optional<unsigned> maxExploreNodes) {
 }
 
 std::optional<Path> const& PathFinder::result() const {
-    return corridor_ ? corridor_ : astar_->result();
+    if (sharedPath_)
+        return *sharedPath_;
+    return astar_ ? astar_->result() : queuedPath_;
 }
 
 std::optional<Path> PathFinder::extract_result() {
-    if (corridor_)
-        return std::exchange(corridor_, {});
-    return astar_->extract_result();
+    if (sharedPath_) {
+        auto shared = std::move(sharedPath_);
+        if (shared.use_count() == 1)
+            return std::move(*shared);
+        return *shared;
+    }
+    return astar_ ? astar_->extract_result() : std::exchange(queuedPath_, {});
+}
+
+std::shared_ptr<Path const> PathFinder::shared_result() const {
+    if (!sharedPath_)
+        return {};
+    return {sharedPath_, std::addressof(**sharedPath_)};
 }
 
 std::expected<void, StarException> PathFinder::init_a_star_() {
@@ -305,10 +346,10 @@ PathFinder::get_walking_neighbors_in_direction_(Node const& node, List<Edge>& ne
         }
     }
 
-    if (!movementParams_.standingPoly)
+    if (!movementParams_.standingBounds)
         return std::unexpected(
             MovementControllerException("PathFinder requires standingPoly for walking"));
-    RectF const& rawBounds = standing_bounds_();
+    RectF const& rawBounds = *movementParams_.standingBounds;
     float const back = direction > 0 ? rawBounds.x_min() : rawBounds.x_max();
     forward[0] -= (1 - std::fmod(std::abs(back), 1.0f)) * direction;
     if (movementParams_.walkSpeed)
@@ -435,7 +476,7 @@ std::expected<void, StarException> PathFinder::get_falling_neighbors_(Node const
 
 std::expected<void, StarException>
 PathFinder::get_jumping_neighbors_(Node const& node, List<Edge>& neighbors, float jumpCost) const {
-    if (auto jumpSpeed = movementParams_.airJumpProfile.jumpSpeed) {
+    if (auto jumpSpeed = movementParams_.jumpSpeed) {
         auto addVelocity = [jumpCost, &node,
                             &neighbors](Vec2F velocity) -> std::expected<void, StarException> {
             neighbors.push_back(
@@ -522,6 +563,11 @@ std::expected<void, StarException> PathFinder::get_arc_neighbors_(Node const& no
 }
 
 std::expected<Vec2F, StarException> PathFinder::acceleration_(Vec2F pos) const {
+    if (lastAcceleration_ && lastAcceleration_->first == pos) {
+        if (performance::ENABLED)
+            performance::counter(performance::Metric::NavigationCacheHit, 1);
+        return lastAcceleration_->second;
+    }
     auto const& parameters = movementParams_;
     auto worldGravity = world_.get().gravity(pos);
     if (!worldGravity)
@@ -530,7 +576,7 @@ std::expected<Vec2F, StarException> PathFinder::acceleration_(Vec2F pos) const {
     if (!parameters.gravityEnabled.value_or(true) || parameters.mass.value_or(0.0f) == 0.0f)
         gravity = 0.0f;
     float buoyancy = parameters.airBuoyancy.value_or(0.0f);
-    return Vec2F(0, -gravity * (1.0f - buoyancy));
+    return lastAcceleration_.emplace(pos, Vec2F(0, -gravity * (1.0f - buoyancy))).second;
 }
 
 std::expected<PathFinder::ArcCollision, StarException>
@@ -706,7 +752,7 @@ PathFinder::Probe& PathFinder::probe_(RectI const& bounds) const {
     auto hash = unsigned(bounds.x_min()) * 5u + unsigned(bounds.y_min());
     auto& probe = terrain_[hash % terrain_.size()];
     if (!probe || probe->bounds != bounds)
-        probe.emplace(Probe{bounds, {}, {}});
+        probe.emplace(Probe{bounds, {}, {}, {}, {}});
     return *probe;
 }
 
@@ -756,17 +802,34 @@ std::expected<bool, StarException> PathFinder::on_solid_ground_(Vec2F pos) const
     auto bounds = bound_box_(pos, BoundBoxKind::Drop);
     if (!bounds)
         return std::unexpected(std::move(bounds.error()));
-    return world_.get().rect_tile_collision(ground_collision_rect_(RectI::integral(*bounds)),
-                                            COLLISION_SOLID);
+    auto const tiles = RectI::integral(*bounds);
+    auto& probe = probe_(tiles);
+    if (probe.solidGround) {
+        if (performance::ENABLED)
+            performance::counter(performance::Metric::NavigationCacheHit, 1);
+        return *probe.solidGround;
+    }
+    auto solid = world_.get().rect_tile_collision(ground_collision_rect_(tiles), COLLISION_SOLID);
+    if (solid)
+        probe.solidGround = *solid;
+    return solid;
 }
 
 std::expected<float, StarException> PathFinder::liquid_level_(Vec2F pos) const {
     auto bounds = bound_box_(pos);
     if (!bounds)
         return std::unexpected(std::move(bounds.error()));
+    auto& probe = probe_(RectI::integral(*bounds));
+    if (probe.liquidPosition == pos) {
+        if (performance::ENABLED)
+            performance::counter(performance::Metric::NavigationCacheHit, 1);
+        return probe.liquidLevel;
+    }
     auto liquid = world_.get().liquid_level(*bounds);
     if (!liquid)
         return std::unexpected(std::move(liquid.error()));
+    probe.liquidPosition = pos;
+    probe.liquidLevel = liquid->level;
     return liquid->level;
 }
 
@@ -798,12 +861,6 @@ RectI PathFinder::ground_collision_rect_(RectI const& tileBounds) {
                  Vec2I(tileBounds.x_max(), tileBounds.y_min()));
 }
 
-RectF const& PathFinder::standing_bounds_() const {
-    if (!standingBounds_)
-        standingBounds_ = movementParams_.standingPoly->bounding_box();
-    return *standingBounds_;
-}
-
 std::expected<Vec2F, StarException> PathFinder::round_to_node_(Vec2F pos) const {
     if (!localBounds_)
         return std::unexpected(
@@ -817,19 +874,13 @@ std::expected<Vec2F, StarException> PathFinder::round_to_node_(Vec2F pos) const 
 }
 
 bool PathFinder::same_movement(ActorMovementParameters const& a, ActorMovementParameters const& b) {
-    return a.gravityEnabled == b.gravityEnabled && a.gravityMultiplier == b.gravityMultiplier &&
-           a.mass == b.mass && a.airBuoyancy == b.airBuoyancy && a.walkSpeed == b.walkSpeed &&
-           a.runSpeed == b.runSpeed && a.airJumpProfile.jumpSpeed == b.airJumpProfile.jumpSpeed &&
-           a.minimumLiquidPercentage == b.minimumLiquidPercentage &&
-           a.standingPoly.has_value() == b.standingPoly.has_value() &&
-           (!a.standingPoly || a.standingPoly->bounding_box() == b.standingPoly->bounding_box());
+    return Movement(a) == Movement(b);
 }
 
 bool PathFinder::equivalent_(PathFinder const& other) const {
     return std::addressof(world_.get()) == std::addressof(other.world_.get()) &&
            searchFrom_ == other.searchFrom_ && searchTo_ == other.searchTo_ &&
-           searchParams_ == other.searchParams_ &&
-           same_movement(movementParams_, other.movementParams_);
+           searchParams_ == other.searchParams_ && movementParams_ == other.movementParams_;
 }
 
 std::expected<std::optional<bool>, StarException>
@@ -965,10 +1016,9 @@ void NavigationQueue::advance(SimulationBatches batches, std::span<RectF const> 
             auto wet = f.in_liquid_(position);
             return wet && !*wet && f.acceleration_(position).has_value();
         };
+        f.begin_slice_();
         if (!dry(*start))
             continue;
-        for (auto& entry : f.terrain_)
-            entry.reset();
         for (unsigned i = 1; i <= grid.length; ++i) {
             for (int lane = -1; lane <= 1; ++lane) {
                 Vec2F pos = grid.start + Vec2F(grid.direction * i, float(lane));
@@ -998,7 +1048,8 @@ void NavigationQueue::advance(SimulationBatches batches, std::span<RectF const> 
         if (job.corridor && corridors[*job.corridor].length) {
             f.started_ = true;
             auto const& grid = corridors[*job.corridor];
-            auto& path = f.corridor_.emplace();
+            auto& path = f.queuedPath_.emplace();
+            path.reserve(grid.length);
             Node previous{grid.start, {}};
             for (unsigned i = 1; i <= grid.length; ++i) {
                 Node next{grid.start + Vec2F(grid.direction * i, float(grid.route[i])), {}};
@@ -1008,7 +1059,15 @@ void NavigationQueue::advance(SimulationBatches batches, std::span<RectF const> 
             f.scheduled_ = true;
         } else {
             f.scheduled_ = f.explore(job.allowance);
+            if (f.astar_ && (!f.scheduled_ || f.scheduled_->has_value())) {
+                f.queuedPath_ = f.astar_->extract_result();
+                f.astar_.reset();
+            }
         }
+        // One reference belongs to this job. Ordinary single-consumer jobs
+        // can transfer their path without allocating another control block.
+        if (f.queuedPath_ && job.finder.use_count() > 2)
+            f.sharedPath_ = std::make_shared<std::optional<Path>>(std::exchange(f.queuedPath_, {}));
     }
 }
 

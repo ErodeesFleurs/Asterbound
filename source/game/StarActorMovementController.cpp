@@ -529,12 +529,7 @@ ActorWireResult operator<<(DataStream& ds, ActorMovementModifiers const& modifie
 }
 
 ActorMovementController::ActorMovementController(ConstructionKey, Root& root)
-    : MovementController(root) {
-    controlRotationRate_ = 0.0f;
-    fallThroughSustain_ = 0;
-    targetHorizontalAmbulatingVelocity_ = 0.0f;
-    moveSpeedMultiplier_ = 1.0f;
-}
+    : MovementController(root) {}
 
 std::expected<std::shared_ptr<ActorMovementController>, StarException>
 ActorMovementController::create(Root& root, ActorMovementParameters const& parameters) {
@@ -580,9 +575,9 @@ ActorMovementParameters const& ActorMovementController::base_parameters() const 
 std::expected<void, StarException>
 ActorMovementController::update_base_parameters(ActorMovementParameters const& parameters) {
     auto merged = baseParameters_.merge(parameters);
-    auto applied = apply_mc_parameters_(merged);
-    if (!applied)
-        return std::unexpected(std::move(applied.error()));
+    if (auto valid = validate_motion_(merged); !valid)
+        return valid;
+    apply_mc_parameters_(merged);
     navigation_.movement_changed(baseParameters_, merged);
     baseParameters_ = std::move(merged);
     return {};
@@ -594,9 +589,9 @@ ActorMovementController::reset_base_parameters(ActorMovementParameters const& pa
     if (!defaults)
         return std::unexpected(std::move(defaults.error()));
     defaults->merge_from(parameters);
-    auto applied = apply_mc_parameters_(*defaults);
-    if (!applied)
-        return std::unexpected(std::move(applied.error()));
+    if (auto valid = validate_motion_(*defaults); !valid)
+        return valid;
+    apply_mc_parameters_(*defaults);
     navigation_.movement_changed(baseParameters_, *defaults);
     baseParameters_ = std::move(*defaults);
     return {};
@@ -757,28 +752,27 @@ bool ActorMovementController::pathfinding() const {
 }
 
 void ActorMovementController::control_rotation(float rotationRate) {
-    controlRotationRate_ += rotationRate;
+    intent_.rotationRate += rotationRate;
 }
 
 void ActorMovementController::control_acceleration(Vec2F const& acceleration) {
-    controlAcceleration_ += acceleration;
+    intent_.acceleration += acceleration;
 }
 
 void ActorMovementController::control_force(Vec2F const& force) {
-    controlForce_ += force;
+    intent_.force += force;
 }
 
 void ActorMovementController::control_approach_velocity(Vec2F const& targetVelocity,
                                                         float maxControlForce) {
-    controlApproachVelocities_.push_back({targetVelocity, maxControlForce});
+    intent_.approaches.push_back({targetVelocity, maxControlForce});
 }
 
 void ActorMovementController::control_approach_velocity_along_angle(float angle,
                                                                     float targetVelocity,
                                                                     float maxControlForce,
                                                                     bool positiveOnly) {
-    controlApproachVelocityAlongAngles_.push_back(
-        {angle, targetVelocity, maxControlForce, positiveOnly});
+    intent_.axialApproaches.push_back({angle, targetVelocity, maxControlForce, positiveOnly});
 }
 
 void ActorMovementController::control_approach_x_velocity(float targetXvelocity,
@@ -793,14 +787,14 @@ void ActorMovementController::control_approach_y_velocity(float targetYvelocity,
 }
 
 void ActorMovementController::control_parameters(ActorMovementParameters const& parameters) {
-    if (controlParameters_)
-        controlParameters_->merge_from(parameters);
+    if (intent_.parameters)
+        intent_.parameters->merge_from(parameters);
     else
-        controlParameters_.emplace(parameters);
+        intent_.parameters.emplace(parameters);
 }
 
 void ActorMovementController::control_modifiers(ActorMovementModifiers const& modifiers) {
-    controlModifiers_ = controlModifiers_.combine(modifiers);
+    intent_.modifiers = intent_.modifiers.combine(modifiers);
 }
 
 void ActorMovementController::control_move(Direction direction, bool run) {
@@ -858,12 +852,13 @@ struct ActorMovementController::Navigation::State {
 };
 
 bool ActorMovementController::Navigation::pathfinding() const {
-    return state_ && state_->active && !state_->active->completed && state_->controller.pathfinding();
+    return state_ && state_->active && !state_->active->completed &&
+           state_->controller.pathfinding();
 }
 
 std::optional<Direction> ActorMovementController::Navigation::facing() const {
     return state_ && state_->active && state_->active->run ? state_->controller.facing()
-                                                          : std::nullopt;
+                                                           : std::nullopt;
 }
 
 void ActorMovementController::Navigation::finish_tick() {
@@ -911,10 +906,7 @@ std::expected<std::optional<bool>, StarException> ActorMovementController::Navig
         // Only skip work that cannot make progress. Synchronous probes each
         // spend a slice; queued searches must poll again once the owner ran them.
         auto const& controller = state_->controller;
-        if (state_.use_count() > 1 ||
-            (controller.targetPosition_ == target &&
-             (controller.pathFinder_ ? controller.pathFinder_->queued()
-                                     : controller.current_action().has_value()))) {
+        if (state_.use_count() > 1 || controller.reusable_(target)) {
             if (run)
                 active.run = run;
             performance::counter(performance::Metric::ActorPathReused, 1);
@@ -971,8 +963,7 @@ ActorMovementController::Navigation::advance(ActorMovementController& actor,
     auto const& commands = actor.intent_.current;
     if (!state_->active || !state_->active->run || modifiers.movementSuppressed || commands.move ||
         commands.crouch || commands.down || commands.jump || commands.fly ||
-        !actor.controlApproachVelocities_.empty() ||
-        !actor.controlApproachVelocityAlongAngles_.empty()) {
+        !actor.intent_.approaches.empty() || !actor.intent_.axialApproaches.empty()) {
         stop();
         return false;
     }
@@ -1045,8 +1036,7 @@ ActorMovementController::apply_path_step_(ActorMovementParameters const& paramet
     facingDirection_.set(facing);
     set_moving_direction_(pathFacing.value_or(facingDirection_.get()));
 
-    if (auto result = apply_mc_parameters_(parameters); !result)
-        return std::unexpected(std::move(result.error()));
+    apply_mc_parameters_(parameters);
     // Path movement replaces integration, but not liquid and force-region sampling.
     if (auto result = update_liquid_percentage(); !result)
         return std::unexpected(std::move(result.error()));
@@ -1057,7 +1047,7 @@ ActorMovementController::apply_path_step_(ActorMovementParameters const& paramet
 }
 
 void ActorMovementController::set_move_speed_multiplier(float scale) {
-    moveSpeedMultiplier_ = scale;
+    motor_.speedScale = scale;
 }
 
 void ActorMovementController::clear_controls() {
@@ -1066,15 +1056,202 @@ void ActorMovementController::clear_controls() {
 }
 
 void ActorMovementController::finish_controls_() {
-    controlRotationRate_ = 0.0f;
-    controlAcceleration_ = Vec2F();
-    controlForce_ = Vec2F();
-    controlApproachVelocities_.clear();
-    controlApproachVelocityAlongAngles_.clear();
-    intent_.current = {};
+    intent_.clear();
     navigation_.finish_tick();
-    controlParameters_.reset();
-    controlModifiers_ = ActorMovementModifiers();
+}
+
+void ActorMovementController::MotionIntent::clear() {
+    rotationRate = 0;
+    acceleration = {};
+    force = {};
+    approaches.clear();
+    axialApproaches.clear();
+    current = {};
+    parameters.reset();
+    modifiers = ActorMovementModifiers();
+}
+
+void ActorMovementController::MotionIntent::apply_forces(MovementController& body,
+                                                         float speedModifier) const {
+    body.rotate(rotationRate);
+    body.accelerate(acceleration);
+    body.force(force);
+    for (auto const& command : approaches)
+        body.approach_velocity(command.targetVelocity * speedModifier, command.maxControlForce);
+    for (auto const& command : axialApproaches)
+        body.approach_velocity_along_angle(command.alongAngle,
+                                           command.targetVelocity * speedModifier,
+                                           command.maxControlForce, command.positiveOnly);
+}
+
+void ActorMovementController::Motor::prepare(MotionIntent& input,
+                                             ActorMovementParameters const& parameters) {
+    auto& commands = input.current;
+    if (commands.fly)
+        commands.move.reset();
+    if ((commands.down && !input.previousDown) || commands.fly)
+        dropFrames = *parameters.fallThroughSustainFrames;
+    else if (dropFrames > 0)
+        --dropFrames;
+}
+
+bool ActorMovementController::Motor::probe_ground(ActorMovementParameters const& parameters,
+                                                  bool grounded, float dt) {
+    float sustain = *parameters.groundMovementMaximumSustain;
+    ground.tick(dt);
+    if (grounded) {
+        ground = GameTimer(sustain);
+        return false;
+    }
+    return !ground.ready() && *parameters.groundMovementCheckDistance > 0 &&
+           sustain - ground.remaining > *parameters.groundMovementMinimumSustain;
+}
+
+bool ActorMovementController::Motor::jump(MotionIntent const& input,
+                                          ActorJumpProfile const& profile,
+                                          ActorMovementModifiers const& modifiers, bool liquid,
+                                          float impedance, float correctionY, bool jumping,
+                                          float dt, MovementController& body) {
+    auto const& commands = input.current;
+    bool pressed = commands.jump && (!modifiers.jumpingSuppressed || commands.forceJump);
+    bool edge = reJump.ready() && pressed && (*profile.autoJump || !input.previousJump);
+    bool start = edge && (!ground.ready() || *profile.multiJump || commands.forceJump);
+    // An unsuccessful fresh press is not a continuation of the previous jump.
+    bool sustain = !edge && jumping && pressed && (!hold || !hold->ready()) &&
+                   (!*profile.collisionCancelled || correctionY >= 0.0f);
+    if (!start)
+        reJump.tick(dt);
+    if (!start && !sustain)
+        return false;
+
+    float speed = *profile.jumpSpeed;
+    if (liquid)
+        speed *= 1.f - impedance;
+    float modifier = liquid ? modifiers.liquidJumpModifier : modifiers.airJumpModifier;
+    if (start) {
+        reJump = GameTimer(*profile.reJumpDelay);
+        if (*profile.jumpHoldTime >= 0)
+            hold.emplace(*profile.jumpHoldTime);
+        else
+            hold.reset();
+        body.set_y_velocity(body.y_velocity() + speed * *profile.jumpInitialPercentage * modifier);
+        ground = {};
+    } else {
+        if (hold)
+            hold->tick(dt);
+        body.approach_y_velocity(speed * modifier, *profile.jumpControlForce * modifier);
+    }
+    return true;
+}
+
+void ActorMovementController::Motor::walk(MotionIntent const& input,
+                                          ActorMovementParameters const& parameters,
+                                          ActorMovementModifiers const& modifiers, bool running,
+                                          bool liquid, float impedance, float surfaceX,
+                                          MovementController& body) {
+    auto move = input.current.move;
+    if (move) {
+        float speed =
+            (running ? *parameters.runSpeed : *parameters.walkSpeed) * modifiers.speedModifier;
+        targetX = *move == Direction::Left ? -speed : speed;
+    }
+    targetX *= speedScale;
+    if (liquid)
+        targetX *= 1.f - impedance;
+    if (targetX == 0)
+        return;
+    float desired = targetX + surfaceX;
+    float current = body.x_velocity();
+    // Never brake an actor already travelling faster in the requested direction.
+    if (!(std::abs(desired) > std::abs(current) || (targetX < 0) != (current < 0)))
+        return;
+
+    float force = *parameters.airForce;
+    if (body.on_ground())
+        force = *parameters.groundForce * modifiers.groundMovementModifier;
+    else if (liquid)
+        force = *parameters.liquidForce * modifiers.liquidMovementModifier;
+    body.approach_x_velocity(desired, force);
+}
+
+std::optional<Direction>
+ActorMovementController::Motor::fly(Vec2F velocity, ActorMovementParameters const& parameters,
+                                    ActorMovementModifiers const& modifiers, bool liquid,
+                                    float impedance, MovementController& body) {
+    if (velocity.magnitude_squared() != 0)
+        velocity = velocity.normalized() * *parameters.flySpeed;
+    if (liquid)
+        body.approach_velocity(velocity * (1.f - impedance) * modifiers.speedModifier,
+                               *parameters.liquidForce * modifiers.liquidMovementModifier);
+    else
+        body.approach_velocity(velocity * modifiers.speedModifier, *parameters.airForce);
+    ground = {};
+    if (velocity[0] > 0)
+        return Direction::Right;
+    if (velocity[0] < 0)
+        return Direction::Left;
+    return {};
+}
+
+std::expected<void, StarException>
+ActorMovementController::drive_(World& world, MotionIntent& input,
+                                ActorMovementParameters const& parameters,
+                                ActorMovementModifiers const& modifiers, float dt) {
+    motor_.prepare(input, parameters);
+    // Body configuration uses the previous stride and crouch state, not this turn's.
+    apply_mc_parameters_(parameters);
+    motor_.targetX = 0;
+    input.apply_forces(*this, modifiers.speedModifier);
+
+    float immersion = liquid_percentage();
+    bool liquid = immersion >= *parameters.minimumLiquidPercentage;
+    liquidMovement_.set(liquid);
+    float impedance = *parameters.liquidImpedance * immersion;
+    auto const& commands = input.current;
+    bool running = commands.run && !modifiers.runningSuppressed;
+    std::optional<Direction> direction;
+    if (commands.fly) {
+        direction = motor_.fly(*commands.fly, parameters, modifiers, liquid, impedance, *this);
+    } else {
+        if (motor_.probe_ground(parameters, on_ground(), dt)) {
+            auto body = collision_body();
+            body.translate({0, -*parameters.groundMovementCheckDistance});
+            auto collision =
+                world.poly_collision(body, {CollisionKind::Block, CollisionKind::Dynamic,
+                                            CollisionKind::Platform, CollisionKind::Slippery});
+            if (!collision)
+                return std::unexpected(std::move(collision.error()));
+            if (!*collision)
+                motor_.ground = {};
+        }
+
+        auto const& profile = liquid ? parameters.liquidJumpProfile : parameters.airJumpProfile;
+        jumping_.set(motor_.jump(input, profile, modifiers, liquid, impedance,
+                                 collision_correction()[1], jumping_.get(), dt, *this));
+        motor_.walk(input, parameters, modifiers, running, liquid, impedance, surface_velocity()[0],
+                    *this);
+        direction = commands.move;
+    }
+
+    if (direction)
+        set_moving_direction_(*direction);
+    if (!modifiers.facingSuppressed) {
+        if (commands.face)
+            facingDirection_.set(*commands.face);
+        else if (direction)
+            facingDirection_.set(*direction);
+        else if (auto facing = navigation_.facing())
+            facingDirection_.set(*facing);
+    }
+    groundMovement_.set(!motor_.ground.ready());
+    if (groundMovement_.get()) {
+        running_.set(running && commands.move);
+        walking_.set(!running && commands.move);
+        crouching_.set(commands.crouch && !commands.move);
+    }
+    flying_.set(commands.fly.has_value());
+    falling_.set(y_velocity() < *parameters.fallStatusSpeedMin && !groundMovement_.get());
+    return {};
 }
 
 std::expected<void, StarException> ActorMovementController::tick_master(float dt) {
@@ -1114,10 +1291,10 @@ std::expected<void, StarException> ActorMovementController::tick_master(float dt
             return std::unexpected(std::move(result.error()));
         set_position(entityAnchor_->position);
     } else {
-        auto const merged = controlParameters_.transform(
+        auto const merged = intent_.parameters.transform(
             [this](ActorMovementParameters const& patch) { return baseParameters_.merge(patch); });
         auto const& activeParameters = merged ? *merged : baseParameters_;
-        auto activeModifiers = baseModifiers_.combine(controlModifiers_);
+        auto activeModifiers = baseModifiers_.combine(intent_.modifiers);
 
         auto& commands = intent_.current;
         if (activeModifiers.movementSuppressed)
@@ -1131,225 +1308,15 @@ std::expected<void, StarException> ActorMovementController::tick_master(float dt
             return {};
         }
 
-        // Do some basic movement consistency checks.
-        if (commands.fly)
-            commands.move.reset();
-
-        if ((commands.down && !intent_.previousDown) || commands.fly)
-            fallThroughSustain_ = (*activeParameters.fallThroughSustainFrames);
-        else if (fallThroughSustain_ > 0)
-            --fallThroughSustain_;
-
-        if (auto result = apply_mc_parameters_(activeParameters); !result)
-            return std::unexpected(std::move(result.error()));
-
-        targetHorizontalAmbulatingVelocity_ = 0.0f;
-
-        rotate(controlRotationRate_);
-        accelerate(controlAcceleration_);
-        force(controlForce_);
-
-        for (auto const& approach : controlApproachVelocities_)
-            approach_velocity(approach.targetVelocity * activeModifiers.speedModifier,
-                              approach.maxControlForce);
-
-        for (auto const& approach : controlApproachVelocityAlongAngles_)
-            approach_velocity_along_angle(approach.alongAngle,
-                                          approach.targetVelocity * activeModifiers.speedModifier,
-                                          approach.maxControlForce, approach.positiveOnly);
-
-        liquidMovement_.set(liquid_percentage() >= (*activeParameters.minimumLiquidPercentage));
-        float liquidImpedance = (*activeParameters.liquidImpedance) * liquid_percentage();
-
-        std::optional<Direction> updatedMovingDirection;
-        bool running = commands.run && !activeModifiers.runningSuppressed;
-
-        if (commands.fly) {
-            Vec2F flyVelocity = *commands.fly;
-            if (flyVelocity.magnitude_squared() != 0)
-                flyVelocity = flyVelocity.normalized() * (*activeParameters.flySpeed);
-
-            if (liquidMovement_.get())
-                approach_velocity(flyVelocity * (1.0f - liquidImpedance) *
-                                      activeModifiers.speedModifier,
-                                  (*activeParameters.liquidForce) *
-                                      activeModifiers.liquidMovementModifier);
-            else
-                approach_velocity(flyVelocity * activeModifiers.speedModifier,
-                                  (*activeParameters.airForce));
-
-            if (flyVelocity[0] > 0)
-                updatedMovingDirection = Direction::Right;
-            else if (flyVelocity[0] < 0)
-                updatedMovingDirection = Direction::Left;
-
-            groundMovementSustainTimer_ = GameTimer(0);
-
-        } else {
-            float jumpModifier;
-            ActorJumpProfile jumpProfile;
-            if (liquidMovement_.get()) {
-                jumpModifier = activeModifiers.liquidJumpModifier;
-                jumpProfile = activeParameters.liquidJumpProfile;
-                (*jumpProfile.jumpSpeed) *= (1.0f - liquidImpedance);
-            } else {
-                jumpModifier = activeModifiers.airJumpModifier;
-                jumpProfile = activeParameters.airJumpProfile;
-            }
-
-            bool startJump = false;
-            bool holdJump = false;
-
-            // If we are on the ground, then reset the ground movement sustain timer
-            // to the maximum.  If we are not on the ground or near the ground
-            // according to the nearGroundCheckDistance, and we are past the minimum
-            // sustain time, then go ahead and immediately clear the ground movement
-            // sustain timer.
-            float minGroundSustain = (*activeParameters.groundMovementMinimumSustain);
-            float maxGroundSustain = (*activeParameters.groundMovementMaximumSustain);
-            float groundCheckDistance = (*activeParameters.groundMovementCheckDistance);
-            groundMovementSustainTimer_.tick(dt);
-            if (on_ground()) {
-                groundMovementSustainTimer_ = GameTimer(maxGroundSustain);
-            } else if (!groundMovementSustainTimer_.ready() && groundCheckDistance > 0.0f &&
-                       maxGroundSustain - groundMovementSustainTimer_.remaining >
-                           minGroundSustain) {
-                PolyF collisionBody = MovementController::collision_body();
-                collisionBody.translate(Vec2F(0, -groundCheckDistance));
-                auto collision =
-                    worldRef.poly_collision(collisionBody,
-                                            {CollisionKind::Block, CollisionKind::Dynamic,
-                                             CollisionKind::Platform, CollisionKind::Slippery});
-                if (!collision)
-                    return std::unexpected(std::move(collision.error()));
-                if (!*collision)
-                    groundMovementSustainTimer_ = GameTimer(0);
-            }
-
-            bool standingJumpable = !groundMovementSustainTimer_.ready();
-            bool controlJump =
-                commands.jump && (!activeModifiers.jumpingSuppressed || commands.forceJump);
-
-            // We are doing a jump if m_reJumpTimer has run out and there has been a
-            // new m_controlJump command which was just recently triggered.  If
-            // jumpProfile.autoJump is set, then we don't care whether it is a new
-            // m_controlJump command, m_controlJump can be held.
-            if (reJumpTimer_.ready() && controlJump &&
-                ((*jumpProfile.autoJump) || !intent_.previousJump)) {
-                if (standingJumpable || (*jumpProfile.multiJump) || commands.forceJump)
-                    startJump = true;
-            } else if (jumping_.get() && controlJump &&
-                       (!jumpHoldTimer_ || !jumpHoldTimer_->ready())) {
-                if (!(*jumpProfile.collisionCancelled) || collision_correction()[1] >= 0.0f)
-                    holdJump = true;
-            }
-
-            if (startJump) {
-                jumping_.set(true);
-
-                reJumpTimer_ = GameTimer((*jumpProfile.reJumpDelay));
-                if ((*jumpProfile.jumpHoldTime) >= 0.0f)
-                    jumpHoldTimer_ = GameTimer((*jumpProfile.jumpHoldTime));
-                else
-                    jumpHoldTimer_ = {};
-
-                set_y_velocity(y_velocity() + (*jumpProfile.jumpSpeed) *
-                                                  (*jumpProfile.jumpInitialPercentage) *
-                                                  jumpModifier);
-
-                groundMovementSustainTimer_ = GameTimer(0);
-
-            } else if (holdJump) {
-                reJumpTimer_.tick(dt);
-                if (jumpHoldTimer_)
-                    jumpHoldTimer_->tick(dt);
-
-                approach_y_velocity((*jumpProfile.jumpSpeed) * jumpModifier,
-                                    (*jumpProfile.jumpControlForce) * jumpModifier);
-
-            } else {
-                jumping_.set(false);
-                reJumpTimer_.tick(dt);
-            }
-
-            if (commands.move == Direction::Left) {
-                updatedMovingDirection = Direction::Left;
-                targetHorizontalAmbulatingVelocity_ =
-                    -1.0f * (running
-                                 ? (*activeParameters.runSpeed) * activeModifiers.speedModifier
-                                 : (*activeParameters.walkSpeed) * activeModifiers.speedModifier);
-            } else if (commands.move == Direction::Right) {
-                updatedMovingDirection = Direction::Right;
-                targetHorizontalAmbulatingVelocity_ =
-                    1.0f * (running
-                                ? (*activeParameters.runSpeed) * activeModifiers.speedModifier
-                                : (*activeParameters.walkSpeed) * activeModifiers.speedModifier);
-            }
-
-            targetHorizontalAmbulatingVelocity_ *= moveSpeedMultiplier_;
-
-            if (liquidMovement_.get())
-                targetHorizontalAmbulatingVelocity_ *= (1.0f - liquidImpedance);
-
-            Vec2F surfaceVelocity = MovementController::surface_velocity();
-
-            // don't ambulate if we're already moving faster than the target velocity in the direction of ambulation
-            bool ambulationWouldAccelerate =
-                std::abs(targetHorizontalAmbulatingVelocity_ + surfaceVelocity[0]) >
-                    std::abs(x_velocity()) ||
-                (targetHorizontalAmbulatingVelocity_ < 0) != (x_velocity() < 0);
-
-            if (targetHorizontalAmbulatingVelocity_ != 0.0f && ambulationWouldAccelerate) {
-                float ambulatingAccel;
-                if (on_ground())
-                    ambulatingAccel =
-                        (*activeParameters.groundForce) * activeModifiers.groundMovementModifier;
-                else if (liquidMovement_.get())
-                    ambulatingAccel =
-                        (*activeParameters.liquidForce) * activeModifiers.liquidMovementModifier;
-                else
-                    ambulatingAccel = (*activeParameters.airForce);
-
-                approach_x_velocity(targetHorizontalAmbulatingVelocity_ + surfaceVelocity[0],
-                                    ambulatingAccel);
-            }
-        }
-
-        if (updatedMovingDirection)
-            set_moving_direction_(*updatedMovingDirection);
-
-        if (!activeModifiers.facingSuppressed) {
-            if (commands.face)
-                facingDirection_.set(*commands.face);
-            else if (updatedMovingDirection)
-                facingDirection_.set(*updatedMovingDirection);
-            else if (auto facing = navigation_.facing())
-                facingDirection_.set(*facing);
-        }
-
-        groundMovement_.set(!groundMovementSustainTimer_.ready());
-        if (groundMovement_.get()) {
-            running_.set(running && commands.move);
-            walking_.set(!running && commands.move);
-            crouching_.set(commands.crouch && !commands.move);
-        }
-        flying_.set(commands.fly.has_value());
-
-        bool falling =
-            (y_velocity() < (*activeParameters.fallStatusSpeedMin)) && !groundMovement_.get();
-        falling_.set(falling);
-
+        if (auto result = drive_(worldRef, intent_, activeParameters, activeModifiers, dt); !result)
+            return result;
         if (auto result = MovementController::tick_master(dt); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
 
         intent_.commit();
-
-        if (liquidMovement_.get())
-            canJump_.set(reJumpTimer_.ready() && (!groundMovementSustainTimer_.ready() ||
-                                                  (*activeParameters.liquidJumpProfile.multiJump)));
-        else
-            canJump_.set(reJumpTimer_.ready() && (!groundMovementSustainTimer_.ready() ||
-                                                  (*activeParameters.airJumpProfile.multiJump)));
+        auto const& profile = liquidMovement_.get() ? activeParameters.liquidJumpProfile
+                                                    : activeParameters.airJumpProfile;
+        canJump_.set(motor_.reJump.ready() && (!motor_.ground.ready() || *profile.multiJump));
     }
 
     finish_controls_();
@@ -1377,7 +1344,7 @@ std::expected<void, StarException> ActorMovementController::tick_slave(float dt)
 }
 
 std::expected<void, StarException>
-ActorMovementController::apply_mc_parameters_(ActorMovementParameters const& parameters) {
+ActorMovementController::validate_motion_(ActorMovementParameters const& parameters) {
     if (!parameters.fallThroughSustainFrames)
         return std::unexpected(ActorMovementControllerException(
             "Missing actor movement parameter 'fallThroughSustainFrames'"));
@@ -1474,8 +1441,13 @@ ActorMovementController::apply_mc_parameters_(ActorMovementParameters const& par
     if (!parameters.liquidJumpProfile.jumpControlForce)
         return std::unexpected(ActorMovementControllerException(
             "Missing actor movement parameter 'liquidJumpProfile.jumpControlForce'"));
-    MovementParameters mcParameters;
+    return {};
+}
 
+// Base parameters are validated on replacement. Per-turn overrides merge only
+// engaged values, so cannot erase a required field.
+void ActorMovementController::apply_mc_parameters_(ActorMovementParameters const& parameters) {
+    MovementParameters mcParameters;
     mcParameters.mass = parameters.mass;
 
     mcParameters.gravityMultiplier = parameters.gravityMultiplier;
@@ -1488,10 +1460,7 @@ ActorMovementController::apply_mc_parameters_(ActorMovementParameters const& par
     mcParameters.slopeSlidingFactor = parameters.slopeSlidingFactor;
     mcParameters.maxMovementPerStep = parameters.maxMovementPerStep;
 
-    if (crouching_.get())
-        mcParameters.collisionPoly = (*parameters.crouchingPoly);
-    else
-        mcParameters.collisionPoly = (*parameters.standingPoly);
+    auto const& shape = crouching_.get() ? parameters.crouchingPoly : parameters.standingPoly;
 
     mcParameters.stickyCollision = parameters.stickyCollision;
     mcParameters.stickyForce = parameters.stickyForce;
@@ -1506,9 +1475,8 @@ ActorMovementController::apply_mc_parameters_(ActorMovementParameters const& par
     float relativeXvelocity = x_velocity() - surface_velocity()[0];
     bool useAmbulatingGroundFriction =
         (walking_.get() || running_.get()) &&
-        std::copysign(1, targetHorizontalAmbulatingVelocity_) ==
-            std::copysign(1, relativeXvelocity) &&
-        std::fabs(relativeXvelocity) <= std::fabs(targetHorizontalAmbulatingVelocity_);
+        std::copysign(1, motor_.targetX) == std::copysign(1, relativeXvelocity) &&
+        std::fabs(relativeXvelocity) <= std::fabs(motor_.targetX);
 
     if (useAmbulatingGroundFriction)
         mcParameters.groundFriction = parameters.ambulatingGroundFriction;
@@ -1520,17 +1488,15 @@ ActorMovementController::apply_mc_parameters_(ActorMovementParameters const& par
     mcParameters.gravityEnabled = parameters.gravityEnabled;
 
     mcParameters.ignorePlatformCollision =
-        fallThroughSustain_ > 0 || intent_.current.fly || intent_.current.down;
+        motor_.dropFrames > 0 || intent_.current.fly || intent_.current.down;
     mcParameters.maximumPlatformCorrection = parameters.maximumPlatformCorrection;
     mcParameters.maximumPlatformCorrectionVelocityFactor =
         parameters.maximumPlatformCorrectionVelocityFactor;
 
-    mcParameters.physicsEffectCategories = parameters.physicsEffectCategories;
-
     mcParameters.maximumCorrection = parameters.maximumCorrection;
     mcParameters.speedLimit = parameters.speedLimit;
 
-    return MovementController::apply_parameters(mcParameters);
+    apply_body_parameters(mcParameters, shape, parameters.physicsEffectCategories);
 }
 
 std::expected<void, StarException>
@@ -1571,7 +1537,7 @@ ActorMovementController::do_set_anchor_state_(std::optional<EntityAnchorState> a
     return {};
 }
 
-PathController::PathController(World& world) : world_(world), edgeIndex_(0), edgeTimer_(0.0) {}
+PathController::PathController(World& world) : world_(world) {}
 
 bool PathController::set_parameters(platformer_a_star::Parameters const& parameters) {
     if (parameters_ == parameters)
@@ -1582,21 +1548,21 @@ bool PathController::set_parameters(platformer_a_star::Parameters const& paramet
 }
 
 void PathController::reset() {
-    startPosition_ = {};
-    targetPosition_ = {};
-    controlFace_ = {};
-    pathFinder_ = {};
-    path_ = {};
-    edgeIndex_ = 0;
-    edgeTimer_ = 0.0;
+    task_.reset();
+    route_.reset();
+    controlFace_.reset();
 }
 
 bool PathController::pathfinding() const {
-    return !path_.has_value();
+    return !route_;
 }
 
 std::optional<Vec2F> PathController::target_position() const {
-    return targetPosition_;
+    if (task_)
+        return task_->target;
+    if (route_)
+        return route_->target;
+    return {};
 }
 
 std::optional<Direction> PathController::facing() const {
@@ -1604,188 +1570,235 @@ std::optional<Direction> PathController::facing() const {
 }
 
 std::optional<platformer_a_star::Action> PathController::current_action() const {
-    if (path_ && edgeIndex_ < path_->size()) {
-        return (*path_)[edgeIndex_].action;
-    }
+    if (route_ && route_->index < route_->edges().size())
+        return route_->edges()[route_->index].action;
     return {};
+}
+
+bool PathController::reusable_(Vec2F target) const {
+    if (task_)
+        return task_->target == target && task_->finder->queued();
+    return route_ && route_->target == target && route_->index < route_->edges().size();
+}
+
+std::expected<std::optional<bool>, StarException>
+PathController::SearchTask::advance(World& world, unsigned rate) {
+    if (auto queue = world.navigation_queue())
+        return queue->get().poll(finder, rate);
+    return finder->explore(rate);
+}
+
+platformer_a_star::Path const& PathController::Route::edges() const {
+    if (storage.index() == 0)
+        return std::get<0>(storage);
+    return *std::get<1>(storage);
+}
+
+void PathController::Route::prepend(platformer_a_star::Path prefix) {
+    if (prefix.empty())
+        return;
+    prefix.append_range(edges());
+    storage = std::move(prefix);
+}
+
+bool PathController::Route::merge(Route const& previous) {
+    auto const& old = previous.edges();
+    auto const& path = edges();
+    if (old.empty() || path.empty())
+        return false;
+
+    auto const& current = old[std::min(previous.index, old.size() - 1)];
+    for (std::size_t i = 0; i < path.size(); ++i) {
+        auto const& edge = path[i];
+        // Equal positions alone don't identify an arc: velocities determine
+        // the sample at a given time, even for coincident endpoints.
+        if (current.action == edge.action && current.source == edge.source &&
+            current.target == edge.target && current.jumpVelocity == edge.jumpVelocity) {
+            index = i;
+            timer = previous.timer;
+            openingDoor = previous.openingDoor;
+            return true;
+        }
+    }
+
+    // Retain the original splice candidate order but not the consumed prefix.
+    for (std::size_t i = previous.index; i < old.size(); i += 2) {
+        if (old[i].target.position == path[0].source.position) {
+            prepend(old.slice(previous.index, i + 1));
+            timer = previous.timer;
+            openingDoor = previous.openingDoor;
+            return true;
+        }
+    }
+    return false;
 }
 
 std::expected<std::optional<bool>, StarException>
 PathController::find_path(ActorMovementController& movementController,
                           Vec2F const& targetPosition) {
     using namespace platformer_a_star;
-
-    // reached the end of the last path and we have a new target position to move toward
-    if (path_ && edgeIndex_ == path_->size() &&
-        world_.get().geometry().diff(*targetPosition_, targetPosition).magnitude() > 0.001) {
+    auto& world = world_.get();
+    auto goal = target_position();
+    if (route_ && route_->index == route_->edges().size() &&
+        world.geometry().diff(*goal, targetPosition).magnitude() > 0.001) {
         reset();
-        targetPosition_ = targetPosition;
+        goal.reset();
     }
 
-    // starting a new path, or the target position moved by more than 2 blocks
-    if (!targetPosition_ || (!path_ && !pathFinder_) ||
-        world_.get().geometry().diff(*targetPosition_, targetPosition).magnitude() > 2.0) {
+    if (!goal || world.geometry().diff(*goal, targetPosition).magnitude() > 2.0) {
         auto grounded = movementController.on_ground();
-        if (path_) {
-            // if already moving on a path, collision will be disabled and we can't use MovementController::on_ground() to check for ground collision
+        if (route_) {
+            // Collision is disabled during path movement; sample support directly.
             auto const groundCollision =
                 CollisionSet{CollisionKind::Null, CollisionKind::Block, CollisionKind::Slippery,
                              CollisionKind::Platform};
-            auto groundedResult =
+            auto support =
                 on_ground_(movementController, movementController.position(), groundCollision);
-            if (!groundedResult)
-                return std::unexpected(std::move(groundedResult.error()));
-            grounded = *groundedResult;
+            if (!support)
+                return std::unexpected(std::move(support.error()));
+            grounded = *support;
         }
         if (*movementController.parameters().gravityEnabled && !grounded &&
-            !movementController.liquid_movement()) {
+            !movementController.liquid_movement())
             return {};
-        }
-        startPosition_ = movementController.position();
-        targetPosition_ = targetPosition;
-        auto finder =
-            PathFinder::create(world_.get(), movementController.position(), *targetPosition_,
-                               movementController.base_parameters(), parameters_);
+        auto start = movementController.position();
+        auto finder = PathFinder::create(world, start, targetPosition,
+                                          movementController.base_parameters(), parameters_);
         if (!finder)
             return std::unexpected(std::move(finder.error()));
-        pathFinder_ = std::move(*finder);
+        task_.emplace(start, targetPosition, std::move(*finder));
     }
 
-    if (!pathFinder_ && path_ && edgeIndex_ == path_->size())
-        return true;  // Reached goal
+    if (!task_) {
+        if (route_->index == route_->edges().size())
+            return true;
+        return {};
+    }
 
-    if (pathFinder_) {
-        auto rate = movementController.base_parameters().pathExploreRate.value_or(100.0f);
-        auto queue = world_.get().navigation_queue();
-        auto exploration =
-            queue ? queue->get().poll(pathFinder_, rate) : pathFinder_->explore(rate);
-        if (!exploration)
-            return std::unexpected(std::move(exploration.error()));
-        auto explored = *exploration;
-        if (explored) {
-            auto pathfinder = std::move(pathFinder_);
-            // A retained frontier may still produce a useful route, but its
-            // terminal outcome must not be delivered to a different target.
-            auto terminal = [&](bool reached) -> std::optional<bool> {
-                if (*targetPosition_ != targetPosition) {
-                    reset();
-                    return {};
-                }
-                if (!reached)
-                    reset();
-                return reached;
-            };
+    auto const& movement = movementController.base_parameters();
+    auto rate = movement.pathExploreRate.value_or(100.0f);
+    auto explored = task_->advance(world, rate);
+    if (!explored || !*explored)
+        return explored;
 
-            if (*explored) {
-                auto pathResult = pathfinder.use_count() == 1 ? pathfinder->extract_result()
-                                                              : pathfinder->result();
-                if (!pathResult)
-                    return std::unexpected(
-                        ActorMovementControllerException("Successful path search has no path"));
-                auto path = std::move(*pathResult);
-
-                float newEdgeTimer = 0.0;
-                std::size_t newEdgeIndex = 0;
-
-                // if we have a path already, see if our paths can be merged either by splicing or fast forwarding
-                bool merged = false;
-                if (path_ && !path.empty()) {
-                    // try to fast forward on the new path
-                    std::size_t i = 0;
-                    // fast forward from current edge, or the last edge of the path
-                    auto currentEdgeIndex = std::min(edgeIndex_, path_->size() - 1);
-                    auto currentEdgeResult = path_->at(currentEdgeIndex);
-                    if (!currentEdgeResult)
-                        return std::unexpected(std::move(currentEdgeResult.error()));
-                    auto& currentEdge = currentEdgeResult->get();
-                    for (auto& edge : path) {
-                        if (currentEdge.action == edge.action &&
-                            currentEdge.source.position == edge.source.position &&
-                            currentEdge.target.position == edge.target.position) {
-                            // fast forward on the new path
-                            newEdgeTimer = edgeTimer_;
-                            newEdgeIndex = i;
-
-                            merged = true;
-                            break;
-                        }
-                        i++;
-                    }
-
-                    if (!merged) {
-                        // try to splice the new path onto the current path
-                        auto& newPathStart = path[0];
-                        for (std::size_t i = edgeIndex_; i < path_->size(); i += 2) {
-                            auto& edge = (*path_)[i];
-                            if (edge.target.position == newPathStart.source.position) {
-                                // splice the new path onto our current path up to this index
-                                auto newPath = path_->slice(0, i + 1);
-                                newPath.append_range(path);
-                                path = std::move(newPath);
-
-                                newEdgeTimer = edgeTimer_;
-                                newEdgeIndex = edgeIndex_;
-
-                                merged = true;
-                                break;
-                            }
-                        }
-                    }
-                }
-
-                if (!merged && movementController.position() != *startPosition_) {
-                    // merging the paths failed, and the entity has moved from the path start position
-                    // try to bridge the gap from the current position to the new path
-                    auto bridgeResult =
-                        PathFinder::create(world_.get(), movementController.position(),
-                                           *startPosition_, movementController.base_parameters(),
-                                           parameters_);
-                    if (!bridgeResult)
-                        return std::unexpected(std::move(bridgeResult.error()));
-                    auto bridgePathFinder = std::move(*bridgeResult);
-                    auto bridgeExploration = bridgePathFinder->explore(
-                        movementController.base_parameters().pathExploreRate.value_or(100.0));
-                    if (!bridgeExploration)
-                        return std::unexpected(std::move(bridgeExploration.error()));
-                    auto explored = *bridgeExploration;
-
-                    if (explored && *explored) {
-                        // concatenate the bridge path with the new path
-                        auto bridgePath = bridgePathFinder->extract_result();
-                        if (!bridgePath)
-                            return std::unexpected(ActorMovementControllerException(
-                                "Successful bridge search has no path"));
-                        auto newPath = std::move(*bridgePath);
-                        newPath.append_range(path);
-                        path = std::move(newPath);
-                    } else {
-                        // if the gap isn't bridged in a single tick, reset and start over
-                        reset();
-                        return {};
-                    }
-                }
-
-                bool valid = true;
-                if (!path.empty()) {
-                    auto edgeValid = validate_edge_(movementController, path[0]);
-                    if (!edgeValid)
-                        return std::unexpected(std::move(edgeValid.error()));
-                    valid = *edgeValid;
-                }
-                if (!valid)
-                    return terminal(false);
-
-                edgeTimer_ = newEdgeTimer;
-                edgeIndex_ = newEdgeIndex;
-                path_ = std::move(path);
-                if (path_->empty())
-                    return terminal(true);
-            } else {
-                return terminal(false);
-            }
+    auto task = std::move(*task_);
+    task_.reset();
+    // A retained frontier can contribute edges, never a receipt for a different goal.
+    auto terminal = [&](bool reached) -> std::optional<bool> {
+        if (task.target != targetPosition) {
+            reset();
+            return {};
         }
+        if (!reached)
+            reset();
+        return reached;
+    };
+    if (!**explored)
+        return terminal(false);
+    if (!task.finder->result())
+        return std::unexpected(
+            ActorMovementControllerException("Successful path search has no path"));
+
+    Route next{task.target, platformer_a_star::Path{}};
+    if (auto shared = task.finder->shared_result())
+        next.storage = std::move(shared);
+    else if (task.finder.use_count() == 1)
+        next.storage = std::move(*task.finder->extract_result());
+    else
+        next.storage = *task.finder->result();
+
+    if (!(route_ && next.merge(*route_)) && movementController.position() != task.start) {
+        // Bridging is deliberately synchronous and limited to one slice.
+        auto bridge = PathFinder::create(world, movementController.position(), task.start,
+                                         movement, parameters_);
+        if (!bridge)
+            return std::unexpected(std::move(bridge.error()));
+        auto bridged = (*bridge)->explore(rate);
+        if (!bridged)
+            return std::unexpected(std::move(bridged.error()));
+        if (!bridged->value_or(false)) {
+            reset();
+            return {};
+        }
+        auto path = (*bridge)->extract_result();
+        if (!path)
+            return std::unexpected(
+                ActorMovementControllerException("Successful bridge search has no path"));
+        next.prepend(std::move(*path));
     }
+
+    if (!next.edges().empty()) {
+        // Fast-forward may have skipped a prefix. Only the edge the actor will
+        // actually enter can open a door or invalidate this continuation.
+        auto valid = validate_edge_(movementController, next.edges()[next.index], next.openingDoor);
+        if (!valid)
+            return std::unexpected(std::move(valid.error()));
+        if (!*valid)
+            return terminal(false);
+    }
+    route_ = std::move(next);
+    if (route_->edges().empty())
+        return terminal(true);
     return {};
+}
+
+std::optional<PathController::Route::Sample>
+PathController::Route::advance(Vec2F delta, Vec2F velocity, float mass,
+                               ActorMovementParameters const& parameters,
+                               ActorMovementModifiers const& modifiers, bool run, float dt) {
+    using namespace platformer_a_star;
+    auto const& edge = edges()[index];
+    Vec2F sourceVelocity;
+    Vec2F targetVelocity;
+    switch (edge.action) {
+        case Action::Arc:
+            sourceVelocity = edge.source.velocity.value_or(Vec2F());
+            targetVelocity = edge.target.velocity.value_or(Vec2F());
+            break;
+        case Action::Drop:
+            targetVelocity = edge.target.velocity.value_or(Vec2F());
+            break;
+        case Action::Fly: {
+            auto direction = delta.normalized();
+            float angleFactor = velocity.normalized() * direction;
+            float speedAlongAngle = angleFactor * velocity.magnitude();
+            auto acc = parameters.airForce.value_or(0.0) / mass;
+            sourceVelocity =
+                direction * std::fmin(parameters.flySpeed.value_or(0.0), speedAlongAngle + acc * dt);
+            targetVelocity = sourceVelocity;
+            break;
+        }
+        case Action::Swim:
+            sourceVelocity = targetVelocity =
+                delta.normalized() * parameters.flySpeed.value_or(0.0f) *
+                (1.0f - parameters.liquidImpedance.value_or(0.0f));
+            break;
+        case Action::Walk:
+            sourceVelocity = delta.normalized() * (run ? parameters.runSpeed.value_or(0.0f)
+                                                       : parameters.walkSpeed.value_or(0.0f));
+            sourceVelocity *= modifiers.speedModifier;
+            targetVelocity = sourceVelocity;
+            break;
+        case Action::Jump:
+        case Action::Land:
+            break;
+    }
+
+    Vec2F averageVelocity = (sourceVelocity + targetVelocity) / 2.0;
+    float averageSpeed = averageVelocity.magnitude();
+    auto edgeTime = averageSpeed > 0.0f ? delta.magnitude() / averageSpeed : 0.2;
+    auto progress = timer / edgeTime;
+    if (progress > 1.0f) {
+        timer -= edgeTime;
+        ++index;
+        openingDoor = false;
+        return {};
+    }
+
+    auto currentVelocity = sourceVelocity + ((targetVelocity - sourceVelocity) * progress);
+    auto movement = (currentVelocity + sourceVelocity) / 2.0 * timer;
+    timer += dt;
+    return Sample{edge.source.position + movement, currentVelocity};
 }
 
 std::expected<std::optional<bool>, StarException>
@@ -1793,122 +1806,65 @@ PathController::move(ActorMovementController& movementController,
                      ActorMovementParameters const& parameters,
                      ActorMovementModifiers const& modifiers, bool run, float dt) {
     using namespace platformer_a_star;
-
-    // pathfind to a new target position in the background while moving on the current path
-    if (pathFinder_ && targetPosition_) {
-        auto result = find_path(movementController, *targetPosition_);
-        if (!result || result->has_value())
+    if (task_) {
+        // find_path may replace or consume the task (including via a door callback).
+        auto target = task_->target;
+        auto result = find_path(movementController, target);
+        if (!result || result->has_value() || retired_)
             return result;
     }
-
-    if (!path_)
+    if (!route_)
         return {};
 
-    controlFace_ = {};
-
-    while (edgeIndex_ < path_->size()) {
-        auto& edge = (*path_)[edgeIndex_];
-        Vec2F delta = world_.get().geometry().diff(edge.target.position, edge.source.position);
-
-        Vec2F sourceVelocity;
-        Vec2F targetVelocity;
-        switch (edge.action) {
-            case Action::Jump:
-                if (modifiers.jumpingSuppressed) {
-                    reset();
-                    return {};
-                }
-                break;
-            case Action::Arc:
-                sourceVelocity = edge.source.velocity.value_or(Vec2F());
-                targetVelocity = edge.target.velocity.value_or(Vec2F());
-                break;
-            case Action::Drop:
-                targetVelocity = edge.target.velocity.value_or(Vec2F());
-                break;
-            case Action::Fly:
-                {
-                    // accelerate along path using airForce
-                    float angleFactor =
-                        movementController.velocity().normalized() * delta.normalized();
-                    float speedAlongAngle = angleFactor * movementController.velocity().magnitude();
-                    auto acc = parameters.airForce.value_or(0.0) / movementController.mass();
-                    sourceVelocity =
-                        delta.normalized() *
-                        std::fmin(parameters.flySpeed.value_or(0.0), speedAlongAngle + acc * dt);
-                    targetVelocity = sourceVelocity;
-                }
-                break;
-            case Action::Swim:
-                sourceVelocity = targetVelocity =
-                    delta.normalized() * parameters.flySpeed.value_or(0.0f) *
-                    (1.0f - parameters.liquidImpedance.value_or(0.0f));
-                break;
-            case Action::Walk:
-                sourceVelocity = delta.normalized() * (run ? parameters.runSpeed.value_or(0.0f)
-                                                           : parameters.walkSpeed.value_or(0.0f));
-                sourceVelocity *= modifiers.speedModifier;
-                targetVelocity = sourceVelocity;
-                break;
-            default:
-                {
-                }
+    controlFace_.reset();
+    auto& route = *route_;
+    auto const& path = route.edges();
+    while (route.index < path.size()) {
+        auto const& edge = path[route.index];
+        if (edge.action == Action::Jump && modifiers.jumpingSuppressed) {
+            reset();
+            return {};
         }
-
-        Vec2F averageVelocity = (sourceVelocity + targetVelocity) / 2.0;
-        float averageSpeed = averageVelocity.magnitude();
-        auto edgeTime = averageSpeed > 0.0f ? delta.magnitude() / averageSpeed : 0.2;
-
-        auto edgeProgress = edgeTimer_ / edgeTime;
-        if (edgeProgress > 1.0f) {
-            edgeTimer_ -= edgeTime;
-            edgeIndex_++;
-            if (edgeIndex_ < path_->size()) {
-                auto valid = validate_edge_(movementController, (*path_)[edgeIndex_]);
-                if (!valid)
-                    return std::unexpected(std::move(valid.error()));
-                if (!*valid) {
-                    reset();
-                    return {};
-                }
-            }
+        // A tile edit, liquid change or moving obstacle can invalidate an
+        // already accepted edge before (or during) the next actor tick.
+        auto valid = validate_edge_(movementController, edge, route.openingDoor);
+        if (!valid)
+            return std::unexpected(std::move(valid.error()));
+        if (!*valid) {
+            reset();
+            return {};
+        }
+        auto delta = world_.get().geometry().diff(edge.target.position, edge.source.position);
+        auto sample = route.advance(delta, movementController.velocity(), movementController.mass(),
+                                    parameters, modifiers, run, dt);
+        if (!sample)
             continue;
-        }
 
-        auto currentVelocity = sourceVelocity + ((targetVelocity - sourceVelocity) * edgeProgress);
-        movementController.set_velocity(currentVelocity);
-        auto movement = (currentVelocity + sourceVelocity) / 2.0 * edgeTimer_;
-        movementController.set_position(edge.source.position + movement);
-
-        if (auto direction = direction_of(delta[0]))
-            controlFace_ = direction;
-
-        edgeTimer_ += dt;
+        movementController.set_velocity(sample->velocity);
+        movementController.set_position(sample->position);
+        controlFace_ = direction_of(delta[0]);
         return {};
     }
 
-    if (auto lastEdge = path_->back_value()) {
-        movementController.set_position(lastEdge->target.position);
+    if (!path.empty()) {
+        movementController.set_position(path.back().target.position);
         movementController.set_velocity(Vec2F());
     }
-
-    // reached the end of the path, success unless we're also currently pathfinding to a new position
-    if (pathFinder_)
+    if (task_)
         return {};
-    else
-        return true;
+    return true;
 }
 
 std::expected<bool, StarException>
 PathController::validate_edge_(ActorMovementController& movementController,
-                               platformer_a_star::Edge const& edge) {
+                               platformer_a_star::Edge const& edge, bool& openingDoor) {
     using namespace platformer_a_star;
     auto const groundCollision = CollisionSet{CollisionKind::Null, CollisionKind::Block,
                                               CollisionKind::Slippery, CollisionKind::Platform};
     auto const solidCollision =
         CollisionSet{CollisionKind::Null, CollisionKind::Block, CollisionKind::Slippery};
-    auto openDoors = [this, &world = world_.get()](
-                         RectF const& bounds) -> std::expected<bool, StarException> {
+    auto openDoors =
+        [this, &world = world_.get()](RectF const& bounds) -> std::expected<bool, StarException> {
         auto objects = world.entity_query(bounds, entity_type_filter<Object>());
         if (!objects)
             return std::unexpected(std::move(objects.error()));
@@ -1937,7 +1893,10 @@ PathController::validate_edge_(ActorMovementController& movementController,
         }
         return opened;
     };
-    auto poly = movementController.collision_poly();
+    // The navigation lease pins this workspace across door callbacks. A nested
+    // replacement gets its own controller instead of touching the borrowed poly.
+    auto& poly = collisionScratch_;
+    poly = movementController.collision_poly();
     poly.translate(edge.target.position);
     auto worldCollision = world_.get().poly_collision(poly);
     if (!worldCollision)
@@ -1961,11 +1920,16 @@ PathController::validate_edge_(ActorMovementController& movementController,
             return std::unexpected(std::move(solid.error()));
         if (*solid)
             return false;
-        auto opened = openDoors(poly.bounding_box());
-        if (!opened)
-            return std::unexpected(std::move(opened.error()));
-        if (!*opened)
-            return false;
+        if (!openingDoor) {
+            auto opened = openDoors(poly.bounding_box());
+            if (!opened)
+                return std::unexpected(std::move(opened.error()));
+            if (!*opened)
+                return false;
+            openingDoor = true;
+        }
+    } else {
+        openingDoor = false;
     }
     auto inLiquid = [&movementController, &world = world_.get()](
                         Vec2F const& position) -> std::expected<bool, StarException> {

@@ -997,6 +997,63 @@ const GameTestRegistration MOVING_PLATFORM_DETACHMENT(
                                   rider.y_velocity()));
     });
 
+const GameTestRegistration CONTACT_BATCH_REQUERY(
+    "MovementController", "ContactBatchRechecksAfterCorrectionAndCategoryChange",
+    [](GameTest& fixture) {
+        auto& root = fixture.root();
+        auto storage = File::ephemeral_file(root.random());
+        ASSERT_TRUE(storage);
+        auto world = WorldServer::create(root, Vec2U(2048, 2048), std::move(*storage));
+        ASSERT_TRUE(world);
+        auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
+        ASSERT_TRUE((*world)->generate_region(RectI(1008, 1008, 1040, 1040)));
+        ASSERT_TRUE((*world)->set_dungeon_gravity(NO_DUNGEON_ID, 60));
+
+        // Four sorted lanes. The offset upper deck misses the initial pose by
+        // 1/16 tile but overlaps it once the low deck has pushed the rider up.
+        auto shapes = Json::parse(R"({
+            "low":{"collision":[[-1,-0.125],[1,-0.125],[1,0],[-1,0]]},
+            "upper":{"collision":[[0.25,0.4375],[3,0.4375],[3,0.5],[0.25,0.5]],
+                     "categoryWhitelist":["upper"]},
+            "left":{"collision":[[-3,0],[-2,0],[-2,1],[-3,1]]},
+            "right":{"collision":[[3,0],[4,0],[4,1],[3,1]]}
+        })");
+        ASSERT_TRUE(shapes);
+        auto deck = PhysicsObject::create(root, unanchored_physics_config(),
+                                          JsonObject{{"physicsCollisions", *shapes}});
+        ASSERT_TRUE(deck);
+        ASSERT_TRUE((*deck)->set_tile_position({1024, 1024}));
+        ASSERT_TRUE((*world)->add_entity(*deck));
+        auto remove = make_scope_exit(
+            [&] { EXPECT_TRUE((*world)->remove_entity((*deck)->entity_id(), false)); });
+
+        MovementParameters parameters;
+        parameters.collisionPoly = PolyF(RectF(-0.25f, -0.25f, 0.25f, 0.25f));
+        parameters.maxMovementPerStep = 0;
+        parameters.maximumCorrection = 4;
+        parameters.enableSurfaceSlopeCorrection = true;
+        parameters.gravityEnabled = true;
+        parameters.gravityMultiplier = 1;
+        parameters.frictionEnabled = false;
+        parameters.bounceFactor = 0;
+        auto rider = MovementController::create(root, parameters);
+        ASSERT_TRUE(rider);
+        (*rider)->init(**world);
+        auto release = make_scope_exit([&] { (*rider)->uninit(); });
+        for (bool upper : {true, false, true}) {
+            MovementParameters patch;
+            patch.physicsEffectCategories = StringSet{upper ? "upper" : "lower"};
+            ASSERT_TRUE((*rider)->apply_parameters(patch));
+            (*rider)->set_position({1024, 1024.375f});
+            (*rider)->set_velocity({30, -15});
+            auto tick = (*rider)->tick_master(1.f / 60);
+            ASSERT_TRUE(tick) << tick.error().what();
+            EXPECT_EQ((*rider)->position(), Vec2F(1024.5f, upper ? 1024.75f : 1024.25f));
+            EXPECT_TRUE((*rider)->on_ground());
+            EXPECT_FALSE((*rider)->is_collision_stuck());
+        }
+    });
+
 const GameTestRegistration FORCE_NARROW_PHASE(
     "MovementController", "ForceRegionNarrowPhaseAndOrder", [](GameTest& fixture) {
         auto storage = File::ephemeral_file(fixture.root().random());

@@ -1,7 +1,9 @@
 #include "gtest/gtest.h"
 
 import std;
+import star.actor_movement_controller;
 import star.algorithm;
+import star.anchorable_entity;
 import star.damage;
 import star.damage_manager;
 import star.damage_types;
@@ -29,6 +31,8 @@ import star.object_database;
 import star.message_types;
 import star.mixer;
 import star.net_packets;
+import star.npc;
+import star.npc_database;
 import star.particle;
 import star.physics_entity;
 import star.poly;
@@ -842,6 +846,126 @@ const GameTestRegistration ORDERED_BOUNDS_REFRESH(
         ASSERT_TRUE(map.update_by_type({}));
         probe(2047, false);
         probe(16, true);
+    });
+
+const GameTestRegistration ACTOR_PUBLICATION(
+    "EntityMap", "ActorCommitTracksLiveAnchorAndDoesNotOverwriteReplacement",
+    [](GameTest& fixture) {
+        struct Seat final : AnchorableEntity {
+            explicit Seat(Root& root) : Entity(root) {
+                point->position = {64, 1024};
+                point->direction = Direction::Right;
+                point->angle = 0;
+            }
+            EntityType entity_type() const override {
+                return EntityType::Stagehand;
+            }
+            Vec2F position() const override {
+                return point->position;
+            }
+            RectF meta_bound_box() const override {
+                return {-1, -1, 1, 1};
+            }
+            std::size_t anchor_count() const override {
+                return 1;
+            }
+            std::expected<std::shared_ptr<EntityAnchor const>, StarException>
+            anchor(std::size_t) const override {
+                return point;
+            }
+            std::shared_ptr<EntityAnchor> point = std::make_shared<EntityAnchor>();
+        };
+        struct Host final : TickEntity {
+            using TickEntity::TickEntity;
+            EntityType entity_type() const override {
+                return EntityType::Player;
+            }
+        };
+        auto world = damage_world(fixture.root());
+        ASSERT_TRUE(world);
+        auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
+        auto seat = std::make_shared<Seat>(fixture.root());
+        ASSERT_TRUE((*world)->add_entity(seat, 101));
+        auto npcs = fixture.root().content().get<NpcDatabase>();
+        ASSERT_TRUE(npcs);
+        auto variant = (*npcs)->generate_npc_variant("human", "villager", 1, 1234, JsonObject{});
+        ASSERT_TRUE(variant);
+        variant->scripts.clear();
+        auto npc = (*npcs)->create_npc(std::move(*variant));
+        ASSERT_TRUE(npc);
+        ASSERT_TRUE((*npc)->init(**world, 1, EntityMode::Master));
+        auto release = make_scope_exit([&] { EXPECT_TRUE((*npc)->uninit()); });
+        auto& controller = (*npc)->movement_controller();
+        ASSERT_TRUE(controller.set_anchor_state({seat->entity_id(), 0}));
+        Trace trace;
+        EntityMap map({2048, 2048}, 1, 2);
+        auto cleanup = make_scope_exit([&] {
+            for (auto id : map.entity_ids())
+                if (auto owner = map.remove_entity(id); owner != *npc)
+                    EXPECT_TRUE(owner->uninit());
+        });
+        ASSERT_TRUE(map.add_entity(*npc));
+        auto observer = std::make_shared<Host>(fixture.root(), trace, TeamType::Friendly);
+        ASSERT_TRUE(observer->init(**world, 2, EntityMode::Master));
+        ASSERT_TRUE(map.add_entity(observer));
+        auto probe = [&](float x, bool hit) {
+            auto hits = map.entity_query(RectF(x, 1024, x, 1024));
+            ASSERT_TRUE(hits);
+            EXPECT_EQ(hits->size(), hit ? 1u : 0u);
+            if (!hits->empty())
+                EXPECT_EQ(hits->front(), map.entity(1));
+        };
+        probe(2047, false);
+        probe(64, true);
+        std::pmr::vector<EntityHandle> removals;
+        EntityMap::MotionUpdate motion{1.f / 60,
+                                       fixture.root().simulation_batches(),
+                                       (*world)->geometry(),
+                                       {},
+                                       std::ref(removals)};
+        auto first = map.handle(1);
+        bool observed = false;
+        auto update = map.update_by_type(
+            [&](EntityHandle h, auto const&) -> std::expected<void, StarException> {
+                if (h == first) {
+                    // Moving the live anchor writes no position columns.
+                    seat->point->position = {0, 1024};
+                    probe(2047, false);
+                    probe(64, true);
+                } else {
+                    observed = true;
+                    probe(2047, true);
+                    probe(64, false);
+                }
+                return {};
+            },
+            motion);
+        ASSERT_TRUE(update) << update.error().what();
+        EXPECT_TRUE(observed);
+        ASSERT_TRUE(controller.reset_anchor_state());
+        ASSERT_TRUE(map.update_all_entities());
+        probe(2047, false);
+        probe(64, true);
+
+        auto replacement = std::make_shared<Host>(fixture.root(), trace, TeamType::Friendly);
+        replacement->center = {128, 1024};
+        ASSERT_TRUE(replacement->init(**world, 1, EntityMode::Master));
+        ASSERT_TRUE(map.update_by_type(
+            [&](EntityHandle h, auto const&) -> std::expected<void, StarException> {
+                if (h != first)
+                    return {};
+                EXPECT_EQ(map.remove_entity(h), *npc);
+                (*npc)->set_position({0, 1024});
+                return map.add_entity(replacement);
+            },
+            motion));
+        EXPECT_NE(map.handle(1), first);
+        probe(2047, false);
+        probe(128, true);
+        probe(132, false);
+        replacement->bounds = {-4, -4, 4, 4};
+        ASSERT_TRUE(map.update_by_type({}, motion));
+        probe(132, true);
     });
 
 const GameTestRegistration TRACKED_PUBLICATION(

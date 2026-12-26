@@ -151,12 +151,14 @@ struct MovementCollisionBenchmarkAccess {
     }
 
     static std::expected<Result, StarException>
-    move(Fixture const& fixture, List<Candidate>& candidates, SimulationBatches const& batches) {
+    move(Fixture const& fixture, List<Candidate>& candidates, SimulationBatches const& batches,
+         MovementController::CollisionWorkspace& workspace) {
         return MovementController::collision_move_(candidates, fixture.body, fixture.movement,
                                                    fixture.ignorePlatforms, fixture.slopeCorrection,
                                                    fixture.maximumCorrection,
                                                    fixture.maximumPlatformCorrection,
-                                                   fixture.body.center(), fixture.dt, batches);
+                                                   fixture.body.center(), fixture.dt, batches,
+                                                   workspace);
     }
 
     static std::string signature(Result const& result) {
@@ -379,7 +381,8 @@ struct MovementCollisionBenchmarkAccess {
         for (auto& working : candidates)
             working = fixture.candidates;
         auto referenceCandidates = fixture.candidates;
-        auto scalar = move(fixture, referenceCandidates, {});
+        MovementController::CollisionWorkspace workspace;
+        auto scalar = move(fixture, referenceCandidates, {}, workspace);
         if (!scalar)
             return session.fail(state, scalar.error());
         auto const& reference = *scalar;
@@ -436,7 +439,7 @@ struct MovementCollisionBenchmarkAccess {
                 working = fixture.candidates;
             state.ResumeTiming();
             for (std::size_t i = 0; i < BATCH_SIZE; ++i) {
-                auto moved = move(fixture, candidates[i], batches);
+                auto moved = move(fixture, candidates[i], batches, workspace);
                 if (!moved)
                     return session.fail(state, moved.error());
                 results[i] = *moved;

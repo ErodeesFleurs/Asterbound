@@ -24,6 +24,7 @@ import star.poly;
 import star.rect;
 import star.root;
 import star.simulation_batches;
+import star.string;
 import star.tile_modification;
 import star.vector;
 import star.world_lua_bindings;
@@ -41,8 +42,9 @@ concept platform_world_callback =
                  void>;
 
 template <platform_world_callback Callback>
-void with_platform_world(GameTest& fixture, Callback callback) {
-    auto& root = fixture.root();
+void with_platform_world(GameTest& fixture, Callback callback,
+                         std::optional<std::reference_wrapper<Root>> owner = {}) {
+    auto& root = owner ? owner->get() : fixture.root();
     auto storage = File::ephemeral_file(root.random());
     ASSERT_TRUE(storage) << storage.error().what();
     auto created = WorldServer::create(root, Vec2U(2048, 2048), std::move(*storage));
@@ -290,6 +292,16 @@ const GameTestRegistration NAVIGATION_QUEUE(
             queue.advance(batches, near);
             ASSERT_TRUE((*first)->result());
             EXPECT_EQ((*same)->result()->back().target.position, start + Vec2F(16, 0));
+            auto route = (*same)->shared_result();
+            ASSERT_TRUE(route);
+            auto extracted = (*first)->extract_result();
+            ASSERT_TRUE(extracted);
+            ASSERT_FALSE((*first)->result());
+            // A separate consumer can take and edit a result without invalidating
+            // the immutable edges already leased by an actor.
+            extracted->clear();
+            ASSERT_FALSE(route->empty());
+            EXPECT_EQ(route->back().target.position, start + Vec2F(16, 0));
             EXPECT_FALSE((*second)->result());
             queue.advance(batches, remote);
             queue.advance(batches, remote);
@@ -613,6 +625,136 @@ const GameTestRegistration PLATFORM_SEARCH_BUDGETS(
                     expect_same_path(*actual, *oracle);
                 }
             }
+        });
+    });
+
+const GameTestRegistration NAVIGATION_SLICE_LIQUID(
+    "PlatformerAStar", "SwimmingFrontierResamplesWaterAfterSlice", [](GameTest& fixture) {
+        with_platform_world(fixture, [](WorldServer& world, Vec2F origin,
+                                        ActorMovementParameters parameters) {
+            using namespace platformer_a_star;
+            parameters.gravityEnabled = false;
+            parameters.minimumLiquidPercentage = 0.5f;
+            Vec2F start = origin + Vec2F(-10, 8.25f);
+            Vec2F goal = start + Vec2F(2, 0);
+            auto fill = [&](float level) {
+                for (int x = -1; x <= 2; ++x)
+                    ASSERT_TRUE(
+                        world.set_liquid(Vec2I(start) + Vec2I(x, 0), LiquidId(1), level, 1.0f));
+            };
+            fill(0.75f);
+            Parameters policy;
+            policy.swimCost = 1.0f;
+            auto finder = PathFinder::create(world, start, goal, parameters, policy);
+            ASSERT_TRUE(finder) << finder.error().what();
+            auto first = (*finder)->explore(1);
+            ASSERT_TRUE(first) << first.error().what();
+            ASSERT_FALSE(first->has_value());
+
+            // Swimming already inspected the liquid at the next node before
+            // enqueuing it. Its own expansion must see the new level.
+            fill(0.1f);
+            auto rest = (*finder)->explore();
+            ASSERT_TRUE(rest) << rest.error().what();
+            ASSERT_EQ(*rest, true);
+            auto const& path = (*finder)->result();
+            ASSERT_TRUE(path);
+            ASSERT_EQ(path->size(), 2u);
+            EXPECT_EQ(path->front().action, Action::Swim);
+            EXPECT_EQ(path->back().action, Action::Fly);
+            EXPECT_EQ(path->back().target.position, goal);
+        });
+    });
+
+const GameTestRegistration ACTOR_SHARED_NAVIGATION(
+    "PathController", "QueuedActorsShareBudgetButNotProgressOrCancellation", [](GameTest& fixture) {
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto overlay = File::relative_to(*directory, "assets");
+        ASSERT_TRUE(File::create_directory(overlay));
+        ASSERT_TRUE(
+            write_test_assets(overlay,
+                              {{"_metadata", R"({"name":"actor_navigation"})"},
+                               {"worldserver.config.patch",
+                                R"([{"op":"add","path":"/navigationNodesPerTick","value":4}])"}}));
+        auto owner = create_private_overlay_root(fixture.root_settings(), *directory, overlay);
+        ASSERT_TRUE(owner) << owner.error().what();
+        auto& root = **owner;
+        with_platform_world(
+            fixture,
+            [&](WorldServer& world, Vec2F origin, ActorMovementParameters parameters) {
+                parameters.gravityEnabled = false;
+                parameters.pathExploreRate = 4;
+                auto first = ActorMovementController::create(root, parameters);
+                auto second = ActorMovementController::create(root, parameters);
+                ASSERT_TRUE(first && second);
+                auto& a = **first;
+                auto& b = **second;
+                a.init(world);
+                b.init(world);
+                auto uninit = make_scope_exit([&] {
+                    a.uninit();
+                    b.uninit();
+                });
+                auto start = origin + Vec2F(-7, 8.25f);
+                auto goal = start + Vec2F(3, 0);
+                a.set_position(start);
+                b.set_position(start);
+                auto request = [&](ActorMovementController& actor) {
+                    auto status = actor.control_path_move(goal);
+                    ASSERT_TRUE(status) << status.error().what();
+                    EXPECT_FALSE(status->has_value());
+                };
+                request(a);
+                request(b);
+                ASSERT_TRUE(a.pathfinding() && b.pathfinding());
+                auto queue = world.navigation_queue();
+                ASSERT_TRUE(queue);
+                queue->get().advance(
+                    root.simulation_batches());  // Exactly one four-candidate slice.
+                request(a);
+                request(b);
+                ASSERT_FALSE(a.pathfinding());
+                ASSERT_FALSE(b.pathfinding());
+                ASSERT_TRUE(a.tick_master(0.0625f));
+                request(a);
+                ASSERT_TRUE(a.tick_master(0.0625f));
+                EXPECT_EQ(a.position(), start + Vec2F(0.5f, 0));
+                ASSERT_TRUE(b.tick_master(0.0625f));
+                EXPECT_EQ(b.position(), start);
+                a.clear_controls();
+                request(b);
+                ASSERT_TRUE(b.tick_master(0.0625f));
+                EXPECT_EQ(b.position(), start + Vec2F(0.5f, 0));
+                EXPECT_FALSE(queue->get().pending());
+            },
+            std::ref(root));
+    });
+
+const GameTestRegistration ACTOR_EDITED_ROUTE(
+    "PathController", "TerrainEditInvalidatesAnAlreadyAcceptedEdge", [](GameTest& fixture) {
+        with_platform_world(fixture, [&](WorldServer& world, Vec2F origin,
+                                         ActorMovementParameters parameters) {
+            parameters.gravityEnabled = false;
+            auto created = ActorMovementController::create(fixture.root(), parameters);
+            ASSERT_TRUE(created) << created.error().what();
+            auto& actor = **created;
+            actor.init(world);
+            auto uninit = make_scope_exit([&] { actor.uninit(); });
+            auto start = origin + Vec2F(-7, 6.25f);
+            actor.set_position(start);
+            PathController controller(world);
+            ASSERT_TRUE(controller.find_path(actor, start - Vec2F(0, 3)));
+            ASSERT_EQ(controller.current_action(), platformer_a_star::Action::Fly);
+            ASSERT_TRUE(controller.move(actor, parameters, actor.base_modifiers(), false, 0.0625f));
+            ASSERT_TRUE(place_ledge(fixture.root(), world, origin, TileCollisionOverride::Block));
+            auto progress =
+                controller.move(actor, parameters, actor.base_modifiers(), false, 0.0625f);
+            ASSERT_TRUE(progress) << progress.error().what();
+            EXPECT_FALSE(progress->has_value());
+            EXPECT_FALSE(controller.current_action());
+            EXPECT_FALSE(controller.target_position());
+            EXPECT_EQ(actor.position(), start);
         });
     });
 
