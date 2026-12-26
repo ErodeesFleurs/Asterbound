@@ -268,9 +268,11 @@ public:
     std::expected<void, StarException> frame_presented() override {
         if (!initialSize_) {
             initialSize_ = renderer()->screen_size();
-            if (auto changed = app_controller()->set_fullscreen_window(*initialSize_); !changed)
+            if (auto changed = app_controller()->set_window_mode(WindowMode::Fullscreen, *initialSize_);
+                !changed)
                 return changed;
-            if (auto restored = app_controller()->set_normal_window(*initialSize_); !restored)
+            if (auto restored = app_controller()->set_window_mode(WindowMode::Normal, *initialSize_);
+                !restored)
                 return restored;
             // The owner has not processed queued resize events between requests.
             // The next draw must already use the windowed viewport.
@@ -295,6 +297,88 @@ const GameTestRegistration RESTORE_VIEWPORT(
             [&](bool& completed) {
                 return std::make_unique<RestoreWindowApplication>(fixture.root().logger(),
                                                                   completed);
+            },
+            "dummy");
+    });
+
+class WindowRecoveryApplication final : public Application {
+public:
+    WindowRecoveryApplication(Logger& logger, bool& completed)
+        : logger_(logger), completed_(completed) {}
+    Logger& logger() const override {
+        return logger_;
+    }
+
+    std::expected<void, StarException> window_changed(WindowMode mode, Vec2U size) override {
+        mode_ = mode;
+        size_ = size;
+        return {};
+    }
+
+    std::expected<void, StarException> application_init() override {
+        auto modes = app_controller()->fullscreen_modes();
+        desktop_ = modes.desktop;
+        EXPECT_NE(desktop_, Vec2U{});
+        EXPECT_NE(std::ranges::find(modes.resolutions, desktop_), modes.resolutions.end());
+        // An old monitor's resolution cannot be matched by the isolated X server.
+        return app_controller()->set_window_mode(WindowMode::Fullscreen, {32768, 16384},
+                                                 WindowTransition::Startup);
+    }
+
+    std::expected<void, StarException> frame_presented() override {
+        auto const& controller = app_controller();
+        if (frame_++ == 0) {
+            EXPECT_EQ(mode_, WindowMode::Fullscreen);
+            EXPECT_EQ(size_, desktop_);
+            EXPECT_EQ(renderer()->screen_size(), desktop_);
+            auto rejected = controller->set_window_mode(WindowMode::Fullscreen, {32768, 16384});
+            EXPECT_FALSE(rejected);
+            if (!rejected)
+                EXPECT_TRUE(rejected.error().is<WindowModeRejected>());
+            EXPECT_EQ(mode_, WindowMode::Fullscreen);
+            EXPECT_EQ(size_, desktop_);
+            if (auto result = controller->set_window_mode(WindowMode::Borderless); !result)
+                return result;
+            EXPECT_EQ(mode_, WindowMode::Borderless);
+            for (int i = 0; i < 3; ++i) {
+                if (auto result = controller->set_window_mode(WindowMode::Normal, {960, 540}); !result)
+                    return result;
+                EXPECT_EQ(mode_, WindowMode::Normal);
+                EXPECT_EQ(size_, Vec2U(960, 540));
+                if (auto result = controller->set_window_mode(WindowMode::Fullscreen, desktop_); !result)
+                    return result;
+                EXPECT_EQ(mode_, WindowMode::Fullscreen);
+            }
+        } else {
+            EXPECT_EQ(mode_, WindowMode::Fullscreen);
+            EXPECT_EQ(size_, desktop_);
+            EXPECT_EQ(renderer()->screen_size(), desktop_);
+            if (auto result = controller->set_window_mode(WindowMode::Normal, {960, 540}); !result)
+                return result;
+            auto rejected = controller->set_window_mode(WindowMode::Fullscreen, {0, 0});
+            EXPECT_FALSE(rejected);
+            EXPECT_EQ(mode_, WindowMode::Normal);
+            EXPECT_EQ(renderer()->screen_size(), Vec2U(960, 540));
+            completed_ = true;
+            controller->quit();
+        }
+        return {};
+    }
+private:
+    Logger& logger_;
+    bool& completed_;
+    unsigned frame_ = 0;
+    WindowMode mode_ = WindowMode::Normal;
+    Vec2U desktop_{};
+    Vec2U size_{};
+};
+
+const GameTestRegistration WINDOW_RECOVERY(
+    "ApplicationPacing", "RecoversStaleFullscreenAndPreservesInteractiveMode",
+    [](GameTest& fixture) {
+        run_surface_application(
+            [&](bool& completed) {
+                return std::make_unique<WindowRecoveryApplication>(fixture.root().logger(), completed);
             },
             "dummy");
     });

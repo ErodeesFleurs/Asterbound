@@ -26,6 +26,20 @@ struct AudioFormat {
 
 enum class StandaloneUpdateState { Unsupported, Ready, Preparing, Cancelling, Failed, Restarting };
 
+struct WindowModeRejectedTag {
+    static constexpr std::string_view name() {
+        return "WindowModeRejected";
+    }
+};
+using WindowModeRejected = StarError<WindowModeRejectedTag, ApplicationException>;
+
+enum class WindowTransition { Interactive, Startup };
+
+struct FullscreenModes {
+    Vec2U desktop{};
+    std::vector<Vec2U> resolutions;
+};
+
 // Window size defaults to 800x600, fixed updates to 60hz, rendering to uncapped,
 // maximized and fullscreen are false, vsync is on, the cursor is visible, and
 // audio and text input are disabled.
@@ -50,12 +64,12 @@ public:
     virtual void set_max_frame_skip(unsigned maxFrameSkip) = 0;
 
     virtual void set_application_title(String title) = 0;
+    [[nodiscard]] virtual FullscreenModes fullscreen_modes() = 0;
+    // Publish the settled native mode through window_changed. Only WindowModeRejected
+    // guarantees a usable window after an interactive failure.
     [[nodiscard]] virtual std::expected<void, StarException>
-    set_fullscreen_window(Vec2U fullScreenResolution) = 0;
-    [[nodiscard]] virtual std::expected<void, StarException>
-    set_normal_window(Vec2U windowSize) = 0;
-    virtual void set_maximized_window() = 0;
-    [[nodiscard]] virtual std::expected<void, StarException> set_borderless_window() = 0;
+    set_window_mode(WindowMode mode, Vec2U size = {},
+                    WindowTransition transition = WindowTransition::Interactive) = 0;
 #ifdef STAR_SYSTEM_WINDOWS
     virtual void set_borderless_workaround(bool active) = 0;
 #endif
@@ -123,4 +137,7 @@ export namespace Star {
 using ::Star::ApplicationController;
 using ::Star::AudioFormat;
 using ::Star::StandaloneUpdateState;
+using ::Star::FullscreenModes;
+using ::Star::WindowModeRejected;
+using ::Star::WindowTransition;
 }  // namespace Star

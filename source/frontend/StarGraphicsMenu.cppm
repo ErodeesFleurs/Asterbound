@@ -87,11 +87,13 @@ private:
     update_output_slider_(String const& name, String const& key, List<double> const& values);
 
     [[nodiscard]] std::expected<void, StarException> apply_();
+    [[nodiscard]] std::expected<void, StarException> refresh_window_settings_(Json const& settings);
     [[nodiscard]] std::expected<void, StarException> apply_window_settings_();
 
     [[nodiscard]] std::expected<void, StarException> display_shaders_();
 
-    List<Vec2U> resList_;
+    std::vector<Vec2U> resList_;
+    bool resolutionEdited_ = false;
     List<float> interfaceScaleList_;
     List<float> zoomList_;
     List<float> cameraSpeedList_;

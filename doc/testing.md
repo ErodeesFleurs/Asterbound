@@ -96,13 +96,14 @@ python3 scripts/ci/smoke-client-startup.py dist/asterbound
 ```
 
 On Windows use `python` and `dist/asterbound.exe`. For Linux GUI tests install
-Xvfb, a Vulkan driver and the Khronos validation layer:
+Xvfb, a Vulkan driver and the Khronos validation layer. The frontend tests also
+need Openbox to acknowledge real fullscreen and window restore requests:
 
 ```sh
 python3 scripts/ci/linux/with-test-display.py \
   ctest --test-dir build/linux-release -L '^IsolatedDisplay$' --output-on-failure
 ASTERBOUND_ASSETS=/absolute/path/to/Starbound/assets \
-  python3 scripts/ci/linux/with-test-display.py \
+  python3 scripts/ci/linux/with-test-display.py --openbox \
   ctest --test-dir build/linux-release -L '^Frontend$' --output-on-failure
 ```
 

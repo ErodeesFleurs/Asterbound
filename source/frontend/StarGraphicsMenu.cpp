@@ -260,18 +260,19 @@ std::expected<void, StarException> GraphicsMenu::init_(std::shared_ptr<UniverseC
                 return (*status)->set_text(Star::format("^red;{}^reset;", result.error().what()));
             return std::unexpected(std::move(result.error()));
         }
-        if (auto result = (*status)->set_text("Output settings applied."); !result)
-            return std::unexpected(std::move(result.error()));
-        return apply_window_settings_();
+        if (auto result = apply_window_settings_(); !result) {
+            if (result.error().is<WindowModeRejected>())
+                return (*status)->set_text("^red;Display mode unavailable. Try borderless or another resolution.^reset;");
+            return result;
+        }
+        return (*status)->set_text("Output settings applied.");
     });
     reader.register_callback("resSlider", [this](Widget&) -> std::expected<void, StarException> {
         auto slider = require_child<SliderBarWidget>("resSlider");
         if (!slider)
             return std::unexpected(std::move(slider.error()));
-        auto resolution = resList_.at((*slider)->val());
-        if (!resolution)
-            return std::unexpected(std::move(resolution.error()));
-        localChanges_.set("fullscreenResolution", json_from_vec2u(resolution->get()));
+        localChanges_.set("fullscreenResolution", json_from_vec2u(resList_.at((*slider)->val())));
+        resolutionEdited_ = true;
         return sync_gui_();
     });
     // Resolution and interface scale remain staged until the menu is accepted.
@@ -423,7 +424,6 @@ std::expected<void, StarException> GraphicsMenu::init_(std::shared_ptr<UniverseC
                                                               required("paneLayout", layout),
                                                               required("interfaceScaleList",
                                                                        interfaceScaleList_),
-                                                              required("resolutionList", resList_),
                                                               required("zoomList", zoomList_),
                                                               required("cameraSpeedList",
                                                                        cameraSpeedList_),
@@ -448,14 +448,12 @@ std::expected<void, StarException> GraphicsMenu::init_(std::shared_ptr<UniverseC
         !std::is_sorted(renderFpsPresets_.begin(), renderFpsPresets_.end()))
         return std::unexpected(GuiException(
             "Graphics menu render FPS presets must be sorted and begin with unlimited (0)"));
-    if (interfaceScaleList_.empty() || resList_.empty() || zoomList_.empty() ||
-        cameraSpeedList_.empty())
+    if (interfaceScaleList_.empty() || zoomList_.empty() || cameraSpeedList_.empty())
         return std::unexpected(GuiException("Graphics menu slider value lists must not be empty"));
     if (auto result = reader.construct(layout, *this); !result)
         return std::unexpected(std::move(result.error()));
     for (auto const& [name, count] :
          {std::pair{std::string_view("interfaceScaleSlider"), interfaceScaleList_.size()},
-          std::pair{std::string_view("resSlider"), resList_.size()},
           std::pair{std::string_view("zoomSlider"), zoomList_.size()},
           std::pair{std::string_view("cameraSpeedSlider"), cameraSpeedList_.size()}}) {
         auto slider = require_child<SliderBarWidget>(name);
@@ -495,42 +493,31 @@ std::expected<void, StarException> GraphicsMenu::dismissed() {
 }
 
 std::expected<void, StarException> GraphicsMenu::toggle_fullscreen() {
-    auto fullscreenSetting = localChanges_.get("fullscreen");
-    if (!fullscreenSetting)
-        return std::unexpected(std::move(fullscreenSetting.error()));
-    auto fullscreen = fullscreenSetting->get().as<bool>();
-    if (!fullscreen)
-        return std::unexpected(std::move(fullscreen.error()));
-    auto borderlessSetting = localChanges_.get("borderless");
-    if (!borderlessSetting)
-        return std::unexpected(std::move(borderlessSetting.error()));
-    auto borderless = borderlessSetting->get().as<bool>();
-    if (!borderless)
-        return std::unexpected(std::move(borderless.error()));
     auto config = context().root().configuration();
     if (!config)
         return std::unexpected(std::move(config.error()));
-    localChanges_.set("fullscreen", !(*fullscreen || *borderless));
-    if (auto result = (*config)->set("fullscreen", !(*fullscreen || *borderless)); !result)
-        return std::unexpected(std::move(result.error()));
+    // F11 must not apply a cancelled or still-open menu's staged window settings.
+    auto settings = (*config)->current_configuration();
+    if (auto refreshed = refresh_window_settings_(settings); !refreshed)
+        return refreshed;
+    auto fullscreen = settings.get<bool>("fullscreen");
+    auto borderless = settings.get<bool>("borderless");
+    if (!fullscreen)
+        return std::unexpected(std::move(fullscreen.error()));
+    if (!borderless)
+        return std::unexpected(std::move(borderless.error()));
+    localChanges_.set("fullscreen", !*fullscreen && !*borderless);
     localChanges_.set("borderless", false);
-    if (auto result = (*config)->set("borderless", false); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = apply_window_settings_(); !result)
-        return std::unexpected(std::move(result.error()));
-    return sync_gui_();
+    return apply_window_settings_();
 }
 
-StringList const GraphicsMenu::CONFIG_KEYS = {"fullscreenResolution",
-                                              "interfaceScale",
+StringList const GraphicsMenu::CONFIG_KEYS = {"interfaceScale",
                                               "zoomLevel",
                                               "cameraSpeedFactor",
                                               "renderFpsLimit",
                                               "vsync",
                                               "speechBubbles",
                                               "interactiveHighlight",
-                                              "fullscreen",
-                                              "borderless",
                                               "limitTextureAtlasSize",
                                               "useMultiTexturing",
                                               "antiAliasing",
@@ -554,6 +541,8 @@ std::expected<void, StarException> GraphicsMenu::init_config_() {
             return std::unexpected(std::move(value.error()));
         localChanges_.set(key, std::move(*value));
     }
+    if (auto refreshed = refresh_window_settings_(settings); !refreshed)
+        return refreshed;
     // Use the same last-good values as the running client. Observe a copy so
     // opening a menu between ticks cannot consume a runtime change or warning.
     auto preferences = context().render_preferences();
@@ -661,18 +650,11 @@ std::expected<void, StarException> GraphicsMenu::sync_gui_() {
     auto resSlider = require_child<SliderBarWidget>("resSlider");
     if (!resSlider)
         return std::unexpected(std::move(resSlider.error()));
-    auto resIt =
-        std::lower_bound(resList_.begin(), resList_.end(), *resolution,
-                         [](Vec2U const& a, Vec2U const& b) { return a[0] * a[1] < b[0] * b[1]; });
-    if (resIt != resList_.end()) {
-        std::size_t index = std::min<std::size_t>(resIt - resList_.begin(), resList_.size() - 1);
-        if (auto result = (*resSlider)->set_val(index, false); !result)
-            return std::unexpected(std::move(result.error()));
-    } else if (auto result = (*resSlider)->set_val(resList_.size() - 1, false); !result) {
+    auto resIt = std::ranges::find(resList_, *resolution);
+    if (auto result = (*resSlider)->set_val(resIt - resList_.begin(), false); !result)
         return std::unexpected(std::move(result.error()));
-    }
-    if (auto result = setRequiredLabel("resValueLabel",
-                                       Star::format("{}x{}", (*resolution)[0], (*resolution)[1]));
+    if (auto result = setRequiredLabel("resValueLabel", resList_.empty() ? String("Unavailable")
+                                       : Star::format("{}x{}", (*resolution)[0], (*resolution)[1]));
         !result)
         return std::unexpected(std::move(result.error()));
 
@@ -801,6 +783,8 @@ std::expected<void, StarException> GraphicsMenu::sync_gui_() {
         if (!checked)
             return std::unexpected(std::move(checked.error()));
         (*button)->set_checked(*checked);
+        if (key == "fullscreen")
+            (*button)->set_enabled(*checked || !resList_.empty());
     }
     auto optics = localConfig.get<bool>("enhancedLighting");
     if (!optics)
@@ -881,6 +865,9 @@ std::expected<void, StarException> GraphicsMenu::apply_() {
         return std::unexpected(std::move(result.error()));
     context().render_preferences().outputNotice.clear();
     for (auto const& [key, value] : localChanges_) {
+        // Only publish window settings after SDL has confirmed the transition.
+        if (key == "fullscreen" || key == "borderless" || key == "fullscreenResolution")
+            continue;
         if (auto result = (*configuration)->set(key, value); !result)
             return std::unexpected(std::move(result.error()));
     }
@@ -897,50 +884,76 @@ std::expected<void, StarException> GraphicsMenu::display_shaders_() {
     return paneManager_->get().display_pane(PaneLayer::ModalWindow, shadersMenu_);
 }
 
+std::expected<void, StarException> GraphicsMenu::refresh_window_settings_(Json const& settings) {
+    for (std::string_view key : {"fullscreen", "borderless"}) {
+        auto value = settings.get<bool>(key);
+        if (!value)
+            return std::unexpected(std::move(value.error()));
+        localChanges_.set(key, *value);
+    }
+    auto resolution = settings.get("fullscreenResolution", {}).and_then(json_decode<Vec2U>);
+    if (!resolution)
+        return std::unexpected(std::move(resolution.error()));
+    auto const& controller = context().application_controller();
+    auto modes = controller ? controller->fullscreen_modes() : FullscreenModes{};
+    resList_ = std::move(modes.resolutions);
+    if (!resList_.empty() && std::ranges::find(resList_, *resolution) == resList_.end()) {
+        *resolution = std::ranges::find(resList_, modes.desktop) != resList_.end()
+                          ? modes.desktop : resList_.back();
+    }
+    resolutionEdited_ = false;
+    localChanges_.set("fullscreenResolution", json_from_vec2u(*resolution));
+    auto slider = require_child<SliderBarWidget>("resSlider");
+    if (!slider)
+        return std::unexpected(std::move(slider.error()));
+    (*slider)->set_enabled(resList_.size() > 1);
+    return (*slider)->set_range(0, resList_.empty() ? 0 : resList_.size() - 1, 1);
+}
+
 std::expected<void, StarException> GraphicsMenu::apply_window_settings_() {
     auto configuration = context().root().configuration();
     if (!configuration)
         return std::unexpected(std::move(configuration.error()));
     auto settings = (*configuration)->current_configuration();
-    auto getBool = [&](String const& key) -> std::expected<bool, StarException> {
-        auto value = settings.get(key, {});
-        if (!value)
-            return std::unexpected(std::move(value.error()));
-        return value->as<bool>();
-    };
-    auto appController = context().application_controller();
-    auto fullscreen = getBool("fullscreen");
+    Json staged(localChanges_);
+    auto fullscreen = staged.get<bool>("fullscreen");
+    auto borderless = staged.get<bool>("borderless");
+    auto maximized = settings.get<bool>("maximized", false);
     if (!fullscreen)
         return std::unexpected(std::move(fullscreen.error()));
-    if (*fullscreen) {
-        auto value = settings.get("fullscreenResolution", {});
-        if (!value)
-            return std::unexpected(std::move(value.error()));
-        auto resolution = value->as<Vec2U>();
-        if (!resolution)
-            return std::unexpected(std::move(resolution.error()));
-        return appController->set_fullscreen_window(*resolution);
-    }
-    auto borderless = getBool("borderless");
     if (!borderless)
         return std::unexpected(std::move(borderless.error()));
-    if (*borderless)
-        return appController->set_borderless_window();
-    auto maximized = getBool("maximized");
     if (!maximized)
         return std::unexpected(std::move(maximized.error()));
-    if (*maximized) {
-        appController->set_maximized_window();
-    } else {
-        auto value = settings.get("windowedResolution", {});
-        if (!value)
-            return std::unexpected(std::move(value.error()));
-        auto resolution = value->as<Vec2U>();
+    auto mode = *fullscreen ? WindowMode::Fullscreen
+                : *borderless ? WindowMode::Borderless
+                : *maximized  ? WindowMode::Maximized
+                              : WindowMode::Normal;
+    Vec2U size{};
+    if (mode == WindowMode::Fullscreen || mode == WindowMode::Normal) {
+        auto resolution = (*fullscreen ? staged.get("fullscreenResolution", {})
+                                       : settings.get("windowedResolution", {})).and_then(json_decode<Vec2U>);
         if (!resolution)
             return std::unexpected(std::move(resolution.error()));
-        return appController->set_normal_window(*resolution);
+        size = *resolution;
     }
-    return {};
+    auto changed = context().application_controller()->set_window_mode(mode, size);
+    if (!changed && !changed.error().is<WindowModeRejected>())
+        return changed;
+    // window_changed owns the active mode. A windowed user may also explicitly
+    // select a resolution for the next fullscreen transition.
+    if (changed && !*fullscreen && resolutionEdited_) {
+        auto value = staged.get("fullscreenResolution", {});
+        if (!value)
+            return std::unexpected(std::move(value.error()));
+        if (auto saved = (*configuration)->set("fullscreenResolution", *value); !saved)
+            return saved;
+    }
+    if (auto refreshed = refresh_window_settings_((*configuration)->current_configuration()); !refreshed)
+        return refreshed;
+    if (auto synced = sync_gui_(); !synced)
+        return synced;
+    return changed;
 }
 
 }  // namespace Star

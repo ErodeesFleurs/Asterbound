@@ -3,10 +3,12 @@
 
 import os
 import select
+import shlex
 import signal
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 
@@ -66,6 +68,7 @@ def run(command, root):
         env=env,
         stdout=subprocess.PIPE,
     )
+    manager = None
     assert server.stdout is not None
     try:
         if not select.select([server.stdout], [], [], 30)[0]:
@@ -77,6 +80,19 @@ def run(command, root):
         lease = root / "display"
         lease.write_text(display + "\n", encoding="ascii")
         env.update(DISPLAY=display, ASTERBOUND_RENDER_TEST_DISPLAY=str(lease))
+        # Xvfb alone cannot acknowledge SDL's EWMH fullscreen requests.
+        if command[0] == "--openbox":
+            command = command[1:]
+            ready = root / "manager-ready"
+            manager = subprocess.Popen(
+                ["openbox", "--sm-disable", "--startup", f"touch {shlex.quote(str(ready))}"],
+                env=env,
+            )
+            deadline = time.monotonic() + 10
+            while not ready.exists():
+                if manager.poll() is not None or time.monotonic() >= deadline:
+                    raise SystemExit("Openbox did not start on the private display")
+                time.sleep(0.02)
         # The host Xvfb is already running. Load the project's software drivers
         # only into the test process and its children (including SDL re-execs).
         if mesa := env.get("ASTERBOUND_MESA_LIB"):
@@ -97,14 +113,17 @@ def run(command, root):
         result = subprocess.run(command, env=env, check=False).returncode
         return result if result >= 0 else 128 - result
     finally:
+        if manager is not None:
+            manager.terminate()
+            manager.wait()
         server.stdout.close()
         server.terminate()
         server.wait()
 
 
 if __name__ == "__main__":
-    if len(sys.argv) < 2:
-        sys.exit("usage: with-test-display.py COMMAND [ARG ...]")
+    if len(sys.argv) < 2 or sys.argv[1:] == ["--openbox"]:
+        sys.exit("usage: with-test-display.py [--openbox] COMMAND [ARG ...]")
 
     def terminate(signum, _frame):
         raise SystemExit(128 + signum)

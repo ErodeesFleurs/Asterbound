@@ -74,7 +74,8 @@ public:
     [[nodiscard]] std::expected<void, StarException>
     initialize_renderer(std::shared_ptr<Renderer> renderer);
 
-    // Called when the window mode or size is changed.
+    // The size is the exclusive display mode or the window size in SDL coordinates,
+    // not the drawable pixel extent used by the renderer.
     [[nodiscard]] virtual std::expected<void, StarException> window_changed(WindowMode windowMode,
                                                                             Vec2U screenSize);
     [[nodiscard]] virtual std::expected<void, StarException> window_focus_lost() {

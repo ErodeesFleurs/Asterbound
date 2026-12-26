@@ -525,19 +525,14 @@ std::expected<void, StarException> ClientApplication::application_init() {
         return std::unexpected(std::move(workaround.error()));
     appController->set_borderless_workaround(*workaround);
 #endif
-    if (*fullscreen) {
-        auto changed = appController->set_fullscreen_window(*fullscreenSize);
-        if (!changed)
-            return std::unexpected(std::move(changed.error()));
-    } else if (*borderless) {
-        auto changed = appController->set_borderless_window();
-        if (!changed)
-            return std::unexpected(std::move(changed.error()));
-    } else if (*maximized) {
-        appController->set_maximized_window();
-    } else if (auto changed = appController->set_normal_window(*windowedSize); !changed) {
+    auto mode = *fullscreen ? WindowMode::Fullscreen
+                : *borderless ? WindowMode::Borderless
+                : *maximized  ? WindowMode::Maximized
+                              : WindowMode::Normal;
+    if (auto changed = appController->set_window_mode(mode, *fullscreen ? *fullscreenSize : *windowedSize,
+                                                       WindowTransition::Startup);
+        !changed)
         return std::unexpected(std::move(changed.error()));
-    }
     float updateRate = 1.0f / root_->timing().time_step();
     auto configuredRate = settings.get("updateRate", {});
     if (!configuredRate)

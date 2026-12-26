@@ -235,6 +235,15 @@ loader alone is not a driver. On Linux use SDL's X11 or Wayland window driver,
 not direct KMSDRM. On macOS the standalone package requires an external Vulkan
 loader and a compatible implementation such as MoltenVK.
 
+### Fullscreen recovery
+
+Graphics settings list the current display's exclusive fullscreen resolutions.
+If a saved fullscreen mode is unavailable at startup (for example after unplugging
+a monitor), the client tries the desktop resolution, then a borderless window,
+then an 800×600 window. The working mode is saved automatically. A rejected
+**Apply** or in-game **F11** switch restores the previous mode when possible
+and shows a notice. Use **Borderless** if the display offers no exclusive modes.
+
 ### Output color and HDR10
 
 Graphics settings stage output mode, scene exposure, HDR paper white and peak

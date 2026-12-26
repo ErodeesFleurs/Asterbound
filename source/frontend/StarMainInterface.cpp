@@ -1384,8 +1384,12 @@ std::expected<bool, StarException> MainInterface::handle_input_event(InputEvent 
                                 }
                                 return {};
                             }
-                        case InterfaceAction::InterfaceToggleFullscreen:
-                            return optionsMenu_->toggle_fullscreen();
+                        case InterfaceAction::InterfaceToggleFullscreen: {
+                            auto changed = optionsMenu_->toggle_fullscreen();
+                            if (!changed && changed.error().is<WindowModeRejected>())
+                                return queue_message("Fullscreen switch failed. Check Graphics settings.");
+                            return changed;
+                        }
                         case InterfaceAction::InterfaceReload:
                             if (auto reloaded = root.reload(); !reloaded)
                                 return std::unexpected(std::move(reloaded.error()));
