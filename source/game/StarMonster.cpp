@@ -1,5 +1,4 @@
 import star.output_proxy;
-import star.performance;
 import star.json;
 import star.json_fields;
 import star.json_extra;
@@ -147,8 +146,7 @@ std::expected<void, StarException> Monster::initialize_(std::optional<float> lev
     damageOnTouch_ = false;
     aggressive_ = false;
 
-    knockedOut_ = false;
-    knockoutTimer_ = 0.0;
+    life_.knockedOut.set(false);
 
     dropPool_ = variant.dropPoolConfig;
 
@@ -615,7 +613,7 @@ std::expected<String, StarException> Monster::description() const {
 }
 
 bool Monster::can_receive_hit() const {
-    return in_world() && !knockedOut_ && !statusController_->invulnerable();
+    return in_world() && !life_.knockedOut.get() && !statusController_->invulnerable();
 }
 
 std::expected<std::optional<HitType>, StarException>
@@ -899,11 +897,11 @@ std::expected<bool, StarException> Monster::should_die() {
 }
 
 std::expected<void, StarException> Monster::knockout() {
-    knockedOut_ = true;
+    life_.knockedOut.set(true);
     auto result113 = monsterVariant_.parameters.get<float>("knockoutTime", 1.0f);
     if (!result113)
         return std::unexpected(std::move(result113.error()));
-    knockoutTimer_ = std::move(*result113);
+    life_.remaining = *result113;
 
     damageOnTouch_ = false;
 
@@ -936,7 +934,7 @@ std::expected<void, StarException> Monster::knockout() {
 }
 
 std::expected<bool, StarException> Monster::should_destroy() const {
-    return knockedOut_ && knockoutTimer_ <= 0;
+    return life_.expired();
 }
 
 std::expected<void, StarException>
@@ -1077,67 +1075,8 @@ std::expected<void, StarException> Monster::damaged_other(DamageNotification con
     return {};
 }
 
-std::expected<void, StarException> Monster::decide_(float dt) {
-    networkedAnimator_->set_flipped((movementController_->facing_direction() == Direction::Left) !=
-                                    monsterVariant_.reversed);
-    if (knockedOut_) {
-        knockoutTimer_ -= dt;
-        return {};
-    }
-    std::optional<performance::Span> ai;
-    if (scriptComponent_.update_ready()) {
-        physicsForces_.set({});
-        if (performance::ENABLED)
-            ai.emplace(performance::Metric::MonsterAI);
-    }
-    auto script = recover_lua_script_error(scriptComponent_.update(scriptComponent_.update_dt(dt)));
-    if (!script)
-        return std::unexpected(std::move(script.error()));
-    return {};
-}
-
-std::expected<void, StarException> Monster::finish_master_(float dt) {
-    if (auto result = update_status_(dt); !result)
-        return result;
-    return animate_(dt);
-}
-
 std::expected<void, StarException> Monster::update(float dt, std::uint64_t) {
-    if (!in_world())
-        return {};
-    if (is_master())
-        return ActorSystem::tick_master(*this, *movementController_, statusController_->component(),
-                                        dt, [this] { return in_world(); });
-    movementController_->set_timestep(dt);
-    if (auto result = netGroup_.tick_net_interpolation(dt); !result)
-        return result;
-    if (auto result = statusController_->tick_slave(dt); !result)
-        return result;
-    if (auto result = update_status_(dt); !result)
-        return result;
-    if (auto result = movementController_->tick_slave(dt); !result)
-        return result;
-    return animate_(dt);
-}
-
-std::expected<void, StarException> Monster::animate_(float dt) {
-    auto currentWorld = world();
-    if (!currentWorld)
-        return std::unexpected(std::move(currentWorld.error()));
-    if (currentWorld->get().is_server())
-        return networkedAnimator_->update(dt, std::nullopt);
-
-    if (auto result = networkedAnimator_->update(dt, std::ref(networkedAnimatorDynamicTarget_));
-        !result)
-        return result;
-    networkedAnimatorDynamicTarget_.update_position(position());
-    auto animation = recover_lua_script_error(scriptedAnimator_.update());
-    if (!animation)
-        return std::unexpected(std::move(animation.error()));
-    auto& spatialLog = root().spatial_logger();
-    if (spatialLog.observed())
-        spatialLog.log_poly("world", movementController_->collision_body(), {255, 0, 0, 255});
-    return {};
+    return ActorSystem::update(*this, dt);
 }
 
 std::uint64_t Monster::presentation_epoch() const {
@@ -1294,17 +1233,6 @@ Vec2F Monster::absolute_position_(Vec2F relativePosition) const {
     if (auto rotation = movementController_->rotation(); rotation != 0)
         relativePosition = relativePosition.rotate(rotation);
     return position() + relativePosition;
-}
-
-std::expected<void, StarException> Monster::update_status_(float dt) {
-    if (effectEmitter_->needs_source_positions()) {
-        auto origin = position();
-        effectEmitter_->set_source_position("normal", origin);
-        effectEmitter_->set_source_position("mouth", origin + mouth_offset());
-        effectEmitter_->set_source_position("feet", origin + feet_offset());
-        effectEmitter_->set_direction(movementController_->facing_direction());
-    }
-    return effectEmitter_->tick(dt, *entity_mode());
 }
 
 std::expected<LuaCallbacks, StarException> Monster::make_monster_callbacks_() {
@@ -1588,7 +1516,7 @@ std::expected<void, StarException> Monster::setup_net_states_() {
     if (!result217)
         return std::unexpected(std::move(result217.error()));
 
-    auto result218 = netGroup_.add_net_element(knockedOutNetState_);
+    auto result218 = netGroup_.add_net_element(life_.knockedOut);
     if (!result218)
         return std::unexpected(std::move(result218.error()));
 
@@ -1676,7 +1604,6 @@ std::expected<void, StarException> Monster::set_net_states_() {
     monsterLevelNetState_.set(monsterLevel_);
     damageOnTouchNetState_.set(damageOnTouch_);
     aggressiveNetState_.set(aggressive());
-    knockedOutNetState_.set(knockedOut_);
     deathParticleBurstNetState_.set(deathParticleBurst_);
     deathSoundNetState_.set(deathSound_);
     activeSkillNameNetState_.set(activeSkillName_);
@@ -1690,7 +1617,6 @@ std::expected<void, StarException> Monster::get_net_states_(bool initial) {
     monsterLevel_ = monsterLevelNetState_.get();
     damageOnTouch_ = damageOnTouchNetState_.get();
     aggressive_ = aggressiveNetState_.get();
-    knockedOut_ = knockedOutNetState_.get();
     if (deathParticleBurstNetState_.pull_updated())
         deathParticleBurst_ = deathParticleBurstNetState_.get();
     if (deathSoundNetState_.pull_updated())

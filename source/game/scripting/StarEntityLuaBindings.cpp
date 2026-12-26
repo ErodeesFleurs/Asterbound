@@ -106,8 +106,8 @@ EntityId id(Entity const& entity);
                                                                  EntityId entityId);
 [[nodiscard]] std::expected<Vec2F, StarException> distance_to_entity(Entity const& entity,
                                                                      EntityId entityId);
-[[nodiscard]] std::expected<bool, StarException> entity_in_sight(Entity const& entity,
-                                                                 EntityId entityId);
+[[nodiscard]] std::expected<std::optional<bool>, StarException>
+target_sight(Entity const& entity, EntityId entityId, std::optional<double> range);
 }  // namespace Star::lua_bindings::entity_callbacks
 
 namespace Star {
@@ -148,12 +148,16 @@ lua_bindings::make_entity_callbacks(Entity const& entity) {
                                  });
         !registration)
         return std::unexpected(std::move(registration.error()));
-    if (auto registration = callbacks.register_callback_with_signature<
-                            bool, EntityId>("entityInSight",
-                                            [&entity](EntityId entityId) {
-                                                return entity_callbacks::entity_in_sight(entity,
-                                                                                         entityId);
-                                            });
+    if (auto registration = callbacks.register_callback("entityInSight", [&entity](EntityId id) {
+            return entity_callbacks::target_sight(entity, id, {}).transform(
+                [](std::optional<bool> visible) { return visible.value_or(false); });
+        });
+        !registration)
+        return std::unexpected(std::move(registration.error()));
+    if (auto registration =
+            callbacks.register_callback("targetSight", [&entity](EntityId id, double range) {
+                return entity_callbacks::target_sight(entity, id, range);
+            });
         !registration)
         return std::unexpected(std::move(registration.error()));
 
@@ -234,19 +238,27 @@ lua_bindings::entity_callbacks::distance_to_entity(Entity const& entity, EntityI
     return dist;
 }
 
-std::expected<bool, StarException>
-lua_bindings::entity_callbacks::entity_in_sight(Entity const& entity, EntityId entityId) {
+std::expected<std::optional<bool>, StarException>
+lua_bindings::entity_callbacks::target_sight(Entity const& entity, EntityId entityId,
+                                              std::optional<double> range) {
     performance::Span timing(performance::Metric::TargetValidation);
     auto world = entity.world();
     if (!world)
         return std::unexpected(std::move(world.error()));
-    if (auto target = world->get().entity(entityId)) {
-        auto collision = world->get().line_tile_collision(target->position(), entity.position());
-        if (!collision)
-            return std::unexpected(std::move(collision.error()));
-        return !*collision;
-    }
-    return false;
+    auto target = world->get().entity(entityId);
+    if (!target)
+        return {};
+
+    auto origin = entity.position();
+    auto position = target->position();
+    // Match world.magnitude(origin, position) compared to a Lua number. The
+    // visibility ray runs in the opposite direction, including at the seam.
+    if (range && world->get().geometry().diff(origin, position).magnitude() > *range)
+        return {};
+    auto collision = world->get().line_tile_collision(position, origin);
+    if (!collision)
+        return std::unexpected(std::move(collision.error()));
+    return !*collision;
 }
 
 }  // namespace Star

@@ -264,15 +264,11 @@ public:
     using Entity::set_unique_id;
 private:
     friend class ActorSystem;
-    [[nodiscard]] std::expected<void, StarException> decide_(float dt);
-    [[nodiscard]] std::expected<void, StarException> finish_master_(float dt);
-    [[nodiscard]] std::expected<void, StarException> animate_(float dt);
     [[nodiscard]] std::expected<void, StarException> initialize_(std::optional<float> level);
     [[nodiscard]] std::expected<void, StarException> load_state_(Json const& diskStore);
 
     [[nodiscard]] Vec2F absolute_position_(Vec2F relativePosition) const;
 
-    [[nodiscard]] std::expected<void, StarException> update_status_(float dt);
     [[nodiscard]] std::expected<LuaCallbacks, StarException> make_monster_callbacks_();
 
     [[nodiscard]] std::expected<void, StarException> add_chat_message_(String const& message,
@@ -327,8 +323,13 @@ private:
     bool damageOnTouch_;
     bool aggressive_;
 
-    bool knockedOut_;
-    double knockoutTimer_;
+    struct Lifecycle {
+        NetElementBool knockedOut;
+        double remaining{};
+        bool expired() const {
+            return knockedOut.get() && remaining <= 0;
+        }
+    } life_;
     String deathParticleBurst_;
     String deathSound_;
 
@@ -349,7 +350,6 @@ private:
     NetElementData<List<DamageSource>> damageSources_;
     NetElementData<Json> dropPoolNetState_;
     NetElementBool aggressiveNetState_;
-    NetElementBool knockedOutNetState_;
     NetElementString deathParticleBurstNetState_;
     NetElementString deathSoundNetState_;
     NetElementString activeSkillNameNetState_;

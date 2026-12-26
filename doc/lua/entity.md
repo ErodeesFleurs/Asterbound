@@ -48,6 +48,15 @@ Returns whether the provided entity is in line of sight of the current entity.
 
 ---
 
+#### `bool` or `nil` entity.targetSight(`EntityId` entityId, `double` range)
+
+Returns `nil` if the entity is missing or its position is farther than `range`
+tiles away, accounting for world wrap. At or inside the limit, returns the same
+`true` (visible) or `false` (obstructed) as `entity.entityInSight(entityId)`.
+This Asterbound function checks the live entity on every call, regardless of faction.
+
+---
+
 #### `Vec2F` entity.position()
 
 Returns the position of the current entity.

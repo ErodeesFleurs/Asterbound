@@ -1,5 +1,4 @@
 import star.inventory_types;
-import star.performance;
 import star.json_extra;
 import star.json;
 import star.json_codec;
@@ -73,7 +72,6 @@ import star.behavior_lua_bindings;
 import star.scripted_animator_lua_bindings;
 import star.config_lua_bindings;
 import star.status_controller_lua_bindings;
-import star.emote_processor;
 
 import star.songbook;
 import star.armor_wearer;
@@ -240,14 +238,13 @@ std::expected<void, StarException> Npc::initialize_() {
         return std::unexpected(std::move(result26.error()));
     effectEmitter_ = std::move(*result26);
 
-    hitDamageNotificationLimiter_ = 0;
     auto result27 = assets->json("/npcs/npc.config:hitDamageNotificationLimit");
     if (!result27)
         return std::unexpected(std::move(result27.error()));
     auto result28 = std::move(*result27).as<std::int64_t>();
     if (!result28)
         return std::unexpected(std::move(result28.error()));
-    hitDamageNotificationLimit_ = std::move(*result28);
+    reactions_.limit = *result28;
 
     blinkCooldownTimer_ = GameTimer();
 
@@ -896,11 +893,11 @@ Npc::apply_damage(DamageRequest const& damage) {
     if (!notifications)
         return std::unexpected(std::move(notifications.error()));
 
-    if (hitDamageNotificationLimiter_ < hitDamageNotificationLimit_) {
+    if (reactions_.pending < reactions_.limit) {
         if (auto response = ActorDamageResponse::prepare(*notifications)) {
             if (auto result = response->notify(scriptComponent_, damage); !result)
                 return std::unexpected(std::move(result.error()));
-            ++hitDamageNotificationLimiter_;
+            ++reactions_.pending;
         }
     }
 
@@ -990,168 +987,8 @@ std::expected<void, StarException> Npc::damaged_other(DamageNotification const& 
     return {};
 }
 
-std::expected<void, StarException> Npc::decide_(float dt) {
-    std::optional<performance::Span> ai;
-    if (performance::ENABLED && scriptComponent_.update_ready())
-        ai.emplace(performance::Metric::NpcAI);
-    auto updated =
-        recover_lua_script_error(scriptComponent_.update(scriptComponent_.update_dt(dt)));
-    if (!updated)
-        return std::unexpected(std::move(updated.error()));
-    return {};
-}
-
-std::expected<void, StarException> Npc::prepare_motion_() {
-    auto conflict = in_conflicting_lounge_anchor();
-    if (!conflict)
-        return std::unexpected(std::move(conflict.error()));
-    if (*conflict) {
-        if (auto reset = movementController_->reset_anchor_state(); !reset)
-            return std::unexpected(std::move(reset.error()));
-    }
-
-    auto anchor = movementController_->entity_anchor();
-    if (auto loungeAnchor = anchor ? as_ref<LoungeAnchor>(*anchor) : std::nullopt) {
-        auto const& lounge = loungeAnchor->get();
-        if (lounge.emote) {
-            if (auto emote = request_emote(*lounge.emote); !emote)
-                return emote;
-        }
-        if (lounge.dance) {
-            if (auto dance = set_dance_(lounge.dance); !dance)
-                return dance;
-        }
-        if (auto effects =
-                statusController_->set_persistent_effects("lounging", lounge.statusEffects);
-            !effects)
-            return effects;
-        effectEmitter_->add_effect_sources("normal", lounge.effectEmitters);
-
-        auto state = Humanoid::Idle;
-        switch (lounge.orientation) {
-            case LoungeOrientation::Sit:
-                state = Humanoid::Sit;
-                break;
-            case LoungeOrientation::Lay:
-                state = Humanoid::Lay;
-                break;
-            default:
-                break;
-        }
-        auto pose = humanoid();
-        if (!pose)
-            return std::unexpected(std::move(pose.error()));
-        if (auto applied = (*pose)->set_state(state); !applied)
-            return applied;
-    } else if (auto effects = statusController_->set_persistent_effects("lounging", {}); !effects) {
-        return effects;
-    }
-
-    if (auto effects = armor_->effects(*effectEmitter_); !effects)
-        return std::unexpected(std::move(effects.error()));
-    if (auto effects = tools_->effects(*effectEmitter_); !effects)
-        return std::unexpected(std::move(effects.error()));
-    if (auto synced = synchronize_equipment_status_effects(*armor_, *tools_, *statusController_,
-                                                           disableWornArmor_.get());
-        !synced)
-        return std::unexpected(std::move(synced.error()));
-
-    return {};
-}
-
-std::expected<void, StarException> Npc::finish_master_(float dt) {
-    if (auto updated = tick_shared_(dt); !updated)
-        return updated;
-
-    // Movement can release the anchor; recheck before applying locomotion.
-    if (!is<LoungeAnchor>(movementController_->entity_anchor())) {
-        auto const& movement = *movementController_;
-        auto state = Humanoid::Idle;
-        if (movement.ground_movement()) {
-            if (movement.running())
-                state = Humanoid::Run;
-            else if (movement.walking())
-                state = Humanoid::Walk;
-            else if (movement.crouching())
-                state = Humanoid::Duck;
-        } else if (movement.liquid_movement()) {
-            state = std::abs(movement.x_velocity()) > 0 ? Humanoid::Swim : Humanoid::SwimIdle;
-        } else {
-            state = movement.y_velocity() > 0 ? Humanoid::Jump : Humanoid::Fall;
-        }
-        auto pose = humanoid();
-        if (!pose)
-            return std::unexpected(std::move(pose.error()));
-        if (auto applied = (*pose)->set_state(state); !applied)
-            return applied;
-    }
-
-    if (emoteCooldownTimer_.tick(dt))
-        emoteState_ = HumanoidEmote::Idle;
-    dance_.tick(dt);
-
-    if (chatMessageUpdated_) {
-        auto state = EmoteProcessor::detect_chat_emote(root(), chatMessage_.get());
-        if (!state)
-            return std::unexpected(std::move(state.error()));
-        if (*state != HumanoidEmote::Idle) {
-            if (auto emote = add_emote_(*state); !emote)
-                return emote;
-        }
-        chatMessageUpdated_ = false;
-    }
-
-    if (blinkCooldownTimer_.tick(dt)) {
-        auto interval = root().random().uniform_float(blinkInterval_[0], blinkInterval_[1]);
-        if (!interval)
-            return std::unexpected(std::move(interval.error()));
-        blinkCooldownTimer_ = GameTimer(*interval);
-        if (emoteState_ == HumanoidEmote::Idle) {
-            if (auto emote = add_emote_(HumanoidEmote::Blink); !emote)
-                return emote;
-        }
-    }
-
-    auto pose = humanoid();
-    if (!pose)
-        return std::unexpected(std::move(pose.error()));
-    if (auto applied = (*pose)->set_emote_state(emoteState_); !applied)
-        return applied;
-    return (*pose)->set_dance(dance_.name);
-}
-
 std::expected<void, StarException> Npc::update(float dt, std::uint64_t) {
-    if (!in_world())
-        return {};
-    if (is_master()) {
-        if (auto result = ActorSystem::tick_master(*this, *movementController_,
-                                                   statusController_->component(), dt,
-                                                   [this] { return in_world(); });
-            !result)
-            return result;
-        if (!in_world())
-            return {};
-    } else {
-        movementController_->set_timestep(dt);
-        if (auto interpolated = netGroup_.tick_net_interpolation(dt); !interpolated)
-            return std::unexpected(std::move(interpolated.error()));
-        if (auto moved = movementController_->tick_slave(dt); !moved)
-            return std::unexpected(std::move(moved.error()));
-        if (auto updated = statusController_->tick_slave(dt); !updated)
-            return std::unexpected(std::move(updated.error()));
-        if (auto updated = tick_shared_(dt); !updated)
-            return updated;
-    }
-
-    auto currentWorld = world();
-    if (!currentWorld)
-        return std::unexpected(std::move(currentWorld.error()));
-    if (currentWorld->get().is_client()) {
-        auto& logger = root().spatial_logger();
-        if (logger.observed())
-            logger.log_poly("world", movementController_->collision_body(), {0, 255, 0, 255});
-    }
-    return {};
+    return ActorSystem::update(*this, dt);
 }
 
 std::uint64_t Npc::presentation_epoch() const {
@@ -1367,124 +1204,6 @@ std::expected<Vec2F, StarException> Npc::get_absolute_position_(Vec2F relativePo
             relativePosition[0] *= -1;
     }
     return movementController_->position() + relativePosition;
-}
-
-std::expected<void, StarException> Npc::tick_shared_(float dt) {
-    if (hitDamageNotificationLimiter_)
-        hitDamageNotificationLimiter_--;
-
-    auto result267 = world();
-    if (!result267)
-        return std::unexpected(std::move(result267.error()));
-    auto result268 = songbook_->update(*entity_mode(), result267->get());
-    if (!result268)
-        return std::unexpected(std::move(result268.error()));
-
-    if (effectEmitter_->needs_source_positions()) {
-        auto origin = position();
-        effectEmitter_->set_source_position("normal", origin);
-        auto mouth = mouth_offset(true);
-        if (!mouth)
-            return std::unexpected(std::move(mouth.error()));
-        effectEmitter_->set_source_position("mouth", origin + *mouth);
-        auto feet = feet_offset();
-        if (!feet)
-            return std::unexpected(std::move(feet.error()));
-        effectEmitter_->set_source_position("feet", origin + *feet);
-        auto head = head_armor_offset();
-        if (!head)
-            return std::unexpected(std::move(head.error()));
-        effectEmitter_->set_source_position("headArmor", *head + origin);
-        auto chest = chest_armor_offset();
-        if (!chest)
-            return std::unexpected(std::move(chest.error()));
-        effectEmitter_->set_source_position("chestArmor", *chest + origin);
-        auto legs = legs_armor_offset();
-        if (!legs)
-            return std::unexpected(std::move(legs.error()));
-        effectEmitter_->set_source_position("legsArmor", *legs + origin);
-        auto back = back_armor_offset();
-        if (!back)
-            return std::unexpected(std::move(back.error()));
-        effectEmitter_->set_source_position("backArmor", *back + origin);
-        auto pose = humanoid();
-        if (!pose)
-            return std::unexpected(std::move(pose.error()));
-        effectEmitter_->set_direction((*pose)->facing_direction());
-    }
-    auto result276 = effectEmitter_->tick(dt, *entity_mode());
-    if (!result276)
-        return std::unexpected(std::move(result276.error()));
-
-    // One pose for the native locomotion and equipment pass. The tool tick
-    // below may replace the humanoid, so reacquire before setting hand items.
-    {
-        auto body = humanoid();
-        if (!body)
-            return std::unexpected(std::move(body.error()));
-        auto facing = movementController_->facing_direction();
-        if (auto backwards =
-                (*body)->set_moving_backwards(movementController_->moving_direction() != facing);
-            !backwards)
-            return backwards;
-        (*body)->set_facing_direction(facing);
-        (*body)->set_rotation(movementController_->rotation());
-        if (auto equipped = armor_->setup_humanoid(**body, force_nude()); !equipped)
-            return std::unexpected(std::move(equipped.error()));
-    }
-
-    auto result283 = can_use_tool_();
-    if (!result283)
-        return std::unexpected(std::move(result283.error()));
-    tools_->suppress_items(!std::move(*result283));
-    auto result284 = tools_->tick(dt, shifting_.get(), {});
-    if (!result284)
-        return std::unexpected(std::move(result284.error()));
-
-    {
-        auto result285 = humanoid();
-        if (!result285)
-            return std::unexpected(std::move(result285.error()));
-        auto result286 = aim_position();
-        if (!result286)
-            return std::unexpected(std::move(result286.error()));
-        auto result287 = tools_->setup_humanoid_hand_items(*std::move(*result285), position(),
-                                                           std::move(*result286));
-        if (!result287)
-            return std::unexpected(std::move(result287.error()));
-        if (auto overrideDirection = std::move(*result287))
-            movementController_->control_face(*overrideDirection);
-    }
-
-    if (auto result = update_humanoid_directives_(); !result)
-        return std::unexpected(std::move(result.error()));
-    {
-        auto result288 = world();
-        if (!result288)
-            return std::unexpected(std::move(result288.error()));
-        if (result288->get().is_client()) {
-            auto result289 = humanoid();
-            if (!result289)
-                return std::unexpected(std::move(result289.error()));
-            auto result290 = std::move(*result289)->animate(dt, std::ref(humanoidDynamicTarget_));
-            if (!result290)
-                return std::unexpected(std::move(result290.error()));
-
-            humanoidDynamicTarget_.update_position(position());
-        } else {
-            auto result291 = humanoid();
-            if (!result291)
-                return std::unexpected(std::move(result291.error()));
-            auto result292 = std::move(*result291)->animate(dt, {});
-            if (!result292)
-                return std::unexpected(std::move(result292.error()));
-        }
-    }
-    auto result293 = recover_lua_script_error(scriptedAnimator_.update());
-    if (!result293)
-        return std::unexpected(std::move(result293.error()));
-
-    return {};
 }
 
 std::expected<LuaCallbacks, StarException> Npc::make_npc_callbacks_() {

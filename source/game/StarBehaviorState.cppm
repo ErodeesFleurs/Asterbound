@@ -54,9 +54,9 @@ private:
         std::vector<Input<LuaValue>> fields;
         std::vector<Input<int>> components;
     };
-    struct Bucket {
-        StringMap<LuaValue> values;
-        StringMap<std::shared_ptr<Subscribers>> subscribers;
+    struct Slot {
+        LuaValue value;
+        std::shared_ptr<Subscribers> subscribers;
     };
     struct ParameterTable {
         LuaTable table;
@@ -66,7 +66,7 @@ private:
 
     static Subscribers& writable_subscribers_(std::shared_ptr<Subscribers>& subscribers);
     LuaTable luaContext_;
-    std::array<Bucket, NODE_PARAMETER_TYPE_NAMES.size()> buckets_;
+    std::array<StringMap<Slot>, NODE_PARAMETER_TYPE_NAMES.size()> buckets_;
     HashMap<std::uint64_t, ParameterTable> parameters_;
     std::set<BoardKey> ephemeral_;
     std::set<BoardKey> pendingEphemeral_;
@@ -98,6 +98,15 @@ private:
         std::variant<Policy, LuaFunction> execution = Policy::Script;
     };
     struct NodeState;
+    struct ActionTarget {
+        std::string script;
+        std::string func;
+    };
+    struct ActionState {
+        LuaThread thread;
+        // Only a profiled runFunction that suspends needs a persistent label.
+        std::unique_ptr<ActionTarget> target;
+    };
     struct SimpleDecorator {
         Policy policy;
         std::unique_ptr<NodeState> child;
@@ -115,7 +124,7 @@ private:
         std::size_t index = 0;
     };
     struct NodeState {
-        std::variant<std::monostate, LuaThread, SimpleDecorator, DecoratorState, CursorState,
+        std::variant<std::monostate, ActionState, SimpleDecorator, DecoratorState, CursorState,
                      BranchState>
             value;
         bool empty() const {
@@ -140,6 +149,8 @@ private:
     [[nodiscard]] NodeResult run_node_(BehaviorNode const& node, NodeState& state);
     [[nodiscard]] NodeResult run_child_(BehaviorNode const& node,
                                         std::unique_ptr<NodeState>& child);
+    [[nodiscard]] NodeResult run_branch_(List<std::shared_ptr<BehaviorNode const>> const& children,
+                                         BranchState& branch, std::size_t index);
     [[nodiscard]] NodeResult execute_(ActionNode const& node, NodeState& state);
     [[nodiscard]] NodeResult execute_(DecoratorNode const& node, NodeState& state);
     [[nodiscard]] NodeResult execute_(CompositeNode const& node, NodeState& state);

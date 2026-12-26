@@ -27,6 +27,12 @@ function entity.distanceToEntity(entityId) end
 ---@return boolean
 function entity.entityInSight(entityId) end
 
+--- Checks the current wrapped distance, then line of sight. Returns nil for a missing or out-of-range entity, false for an obstruction.
+---@param entityId EntityId
+---@param range number Inclusive distance in tiles.
+---@return boolean?
+function entity.targetSight(entityId, range) end
+
 --- Returns the position of the current entity. ---
 ---@return Vec2F
 function entity.position() end

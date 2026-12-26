@@ -45,11 +45,18 @@ batches join before publication. Failure selection follows partition order,
 not completion order. Cancellation can skip unstarted work; already running
 work must retire before its inputs are released.
 
-Server NPCs and monsters take one ordered turn per live registration. A turn
-runs due decisions, consumes each script's current or replayed movement intent,
-then advances status and post-motion reactions before the next actor. Removal
-during a callback ends that registration's turn; reusing its ID does not hand
-the remaining work to the replacement.
+NPCs and monsters take one ordered turn per live registration on both server
+and client. Masters run due decisions, consume current or replayed movement
+intent, then advance status, equipment and animation before the next actor.
+Only a quiet script can sleep: a message or completion can reschedule a decision
+in the same turn. A knocked-out monster stops deciding but still moves, advances
+effects and animates until its countdown expires. Removal during a callback
+ends that registration's turn; ID reuse cannot transfer work to a replacement.
+
+Replicas interpolate instead of deciding. They animate between packets without
+deriving a new authoritative pose. NPC equipment samples the moved body; monster
+emitters sample the previous position before replica movement. A save restores
+script storage, not pending movement commands or a scheduler phase.
 
 Player, NPC and monster controls use the same motion rules. A turn applies
 acceleration, force and velocity targets in order, with speed limits between

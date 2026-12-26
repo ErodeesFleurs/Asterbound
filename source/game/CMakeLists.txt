@@ -431,6 +431,7 @@ add_library(
   StarPlant.cpp
   StarObject.cpp
   StarNpc.cpp
+  StarActorSystem.cpp
   StarNetworkedAnimator.cpp
   StarNetPackets.cpp
   StarMonster.cpp

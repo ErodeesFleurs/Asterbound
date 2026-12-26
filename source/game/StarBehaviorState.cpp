@@ -50,25 +50,30 @@ std::expected<void, StarException> Blackboard::set(NodeParameterType type, Strin
         return std::unexpected(invalid_parameter_type(type));
     performance::counter(performance::Metric::BoardWrites, 1);
     auto& bucket = buckets_[index];
-    // A Lua __newindex may register or retire nodes, even for this very key.
-    auto snapshot = bucket.subscribers.value(key);
-    if (std::holds_alternative<LuaNilType>(value))
-        bucket.values.erase(key);
-    else if (snapshot)
-        bucket.values.insert_or_assign(key, value);
-    else
-        bucket.values.insert_or_assign(key, std::move(value));
-    if (snapshot) {
-        for (auto const& input : snapshot->fields) {
-            auto updated = input.table.set(input.key, value);
-            if (!updated)
-                return std::unexpected(std::move(updated.error()));
-        }
-        for (auto const& input : snapshot->components) {
-            auto updated = input.table.set(input.key, value);
-            if (!updated)
-                return std::unexpected(std::move(updated.error()));
-        }
+    bool clearing = std::holds_alternative<LuaNilType>(value);
+    auto slot = clearing ? bucket.find(key) : bucket.try_emplace(key).first;
+    if (slot == bucket.end())
+        return {};
+    // A nil value can still have live subscribers. A Lua __newindex may grow
+    // this bucket, retire nodes or overwrite this very key during delivery.
+    auto snapshot = slot->second.subscribers;
+    if (!snapshot) {
+        if (clearing)
+            bucket.erase(slot);
+        else
+            slot->second.value = std::move(value);
+        return {};
+    }
+    slot->second.value = value;
+    for (auto const& input : snapshot->fields) {
+        auto updated = input.table.set(input.key, value);
+        if (!updated)
+            return std::unexpected(std::move(updated.error()));
+    }
+    for (auto const& input : snapshot->components) {
+        auto updated = input.table.set(input.key, value);
+        if (!updated)
+            return std::unexpected(std::move(updated.error()));
     }
     return {};
 }
@@ -79,7 +84,9 @@ std::expected<LuaValue, StarException> Blackboard::get(NodeParameterType type,
     if (index >= buckets_.size())
         return std::unexpected(invalid_parameter_type(type));
     performance::counter(performance::Metric::BoardReads, 1);
-    return buckets_[index].values.value(key, LUA_NIL);
+    auto const& bucket = buckets_[index];
+    auto slot = bucket.find(key);
+    return slot == bucket.end() ? LUA_NIL : slot->second.value;
 }
 
 std::expected<LuaTable, StarException>
@@ -107,9 +114,10 @@ Blackboard::parameters(StringMap<NodeParameter> const& parameters, std::uint64_t
             auto fieldKey = luaContext_.engine().create_string(field);
             if (!fieldKey)
                 return std::unexpected(std::move(fieldKey.error()));
-            // Only a fresh, unpublished table is known to have no __newindex.
-            performance::counter(performance::Metric::BoardReads, 1);
-            if (auto initial = buckets_[index].values.maybe(key)) {
+            auto initial = get(type, key);
+            if (!initial)
+                return std::unexpected(std::move(initial.error()));
+            if (!std::holds_alternative<LuaNilType>(*initial)) {
                 auto updated = table.set(*fieldKey, *initial);
                 if (!updated)
                     return std::unexpected(std::move(updated.error()));
@@ -143,10 +151,10 @@ Blackboard::parameters(StringMap<NodeParameter> const& parameters, std::uint64_t
                 auto key = component.as<String>();
                 if (!key)
                     return std::unexpected(std::move(key.error()));
-                auto const& numbers =
-                    buckets_[std::to_underlying(NodeParameterType::Number)].values;
-                performance::counter(performance::Metric::BoardReads, 1);
-                if (auto initial = numbers.maybe(*key)) {
+                auto initial = get(NodeParameterType::Number, *key);
+                if (!initial)
+                    return std::unexpected(std::move(initial.error()));
+                if (!std::holds_alternative<LuaNilType>(*initial)) {
                     auto updated = componentTable->set(i + 1, *initial);
                     if (!updated)
                         return std::unexpected(std::move(updated.error()));
@@ -172,7 +180,7 @@ Blackboard::parameters(StringMap<NodeParameter> const& parameters, std::uint64_t
     sources.reserve(pending.size());
     for (auto& input : pending) {
         auto& bucket = buckets_[std::to_underlying(input.source.first)];
-        auto& subscribers = writable_subscribers_(bucket.subscribers[input.source.second]);
+        auto& subscribers = writable_subscribers_(bucket[input.source.second].subscribers);
         if (std::holds_alternative<LuaString>(input.key))
             subscribers.fields.push_back(
                 {nodeId, std::move(input.table), std::move(std::get<LuaString>(input.key))});
@@ -197,17 +205,21 @@ void Blackboard::release_parameters(std::uint64_t nodeId) {
     if (entry->second.owners && --entry->second.owners)
         return;
     for (auto const& [type, key] : entry->second.sources) {
-        auto& inputs = buckets_[std::to_underlying(type)].subscribers;
-        auto found = inputs.find(key);
-        if (found == inputs.end())
+        auto& bucket = buckets_[std::to_underlying(type)];
+        auto found = bucket.find(key);
+        if (found == bucket.end() || !found->second.subscribers)
             continue;
-        auto& subscribers = writable_subscribers_(found->second);
+        auto& subscribers = writable_subscribers_(found->second.subscribers);
         std::erase_if(subscribers.fields,
                       [nodeId](Input<LuaValue> const& input) { return input.nodeId == nodeId; });
         std::erase_if(subscribers.components,
                       [nodeId](Input<int> const& input) { return input.nodeId == nodeId; });
-        if (subscribers.fields.empty() && subscribers.components.empty())
-            inputs.erase(found);
+        if (subscribers.fields.empty() && subscribers.components.empty()) {
+            if (std::holds_alternative<LuaNilType>(found->second.value))
+                bucket.erase(found);
+            else
+                found->second.subscribers.reset();
+        }
     }
     parameters_.erase(entry);
 }
@@ -296,7 +308,8 @@ struct ActionHotspots {
     struct Cost {
         std::uint64_t calls{}, totalNs{}, maxNs{};
     };
-    using Costs = std::unordered_map<std::string, Cost>;
+    using Key = std::tuple<std::string, std::string, std::string, std::string>;
+    using Costs = std::map<Key, Cost, std::less<>>;
     std::mutex registration;
     std::list<Costs> threads;
 
@@ -306,7 +319,7 @@ struct ActionHotspots {
     }
 
     ~ActionHotspots() {
-        std::map<std::string, Cost> totals;
+        Costs totals;
         for (auto const& thread : threads) {
             for (auto const& [name, cost] : thread) {
                 auto& sum = totals[name];
@@ -317,20 +330,39 @@ struct ActionHotspots {
         }
         std::ofstream out(HOTSPOT_PATH, std::ios::binary);
         out.imbue(std::locale::classic());
-        out << "action,calls,total_ns,max_ns\n";
-        for (auto const& [name, cost] : totals)
+        out << "action,calls,total_ns,max_ns,tree,script,func\n";
+        for (auto const& [key, cost] : totals) {
+            auto const& [name, tree, script, func] = key;
             out << std::quoted(name, '"', '"') << ',' << cost.calls << ',' << cost.totalNs << ','
-                << cost.maxNs << '\n';
+                << cost.maxNs << ',' << std::quoted(tree, '"', '"') << ','
+                << std::quoted(script, '"', '"') << ',' << std::quoted(func, '"', '"') << '\n';
+        }
         if (!out.flush())
             std::cerr << "Failed to write ASTERBOUND_BEHAVIOR_HOTSPOTS: " << HOTSPOT_PATH << '\n';
     }
 };
 
-void record_action(String const& name, performance::Clock::time_point start) {
+// Vanilla /scripts/behavior.lua dispatches _ENV[args.func] after require(args.script).
+// Inspect only actual string fields; a Mod __index must run only when Lua calls it.
+std::string target_field(LuaTable const& parameters, std::string_view field) {
+    auto value = parameters.raw_get<LuaValue>(field);
+    if (value) {
+        if (auto text = std::get_if<LuaString>(&*value))
+            return text->to_string().utf8();
+    }
+    return {};
+}
+
+void record_action(String const& name, String const& tree, performance::Clock::time_point start,
+                   std::string_view script = {}, std::string_view func = {}) {
     auto elapsed = std::chrono::duration_cast<performance::Ns>(performance::Clock::now() - start);
     static ActionHotspots report;
     thread_local auto& costs = report.attach();
-    auto& cost = costs[name.utf8()];
+    auto key = std::tie(name.utf8(), tree.utf8(), script, func);
+    auto found = costs.find(key);
+    if (found == costs.end())
+        found = costs.try_emplace(ActionHotspots::Key(key)).first;
+    auto& cost = found->second;
     auto ns = static_cast<std::uint64_t>(elapsed.count());
     ++cost.calls;
     cost.totalNs += ns;
@@ -393,6 +425,7 @@ BehaviorState::create(std::shared_ptr<BehaviorTree const> tree, LuaTable context
     auto modes = state->luaContext_.raw_get<LuaValue>("__asterboundBehavior");
     if (!modes)
         return std::unexpected(std::move(modes.error()));
+    state->functions_.reserve(state->tree_->functions.size());
     for (auto const& name : state->tree_->functions) {
         auto function = state->luaContext_.get<LuaFunction>(name);
         if (!function)
@@ -513,12 +546,35 @@ auto BehaviorState::run_child_(BehaviorNode const& node, std::unique_ptr<NodeSta
     return status;
 }
 
+auto BehaviorState::run_branch_(List<std::shared_ptr<BehaviorNode const>> const& children,
+                                BranchState& branch, std::size_t index) -> NodeResult {
+    if (branch.children)
+        return run_node_(*children[index], branch.children[index]);
+    // A synchronous early exit need not allocate or initialize every sibling.
+    // A failed subtree may already own a continuation, just like a yielded one.
+    NodeState local;
+    auto status = run_node_(*children[index], local);
+    if (!local.empty()) {
+        branch.children = std::make_unique<NodeState[]>(children.size());
+        branch.children[index] = std::move(local);
+    }
+    return status;
+}
+
 auto BehaviorState::execute_(ActionNode const& node, NodeState& state) -> NodeResult {
     auto start =
         HOTSPOT_PATH.empty() ? performance::Clock::time_point{} : performance::Clock::now();
+    std::optional<ActionTarget> target;
     auto report = make_scope_exit([&] {
-        if (!HOTSPOT_PATH.empty())
-            record_action(node.name, start);
+        if (HOTSPOT_PATH.empty())
+            return;
+        if (auto action = std::get_if<ActionState>(&state.value); action && action->target)
+            record_action(node.name, tree_->name, start, action->target->script,
+                          action->target->func);
+        else if (target)
+            record_action(node.name, tree_->name, start, target->script, target->func);
+        else
+            record_action(node.name, tree_->name, start);
     });
     performance::Span span(performance::Metric::BehaviorAction);
     auto borrowed = ownedBoard_ ? std::shared_ptr<Blackboard>{} : board_.lock();
@@ -528,8 +584,10 @@ auto BehaviorState::execute_(ActionNode const& node, NodeState& state) -> NodeRe
     bool starting = state.empty();
     auto finish = [&](std::optional<ActionReturn> const& result, LuaThread& thread) -> NodeResult {
         auto status = result ? std::get<0>(*result) : NodeStatus::Invalid;
-        if (starting && status == NodeStatus::Running)
-            state.value.emplace<LuaThread>(std::move(thread));
+        if (starting && status == NodeStatus::Running) {
+            auto label = target ? std::make_unique<ActionTarget>(std::move(*target)) : nullptr;
+            state.value.emplace<ActionState>(ActionState{std::move(thread), std::move(label)});
+        }
         if (result && std::get<1>(*result).table) {
             auto output = board->set_output(node, *std::get<1>(*result).table);
             if (!output)
@@ -543,6 +601,13 @@ auto BehaviorState::execute_(ActionNode const& node, NodeState& state) -> NodeRe
             resolve_parameters_(*board, node.name, node.parameters, node.nodeId, transient);
         if (!binding)
             return std::unexpected(std::move(binding.error()));
+        if (!HOTSPOT_PATH.empty() && node.name == "runFunction") {
+            auto sample = performance::Clock::now();
+            auto const& inputs = binding->get().parameters;
+            target.emplace(
+                ActionTarget{target_field(inputs, "script"), target_field(inputs, "func")});
+            start += performance::Clock::now() - sample;
+        }
         auto const& function = binding->get().function.get();
         if (auto predicate = std::get_if<LuaFunction>(&function.execution)) {
             // The guard returns nil before doing any work if a dependency changed.
@@ -564,7 +629,7 @@ auto BehaviorState::execute_(ActionNode const& node, NodeState& state) -> NodeRe
                 node_error(std::move(resumed.error()), "running action", node.name, tree_->name));
         return finish(*resumed, *thread);
     }
-    auto& thread = std::get<LuaThread>(state.value);
+    auto& thread = std::get<ActionState>(state.value).thread;
     auto resumed = resume_node<ActionReturn>(thread, lastDt_);
     if (!resumed)
         return std::unexpected(
@@ -675,12 +740,11 @@ auto BehaviorState::execute_(ParallelNode const& node, NodeState& state) -> Node
     if (node.children.empty())
         return NodeStatus::Running;
     if (state.empty())
-        state.value.emplace<BranchState>(
-            BranchState{std::make_unique<NodeState[]>(node.children.size())});
+        state.value.emplace<BranchState>(BranchState{});
     auto& branch = std::get<BranchState>(state.value);
     int failed = 0, succeeded = 0;
     for (std::size_t i = 0; i < node.children.size(); ++i) {
-        auto status = run_node_(*node.children[i], branch.children[i]);
+        auto status = run_branch_(node.children, branch, i);
         if (!status)
             return std::unexpected(std::move(status.error()));
         if (*status == NodeStatus::Success)
@@ -699,11 +763,10 @@ auto BehaviorState::execute_(DynamicNode const& node, NodeState& state) -> NodeR
     if (node.children.empty())
         return std::unexpected(BehaviorException("Dynamic behavior node has no children"));
     if (state.empty())
-        state.value.emplace<BranchState>(
-            BranchState{std::make_unique<NodeState[]>(node.children.size())});
+        state.value.emplace<BranchState>(BranchState{});
     auto& branch = std::get<BranchState>(state.value);
     for (std::size_t i = 0; i <= branch.index; ++i) {
-        auto status = run_node_(*node.children[i], branch.children[i]);
+        auto status = run_branch_(node.children, branch, i);
         if (!status)
             return std::unexpected(std::move(status.error()));
         if (i == branch.index && *status == NodeStatus::Failure) {
@@ -711,7 +774,8 @@ auto BehaviorState::execute_(DynamicNode const& node, NodeState& state) -> NodeR
                 return NodeStatus::Failure;
         } else if (i < branch.index &&
                    (*status == NodeStatus::Success || *status == NodeStatus::Running)) {
-            branch.children[branch.index].clear();
+            if (branch.children)
+                branch.children[branch.index].clear();
             branch.index = i;
         }
         if (*status == NodeStatus::Success)

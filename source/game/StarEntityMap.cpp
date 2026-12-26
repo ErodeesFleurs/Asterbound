@@ -525,12 +525,10 @@ std::expected<void, StarException> EntityMap::add_entity(std::shared_ptr<Entity>
             // this controller. Actor-tagged hosts still need both live getters.
             if (auto npc = as_ref<Npc>(actor->get())) {
                 slot->get().native = binding.movement;
-                if (actor->get().is_master())
-                    binding.master = *npc;
+                binding.native = *npc;
             } else if (auto monster = as_ref<Monster>(actor->get())) {
                 slot->get().native = binding.movement;
-                if (actor->get().is_master())
-                    binding.master = *monster;
+                binding.native = *monster;
             } else if (as_ref<Player>(actor->get())) {
                 slot->get().native = binding.movement;
             }

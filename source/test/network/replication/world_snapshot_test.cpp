@@ -140,6 +140,10 @@ import star.world_template;
 import star.terrain_database;
 import star.terrain_cache;
 import star.entity_factory;
+import star.actor_movement_controller;
+import star.humanoid;
+import star.monster;
+import star.monster_database;
 import star.npc;
 import star.npc_database;
 import star.player;
@@ -3280,6 +3284,173 @@ const GameTestRegistration NESTED_NPC_RETIREMENT(
                                                                    {"destroy", first},
                                                                    {"detached", first},
                                                                    {"replacement", second}}));
+    });
+
+const GameTestRegistration ACTOR_REPLICA_PRESENTATION(
+    "WorldSnapshot", "ActorReplicasAnimateBetweenDecisionsAndDiskReloadResumesLua",
+    [](GameTest& fixture) {
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto overlay = File::relative_to(*directory, "assets");
+        ASSERT_TRUE(File::create_directory(overlay));
+        ASSERT_TRUE(write_test_assets(overlay, {{"actor-decision.lua", R"LUA(
+            function init()
+              storage.loads = (storage.loads or 0) + 1
+            end
+            function update()
+              storage.step = (storage.step or 0) + 1
+              local flying = storage.step == 2
+              mcontroller.controlFace(flying and 1 or -1)
+              if flying then mcontroller.controlFly({0, 1}) end
+              if npc then
+                npc.emote(flying and "Sad" or "Happy")
+              else
+                animator.setGlobalTag("stance", flying and "soar" or "rest")
+                monster.setAnimationParameter("decision", storage.step)
+              end
+            end
+        )LUA"},
+                                                {"actor-presentation.lua", R"LUA(
+            local frame = 0
+            function update()
+              frame = frame + 1
+              local decision = animationConfig.animationParameter("decision", -1)
+              localAnimator.clearLightSources()
+              localAnimator.addLightSource({position={decision, frame}, color={255, 0, 0}})
+            end
+        )LUA"}}));
+        auto root = create_private_overlay_root(fixture.root_settings(), *directory, overlay);
+        ASSERT_TRUE(root) << root.error().what();
+        auto created = create_scheduling_world(**root);
+        ASSERT_TRUE(created) << created.error().what();
+        auto& server = **created;
+        auto close = make_scope_exit([&] { EXPECT_TRUE(server.close()); });
+        server.set_spawning_enabled(false);
+        TestClientWorld client(**root);
+        auto started = client.start();
+        ASSERT_TRUE(started) << started.error().what();
+        auto factory = (*root)->content().get<EntityFactory>();
+        ASSERT_TRUE(factory) << factory.error().what();
+
+        auto exercise = [&]<typename Actor>(std::shared_ptr<Actor> const& master) {
+            constexpr EntityId ID = 4001;
+            constexpr float DT = 1.0f / 60;
+            master->set_position({64, 64});
+            ASSERT_TRUE(server.add_entity(master, ID));
+            struct Receiver {
+                NetCompatibilityRules rules;
+                std::shared_ptr<Actor> actor;
+                std::uint64_t version = 0;
+            };
+            Receiver receivers[]{{NetCompatibilityRules(LEGACY_VERSION), {}},
+                                 {NetCompatibilityRules(OPEN_PROTOCOL_VERSION), {}}};
+            auto detach = make_scope_exit([&] {
+                for (auto& peer : receivers)
+                    if (peer.actor && peer.actor->in_world())
+                        EXPECT_TRUE(peer.actor->uninit());
+            });
+            auto checkPose = [](Actor& actor, bool flying) {
+                auto face = flying ? Direction::Right : Direction::Left;
+                EXPECT_EQ(actor.movement_controller().facing_direction(), face);
+                EXPECT_EQ(actor.movement_controller().flying(), flying);
+                if constexpr (std::same_as<Actor, Npc>) {
+                    auto body = actor.humanoid();
+                    ASSERT_TRUE(body) << body.error().what();
+                    EXPECT_EQ((*body)->facing_direction(), face);
+                    EXPECT_EQ((*body)->emote_state(),
+                              flying ? HumanoidEmote::Sad : HumanoidEmote::Happy);
+                } else {
+                    EXPECT_EQ(actor.animation_global_tag("stance"), String(flying ? "soar" : "rest"));
+                }
+            };
+            auto present = [&](Actor& actor, int step, int frame) {
+                auto updated = actor.update(DT, frame);
+                ASSERT_TRUE(updated) << updated.error().what();
+                ASSERT_NO_FATAL_FAILURE(checkPose(actor, step == 2));
+                if constexpr (std::same_as<Actor, Monster>) {
+                    struct Lights : NullRenderCallback {
+                        std::expected<void, StarException> add_light_source(LightSource light) override {
+                            positions.push_back(light.position);
+                            return {};
+                        }
+                        List<Vec2F> positions;
+                    } lights;
+                    ASSERT_TRUE(actor.render_light_sources(lights));
+                    EXPECT_TRUE(std::ranges::contains(lights.positions, Vec2F(step, frame)));
+                }
+                auto disk = actor.disk_store();
+                ASSERT_TRUE(disk) << disk.error().what();
+                EXPECT_EQ(disk->get("scriptStorage"), Json(JsonObject{}));
+            };
+            for (int step : {1, 2}) {
+                SCOPED_TRACE(step);
+                auto updated = server.update(DT);
+                ASSERT_TRUE(updated) << updated.error().what();
+                ASSERT_NO_FATAL_FAILURE(checkPose(*master, step == 2));
+                for (auto& peer : receivers) {
+                    SCOPED_TRACE(peer.rules.version());
+                    if (step == 1) {
+                        auto store = master->net_store(peer.rules);
+                        ASSERT_TRUE(store) << store.error().what();
+                        auto entity = (*factory)->net_load_entity(master->entity_type(), *store,
+                                                                  peer.rules);
+                        ASSERT_TRUE(entity) << entity.error().what();
+                        peer.actor = as<Actor>(*entity);
+                        ASSERT_TRUE(peer.actor);
+                        ASSERT_TRUE(peer.actor->init(*client.world(), ID, EntityMode::Slave));
+                    } else {
+                        // The server has already decided to fly, but the delta hasn't arrived.
+                        ASSERT_NO_FATAL_FAILURE(present(*peer.actor, 1, 2));
+                    }
+                    auto state = master->write_net_state(peer.version, peer.rules);
+                    ASSERT_TRUE(state) << state.error().what();
+                    ASSERT_FALSE(state->first.empty());
+                    EXPECT_EQ(state->first.span().front(), static_cast<char>(step == 1));
+                    peer.version = state->second;
+                    auto read = peer.actor->read_net_state(state->first, 0, peer.rules);
+                    ASSERT_TRUE(read) << read.error().what();
+                    ASSERT_NO_FATAL_FAILURE(present(*peer.actor, step, step == 1 ? 1 : 3));
+                }
+            }
+
+            // Reuse the id while the old owner still exists. Facing and script storage
+            // survive the save; the active flight command belongs to the retired actor.
+            auto saved = master->disk_store();
+            ASSERT_TRUE(saved) << saved.error().what();
+            EXPECT_EQ(saved->get("scriptStorage"), Json(JsonObject{{"step", 2}, {"loads", 1}}));
+            ASSERT_TRUE(server.remove_entity(ID, false));
+            auto loaded = (*factory)->disk_load_entity(master->entity_type(), *saved);
+            ASSERT_TRUE(loaded) << loaded.error().what();
+            auto resumed = as<Actor>(*loaded);
+            ASSERT_TRUE(resumed);
+            ASSERT_TRUE(server.add_entity(resumed, ID));
+            EXPECT_EQ(resumed->movement_controller().facing_direction(), Direction::Right);
+            EXPECT_FALSE(resumed->movement_controller().flying());
+            ASSERT_TRUE(server.update(DT));
+            ASSERT_NO_FATAL_FAILURE(checkPose(*resumed, false));
+            auto after = resumed->disk_store();
+            ASSERT_TRUE(after) << after.error().what();
+            EXPECT_EQ(after->get("scriptStorage"), Json(JsonObject{{"step", 3}, {"loads", 2}}));
+            ASSERT_TRUE(server.remove_entity(ID, false));
+        };
+
+        JsonObject parameters{{"scripts", JsonArray{"/actor-decision.lua"}}, {"initialScriptDelta", 1}};
+        auto npcs = (*root)->content().get<NpcDatabase>();
+        ASSERT_TRUE(npcs);
+        auto human = (*npcs)->generate_npc_variant("human", "villager", 1, 1234, parameters);
+        ASSERT_TRUE(human) << human.error().what();
+        auto npc = (*npcs)->create_npc(std::move(*human));
+        ASSERT_TRUE(npc) << npc.error().what();
+        ASSERT_NO_FATAL_FAILURE(exercise(*npc));
+
+        parameters.set("animationScripts", JsonArray{"/actor-presentation.lua"});
+        auto monsters = (*root)->content().get<MonsterDatabase>();
+        ASSERT_TRUE(monsters);
+        auto poptop = (*monsters)->monster_variant("poptop", 1234, parameters);
+        ASSERT_TRUE(poptop) << poptop.error().what();
+        auto monster = (*monsters)->create_monster(std::move(*poptop), 1);
+        ASSERT_TRUE(monster) << monster.error().what();
+        ASSERT_NO_FATAL_FAILURE(exercise(*monster));
     });
 
 const GameTestRegistration MIXED_PROTOCOL_STATUS_ANIMATORS(

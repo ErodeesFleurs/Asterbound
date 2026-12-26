@@ -328,9 +328,6 @@ public:
     bool force_nude() const;
 private:
     friend class ActorSystem;
-    [[nodiscard]] std::expected<void, StarException> decide_(float dt);
-    [[nodiscard]] std::expected<void, StarException> prepare_motion_();
-    [[nodiscard]] std::expected<void, StarException> finish_master_(float dt);
     [[nodiscard]] std::expected<List<LightSource>, StarException> presentation_light_sources_(
         std::optional<std::reference_wrapper<RenderCallback>> renderer) const;
     [[nodiscard]] std::expected<void, StarException> update_humanoid_directives_();
@@ -346,7 +343,6 @@ private:
     [[nodiscard]] std::expected<Vec2F, StarException>
     get_absolute_position_(Vec2F relativePosition) const;
 
-    [[nodiscard]] std::expected<void, StarException> tick_shared_(float dt);
     [[nodiscard]] std::expected<LuaCallbacks, StarException> make_npc_callbacks_();
 
     [[nodiscard]] std::expected<void, StarException> setup_net_states_();
@@ -446,8 +442,14 @@ private:
     NetElementBool shifting_;
     NetElementBool damageOnTouch_;
 
-    int hitDamageNotificationLimiter_;
-    int hitDamageNotificationLimit_;
+    struct DamageReactions {
+        int pending{};
+        int limit{};
+        void advance() {
+            if (pending)
+                --pending;
+        }
+    } reactions_;
 };
 
 }  // namespace Star

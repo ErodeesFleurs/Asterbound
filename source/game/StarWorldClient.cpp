@@ -40,6 +40,7 @@ import star.entity;
 import star.damage_types;
 import star.entity_map;
 import star.entity_registry;
+import star.actor_system;
 import star.motion_storage;
 import star.simulation_batches;
 import star.world_parameters;
@@ -1202,7 +1203,9 @@ WorldClient::update_entities_(float dt, std::pmr::vector<EntityHandle>& toRemove
     auto result160 = worldState_.entities->update_by_type(
         [&, &self = *this](EntityHandle handle, std::shared_ptr<Entity> const& entity)
             -> std::expected<void, StarException> {
-            auto updated = entity->update(dt, self.worldState_.current_step());
+            auto updated =
+                ActorSystem::update_registered(self.worldState_.entities->registry(), handle,
+                                               *entity, dt, self.worldState_.current_step());
             if (!updated) {
                 if (entity->is_master())
                     return updated;  // EntityMap attaches the failing update's origin.

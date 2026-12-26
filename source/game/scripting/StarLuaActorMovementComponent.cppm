@@ -42,6 +42,11 @@ public:
     [[nodiscard]] std::expected<void, StarException> remove_actor_movement_callbacks();
     bool auto_clear_controls() const;
     void set_auto_clear_controls(bool enabled);
+    [[nodiscard]] std::expected<void, StarException> replay() {
+        if (movementController_)
+            return intent_.apply(movementController_->get());
+        return {};
+    }
     // Sample readiness before dispatch. Thread messages can change the
     // current period; they must still drain on a non-decision frame.
     template <typename Invoke>
@@ -51,14 +56,12 @@ public:
         auto result = std::forward<Invoke>(invoke)();
         // An invocation may unbind or replace the controller. Apply buffered
         // controls to the current binding, including on a failed decision.
-        if (movementController_) {
-            if (auto applied = intent_.apply(movementController_->get()); !applied) {
-                if (!result)
-                    return std::unexpected(
-                        applied.error().with_related(result.error(),
-                                                     "Original Lua movement update failure"));
-                return std::unexpected(std::move(applied.error()));
-            }
+        if (auto applied = replay(); !applied) {
+            if (!result)
+                return std::unexpected(
+                    applied.error().with_related(result.error(),
+                                                 "Original Lua movement update failure"));
+            return std::unexpected(std::move(applied.error()));
         }
         return result;
     }
@@ -423,6 +426,23 @@ public:
           movement_(*this) {}
     ~LuaActorScript() override {
         update_.destroy();
+    }
+    // Sample the same clock used by script.setUpdateDelta and setUpdatePhase.
+    // Do not infer sleep from an empty initial script list or a previous turn.
+    template <typename OnTurn>
+    [[nodiscard]] std::expected<void, StarException> advance(float dt, OnTurn&& onTurn) {
+        auto elapsed = update_.update_dt(dt);
+        auto turn = update_.begin_turn_();
+        onTurn(turn);
+        if (turn == LuaScriptUpdate::Turn::Sleep)
+            return movement_.replay();
+        auto result =
+            recover_lua_script_error(movement_.update(turn == LuaScriptUpdate::Turn::Decision, [&] {
+                return update_.dispatch_<LuaValue, false>(elapsed);
+            }));
+        if (!result)
+            return std::unexpected(std::move(result.error()));
+        return {};
     }
     [[nodiscard]] std::expected<void, StarException> init(World& world, EntityOwner owner = {}) {
         return world_.init(world, owner);

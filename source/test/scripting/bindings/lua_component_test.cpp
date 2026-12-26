@@ -3612,6 +3612,102 @@ const GameTestRegistration BEHAVIOR_SHARED_BINDINGS(
         EXPECT_FALSE((*other)->run(0));
     });
 
+const GameTestRegistration BEHAVIOR_RUN_FUNCTION(
+    "Behavior", "RunFunctionKeepsMutableAndMetatableInputsAcrossYield", [](GameTest& fixture) {
+        auto lua = LuaRoot::create(fixture.root());
+        ASSERT_TRUE(lua);
+        auto context = (*lua)->create_context();
+        ASSERT_TRUE(context);
+        List<std::shared_ptr<BehaviorState>> states;
+        auto callbacks = lua_bindings::make_behavior_callbacks(fixture.root(), states);
+        ASSERT_TRUE(callbacks);
+        ASSERT_TRUE(context->set_callbacks("behavior", std::move(*callbacks)));
+        auto checked = context->eval<bool>(R"LUA(
+            local reads, saved = 0, nil
+            function runFunction(args)
+              if not saved then
+                assert(args.func == 'first,"name"' and args.script == "/first.lua")
+                saved = args
+                args.func, args.script = "second", "/second.lua"
+                assert(coroutine.yield() == 2)
+                return true
+              end
+              assert(args == saved)
+              if rawget(args, "func") then
+                assert(args.func == "second" and args.script == "/second.lua")
+                args.func, args.script = nil, nil
+                setmetatable(args, {__index = function(_, key)
+                  reads = reads + 1
+                  return key
+                end})
+                return true
+              end
+              return args.func == "func" and args.script == "script"
+            end
+            local state = behavior.behavior({name = "mutable-dispatch",
+              root = {type = "action", name = "runFunction", parameters = {
+                func = {value = 'first,"name"'}, script = {value = "/first.lua"}
+              }}}, {}, _ENV)
+            assert(state:run(1) == nil and state:run(2))
+            return state:run(3) and state:run(4) and reads == 2
+        )LUA");
+        ASSERT_TRUE(checked) << checked.error().what();
+        EXPECT_TRUE(*checked);
+    });
+
+const GameTestRegistration BEHAVIOR_SLOT_LIFETIME(
+    "Behavior", "RecursivePublishKeepsFieldAndVectorSubscriptionsAfterNil", [](GameTest& fixture) {
+        auto lua = LuaRoot::create(fixture.root());
+        ASSERT_TRUE(lua);
+        auto context = (*lua)->create_context();
+        ASSERT_TRUE(context);
+        ASSERT_TRUE(context->load(R"LUA(
+            function observe(p, board)
+              if saved then
+                return saved ~= p and p.input == 43 and p.pos[1] == 43 and p.pos[2] == 43
+              end
+              saved = p
+              setmetatable(p, {__newindex = function(t, k, value)
+                if value == 41 then
+                  for i = 1, 64 do board:setNumber("extra" .. i, i) end
+                  board:setNumber("source", 42)
+                end
+                rawset(t, k, value)
+              end})
+              return true
+            end
+            function delivered(value)
+              return saved.input == value and saved.pos[1] == value and saved.pos[2] == value
+            end
+        )LUA"));
+        auto env = context->eval<LuaTable>("_ENV");
+        ASSERT_TRUE(env);
+        auto board = std::make_shared<Blackboard>(*env);
+        StringMap<NodeParameter> inputs;
+        inputs.set("input", {NodeParameterType::Number, String("source")});
+        inputs.set("pos", {NodeParameterType::Vec2, Json(JsonArray{"source", "source"})});
+        auto tree = std::make_shared<BehaviorTree>();
+        tree->functions.add("observe");
+        tree->root = std::make_shared<BehaviorNode>(ActionNode("observe", std::move(inputs), {}));
+        auto first = BehaviorState::create(tree, *env, std::weak_ptr(board));
+        ASSERT_TRUE(first);
+        ASSERT_EQ((*first)->run(0), NodeStatus::Success);
+        ASSERT_TRUE(board->set(NodeParameterType::Number, "source", LuaInt{41}));
+        // Outer delivery retains its original payload, not a borrowed map slot.
+        EXPECT_EQ(board->get(NodeParameterType::Number, "source"), LuaValue(LuaInt{42}));
+        EXPECT_EQ(context->invoke_path<bool>("delivered", 41), true);
+        ASSERT_TRUE(board->set(NodeParameterType::Number, "source", LUA_NIL));
+        EXPECT_EQ(context->invoke_path<bool>("delivered", LUA_NIL), true);
+        ASSERT_TRUE(board->set(NodeParameterType::Number, "source", LuaInt{43}));
+        EXPECT_EQ(context->invoke_path<bool>("delivered", 43), true);
+        first->reset();
+        auto next = BehaviorState::create(tree, *env, std::weak_ptr(board));
+        ASSERT_TRUE(next);
+        EXPECT_EQ((*next)->run(0), NodeStatus::Success);
+        ASSERT_TRUE(board->set(NodeParameterType::Number, "source", LUA_NIL));
+        EXPECT_EQ(context->invoke_path<bool>("delivered", 43), true);
+    });
+
 const GameTestRegistration BEHAVIOR_PREDICATES(
     "Behavior", "GuardedPredicatesAndDecoratorsKeepYieldingOverrides", [](GameTest& fixture) {
         auto lua = LuaRoot::create(fixture.root());
@@ -3757,6 +3853,48 @@ const GameTestRegistration BEHAVIOR_REPEATED_NOTIFICATION(
                   std::string_view::npos);
         ASSERT_TRUE(publish());
         EXPECT_EQ((*state)->run(0), NodeStatus::Success);
+    });
+
+const GameTestRegistration BEHAVIOR_PARALLEL(
+    "Behavior", "ParallelRetainsDecoratorOnChildErrorAfterEarlyExit", [](GameTest& fixture) {
+        auto lua = LuaRoot::create(fixture.root());
+        ASSERT_TRUE(lua);
+        auto context = (*lua)->create_context();
+        ASSERT_TRUE(context);
+        ASSERT_TRUE(context->load(R"LUA(
+            starts = 0
+            function early(_, _, _, dt) return dt == 1 end
+            function gate()
+              starts = starts + 1
+              return coroutine.yield()
+            end
+            function child(_, _, _, dt)
+              if dt == 2 then error("interrupted") end
+              assert(dt == 3)
+              return coroutine.yield() == 4
+            end
+        )LUA"));
+        auto env = context->eval<LuaTable>("_ENV");
+        ASSERT_TRUE(env);
+        auto tree = std::make_shared<BehaviorTree>();
+        tree->functions.add("early");
+        tree->functions.add("gate");
+        tree->functions.add("child");
+        auto early = std::make_shared<BehaviorNode>(ActionNode("early", {}, {}));
+        auto child = std::make_shared<BehaviorNode>(ActionNode("child", {}, {}));
+        auto gate = std::make_shared<BehaviorNode>(DecoratorNode("gate", {}, std::move(child)));
+        tree->root = std::make_shared<BehaviorNode>(
+            CompositeNode(ParallelNode{1, 2, {std::move(early), std::move(gate)}}));
+        auto state = BehaviorState::create(tree, *env);
+        ASSERT_TRUE(state);
+        ASSERT_EQ((*state)->run(1), NodeStatus::Success);
+        EXPECT_EQ(context->get<int>("starts"), 0);
+        auto failed = (*state)->run(2);
+        ASSERT_FALSE(failed);
+        EXPECT_TRUE(std::string_view(failed.error().what()).contains("interrupted"));
+        ASSERT_EQ((*state)->run(3), NodeStatus::Running);
+        ASSERT_EQ((*state)->run(4), NodeStatus::Success);
+        EXPECT_EQ(context->get<int>("starts"), 1);
     });
 
 const GameTestRegistration BEHAVIOR_PRIORITY(

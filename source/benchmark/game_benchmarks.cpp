@@ -1776,7 +1776,9 @@ void benchmark_npc_wave(benchmark::State& state, BenchmarkSession& session, Fixt
                          "combat_emitters,combat_sources,combat_candidates,combat_eligible,"
                          "combat_queries,combat_bodies,combat_batches,combat_hits,combat_cooldowns,"
                          "combat_admitted,combat_applied,combat_notifications,combat_allocations,"
-                         "combat_lookups,request_allocations,stat_recomputes,request_recomputes\n");
+                         "combat_lookups,request_allocations,stat_recomputes,request_recomputes,"
+                         "actor_decisions,actor_services,actor_sleeps,actor_knockouts,"
+                         "actor_replicas,actor_animations\n");
             for (std::size_t i = 0; i < samples.size(); ++i) {
                 auto const& sample = samples[i];
                 std::fprintf(stderr, "actor_tick,%zu,%.3f,%u,%u", i, ticks[i],
@@ -1847,6 +1849,10 @@ void benchmark_npc_wave(benchmark::State& state, BenchmarkSession& session, Fixt
                       combat.admitted, combat.applied, combat.notifications, combat.allocations,
                       combat.lookups, combat.requestAllocations, combat.statRecomputes,
                       combat.requestRecomputes})
+                    std::fprintf(stderr, ",%llu", static_cast<unsigned long long>(n));
+                auto const& actors = sample.actors;
+                for (auto n : {actors.decisions, actors.services, actors.sleeps, actors.knockouts,
+                               actors.replicas, actors.animations})
                     std::fprintf(stderr, ",%llu", static_cast<unsigned long long>(n));
                 std::fputc('\n', stderr);
             }

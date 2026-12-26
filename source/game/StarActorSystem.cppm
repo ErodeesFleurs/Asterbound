@@ -1,58 +1,25 @@
 module;
 import std;
 import star.format;
-import star.performance;
-import star.actor_movement_controller;
-import star.status_controller;
-import star.monster;
-import star.npc;
+import star.simulation_boundary;
 
 namespace Star {
+class Entity;
+class EntityRegistry;
+class Monster;
+class Npc;
 
-// One ordered turn, never a world-wide decision barrier. A preceding actor's
-// scripts, motion and status changes must all be visible to the next actor.
+// One ordered turn. A preceding actor's scripts, motion and status changes
+// must all be visible to the next actor, including on client-owned worlds.
 class ActorSystem {
 public:
-    template <typename Actor, typename Live>
     [[nodiscard]] static std::expected<void, StarException>
-    tick_master(Actor& actor, ActorMovementController& movement, StatusController::Component status,
-                float dt, Live live) {
-        movement.set_timestep(dt);
-        // Lua producers replay their own ActorIntent even between decisions.
-        // Don't skip message delivery or clear/re-sample the merged controls.
-        if constexpr (std::same_as<Actor, Monster>) {
-            bool const checkDeath = !actor.knockedOut_;
-            if (auto result = actor.decide_(dt); !result || !live())
-                return result;
-            if (checkDeath) {
-                auto dying = actor.should_die();
-                if (!dying)
-                    return std::unexpected(std::move(dying.error()));
-                if (!live())
-                    return {};
-                if (*dying) {
-                    if (auto result = actor.knockout(); !result || !live())
-                        return result;
-                }
-            }
-        } else {
-            if (auto result = actor.decide_(dt); !result || !live())
-                return result;
-            if (auto result = actor.prepare_motion_(); !result || !live())
-                return result;
-        }
-
-        // Movement consumes the live intent (including path receipts and
-        // suppression), then status and the host's post-motion reactions run.
-        {
-            performance::Span motion(performance::Metric::ActorMotion);
-            if (auto result = movement.tick_master(dt); !result || !live())
-                return result;
-        }
-        if (auto result = status.tick_master(dt); !result || !live())
-            return result;
-        return actor.finish_master_(dt);
-    }
+    update_registered(EntityRegistry const& registry, EntityHandle handle, Entity& entity, float dt,
+                      std::uint64_t step);
+    [[nodiscard]] static std::expected<void, StarException> update(Npc& npc, float dt);
+    [[nodiscard]] static std::expected<void, StarException> update(Monster& monster, float dt);
+private:
+    struct Turn;
 };
 }  // namespace Star
 

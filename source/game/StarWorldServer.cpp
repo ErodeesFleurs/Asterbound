@@ -30,10 +30,7 @@ import star.time;
 import star.uuid;
 import star.vector;
 
-import star.actor_entity;
 import star.actor_system;
-import star.npc;
-import star.monster;
 import star.assets;
 import star.biome;
 import star.biome_database;
@@ -1763,27 +1760,8 @@ WorldServer::update_entities_(float dt, std::pmr::vector<EntityHandle>& toRemove
                         ++performance::gEntityWork.plants;
                     return plant->get().tick_master_(dt);
                 }
-                auto type = entity->entity_type();
-                if (type == EntityType::Npc || type == EntityType::Monster) {
-                    if (auto actor = registry.get<ActorEntity::Activity>(handle)) {
-                        // Copy the binding before Lua can relocate the pool. The
-                        // traversal borrow pins its owner, not the registration.
-                        auto binding = actor->get();
-                        auto advance = [&](auto& host) {
-                            performance::counter(performance::Metric::ActorMasters, 1);
-                            return ActorSystem::tick_master(host, binding.movement.get(),
-                                                            binding.status, dt, [&] {
-                                                                return registry.contains(handle);
-                                                            });
-                        };
-                        if (auto npc = std::get_if<std::reference_wrapper<Npc>>(&binding.master))
-                            return advance(npc->get());
-                        if (auto monster =
-                                std::get_if<std::reference_wrapper<Monster>>(&binding.master))
-                            return advance(monster->get());
-                    }
-                }
-                return entity->update(dt, world.worldState_.current_step());
+                return ActorSystem::update_registered(registry, handle, *entity, dt,
+                                                      world.worldState_.current_step());
             };
             if (auto result = tick(); !result)
                 return result;
@@ -4301,7 +4279,8 @@ std::expected<void, StarException> WorldServer::commit_removal_(EntityHandle han
             return {};
     }
 
-    if (auto retired = replication_.retire_entity(*entity, stage == Retirement::Destroyed); !retired)
+    if (auto retired = replication_.retire_entity(*entity, stage == Retirement::Destroyed);
+        !retired)
         return std::unexpected(
             with_entity_context(std::move(retired.error()), *entity, "finalNetState"));
 

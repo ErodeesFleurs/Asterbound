@@ -31,7 +31,7 @@ public:
         std::reference_wrapper<ActorMovementController> movement;
         StatusController::Component status;
         std::variant<std::monostate, std::reference_wrapper<Npc>, std::reference_wrapper<Monster>>
-            master{};
+            native{};
     };
 
     void query_type(TypeQuery& query) const noexcept override {

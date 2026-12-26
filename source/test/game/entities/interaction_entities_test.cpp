@@ -4,6 +4,7 @@ import std;
 import star.algorithm;
 import star.assets;
 import star.byte_array;
+import star.collision_block;
 import star.entity;
 import star.damage_types;
 import star.entity_factory;
@@ -30,6 +31,7 @@ import star.projectile_database;
 import star.rect;
 import star.root;
 import star.scripted_entity;
+import star.stagehand;
 import star.string;
 import star.test_player_world;
 import star.list;
@@ -37,6 +39,7 @@ import star.vector;
 import star.vehicle;
 import star.vehicle_database;
 import star.world_server;
+import star.world_tiles;
 
 using namespace Star;
 
@@ -172,6 +175,134 @@ const GameTestRegistration
         EXPECT_EQ(monsterOrigin->name, "poptop");
         EXPECT_TRUE(monsterOrigin->configPath.ends_with(".monstertype"));
         EXPECT_FALSE(monsterOrigin->configProvider.empty());
+    });
+
+const GameTestRegistration GUARD_PERCEPTION(
+    "InteractionEntities", "GuardTracksLiveSightAndBroadcastsAcrossSeam", [](GameTest& fixture) {
+        auto& root = fixture.root();
+        auto storage = File::ephemeral_file(root.random());
+        ASSERT_TRUE(storage);
+        auto server = WorldServer::create(root, {128, 128}, std::move(*storage));
+        ASSERT_TRUE(server) << server.error().what();
+        auto& world = **server;
+        auto close = make_scope_exit([&] { EXPECT_TRUE(world.close()); });
+        ASSERT_TRUE(world.generate_region({0, 60, 128, 68}));
+        auto npcs = root.content().get<NpcDatabase>();
+        auto monsters = root.content().get<MonsterDatabase>();
+        ASSERT_TRUE(npcs && monsters);
+        auto guard = (*npcs)->generate_npc_variant("human", "guard", 1, 1234, JsonObject{});
+        ASSERT_TRUE(guard);
+        auto npc = (*npcs)->create_npc(std::move(*guard));
+        ASSERT_TRUE(npc);
+        (*npc)->set_position({2, 64});
+        ASSERT_TRUE(world.add_entity(*npc, 72));
+        auto addTarget = [&](float x) {
+            auto variant =
+                (*monsters)->monster_variant("poptop", 1234, JsonObject{{"scripts", JsonArray{}}});
+            ASSERT_TRUE(variant);
+            auto target = (*monsters)->create_monster(std::move(*variant), 1);
+            ASSERT_TRUE(target);
+            (*target)->set_position({x, 64});
+            ASSERT_TRUE(world.add_entity(*target, 71));
+            ASSERT_TRUE((*target)->eval_script(
+                "monster.setDamageTeam({type='enemy',team=4}); monster.setAggressive(true)"));
+        };
+        addTarget(126);
+        auto check = [](ScriptedEntity& actor, String const& code) {
+            auto result = actor.eval_script(code);
+            ASSERT_TRUE(result) << result.error().what();
+            ASSERT_TRUE(*result);
+            EXPECT_EQ(**result, LuaValue(true));
+        };
+        check(**npc, R"LUA(
+            require "/scripts/actions/npc.lua"
+            require "/scripts/actions/notification.lua"
+            assert(entity.targetSight(71, 4) == true and entity.entityInSight(71))
+            assert(entity.targetSight(71, 4 - 1e-8) == nil)
+            -- Admit the target by notification only, then observe the guard's
+            -- own attack broadcast without advancing the simulation.
+            self.board:setNumber("queryCooldown-test", world.time())
+            self.notifications = {{sourceId=72, type="attack", targetId=71}}
+            self.tracker = coroutine.create(friendlyTargeting)
+            local ok, status, result = coroutine.resume(self.tracker,
+              {trackingRange=4, queryRange=4, broadcastInterval=1, losTime=2},
+              self.board, "test", 0.1)
+            assert(ok, status)
+            assert(status == nil and result.target == 71)
+            assert(#self.notifications == 2 and self.notifications[2].targetId == 71)
+            local count = world.entityQueryCount
+            world.entityQueryCount = function() error("not the original query counter") end
+            assert(broadcastNotification({type="signal", position=entity.position(),
+              range=4, entityTypes={"npc"}, target=71}))
+            world.entityQueryCount = count
+            assert(#self.notifications == 3 and self.notifications[3].type == "signal")
+            self.notifications = {}
+            return true
+        )LUA");
+
+        auto barrier = world.modify_server_tile({0, 64});
+        ASSERT_TRUE(barrier && *barrier);
+        (*barrier)->get().collision = CollisionKind::Block;
+        check(**npc, R"LUA(
+            assert(entity.targetSight(71, 4) == false and not entity.entityInSight(71))
+            assert(entity.targetSight(71, 3) == nil)
+            -- A resumed action must use a replacement, including its yield.
+            local sight = entity.entityInSight
+            entity.entityInSight = function(id) return coroutine.yield(id) end
+            local ok, id = coroutine.resume(self.tracker, 0.1)
+            assert(ok and id == 71)
+            local resumed, status, result = coroutine.resume(self.tracker, true)
+            entity.entityInSight = sight
+            assert(resumed and status == nil and result.target == 71)
+            return true
+        )LUA");
+        (*barrier)->get().collision = CollisionKind::None;
+
+        // A ranged member needs a new position. The ring scan has duplicate
+        // points on both sides; an overridden comparator must still run live.
+        for (int x = 0; x < 128; ++x) {
+            auto floor = world.modify_server_tile({x, 62});
+            ASSERT_TRUE(floor && *floor);
+            (*floor)->get().collision = CollisionKind::Block;
+        }
+        JsonObject ranges{{"minRange", 5}, {"maxRange", 7}, {"forceMoveRange", 8}};
+        auto coordinator = Stagehand::create(
+            root, JsonObject{{"type", "coordinator"},
+                             {"scripts", JsonArray{"/stagehands/coordinator.lua", "/scripts/behavior.lua"}},
+                             {"position", JsonArray{126, 64}},
+                             {"goal", 71},
+                             {"minMembers", 1},
+                             {"maxMembers", 1},
+                             {"npcCombat", JsonObject{{"rangedWeaponRanges",
+                                                      JsonObject{{"default", ranges}}}}}});
+        ASSERT_TRUE(coordinator);
+        ASSERT_TRUE(world.add_entity(*coordinator, 73));
+        check(**coordinator, R"LUA(
+            assert(onRequestJoin(72))
+            assert(onRequestTask(72, {taskId="ranged", minMembers=1, maxMembers=1}))
+            self.npcBounds = {-0.5,-1,0.5,1}
+            self.npcPoly = world.callScriptedEntity(72, "mcontroller.collisionPoly")
+            local action = {func="npcCombat", script="/stagehands/coordinator/npccombat.lua"}
+            assert(runFunction(action))
+            local p = onGetResource(72, "movePosition")
+            assert(world.magnitude(p, world.entityPosition(72)) == 1)
+            self.memberResources[72]:set("movePosition", nil)
+            local magnitude = world.magnitude
+            world.magnitude = function(a,b)
+              local distance = magnitude(a,b)
+              return b[1] == 2 and -distance or distance
+            end
+            assert(runFunction(action))
+            p = onGetResource(72, "movePosition")
+            return magnitude(p, world.entityPosition(72)) == 11
+        )LUA");
+        ASSERT_TRUE(world.remove_entity(73, false));
+        ASSERT_TRUE(world.remove_entity(71, false));
+        check(**npc, "return entity.targetSight(71, 4) == nil and not entity.entityInSight(71)");
+        addTarget(10);
+        check(**npc, "return entity.targetSight(71, 4) == nil and entity.targetSight(71, 8)");
+        ASSERT_TRUE(world.remove_entity(71, false));
+        ASSERT_TRUE(world.remove_entity(72, false));
     });
 
 const GameTestRegistration ACTOR_PERCEPTION(

@@ -24,13 +24,35 @@ local function patchVanilla(path, size, expected, pattern, replacement, expected
   assets.add(path, repaired)
 end
 
+-- Host callbacks are installed after loading the entry scripts. Capture them
+-- before any setup hooks, and leave a Mod-wrapped init on the ordinary path.
+local function bindAtInit(setup)
+  return "local vanillaInit\n%0\n  if init == vanillaInit then\n" .. setup .. "\n  end"
+end
+
+local function rememberInit(script)
+  return script .. "\nvanillaInit = init\n"
+end
+
 -- Spread a spawn wave over its first AI period without changing update(dt).
 patchVanilla(
   "/npcs/bmain.lua",
   9027,
   0xc8777bb8221d7550,
-  "script%.setUpdateDelta%(10%)",
-  "%0; script.setUpdatePhase(entity.id() %% 10)"
+  "function init%(%)",
+  bindAtInit([[    if npc and entity.targetSight then
+      __asterboundNpc = {
+        exists = world.entityExists, position = world.entityPosition, magnitude = world.magnitude,
+        origin = entity.position, sight = entity.entityInSight, track = entity.targetSight,
+        query = world.entityQuery, queryCount = world.entityQueryCount
+      }
+    end]]),
+  1,
+  function(script)
+    local result, count = script:gsub("script%.setUpdateDelta%(10%)",
+      "%0; script.setUpdatePhase(entity.id() %% 10)")
+    if count == 1 then return rememberInit(result) end
+  end
 )
 
 -- Entry scripts load before host callbacks exist. Collect function identities
@@ -43,6 +65,7 @@ local function monsterBindings(script)
     fast.valid, fast.sight = entity.isValidTarget, entity.entityInSight
     fast.exists, fast.position = world.entityExists, world.entityPosition
     fast.magnitude, fast.query = world.magnitude, world.entityQuery
+    fast.id, fast.queryCount = entity.id, world.entityQueryCount
   else
     __asterboundBehavior = nil
   end]])
@@ -123,16 +146,73 @@ if fast then
 end
 ]])
 
+-- Keep the two passes: a notification or a faction change can intervene
+-- between the initial nearest query and validation of the merged target list.
+patchVanilla("/scripts/actions/npc.lua", 10414, 0x90853cdeeab314ba,
+  "local filterActive = function%(entityId%).-or contains%(targets, entityId%) then",
+  [[local fast = rawget(_ENV, "__asterboundNpc")
+  local function trackingSight(id, active)
+    if fast and world.entityExists == fast.exists and entity.position == fast.origin
+       and world.entityPosition == fast.position and world.magnitude == fast.magnitude
+       and entity.entityInSight == fast.sight and entity.targetSight == fast.track
+       and type(args) == "table" and type(rawget(args, "trackingRange")) == "number" then
+      return entity.targetSight(id, args.trackingRange)
+    end
+    if active and not world.entityExists(id) then return nil end
+    if world.magnitude(entity.position(), world.entityPosition(id)) > args.trackingRange then
+      return nil
+    end
+    return not not entity.entityInSight(id)
+  end
+
+  local filterActive = function(entityId)
+    local visible = trackingSight(entityId, true)
+    if visible == false then outOfSight[entityId] = args.losTime end
+    return visible == true
+  end
+
+  local filterNew = function(entityId)
+    if not trackingSight(entityId, false) or contains(targets, entityId) then]],
+  1,
+  function(script)
+    local result, count = script:gsub(
+      "world%.entityQuery%(entity%.position%(%), args%.trackingRange,",
+      [[local query = world.entityQuery
+    if fast and query == fast.query and world.entityQueryCount == fast.queryCount then
+      query = fast.queryCount
+    end
+    query(entity.position(), args.trackingRange,]])
+    if count == 1 then return result end
+  end
+)
+
 -- notify has side effects on every candidate, including those outside the
 -- final circle. Count accepted results without manufacturing the ID array.
 patchVanilla("/scripts/actions/notification.lua", 1301, 0x9c79381dd813cf01,
   'local notified = world%.entityQuery%(args%.position, args%.range, (%b{})%)%s+if #notified > 0 then',
   [[local options = %1
-  local fast = __asterboundBehavior
-  if fast and __asterboundTargetConfig and world.entityQuery == fast.query then
+  local fast = __asterboundTargetConfig and __asterboundBehavior or __asterboundNpc
+  if fast and world.entityQuery == fast.query and world.entityQueryCount == fast.queryCount then
     return world.entityQueryCount(args.position, args.range, options) > 0
   end
-  if #world.entityQuery(args.position, args.range, options) > 0 then]])
+  if #world.entityQuery(args.position, args.range, options) > 0 then]],
+  1,
+  function(script)
+    return script .. [[
+
+local fast = rawget(_ENV, "__asterboundBehavior")
+if fast then
+  local broadcast = broadcastNotification
+  fast[broadcast] = function(args)
+    if __asterboundTargetConfig and entity.id == fast.id and world.entityQuery == fast.query
+       and world.entityQueryCount == fast.queryCount then
+      return broadcast(args)
+    end
+  end
+end
+]]
+  end
+)
 
 -- Vertical and zero impulses never use the gravity-dependent diagonal.
 -- Avoid exporting the entire movement configuration for those hits.
@@ -223,6 +303,19 @@ patchVanilla(
   "(for y=groundLine%[1%]%[2%], groundPoint%[2%], %-1 do%s+)y = math%.floor%(y%)",
   "%1local y = math.floor(y)"
 )
+patchVanilla("/stagehands/coordinator.lua", 4881, 0xf0bb59cd95dc99e2, "function init%(%)",
+  bindAtInit([[    local scripts = config.getParameter("scripts")
+    if scripts and #scripts == 2 and scripts[1] == "/stagehands/coordinator.lua"
+       and scripts[2] == "/scripts/behavior.lua" then
+      __asterboundCoordinator = {
+        sort = table.sort, magnitude = world.magnitude, position = world.entityPosition,
+        debugPoint = world.debugPoint, line = world.lineTileCollision
+      }
+    end]]),
+  1,
+  rememberInit
+)
+
 patchVanilla(
   "/stagehands/coordinator/npccombat.lua",
   9214,
@@ -239,7 +332,31 @@ patchVanilla(
       [[function validAttackPosition(position, bounds, avoidLiquid)
   return world.rectTileSupported(rect.translate(bounds, position), avoidLiquid and 0.1 or nil)
 end]])
-    if matches == 1 then return result end
+    if matches ~= 1 then return end
+
+    -- npcCombat is called through runFunction. Keep Lua's exact sort and
+    -- tie order, but sample each wrapped key once per member, not per comparison.
+    local sorted, sorts = result:gsub("table%.sort%(rangedPositions, function%(a,b%).-end%)",
+      [[local fast = rawget(_ENV, "__asterboundCoordinator")
+        if fast and table.sort == fast.sort and world.magnitude == fast.magnitude
+           and world.entityPosition == fast.position and world.debugPoint == fast.debugPoint
+           and world.lineTileCollision == fast.line and attackPositionsInRange == vanillaScan
+           and validAttackPosition == vanillaPoint then
+          if #rangedPositions > 1 then
+            local distance = {}
+            for i = 1, #rangedPositions do
+              local p = rangedPositions[i]
+              distance[p] = world.magnitude(p, npcPosition)
+            end
+            table.sort(rangedPositions, function(a,b) return distance[a] < distance[b] end)
+          end
+        else
+          %0
+        end]])
+    if sorts == 1 then
+      return "local vanillaScan, vanillaPoint\n" .. sorted ..
+        "\nvanillaScan, vanillaPoint = attackPositionsInRange, validAttackPosition\n"
+    end
   end
 )
 

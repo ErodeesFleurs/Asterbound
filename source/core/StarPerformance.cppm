@@ -206,6 +206,9 @@ struct MetricTotals {
         std::uint64_t environmentPolls{}, sources{}, allocations{}, environmentAllocations{},
             primaryAllocations{}, effectAllocations{};
     } status;
+    struct ActorWork {
+        std::uint64_t decisions{}, services{}, sleeps{}, knockouts{}, replicas{}, animations{};
+    } actors;
     struct CombatWork {
         std::uint64_t emitters{}, sources{}, candidates{}, eligible{}, queries{}, bodies{},
             batches{}, hits{}, cooldowns{}, admitted{}, applied{}, notifications{}, allocations{},

@@ -222,6 +222,9 @@ private:
 
 class LuaScriptUpdate {
 public:
+    // A non-due turn may still have to deliver messages, reload the session
+    // or run completions. Only Sleep consumes the clock without entering Lua.
+    enum class Turn { Decision, Service, Sleep };
     explicit LuaScriptUpdate(LuaBaseComponent& host);
     LuaScriptUpdate(LuaScriptUpdate const&) = delete;
     LuaScriptUpdate& operator=(LuaScriptUpdate const&) = delete;
@@ -246,8 +249,20 @@ public:
     // Called by the concrete host's destructor, while all callback targets live.
     void destroy();
 private:
+    friend class LuaActorScript;
+    [[nodiscard]] Turn begin_turn_() {
+        if (updatePeriodic_.ready())
+            return Turn::Decision;
+        return sleep_until_due_() ? Turn::Sleep : Turn::Service;
+    }
     template <typename Ret, bool deferred, typename... V>
-    [[nodiscard]] std::expected<std::optional<Ret>, StarException> update_(V&&... args);
+    [[nodiscard]] std::expected<std::optional<Ret>, StarException> dispatch_(V&&... args);
+    template <typename Ret, bool deferred, typename... V>
+    [[nodiscard]] std::expected<std::optional<Ret>, StarException> update_(V&&... args) {
+        if (begin_turn_() == Turn::Sleep)
+            return std::optional<Ret>{};
+        return dispatch_<Ret, deferred>(std::forward<V>(args)...);
+    }
 
     struct ThreadMessage {
         String originThread;
@@ -433,9 +448,7 @@ LuaScriptUpdate::update_with_deferred_arg(MakeArg&& makeArg) {
 
 template <typename Ret, bool deferred, typename... V>
 [[nodiscard]] std::expected<std::optional<Ret>, StarException>
-LuaScriptUpdate::update_(V&&... args) {
-    if (!updatePeriodic_.ready() && sleep_until_due_())
-        return std::optional<Ret>{};
+LuaScriptUpdate::dispatch_(V&&... args) {
     return host_.execute<Ret>(
         "update", LuaBaseComponent::Operation::Update, LuaBaseComponent::ErrorPolicy::KeepContext,
         [&]() -> std::expected<std::optional<Ret>, StarException> {

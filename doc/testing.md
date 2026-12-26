@@ -262,16 +262,25 @@ stress_benchmarks -bootconfig "$BOOT" \
 | Lua or native work? | Compare equivalent scalar and batch calls with matching ordered results | Allocation growth is not retained heap size. |
 
 For scripted actor benchmarks, set `ASTERBOUND_TRACE` to a private trace path
-and capture `actor_tick,` rows on stderr. `actor_masters` counts registered
-NPC and monster turns, including replay between decisions. Compare node visits,
+and capture `actor_tick,` rows on stderr. `actor_masters` counts NPC and monster
+master turns. At entry, each is classified as a due decision (`actor_decisions`),
+non-due script work (`actor_services`), quiet replay (`actor_sleeps`) or knockout
+countdown (`actor_knockouts`). A message can reschedule a service turn before
+Lua runs. `actor_replicas` counts non-authoritative turns; `actor_animations`
+counts animation advances, not frames rendered. Compare node visits,
 board accesses, coroutine starts and resumes, target validations, navigation
 requests and expansions, collision work, Lua allocations and GC with the slow
-ticks. `validations` counts `entity.isValidTarget`, `entity.entityInSight` and
-`world.entityCanDamage` calls. GC times cover explicit collections, not automatic
+ticks. `validations` counts `entity.isValidTarget`, `entity.entityInSight`,
+`entity.targetSight` and `world.entityCanDamage` calls, including out-of-range
+checks that do not cast a ray. GC times cover explicit collections, not automatic
 work inside Lua. `timers_us` through `finish_us` are successive world phases; AI, action,
 coroutine, movement and query times are nested, not additional phases.
 For a separate per-action breakdown set `ASTERBOUND_BEHAVIOR_HOTSPOTS` to a
-fresh CSV path; exit normally to flush the inclusive times.
+fresh CSV path; exit normally to flush the inclusive times. Group by `tree`,
+`action`, `script` and `func`. The last two are the raw string arguments of
+`runFunction` at entry, not inferred function identities. Suspended actions
+retain their original labels on resume. Blank fields do not exclude dispatch
+through a metatable. Keep this diagnostic out of timing comparisons.
 
 For a single isolated server world, `ASTERBOUND_WORLD_TIMINGS=1` prints
 `world_tick,step,elapsed_us,entities` on stderr after each successful update.

@@ -31,6 +31,10 @@ import star.algorithm;
 import star.file;
 import star.npc;
 import star.npc_database;
+import star.monster;
+import star.monster_database;
+import star.lua_actor_movement_component;
+import star.lua_components;
 import star.vector;
 import star.world_server;
 import star.actor_entity;
@@ -145,6 +149,112 @@ const GameTestRegistration
                         }
                     });
 
+const GameTestRegistration ACTOR_SLEEP(
+    "ActorRegistration", "SleepingTurnReplaysIntentAndServicesReschedulingBeforeNextDecision",
+    [](GameTest& fixture) {
+        auto& root = fixture.root();
+        auto file = File::ephemeral_file(root.random());
+        ASSERT_TRUE(file);
+        auto world = WorldServer::create(root, Vec2U(2048, 2048), std::move(*file));
+        ASSERT_TRUE(world);
+        auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
+        ActorMovementParameters params;
+        params.gravityEnabled = false;
+        params.frictionEnabled = false;
+        params.collisionEnabled = false;
+        auto controller = ActorMovementController::create(root, params);
+        ASSERT_TRUE(controller);
+        auto& body = **controller;
+        body.init(**world);
+        body.set_position({1024, 1024});
+        auto release = make_scope_exit([&] { body.uninit(); });
+        LuaActorScript script(root);
+        ASSERT_TRUE(script.add_actor_movement_callbacks(body));
+        ASSERT_TRUE(script.init(**world));
+        auto stop = make_scope_exit([&] { EXPECT_TRUE(script.uninit()); });
+        ASSERT_TRUE(script.eval<LuaValue>(R"LUA(
+            script.setUpdateDelta(4)
+            script.setUpdatePhase(0)
+            threads.setMessageHandler("wake", function()
+              script.setUpdateDelta(1)
+              return script.updateDt()
+            end)
+            function update(dt)
+              self.n = (self.n or 0) + 1
+              if self.n == 1 then mcontroller.controlAcceleration({8,0}) end
+              self.last = {self.n, dt, script.updateDt()}
+            end
+        )LUA"));
+        using Turn = LuaScriptUpdate::Turn;
+        auto tick = [&](Turn expected, float speed) {
+            body.set_timestep(0.125f);
+            auto result = script.advance(0.125f, [&](Turn turn) { EXPECT_EQ(turn, expected); });
+            ASSERT_TRUE(result) << result.error().what();
+            ASSERT_TRUE(body.tick_master(0.125f));
+            EXPECT_FLOAT_EQ(body.x_velocity(), speed);
+        };
+        ASSERT_NO_FATAL_FAILURE(tick(Turn::Decision, 1));
+        ASSERT_NO_FATAL_FAILURE(tick(Turn::Sleep, 2));
+        auto wake = script.thread_pass_message("worker", "wake", {});
+        // The queued handler changes the period in this turn, after sampling
+        // the old dt and the auto-clear decision, but before Lua update runs.
+        ASSERT_NO_FATAL_FAILURE(tick(Turn::Service, 3));
+        auto reply = wake.result();
+        ASSERT_TRUE(reply && *reply);
+        EXPECT_EQ(**reply, Json(0.125));
+        auto last = script.eval<Json>("return self.last");
+        ASSERT_TRUE(last && *last);
+        EXPECT_EQ(**last, Json(JsonArray{2, 0.5, 0.125}));
+        ASSERT_NO_FATAL_FAILURE(tick(Turn::Decision, 3));
+    });
+
+const GameTestRegistration ACTOR_KNOCKOUT(
+    "ActorRegistration", "KnockoutBetweenDecisionsStopsHitsAndAgesAfterTheOpeningTurn",
+    [](GameTest& fixture) {
+        auto& root = fixture.root();
+        auto file = File::ephemeral_file(root.random());
+        ASSERT_TRUE(file);
+        auto world = WorldServer::create(root, Vec2U(2048, 2048), std::move(*file));
+        ASSERT_TRUE(world);
+        auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
+        (*world)->set_spawning_enabled(false);
+        auto db = root.content().get<MonsterDatabase>();
+        ASSERT_TRUE(db);
+        auto variant =
+            (*db)->monster_variant("poptop", 1234,
+                                   JsonObject{{"scripts", JsonArray{}}, {"knockoutTime", 0.25}});
+        ASSERT_TRUE(variant);
+        auto monster = (*db)->create_monster(std::move(*variant), 1);
+        ASSERT_TRUE(monster);
+        auto& actor = **monster;
+        actor.set_position({1024, 1024});
+        ASSERT_TRUE((*world)->add_entity(*monster, 101));
+        ASSERT_TRUE(actor.eval_script(R"LUA(
+            script.setUpdateDelta(2)
+            script.setUpdatePhase(0)
+            function update() storage.runs = (storage.runs or 0) + 1 end
+            function shouldDie() return storage.stop == true end
+        )LUA"));
+        constexpr float DT = 0.125f;
+        ASSERT_TRUE((*world)->update(DT));
+        ASSERT_TRUE(actor.can_receive_hit());
+        ASSERT_TRUE(actor.eval_script("storage.stop = true"));
+        for (int i = 0; i < 2; ++i) {
+            auto result = (*world)->update(DT);
+            ASSERT_TRUE(result) << result.error().what();
+            EXPECT_EQ((*world)->entity(101), *monster);
+            EXPECT_FALSE(actor.can_receive_hit());
+            EXPECT_EQ(actor.should_destroy(), false);
+            auto snapshot = actor.disk_store();
+            ASSERT_TRUE(snapshot);
+            EXPECT_EQ(snapshot->get("scriptStorage"),
+                      Json(JsonObject{{"runs", 1}, {"stop", true}}));
+        }
+        ASSERT_TRUE((*world)->update(DT));
+        EXPECT_FALSE((*world)->entity(101));
+        EXPECT_FALSE(actor.in_world());
+    });
+
 TEST(StatTest, InvulnerabilityAndResourceBoundsFollowTheSameReplicatedStat) {
     auto config = Json::parse(R"({"stats":{"invulnerable":{"baseValue":2}},
         "resources":{"ward":{"maxStat":"invulnerable"}}})");
@@ -175,10 +285,12 @@ TEST(StatTest, InvulnerabilityAndResourceBoundsFollowTheSameReplicatedStat) {
         EXPECT_EQ((*peer)->invulnerable(), immune);
     };
     auto since = version.increment();
-    ASSERT_TRUE((*master)->set_stat_modifier_group(*group, {StatValueModifier{"invulnerable", 1.f}}));
+    ASSERT_TRUE(
+        (*master)->set_stat_modifier_group(*group, {StatValueModifier{"invulnerable", 1.f}}));
     ASSERT_NO_FATAL_FAILURE(send(since, true));
     since = version.increment();
-    ASSERT_TRUE((*master)->set_stat_modifier_group(*group, {StatValueModifier{"invulnerable", -3.f}}));
+    ASSERT_TRUE(
+        (*master)->set_stat_modifier_group(*group, {StatValueModifier{"invulnerable", -3.f}}));
     ASSERT_NO_FATAL_FAILURE(send(since, false));
     since = version.increment();
     (*master)->remove_stat_modifier_group(*group);
@@ -186,24 +298,26 @@ TEST(StatTest, InvulnerabilityAndResourceBoundsFollowTheSameReplicatedStat) {
 }
 
 const GameTestRegistration STATUS_RECEIVER_DAMAGE(
-    "StatusControllerTest", "DamageHookSeesCommittedHistoryAndTimedImmunity", [](GameTest& fixture) {
+    "StatusControllerTest", "DamageHookSeesCommittedHistoryAndTimedImmunity",
+    [](GameTest& fixture) {
         TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
         auto overlay = File::relative_to(*directory, "assets");
         ASSERT_TRUE(File::create_directory(overlay));
         ASSERT_TRUE(File::create_directory(File::relative_to(overlay, "npcs")));
-        ASSERT_TRUE(write_test_assets(
-            overlay, {{"_metadata", R"({"name":"receiver_damage"})"},
-                      {"npcs/npc.config.patch", R"([
+        ASSERT_TRUE(
+            write_test_assets(overlay, {{"_metadata", R"({"name":"receiver_damage"})"},
+                                        {"npcs/npc.config.patch", R"([
             {"op":"replace","path":"/hitDamageNotificationLimit","value":1}
         ])"},
-                      {"ward.statuseffect", R"({"name":"receiverWard","scripts":["ward.lua"]})"},
-                      {"ward.lua", R"LUA(
+                                        {"ward.statuseffect",
+                                         R"({"name":"receiverWard","scripts":["ward.lua"]})"},
+                                        {"ward.lua", R"LUA(
             function init()
               effect.addStatModifierGroup({{stat="invulnerable", amount=1}})
             end
         )LUA"},
-                      {"receiver.lua", R"LUA(
+                                        {"receiver.lua", R"LUA(
             function applyDamageRequest(request)
               local function report(loss)
                 return {sourceEntityId=17, targetEntityId=71, position={100,100},
@@ -215,7 +329,7 @@ const GameTestRegistration STATUS_RECEIVER_DAMAGE(
               return {report(2), report(3)}
             end
         )LUA"},
-                      {"actor.lua", R"LUA(
+                                        {"actor.lua", R"LUA(
             function damage(hit)
               local history = status.damageTakenSince()
               status.setStatusProperty("hook", {hit.sourceId, hit.sourceKind, hit.sourceDamage,
@@ -235,7 +349,7 @@ const GameTestRegistration STATUS_RECEIVER_DAMAGE(
         ASSERT_TRUE(variant);
         variant->scripts = StringList{"/actor.lua"};
         auto config = variant->statusControllerSettings.set("primaryScriptSources",
-                                                           JsonArray{"/receiver.lua"});
+                                                            JsonArray{"/receiver.lua"});
         ASSERT_TRUE(config);
         variant->statusControllerSettings = std::move(*config);
         auto npc = (*npcs)->create_npc(std::move(*variant));
@@ -276,8 +390,9 @@ const GameTestRegistration STATUS_RECEIVER_DAMAGE(
         EXPECT_EQ(status.status_property("hook"), hook);
         ASSERT_TRUE(status.tick_master(0.25f));
         expectHit(std::nullopt);
-        ASSERT_TRUE(status.add_persistent_effect("counter",
-                                                StatModifier{StatValueModifier{"invulnerable", -1}}));
+        ASSERT_TRUE(
+            status.add_persistent_effect("counter",
+                                         StatModifier{StatValueModifier{"invulnerable", -1}}));
         expectHit(HitType::Hit);
         ASSERT_TRUE(status.clear_persistent_effects("counter"));
         expectHit(std::nullopt);
